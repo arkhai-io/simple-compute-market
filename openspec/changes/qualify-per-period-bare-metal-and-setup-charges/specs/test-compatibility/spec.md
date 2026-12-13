@@ -66,8 +66,9 @@ MUST be stated per compute domain, never per storefront program. The VM scenario
 The bare-metal scenarios, each bought by a default buyer under the shipped presets
 through the bare-metal buyer's own purchase command:
 
-- the buyer's stop: the buyer's own bare-metal end records a payer stop with cause
-  `payer` and `charged`, and the started period is charged;
+- the buyer's stop: on an option pricing a setup charge, the buyer's own bare-metal end
+  records a payer stop with cause `payer` and `charged` on the rate part, the started
+  period is charged, and the setup charge is kept by the seller;
 - a spot preemption: the bare-metal storefront's notice is pending, then final at the
   authority's receipt plus the notice, with `returned` and the unstarted remainder
   refunded.
@@ -142,13 +143,16 @@ it gates on and, for each, the minimum commit holding the scenario in the form i
 
 #### Scenario: A bare-metal deal is bought and stopped live
 
-- **WHEN** a default buyer buys the bare-metal storefront's on-demand option through the
-  bare-metal purchase command and ends it by its own stop
-- **THEN** the scenario reads the payment snapshot and compares the payer's stop with the
-  same shared assertion the VM buyer's stop uses
+- **WHEN** a default buyer buys the bare-metal storefront's setup-priced on-demand option
+  through the bare-metal purchase command and ends it by its own stop
+- **THEN** the scenario reads the payment snapshot, compares the rate part's payer stop
+  with the same shared assertion the VM buyer's stop uses, and holds the setup part kept
+  by the seller as its lane twin does
 
 #### Scenario: The live stages serve both domains
 
 - **WHEN** a VM and a bare-metal live module are collected
 - **THEN** both declare the same shared live stages from the harness's helpers, each
-  adding only its domain's listing and purchase stages
+  adding only its domain's listing and purchase stages, and those stages identify the
+  rate part by the deal's terms, after a setup part where the option prices one, failing
+  a snapshot with a missing, extra or wrong-kind part

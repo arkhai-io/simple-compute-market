@@ -420,11 +420,24 @@ Rejected:
 Two bare-metal live scenarios, each bought by a default buyer under the shipped
 presets through `market bare-metal buy`:
 
-- an on-demand deal ended by the buyer's own `market bare-metal end`, the twin of
-  `test_bare_metal_recurring_purchase.py`'s buyer end (`assert_payer_stop`);
+- an on-demand deal on a setup-priced option, ended by the buyer's own `market
+  bare-metal end`, the setup charge kept by the seller and the started period charged,
+  the twin of a bare-metal setup baseline lane row (`assert_payer_stop` on the rate
+  part, beside the setup part's assertion);
 - a spot deal preempted by the bare-metal storefront's notice, the unstarted remainder
   returned, the twin of the bare-metal lane's `rate_servicing/test_preemption.py`
   (`assert_payee_stop_pending`, then `assert_payee_stop`).
+
+The on-demand twin buys the offer the payments example ships (D13): a default buyer
+approving a two-part mandate through the bare-metal buyer's own composition. Its lane
+twin is a new row in `bare_metal/rate_servicing/`, the bare-metal setup baseline,
+declaring the shared rate stages with setup-priced `RateTerms` as VM's
+`test_setup_baseline.py` does; the bare-metal lane's declaration gains `setup = true`,
+as VM's lane declaration states it, which admits nothing its setup-free rows publish.
+The lane row proves the buyer's setup disclosure, which is SCM's own output; the live
+twin holds only the authority's output for both parts, through D14's part-aware stages,
+and its topology requirements name the setup charge among what the payer's balance
+covers. `test_bare_metal_recurring_purchase.py` and the spot twin stay setup-free.
 
 Under D5's rule bare metal earns no twin: both domains derive the mandate, stop and file
 through the same kits. These rest on the "Done when"'s buyer-facing claim instead — a
@@ -444,6 +457,15 @@ Rejected:
   never meet a hosted service, and the quickstart would describe what no run showed.
 - The spot deal alone. It saves one module but not the bare-metal storefront in the
   topology, which is most of the cost.
+- Both twins on setup-free offers (13 F1). A default bare-metal buyer would never be
+  shown approving the two-part offer the example tells a bare-metal seller to ship.
+- A third, setup-priced bare-metal twin (13 F1). A live run showing nothing the
+  setup-priced on-demand twin does not.
+- The bare-metal claim narrowed to setup-free offers, setup resting on the VM twins and
+  the shared kits (13 F1). Defensible by D5, but the shipped example's own offer would
+  stay unshown in bare metal.
+- The buyer's setup disclosure asserted live (13 F1). A live twin holds the authority's
+  output alone; the disclosure is the lane row's to prove.
 
 ### D11 — The sentence keeping setup-bearing presets disabled is deleted
 
@@ -556,12 +578,21 @@ bare-metal domain on mock provisioning — never per storefront program. When
 `unify-vm-and-bare-metal-storefronts` makes one storefront serve both domains, only the
 per-domain wiring moves.
 
+The shared live stages identify a deal's parts as the lanes' shared stages do (13 F2):
+the rate part is at the deal's `RateTerms.rate_part`, after a setup `once` part where
+the option prices one, and a snapshot must hold exactly `rate_part + 1` parts, the rate
+part carrying `rate` and a setup part grossing the option's `setup_amount`. A missing,
+extra or wrong-kind part fails the stage's assertion. The same stages serve one-part and
+two-part deals.
+
 Rejected:
 
 - Bare-metal modules copying the VM stages. Two copies to keep in step, and both to
   rework at unification.
 - One module per scenario parametrized by domain. It fights the per-domain fixtures
   both lanes are built on.
+- A rate-only shared core beside separate setup-aware stages (13 F2). It duplicates the
+  polling the move exists to keep in one place.
 
 ### D15 — The advisory time to rule is corrected where it is claimed
 
@@ -580,7 +611,8 @@ claim, which would leave four documents describing a display that does not exist
 Two rounds:
 
 1. **The local work, one session.** The bare-metal payments example and its render test
-   (D13); the live stages moved to `helpers/` (D14); the new VM twins and the two
+   (D13); the live stages moved to `helpers/` (D14); the bare-metal setup baseline lane
+   row and its lane declaration's `setup = true` (D10); the new VM twins and the two
    bare-metal modules (D5, D10), with their requirements per domain in
    `e2e-tests/README.md`, the ruling policy's two behaviours (D6) and the paid-out
    case's short filing window (D9); the evidence requirements table filled with this
@@ -612,7 +644,7 @@ implementation.
 | Both parties' evidence in a contested case, ruled on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | this change's | must be made |
 | A case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | this change's | may close unproven, tabled |
 | An operator's ruling of the buyer's contested case (D6) | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | this change's (D14 reshapes it) | must be made |
-| A bare-metal on-demand deal bought and stopped | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/test_bare_metal_recurring_purchase.py` | this change's | must be made |
+| A bare-metal on-demand deal on a setup-priced option bought and stopped | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | this change's | must be made |
 | A bare-metal spot deal preempted | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | this change's | must be made |
 | The authority production options name rules a seller's filing without a person (D7) | none: the coordinator's evidence | — | — | must be made |
 

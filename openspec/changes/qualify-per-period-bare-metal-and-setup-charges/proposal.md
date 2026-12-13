@@ -137,8 +137,10 @@ None.
 ## Impact
 
 `helm/charts/bare-metal-storefront` (the payments example and its render test),
-`e2e-tests` (the live stages moved to `helpers/`, new VM and bare-metal live modules,
-the README's topology requirements per domain), `tools/mediation-lane-double` and the
+`e2e-tests` (the live stages moved to `helpers/` and identifying a setup part, new VM
+and bare-metal live modules, a bare-metal setup baseline lane row, the README's topology
+requirements per domain), the bare-metal lane's declaration
+(`domains/bare_metal/storefront/storefront.dev.toml`, `setup = true`, D10), `tools/mediation-lane-double` and the
 shared assertions where D9 corrects them, `docs/bare-metal-seller-quickstart.md`,
 `docs/buyer-quickstart.md`, `docs/operator-handbook.md`, `docs/development/TESTING.md`,
 `docs/development/ROADMAP.md`, and the companions of `settlement-configuration`,
