@@ -439,10 +439,16 @@ def _found(document: Any, path_expr: Any) -> list[Any]:
     return [m.value for m in path_expr.find(document) if m.value is not None]
 
 
+def resolves_per_option(name: str) -> bool:
+    """Whether the filter ``name`` resolves from each settlement option's terms
+    -- a lifecycle field or the option's asset -- rather than by its path."""
+    return name in LIFECYCLE_QUERY_FIELDS or name == "option_asset"
+
+
 def path_values(document: Any, path: str) -> list[Any]:
     """The values the filter path ``path`` yields from ``document``, JSON nulls
-    dropped, exactly as a filter reading it resolves them -- unless the filter is
-    a settlement option's lifecycle field or asset, which resolves per option.
+    dropped, exactly as a filter reading it resolves them -- unless the filter
+    resolves per option (:func:`resolves_per_option`).
 
     A component that keeps values a filter will compare, such as the values RFQ
     search narrows by, reads them through this, so it and the evaluator never
@@ -454,7 +460,7 @@ def path_values(document: Any, path: str) -> list[Any]:
 def _resolve(listing: dict[str, Any], crit: Criterion) -> list[Any]:
     """Resolve the criterion's path, dropping JSON-null matches; a settlement
     option's lifecycle field or asset resolves from each option's terms."""
-    if crit.name in LIFECYCLE_QUERY_FIELDS or crit.name == "option_asset":
+    if resolves_per_option(crit.name):
         values = []
         for option in listing.get("settlement_options", []):
             try:
@@ -543,10 +549,7 @@ def evaluate(listing: dict[str, Any], crit: Criterion) -> bool:
 
 def evaluate_all(listing: dict[str, Any], criteria: list[Criterion]) -> bool:
     """Lifecycle predicates and their asset must match one and the same option."""
-    lifecycle = [
-        c for c in criteria
-        if c.name in LIFECYCLE_QUERY_FIELDS or c.name == "option_asset"
-    ]
+    lifecycle = [c for c in criteria if resolves_per_option(c.name)]
     if not lifecycle:
         return all(evaluate(listing, c) for c in criteria)
     # Include existing mechanism/token option predicates in the correlation;

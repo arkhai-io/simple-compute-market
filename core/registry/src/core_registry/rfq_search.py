@@ -1,4 +1,4 @@
-"""The search values kept beside each RFQ in the database.
+"""RFQ search narrowed in the database by values kept beside each RFQ.
 
 For each path the RFQ declaration's filters read, ``rfq_search_values`` holds the
 values the filter evaluator's own path resolution yields from an RFQ's published
@@ -9,10 +9,15 @@ domain: a new requirement, field or listing schema adds rows, never columns.
 The evaluator is the one definition of what a filter means. These values are
 derived from it and decide nothing, so they may be approximate: a number is a
 binary64 float, rounded to the nearest; one beyond binary64's range is an
-infinity; a boolean is also ``1.0`` or ``0.0``. What they owe is that every value
-a filter could pass is kept, in an order the evaluator's comparison keeps: a
-stored value and a query bound are projected by one map that never decreases
-(:func:`project_number`).
+infinity; a boolean is also ``1.0`` or ``0.0``. A filtered search narrows by
+them to its candidates, a superset of the open RFQs its filters pass, and the
+evaluator decides each candidate over its published body. The superset is the
+one property the values owe, and it holds because every value a filter could
+pass is kept, and a stored value and a query bound are projected by one map that
+never decreases (:func:`project_number`), so a range compared inclusively at the
+float column, its exclusive bounds included, keeps every value the evaluator
+passes. How the database reaches the candidates is its engine's plan, with an
+index on each column by path for it.
 
 Every value is written in the transaction that creates its RFQ, which never
 changes what a filter reads afterwards. ``rfq_search_state`` names the
@@ -29,12 +34,13 @@ from decimal import Decimal
 from typing import Any
 
 from market_core import parse_utc_instant
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import and_, delete, insert, or_, select, update
 from sqlalchemy.orm import Session
 
-from core_registry.api.filter_eval import path_values, resolved_decimal
+from core_registry.api.filter_eval import Criterion, path_values, resolved_decimal, resolves_per_option
 from core_registry.api.filter_spec import FilterDecl
 from core_registry.db.models import Rfq, RfqSearchState, RfqSearchValue
+from core_registry.regions import region_table
 from core_registry.rfq_declaration import RfqDeclaration
 
 __all__ = [
@@ -56,6 +62,11 @@ _INSERT_BATCH = 1_000
 
 #: A search value as its row holds it: ``(path, text_value, number_value, instant_value)``.
 SearchRow = tuple[str, str | None, float | None, datetime | None]
+
+#: The value types whose filters compare in the text column.
+_TEXT_TYPES = ("string", "address", "region")
+#: The value types whose filters compare in the number column.
+_NUMBER_TYPES = ("boolean", "integer", "number", "decimal_text")
 
 
 def project_number(value: object) -> float | None:
@@ -110,7 +121,7 @@ def project_value(value: object, value_type: str) -> tuple[str | None, float | N
     and any other number, which the evaluator's equality may find equal to it.
     """
 
-    if value_type in ("string", "address", "region"):
+    if value_type in _TEXT_TYPES:
         return (value, None, None) if isinstance(value, str) else None
     if value_type == "boolean":
         if isinstance(value, bool):
@@ -158,13 +169,59 @@ def search_rows(document: dict[str, Any], filters: Sequence[FilterDecl]) -> list
 
 class RfqSearch:
     """RFQ search's storage, over the RFQ service's database session and the
-    current declaration: it writes an RFQ's search values and rebuilds them under
-    the current declaration. A write runs in the caller's transaction; the
-    rebuild commits its own."""
+    current declaration: it writes an RFQ's search values, rebuilds them under
+    the current declaration, and narrows a search to its candidates. A write
+    runs in the caller's transaction; the rebuild commits its own."""
 
     def __init__(self, db: Session, declaration: RfqDeclaration) -> None:
         self.db = db
         self.declaration = declaration
+        self._declared = {declared.name: declared for declared in declaration.filters}
+        self._types = _types_by_path(declaration.filters)
+
+    def candidates(self, criteria: Sequence[Criterion], now: datetime) -> list[str]:
+        """The ids of the RFQs open at ``now`` that the search values cannot rule
+        out under ``criteria``, newest first with the RFQ id breaking ties: a
+        superset of those every criterion passes, never omitting one.
+
+        Each criterion narrows by ``rfq_id IN`` the RFQs holding a value it could
+        pass at its path, the same SQL on every database. One that passes an RFQ
+        with no usable value at its path admits those holding none there too. A
+        criterion the values cannot narrow -- an op or a value type they keep
+        nothing for -- narrows nothing, and the evaluator alone decides it.
+        """
+
+        query = select(Rfq.rfq_id).where(Rfq.open_at(now))
+        for criterion in criteria:
+            narrowing = self._narrowing(criterion)
+            if narrowing is not None:
+                query = query.where(narrowing)
+        return list(self.db.scalars(query.order_by(Rfq.created_at.desc(), Rfq.rfq_id)))
+
+    def _narrowing(self, criterion: Criterion) -> Any:
+        declared = self._declared.get(criterion.name)
+        # A settlement option's lifecycle field or asset resolves per option, not
+        # by its path, so its values are not the ones kept here; and the evaluator
+        # decides every criterion on an option's path against one and the same
+        # option when such a criterion is in the search: one option may pass
+        # where values gathered across every option say another fails, so
+        # neither is narrowed.
+        if declared is None or criterion.option_scoped or resolves_per_option(criterion.name):
+            return None
+        holding = _holding(criterion)
+        if holding is None:
+            return None
+        at_path = _values.c.path == declared.path
+        matching = Rfq.rfq_id.in_(select(_values.c.rfq_id).where(at_path, holding))
+        if criterion.on_missing == "fail":
+            return matching
+        # The evaluator passes this criterion where it finds no usable value at
+        # the path. An RFQ holding no row there has none; one holding a row has
+        # one only where every row at the path is of this criterion's type, so a
+        # path another value type reads too is not narrowed.
+        if self._types[declared.path] != [criterion.value_type]:
+            return None
+        return or_(matching, Rfq.rfq_id.not_in(select(_values.c.rfq_id).where(at_path)))
 
     def project(self, rfq_id: str, published: dict[str, Any]) -> None:
         """Write the search values of the RFQ ``rfq_id``, whose published body is
@@ -202,6 +259,52 @@ class RfqSearch:
     def _insert(self, rows: list[dict[str, Any]]) -> None:
         if rows:
             self.db.execute(insert(_values), rows)
+
+
+def _holding(criterion: Criterion) -> Any:
+    """The condition a search value holding something ``criterion`` could pass
+    meets, or ``None`` when the values cannot say.
+
+    A bound or a member is projected by the map that projects stored values, so
+    equal values meet and ordered values keep their order. A range compares its
+    bounds inclusively, whether they are inclusive or exclusive; a bound that is
+    no number, such as a NaN, which every value passes, bounds nothing. A region
+    holds the query's own value, its members and the areas containing it.
+    """
+
+    value_type = criterion.value_type
+    if criterion.op == "in":
+        members = criterion.values or ()
+        if value_type == "region":
+            table = region_table()
+            found = set().union(*(table.matched_by(member) for member in members if isinstance(member, str)))
+            return _values.c.text_value.in_(sorted(found))
+        if value_type in _TEXT_TYPES:
+            return _values.c.text_value.in_([member for member in members if isinstance(member, str)])
+        if value_type in _NUMBER_TYPES:
+            projected = (project_number(member) for member in members)
+            return _values.c.number_value.in_([number for number in projected if number is not None])
+        if value_type == "utc_instant":
+            projected_instants = (project_instant(member) for member in members)
+            return _values.c.instant_value.in_([instant for instant in projected_instants if instant is not None])
+        return None
+    bounds = criterion.range_
+    if bounds is not None:
+        if value_type in _NUMBER_TYPES:
+            column, project = _values.c.number_value, project_number
+        elif value_type == "utc_instant":
+            column, project = _values.c.instant_value, project_instant
+        else:
+            return None
+        conditions = [column.is_not(None)]
+        low = None if bounds.min is None else project(bounds.min)
+        high = None if bounds.max is None else project(bounds.max)
+        if low is not None:
+            conditions.append(column >= low)
+        if high is not None:
+            conditions.append(column <= high)
+        return and_(*conditions)
+    return None
 
 
 def _value_rows(rfq_id: str, rows: Iterable[SearchRow]) -> list[dict[str, Any]]:

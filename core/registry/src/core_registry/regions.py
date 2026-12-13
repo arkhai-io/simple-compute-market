@@ -73,6 +73,13 @@ class RegionTable:
             return True
         return document in self.members.get(query, ()) or query in self.members.get(document, ())
 
+    def matched_by(self, query: str) -> frozenset[str]:
+        """Every document region ``query`` finds, as :meth:`matches` decides: the
+        query itself, its members, and the areas containing it."""
+
+        containing = {area for area, members in self.members.items() if query in members}
+        return frozenset({query} | self.members.get(query, frozenset()) | containing)
+
 
 @lru_cache(maxsize=1)
 def region_table() -> RegionTable:
