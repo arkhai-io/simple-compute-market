@@ -17,7 +17,9 @@ pass is kept, and a stored value and a query bound are projected by one map that
 never decreases (:func:`project_number`), so a range compared inclusively at the
 float column, its exclusive bounds included, keeps every value the evaluator
 passes. How the database reaches the candidates is its engine's plan, with an
-index on each column by path for it.
+index on each column by path for it. Text is indexed by its key
+(:func:`text_key`), a digest a PostgreSQL index entry holds whatever the text's
+length, and a member is matched by its key and its text both.
 
 Every value is written in the transaction that creates its RFQ, which never
 changes what a filter reads afterwards. ``rfq_search_state`` names the
@@ -30,6 +32,7 @@ declaration it serves, for every stored RFQ.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
@@ -53,6 +56,7 @@ __all__ = [
     "project_number",
     "project_value",
     "search_rows",
+    "text_key",
 ]
 
 _values = RfqSearchValue.__table__
@@ -70,6 +74,16 @@ SearchRow = tuple[str, str | None, float | None, datetime | None]
 _TEXT_TYPES = ("string", "address", "region")
 #: The value types whose filters compare in the number column.
 _NUMBER_TYPES = ("boolean", "integer", "number", "decimal_text")
+
+
+def text_key(text: str) -> str:
+    """The key ``text`` is indexed by: the SHA-256 hex digest of its UTF-8 bytes.
+
+    A text value has no bound, and a PostgreSQL B-tree entry holds about 2.7 KB,
+    so the text column is indexed by this fixed-length key instead. Two texts
+    sharing a key would only add a candidate, which the evaluator decides."""
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def project_number(value: object) -> float | None:
@@ -281,9 +295,9 @@ def _holding(criterion: Criterion) -> Any:
         if value_type == "region":
             table = region_table()
             found = set().union(*(table.matched_by(member) for member in members if isinstance(member, str)))
-            return _values.c.text_value.in_(sorted(found))
+            return _text_in(sorted(found))
         if value_type in _TEXT_TYPES:
-            return _values.c.text_value.in_([member for member in members if isinstance(member, str)])
+            return _text_in([member for member in members if isinstance(member, str)])
         if value_type in _NUMBER_TYPES:
             projected = (project_number(member) for member in members)
             return _values.c.number_value.in_([number for number in projected if number is not None])
@@ -310,8 +324,25 @@ def _holding(criterion: Criterion) -> Any:
     return None
 
 
+def _text_in(members: list[str]) -> Any:
+    """A text value equal to one of ``members``: by its key, which the index
+    holds, and by its text."""
+
+    return and_(
+        _values.c.text_key.in_([text_key(member) for member in members]),
+        _values.c.text_value.in_(members),
+    )
+
+
 def _value_rows(rfq_id: str, rows: Iterable[SearchRow]) -> list[dict[str, Any]]:
     return [
-        {"rfq_id": rfq_id, "path": path, "text_value": text, "number_value": number, "instant_value": instant}
+        {
+            "rfq_id": rfq_id,
+            "path": path,
+            "text_value": text,
+            "text_key": None if text is None else text_key(text),
+            "number_value": number,
+            "instant_value": instant,
+        }
         for path, text, number, instant in rows
     ]

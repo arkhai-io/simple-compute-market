@@ -52,7 +52,7 @@ from core_registry.rfq_declaration import (
     current_rfq_declaration,
     derive_rfq_declaration,
 )
-from core_registry.rfq_search import RfqSearch, search_rows
+from core_registry.rfq_search import RfqSearch, search_rows, text_key
 from core_registry.rfqs import RfqLimits, Rfqs
 from tests.integration.conftest import configure_startup, new_keyset_text
 
@@ -168,6 +168,26 @@ def _with_added_requirement(name: str = ADDED_REQUIREMENT) -> RfqDeclaration:
     return derive_rfq_declaration(spec.model_copy(update={"listing_shape": shape}))
 
 
+#: The seed a long text is drawn under, fixed so a failure reproduces.
+LONG_TEXT_SEED = 20261213
+
+
+def _with_unbounded_asset() -> RfqDeclaration:
+    """The declaration a filter specification whose asking-rate asset is any
+    string yields: its RFQs' ``target_rate.asset`` has no length bound."""
+    spec = get_loaded_spec()
+    shape = copy.deepcopy(spec.listing_shape)
+    shape["properties"]["pricing"]["properties"]["asking_rate"]["properties"]["asset"] = {"type": "string"}
+    return derive_rfq_declaration(spec.model_copy(update={"listing_shape": shape}))
+
+
+def _long_text(length: int = 4_000) -> str:
+    """Letters and digits drawn under a fixed seed, so the text does not
+    compress below a PostgreSQL index entry's limit, about 2.7 KB."""
+    rng = random.Random(LONG_TEXT_SEED)
+    return "".join(rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") for _ in range(length))
+
+
 # -- At create -------------------------------------------------------------------
 
 
@@ -225,6 +245,36 @@ def test_a_requirement_with_the_longest_name_is_stored_and_found(registry_author
         assert (path, None, 40.0, None) in _rows(session, stating)
         found = _service(session, extended).search({f"{name}_min": "40"}, etag=None, limit=50, offset=0)
         assert [item["rfq_id"] for item in found["items"]] == [stating] and found["count"] == 1
+
+
+def test_a_text_value_beyond_an_index_entry_is_stored_found_and_rebuilt(registry_authority, db_sessions) -> None:
+    """A text a filter reads longer than a PostgreSQL index entry holds is kept,
+    keyed, on either database: the create, a search by it and a rebuild over it
+    all complete."""
+    unbounded = _with_unbounded_asset()
+    asset = _long_text()
+
+    def rate(stated: str) -> dict:
+        return {"target_rate": {"amount": "18.50", "asset": stated, "period": "hour"}}
+
+    with db_sessions() as session:
+        stating = _create(session, registry_authority, rate(asset), unbounded)
+        _create(session, registry_authority, rate("USD"), unbounded)
+
+        def found() -> list[str]:
+            answer = _service(session, unbounded).search({"target_rate_asset": asset}, etag=None, limit=50, offset=0)
+            assert answer["count"] == len(answer["items"])
+            return [item["rfq_id"] for item in answer["items"]]
+
+        keyed = select(_values.c.text_key).where(_values.c.rfq_id == stating, _values.c.text_value == asset)
+        assert session.execute(keyed).scalar_one() == text_key(asset)
+        assert found() == [stating]
+
+        _mark(session, None)
+        assert RfqSearch(session, unbounded).rebuild_if_stale() == 2
+
+        assert ("$.target_rate.asset", asset, None, None) in _rows(session, stating)
+        assert found() == [stating]
 
 
 # -- The rebuild -----------------------------------------------------------------

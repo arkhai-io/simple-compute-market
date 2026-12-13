@@ -8,6 +8,11 @@ requirement, field or listing schema adds rows, never columns; and it names no
 declaration, since a registry serves one. A value here is derived from the
 filter evaluator's reading and never decides a match.
 
+Text is indexed by ``text_key``, the SHA-256 of the text's UTF-8 bytes in hex,
+not by the text itself: a PostgreSQL B-tree entry holds about 2.7 KB, and a text
+value a listing schema admits has no bound, so an index on the text would refuse
+a long value's row.
+
 ``rfq_search_state`` is one row, seeded here, naming the declaration ETag the
 rows were built under, null until they are first built. No revision can build
 them: the migration command reads only the database location and log level,
@@ -38,10 +43,11 @@ def upgrade() -> None:
         sa.Column("rfq_id", sa.String(64), sa.ForeignKey("rfqs.rfq_id"), nullable=False),
         sa.Column("path", sa.String(256), nullable=False),
         sa.Column("text_value", sa.Text(), nullable=True),
+        sa.Column("text_key", sa.String(64), nullable=True),
         sa.Column("number_value", sa.Double(), nullable=True),
         sa.Column("instant_value", sa.DateTime(), nullable=True),
     )
-    op.create_index("idx_rfq_search_values_text", "rfq_search_values", ["path", "text_value"])
+    op.create_index("idx_rfq_search_values_text", "rfq_search_values", ["path", "text_key"])
     op.create_index("idx_rfq_search_values_number", "rfq_search_values", ["path", "number_value"])
     op.create_index("idx_rfq_search_values_instant", "rfq_search_values", ["path", "instant_value"])
     op.create_index("idx_rfq_search_values_rfq_id", "rfq_search_values", ["rfq_id"])

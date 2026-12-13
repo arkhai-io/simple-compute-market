@@ -93,8 +93,8 @@ Rejected:
 
 ### D3 — One fixed table of search values, written and narrowed by Python
 
-`rfq_search_values (rfq_id, path, text_value, number_value, instant_value)`, created by one
-migration and never altered for a field or a domain: a new requirement, a new
+`rfq_search_values (rfq_id, path, text_value, text_key, number_value, instant_value)`, created
+by one migration and never altered for a field or a domain: a new requirement, a new
 registry-owned field, or another domain's listing schema adds rows, never columns or tables.
 For each distinct path among the declaration's filters, the registry stores the values the
 evaluator's own path resolution yields from the RFQ's published body, each typed as that
@@ -128,10 +128,10 @@ the rows are:
 | `$.target_rate.period` | `hour` | | |
 
 `start_window.earliest`, which no filter reads, has no row. The table is indexed on
-`(path, text_value)`, `(path, number_value)`, `(path, instant_value)` and `rfq_id`. The deadline
-worker's purge deletes an RFQ's rows before the RFQ, as it deletes the RFQ's other children; a
-declared cascade is not relied on, since the registry's SQLite connections do not enforce
-foreign keys (11 F1).
+`(path, text_key)`, `(path, number_value)`, `(path, instant_value)` and `rfq_id`, where
+`text_key` is a digest of `text_value` (D10). The deadline worker's purge deletes an RFQ's rows
+before the RFQ, as it deletes the RFQ's other children; a declared cascade is not relied on,
+since the registry's SQLite connections do not enforce foreign keys (11 F1).
 
 A number, a stored value and a query bound alike, is projected by one map that never
 decreases: a value within binary64's range rounds to the nearest float, and one beyond the
@@ -245,7 +245,8 @@ column in an additive migration. Rejected: adding it now, unused.
   exclusive, `on_missing` both ways, `strict.` overrides, a boolean in a range, an integer beyond
   64 bits, an integer and a decimal beyond binary64's range both stored and as a bound,
   decimals beside a bound, and values whose type stopped matching after the declaration
-  changed; and a create and a startup rebuild over RFQs stating values beyond binary64.
+  changed; and a create and a startup rebuild over RFQs stating values beyond binary64, and over
+  an RFQ stating a text beyond a PostgreSQL index entry (D10).
 - **Search behaviour**, application integration through the typed client: the existing RFQ
   search cases keep passing, a registry restarted under a changed filter specification
   rebuilds the rows before any RFQ route answers, and an RFQ the deadline worker purges leaves
@@ -274,9 +275,27 @@ refusing startup naming the property as it refuses a name that is no identifier,
 derived path is at most 79 characters and the table keeps D3's form. Rejected: an unbounded
 path with a digest column indexed in its place, which admits any name at the cost of a column
 and a predicate only that edge needs; and an unbounded path alone, which moves the limit to
-PostgreSQL's B-tree entry size, about 2.7 KB, without removing it. An enumerated requirement's
-values are not bounded: a value beyond that entry size could not be indexed in
-`(path, text_value)` on PostgreSQL; no listing schema states one.
+PostgreSQL's B-tree entry size, about 2.7 KB, without removing it. A text value is not bounded;
+D10 indexes it by a digest instead.
+
+### D10 — Text is indexed by its digest
+
+A PostgreSQL B-tree entry holds about 2.7 KB, and a text value a filter reads has no bound: an
+enumerated requirement's values are the listing schema's, and `target_rate.asset` is the
+listing's asking-rate asset as its schema declares it, which a forked schema may leave any
+string. Indexed as `(path, text_value)`, an RFQ stating a text beyond that size passed its
+declaration's check and then failed to be created on PostgreSQL, and a rebuild over one
+stored before would stop the registry's startup (28 F1). `rfq_search_values` holds beside
+`text_value` its key, `text_key`, the SHA-256 of its UTF-8 bytes in hex, computed in Python
+as the row is written, and is indexed on `(path, text_key)` in place of `(path, text_value)`.
+A text or region criterion narrows by `text_key IN` its members' keys and `text_value IN` its members,
+the same SQL on both databases; two texts sharing a key would only add a candidate, which the
+evaluator decides (D2), so the superset holds. Every text an admitted schema allows is stored,
+found and rebuilt, and the declaration's contract is unchanged. Rejected: a bound on a text's
+length in the declaration, which would push a storage limit into the RFQ's contract, need a
+check at the RFQ body for a schema the derivation cannot read a length from, and leave a
+rebuild over RFQs stored before exposed; and recording the limit as a fact, which leaves an
+admitted schema's RFQs unstorable.
 
 ### Implementation cadence
 
@@ -302,5 +321,6 @@ PostgreSQL variant and none skipped.
 | D3, D4, D5, D7 | `openspec/specs/buyer-compute-rfqs/spec.md` and its `architecture.md`, a new "Search in the database" |
 | D6 | `docs/development/ROADMAP.md`, Goal 9's gap table, split at the design review's triage (11 F5); `openspec/changes/README.md`, Goal 9's campaign, whose row for `name-listing-regions-by-code` lands with its proposal |
 | D9 | `openspec/specs/buyer-compute-rfqs/spec.md`, "The RFQ declaration is derived from the listing schema", by the archive's merge of the delta; `openspec/specs/buyer-compute-rfqs/architecture.md`, "The declaration derived from the listing schema" |
+| D10 | `openspec/specs/buyer-compute-rfqs/architecture.md`, "Search in the database", its account of the table's indexes |
 | D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, "Search narrowing" |
 | Goal 9 | `docs/development/ROADMAP.md`, Goal 9: the accepted limitation on search lifted |

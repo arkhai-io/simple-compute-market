@@ -1,14 +1,15 @@
 """The projection of a value into the column RFQ search keeps it in.
 
 Unit: the pure maps from a value a filter reads, or a query bound, to the text,
-number or instant column, and from a published RFQ body to its search rows, with
-no database. A search narrowed by the rows keeps every RFQ the evaluator passes
+number or instant column, from a text to the key the text column is indexed
+by, and from a published RFQ body to its search rows, with no database. A search narrowed by the rows keeps every RFQ the evaluator passes
 only because the number map never decreases, so that is proven over a generated
 sequence spanning binary64's range and beyond it, under a fixed seed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
 import sys
@@ -19,7 +20,7 @@ import pytest
 
 from core_registry.api.filter_spec import FilterDecl
 from core_registry.rfq_declaration import current_rfq_declaration
-from core_registry.rfq_search import project_instant, project_number, project_value, search_rows
+from core_registry.rfq_search import project_instant, project_number, project_value, search_rows, text_key
 
 #: The generated sequence's seed, fixed so a failure reproduces.
 SEED = 20261213
@@ -185,3 +186,15 @@ def test_a_path_read_under_two_value_types_keeps_each_type_s_rows() -> None:
     assert search_rows({"amount": "18.50"}, filters) == [("$.amount", "18.50", None, None), ("$.amount", None, 18.5, None)]
     assert search_rows({"amount": 18.5}, filters) == [("$.amount", None, 18.5, None)]
     assert search_rows({"amount": None}, filters) == []
+
+
+@pytest.mark.parametrize("text", ["", "H100", "\u00e9t\u00e9", "x" * 100_000])
+def test_every_text_has_a_key_of_64_hex_digits(text) -> None:
+    key = text_key(text)
+
+    assert len(key) == 64 and set(key) <= set("0123456789abcdef")
+
+
+def test_a_key_is_the_sha_256_of_the_text_s_utf_8_bytes() -> None:
+    assert text_key("H100") == hashlib.sha256(b"H100").hexdigest()
+    assert text_key("\u00e9t\u00e9") == hashlib.sha256("\u00e9t\u00e9".encode("utf-8")).hexdigest()

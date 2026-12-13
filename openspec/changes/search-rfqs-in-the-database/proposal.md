@@ -94,6 +94,7 @@ The engineering guidance gains a principle (D2).
 - D9: the bound on a requirement's name to `buyer-compute-rfqs`' spec, "The RFQ declaration is
   derived from the listing schema", and the companion's "The declaration derived from the
   listing schema".
+- D10: the text column indexed by its digest to the companion, "Search in the database".
 - Goal 9: the lifted limitation to `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request
   compute and be introduced to sellers who can supply it": its current state, this change's gap
   row and its accepted limitation.

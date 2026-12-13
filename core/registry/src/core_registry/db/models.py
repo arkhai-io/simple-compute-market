@@ -361,7 +361,8 @@ class RfqSearchValue(Base):
     """One RFQ search value: a value the filter evaluator's path resolution
     yields at ``path`` from an RFQ's published body, in the column its filter's
     value type compares it in. It is derived from the evaluator's reading and
-    never decides a match.
+    never decides a match. Text is indexed by ``text_key``, the SHA-256 hex of
+    its UTF-8 bytes, since a PostgreSQL index entry cannot hold a long text.
 
     The rows carry no foreign-key cascade the purge relies on: the registry's
     SQLite connections enforce no foreign key, so the purge deletes them itself."""
@@ -372,11 +373,12 @@ class RfqSearchValue(Base):
     rfq_id = Column(String(64), ForeignKey("rfqs.rfq_id"), nullable=False)
     path = Column(String(256), nullable=False)
     text_value = Column(Text, nullable=True)
+    text_key = Column(String(64), nullable=True)
     number_value = Column(Double, nullable=True)
     instant_value = Column(DateTime, nullable=True)
 
     __table_args__ = (
-        Index("idx_rfq_search_values_text", "path", "text_value"),
+        Index("idx_rfq_search_values_text", "path", "text_key"),
         Index("idx_rfq_search_values_number", "path", "number_value"),
         Index("idx_rfq_search_values_instant", "path", "instant_value"),
         Index("idx_rfq_search_values_rfq_id", "rfq_id"),
