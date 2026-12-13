@@ -1,7 +1,9 @@
 """The bare-metal chart passes its config through and adds only what its release knows.
 
-Each test renders the chart with ``examples/production-values.yaml`` and an
-overlay, and reads the rendered ``storefront.json`` back with ``json``.
+Each test renders the chart with ``examples/production-values.yaml``, the
+Alkahest example, and an overlay, or, under "the payments example", with
+``examples/payments-values.yaml``, and reads the rendered ``storefront.json``
+back with ``json``.
 Standard library only: overlays are written as JSON, which is YAML, and Helm
 merges an overlay into the values key by key and replaces lists; a key the
 overlay sets to ``None`` is removed, by the chart where Helm's merge keeps it.
@@ -883,6 +885,181 @@ def test_the_rendered_document_loads_with_the_storefront_loader() -> None:
         "no settlement mechanism is enabled under [Settlement]",
         "no site to publish from",
     ], refused["problems"]
+
+
+# --- the payments example ---------------------------------------------------
+
+
+PAYMENTS_EXAMPLE = CHART / "examples" / "payments-values.yaml"
+#: The minimum filing window a representative dispute authority advertises: the
+#: fourteen days of the Arkhai mediation contract's default authority description.
+AUTHORITY_MINIMUM_WINDOW = 14 * 86400
+
+
+def test_the_payments_example_offers_on_demand_and_spot_with_a_setup_charge() -> None:
+    """The example settles in arkhai.payments.v1 alone, in live mode, declaring
+    rate servicing for `charged` and `returned` with a setup charge, under a
+    finite default listing horizon, and states two recurring clauses —
+    on-demand, and spot with the seller's notice — each pricing a setup amount,
+    whose payments clause sets a delivery deadline and a dispute window covering
+    it plus a fourteen-day minimum filing window. It sets no time source, so the
+    release runs on wall time, and states no secret and nothing of Alkahest."""
+    manifest = _ok(_render(values=PAYMENTS_EXAMPLE))
+    config = _assert_configuration_files(manifest, overlay="bare-metal-storefront-runtime")
+
+    settlement = config["Settlement"]
+    assert settlement["priority"] == ["arkhai.payments.v1"]
+    assert sorted(settlement) == ["arkhai_payments", "priority", "rate_servicing", "schema_version"]
+    assert settlement["arkhai_payments"]["enabled"] is True
+    assert settlement["arkhai_payments"]["livemode"] is True
+    assert settlement["rate_servicing"] == {
+        "arkhai_payments": {"treatments": ["charged", "returned"], "setup": True}
+    }
+    assert config["pricing"]["default_max_duration_seconds"] == 86400
+    clauses = config["pricing"]["settlements"]
+    assert [clause["recurring"].get("payee_notice_seconds") for clause in clauses] == [None, 120]
+    for clause in clauses:
+        assert clause["mechanism"] == "arkhai.payments.v1"
+        assert int(clause["recurring"]["setup_amount"]) > 0, clause
+        terms = clause["mechanism_input"]
+        assert terms["dispute_window_seconds"] >= (
+            terms["delivery_deadline_seconds"] + AUTHORITY_MINIMUM_WINDOW
+        ), terms
+    assert not any(key.lower() == "time" for key in config), sorted(config)
+    assert "Wallet" not in config and "Chains" not in config
+    assert "api_key" not in json.dumps(config) and "DisputeCredential" not in json.dumps(config)
+    assert "tests/payments-check-test.yaml" in manifest
+
+
+def test_the_payments_example_passes_the_storefront_startup_check() -> None:
+    """`deployment-state`'s "The payments example is rendered": the rendered
+    document loads with the storefront's own loader, its startup refusal finds
+    nothing, and both clauses compile, which shows it publishable, not that the
+    storefront starts on it, since the runtime also needs the credential and the
+    overlay's payments key."""
+    python = os.environ.get("BARE_METAL_STOREFRONT_PYTHON")
+    if not python:
+        print("skip: BARE_METAL_STOREFRONT_PYTHON unset; the storefront startup check did not run")
+        return
+    config = _config(_ok(_render(values=PAYMENTS_EXAMPLE)))
+    loaded = _loaded(config, python)
+
+    assert loaded["problems"] == [], loaded["problems"]
+    assert loaded["principal"] == config["Identity"]["principal"]
+    assert loaded["registries"] == config["registry"]["urls"]
+    assert loaded["clauses"] == 2
+    assert loaded["sites"] == [["site-a", "site_a_authority"]]
+
+
+# Publishes the loaded configuration's clauses through the per-clause step the
+# bare-metal storefront's settlement composition runs for each listing, wired as
+# that composition wires it: its settlement registry and the declaration it
+# resolves, the payments kit's rate helpers, the configured default
+# premature-stop penalty, against a representative dispute authority advertising
+# a fourteen-day minimum filing window, under the configuration's own default
+# listing bounds — the horizon a pool with no override of its own publishes
+# under — and no pool deadline, so each clause's own deadline publishes; at a
+# fixed instant. Prints each option's terms and every refusal.
+_PUBLICATION_PROBE = """
+import json, warnings; warnings.simplefilter('ignore')
+from datetime import datetime, timezone
+from market_arkhai_payments.presets import payments_rate_wiring
+from market_core.schemas import SettlementOption
+from market_deal_lifecycle.configuration import DisputeEntry
+from market_settlement_runtime import MechanismReadiness
+from market_settlement_runtime.rate_publication import ClausePublication
+from market_settlement_runtime.rate_servicing import option_treatments
+from arkhai_bare_metal_storefront.config import load_storefront_settings
+from arkhai_bare_metal_storefront.pool_overrides import compile_publication_clauses
+from arkhai_bare_metal_storefront.settlement_composition import build_bare_metal_settlement_registry
+authority = DisputeEntry.model_validate({
+    "interface": "arkhai.mediation.v1", "origin": "https://mediation.example.com",
+    "account": "00000000-0000-4000-8000-0000000000dd",
+    "record_key": "ed25519:" + "R" * 42 + "A", "params": {},
+    "advertisement": {"mechanisms": ["arkhai.payments.v1"],
+                      "minimum_dispute_window_seconds": MINIMUM_WINDOW,
+                      "minimum_case_hold_seconds": None},
+})
+settings = load_storefront_settings()
+registry = build_bare_metal_settlement_registry()
+config = registry.resolve(settings.settlement, role="seller")
+helpers, _ = payments_rate_wiring(lambda: (authority,))
+step = ClausePublication(
+    registry=registry, config=config, servicing=config.rate_servicing, helpers=helpers,
+    authorities=(authority,), dispute_interfaces=frozenset({"arkhai.mediation.v1"}),
+    compute=True, default_penalty_periods=settings.pricing.default_premature_stop_penalty_periods,
+    clock=lambda: datetime(2027, 1, 1, tzinfo=timezone.utc),
+)
+ready = MechanismReadiness(mechanism="arkhai.payments.v1", configured=True, enabled=True, ready=True)
+refusals, options = [], []
+for clause in compile_publication_clauses(settings.pricing.settlements):
+    artifacts = step.publish(
+        ready, clause, resources={}, delivery_deadline=lambda: None,
+        max_duration_seconds=settings.pricing.default_max_duration_seconds,
+        available_until_utc=settings.pricing.default_available_until_utc,
+        diagnose=refusals.append,
+    )
+    for item in artifacts.settlement_options:
+        option = SettlementOption.model_validate(item)
+        lifecycle = option.lifecycle
+        options.append({
+            "entitlements": sorted(lifecycle["early_termination"]["entitlements"]),
+            "setup_amount": option.settlement.get("setup_amount"),
+            "delivery_deadline_seconds": lifecycle.get("delivery_deadline_seconds"),
+            "dispute_window_seconds": lifecycle["adjudication"]["dispute_window_seconds"],
+            "treatments": sorted(option_treatments(option)),
+        })
+print(json.dumps({"options": options, "refusals": refusals}))
+""".replace("MINIMUM_WINDOW", str(AUTHORITY_MINIMUM_WINDOW))
+
+
+def _published(config: dict, python: str) -> dict:
+    """The options and refusals ``_PUBLICATION_PROBE`` reports for one rendered
+    document, read with the storefront's own loader where the pod reads it."""
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("STOREFRONT_")}
+    with tempfile.TemporaryDirectory() as home:
+        directory = Path(home) / "arkhai"
+        directory.mkdir()
+        (directory / "storefront.json").write_text(json.dumps(config))
+        loaded = subprocess.run(
+            [python, "-c", _PUBLICATION_PROBE],
+            env={**environment, "XDG_CONFIG_HOME": home},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    assert loaded.returncode == 0, loaded.stderr[-3000:]
+    return json.loads(loaded.stdout.strip().splitlines()[-1])
+
+
+def test_the_payments_example_publishes_both_recurring_options_with_a_setup_charge() -> None:
+    """`deployment-state`'s "The payments example publishes both recurring
+    options with a setup charge": an on-demand option, entitling the payer
+    alone, and a spot one, entitling the seller too, each carrying the clause's
+    setup amount, promising its delivery deadline, covering it plus the
+    authority's minimum filing window for disputes, and naming only the
+    `charged` and `returned` treatments, with nothing refused."""
+    python = os.environ.get("BARE_METAL_STOREFRONT_PYTHON")
+    if not python:
+        print("skip: BARE_METAL_STOREFRONT_PYTHON unset; the storefront publication check did not run")
+        return
+    config = _config(_ok(_render(values=PAYMENTS_EXAMPLE)))
+    published = _published(config, python)
+
+    assert published["refusals"] == [], published["refusals"]
+    clauses = config["pricing"]["settlements"]
+    assert published["options"] == [
+        {
+            "entitlements": entitlements,
+            "setup_amount": clause["recurring"]["setup_amount"],
+            "delivery_deadline_seconds": clause["mechanism_input"]["delivery_deadline_seconds"],
+            "dispute_window_seconds": clause["mechanism_input"]["dispute_window_seconds"],
+            "treatments": ["charged", "returned"],
+        }
+        for entitlements, clause in zip((["payer"], ["payee", "payer"]), clauses, strict=True)
+    ], published["options"]
+    for option in published["options"]:
+        assert option["dispute_window_seconds"] >= option["delivery_deadline_seconds"] + AUTHORITY_MINIMUM_WINDOW
 
 
 def main() -> int:

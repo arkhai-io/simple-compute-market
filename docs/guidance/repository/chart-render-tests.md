@@ -59,8 +59,12 @@ gives obtaining one).
   when `domains/bare_metal/storefront/.venv` exists (`make
   init-bare-metal-storefront`; both targets build the wheelhouse first, and `make
   init` runs both): bare metal's loader, startup
-  refusal, clause compilation, and site binding over the example's rendered
-  document, and the refusal over the defaults'. That shows a rendered configuration
+  refusal, clause compilation, and site binding over its Alkahest example's
+  rendered document, and the refusal over the defaults'; and over its payments
+  example, `helm/charts/bare-metal-storefront/examples/payments-values.yaml`, the
+  startup refusal, which accepts the render, and the example's recurring clauses
+  derived as the VM example's are, publishing an on-demand and a spot option, each
+  with its clause's setup amount, delivery deadline and `charged` and `returned`. That shows a rendered configuration
   is publishable, not that the storefront starts on it, since the runtime also needs
   the credential, the overlay's wallet key, a writable database, and chain clients.
   Without its interpreter each check reports a skip. No CI job has both Helm and

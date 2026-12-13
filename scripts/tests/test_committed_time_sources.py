@@ -153,6 +153,7 @@ def test_every_checked_file_exists_and_each_family_is_found():
 
     assert missing == []
     assert {
+        REPO_ROOT / "helm/charts/bare-metal-storefront/examples/payments-values.yaml",
         REPO_ROOT / "helm/charts/bare-metal-storefront/examples/production-values.yaml",
         REPO_ROOT / "helm/charts/storefront/examples/production-values.yaml",
     } <= set(chart_examples())

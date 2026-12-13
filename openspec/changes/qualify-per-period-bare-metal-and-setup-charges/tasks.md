@@ -21,7 +21,7 @@ and spot" (`deployment-state`, added) and its three scenarios. Touches the examp
 `helm/charts/bare-metal-storefront/Chart.yaml`, `helm/Chart.yaml` and
 `scripts/tests/test_committed_time_sources.py`.
 
-- [ ] 1.1 Write the example: the VM example's configuration block
+- [x] 1.1 Write the example: the VM example's configuration block
   (`helm/charts/storefront/examples/production-values.yaml`) in the bare-metal chart's
   values shape — `arkhai.payments.v1` alone in live mode with its `service_identity`,
   `rate_servicing.arkhai_payments` with `[charged, returned]` and `setup: true`, a
@@ -37,11 +37,24 @@ and spot" (`deployment-state`, added) and its three scenarios. Touches the examp
   `scripts/tests/test_committed_time_sources.py` lists the example among the chart
   examples and passes (`make test-release-tooling
   TESTS=scripts/tests/test_committed_time_sources.py`).
-- [ ] 1.2 Render it and run the bare-metal storefront's own loader and startup check over
+  Done: `helm/charts/bare-metal-storefront/examples/payments-values.yaml`, D13's
+  values (USD 4.00 an hour, a USD 50.00 setup charge, a one-hour delivery deadline, a
+  fifteen-day dispute window), with `tests.paymentsAccount` so the payments check pod
+  renders. Chart 0.5.0 → 0.5.1, umbrella 0.7.0 → 0.7.1 and its dependency entry, patch
+  steps as the VM example's addition took. Unit: `test_committed_time_sources.py`, 5
+  passed, the example listed among the chart examples.
+- [x] 1.2 Render it and run the bare-metal storefront's own loader and startup check over
   the rendered configuration under `BARE_METAL_STOREFRONT_PYTHON`, as the test does for
   the Alkahest example (scenario "The payments example is rendered"). Verify (unit, the
   chart render tests): the render succeeds and the startup check reports no problem.
-- [ ] 1.3 The publication check: from the rendered example's loaded configuration,
+  Done: `test_the_payments_example_offers_on_demand_and_spot_with_a_setup_charge`
+  (the rendered document, no `[Time]`, no secret, no Alkahest) and
+  `test_the_payments_example_passes_the_storefront_startup_check` (loader, startup
+  refusal, both clauses compiled, the site bound), chart render tests — static
+  configuration tests (`docs/guidance/repository/static-configuration-tests.md`) — run
+  with `BARE_METAL_STOREFRONT_PYTHON` set to the bare-metal storefront's environment,
+  passed.
+- [x] 1.3 The publication check: from the rendered example's loaded configuration,
   derive its recurring clauses through the bare-metal storefront's publication path
   against a representative dispute authority advertising a fourteen-day minimum filing
   window, under the example's own listing horizon, as the VM chart's publication probe
@@ -50,13 +63,35 @@ and spot" (`deployment-state`, added) and its three scenarios. Touches the examp
   delivery deadline, a dispute window covering it plus the minimum filing window, and
   `charged` and `returned`, no clause refused (scenario "The payments example publishes
   both recurring options with a setup charge"). Verify (unit, the chart render tests).
-- [ ] 1.4 Verify the section: `make -C helm test-render` with
+  Done: `test_the_payments_example_publishes_both_recurring_options_with_a_setup_charge`
+  publishes through `ClausePublication` wired as `BareMetalStorefrontSettlementComposition`
+  wires it (its registry, the resolved declaration, the payments kit's helpers, the
+  configured default penalty), not through the composition's async
+  `publication_payload`, which needs a listing candidate and readiness resources, so
+  the probe holds that wiring by copying the composition's construction, as the VM
+  chart's probe does; chart render test with the interpreter set, passed: two options,
+  each with its clause's `setup_amount`, deadline and window. The scenario "The Alkahest
+  example is unchanged" rests on the Alkahest example's existing render, loader and
+  startup tests, which pass unchanged; the payments example is a separate file, so no
+  test of its own could show it altering the Alkahest one. Outside the plan:
+  `docs/guidance/repository/chart-render-tests.md`'s paragraph on the bare-metal render
+  test now names the payments example's checks.
+- [x] 1.4 Verify the section: `make -C helm test-render` with
   `BARE_METAL_STOREFRONT_PYTHON` set (`make init-bare-metal-storefront`), the Alkahest
   example's existing render checks passing unchanged (scenario "The Alkahest example is
   unchanged"), and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; no
   pipeline lane or Helm scenario deploys a chart example, and none is owed: the render
   test's startup and publication checks are the example's evidence.
+  Done: `make -C helm test-render`, exit 0, every bare-metal and VM render test `ok`
+  with both storefront interpreters set, the Alkahest example's tests unchanged and
+  passing; `change-workflow run pre-commit`, passed (every suite, the packaging check,
+  the change's strict validation and the repository's checks). End-to-end: none, as
+  planned.
+  Handoff: the fresh-context check's findings were taken — the duplicating Alkahest test
+  dropped, `chart-render-tests.md` updated, the notes' test level corrected to the chart
+  render tests. `chart-render-tests.md` is repository guidance, so closeout's guidance
+  placement (11.10) reads that edit too.
 
 ## 2. The bare-metal setup baseline lane row
 
