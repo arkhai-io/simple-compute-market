@@ -34,7 +34,7 @@ the code imports carries its language's tag.
 | Tag | Kind | Description |
 |---|---|---|
 | `engineering` | layer | Holds in a repository that uses neither the change workflow nor OpenSpec |
-| `documentation` | topic | Permanent documents: the kind of material each holds, current state, provenance, citations, maintaining written rules |
+| `documentation` | topic | Permanent documents: the kind of material each holds, current state, provenance, citations and relative links, maintaining written rules |
 | `comments` | topic | Comments and docstrings: what they say and what they never say |
 | `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
