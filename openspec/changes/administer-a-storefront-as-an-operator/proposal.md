@@ -47,7 +47,10 @@ convenience.
   the storefront through its own operations (D5). The administrator operations for the
   seller's own acts are recorded as an unowned gap.
 - **Several administrators on every storefront.** VM, bare metal and API credits admit any
-  number of administrator subjects, each with one or two principals (D9).
+  number of administrator subjects, each with one or two principals, and refuse a principal
+  named under two subjects. API credits moves from its flat `[identity.admin_principals]`
+  list to bare metal's `[identity.administrators.<subject>]`, and refuses the old key,
+  naming the new (D9).
 - **Inactive principals are reported.** A configured administrator or service-peer
   principal that is not durably active is warned about at startup and reported on the signed
   system status, as `never_bound` or `not_active` (D4).
@@ -105,7 +108,10 @@ None.
 - **The CLIs.** `core_storefront` (the shared resolution, `create-key`), and each compute
   storefront's administrator client and seller clients.
 - **The storefronts' administrator admission.** VM `admission.py`, bare metal's
-  administrator settings, and API credits' `resolve_admin_identities`.
+  administrator settings, and API credits' `resolve_admin_identities`, its configuration
+  form and its compose profiles.
+- **The signed system status.** Core's and bare metal's status response models, and the
+  canonical client's `HealthResponse`, carry `identity` (D4, D11).
 - **Startup.** Each service's startup and signer construction, `kit/identity` (the
   credential-file reader), and the registry's composition root.
 - **Deployment.** The storefront, bare-metal-storefront and provisioning charts, the compose
@@ -113,9 +119,11 @@ None.
 - **Documents.** `AGENTS.md`, the operator handbook, both seller quickstarts,
   `docs/development/DEPLOYMENT_AND_CONFIG.md`, marketplace identity's `configuration.md`,
   `storefront-publication/configuration.md`, `openspec/changes/README.md`, and the Makefile.
-- **Compatibility, read against `marketplace-v0.5.0`.** Deployment values are unchanged. No
-  wire or persistence form changes. Each service's configuration takes a minor bump before
-  1.0.0.
+- **Compatibility, read against `marketplace-v0.5.0`.** Deployment values are unchanged. The
+  signed system status gains one additive field, `identity`, which an older client keeps in
+  `extra` and an older server omits; no other wire form and no persistence form changes. API
+  credits' `[identity.admin_principals]` is refused, naming its replacement. Each service's
+  configuration takes a minor bump before 1.0.0.
 
 ## Permanent documentation impact
 
@@ -149,7 +157,8 @@ None.
   test levels.
 - D8: no permanent destination — the cadence is this change's own.
 - D9: a list of administrator subjects on every storefront goes to `storefront-publication`'s
-  spec. The three-step path to administrators by account and by role goes to
+  spec. API credits' retired `[identity.admin_principals]` goes to the operator handbook's
+  upgrade note. The three-step path to administrators by account and by role goes to
   `docs/development/ROADMAP.md`, the role and enterprise goal's unowned row.
 - D10: the credential file goes to `marketplace-identity`'s spec and `configuration.md`,
   `AGENTS.md`'s shrunken exception row, `docs/development/DEPLOYMENT_AND_CONFIG.md`, both

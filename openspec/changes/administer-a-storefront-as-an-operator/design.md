@@ -191,6 +191,13 @@ storefront's service peers, which are durable subjects too. Bare-metal and API-c
 administrators are configuration alone, so a configured one is always active. The field is
 additive.
 
+The field travels typed (13 F3). Core's `HealthResponse`, which the VM and API-credits
+status routes return, and bare metal's `BareMetalHealthResponse` each declare `identity`
+with its `inactive_configured` list, since a route's model drops every key it does not
+name. Every storefront reports it: an empty list means it checked and found none. API
+credits, with neither durable administrators nor service peers, always reports
+`{"identity": {"inactive_configured": []}}`.
+
 The existing refusals are unchanged: configuration that drops the durable primary or an
 active overlap still fails startup. A deliberate removal of an administrator is the
 deletion of its subject's entry, which ends its admission at once.
@@ -249,7 +256,12 @@ Rejected:
 
 Both storefront CLIs gain `administrator create-key --reference <provider>:<locator>`,
 from one module in `core_storefront`. It:
-- generates an Ed25519 key through D2's provider, exclusively;
+- generates an Ed25519 key through D2's provider, exclusively, for the two providers that
+  can write one, `secret_file.v1` and `keyring.v1`;
+- refuses `environment.v1` before generating anything, naming the provider as read-only
+  (13 F5): a process cannot set its caller's environment. Administrator signing still
+  loads all three providers, so an operator who keeps the key in a variable creates it in
+  a file or the keyring, or brings their own;
 - refuses an existing secret;
 - prints the principal and the administrator entry to pin in a deployment's values, and
   nothing secret.
@@ -281,7 +293,9 @@ Rejected:
   - an operator-signed command admitted when its key is pinned and refused when it is not;
   - a seller command refused in operator mode;
   - D4's warnings and status;
-  - D9's three or more administrators on each storefront;
+  - D9's three or more administrators on each storefront, a principal under two subjects
+    refused, and API credits' retired `[identity.admin_principals]` refused;
+  - `status` against a storefront that omits `identity` (D11);
 - chart render tests: the credential mount and its rendered path;
 - the end-to-end lanes: every service on the file form.
 
@@ -316,12 +330,41 @@ subjects, each with one or two principals: one, or an old and a new during a rot
 overlap.
 
 - **VM** already does.
-- **Bare metal and API credits** change only their runtime fold. Their trust becomes the
-  union of each subject's set, in place of one two-principal set across all subjects.
+- **Bare metal** changes only its runtime fold. Its trust becomes the union of each
+  subject's set, in place of one two-principal set across all subjects. Its configuration
+  form is unchanged: a 0.5.0 configuration keeps its meaning, and one that 0.5.0 refused,
+  naming three or more principals, becomes accepted, so no migration is owed.
+- **API credits** has no subjects today: it reads one flat list,
+  `[identity.admin_principals].identities`, into a two-principal set. It adopts bare
+  metal's form, `[identity.administrators.<subject>]` with `principals`, and folds it as
+  bare metal does (13 F1). The flat key is a renamed setting, so its first startup step
+  refuses a configuration stating it in any layer, naming `[identity.administrators]`
+  (`configuration.md`, "A setting that belongs to one domain is named for it"), and no
+  alias maps it to a subject no operator chose. The compose profiles
+  (`storefront.credits.toml`, `storefront.credits.lane.toml`) move to the new form, and
+  the operator handbook's upgrade note names the key, beside D10's retired variable. A
+  rollback fails closed: a 0.5.0 image given the new form finds no `admin_principals` and
+  refuses at startup. The minor configuration bump D10 owes covers it.
 
-The configuration form is unchanged. A 0.5.0 configuration keeps its meaning, and one that
-0.5.0 refused, naming three or more principals, becomes accepted, so no migration is owed.
-Bare-metal and API-credits administrators stay configuration, never durable subjects.
+```toml
+# 0.5.0: refused after this change, naming [identity.administrators]
+[identity.admin_principals]
+identities = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+
+# after
+[identity.administrators.storefront]
+principals = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+```
+
+Bare-metal and API-credits administrators stay configuration, never durable subjects, and
+"Storefront authorization bindings are durable" is scoped to the VM storefront's
+administrators and to service peers to say so (13 F2).
+
+Every storefront refuses at startup a principal named under two administrator subjects,
+naming both subjects, before its trust is built (13 F4). A union of per-subject sets would
+otherwise merge the duplicate silently, leaving two answers to which administrator acted.
+The VM storefront's durable authority already refuses one; bare metal's flat set refuses
+it today only as principals not distinct "in all".
 
 Administrators are keyed by subject because the subject is the unit the next two steps
 attach to. Several email addresses become administrators along a three-step path:
@@ -401,6 +444,13 @@ administrator client and print the signed system status, D4's
 operator's key is pinned, and the only way D4's report reaches an operator. Its precedent
 is the other administrator commands over the same client.
 
+The canonical client's `HealthResponse` gains a typed `identity` field, read by both CLIs'
+renderers, rather than leaving the key in `extra` (13 F3). A storefront built before this
+change omits it; the client reads that as `None`, and `status` prints that the storefront
+does not report inactive principals. `None` is not an empty list, which means the
+storefront checked and found none: reading an older server's silence as clean would
+reassure an operator diagnosing a `403`.
+
 Rejected:
 - **Nothing.** D4's report would be reachable only by a hand-signed request.
 
@@ -422,7 +472,9 @@ Rejected:
 Deployments upgrade with unchanged values: the charts mount the existing Secret as a file
 and render its path. A storefront or provisioning service run by hand moves its key from
 `ARKHAI_IDENTITY_CREDENTIAL` into a file and names it in `credential_file`. Startup refuses
-the variable, naming the setting. Operators install the new CLI, run `make
+the variable, naming the setting. An API-credits storefront moves its
+`[identity.admin_principals]` list to `[identity.administrators.<subject>]`, one subject per
+administrator; startup refuses the old key, naming the new (D9). Operators install the new CLI, run `make
 administrator-key`, and have their principal pinned under a subject of their own. A
 deployment whose values carry a principal under an existing subject sees it reported as
 `never_bound`. Removing it, and pinning it under its own subject, makes it an

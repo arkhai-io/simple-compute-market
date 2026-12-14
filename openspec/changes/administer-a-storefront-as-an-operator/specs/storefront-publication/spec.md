@@ -7,7 +7,7 @@
 
 ### Requirement: Storefront authorization bindings are durable
 
-Each administrator and service peer MUST be a stable storefront-owned subject with one explicit role and one primary canonical principal. A service-peer subject MUST additionally retain its operator-owned site binding. Public configuration MAY seed an uninitialized subject, but after initialization it MUST cover every durably active principal and MUST NOT replace the durable primary principal, change the subject's role or site, overwrite a rotation overlap, or make one principal active for two subjects under the same authority.
+Each VM-storefront administrator and each service peer MUST be a stable storefront-owned subject with one explicit role and one primary canonical principal. A service-peer subject MUST additionally retain its operator-owned site binding. Public configuration MAY seed an uninitialized subject, but after initialization it MUST cover every durably active principal and MUST NOT replace the durable primary principal, change the subject's role or site, overwrite a rotation overlap, or make one principal active for two subjects under the same authority. A bare-metal or API-credits administrator is configuration alone, as "Every storefront admits a list of administrator subjects" says: it holds no durable state and is admitted as configured.
 
 A configured principal that durable state does not hold as active for its subject MUST NOT be activated by configuration, and MUST NOT prevent startup. The storefront MUST report each one, at startup as a warning and on its signed administrator status read as an entry of `identity.inactive_configured`, naming its authority, its subject, the principal and its cause: `never_bound` when the principal was never bound to that subject, or `not_active` when it was bound and is now retired, disabled, or past its overlap. A subject whose entry is removed from configuration MUST stop being admitted in its role.
 
@@ -74,7 +74,7 @@ A storefront — VM, bare metal, or API credits — MUST refuse a request signed
 
 ### Requirement: Every storefront admits a list of administrator subjects
 
-Every storefront — VM, bare metal, and API credits — MUST admit any number of administrator subjects configured under `[Identity.administrators.<subject>]`, each naming one principal, or two during a rotation's overlap. A request under the `admin` role MUST be admitted when its signing principal is an active principal of any configured administrator subject: on the VM storefront, as durable state holds it; on the bare-metal and API-credits storefronts, whose administrators are configuration alone, as configured. A subject naming no principal, or more than two, MUST be refused at startup.
+Every storefront — VM, bare metal, and API credits — MUST admit any number of administrator subjects configured under `[Identity.administrators.<subject>]`, each naming one principal, or two during a rotation's overlap. A request under the `admin` role MUST be admitted when its signing principal is an active principal of any configured administrator subject: on the VM storefront, as durable state holds it; on the bare-metal and API-credits storefronts, whose administrators are configuration alone, as configured. A subject naming no principal, or more than two, MUST be refused at startup, and so MUST a principal named under two administrator subjects, naming both, before the storefront's trust is built. The API-credits storefront's former flat list, `[identity.admin_principals]`, is a renamed setting: a configuration stating it in any layer MUST be refused at startup, naming `[identity.administrators]`.
 
 #### Scenario: Three administrators on a bare-metal storefront
 
@@ -91,9 +91,19 @@ Every storefront — VM, bare metal, and API credits — MUST admit any number o
 - **WHEN** one administrator subject names three principals
 - **THEN** the storefront refuses to start, naming the subject
 
+#### Scenario: One principal under two subjects
+
+- **WHEN** a storefront's configuration names the same principal under two administrator subjects
+- **THEN** the storefront refuses to start, naming both subjects
+
+#### Scenario: An API-credits storefront states the retired administrator list
+
+- **WHEN** an API-credits storefront's configuration states `[identity.admin_principals]` in any layer
+- **THEN** the storefront refuses to start, naming `[identity.administrators]`
+
 ### Requirement: A compute storefront's administrator commands sign with an operator's credential
 
-The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential, without matching it against `[Identity.principal]`. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, and `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through that provider, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
+The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential, without matching it against `[Identity.principal]`. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, its `identity.inactive_configured` read through the canonical client's typed `identity` field, and, when the storefront omits that field, that the storefront does not report inactive principals rather than an empty list. Each storefront's signed status MUST carry `identity.inactive_configured`, an empty list when none is inactive. Each CLI MUST also serve `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through a provider that can write one, `secret_file.v1` or `keyring.v1`, refuses `environment.v1` before generating anything, naming the provider as read-only, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
 
 #### Scenario: An operator's pinned key administers from its own machine
 
@@ -130,7 +140,17 @@ The VM and bare-metal storefront CLIs MUST resolve their administrator commands'
 - **WHEN** the reference already holds a secret
 - **THEN** the command refuses and the existing secret is unchanged
 
+#### Scenario: An operator generates a key into an environment variable
+
+- **WHEN** an operator runs `administrator create-key --reference environment.v1:<name>`
+- **THEN** the command refuses, naming the provider as read-only, and creates nothing
+
 #### Scenario: An operator reads an inactive configured principal
 
 - **WHEN** an operator runs `status` against a storefront whose configuration names a principal never bound to its subject
 - **THEN** the printed status lists it under `identity.inactive_configured` with cause `never_bound`
+
+#### Scenario: An operator reads status from a storefront that does not report inactive principals
+
+- **WHEN** an operator runs `status` against a storefront whose signed status omits `identity`
+- **THEN** the printed status says the storefront does not report inactive principals, rather than showing an empty list
