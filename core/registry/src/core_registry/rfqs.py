@@ -41,27 +41,28 @@ import hashlib
 import json
 import secrets
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 
-from market_core import format_utc_instant, parse_utc_instant
+from market_core import parse_utc_instant
 from market_identity import RequestRecord
-from sqlalchemy import and_, exists, func, select, text, update
+from sqlalchemy import exists, func, select, text, update
 from sqlalchemy.orm import Session
 
-from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
+from core_registry.api.filter_eval import Criterion, FilterParamError, build_criteria, evaluate_all
 from core_registry.config import (
     DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL,
     RFQ_DEFAULT_DEADLINE_SECONDS,
     Settings,
 )
-from core_registry.db.models import Rfq, RfqResponse, utcnow
+from core_registry.db.models import Rfq, RfqResponse, utcnow, wire_instant
 from core_registry.rfq_declaration import RfqDeclaration
 from core_registry.rfq_deadline import settle_responses
 from core_registry.rfq_records import create_request_ids, keep_create_record
+from core_registry.rfq_search import RfqSearch
 
 __all__ = [
     "ResponseState",
@@ -78,12 +79,13 @@ __all__ = [
     "response_view",
     "settle_pending",
     "state_of",
-    "wire_instant",
 ]
 
 #: How many lock stripes ``rfq_principal_locks`` holds, as the RFQ revision seeds
 #: them; a principal's writes lock the one :func:`lock_stripe` maps it to.
 LOCK_STRIPES = 1024
+#: How many candidates a search reads in one statement.
+_READ_BATCH = 500
 
 
 class RfqState(str, Enum):
@@ -139,12 +141,6 @@ def _naive_utc(instant: datetime) -> datetime:
     """An aware instant as the registry stores times: UTC with no zone."""
 
     return instant.astimezone(timezone.utc).replace(tzinfo=None)
-
-
-def wire_instant(stored: datetime) -> str:
-    """A stored time as a UTC instant on the wire."""
-
-    return format_utc_instant(stored.replace(tzinfo=timezone.utc))
 
 
 def state_of(rfq: Rfq, now: datetime) -> RfqState:
@@ -237,10 +233,11 @@ def settle_pending(db: Session, rfq_id: str, *, state: ResponseState, now: datet
     return settled
 
 
-def _open_at(now: datetime) -> Any:
-    """The condition an RFQ open at ``now`` meets."""
+def _result(rfq: Rfq, published: dict[str, Any]) -> dict[str, Any]:
+    """An open RFQ as a search result: its published request, never its note or
+    a party reference."""
 
-    return and_(Rfq.closed_at.is_(None), Rfq.taken_down_at.is_(None), Rfq.respond_by > now)
+    return {"rfq_id": rfq.rfq_id, "state": RfqState.OPEN.value, "created_at": wire_instant(rfq.created_at), **published}
 
 
 def rfq_not_found() -> RfqRefused:
@@ -259,13 +256,26 @@ class Rfqs:
     Each write commits the transaction it decided in. A refusal may come after
     a lock's write, so the caller rolls the session's transaction back, as
     the registry's request session does when it closes.
+
+    ``evaluate`` is the filter evaluator a search decides each candidate with,
+    the registry's own unless a caller gives another.
     """
 
-    def __init__(self, db: Session, *, declaration: RfqDeclaration, limits: RfqLimits, registry: str) -> None:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        declaration: RfqDeclaration,
+        limits: RfqLimits,
+        registry: str,
+        evaluate: Callable[[dict[str, Any], list[Criterion]], bool] = evaluate_all,
+    ) -> None:
         self.db = db
         self.declaration = declaration
+        self.evaluate = evaluate
         self.limits = limits
         self.registry = registry
+        self.search_values = RfqSearch(db, declaration)
 
     # -- writes ----------------------------------------------------------------
 
@@ -283,7 +293,7 @@ class Rfqs:
             respond_by = self._deadline(stated, now=now, latest=latest)
         self._lock_principal(owner)
         held = self.db.scalar(
-            select(func.count()).select_from(Rfq).where(Rfq.owner_principal == owner, _open_at(now))
+            select(func.count()).select_from(Rfq).where(Rfq.owner_principal == owner, Rfq.open_at(now))
         )
         if held >= self.limits.max_open_per_principal:
             raise RfqRefused(
@@ -304,6 +314,7 @@ class Rfqs:
         )
         self.db.add(rfq)
         self.db.flush()
+        self.search_values.project(rfq.rfq_id, rfq.published_request())
         keep_create_record(self.db, rfq.rfq_id, record)
         self.db.commit()
         return self._detail(rfq, now, reader=owner)
@@ -379,6 +390,14 @@ class Rfqs:
         """Open RFQs passing every filter of the declaration, newest first with
         the RFQ id breaking ties, paged; ``count`` is how many pass in all.
 
+        A search with filters takes its candidates from the search values, a
+        superset of the open RFQs its filters pass, and the filter evaluator
+        decides each over its published body, so the answer is exactly what
+        evaluating every open RFQ answers, while an RFQ whose values rule it out
+        is never read. Counting what passes reads every candidate. A search
+        without filters counts and pages open RFQs in the database and evaluates
+        none.
+
         ``etag`` is the declaration's ETag the filters were compiled under; a
         stale one is refused before anything is evaluated.
         """
@@ -396,13 +415,20 @@ class Rfqs:
             raise RfqRefused(400, "rfq_filter_invalid", str(error)) from None
         now = utcnow()
         # Times are whole seconds, so RFQs created in one second tie on
-        # ``created_at``; the RFQ id keeps their order stable between reads.
-        rows = self.db.scalars(select(Rfq).where(_open_at(now)).order_by(Rfq.created_at.desc(), Rfq.rfq_id))
+        # ``created_at``; the RFQ id keeps their order stable between reads, here
+        # and in the candidates' order.
+        if not criteria:
+            open_now = Rfq.open_at(now)
+            count = self.db.scalar(select(func.count()).select_from(Rfq).where(open_now))
+            page = self.db.scalars(
+                select(Rfq).where(open_now).order_by(Rfq.created_at.desc(), Rfq.rfq_id).offset(offset).limit(limit)
+            )
+            return {"items": [_result(rfq, rfq.published_request()) for rfq in page], "count": count}
         matched = []
-        for rfq in rows:
-            published = self._published(rfq)
-            if evaluate_all(published, criteria):
-                matched.append({"rfq_id": rfq.rfq_id, "state": RfqState.OPEN.value, "created_at": wire_instant(rfq.created_at), **published})
+        for rfq in self._open_rfqs(self.search_values.candidates(criteria, now), now):
+            published = rfq.published_request()
+            if self.evaluate(published, criteria):
+                matched.append(_result(rfq, published))
         return {"items": matched[offset : offset + limit], "count": len(matched)}
 
     def list_own(self, owner: str, *, limit: int, offset: int) -> dict[str, Any]:
@@ -435,6 +461,19 @@ class Rfqs:
 
     # -- persistence steps -----------------------------------------------------
 
+    def _open_rfqs(self, rfq_ids: list[str], now: datetime) -> Iterator[Rfq]:
+        """The RFQs ``rfq_ids`` names that are open at ``now``, in its order, read
+        a batch at a time: an RFQ may be closed or taken down between the statement
+        naming the candidates and the one reading it."""
+
+        for start in range(0, len(rfq_ids), _READ_BATCH):
+            batch = rfq_ids[start : start + _READ_BATCH]
+            found = {
+                rfq.rfq_id: rfq
+                for rfq in self.db.scalars(select(Rfq).where(Rfq.rfq_id.in_(batch), Rfq.open_at(now)))
+            }
+            yield from (found[rfq_id] for rfq_id in batch if rfq_id in found)
+
     def _lock_principal(self, principal: str) -> None:
         lock_principal(self.db, principal)
 
@@ -461,11 +500,19 @@ class Rfqs:
     def _parse_body(self, body: bytes) -> dict[str, Any]:
         # The body is kept and answered as UTF-8 JSON, so it is decoded as
         # UTF-8 alone rather than by the parser's guess at its encoding, and
-        # NaN and the infinities, which no JSON answer can carry, are refused.
+        # NaN and the infinities, which no JSON answer can carry, are refused,
+        # as is a text holding a lone surrogate, which JSON's escapes admit and
+        # no UTF-8 answer can carry.
         try:
             document = json.loads(body.decode("utf-8"), parse_constant=_refuse_constant)
         except (UnicodeDecodeError, ValueError):
             raise RfqRefused(422, "rfq_invalid", "The RFQ is not valid", problems=["<root>: not JSON"]) from None
+        try:
+            json.dumps(document, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            raise RfqRefused(
+                422, "rfq_invalid", "The RFQ is not valid", problems=["<root>: a text holds a lone surrogate"]
+            ) from None
         problems = self.declaration.problems(document)
         if problems:
             raise RfqRefused(422, "rfq_invalid", "The RFQ is not valid", problems=problems)
@@ -486,14 +533,6 @@ class Rfqs:
                 latest_respond_by=wire_instant(latest),
             )
         return deadline
-
-    def _published(self, rfq: Rfq) -> dict[str, Any]:
-        """The published request without its note, the registry's deadline laid over it."""
-
-        published = json.loads(rfq.body)
-        published.pop("note", None)
-        published["respond_by"] = wire_instant(rfq.respond_by)
-        return published
 
     def _responses_seen_by(self, rfq: Rfq, reader: str, now: datetime) -> list[dict[str, Any]]:
         """The responses ``reader`` sees in the RFQ's detail: every one to its
@@ -518,5 +557,5 @@ class Rfqs:
             "replacement": rfq.replacement_rfq_id if state is RfqState.CLOSED else None,
             "note": json.loads(rfq.body).get("note"),
             "responses": self._responses_seen_by(rfq, reader, now),
-            **self._published(rfq),
+            **rfq.published_request(),
         }

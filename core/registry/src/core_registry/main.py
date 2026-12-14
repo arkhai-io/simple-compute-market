@@ -9,6 +9,7 @@ from market_authenticated_requests import Unauthenticated, install
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import Identity, create_signer
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
 from core_registry.api.rfq_routes import rfq_refusal_response
@@ -19,6 +20,7 @@ from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
 from core_registry.rfq_declaration import current_rfq_declaration
+from core_registry.rfq_search import RfqSearch
 from core_registry.rfqs import RfqRefused
 
 # Configure logging
@@ -168,6 +170,19 @@ async def lifespan(app: FastAPI):
 
     try:
         if settings.rfqs_enabled:
+            # Once custody accepts the keyset, and before any route is served, so
+            # every search narrows by values built under this declaration
+            # (``core_registry.rfq_search``).
+            with Session(registry_custody.engine) as session:
+                rebuilt = RfqSearch(session, declaration).rebuild_if_stale()
+            if rebuilt is None:
+                logger.info("[STARTUP] RFQ search values current under declaration %s", declaration.etag)
+            else:
+                logger.info(
+                    "[STARTUP] RFQ search values rebuilt for %d RFQ(s) under declaration %s",
+                    rebuilt,
+                    declaration.etag,
+                )
             # Nothing past its window or its deadline while the registry was down
             # is readable once an RFQ route answers.
             await registry_custody.before_rfqs()

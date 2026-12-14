@@ -5,9 +5,10 @@ tags: [engineering, implementation]
 # Implementation
 
 How production code is written: what it guards against, what it builds rather than
-reuses, how shared behaviour is composed and classes are related, how a service's
-layers divide the work, which operations are safe to repeat, where a process reads
-the time, and how a long-running worker is driven by hand. What an operational
+reuses, how shared behaviour is composed, which reading of shared data is definitive,
+how classes are related, how a service's layers divide the work, which operations are
+safe to repeat, where a process reads the time, and how a long-running worker is
+driven by hand. What an operational
 command does when run with no arguments is
 [Operational commands](operational-commands.md).
 
@@ -44,6 +45,26 @@ example, share one retry policy from the library both import; each keeps only wh
 its own source needs, such as its file format. Before adding behaviour to one of two
 parts that handle one concern, check whether the other has it or needs it, so the
 difference is not introduced in the first place.
+
+## One interpreter is definitive
+
+Where several components interpret the same data, one of them is definitive, and the
+definitive answer is never split between them: a single source of truth. Among a
+cache and the databases behind it, one record is definitive; where several parties
+process the same data, one party's definition of it is definitive. Anything else that
+reads the data — a derived copy, an index, a narrowing that picks candidates — is
+derived from the definitive interpreter and never decides an answer on its own, so it
+is never a second definition. A derived reading may then be approximate, and owes only
+the property that keeps the definitive answer whole: a narrowing never omits what the
+definitive interpreter would pass, so it is tested where the full definition lives,
+and can be derived again from it at any time.
+
+A document search, for example, may let its database pick the documents whose indexed
+words could match a query, and then decide each candidate with the one query
+evaluator the service already runs; the index may be coarse, such as words lower-cased
+and stripped of accents, so long as every document the evaluator would match is among
+the candidates. Translating the query language into the database's own predicates
+instead would give the query two meanings to keep in step.
 
 ## Contradictory classes do not subclass one another
 
