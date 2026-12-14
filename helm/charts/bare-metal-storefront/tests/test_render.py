@@ -174,7 +174,10 @@ def _assert_configuration_files(manifest: str, *, overlay: str | None) -> dict:
     }
     if overlay is None:
         assert not overlay_lines & lines
-        assert "secretName:" not in deployment
+        # The signing credential's is then the only Secret the pod mounts.
+        assert [line for line in lines if line.startswith("secretName:")] == [
+            'secretName: "bare-metal-storefront-identity"'
+        ]
     else:
         assert overlay_lines <= lines
         assert f'secretName: "{overlay}"' in lines
@@ -296,6 +299,7 @@ def test_the_chart_defaults_derive_the_service_url_port_and_database_path() -> N
         "port": 8000,
         "base_url": f"http://{FULLNAME}:8000",
         "db_path": "/var/lib/arkhai/bare-metal-storefront.db",
+        "Identity": {"credential_file": CREDENTIAL_FILE},
     }
 
 
@@ -317,13 +321,11 @@ def test_stated_values_are_rendered_as_stated() -> None:
     assert config["port"] == 8000
 
 
-def test_the_pod_environment_carries_only_the_configuration_directory_and_the_credential() -> None:
+def test_the_pod_environment_carries_only_the_configuration_directory() -> None:
     deployment = _source(_ok(_render()), "deployment.yaml")
     lines = _lines(deployment)
 
-    assert _environment(deployment) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"]
-    assert {"secretKeyRef:", 'name: "bare-metal-storefront-identity"', 'key: "credential"'} <= lines
-    assert "ARKHAI_IDENTITY_CREDENTIAL\n              value:" not in deployment
+    assert _environment(deployment) == ["XDG_CONFIG_HOME"]
     # Kubernetes injects no Service variables, which the loader's override
     # layer would read for a Service named storefront-anything.
     assert "enableServiceLinks: false" in lines
@@ -336,6 +338,44 @@ def test_the_pod_environment_carries_only_the_configuration_directory_and_the_cr
 
 def test_a_missing_credential_secret_fails_closed() -> None:
     _refused(_render({"identity": {"credentialSecret": {"name": ""}}}), "credentialSecret")
+
+
+CREDENTIAL_FILE = "/var/run/secrets/arkhai/storefront-identity/credential"
+_CREDENTIAL_MOUNT = re.compile(
+    r'- name: storefront-identity\n\s+mountPath: "/var/run/secrets/arkhai/storefront-identity"\n\s+readOnly: true'
+)
+_CREDENTIAL_VOLUME = re.compile(
+    r'- name: storefront-identity\n\s+secret:\n\s+secretName: "bare-metal-storefront-identity"\n'
+    r'\s+items:\n\s+- key: "credential"\n\s+path: "credential"'
+)
+
+
+def test_a_release_from_existing_values_mounts_the_credential_secret_and_names_its_path() -> None:
+    """The marketplace-identity scenario "A chart deploys a storefront from its
+    existing values": over the production example and the chart's defaults,
+    `identity.credentialSecret`'s key is mounted read-only into the migration and
+    the storefront, the rendered configuration's `Identity.credential_file` names
+    the mounted file, and no rendered manifest carries the retired variable."""
+    for rendered in (_render(), _render(values=None)):
+        manifest = _ok(rendered)
+        deployment = _source(manifest, "deployment.yaml")
+        init, main = _pod_containers(deployment)
+        assert _CREDENTIAL_MOUNT.search(init) and _CREDENTIAL_MOUNT.search(main)
+        assert _CREDENTIAL_VOLUME.search(deployment)
+        assert _config(manifest)["Identity"]["credential_file"] == CREDENTIAL_FILE
+        assert "ARKHAI_IDENTITY_CREDENTIAL" not in manifest
+
+
+def test_a_configuration_stating_the_mounted_credential_path_keeps_it_and_another_is_refused_naming_both() -> None:
+    """The path is derived from the mount; a stated one is matched in any
+    spelling, as the loader matches it."""
+    config = _config(_ok(_render(_with_config(Identity={"Credential_File": CREDENTIAL_FILE}))))
+    assert config["Identity"]["Credential_File"] == CREDENTIAL_FILE
+    assert "credential_file" not in config["Identity"]
+    _refused(
+        _render(_with_config(Identity={"credential_file": "/etc/arkhai/credential"})),
+        '"/etc/arkhai/credential" differs from "/var/run/secrets/arkhai/storefront-identity/credential"',
+    )
 
 
 def test_an_alkahest_address_book_mounts_read_only_when_named() -> None:
@@ -534,11 +574,12 @@ def test_the_retired_values_shape_is_refused_naming_each_key() -> None:
 
 def test_the_development_configuration_passes_the_schema() -> None:
     """The configuration the end-to-end lane's storefront runs on is one the
-    chart accepts as written."""
+    chart accepts as written, with its credential file at the chart's mount."""
     with DEV_CONFIGURATION.open("rb") as handle:
         development = tomllib.load(handle)
     config = _config(_ok(_render({"config": development}, values=None)))
 
+    development["Identity"] = {**development["Identity"], "credential_file": CREDENTIAL_FILE}
     assert {key: value for key, value in config.items() if key != "db_path"} == development
 
 
@@ -592,11 +633,11 @@ def _ca_bundle(document: str, config: dict) -> tuple[str, str, str] | None:
     """The CA bundle's source kind, name, and key, asserted together with its
     mount and the `ca_bundle_path` derived into the rendered `config`, all
     present or all absent; the environment carries only the configuration
-    directory and the signing credential either way."""
+    directory either way."""
     mounts = _items(_yaml_block(document, "volumeMounts"))
     volumes = _items(_yaml_block(document, "volumes"))
     payments = config.get("Settlement", {}).get("arkhai_payments", {})
-    assert _env_names(document) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"]
+    assert _env_names(document) == ["XDG_CONFIG_HOME"]
     if "ca-bundle" not in volumes:
         assert "ca-bundle" not in mounts and "ca_bundle_path" not in payments
         return None
@@ -628,14 +669,14 @@ def test_no_ca_bundle_is_mounted_or_derived_unless_one_is_named() -> None:
         assert _ca_bundle(_source(manifest, "deployment.yaml"), _config(manifest)) is None
 
 
-def test_the_pod_environment_holds_only_the_configuration_directory_and_the_credential() -> None:
+def test_the_pod_environment_holds_only_the_configuration_directory() -> None:
     """The deployment-state scenario "The chart renders a storefront's
     environment", with and without the CA bundle option: the payments key and
     the bundle's path are in mounted files."""
-    assert _env_names(_source(_ok(_render()), "deployment.yaml")) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"]
+    assert _env_names(_source(_ok(_render()), "deployment.yaml")) == ["XDG_CONFIG_HOME"]
     manifest = _ok(_render(_payments_access()))
     for path in ("deployment.yaml", "tests/payments-check-test.yaml"):
-        assert _env_names(_source(manifest, path)) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"], path
+        assert _env_names(_source(manifest, path)) == ["XDG_CONFIG_HOME"], path
 
 
 def test_a_configuration_stating_the_mounted_path_keeps_it_and_another_is_refused_naming_both() -> None:
@@ -789,9 +830,9 @@ def test_the_payments_check_pod_runs_the_command_with_the_deployments_payments_a
     # Every payments-deciding piece is present, so the comparison above is not
     # between two empty lists: the CA bundle with its derived path in the
     # configuration both mount, the Secret overlay holding the key, and the
-    # credential; and no payments variable.
+    # signing credential's file; and no payments variable.
     assert _ca_bundle(pod, _config(manifest)) == ("configMap", "payments-ca-bundle", "ca-bundle.pem")
-    assert {"config", "secrets"} <= set(_items(_yaml_block(pod, "volumes")))
+    assert {"config", "secrets", "storefront-identity"} <= set(_items(_yaml_block(pod, "volumes")))
 
 
 def test_the_payments_check_pod_renders_only_with_payments_and_an_account() -> None:

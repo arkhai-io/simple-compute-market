@@ -68,7 +68,7 @@ heartbeat_interval_seconds = 60
 # reads once to build its signer, refusing to start unless the credential signs
 # as [Identity.principal].
 [Identity]
-# credential_file = "/run/secrets/arkhai/storefront-identity/credential"
+# credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [Identity.principal]
 scheme     = ""

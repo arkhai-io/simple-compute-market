@@ -290,6 +290,8 @@ Rejected:
   - D9's list of administrators;
   - the operator-signed administrator commands (D1, D2, D3, D5, D6, D11).
 - `marketplace-identity`: D10's credential file.
+- `deployment-state`: D10's chart form, the credential a mounted file and the environment
+  the configuration directory alone.
 
 **Documents:** listed in `proposal.md`'s "Permanent documentation impact".
 

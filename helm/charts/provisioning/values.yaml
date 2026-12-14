@@ -158,7 +158,8 @@ sshDecryptionKey:
   secretName: arkhai-provisioning-runtime
 
 # Marketplace service identity is public configuration; only the matching
-# signer credential is read from the referenced Kubernetes Secret.
+# signer credential is read from the referenced Kubernetes Secret, whose key is
+# mounted read-only as a file the rendered identity.credential_file names.
 identity:
   principal:
     scheme: eip191

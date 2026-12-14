@@ -45,7 +45,7 @@ settlement_servicing_interval_seconds = 30
 [identity]
 scheme     = ""
 identifier = ""
-# credential_file = "/run/secrets/arkhai/storefront-identity/credential"
+# credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [identity.admin_principals]
 identities = []

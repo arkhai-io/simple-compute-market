@@ -241,7 +241,7 @@ identifier = ""
 # The path of the file holding the service's signing credential, read once at
 # startup and refused unless it signs as scheme/identifier above. Startup
 # refuses ARKHAI_IDENTITY_CREDENTIAL, naming this setting.
-# credential_file = "/run/secrets/arkhai/provisioning-identity/credential"
+# credential_file = "/var/run/secrets/arkhai/provisioning-identity/credential"
 
 [storefront_identity]
 scheme = ""

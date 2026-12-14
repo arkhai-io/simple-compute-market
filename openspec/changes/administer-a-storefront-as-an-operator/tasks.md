@@ -302,7 +302,7 @@ Delivers deployments that upgrade with unchanged values (D10; the scenario "A ch
 from existing values"). Touches `helm/charts/storefront`, `helm/charts/bare-metal-storefront`
 and `helm/charts/provisioning`.
 
-- [ ] 6.1 The storefront chart (`helm/charts/storefront/templates/_helpers.tpl`,
+- [x] 6.1 The storefront chart (`helm/charts/storefront/templates/_helpers.tpl`,
       `templates/deployment.yaml`), the bare-metal chart
       (`helm/charts/bare-metal-storefront/templates/_helpers.tpl`, `values.yaml`) and the
       provisioning chart (`helm/charts/provisioning/templates/deployment.yaml`) keep
@@ -311,18 +311,73 @@ and `helm/charts/provisioning`.
       does (`helm/charts/registry/templates/deployment.yaml`) and as `configuration.md`'s
       "A private CA is mounted once, and each client names it" derives it; no chart renders
       `ARKHAI_IDENTITY_CREDENTIAL`. Bump each chart's version once (minor).
-- [ ] 6.2 Verify by chart render tests (`docs/guidance/repository/chart-render-tests.md`)
+      Done: each chart mounts `identity.credentialSecret`'s key read-only at
+      `/var/run/secrets/arkhai/<storefront|provisioning>-identity/credential`, the
+      registry's form (`storefront.credentialFile`, `bare-metal-storefront.credentialFile`,
+      `provisioning.credentialFile`), and renders that path as `credential_file`. The
+      two storefront charts derive `Identity.credential_file` into the rendered
+      configuration as they derive the CA bundle's path (`deriveCredentialFile`): a
+      configuration stating the same path, in any spelling, keeps it, and another is
+      refused naming both. The storefront mounts sit in the shared config mounts, so
+      the migration init container and the payments and mediation check pods mount the
+      file as the storefront does, and the environment helpers render only
+      `XDG_CONFIG_HOME`. The provisioning chart renders `identity` as the principal plus
+      the mounted path, the whole `identity` being the chart's, and its values schema
+      refuses a `config.identity.credential_file`, which that would otherwise replace
+      without a word; its migration init container, which reads only the database
+      settings, mounts no credential, where it was given the variable. Versions: storefront 0.5.1 → 0.6.0, bare metal 0.5.0 →
+      0.6.0, provisioning 0.2.0 → 0.3.0, and the umbrella 0.8.0 → 0.9.0 with its
+      dependency pins, since its packaged schema (3.5) and subcharts change. The four
+      services' `settings.toml` examples of `credential_file` (sections 3 and 4) now name
+      these mounted paths. Outside the plan: `deployment-state`'s "Independently
+      deployable bare-metal seller role" and "A storefront's configuration reaches it
+      through its configuration system" said the bare-metal chart injects the credential
+      through the environment, and admitted it there as kept from the loader; the change
+      now carries a `deployment-state` delta (`specs/deployment-state/spec.md`) modifying
+      both to D10's form, the credential a file its configuration names and the
+      environment the configuration directory alone.
+- [x] 6.2 Verify by chart render tests (`docs/guidance/repository/chart-render-tests.md`)
       in `helm/charts/storefront/tests/test_render.py`,
       `helm/charts/bare-metal-storefront/tests/test_render.py` and the provisioning chart's
       cases in `helm/scripts/test-render.sh`: rendered from the existing values, each
       Deployment mounts the Secret's key read-only, its rendered configuration names the
       mounted path, and no container's environment carries the variable; and
       `helm/tests/test_release_topology.py` passes unchanged values.
-- [ ] 6.3 Verification: `make test-deployment-packaging`, and pre-commit. End-to-end: the
+      Done: `helm/charts/storefront/tests/test_render.py`, over the defaults, the local
+      release and every rendering fixture: the migration and the storefront container
+      each mount the credential volume read-only, a credential volume renders, every
+      agent's `Identity.credential_file` is the mounted file, and no manifest names the
+      variable; over the defaults the volume is Bob's existing Secret and key. A stated
+      same path is kept and another refused naming both; the payments check pod mounts
+      the credential volume too. The bare-metal chart's test the same over the
+      production example and the defaults, the volume being the values' Secret and key,
+      its environment assertions now `XDG_CONFIG_HOME` alone, and its
+      development-configuration test expecting the derived path. The provisioning
+      chart's (`helm/charts/provisioning/tests/test_render.py`), over the defaults and
+      another Secret and key: the application container mounts the volume read-only,
+      the volume is that Secret's key at `credential`, the migration mounts none, the
+      profile's `identity` is the principal and the mounted file, and no manifest names
+      the variable; a stated `config.identity.credential_file` is refused by the schema.
+      `test-render.sh`: no default or wallet-free manifest names the variable, the
+      storefront's credential mounts as a file, and each Deployment references its
+      credential Secret by `secretName`. `test_release_topology.py`, over the existing
+      values: the payments check pods' environment is `XDG_CONFIG_HOME` alone, and the
+      provisioning principal comparisons read the principal beside the rendered
+      credential path, which they check is the mounted file. A chart test of an empty
+      Secret name is the values schema's refusal, already held, so none was added.
+- [x] 6.3 Verification: `make test-deployment-packaging`, and pre-commit. End-to-end: the
       helm kind's scenarios (`contracts`, `e2e_alkahest_escrow_codecs`,
       `e2e_alkahest_trusted_oracle`) run against the charts' deployment, so a service that
       refuses its mounted credential fails them; none exercises the credential itself, and
       none is owed.
+      Done: `make test-deployment-packaging`, with the VM and bare-metal storefront and
+      registry loaders present, passed; `make check-version-bumps` and `make
+      check-release-versions` passed; `change-workflow run pre-commit`, every suite
+      included, passed. End-to-end: confirmed as planned. For section 7: the bare-metal
+      chart's development-configuration test renders `storefront.dev.toml` as written,
+      so a `credential_file` it names must be the chart's mounted path, which the
+      Compose stacks then mount at too; and `chart-render-tests.md`'s description of
+      each chart test's assertions gains the credential mount (7.3).
 
 ## 7. The stacks, lanes and documents use the credential file
 

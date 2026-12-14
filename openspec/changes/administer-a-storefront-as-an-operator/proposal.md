@@ -90,6 +90,9 @@ convenience.
     operator's credential.
 - `marketplace-identity`: every signing service reads its credential from a file its
   configuration names (D10).
+- `deployment-state`: the bare-metal chart mounts the signing credential as a file its
+  rendered configuration names, and a storefront's environment carries the configuration
+  directory alone (D10).
 
 ### New Capabilities
 

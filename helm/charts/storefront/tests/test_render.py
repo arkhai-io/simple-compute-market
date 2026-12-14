@@ -1045,7 +1045,7 @@ def _ca_bundle(document: str, config: dict) -> tuple[str, str, str] | None:
     mounts = _items(_yaml_block(document, "volumeMounts"))
     volumes = _items(_yaml_block(document, "volumes"))
     payments = config.get("Settlement", {}).get("arkhai_payments", {})
-    assert _env_names(document) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"]
+    assert _env_names(document) == ["XDG_CONFIG_HOME"]
     if "ca-bundle" not in volumes:
         assert "ca-bundle" not in mounts and "ca_bundle_path" not in payments
         return None
@@ -1095,6 +1095,57 @@ def test_a_configuration_stating_the_mounted_path_keeps_it_and_another_is_refuse
     assert config["Settlement"]["Arkhai_Payments"] == {"CA_BUNDLE_PATH": CA_FILE}
     other = _with_config(Settlement={"arkhai_payments": {"ca_bundle_path": "/etc/ssl/other.pem"}})
     _refused(_render(agent={**other, "caBundle": bundle}), '"/etc/ssl/other.pem" differs from "/etc/arkhai/ca/ca-bundle.pem"')
+
+
+CREDENTIAL_FILE = "/var/run/secrets/arkhai/storefront-identity/credential"
+_CREDENTIAL_MOUNT = re.compile(
+    r'- name: storefront-identity\n\s+mountPath: "/var/run/secrets/arkhai/storefront-identity"\n\s+readOnly: true'
+)
+
+
+def _credential_volume(deployment: str) -> tuple[str, str] | None:
+    """The Secret and key the credential volume mounts, with the file it names."""
+    volume = re.search(
+        r'- name: storefront-identity\n\s+secret:\n\s+secretName: "([^"]+)"\n'
+        r'\s+items:\n\s+- key: "([^"]+)"\n\s+path: "credential"',
+        deployment,
+    )
+    return volume.groups() if volume else None
+
+
+def test_a_release_from_existing_values_mounts_the_credential_secret_and_names_its_path() -> None:
+    """The marketplace-identity scenario "A chart deploys a storefront from its
+    existing values": over the defaults, the local release, and every rendering
+    fixture, each agent's `identity.credentialSecret` key is mounted read-only into
+    its migration and its storefront, the rendered configuration's
+    `Identity.credential_file` names the mounted file, and no rendered manifest
+    carries the retired variable."""
+    manifests = [_ok(_render()), _ok(_render_local())]
+    manifests += [_ok(_render(files=(fixture,))) for fixture in RENDERING_FIXTURES]
+    for manifest in manifests:
+        assert "ARKHAI_IDENTITY_CREDENTIAL" not in manifest
+        for document in _documents(manifest, "deployment.yaml"):
+            init, main = _pod_containers(document)
+            assert _CREDENTIAL_MOUNT.search(init) and _CREDENTIAL_MOUNT.search(main), document
+            assert _credential_volume(document), document
+        for config in _configs(manifest).values():
+            assert config["Identity"]["credential_file"] == CREDENTIAL_FILE
+    deployment = _source(_ok(_render()), "deployment.yaml")
+    assert _credential_volume(deployment) == ("arkhai-bob-identity", "credential")
+
+
+def test_a_configuration_stating_the_mounted_credential_path_keeps_it_and_another_is_refused_naming_both() -> None:
+    """The path is derived from the mount; a stated one is matched in any
+    spelling, as the loader matches it."""
+    same = _with_config(Identity={"Credential_File": CREDENTIAL_FILE})
+    config = _config(_ok(_render(agent=same)))
+    assert config["Identity"]["Credential_File"] == CREDENTIAL_FILE
+    assert "credential_file" not in config["Identity"]
+    other = _with_config(Identity={"credential_file": "/etc/arkhai/credential"})
+    _refused(
+        _render(agent=other),
+        '"/etc/arkhai/credential" differs from "/var/run/secrets/arkhai/storefront-identity/credential"',
+    )
 
 
 def test_a_ca_bundle_without_a_payments_section_is_refused() -> None:
@@ -1306,9 +1357,11 @@ def test_the_payments_check_pod_runs_the_command_with_the_deployments_payments_a
     # Every payments-deciding piece is present, so the comparison above is not
     # between two empty lists: the CA bundle with its derived path in the
     # configuration both mount, the Secret overlay holding the key, and the
-    # credential; and no payments variable.
+    # signing credential's file; and no payments variable.
     assert _ca_bundle(pod, _config(manifest)) == ("configMap", "payments-ca-bundle", "ca-bundle.pem")
-    assert {"arkhai-config", "arkhai-secrets", "alkahest-address-book"} <= set(_items(_yaml_block(pod, "volumes")))
+    assert {"arkhai-config", "arkhai-secrets", "alkahest-address-book", "storefront-identity"} <= set(
+        _items(_yaml_block(pod, "volumes"))
+    )
 
 
 def test_the_payments_check_pod_renders_only_with_payments_and_an_account() -> None:
