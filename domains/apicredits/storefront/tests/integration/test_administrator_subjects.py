@@ -20,6 +20,7 @@ import pytest
 from market_identity import Ed25519Signer, Signer, TrustedIdentitySet
 from storefront_client import StorefrontClient
 from storefront_client.client import StorefrontClientError
+from storefront_client.models import IdentityReport
 
 from apicredits_storefront.startup_refusal import StorefrontStartupError
 from apicredits_storefront.utils import config as storefront_config
@@ -86,9 +87,9 @@ async def test_a_second_operator_is_admitted_and_the_status_reports_none_inactiv
             with pytest.raises(StorefrontClientError) as refused:
                 await unlisted.get_system_status()
 
-    assert [status.extra["identity"] for status in statuses] == [
-        {"inactive_configured": []},
-        {"inactive_configured": []},
+    assert [status.identity for status in statuses] == [
+        IdentityReport(inactive_configured=()),
+        IdentityReport(inactive_configured=()),
     ]
     assert refused.value.status_code == 403
 

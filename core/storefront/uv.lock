@@ -102,7 +102,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
+    { name = "arkhai-core-storefront-client", specifier = ">=0.32.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.25,<2.0" },
 ]

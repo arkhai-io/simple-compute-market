@@ -24,6 +24,7 @@ from core_storefront.identity_config import AdministratorConfigurationError
 from market_identity import Ed25519Signer, RotationIntent, sign_rotation
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
 from storefront_client import StorefrontClientError
+from storefront_client.models import InactiveConfiguredPrincipal
 
 import market_storefront.server as server
 from market_storefront import lifecycle
@@ -61,17 +62,17 @@ def _administrators(**subjects: tuple[Ed25519Signer, ...]) -> dict:
     }
 
 
-def _inactive(status) -> list[dict]:
-    return status.extra["identity"]["inactive_configured"]
+def _inactive(status) -> list[InactiveConfiguredPrincipal]:
+    return list(status.identity.inactive_configured)
 
 
-def _entry(subject: str, signer: Ed25519Signer, cause: str) -> dict:
-    return {
-        "authority": ADMINISTRATOR_AUTHORITY,
-        "subject": subject,
-        "principal": _principal(signer),
-        "cause": cause,
-    }
+def _entry(subject: str, signer: Ed25519Signer, cause: str) -> InactiveConfiguredPrincipal:
+    return InactiveConfiguredPrincipal(
+        authority=ADMINISTRATOR_AUTHORITY,
+        subject=subject,
+        principal=signer.identity,
+        cause=cause,
+    )
 
 
 @pytest.fixture

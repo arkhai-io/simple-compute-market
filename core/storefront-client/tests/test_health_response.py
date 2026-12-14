@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
-from storefront_client.models import HealthResponse
+import pytest
+from market_identity import Identity
+
+from storefront_client.fixtures.system_status import (
+    build_identity_report,
+    build_inactive_configured_entry,
+)
+from storefront_client.models import (
+    HealthResponse,
+    IdentityReport,
+    InactiveConfiguredPrincipal,
+)
+
+_ENTRY = build_inactive_configured_entry()
 
 
 def test_the_parked_settlement_count_is_read_when_reported():
@@ -43,3 +56,112 @@ def test_the_time_section_is_read_in_either_mode():
     assert wall.time == {"source": "wall"}
     assert "time" not in injected.extra
     assert HealthResponse.from_dict({"status": "ok"}).time is None
+
+
+def test_an_absent_identity_report_is_read_as_not_reported():
+    status = HealthResponse.from_dict({"status": "ok"})
+
+    assert status.identity is None
+    assert "identity" not in status.extra
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [_ENTRY, build_inactive_configured_entry(subject="first", cause="not_active")],
+    ],
+    ids=["empty", "two"],
+)
+def test_a_well_formed_identity_report_is_read(entries):
+    status = HealthResponse.from_dict(
+        {"status": "ok", "identity": build_identity_report(*entries)}
+    )
+
+    assert status.identity == IdentityReport(
+        inactive_configured=tuple(
+            InactiveConfiguredPrincipal(
+                authority=entry["authority"],
+                subject=entry["subject"],
+                principal=Identity.model_validate(entry["principal"]),
+                cause=entry["cause"],
+            )
+            for entry in entries
+        )
+    )
+    assert "identity" not in status.extra
+
+
+def _without(name: str) -> dict:
+    return {key: value for key, value in _ENTRY.items() if key != name}
+
+
+_ENTRY_0 = "identity.inactive_configured[0]"
+
+
+@pytest.mark.parametrize(
+    ("identity", "problem"),
+    [
+        pytest.param(None, "it is not an object", id="null"),
+        pytest.param("none", "it is not an object", id="a-string"),
+        pytest.param([], "it is not an object", id="a-list"),
+        pytest.param({}, "identity.inactive_configured is not a list", id="no-list"),
+        pytest.param(
+            {"inactive_configured": None},
+            "identity.inactive_configured is not a list",
+            id="a-null-list",
+        ),
+        pytest.param(
+            {"inactive_configured": {"operator": _ENTRY}},
+            "identity.inactive_configured is not a list",
+            id="an-object-list",
+        ),
+        pytest.param(
+            {"inactive_configured": ["operator"]},
+            f"{_ENTRY_0} is not an object",
+            id="an-entry-not-an-object",
+        ),
+        pytest.param(
+            {"inactive_configured": [_without("authority")]},
+            f"{_ENTRY_0}.authority is missing or not a string",
+            id="no-authority",
+        ),
+        pytest.param(
+            {"inactive_configured": [{**_ENTRY, "authority": 5}]},
+            f"{_ENTRY_0}.authority is missing or not a string",
+            id="a-mistyped-authority",
+        ),
+        pytest.param(
+            {"inactive_configured": [_without("subject")]},
+            f"{_ENTRY_0}.subject is missing or not a string",
+            id="no-subject",
+        ),
+        pytest.param(
+            {"inactive_configured": [_without("principal")]},
+            f"{_ENTRY_0}.principal is missing or not a principal",
+            id="no-principal",
+        ),
+        pytest.param(
+            {"inactive_configured": [_without("cause")]},
+            f"{_ENTRY_0}.cause is missing or not a string",
+            id="no-cause",
+        ),
+        pytest.param(
+            {"inactive_configured": [{**_ENTRY, "principal": {"scheme": "ed25519"}}]},
+            f"{_ENTRY_0}.principal is missing or not a principal",
+            id="a-malformed-principal",
+        ),
+        pytest.param(
+            {"inactive_configured": [{**_ENTRY, "cause": "pending"}]},
+            f"{_ENTRY_0}.cause is 'pending', not never_bound or not_active",
+            id="an-unknown-cause",
+        ),
+    ],
+)
+def test_a_present_but_malformed_identity_report_is_refused_naming_the_field(
+    identity, problem
+):
+    with pytest.raises(ValueError) as refused:
+        HealthResponse.from_dict({"status": "ok", "identity": identity})
+
+    assert str(refused.value) == f"the status's identity field is malformed: {problem}"

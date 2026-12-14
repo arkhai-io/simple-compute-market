@@ -28,6 +28,7 @@ from core_storefront.identity_authority import (
 from market_identity import Eip191Signer, Signer, TrustedIdentitySet
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
 from storefront_client import StorefrontClient, StorefrontClientError
+from storefront_client.models import InactiveConfiguredPrincipal
 
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
@@ -65,8 +66,8 @@ def _administrators(**subjects: tuple[Signer, ...]) -> dict:
     }
 
 
-def _inactive(status) -> list[dict]:
-    return status.extra["identity"]["inactive_configured"]
+def _inactive(status) -> list[InactiveConfiguredPrincipal]:
+    return list(status.identity.inactive_configured)
 
 
 def _admin(app, signer: Signer) -> StorefrontClient:
@@ -204,12 +205,12 @@ async def test_the_signed_status_lists_a_never_bound_service_peer_principal(
     ) as app:
         status = await _status(app, ADMIN)
 
-    entry = {
-        "authority": SERVICE_PEER_AUTHORITY,
-        "subject": "site_a_authority",
-        "principal": _principal(_UNBOUND_PEER),
-        "cause": "never_bound",
-    }
+    entry = InactiveConfiguredPrincipal(
+        authority=SERVICE_PEER_AUTHORITY,
+        subject="site_a_authority",
+        principal=_UNBOUND_PEER.identity,
+        cause="never_bound",
+    )
     assert _inactive(status) == [entry]
     (warning,) = [
         record.getMessage()

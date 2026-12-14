@@ -780,7 +780,7 @@ acts through its own operations"). Touches the three storefront packages.
 
 Delivers D11's typed field. Touches `core/storefront-client`.
 
-- [ ] 10.1 `HealthResponse.from_dict` in
+- [x] 10.1 `HealthResponse.from_dict` in
       `core/storefront-client/src/storefront_client/models.py` reads `identity`: absent,
       `None`; present, an object whose `inactive_configured` is a list of entries, each
       with an authority, a subject, a principal and a cause of `never_bound` or
@@ -789,10 +789,46 @@ Delivers D11's typed field. Touches `core/storefront-client`.
       `core/storefront-client/tests/test_health_response.py`:
       absent, `null`, a non-object, a non-list, an entry missing each field, an unknown
       cause, and a well-formed list, empty and not.
-- [ ] 10.2 Bump `core/storefront-client`'s version once (minor), and verify with `make
+      Done: `HealthResponse.identity` is an `IdentityReport` of frozen
+      `InactiveConfiguredPrincipal` entries (the principal a typed `Identity`), `None`
+      only when the key is absent; a present value in any other form raises a
+      `ValueError`, "the status's identity field is malformed: …", naming the offending
+      path. The client's `get_system_status`, async and sync, now reads the status
+      through `_strict`, as its other strict responses are read, so the refusal reaches
+      a caller as `StorefrontClientError("storefront response broke its contract: …")`.
+      Unit, `tests/test_health_response.py`: absent; a well-formed list, empty and of two
+      entries; 14 malformed forms (`null`, a string, a list, `inactive_configured`
+      missing, `null` or an object, an entry not an object, each of the four fields
+      missing, a mistyped authority, a malformed principal, an unknown cause), each
+      asserting the exact message and its path; passed. Unit, `tests/test_system_status.py`,
+      through the signing transports of `tests/storefront_double.py`: the async and sync
+      status reads refuse a malformed report as `StorefrontClientError`, and read a
+      well-formed one; passed. Outside the plan:
+      a contract fixture, `storefront_client/fixtures/system_status.py`
+      (`build_inactive_configured_entry`, `build_identity_report`,
+      `validate_identity_report`), which the client's tests build from and
+      `core/storefront/tests/unit/test_system_models.py` validates the producer's
+      serialized report with, every `InactiveCause` among it, beside a test that the
+      producer's `InactiveCause` and the client's `INACTIVE_CAUSES` name the same set; the
+      validator requires the fields the client reads and ignores any other, as the client
+      does; and, as the field now leaves `extra`,
+      the three storefronts' `test_administrator_subjects.py` read `status.identity`,
+      and pass against the rebuilt wheel. Since those tests and `core/storefront`'s need
+      0.32.0, `core/storefront` and the three storefronts raise their lower bound on the
+      client to `>=0.32.0` here, which is section 12.6's client half for the compute
+      storefronts; pre-commit's `make lock` relocked their four locks, and `make
+      check-locks` passed.
+- [x] 10.2 Bump `core/storefront-client`'s version once (minor), and verify with `make
       check-version-bumps`.
-- [ ] 10.3 Verification: the storefront client's suite (`make test-core`), unit level, and
+      Done: no further bump; section 1.3 took the change's one minor bump of the client,
+      to 0.32.0, which this field rides. `make check-version-bumps`: passed.
+- [x] 10.3 Verification: the storefront client's suite (`make test-core`), unit level, and
       pre-commit. End-to-end: none; section 12's `status` is its only reader.
+      Done: `make test` in `core/storefront-client`, 140 passed (the project's own
+      target rather than the `make test-core` aggregate, which pre-commit's `make test`
+      runs); `core/storefront`'s `tests/unit/test_system_models.py`, 8 passed; the three
+      storefronts' `test_administrator_subjects.py` (application integration), 8, 5 and 3
+      passed; pre-commit passed. End-to-end: confirmed none; none is owed.
 
 ## 11. `core_storefront`'s administrator resolution and key creation
 

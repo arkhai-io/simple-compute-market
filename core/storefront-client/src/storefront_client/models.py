@@ -158,6 +158,72 @@ class StorefrontListingClaimResponse:
 # Health / system  (GET /health, GET /api/v1/system/status)
 # ---------------------------------------------------------------------------
 
+#: Why a configured principal grants nothing, as a storefront's status reports it.
+INACTIVE_CAUSES = frozenset({"never_bound", "not_active"})
+
+
+@dataclass(frozen=True)
+class InactiveConfiguredPrincipal:
+    """A principal a storefront's configuration names for a durable subject that
+    its durable state does not hold as active: ``never_bound`` when it was never
+    bound to that subject, ``not_active`` when it was and is now retired,
+    disabled, or past its overlap."""
+
+    authority: str
+    subject: str
+    principal: Identity
+    cause: str
+
+
+@dataclass(frozen=True)
+class IdentityReport:
+    """A storefront's report on its configured identities. An empty
+    ``inactive_configured`` means it checked and found none inactive."""
+
+    inactive_configured: tuple[InactiveConfiguredPrincipal, ...]
+
+
+def _malformed_identity(problem: str) -> ValueError:
+    return ValueError(f"the status's identity field is malformed: {problem}")
+
+
+def _identity_report(value: Any) -> IdentityReport:
+    """Read a present ``identity``, refusing every form but the one a conforming
+    storefront sends, ``null`` included: a malformed report is never read as
+    absent, which would tell an operator the storefront does not report."""
+
+    if not isinstance(value, dict):
+        raise _malformed_identity("it is not an object")
+    entries = value.get("inactive_configured")
+    if not isinstance(entries, list):
+        raise _malformed_identity("identity.inactive_configured is not a list")
+    report: list[InactiveConfiguredPrincipal] = []
+    for index, entry in enumerate(entries):
+        where = f"identity.inactive_configured[{index}]"
+        if not isinstance(entry, dict):
+            raise _malformed_identity(f"{where} is not an object")
+        for name in ("authority", "subject", "cause"):
+            if not isinstance(entry.get(name), str):
+                raise _malformed_identity(f"{where}.{name} is missing or not a string")
+        if entry["cause"] not in INACTIVE_CAUSES:
+            raise _malformed_identity(
+                f"{where}.cause is {entry['cause']!r}, not never_bound or not_active"
+            )
+        try:
+            principal = Identity.model_validate(entry.get("principal"))
+        except ValueError:
+            raise _malformed_identity(f"{where}.principal is missing or not a principal") from None
+        report.append(
+            InactiveConfiguredPrincipal(
+                authority=entry["authority"],
+                subject=entry["subject"],
+                principal=principal,
+                cause=entry["cause"],
+            )
+        )
+    return IdentityReport(inactive_configured=tuple(report))
+
+
 @dataclass
 class HealthResponse:
     """Response from GET /health or GET /api/v1/system/health."""
@@ -194,12 +260,19 @@ class HealthResponse:
     #: The storefront's time source: ``{"source": "injected", "now": <Unix
     #: seconds>}`` or ``{"source": "wall"}``; present on /api/v1/system/status.
     time: dict[str, Any] | None = None
+    #: The storefront's report of configured principals its durable state does
+    #: not hold as active; present on /api/v1/system/status. ``None`` only when
+    #: the storefront omits the field, as one that does not report them does,
+    #: which is not the empty report of one that checked and found none.
+    identity: IdentityReport | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> "HealthResponse":
+        """Read a status, refusing a present ``identity`` that is malformed with
+        a ``ValueError`` naming the malformed path."""
         known = {
-            "status", "checks", "paused", "agent_id", "chain_id",
+            "status", "checks", "paused", "agent_id", "chain_id", "identity",
             "site_projections",
             "listing_cardinality_mode_explanations",
             "publication_derivation",
@@ -236,6 +309,7 @@ class HealthResponse:
                 else None
             ),
             time=dict(d["time"]) if d.get("time") is not None else None,
+            identity=_identity_report(d["identity"]) if "identity" in d else None,
             extra={k: v for k, v in d.items() if k not in known},
         )
 

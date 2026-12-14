@@ -2,30 +2,49 @@
 
 from __future__ import annotations
 
+from typing import get_args
+
 import pytest
 from market_identity import Ed25519Signer
 from pydantic import ValidationError
+from storefront_client.fixtures.system_status import validate_identity_report
+from storefront_client.models import INACTIVE_CAUSES
 
+from core_storefront.identity_authority import (
+    ADMINISTRATOR_AUTHORITY,
+    InactiveCause,
+    InactiveConfiguredPrincipal,
+)
 from core_storefront.models.system_models import HealthResponse, SystemStatusResponse
 
 # A deterministic development key; never used on any network.
 _OPERATOR = Ed25519Signer(b"\x61" * 32).identity
 
-_ENTRY = {
-    "authority": "storefront.administrator",
-    "subject": "operator",
-    "principal": _OPERATOR.model_dump(mode="json"),
-    "cause": "never_bound",
-}
+
+def _entry(cause: InactiveCause) -> dict:
+    return InactiveConfiguredPrincipal(
+        authority=ADMINISTRATOR_AUTHORITY,
+        subject="operator",
+        principal=_OPERATOR,
+        cause=cause,
+    ).as_status()
 
 
-@pytest.mark.parametrize("entries", [[], [_ENTRY]], ids=["empty", "one"])
-def test_the_status_serializes_its_inactive_configured_list(entries) -> None:
+@pytest.mark.parametrize(
+    "entries",
+    [[], [_entry(cause) for cause in get_args(InactiveCause)]],
+    ids=["empty", "every-cause"],
+)
+def test_the_status_serializes_the_report_the_client_reads(entries) -> None:
     status = SystemStatusResponse(
         status="healthy", identity={"inactive_configured": entries}
     )
 
-    assert status.model_dump(mode="json")["identity"] == {"inactive_configured": entries}
+    validate_identity_report(status.model_dump(mode="json")["identity"])
+
+
+def test_the_storefront_and_its_client_name_the_same_causes() -> None:
+    assert set(get_args(InactiveCause)) == INACTIVE_CAUSES
 
 
 @pytest.mark.parametrize(
@@ -42,7 +61,7 @@ def test_an_entry_naming_an_unknown_cause_is_refused() -> None:
     with pytest.raises(ValidationError, match="cause"):
         SystemStatusResponse(
             status="healthy",
-            identity={"inactive_configured": [{**_ENTRY, "cause": "pending"}]},
+            identity={"inactive_configured": [{**_entry("never_bound"), "cause": "pending"}]},
         )
 
 
