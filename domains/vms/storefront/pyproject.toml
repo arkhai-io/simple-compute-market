@@ -20,7 +20,7 @@ dependencies = [
     "arkhai-kit-resource-pools-contracts>=0.7.0",
     "arkhai-core-registry-client>=0.15.0",
     "arkhai-core-storefront-client>=0.31.0",
-    "arkhai-core-storefront>=0.21.0",
+    "arkhai-core-storefront>=0.22.0",
     "arkhai-kit-authenticated-requests>=0.2.0",
     "arkhai-kit-capacity-publication==0.14.1",
     "arkhai-kit-pool-overrides==0.4.2",

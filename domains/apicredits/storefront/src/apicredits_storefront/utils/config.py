@@ -16,9 +16,7 @@ differs so colocated local runs can still be steered independently.
 from __future__ import annotations
 
 import logging
-import os
 import stat
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -185,9 +183,11 @@ def retired_address_book_problems(source: Dynaconf | None = None) -> list[str]:
 
 
 def resolve_identity_config() -> IdentityConfig:
-    """Load the public marketplace principal without reading its credential."""
+    """Load the public marketplace principal and the path of its credential file,
+    without reading the credential."""
     scheme_raw = str(settings.get("identity.scheme", "") or "")
     identifier = str(settings.get("identity.identifier", "") or "")
+    credential_file = settings.get("identity.credential_file")
     if not scheme_raw or not identifier:
         raise RuntimeError(
             "[identity].scheme and [identity].identifier are required",
@@ -196,6 +196,7 @@ def resolve_identity_config() -> IdentityConfig:
         config = IdentityConfig(
             scheme=IdentityScheme(scheme_raw),
             identifier=identifier,
+            credential_file=None if credential_file is None else str(credential_file),
         )
         config.principal
     except (TypeError, ValueError) as exc:
@@ -267,14 +268,10 @@ def resolve_registry_authorities() -> dict[str, RegistryAuthorityTrust]:
     return resolved
 
 
-def resolve_identity_signer(
-    environ: Mapping[str, str] | None = None,
-) -> Signer:
-    """Resolve the env-only credential and require its public identity to match."""
-    credential = (environ or os.environ).get("ARKHAI_IDENTITY_CREDENTIAL")
-    if not credential:
-        raise RuntimeError("ARKHAI_IDENTITY_CREDENTIAL is required")
-    return resolve_storefront_signer(resolve_identity_config(), credential)
+def resolve_identity_signer() -> Signer:
+    """Build the signer from the file ``[identity] credential_file`` names,
+    refused unless the credential it holds signs as the configured principal."""
+    return resolve_storefront_signer(resolve_identity_config())
 
 
 def _validate_agent_id(raw: Any) -> str:

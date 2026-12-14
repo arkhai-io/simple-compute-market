@@ -63,8 +63,13 @@ heartbeat_interval_seconds = 60
 # merges arrays across layers; a default would remain alongside the explicit
 # deployment selection. Private keys, provider settings, and authority
 # credentials do not belong here.
-# Marketplace identity (public). Signing material is supplied only through
-# the ARKHAI_IDENTITY_CREDENTIAL secret environment variable.
+# Marketplace identity (public). The signing credential is never a setting:
+# [Identity] credential_file names the file holding it, which the storefront
+# reads once to build its signer, refusing to start unless the credential signs
+# as [Identity.principal].
+[Identity]
+# credential_file = "/run/secrets/arkhai/storefront-identity/credential"
+
 [Identity.principal]
 scheme     = ""
 identifier = ""

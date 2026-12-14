@@ -103,7 +103,7 @@ their credential from `Identity.credential_file` and refusing the retired variab
 credential file", "The file holds another key" and "The retired variable is still set").
 Touches the three storefront packages.
 
-- [ ] 3.1 VM storefront: `domains/vms/storefront/src/market_storefront/utils/config.py`
+- [x] 3.1 VM storefront: `domains/vms/storefront/src/market_storefront/utils/config.py`
       drops `IDENTITY_CREDENTIAL_ENV`; `resolve_marketplace_signer` and
       `IdentityConfigDeclaration` take `credential_file`; `settings.toml` documents it;
       the composition root (`server.py`, through `startup_refusal.py`) runs section 1.2's
@@ -115,35 +115,94 @@ Touches the three storefront packages.
       another key refuses startup before serving; the variable set refuses startup naming
       `credential_file`; an in-pod administrator command run with only
       `Identity.credential_file` signs as the storefront.
-- [ ] 3.2 Bare-metal storefront:
+      Done: `credential_file` is `[Identity] credential_file`, read by `get_identity_config`;
+      `IdentityConfigDeclaration.principal` is typed `Identity`, since `IdentityConfig` now
+      carries the path. `startup_refusal.refuse_retired_signing_variable` raises
+      `StorefrontStartupError`, run first in `_build_vm_services`, and the signer is now
+      resolved before the database is checked or opened. `settings.toml` and the
+      `config init-user` template name the setting. `cli_common.admin_client` and every
+      other in-pod signer already resolve through `resolve_marketplace_signer`, so they read
+      the same file. Application integration through the typed client
+      (`tests/integration/test_credential_file.py`): started from its file, the signed
+      status verifies under `[Identity.principal]`, and neither the settings read nor the
+      log holds the credential; another key's file refused by the lifespan with no
+      database client, container or loop; the variable set refused naming
+      `credential_file` before the database exists; `pool-override list` run in-process against the app served on loopback, the
+      storefront's principal its one administrator, admitted and verified. Unit
+      (`tests/unit/test_config_loader.py`): `get_identity_config` carries the file's path;
+      the refusals themselves are core's (2.1). Passed.
+- [x] 3.2 Bare-metal storefront:
       `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/config.py` drops
       `IDENTITY_CREDENTIAL_ENV` and `identity_credential()` for `credential_file`;
       `runtime.py`, `admin_cli.py` and `settings.toml` follow; its startup refusal
       (`startup_refusal.py`) runs section 1.2's check. Verify by the same four cases in
       `domains/bare_metal/storefront/tests/integration/`.
-- [ ] 3.3 API-credits storefront:
+      Done: `StorefrontIdentitySettings.credential_file`; `signer()` takes no credential;
+      `build_runtime_from_configuration` loses its `credential` parameter and runs
+      `startup_refusal.refuse_retired_signing_variable` (`BareMetalStartupError`) before
+      reading any configuration; `admin_cli` names `credential_file` when the identity
+      cannot be resolved. Application integration
+      (`tests/integration/test_credential_file.py`): the first three cases; the in-pod
+      case is the existing `tests/test_pool_override_cli.py`
+      `test_it_signs_as_the_configured_identity_at_the_configured_url`, now signing from
+      the file, against the app served on loopback. `tests/test_app_composition.py`'s
+      two credential cases, which the new file repeats, are removed. Unit
+      (`tests/test_config_loader.py`): the settings hold only the path, and the signer
+      resolves from it. Passed.
+- [x] 3.3 API-credits storefront:
       `domains/apicredits/storefront/src/apicredits_storefront/utils/config.py`, `cli.py`,
       `startup.py` and `settings.toml` take `credential_file`, and its startup runs section
       1.2's check. Verify by the first three cases in
       `domains/apicredits/storefront/tests/integration/` (it has no administrator CLI).
-- [ ] 3.4 Move every existing test of the three storefronts that sets
+      Done: `[identity] credential_file`, read by `resolve_identity_config`;
+      `resolve_identity_signer()` takes no environment; `startup_refusal`'s
+      `refuse_retired_signing_variable` runs first in `_build_api_credit_services`.
+      Application integration (`tests/integration/test_credential_file.py`, over
+      `test_alkahest_release_conditions.py`'s storefront): the first three cases, the
+      signed status read through the typed client. `make test`: 320 passed.
+- [x] 3.4 Move every existing test of the three storefronts that sets
       `ARKHAI_IDENTITY_CREDENTIAL` to a credential file in its temporary directory, through
       one fixture per suite, and verify that `rg ARKHAI_IDENTITY_CREDENTIAL domains/` then
       finds only the refusal's own tests and `domains/vms/buyer`'s note that a buyer
       refuses the variable, which is unchanged.
-- [ ] 3.5 Regenerate the storefronts' values-schema definitions with `make
+      Done: each suite takes its credential through one helper: `tests/credential_files.py`
+      in the VM and API-credits storefronts, and `credential_file` in bare metal's
+      `tests/storefront_configuration.py`, which `publishable_configuration` writes beside
+      the database; the VM unit test names a path it never reads. `rg
+      ARKHAI_IDENTITY_CREDENTIAL domains/` then finds the refusal's own
+      docstrings in the three `startup_refusal.py`, API credits' `test_server_composition.py`
+      clearing it so the refusal does not come first, `domains/vms/buyer`'s note, and the
+      comments of the committed storefront configurations, which section 7 (7.1) rewrites.
+- [x] 3.5 Regenerate the storefronts' values-schema definitions with `make
       helm-values-schema`, so `Identity.credential_file` is in each chart's schema, and
       verify each storefront's committed-definition test passes
       (`market_storefront.values_schema`, `arkhai_bare_metal_storefront.values_schema`).
-- [ ] 3.6 Raise each storefront's lower bounds on `kit/identity` and `core/storefront`,
+      Done: `make helm-values-schema` added `Identity.credential_file` to the storefront,
+      bare-metal and umbrella schemas (`helm/values.schema.json`), and, since the VM
+      declaration's `principal` is now `Identity`, its identifier's length bounds. The VM
+      storefront's `test_identity_is_closed_to_its_public_keys_at_every_level` admits
+      `credential_file`. The schema files are packaged chart files, so the charts' bump is
+      section 6's (6.1). The committed-definition tests of both storefronts
+      (`test_values_schema.py`) pass.
+- [x] 3.6 Raise each storefront's lower bounds on `kit/identity` and `core/storefront`,
       relock (`make lock`), and bump each storefront package's version once for the change
       (minor; its configuration's meaning changes, `package-versions.md`, "Before
       1.0.0"); verify with `make check-version-bumps` and `make check-locks`.
-- [ ] 3.7 Verification: the VM storefront, bare-metal storefront and API-credits storefront
+      Done: the storefronts' `arkhai-kit-identity==0.9.0` pins moved in section 1, and so did
+      their minor bumps (VM 0.33.0, bare metal 0.34.0, API credits 0.25.0); their lower bound
+      on `core/storefront` is raised to `>=0.22.0`, and `make lock PROJECTS=...` relocked the
+      three. `make check-version-bumps` and `make check-locks`: passed.
+- [x] 3.7 Verification: the VM storefront, bare-metal storefront and API-credits storefront
       suites (`make test-domains`), unit and application integration, and pre-commit.
       End-to-end: `storefront`, `e2e_deal`, `e2e_bare_metal_deal` and `e2e_credits_deal`
       exercise each storefront starting from its file once section 7 moves the stacks to
       it.
+      Done: each storefront's `make test` (unit and application integration), passed;
+      `change-workflow run pre-commit` over sections 2 and 3, every suite included, passed
+      (its first run refused `admin_cli.py`'s local import for want of a reason beside it,
+      since given). End-to-end: confirmed as planned. Until section 7 lands, the Compose
+      stacks still hand the storefronts `ARKHAI_IDENTITY_CREDENTIAL`, which they now
+      refuse, so no lane starts on a commit between this one and section 7's.
 
 ## 4. The provisioning service reads its credential from `credential_file`
 

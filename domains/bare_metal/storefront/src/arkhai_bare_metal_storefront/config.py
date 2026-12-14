@@ -17,9 +17,8 @@ makes at startup (docs/guidance/engineering/configuration.md, "The configuration
 system carries every value"). See docs/development/DEPLOYMENT_AND_CONFIG.md for
 how the storefronts' files are mounted.
 
-The signing credential never enters these settings. ``ARKHAI_IDENTITY_CREDENTIAL``
-is read by the composition root and handed to the signer factory alone, and the
-override layer's prefix does not match it.
+The signing credential never enters these settings: ``[Identity] credential_file``
+names the file holding it, which is read only to build the signer.
 
 Keys are the ones the VM storefront uses for the same concepts. Section and key
 names are read in any case, as Dynaconf reads them; the names inside a table
@@ -32,7 +31,6 @@ wrote; a chart's generated values schema is what refuses a misspelled key.
 from __future__ import annotations
 
 import functools
-import os
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -71,8 +69,6 @@ from pydantic import (
 #: The environment override layer's prefix and its nesting separator.
 ENVVAR_PREFIX = "STOREFRONT"
 ENVVAR_SEPARATOR = "__"
-#: The one secret the storefront reads from its environment, outside its settings.
-IDENTITY_CREDENTIAL_ENV = "ARKHAI_IDENTITY_CREDENTIAL"
 
 _DEFAULTS_FILE = Path(__file__).with_name("settings.toml")
 #: How many poll intervals an unstated source-confirmation window spans.
@@ -160,11 +156,12 @@ class ServicePeerSettings(_Section):
 
 
 class StorefrontIdentitySettings(_Section):
-    """``[Identity]``: the storefront's own public principal, its administrators,
-    and the service peers its sites are trusted through. Private identity
-    material arrives only through ``ARKHAI_IDENTITY_CREDENTIAL``."""
+    """``[Identity]``: the storefront's own public principal, the path of the file
+    holding its signing credential, its administrators, and the service peers its
+    sites are trusted through. The credential itself is never a setting."""
 
     principal: Principal | None = None
+    credential_file: str | None = None
     administrators: dict[str, AdministratorSettings] = Field(default_factory=dict)
     service_peers: dict[str, ServicePeerSettings] = Field(default_factory=dict)
 
@@ -419,17 +416,21 @@ class BareMetalStorefrontSettings(_Section):
         """The storefront's public URL, ``base_url``, without a trailing slash."""
         return self.base_url.rstrip("/")
 
-    def signer(self, credential: bytes | str) -> Signer:
+    def signer(self) -> Signer:
         """The storefront's marketplace signer, from ``[Identity.principal]`` and
-        the credential, refused unless the credential owns that principal."""
+        the file ``[Identity] credential_file`` names, refused unless the
+        credential it holds owns that principal."""
         principal = self.identity.principal
         if principal is None:
             raise BareMetalConfigurationError(
                 "[Identity.principal] is required: the storefront's public principal"
             )
         return resolve_storefront_signer(
-            IdentityConfig(scheme=principal.scheme, identifier=principal.identifier),
-            credential,
+            IdentityConfig(
+                scheme=principal.scheme,
+                identifier=principal.identifier,
+                credential_file=self.identity.credential_file,
+            )
         )
 
     def administrator_principals(self) -> TrustedIdentitySet:
@@ -578,18 +579,8 @@ def _validated(raw: Mapping[str, Any]) -> BareMetalStorefrontSettings:
     )
 
 
-def identity_credential(environ: Mapping[str, str] | None = None) -> str:
-    """The signing credential, ``ARKHAI_IDENTITY_CREDENTIAL``, kept out of settings."""
-    active = os.environ if environ is None else environ
-    credential = active.get(IDENTITY_CREDENTIAL_ENV, "")
-    if not credential:
-        raise BareMetalConfigurationError(f"{IDENTITY_CREDENTIAL_ENV} is required")
-    return credential
-
-
 __all__ = [
     "ENVVAR_PREFIX",
-    "IDENTITY_CREDENTIAL_ENV",
     "AdministratorSettings",
     "BareMetalConfigurationError",
     "BareMetalStorefrontSettings",
@@ -603,7 +594,6 @@ __all__ = [
     "ServicePeerSettings",
     "StorefrontIdentitySettings",
     "WalletSettings",
-    "identity_credential",
     "load_storefront_settings",
     "packaged_settings",
     "settings_source",

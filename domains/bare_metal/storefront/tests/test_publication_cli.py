@@ -37,7 +37,6 @@ from storefront_client import SyncStorefrontClient
 from typer.testing import CliRunner
 
 from arkhai_bare_metal_storefront.cli import app as cli
-from arkhai_bare_metal_storefront.config import IDENTITY_CREDENTIAL_ENV
 from arkhai_bare_metal_storefront.lifecycle_steps import PUBLICATION
 from arkhai_bare_metal_storefront.publication_composition import compose_publication_cycle
 from arkhai_bare_metal_storefront.publication_service import (
@@ -48,7 +47,6 @@ from loopback import serving
 from source_sites import SourceSite
 from storefront_configuration import (
     SELLER,
-    SELLER_CREDENTIAL,
     publishable_configuration,
     write_configuration,
 )
@@ -130,7 +128,6 @@ def _configured_for(monkeypatch, tmp_path: Path, base_url: str) -> Iterator[Path
     document = publishable_configuration(db_path)
     document["base_url"] = base_url
     write_configuration(monkeypatch, tmp_path, document)
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     yield db_path
     assert not db_path.exists(), "the command opened a database"
 
@@ -329,7 +326,6 @@ def test_the_command_loads_none_of_the_storefronts_database_or_runtime(
     directory = write_configuration(
         monkeypatch, tmp_path, publishable_configuration(tmp_path / "never.db")
     )
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     document = json.loads((directory / "storefront.json").read_text())
     document["base_url"] = "http://127.0.0.1:9"
     (directory / "storefront.json").write_text(json.dumps(document))
@@ -353,9 +349,8 @@ def test_without_the_storefront_identity_it_refuses_before_connecting(
     monkeypatch, tmp_path
 ):
     write_configuration(monkeypatch, tmp_path)
-    monkeypatch.delenv(IDENTITY_CREDENTIAL_ENV, raising=False)
 
     result = runner.invoke(cli, ["publish", "--storefront-url", "http://127.0.0.1:9"])
 
     assert result.exit_code != 0
-    assert "ARKHAI_IDENTITY_CREDENTIAL" in result.output
+    assert "credential_file" in result.output

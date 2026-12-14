@@ -4,9 +4,9 @@ A command that operates the running storefront calls its administrator API
 through the canonical storefront client and never reads or writes the
 storefront's database. It signs as the storefront's own marketplace signer,
 from ``[Identity.principal]`` in the configuration files the server reads and
-``ARKHAI_IDENTITY_CREDENTIAL``: as its administrator, so that principal must be
-one of ``[Identity.administrators]``, or as its seller, for a seller's own
-routes. It connects to ``--storefront-url``, else the
+the file their ``[Identity] credential_file`` names: as its administrator, so
+that principal must be one of ``[Identity.administrators]``, or as its seller,
+for a seller's own routes. It connects to ``--storefront-url``, else the
 configured ``base_url``.
 """
 
@@ -36,22 +36,19 @@ def _storefront_client(explicit_url: str | None, *, role: str) -> Iterator[Any]:
     from market_identity import TrustedIdentitySet
     from storefront_client import SyncStorefrontClient
 
-    from .config import (
-        BareMetalConfigurationError,
-        identity_credential,
-        load_storefront_settings,
-    )
+    # The configuration stack, local for the same reason.
+    from .config import BareMetalConfigurationError, load_storefront_settings
 
     try:
         settings = load_storefront_settings()
     except BareMetalConfigurationError as exc:
         raise typer.BadParameter(str(exc)) from exc
     try:
-        signer = settings.signer(identity_credential())
+        signer = settings.signer()
     except (KeyError, ValueError) as exc:
         raise typer.BadParameter(
-            "the storefront identity ([Identity.principal]) and a matching "
-            f"ARKHAI_IDENTITY_CREDENTIAL are required: {exc}"
+            "the storefront identity ([Identity.principal]) and an [Identity] "
+            f"credential_file holding its credential are required: {exc}"
         ) from exc
     with SyncStorefrontClient(
         storefront_url(explicit_url, settings.base_url),

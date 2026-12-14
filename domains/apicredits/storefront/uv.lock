@@ -209,7 +209,7 @@ requires-dist = [
     { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
-    { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
+    { name = "arkhai-core-storefront", specifier = ">=0.22.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.14.0" },

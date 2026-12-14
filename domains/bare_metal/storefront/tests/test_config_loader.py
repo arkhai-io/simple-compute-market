@@ -13,11 +13,9 @@ from market_identity import Ed25519Signer
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 
 from arkhai_bare_metal_storefront.config import (
-    IDENTITY_CREDENTIAL_ENV,
     BareMetalConfigurationError,
     configured_authenticated_requests,
     configured_time_source,
-    identity_credential,
     load_storefront_settings,
 )
 from arkhai_bare_metal_storefront.settlement_composition import (
@@ -285,23 +283,16 @@ def test_the_environment_override_layer_applies_over_every_file(monkeypatch, tmp
 
 
 def test_the_signing_credential_is_never_a_setting(monkeypatch, tmp_path):
-    write_configuration(monkeypatch, tmp_path, publishable_configuration(tmp_path / "db"))
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
+    document = publishable_configuration(tmp_path / "db")
+    write_configuration(monkeypatch, tmp_path, document)
 
     settings = load_storefront_settings()
 
+    # The settings hold only the file's path; the signer reads the file.
+    assert settings.identity.credential_file == document["Identity"]["credential_file"]
     assert SELLER_CREDENTIAL not in settings.model_dump_json()
     assert SELLER_CREDENTIAL not in repr(settings)
-    # The composition root reads it apart from settings and hands it to the signer.
-    assert identity_credential() == SELLER_CREDENTIAL
-    assert settings.signer(identity_credential()).identity == SELLER.identity
-
-
-def test_a_missing_credential_is_named(monkeypatch):
-    monkeypatch.delenv(IDENTITY_CREDENTIAL_ENV, raising=False)
-
-    with pytest.raises(BareMetalConfigurationError, match=IDENTITY_CREDENTIAL_ENV):
-        identity_credential()
+    assert settings.signer().identity == SELLER.identity
 
 
 def test_section_and_key_names_are_read_in_any_case(monkeypatch, tmp_path):

@@ -82,11 +82,11 @@ def test_wallet_private_key_is_refused_and_the_section_closed(definition) -> Non
 
 
 def test_identity_is_closed_to_its_public_keys_at_every_level(definition) -> None:
-    """Private identity material arrives only through the credential Secret,
-    so every key the declaration does not name is refused, in any spelling."""
+    """Private identity material stays in the file ``credential_file`` names, so
+    every key the declaration does not name is refused, in any spelling."""
     identity = _section(definition, "Identity")
     assert identity["additionalProperties"] is False
-    assert _allowed(identity, "principal", "administrators", "service_peers")
+    assert _allowed(identity, "principal", "credential_file", "administrators", "service_peers")
     administrator = _field(identity, "administrators")["additionalProperties"]
     peer = _field(identity, "service_peers")["additionalProperties"]
     assert administrator["additionalProperties"] is False

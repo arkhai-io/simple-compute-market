@@ -37,8 +37,13 @@ payment_reconciliation_interval = 30
 # deal_servicing_interval_seconds or delivery_recovery_interval_seconds states
 # that loop's own.
 
-# Marketplace identity (public). Signing material is supplied only through
-# the ARKHAI_IDENTITY_CREDENTIAL secret environment variable.
+# Marketplace identity (public). The signing credential is never a setting:
+# credential_file names the file holding it, which the storefront reads once to
+# build its signer, refusing to start unless the credential signs as
+# [Identity.principal].
+# [Identity]
+# credential_file = "/run/secrets/arkhai/storefront-identity/credential"
+#
 # [Identity.principal]
 # scheme     = "eip191"
 # identifier = "0x..."

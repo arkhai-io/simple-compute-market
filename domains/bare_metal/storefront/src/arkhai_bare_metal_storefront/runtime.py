@@ -70,10 +70,8 @@ from market_storefront_kit import (
 )
 
 from .config import (
-    IDENTITY_CREDENTIAL_ENV,
     BareMetalStorefrontSettings,
     ChainSettings,
-    identity_credential,
     load_storefront_settings,
     packaged_settings,
 )
@@ -112,7 +110,10 @@ from .site_clients import (
 from .sqlite_client import SQLiteClient
 from .lifecycle import BareMetalLifecycle
 from .lifecycle_records import pool_bound_reader
-from .startup_refusal import require_publishable_storefront
+from .startup_refusal import (
+    refuse_retired_signing_variable,
+    require_publishable_storefront,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -848,7 +849,6 @@ def seed_service_peer_trust(runtime: BareMetalStorefrontRuntime) -> None:
 def build_runtime_from_configuration(
     settings: BareMetalStorefrontSettings | None = None,
     *,
-    credential: str | None = None,
     domain: MarketDomainContract | None = None,
     build_chain_client: Callable[
         [AlkahestClientPolicy], Callable[[str], Any] | None
@@ -858,10 +858,12 @@ def build_runtime_from_configuration(
 ) -> BareMetalStorefrontRuntime:
     """Compose the runtime from the storefront's configuration files.
 
-    ``settings`` defaults to what the configuration files say now, and
-    ``credential`` to ``ARKHAI_IDENTITY_CREDENTIAL``. Nothing durable is built
-    until the configuration is known to publish: the startup refusal runs
-    before the signer, the settlement composition, or the database.
+    ``settings`` defaults to what the configuration files say now. An environment
+    still setting the retired signing variable is refused before anything is
+    read, and nothing durable is built until the configuration is known to
+    publish: the startup refusal runs before the signer, read from the file
+    ``[Identity] credential_file`` names, the settlement composition, or the
+    database.
     ``build_chain_client`` gives the constructor the chain probe builds each
     Alkahest chain client with, the boundary to the chains the storefront
     settles on, ``chain_json_rpc`` the probe's JSON-RPC transport to each chain, and
@@ -873,10 +875,11 @@ def build_runtime_from_configuration(
     selected_domain = validate_domain_contract(
         domain or get_market_domain_contract(),
     )
+    refuse_retired_signing_variable()
     active = load_storefront_settings() if settings is None else settings
     require_publishable_storefront(active)
     try:
-        signer = active.signer(identity_credential() if credential is None else credential)
+        signer = active.signer()
         # The signer resolves only when it owns the configured principal, so its
         # identity is the storefront's public principal.
         principal = signer.identity
@@ -884,8 +887,8 @@ def build_runtime_from_configuration(
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError(
             "bare-metal storefront requires [Identity.principal], one or two "
-            "administrator principals under [Identity.administrators], and a "
-            f"matching {IDENTITY_CREDENTIAL_ENV}: {exc}",
+            "administrator principals under [Identity.administrators], and an "
+            f"[Identity] credential_file holding its credential: {exc}",
         ) from exc
     settlement_config = active.settlement
     try:

@@ -15,8 +15,6 @@
 # own mounted configuration.
 # ---------------------------------------------------------------------------
 
-# Public marketplace identity. The matching credential is supplied only through
-# ARKHAI_IDENTITY_CREDENTIAL and is never loaded into Dynaconf.
 # Root-level defaults. These must appear before the first table header: a
 # bare key after one belongs to that table, and these previously sat below
 # [identity.admin_principals], which put every one of them out of reach of
@@ -40,9 +38,14 @@ negotiation_watchdog_interval = 60
 # startup naming this key.
 settlement_servicing_interval_seconds = 30
 
+# Public marketplace identity. The signing credential is never a setting:
+# credential_file names the file holding it, which the storefront reads once to
+# build its signer, refusing to start unless the credential signs as this
+# principal.
 [identity]
 scheme     = ""
 identifier = ""
+# credential_file = "/run/secrets/arkhai/storefront-identity/credential"
 
 [identity.admin_principals]
 identities = []

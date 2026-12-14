@@ -105,6 +105,7 @@ from market_storefront.settlement_composition import require_coherent_release_mo
 from market_storefront.settlement_registry import build_storefront_settlement_registry
 from market_storefront.startup_refusal import (
     refuse_retired_address_book_keys,
+    refuse_retired_signing_variable,
     require_publishable_storefront,
 )
 
@@ -359,6 +360,10 @@ def _build_vm_services(
         raise RuntimeError(
             "VM service composition must use the exact registry-owned domain contract"
         )
+    # First, before anything is read or constructed: an environment still
+    # setting the retired signing variable would leave its operator believing it
+    # chooses the storefront's key, which only `credential_file` does.
+    refuse_retired_signing_variable()
     # Before anything is constructed: a configured default the storefront
     # cannot read, an unsupported Alkahest release model, or a configuration
     # under which it could never publish stops startup rather than running
@@ -374,12 +379,14 @@ def _build_vm_services(
     refuse_retired_address_book_keys()
     require_coherent_release_model()
     seams.startup_refusal()
+    # Before the database is opened: a credential file that is missing or holds
+    # another key refuses startup with nothing opened.
+    marketplace_signer = resolve_marketplace_signer()
     # Before anything opens the database: `market-storefront-migrate` builds
     # it, and nothing here issues DDL, so a database not exactly at the chain
     # is refused naming the command, and none is created.
     require_compatible_storefront_database(settings.db_path)
     sqlite_client = get_sqlite_client(registry=registry)
-    marketplace_signer = resolve_marketplace_signer()
     set_stage_event_db_path(sqlite_client.db_path)
     # The probe owns the client map, empty until its first step: every
     # consumer below is handed this one dict, which the probe updates in place

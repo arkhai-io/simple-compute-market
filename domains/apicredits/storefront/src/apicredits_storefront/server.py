@@ -67,7 +67,10 @@ from apicredits_storefront.lifecycle_steps import (
     api_credit_loop_controller,
     register_api_credit_lifecycle_steps,
 )
-from apicredits_storefront.startup_refusal import require_startable_storefront
+from apicredits_storefront.startup_refusal import (
+    refuse_retired_signing_variable,
+    require_startable_storefront,
+)
 from apicredits_storefront.startup import _startup_tasks
 from apicredits_storefront.settlement_composition import (
     ApiCreditsSettlementComposition,
@@ -196,6 +199,10 @@ def _build_api_credit_services(
     domain: MarketDomainContract,
     seams: ApiCreditCompositionSeams = ApiCreditCompositionSeams(),
 ) -> ApiCreditsStorefrontServices:
+    # First, before anything is read or constructed: an environment still
+    # setting the retired signing variable would leave its operator believing it
+    # chooses the storefront's key, which only `credential_file` does.
+    refuse_retired_signing_variable()
     # Before anything is constructed: a renamed or removed setting (the
     # retired credits-service preflight settings among them), an unset
     # `[credits].service_url`, a capacity configuration that cannot be read,
