@@ -1,60 +1,90 @@
 ## Why
 
 A deployed storefront's administrator routes admit a principal durably registered under one
-of its configured administrator subjects. Its CLI's administrator client
-(`market_storefront.cli_common.admin_client`) can sign only as the storefront itself: it
-builds its signer with `resolve_marketplace_signer`, which refuses a credential that is not
-the storefront's configured principal (`resolve_storefront_signer`), and it addresses the
-request to, and expects answers published by, its signer. A request signed by any other key
-is refused locally. When the configured principal is lent to an operator's key, the
-storefront answers `421`, and the client reports `wrong_principal`. So an operator administers
-the prod storefront only from inside its pod.
+of its configured administrator subjects. Each compute storefront's CLI administrator client,
+however, can sign only as the storefront itself:
 
-Testing against the 0.5.0 image on 2026-12-13 (in `compute-market-internal-infra`, by the
-release coordinator) found that the storefront's side already works. A request signed by an
-operator key registered as its own administrator subject, addressed to the storefront's
-principal, is admitted through the public edge, and its answer verifies. It also found a
-silent no-op. A principal added to an administrator subject already registered in the
-storefront's database is accepted at startup but never activated
-(`initialize_administrator_identities` in `market_storefront/admission.py`), so its requests
-get `403`.
+- VM, `market_storefront.cli_common.admin_client`;
+- bare metal, `arkhai_bare_metal_storefront.admin_cli`.
 
-The owner asked for the procedure in the handbook and a Makefile target for convenience.
+It builds its signer with `resolve_storefront_signer`, which refuses a credential that is not
+the storefront's configured principal. It also addresses its requests to its signer and
+expects answers published by it. So an operator administers a deployed storefront only from
+inside its pod, or by copying the storefront's key out of its Secret.
+
+Testing against the 0.5.0 image found that the storefront's side already works. A request
+signed by an operator key registered as an administrator subject of its own, addressed to the
+storefront's principal, is admitted, and its answer verifies. It also found a silent no-op. A
+principal added to an administrator subject already registered in the storefront's database
+is accepted at startup but never activated, so its requests get `403`. "Storefront
+authorization bindings are durable" asks configuration only to cover the durable active set.
+
+Two further limits came out of the design:
+
+- **Bare metal and API credits cap their administrators at two principals in all**, so they
+  cannot admit several administrators.
+- **The services take their signing credential as a raw environment variable**,
+  `ARKHAI_IDENTITY_CREDENTIAL`. `AGENTS.md` declares this as an exception. The registries
+  already meet the identity specification with a file their configuration names.
+
+The owner asked for the procedure in the operator handbook and a Makefile target for
+convenience.
 
 ## What Changes
 
-- The administrator client signs with an operator credential when one is supplied, read from
-  an environment variable of its own, without matching it against the storefront's configured
-  principal. It addresses every request to the storefront's configured principal and verifies
-  answers against it. With no operator credential it signs as the storefront, as today, so
-  in-pod use is unchanged. This covers every command using that client (pool overrides, deals,
-  and publication's administrator calls).
-- The storefront refuses to start, or warns, when a configured administrator principal is not
-  durably active for its subject, so that the no-op above cannot happen silently. The design
-  settles which.
-- The operator handbook gives the procedure:
-  - generating an operator key on the operator's own machine;
-  - the minimal local configuration and the environment variable;
-  - pinning the operator as an administrator subject of its own in a deployment's values.
-
-  The Makefile gains a target that generates the key and prints only its public identifier.
-- Tests: an administrator command signed by an operator key that is not the storefront's,
-  admitted when that key is registered and refused when it is not.
-
-Open for design, not decided here:
-
-- the environment variable's name, and whether a credential file path is also accepted;
-- refusal or warning for an inactive configured principal, and what a deliberate removal looks
-  like;
-- whether seller-role commands (escrow claims, contact re-delivery), which act as the
-  storefront itself, stay in-pod only. The release coordinator's test assumed they do.
+- **Operator credentials in the CLI.** Both compute storefronts' administrator commands sign
+  with an operator's own credential when the CLI's configuration names one. The credential is
+  a credential reference: an owner-only secret file, the OS keyring, or a named environment
+  variable, through the identity kit's providers. Commands address every request to the
+  storefront's configured principal and verify answers against it. With no operator
+  credential they sign as the storefront, as in its pod today. One resolution in
+  `core_storefront` serves both CLIs (D1, D2, D3).
+- **Seller-role commands.** These are closing every listing, escrow claim and refund, and
+  contact re-delivery. They stay in-pod, and refuse with a message naming their in-pod form
+  when an operator credential is configured (D5).
+- **A clarified requirement.** "A storefront never authorizes its administrator as a party"
+  is retitled and clarified: the administrator never authenticates as a party, and acts for
+  the storefront through its own operations (D5). The administrator operations for the
+  seller's own acts are recorded as an unowned gap.
+- **Several administrators on every storefront.** VM, bare metal and API credits admit any
+  number of administrator subjects, each with one or two principals (D9).
+- **Inactive principals are reported.** A configured administrator or service-peer
+  principal that is not durably active is warned about at startup and reported on the signed
+  system status, as `never_bound` or `not_active` (D4).
+- **Signing credentials from files.** Every signing service — the three storefronts and the
+  provisioning service — reads its signing credential from a file its configuration names,
+  `credential_file`, as the registry does. The charts mount the existing
+  `identity.credentialSecret` as a file and render its path. The retired
+  `ARKHAI_IDENTITY_CREDENTIAL` is refused at startup. `AGENTS.md`'s exception shrinks to this
+  form (D10).
+- **New commands and a Makefile target.** Both storefront CLIs gain `status`, which prints
+  the signed system status (D11), and `administrator create-key`, which generates an operator
+  key through a credential reference and prints only its principal. `make administrator-key
+  REFERENCE=…` wraps it (D6).
+- **Documentation.** The operator handbook gives the procedure: generating the key, the
+  per-storefront configuration directory, pinning a subject per person, verifying with
+  `status`, removal, the in-pod commands, and the upgrade from 0.5.0.
+- **Tests.**
+  - An administrator command signed by an operator key that is not the storefront's is
+    admitted when the key is pinned and refused when it is not.
+  - A seller command is refused in operator mode.
+  - Three or more administrators are admitted on each storefront.
+  - The warnings and the status report.
+  - The charts' credential mount.
+  - The lanes run every service on the file form.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `marketplace-identity`, or wherever the storefront's administrator admission is specified:
-  an administrator principal configured but not active is refused or reported, not ignored.
+- `storefront-publication`:
+  - D4: a configured principal that is not durably active is reported;
+  - D5: the administrator-as-party requirement is clarified;
+  - D9: every storefront admits a list of administrators;
+  - D1, D2, D3, D5, D6, D11: the compute storefronts' administrator commands sign with an
+    operator's credential.
+- `marketplace-identity`: every signing service reads its credential from a file its
+  configuration names (D10).
 
 ### New Capabilities
 
@@ -62,13 +92,76 @@ None.
 
 ## Non-Goals
 
-- Authorizing administrators by account: that is `authorize-administrators-by-account`, which
-  can build on this client.
-- Deploying an operator's administrator entry: that is the deployment's, done from
-  `compute-market-internal-infra`.
+- **Administrators by account.** That is `authorize-administrators-by-account`, which builds
+  on this change's resolution and on D9's subjects.
+- **Administrators by role claim.** That is the roadmap's role and enterprise goal.
+- **Administrator operations for the seller's own acts.** Closing listings, settlement claims
+  and refunds, and contact re-delivery are an unowned gap (D5).
+- **Named targets in the operator's configuration** (Open Questions).
+- **Deploying an operator's administrator entry.** That is the deployment's work.
 
 ## Impact
 
-- `domains/vms/storefront/src/market_storefront/cli_common.py`, `utils/config.py`,
-  `admission.py`, and the storefront's tests.
-- `docs/operator-handbook.md` and the Makefile.
+- **The CLIs.** `core_storefront` (the shared resolution, `create-key`), and each compute
+  storefront's administrator client and seller clients.
+- **The storefronts' administrator admission.** VM `admission.py`, bare metal's
+  administrator settings, and API credits' `resolve_admin_identities`.
+- **Startup.** Each service's startup and signer construction, `kit/identity` (the
+  credential-file reader), and the registry's composition root.
+- **Deployment.** The storefront, bare-metal-storefront and provisioning charts, the compose
+  stacks, `dev-env/identities`, and the lanes.
+- **Documents.** `AGENTS.md`, the operator handbook, both seller quickstarts,
+  `docs/development/DEPLOYMENT_AND_CONFIG.md`, marketplace identity's `configuration.md`,
+  `storefront-publication/configuration.md`, `openspec/changes/README.md`, and the Makefile.
+- **Compatibility, read against `marketplace-v0.5.0`.** Deployment values are unchanged. No
+  wire or persistence form changes. Each service's configuration takes a minor bump before
+  1.0.0.
+
+## Permanent documentation impact
+
+- [x] Existing subsystem specification — `openspec/specs/storefront-publication/spec.md`,
+      `openspec/specs/marketplace-identity/spec.md`.
+- [x] Capability guidance — `openspec/specs/storefront-publication/configuration.md`,
+      `openspec/specs/marketplace-identity/configuration.md`.
+- [x] Repository guidance — `AGENTS.md`, "Exceptions to shared guidance".
+- [x] Description — `docs/development/DEPLOYMENT_AND_CONFIG.md`.
+- [x] Handbooks — `docs/operator-handbook.md`, `docs/seller-quickstart.md`,
+      `docs/bare-metal-seller-quickstart.md`.
+- [ ] New subsystem specification — none.
+
+### Knowledge to promote
+
+- D1: the shared administrator resolution and its seller signer go to
+  `storefront-publication`'s spec and `configuration.md`, where the bare-metal CLI paragraph
+  is rewritten for both CLIs.
+- D2: the operator credential as an exact provider reference goes to
+  `storefront-publication/configuration.md` and the operator handbook.
+- D3: the operator's configuration file, the `[Administrator]` section, and one directory
+  per storefront go to `storefront-publication/configuration.md` and the operator handbook.
+- D4: reporting inactive configured principals goes to `storefront-publication`'s spec
+  ("Storefront authorization bindings are durable") and the operator handbook.
+- D5: the clarified party requirement goes to `storefront-publication`'s spec. The in-pod
+  commands go to the operator handbook. The missing administrator operations go to an unowned
+  gap row in `openspec/changes/README.md`.
+- D6: `administrator create-key` and `make administrator-key` go to the operator
+  handbook.
+- D7: no permanent destination — it places the other decisions and names the provisional
+  test levels.
+- D8: no permanent destination — the cadence is this change's own.
+- D9: a list of administrator subjects on every storefront goes to `storefront-publication`'s
+  spec. The three-step path to administrators by account and by role goes to
+  `docs/development/ROADMAP.md`, the role and enterprise goal's unowned row.
+- D10: the credential file goes to `marketplace-identity`'s spec and `configuration.md`,
+  `AGENTS.md`'s shrunken exception row, `docs/development/DEPLOYMENT_AND_CONFIG.md`, both
+  seller quickstarts, and the operator handbook's upgrade note.
+- D11: `status` goes to the operator handbook and `storefront-publication/configuration.md`.
+
+## Dependencies and Related Changes
+
+- `authorize-administrators-by-account` builds on D1's resolution, as an account-certificate
+  source, and on D9's subjects, as an account pin beside `principals`.
+- `check-storefront-environment-reads`: this change answers its design's "Signing material"
+  question (D10), and its inventory loses the credential rows. Its design reverifies against
+  what lands.
+- `complete-service-identity-lifecycle` notes API credits' static administrator set. D9 lifts
+  its count, not its lack of rotation.
