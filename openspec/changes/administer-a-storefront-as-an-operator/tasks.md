@@ -209,7 +209,7 @@ Touches the three storefront packages.
 Delivers the provisioning service on the file form (D10; the same requirement's scenarios
 for a service). Touches `provisioning/compute/service`.
 
-- [ ] 4.1 `provisioning/compute/service/src/compute_provisioning_service/config.py` and
+- [x] 4.1 `provisioning/compute/service/src/compute_provisioning_service/config.py` and
       `identity.py` take `credential_file` through section 1's reader and run section 1.2's
       check at startup; `settings.toml`, `config/config-docker.yml`, `config/config-seller.yml`
       and `config/config-local.yml.example` name the setting in place of the variable.
@@ -218,12 +218,49 @@ for a service). Touches `provisioning/compute/service`.
       test in `provisioning/compute/service/tests/integration/` that the service started
       from its file answers a signed read verifying under its configured principal, and
       that a file holding another key refuses startup.
-- [ ] 4.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
+      Done: `resolve_identity_context(settings)` reads `identity.credential_file` through
+      `load_credential_file`, refusing none named (`identity.credential_file is required`)
+      and wrapping the kit's `CredentialFileError` into the `RuntimeError` its callers, the
+      system status's `storefront_auth` among them, already catch; its `environ` parameter
+      is gone. `identity.refuse_retired_signing_variable` raises the service's
+      `RetiredSettingsError`, and the `refuse-retired-settings` startup step, first of the
+      API's and the worker's, runs it after the retired settings. `settings.toml`
+      documents the setting under `[identity]`; the docker, seller and local profiles and
+      `config.yml`'s key list name it. The system status's `storefront_auth` read takes
+      the startup step's signer (`identity_context.provider`) where it resolved the
+      identity again on every read, so the file is read once. Unit
+      (`tests/unit/test_config.py`): the signer read from the file under both schemes;
+      a missing `identity`, `identity.credential_file`, `storefront_identity`,
+      `storefront_site_id` and `admin_identity` each named; a file the kit refuses raised
+      as the `RuntimeError` the callers catch; the variable refused as a
+      `RetiredSettingsError` naming `credential_file`. The refusals' own wording is the
+      kit's, tested there (1.1). Application
+      integration (`tests/integration/test_credential_file_startup.py`): the composition
+      root, in a process of its own over a migrated SQLite database and configured through
+      the loader's environment layer, runs its whole lifespan from its file and answers
+      the administrator's signed `GET /api/v1/system/health` through the typed client,
+      verified under its principal; another key's file, and the variable set, each refuse
+      the start before the lifespan completes, naming the file and principal, or
+      `credential_file`, and neither prints the credential. The suite's `conftest.py` injects its identity context, so a test of the
+      composition root's own resolution has to run in a process of its own, as
+      `test_admission_settings_startup.py` does. `change-workflow run test-before`: the
+      three fail at the round's base, where the service reads only the variable.
+- [x] 4.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
       (minor); verify with `make check-version-bumps` and `make check-locks`.
-- [ ] 4.3 Verification: the provisioning service's suite (`make test-compute-provisioning`),
+      Done in section 1 (1.3's cascade): its `arkhai-kit-identity==0.9.0` pin and its
+      minor bump, 0.30.1 → 0.31.0, and its relock. `make check-version-bumps` and `make
+      check-locks`: passed.
+- [x] 4.3 Verification: the provisioning service's suite (`make test-compute-provisioning`),
       unit and application integration, and pre-commit. End-to-end: `provisioning`,
       `provisioning_security`, and every deal lane (`e2e_deal`, `e2e_bare_metal_deal`),
       once section 7 moves the stacks.
+      Done: the service's suite is `make test-provisioning` (`make
+      test-compute-provisioning` is the `provisioning/compute` library's, which passed
+      too): unit 756 passed, integration 721 passed. Pre-commit ran over sections 4 and 5
+      together, which touch disjoint projects: every suite passed, and `make
+      check-repository` refused one docstring's history wording, since reworded, after
+      which it passed. They are committed one after the other. End-to-end: confirmed as planned; until section 7 lands the stacks still
+      hand the service the variable, which it now refuses.
 
 ## 5. The registry adopts the kit's reader
 

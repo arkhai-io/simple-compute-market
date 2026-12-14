@@ -190,8 +190,8 @@ capacity_definitions_path = ""
 # Storefront callback and marketplace service boundary. The service signer
 # authenticates outbound callbacks and signs inbound acknowledgements. The
 # exact storefront principal authenticates inbound requests and signed callback
-# responses. Signing material is supplied only through
-# ARKHAI_IDENTITY_CREDENTIAL.
+# responses. The signer is read from the file `identity.credential_file`
+# names; the credential itself is never a setting.
 lease_watchdog_enabled = true
 lease_watchdog_poll_interval_seconds = 60
 # How long a lease may stay releasing, timed from when it entered releasing,
@@ -238,6 +238,10 @@ storefront_site_id = ""
 [identity]
 scheme = ""
 identifier = ""
+# The path of the file holding the service's signing credential, read once at
+# startup and refused unless it signs as scheme/identifier above. Startup
+# refuses ARKHAI_IDENTITY_CREDENTIAL, naming this setting.
+# credential_file = "/run/secrets/arkhai/provisioning-identity/credential"
 
 [storefront_identity]
 scheme = ""
