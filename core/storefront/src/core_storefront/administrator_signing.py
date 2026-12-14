@@ -60,12 +60,20 @@ class AdministratorConfig(BaseModel):
     credential: CredentialReference | None = None
 
 
+def _lowered(value: Any) -> Any:
+    """Every mapping key lowercased, at every depth: a configuration's section
+    names and keys are read in any case."""
+    if isinstance(value, Mapping):
+        return {str(key).lower(): _lowered(item) for key, item in value.items()}
+    return value
+
+
 def administrator_config(raw: Mapping[str, Any] | None) -> AdministratorConfig:
-    """Read ``[Administrator]`` as a CLI's configuration states it; absent, no
-    operator credential is configured."""
+    """Read ``[Administrator]`` as a CLI's configuration states it, its keys in
+    any case; absent, no operator credential is configured."""
 
     try:
-        return AdministratorConfig.model_validate(dict(raw or {}))
+        return AdministratorConfig.model_validate(_lowered(dict(raw or {})))
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
@@ -117,6 +125,14 @@ def seller_signer(
     """The storefront's own signer for the seller command ``command``, refused
     when an operator credential is configured, before anything is sent."""
 
+    refuse_seller_command(administrator, command=command)
+    return resolve_storefront_signer(identity)
+
+
+def refuse_seller_command(administrator: AdministratorConfig, *, command: str) -> None:
+    """Refuse the seller command ``command`` where an operator credential is
+    configured, for a command that does other work before it signs."""
+
     reference = administrator.credential
     if reference is not None:
         raise AdministratorSigningError(
@@ -126,7 +142,6 @@ def seller_signer(
             f"configuration names an operator credential in "
             f"{ADMINISTRATOR_CREDENTIAL_SECTION} (reference {reference.fingerprint})."
         )
-    return resolve_storefront_signer(identity)
 
 
 def operator_signer(

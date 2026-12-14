@@ -1638,6 +1638,89 @@ How the VM and bare-metal storefront charts render an agent's configuration is
   which restores that release's own values, then correct the values before
   upgrading again.
 
+## Administering a storefront from an operator's machine
+
+An operator administers a VM or bare-metal storefront from their own machine with
+its CLI, `market-storefront` or `bare-metal-storefront`, signing with a key of
+their own rather than copying the storefront's out of its Secret. How the CLIs
+resolve the key is
+[storefront publication's configuration, "Administering from an operator's machine"](../openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine).
+
+1. **Generate the key**, in a directory only you can write, from a checkout with
+   the VM storefront's environment (`make init-storefront`):
+
+   ```bash
+   make administrator-key REFERENCE=secret_file.v1:/srv/operator/arkhai-prod/administrator.key
+   ```
+
+   `keyring.v1:<service>/<entry>` generates it into the OS keyring instead. The
+   command refuses `environment.v1`, which is read-only, and a reference that
+   already holds a key, leaving it unchanged. Either CLI's `administrator
+   create-key --reference <provider>:<locator>` is the same command. It prints the
+   key's principal and the entry naming it, and nothing secret.
+2. **Pin the principal under an administrator subject of its own** in the
+   storefront's configuration, and upgrade the release. In the VM chart's values
+   it sits in the agent's `config`; in the bare-metal chart's, in `config`:
+
+   ```yaml
+   agents:
+     bob:
+       config:
+         Identity:
+           administrators:
+             alice:
+               principals:
+                 - {scheme: ed25519, identifier: <the printed principal>}
+   ```
+
+   On a VM storefront, whose administrators are durable subjects, a principal
+   added under an existing subject is admitted for nothing, and the storefront
+   reports it as `never_bound` (step 4). A bare-metal storefront's administrators
+   are configuration alone, so a principal under one of its subjects is admitted
+   as configured; a subject of its own still keeps each person's key removable on
+   its own.
+3. **Name the storefront and the key** in `$XDG_CONFIG_HOME/arkhai/storefront.toml`
+   on your machine: the storefront's URL, its principal, and the reference to your
+   key.
+
+   ```toml
+   base_url = "https://vm.example.com:443"
+
+   [Identity.principal]
+   scheme     = "ed25519"
+   identifier = "<the storefront's principal>"
+
+   [Administrator.credential]
+   provider = "secret_file.v1"
+   locator  = "/srv/operator/arkhai-prod/administrator.key"
+   ```
+
+   The storefront's principal is the one its values pin as `Identity.principal`;
+   a configuration naming another storefront's is refused with a 421. Keep one
+   configuration directory per storefront and select it with `XDG_CONFIG_HOME`:
+   `XDG_CONFIG_HOME=~/.config/arkhai-prod market-storefront status`. The loader
+   also reads `STOREFRONT_*` variables over the files, so keep none set in the
+   shell you administer from.
+4. **Verify with `status`**, which prints the storefront's signed system status
+   as JSON. A `403` means the storefront does not hold your principal as an
+   active administrator. Its `identity.inactive_configured` lists each configured
+   principal of a durable subject it holds inactive — a VM storefront's
+   administrators and service peers, a bare-metal storefront's service peers:
+   `never_bound`, a principal never bound to its subject, such as a second
+   person's key under an existing subject, which belongs under a subject of its
+   own; `not_active`, one bound and since retired, disabled or past its overlap. A storefront that does not report the list prints `null`
+   and a line saying so, which is not an empty list.
+
+Every administrator command then signs with your key: `pool-override`, `deals`,
+`publish` and `publish --dry-run`. A seller's commands sign as the storefront and
+run only in its pod, so with `[Administrator.credential]` configured they refuse
+before sending anything: `publish --abort-all`, `market-storefront escrow claim`
+and `escrow refund`, `market-storefront settlement contact redeliver`, and
+`bare-metal-storefront redeliver-introduction`. Run them in the pod, as
+`kubectl exec deploy/<storefront deployment> -- market-storefront escrow claim …`.
+Removing your subject's entry from the values ends your key's admission at the
+next start.
+
 ## Injected time
 
 Every service reads the time from one source its configuration names: wall time,

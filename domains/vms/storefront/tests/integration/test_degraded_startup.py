@@ -57,7 +57,8 @@ _SEED = b"\x79" * 32
 SIGNER = Ed25519Signer(_SEED)
 #: The seed of the test harness's seller, ``TEST_MARKETPLACE_SIGNER``.
 _HARNESS_SEED = b"\x41" * 32
-ADMIN = Ed25519Signer(b"\x7a" * 32)
+_ADMIN_SEED = b"\x7a" * 32
+ADMIN = Ed25519Signer(_ADMIN_SEED)
 _REGISTRY = Ed25519Signer(b"\x7b" * 32)
 _SITE = Ed25519Signer(b"\x7c" * 32)
 

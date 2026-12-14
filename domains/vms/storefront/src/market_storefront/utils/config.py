@@ -22,6 +22,14 @@ from core_storefront.admission import (
     AUTHENTICATED_REQUESTS_SECTION,
     authenticated_requests_settings,
 )
+from core_storefront.administrator_signing import (
+    AdministratorConfig,
+    AdministratorSigning,
+    administrator_config,
+    administrator_signing,
+    refuse_seller_command,
+    seller_signer,
+)
 from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from dynaconf import Dynaconf
@@ -758,6 +766,45 @@ def resolve_marketplace_signer(source: Dynaconf | None = None) -> Signer:
     credential signs as ``[Identity.principal]``."""
 
     return resolve_storefront_signer(get_identity_config(source))
+
+
+def get_administrator_config(source: Dynaconf | None = None) -> AdministratorConfig:
+    """Resolve the CLI's client-only ``[Administrator]`` section, in any case.
+
+    An operator's own configuration states it, naming their credential; a
+    storefront's never does, and its chart's values schema refuses the section,
+    so the server reads nothing from it.
+    """
+
+    active = settings if source is None else source
+    return administrator_config(active.get("administrator"))
+
+
+def resolve_administrator_signing(source: Dynaconf | None = None) -> AdministratorSigning:
+    """The signer an administrator command sends with, and the storefront whose
+    answers it accepts."""
+
+    return administrator_signing(
+        get_identity_config(source), get_administrator_config(source)
+    )
+
+
+def resolve_seller_signer(command: str, source: Dynaconf | None = None) -> Signer:
+    """The storefront's own signer for the seller command ``command``, refused
+    where ``[Administrator.credential]`` names an operator's credential."""
+
+    return seller_signer(
+        get_identity_config(source), get_administrator_config(source), command=command
+    )
+
+
+def refuse_seller_command_in_operator_mode(
+    command: str, source: Dynaconf | None = None
+) -> None:
+    """Refuse the seller command ``command`` where ``[Administrator.credential]``
+    names an operator's credential, reading nothing else."""
+
+    refuse_seller_command(get_administrator_config(source), command=command)
 
 
 # ---------------------------------------------------------------------------

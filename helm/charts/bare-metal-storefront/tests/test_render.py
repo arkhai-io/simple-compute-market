@@ -535,6 +535,14 @@ def test_a_secret_setting_is_refused_in_any_spelling() -> None:
     _refused(_render(_with_config(Delivery=hook)), "url")
 
 
+def test_an_operators_administrator_credential_is_refused_in_any_spelling() -> None:
+    """``[Administrator]`` references an operator's own credential, on the
+    operator's machine, which no deployment's configuration states."""
+    section = {"credential": {"provider": "secret_file.v1", "locator": "/srv/operator/administrator.key"}}
+    for key in ("Administrator", "administrator", "ADMINISTRATOR"):
+        _refused(_render(_with_config(**{key: section})), key)
+
+
 def test_a_typed_setting_is_accepted_in_any_spelling() -> None:
     stated = {"Poll_Interval": 2, "SITES": {"site-a": "https://site-a.example.com"}}
     config = _config(_ok(_render(_with_config(CAPACITY=stated), values=None)))

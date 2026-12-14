@@ -13,7 +13,8 @@ import typer
 from market_arkhai_payments import check_configured_payments_access
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
-from .admin_cli import reporting_failures
+from .admin_cli import refuse_in_operator_mode, reporting_failures
+from .administrator_cli import administrator_app, status
 from .config import load_storefront_settings
 from .config_migration import config_app
 from .deals_cli import deals_app
@@ -28,6 +29,15 @@ app.add_typer(
     name="pool-override",
     help="Read and replace the storefront's own per-pool terms over its admin API.",
 )
+app.add_typer(
+    administrator_app,
+    name="administrator",
+    help="Create an operator's administrator key.",
+)
+app.command("status")(status)
+
+#: The seller command re-delivering an introduction, as its refusal names it.
+REDELIVER_COMMAND = "bare-metal-storefront redeliver-introduction"
 
 
 def _version_callback(value: bool) -> None:
@@ -178,6 +188,8 @@ def redeliver_introduction_cmd(
     # database; ``publish`` and the other administrator commands load neither.
     from .runtime import build_runtime_from_configuration
 
+    # First, so operator mode is refused before the runtime opens the database.
+    refuse_in_operator_mode(REDELIVER_COMMAND)
     runtime = build_runtime_from_configuration()
     delivery = runtime.introduction_delivery
     if delivery is None:

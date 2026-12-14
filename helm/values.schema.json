@@ -823,6 +823,7 @@
     "storefrontServiceConfig": {
       "type": "object",
       "patternProperties": {
+        "^[aA][dD][mM][iI][nN][iI][sS][tT][rR][aA][tT][oO][rR]$": false,
         "^[aA][uU][tT][hH][eE][nN][tT][iI][cC][aA][tT][eE][dD]_[rR][eE][qQ][uU][eE][sS][tT][sS]$": {
           "additionalProperties": false,
           "type": [

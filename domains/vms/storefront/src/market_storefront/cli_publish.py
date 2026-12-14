@@ -18,7 +18,6 @@ from __future__ import annotations
 from typing import Any
 
 import typer
-from market_identity import TrustedIdentitySet
 from rich import box
 from rich.console import Console
 from rich.table import Table
@@ -27,23 +26,19 @@ from storefront_client import SyncStorefrontClient
 from .cli_common import (
     STOREFRONT_FAILURES,
     resolve_storefront_url,
+    seller_client,
     storefront_failure_message,
 )
 from .cli_common import admin_client as _admin_client
 
 PUBLICATION_LOOP = "publication"
 
+#: The seller command closing every open listing, as its refusal names it.
+ABORT_ALL_COMMAND = "market-storefront publish --abort-all"
+
 
 def _seller_client(base_url: str) -> SyncStorefrontClient:
-    from .utils.config import resolve_marketplace_signer
-
-    signer = resolve_marketplace_signer()
-    return SyncStorefrontClient(
-        base_url,
-        signer=signer,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(signer.identity,)),
-    )
+    return seller_client(base_url, command=ABORT_ALL_COMMAND)
 
 
 def run_cycle(base_url: str, *, dry_run: bool) -> dict[str, Any]:

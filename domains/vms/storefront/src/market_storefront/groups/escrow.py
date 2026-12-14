@@ -15,13 +15,13 @@ claim/refund are seller-only; show is symmetric.
 from __future__ import annotations
 
 import typer
-from market_identity import Identity, TrustedIdentitySet
+from market_identity import Identity
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from storefront_client import StorefrontClientError, SyncStorefrontClient
 
-from ..cli_common import resolve_storefront_url
+from ..cli_common import resolve_storefront_url, seller_client
 
 escrow_app = typer.Typer(no_args_is_help=True)
 
@@ -69,16 +69,13 @@ def _render_obligation_data(body: Table, obligation: object) -> None:
         body.add_row("Data", str(obligation))
 
 
-def _seller_client(agent_url: str) -> SyncStorefrontClient:
-    from ..utils.config import resolve_marketplace_signer
+#: The seller commands claiming and refunding a deal, as their refusals name them.
+CLAIM_COMMAND = "market-storefront escrow claim"
+REFUND_COMMAND = "market-storefront escrow refund"
 
-    signer = resolve_marketplace_signer()
-    return SyncStorefrontClient(
-        agent_url,
-        signer=signer,
-        caller_role="seller",
-        expected_publishers=TrustedIdentitySet(identities=(signer.identity,)),
-    )
+
+def _seller_client(agent_url: str, *, command: str) -> SyncStorefrontClient:
+    return seller_client(agent_url, command=command)
 
 
 def _submit_claim(
@@ -88,7 +85,7 @@ def _submit_claim(
     fulfillment_uid: str,
 ) -> dict:
     """POST /listings/claim; returns the storefront's response as a dict."""
-    with _seller_client(agent_url) as client:
+    with _seller_client(agent_url, command=CLAIM_COMMAND) as client:
         try:
             resp = client.claim_listing(
                 listing_id=listing_id,
@@ -116,7 +113,7 @@ def _submit_refund(
     token: str | None,
 ) -> dict:
     """POST /listings/refund; returns the storefront's response as a dict."""
-    with _seller_client(agent_url) as client:
+    with _seller_client(agent_url, command=REFUND_COMMAND) as client:
         try:
             resp = client.refund_listing(
                 listing_id=listing_id,

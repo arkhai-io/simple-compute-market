@@ -458,17 +458,14 @@ carry to the successor, and system status reports the carry-over.
 A bare-metal storefront serves the same administrator operations, through
 `bare-metal-storefront pool-override` (`set --file`, `get`, `list`, `delete`,
 with `--mode` never defaulted). The command calls the administrator API, never
-the database. It signs as the storefront itself, as `[Identity.principal]` from
-the configuration files the server reads, with the credential their
-`[Identity] credential_file` names, so
-that principal must be one of `[Identity.administrators]`. It connects to
-`--storefront-url` (`-a`), else the configured `base_url`. `bare-metal-storefront
-publish` signs and connects the same way, running one publication cycle, or with
-`--dry-run` previewing one, and printing the cycle's report as JSON; with
-`--abort-all` it closes every open listing as its seller, refused beside
-`--dry-run`. A storefront refusal exits 1 with its message, and a request no
-storefront answers exits 1 naming the origin it was sent to and the transport
-error's type.
+the database, and connects to `--storefront-url` (`-a`), else the configured
+`base_url`; how it signs is "Administering from an operator's machine" below.
+`bare-metal-storefront publish` signs and connects the same way, running one
+publication cycle, or with `--dry-run` previewing one, and printing
+the cycle's report as JSON; with `--abort-all` it closes every open listing as
+its seller, refused beside `--dry-run`. A storefront refusal exits 1 with its
+message, and a request no storefront answers exits 1 naming the origin it was
+sent to and the transport error's type.
 
 - **A bare-metal override states no shapes.** It states settlement clauses, which
   replace every lower tier's clauses for that pool whole; asking rates; and the
@@ -500,3 +497,41 @@ error's type.
   the resource-pool projection the storefront holds for its site; until the
   storefront holds one, including just after a restart, its overrides read
   `unknown`.
+
+## Administering from an operator's machine
+
+Both compute storefronts' CLIs, `market-storefront` and `bare-metal-storefront`,
+sign their administrator commands the same way, from the configuration files
+they read, `$XDG_CONFIG_HOME/arkhai/storefront.toml` and those beside it. Where
+the configuration names `[Administrator.credential]`, a `provider`
+(`secret_file.v1`, `keyring.v1` or `environment.v1`) and a `locator`, a command
+signs with that operator's credential, an Ed25519 key, which must be the active
+principal of an administrator subject the storefront pins. Otherwise it signs as
+the storefront itself, from `[Identity] credential_file`, so the storefront's own
+principal must be one of its `[Identity.administrators]`. Either way the request
+is addressed to `[Identity.principal]`, the storefront's, and its answer is
+accepted only signed by it, so an operator's configuration names the storefront's
+`base_url` and `[Identity.principal]` beside the reference; a principal that is not
+the storefront's reached is refused with a 421, whose answer the CLI cannot verify.
+A credential that cannot be loaded is refused before any request, naming the
+reference's fingerprint. `[Administrator]` is the CLI's alone: the storefront reads
+nothing from it, and each chart's values schema refuses it.
+
+A seller's commands sign as the storefront in either case and run in its pod:
+`publish --abort-all` on both CLIs, `market-storefront escrow claim` and `escrow
+refund`, `market-storefront settlement contact redeliver` and
+`bare-metal-storefront redeliver-introduction`. Where `[Administrator.credential]`
+is configured each exits 2 before sending anything, naming itself and that it runs
+in the storefront's pod. `status`, on both CLIs, prints the signed system status
+as JSON through the administrator client, its `identity` the storefront's
+`inactive_configured` report ("System status" above), or `null` with a line that
+the storefront does not report inactive configured principals; a malformed
+`identity` exits 1 naming the field. `administrator create-key --reference
+<provider>:<locator>` generates an Ed25519 key exclusively into `secret_file.v1` or
+`keyring.v1`, refuses `environment.v1` as read-only and an existing secret, and
+prints the principal and the `{"principals": [...]}` entry to pin;
+`make administrator-key REFERENCE=<provider>:<locator>` runs it. The operator
+handbook's
+["Administering a storefront from an operator's machine"](../../../docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine)
+gives the procedure.
+

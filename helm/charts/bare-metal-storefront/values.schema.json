@@ -1983,7 +1983,8 @@
               ]
             }
           }
-        }
+        },
+        "^[aA][dD][mM][iI][nN][iI][sS][tT][rR][aA][tT][oO][rR]$": false
       }
     }
   }

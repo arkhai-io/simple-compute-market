@@ -37,6 +37,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION, authenticated_requests_settings
+from core_storefront.administrator_signing import (
+    AdministratorConfig,
+    AdministratorSigning,
+    administrator_signing,
+    refuse_seller_command,
+    seller_signer,
+)
 from core_storefront.identity_config import (
     AdministratorConfigurationError,
     AdministratorTrust,
@@ -388,6 +395,15 @@ class BareMetalStorefrontSettings(_Section):
     authenticated_requests: AuthenticatedRequestsSettings = Field(
         default_factory=AuthenticatedRequestsSettings
     )
+    #: A CLI's client-only ``[Administrator]``: the operator's own credential,
+    #: on the operator's machine. The server reads nothing from it, and the
+    #: chart's values schema refuses it.
+    administrator: AdministratorConfig = Field(default_factory=AdministratorConfig)
+
+    @field_validator("administrator", mode="before")
+    @classmethod
+    def _administrator_in_any_case(cls, value: Any) -> Any:
+        return {} if value is None else _lowered(value)
 
     @field_validator("authenticated_requests", mode="before")
     @classmethod
@@ -422,22 +438,42 @@ class BareMetalStorefrontSettings(_Section):
         """The storefront's public URL, ``base_url``, without a trailing slash."""
         return self.base_url.rstrip("/")
 
-    def signer(self) -> Signer:
-        """The storefront's marketplace signer, from ``[Identity.principal]`` and
-        the file ``[Identity] credential_file`` names, refused unless the
-        credential it holds owns that principal."""
+    def identity_config(self) -> IdentityConfig:
+        """The storefront's ``[Identity.principal]`` and the path of its
+        credential file."""
         principal = self.identity.principal
         if principal is None:
             raise BareMetalConfigurationError(
                 "[Identity.principal] is required: the storefront's public principal"
             )
-        return resolve_storefront_signer(
-            IdentityConfig(
-                scheme=principal.scheme,
-                identifier=principal.identifier,
-                credential_file=self.identity.credential_file,
-            )
+        return IdentityConfig(
+            scheme=principal.scheme,
+            identifier=principal.identifier,
+            credential_file=self.identity.credential_file,
         )
+
+    def signer(self) -> Signer:
+        """The storefront's marketplace signer, from ``[Identity.principal]`` and
+        the file ``[Identity] credential_file`` names, refused unless the
+        credential it holds owns that principal."""
+        return resolve_storefront_signer(self.identity_config())
+
+    def administrator_signing(self) -> AdministratorSigning:
+        """What an administrator command signs with: the operator's credential
+        ``[Administrator.credential]`` names, else the storefront's own; either
+        way accepting only answers ``[Identity.principal]`` signs."""
+        return administrator_signing(self.identity_config(), self.administrator)
+
+    def seller_signer(self, command: str) -> Signer:
+        """The storefront's own signer for the seller command ``command``,
+        refused where ``[Administrator.credential]`` names an operator's
+        credential."""
+        return seller_signer(self.identity_config(), self.administrator, command=command)
+
+    def refuse_seller_command(self, command: str) -> None:
+        """Refuse the seller command ``command`` where ``[Administrator.credential]``
+        names an operator's credential, for a command that does other work first."""
+        refuse_seller_command(self.administrator, command=command)
 
     def administrator_trust(self) -> AdministratorTrust:
         """The administrators ``[Identity.administrators]`` names, any number of

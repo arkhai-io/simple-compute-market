@@ -457,6 +457,14 @@ def test_retired_and_secret_keys_are_refused_in_any_spelling() -> None:
     _refused(_render(agent=_with_config(registry={"AUTH": {"http://x": "t"}})), "AUTH")
 
 
+def test_an_operators_administrator_credential_is_refused_in_any_spelling() -> None:
+    """``[Administrator]`` references an operator's own credential, on the
+    operator's machine, which no deployment's configuration states."""
+    section = {"credential": {"provider": "secret_file.v1", "locator": "/srv/operator/administrator.key"}}
+    for key in ("Administrator", "administrator", "ADMINISTRATOR"):
+        _refused(_render(agent=_with_config(**{key: section})), key)
+
+
 def test_retired_inventory_settings_are_refused_in_any_spelling() -> None:
     """Inventory is declared at provisioning; the storefront's CSV seeding,
     escrow templates, and local-table listing switch no longer exist."""

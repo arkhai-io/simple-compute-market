@@ -20,6 +20,7 @@ from core_storefront.administrator_signing import (
     AdministratorSigningError,
     administrator_config,
     administrator_signing,
+    refuse_seller_command,
     seller_signer,
 )
 from core_storefront.identity_config import IdentityConfig
@@ -129,6 +130,20 @@ def test_a_seller_command_is_refused_in_operator_mode_naming_it_and_its_pod(
     assert reference.locator not in message
 
 
+def test_a_seller_command_doing_other_work_first_is_refused_in_operator_mode_alone(
+    tmp_path,
+) -> None:
+    command = "market-storefront settlement contact redeliver"
+
+    refuse_seller_command(AdministratorConfig(), command=command)
+    with pytest.raises(AdministratorSigningError, match="storefront's pod") as refused:
+        refuse_seller_command(
+            AdministratorConfig(credential=_operator_file(tmp_path)), command=command
+        )
+
+    assert command in str(refused.value)
+
+
 def test_a_missing_operator_credential_is_refused_naming_its_fingerprint(
     storefront, tmp_path
 ) -> None:
@@ -161,11 +176,17 @@ def test_an_operator_credential_that_is_no_key_is_refused_without_its_secret(
     assert refused.value.__cause__ is None
 
 
-def test_the_section_is_read_as_a_cli_states_it(tmp_path) -> None:
+@pytest.mark.parametrize(
+    "keys",
+    [("credential", "provider", "locator"), ("Credential", "PROVIDER", "Locator")],
+    ids=["lower", "mixed"],
+)
+def test_the_section_is_read_as_a_cli_states_it_in_any_case(tmp_path, keys) -> None:
+    credential, provider, locator_key = keys
     locator = str(tmp_path / "administrator.key")
 
     config = administrator_config(
-        {"credential": {"provider": "secret_file.v1", "locator": locator}}
+        {credential: {provider: "secret_file.v1", locator_key: locator}}
     )
 
     assert config.credential == CredentialReference(provider="secret_file.v1", locator=locator)

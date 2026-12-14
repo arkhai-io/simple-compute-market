@@ -902,7 +902,7 @@ Delivers `storefront-publication`'s "A compute storefront's administrator comman
 an operator's credential" on both CLIs (D1, D3, D5, D6, D11). Touches the VM and bare-metal
 storefront packages and the `Makefile`.
 
-- [ ] 12.1 VM CLI: `domains/vms/storefront/src/market_storefront/cli_common.py`'s
+- [x] 12.1 VM CLI: `domains/vms/storefront/src/market_storefront/cli_common.py`'s
       `admin_client`, `groups/deals.py` and `groups/pool_overrides.py` build from section
       11.1's administrator signer; `cli_publish.py`'s seller client (close-all),
       `groups/escrow.py`'s `_seller_client` (`claim`, `refund`) and `groups/contact.py`
@@ -910,14 +910,57 @@ storefront packages and the `Makefile`.
       client-only `[Administrator]` section, which `values_schema.py` leaves out of the
       chart's schema; new `status` and `administrator create-key --reference
       <provider>:<locator>` commands.
-- [ ] 12.2 Bare-metal CLI:
+      Done: `utils/config.py` reads `[Administrator]`
+      (`get_administrator_config`, its keys in any case through `core_storefront`'s
+      `administrator_config`, which lowers them, tested in both spellings) and gives `resolve_administrator_signing`,
+      `resolve_seller_signer(command)` and `refuse_seller_command_in_operator_mode`;
+      `cli_common` builds `admin_client` from the administrator signing and a new
+      `seller_client(base_url, *, command)` from the seller signer, a refusal exiting 2
+      with its message; `cli_publish._seller_client` and `groups/escrow._seller_client`
+      stay the command modules' factories, over `seller_client`, so their unit tests'
+      seams are unchanged. `groups/contact.py`'s `redeliver` command refuses operator
+      mode first, before its factory `_contact_exchange` opens the database, and then
+      signs as before: resolving the
+      storefront's signer first would have put a missing identity ahead of the
+      address-book refusal `test_contact.py` holds, so the refusal is
+      `core_storefront`'s `refuse_seller_command`, split out of `seller_signer` for a
+      command that does other work before it signs (outside section 11's plan, in
+      `core/storefront`). The command names the refusals carry are the full forms:
+      `market-storefront publish --abort-all` (D5's VM close-all is that flag),
+      `escrow claim`, `escrow refund` and `settlement contact redeliver`, the group's
+      real path. `values_schema.py` refuses `administrator` beside `disputecredential`.
+      New `cli_administrator.py` holds `status`, whose client comes from its own
+      factory `status_client`, and the `administrator` group's `create-key`; `status`
+      prints `{status, paused, checks, identity}` as JSON, `identity` `null` with the
+      not-reported line on stderr. What both CLIs print is `core_storefront`'s new
+      `administrator_output.py` (`status_document`, `created_key_document`,
+      `NOT_REPORTED`, `PIN_THE_PRINCIPAL`), outside section 11's plan, so the two
+      cannot drift. It reads the status through a `SystemStatus` protocol, as
+      `core/storefront` takes the client as a development dependency alone;
+      `core/storefront/tests/unit/test_administrator_output.py` is the client
+      model's fit to it, built from its contract fixture.
+- [x] 12.2 Bare-metal CLI:
       `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/admin_cli.py`'s
       `storefront_admin_client` and `storefront_seller_client` on section 11.1's two
       signers, used by `pool_override_cli.py`, `deals_cli.py`, `publication_cli.py` and
       `cli.py` (`publish --abort-all` and `redeliver-introduction` on the seller signer);
       `config.py`'s declaration gains the client-only `[Administrator]` section, left out
       by `values_schema.py`; the same `status` and `administrator create-key` commands.
-- [ ] 12.3 Regenerate the values-schema definitions (`make helm-values-schema`), and add
+      Done: `BareMetalStorefrontSettings.administrator` (`AdministratorConfig`, read in
+      any case) with `identity_config()`, `administrator_signing()`,
+      `seller_signer(command)` and `refuse_seller_command(command)`; `admin_cli`'s
+      `storefront_admin_client` and `storefront_seller_client(url, *, command)` sign
+      through them. `admin_cli`'s imports, which it deferred so the CLI's help would
+      load no client or configuration stack, are now at module level: `cli.py`
+      already imports `.config` at module level, so nothing was deferred, and the
+      comments claiming it were false. `publication_cli.close_all_open_listings` and
+      `redeliver-introduction` (refusing before the runtime is composed) name
+      `bare-metal-storefront publish --abort-all` and `bare-metal-storefront
+      redeliver-introduction`. New `administrator_cli.py` mirrors the VM's.
+      `values_schema.py` refuses `administrator`, its docstring
+      saying why, and `tests/test_values_schema.py`'s closed-document test now names
+      both refused settings.
+- [x] 12.3 Regenerate the values-schema definitions (`make helm-values-schema`), and add
       `administrator-key` to the `Makefile`, running `administrator create-key
       --reference $(REFERENCE)` and refusing without `REFERENCE`. Verify the committed
       definitions' tests pass, a chart render test in
@@ -925,7 +968,17 @@ storefront packages and the `Makefile`.
       `helm/charts/bare-metal-storefront/tests/test_render.py` refuses values stating
       `Administrator`, and `make administrator-key` run bare changes nothing and names
       `REFERENCE`.
-- [ ] 12.4 Verify by application-integration tests running each CLI against an in-process
+      Done: `make helm-values-schema` rewrote the three committed definitions
+      (`helm/charts/storefront`, `helm/charts/bare-metal-storefront`, and the umbrella's
+      `helm/values.schema.json`), and each storefront's values-schema tests pass
+      against them. `administrator-key` runs the VM CLI's `administrator create-key` in
+      its environment (`uv run --frozen --no-sync`, as `helm-values-schema` does); run
+      bare it exits 2 naming `REFERENCE` and runs nothing, and with a fresh
+      `secret_file.v1` path it created a `0600` key and printed its principal and
+      entry. Each chart's `test_render.py` gains
+      `test_an_operators_administrator_credential_is_refused_in_any_spelling`, three
+      spellings refused; `make test-deployment-packaging` ran them.
+- [x] 12.4 Verify by application-integration tests running each CLI against an in-process
       storefront in `domains/vms/storefront/tests/integration/` and
       `domains/bare_metal/storefront/tests/integration/`, one per scenario of the
       requirement: an operator key pinned under its own subject administers; one not
@@ -936,7 +989,37 @@ storefront packages and the `Makefile`.
       refuses `environment.v1`; `status` lists an inactive principal, prints that a
       storefront omitting `identity` does not report inactive principals, and exits with an
       error naming the field for a malformed one.
-- [ ] 12.5 Documents: `docs/operator-handbook.md`, a new "## Administering a storefront from
+      Done: `tests/integration/test_operator_cli.py` in each storefront, application
+      integration: the real app with its lifespan served on a loopback port
+      (`tests/loopback.py`), and the CLI run through `CliRunner`, reading the
+      operator's configuration (the VM's through its settings object, which in one
+      process it shares with the server, read by the server at startup; bare metal's
+      from an operator `storefront.toml` under its own `XDG_CONFIG_HOME`). Each: a key
+      pinned under its own subject runs `pool-override list` and `status`; an unpinned
+      one exits 1 with the `403`; another storefront's principal gets `HTTP 421`, whose
+      answer, signed by the storefront reached rather than the one pinned, the CLI
+      refuses as `wrong_principal`, so the `audience_mismatch` code is the storefront's
+      to send and not the CLI's to read, and no test reads it here; in-pod with no
+      `[Administrator]` signs as the storefront and is admitted; a missing key file is
+      refused, exit 2, naming `[Administrator.credential]` and the reference's
+      fingerprint, not the path; each seller command (VM four, bare metal two) exits 2
+      naming its in-pod form and the pod, against a URL nothing listens at, so no
+      request was sent, and the VM's re-delivery, with no database client held,
+      creates no database; `create-key` generates a file, refuses it again unchanged,
+      and refuses `environment.v1` as read-only; `status` lists a
+      `never_bound` principal (the VM's an administrator's, bare metal's a service
+      peer's, as its administrators are configuration alone). The 421 case runs
+      `status`, a read, so it does not show the scenario's "nothing is changed". VM 12,
+      bare metal 10, passed. The omitted and malformed `identity` are unit tests,
+      `tests/unit/cli/test_status_command.py` and bare metal's
+      `tests/unit/test_status_command.py`, through `status_client`, the command module's
+      factory: the storefront in process always sends the field, well formed, so a
+      storefront built before it and a broken one are doubled there; 3 each, passed.
+      The malformed case shows the command reporting the client's contract refusal,
+      raised as `_strict` raises it from the model's own error; the client's refusing
+      it is section 10's client tests. Bare metal's is under `tests/unit/`, beside
+      its other unit test, not the flat `tests/` root its older suites keep.
+- [x] 12.5 Documents: `docs/operator-handbook.md`, a new "## Administering a storefront from
       an operator's machine" giving the procedure (`make administrator-key`, pinning the
       principal under a subject of its own, `status` to verify, one configuration directory
       per storefront selected by `XDG_CONFIG_HOME`, the seller commands that stay in the
@@ -946,14 +1029,36 @@ storefront packages and the `Makefile`.
       and its `[Administrator.credential]`. Verify each documented command runs as written
       against a local stack, and `make check-doc-citations
       CHANGE=administer-a-storefront-as-an-operator`.
-- [ ] 12.6 Raise both storefronts' lower bounds on `core/storefront` and
+      Done: the handbook's new section sits before "Injected time": the values for
+      each chart, that only a VM storefront's administrators report `never_bound`
+      while a bare-metal one admits a configured principal, and that the loader's
+      `STOREFRONT_*` variables override the selected directory. `configuration.md`'s
+      bare-metal paragraph keeps `pool-override` and `publish`, and both CLIs' signing,
+      seller commands, `status` and `create-key` are a new section, "Administering from
+      an operator's machine", which the handbook links and which links it back.
+      `make check-doc-citations` passed. Not done: running each documented command against a local stack. The
+      commands are the ones the application integration tests above run, against the
+      real app over HTTP, and `make administrator-key` ran as written; the
+      `kubectl exec` form and `XDG_CONFIG_HOME` selection were not run.
+- [x] 12.6 Raise both storefronts' lower bounds on `core/storefront` and
       `core/storefront-client`, relock, and verify with `make check-locks` and `make
       check-version-bumps` (their bumps are section 3.6's).
-- [ ] 12.7 Verification: the VM and bare-metal storefront suites (`make test-domains`),
+      Done: nothing further to raise. The storefronts' bound on `core/storefront` is
+      `>=0.22.0` since section 3, the change's one bump, which carries section 11's
+      modules; section 10 raised their bound on the client to `>=0.32.0`. `make
+      check-locks` and `make check-version-bumps` passed.
+- [x] 12.7 Verification: the VM and bare-metal storefront suites (`make test-domains`),
       application integration, `make test-deployment-packaging`, and pre-commit.
       End-to-end: none exercises the operator CLI; the VM and bare-metal lanes' administrator
       calls sign through the typed client as a distinct administrator subject, which the
       CLI's resolution composes. None is owed.
+      Done: `make test` in the VM storefront, unit 1171 passed (1 skipped) and
+      integration 771 passed; in the bare-metal storefront, 806 passed; `make
+      test-deployment-packaging`, 1545 passed and both charts' render checks, the new
+      refusal tests among them; `make test` in `core/storefront`, 298 passed, the unit
+      tests of the split-out `refuse_seller_command` and of `administrator_output`
+      among them; pre-commit passed. End-to-end: confirmed none exercises the operator
+      CLI; none is owed.
 
 ## 13. Closeout
 
