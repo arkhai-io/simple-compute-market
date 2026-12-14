@@ -516,13 +516,24 @@ Delivers the shared pieces of D9 and D4: the refusal of a principal under two su
 per-subject trust, the report of configured principals not durably active, and the status
 model's `identity` field. Touches `core/storefront`.
 
-- [ ] 8.1 Add to `core/storefront/src/core_storefront/identity_config.py` the check of a
+- [x] 8.1 Add to `core/storefront/src/core_storefront/identity_config.py` the check of a
       whole configured administrator map that refuses a principal named under two
       subjects, naming both, and the trust built as the union of each subject's one- or
       two-principal set (D9). Verify by unit tests in `core/storefront/tests/unit/`: three
       subjects are admitted, each admitting its own principals; a subject naming three
       principals is refused; a principal under two subjects is refused naming both.
-- [ ] 8.2 `core/storefront/src/core_storefront/identity_authority.py` and
+      Done: `administrator_trust(administrators, *, section=...)` takes each subject's
+      principals, refuses a subject naming none or more than two (naming it) and a
+      principal under two subjects (naming the section, the principal and both subjects), every
+      problem in one `AdministratorConfigurationError` (a `ValueError`), and returns an
+      `AdministratorTrust`: `subjects`, `allows`, and `identities` in subject order for
+      bare metal's evidence readers. `section` names the setting as each storefront
+      spells it (`[Identity.administrators]`, API credits' `[identity.administrators]`).
+      Unit (`tests/unit/test_identity_config.py`): four principals under three subjects
+      each admitted and another not; three principals and none refused naming the
+      subject; one principal under two subjects refused naming both and not the other.
+      Passed.
+- [x] 8.2 `core/storefront/src/core_storefront/identity_authority.py` and
       `service_peers.py` (`seed_service_peers`) report every configured principal that
       durable state does not hold as active, with its authority, subject, principal and
       cause, `never_bound` or `not_active` (D4); the existing refusals of configuration
@@ -531,13 +542,43 @@ model's `identity` field. Touches `core/storefront`.
       a second principal under an initialized subject reads `never_bound`; a rotated-out
       principal left in configuration reads `not_active`; an active one is not listed; a
       dropped durable primary still refuses.
-- [ ] 8.3 Core's `HealthResponse` (`core/storefront/src/core_storefront/models/system_models.py`)
+      Done: `InactiveConfiguredPrincipal` (`authority`, `subject`, `principal`, `cause`,
+      `as_status()`), `IdentitySubjectStatus.inactive_configured(configured, now=)`, the
+      cause `not_active` when the subject ever bound the principal, else `never_bound`,
+      and `warn_inactive_configured(entries, log)`, one warning each. `seed_service_peers`
+      and `ServicePeerTrust.seed` return the report after the unchanged coverage check,
+      and `ServicePeerTrust.inactive_configured(now=)` computes it from the loaded records
+      for the status read, never SQLite, so an overlap's end shows with no reload; a peer
+      whose site the trust cannot answer for contributes nothing. The administrators'
+      seeding is the VM storefront's (`initialize_administrator_identities`, 9.1), so
+      core's part is the status method it calls. Library integration
+      (`tests/integration/test_service_peers.py`, real migrated SQLite): a second
+      principal under a seeded peer `never_bound` from seeding and from the trust's
+      memory, admitting nothing; during an overlap none listed, past it the old principal
+      `not_active` from memory and from a reseed; and, in
+      `tests/integration/test_identity_authority.py`, an administrator subject's
+      never-bound principal and its `as_status()` form. A dropped durable primary still
+      refusing is the existing `test_seeding_after_a_rotation_keeps_the_durable_principals`,
+      unchanged. Passed.
+- [x] 8.3 Core's `HealthResponse` (`core/storefront/src/core_storefront/models/system_models.py`)
       declares `identity` with its `inactive_configured` list as required (D4). Verify by
       unit tests that the model serializes the list, an empty list included, and refuses
       to be built without it.
-- [ ] 8.4 Verification: the `core/storefront` suite (`make test-core`), unit and library
+      Done, differing from the plan: `identity` is required on a new
+      `SystemStatusResponse(HealthResponse)`, the status read's model, not on
+      `HealthResponse` itself, which the unauthenticated liveness probes (`/health`,
+      `/api/v1/system/health`) also return: required there, the probes would have to
+      disclose configured administrator principals or send an empty list they never
+      checked. `IdentityReportStatus` (`inactive_configured`, required) and
+      `InactiveConfiguredPrincipalStatus` (`cause` a `never_bound`/`not_active` literal)
+      are closed models. Unit (`tests/unit/test_system_models.py`): empty and one-entry
+      lists serialize; absent, `null` and list-less `identity` refused; an unknown cause
+      refused; `HealthResponse` carries no `identity`. Passed.
+- [x] 8.4 Verification: the `core/storefront` suite (`make test-core`), unit and library
       integration, and pre-commit. End-to-end: none alone; section 9's storefronts serve
       it.
+      Done: `make test` in `core/storefront`, 272 passed; pre-commit ran over sections 8
+      and 9 together (9.7). End-to-end: none alone, as planned.
 
 ## 9. The three storefronts' administrator side
 
