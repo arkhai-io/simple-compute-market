@@ -131,8 +131,8 @@ def storefront(tmp_path, monkeypatch):
             "scheme": identity.scheme.value,
             "identifier": identity.identifier,
             "credential_file": credential_file(tmp_path, SEED),
-            "admin_principals": {
-                "identities": [ADMIN_SIGNER.identity.model_dump(mode="json")]
+            "administrators": {
+                "operator": {"principals": [ADMIN_SIGNER.identity.model_dump(mode="json")]}
             },
         },
         wallet={"address": SELLER_WALLET, "private_key": SELLER_WALLET_KEY},

@@ -476,9 +476,16 @@ def test_administrators_are_every_subjects_principals(monkeypatch, tmp_path):
     }
     write_configuration(monkeypatch, tmp_path, document)
 
-    principals = load_storefront_settings().administrator_principals()
+    trust = load_storefront_settings().administrator_trust()
 
-    assert principals.identities == (ADMIN.identity, SELLER.identity)
+    assert {subject: pins.identities for subject, pins in trust.subjects.items()} == {
+        **{
+            subject: (ADMIN.identity,)
+            for subject in document["Identity"]["administrators"]
+            if subject != "second"
+        },
+        "second": (SELLER.identity,),
+    }
 
 
 def test_the_time_source_is_wall_unless_set(monkeypatch, tmp_path):

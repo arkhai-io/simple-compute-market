@@ -2080,3 +2080,55 @@ sequence:
 
   The service also gains the site ledger's unique index on a capacity bucket's
   host, which its v0.3.0 release left out.
+
+## Upgrading from marketplace 0.5.0
+
+A deployment under the charts upgrades with its values unchanged. Three changes
+reach a storefront or provisioning service whose configuration an operator writes
+by hand, and each refuses startup until it is made, so make them before the
+upgrade: under the charts' `Recreate` strategy a refusal is an outage until the
+configuration is fixed.
+
+- **The signing credential is read from a file.** `ARKHAI_IDENTITY_CREDENTIAL` is
+  retired: a VM, bare-metal or API-credit storefront, or the provisioning service,
+  started with it set refuses to start, naming `credential_file`. Write the
+  credential into a file the service's user can read, unset the variable, and name
+  the file's path in the service's configuration: `[Identity] credential_file` for
+  the VM and bare-metal storefronts, `[identity] credential_file` for the API-credit
+  storefront, and `identity.credential_file` in the provisioning service's profile.
+  The service reads it once, to build its signer, and refuses to start unless it
+  signs as the configured principal, naming the file and the principal. The charts
+  mount `identity.credentialSecret` as that file and render its path themselves.
+- **The API-credit storefront's administrators are subjects.**
+  `[identity.admin_principals]` is retired: a configuration stating it in any layer
+  refuses startup, naming `[identity.administrators.<subject>].principals`. Move
+  each administrator to a subject of its own, which names its one principal, or
+  its old and new principal while both are to be admitted during a key change:
+
+  ```toml
+  # refused
+  [identity.admin_principals]
+  identities = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+
+  # instead
+  [identity.administrators.storefront]
+  principals = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+  ```
+
+  The old principal of a key change stops being admitted at the first restart
+  whose configuration no longer names it.
+- **A principal belongs to one administrator subject.** A storefront whose
+  configuration names one principal under two `[Identity.administrators.<subject>]`
+  subjects refuses to start, naming the principal and both subjects. The VM
+  storefront started such a configuration under 0.5.0 when at most one of the
+  subjects had bound the principal; remove it from the subject it does not belong
+  to. Bare metal refused it before, as more principals than it admitted in all,
+  and now admits any number of subjects, each with its own one or two principals.
+
+A configured principal that durable state does not hold as active — a second key
+added to a VM administrator's existing subject, or a principal left in
+configuration after its rotation — is now warned about at startup and listed on
+the signed status read as `identity.inactive_configured`
+([`storefront-publication`'s configuration, "System status"](../openspec/specs/storefront-publication/configuration.md#system-status)).
+It never stops startup, and it was never admitted: configuration seeds a subject
+once and never adds a principal to it.

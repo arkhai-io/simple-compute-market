@@ -25,7 +25,13 @@ from core_storefront.admission import (
     AUTHENTICATED_REQUESTS_SECTION,
     authenticated_requests_settings,
 )
-from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
+from core_storefront.identity_config import (
+    AdministratorConfigurationError,
+    AdministratorTrust,
+    IdentityConfig,
+    administrator_trust,
+    resolve_storefront_signer,
+)
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from market_alkahest import (
     AlkahestSettlementConfig,
@@ -204,19 +210,38 @@ def resolve_identity_config() -> IdentityConfig:
     return config
 
 
-def resolve_admin_identities() -> TrustedIdentitySet:
-    """Load the ordered public principals trusted for admin requests."""
-    raw = settings.get("identity.admin_principals.identities")
-    if not isinstance(raw, (list, tuple)):
+ADMINISTRATORS_SECTION = "[identity.administrators]"
+
+
+def resolve_administrators() -> AdministratorTrust:
+    """The administrator subjects ``[identity.administrators.<subject>]`` names,
+    each with its ``principals``, admitted as configured.
+
+    An API-credits administrator holds no durable state: its subject names the old
+    and the new principal while both are to be admitted, and a principal is
+    admitted only while the configuration it started with names it.
+    """
+    raw = settings.get("identity.administrators")
+    if not raw or not hasattr(raw, "items"):
         raise RuntimeError(
-            "[identity.admin_principals].identities must contain 1-2 principals",
+            f"{ADMINISTRATORS_SECTION} must name at least one administrator subject, "
+            "each with its principals",
         )
+    subjects: dict[str, tuple[Identity, ...]] = {}
+    for subject, value in dict(raw).items():
+        principals = value.get("principals") if hasattr(value, "get") else None
+        if not isinstance(principals, (list, tuple)):
+            raise RuntimeError(f"{ADMINISTRATORS_SECTION}.{subject}.principals must be a list")
+        try:
+            subjects[str(subject)] = tuple(Identity.model_validate(item) for item in principals)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"{ADMINISTRATORS_SECTION}.{subject}.principals holds an invalid principal"
+            ) from exc
     try:
-        return TrustedIdentitySet(
-            identities=tuple(Identity.model_validate(value) for value in raw),
-        )
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("invalid storefront admin trust set") from exc
+        return administrator_trust(subjects, section=ADMINISTRATORS_SECTION)
+    except AdministratorConfigurationError as exc:
+        raise RuntimeError(str(exc)) from None
 
 
 def resolve_registry_authorities() -> dict[str, RegistryAuthorityTrust]:

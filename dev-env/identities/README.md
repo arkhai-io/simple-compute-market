@@ -90,7 +90,7 @@ credential its stack binds:
 | `provisioning-admin.eip191` | 5 (`0x9965507d…`) | `admin_identity` in each site profile |
 | `storefront-bob-admin.eip191` | 6 (`0x976ea740…`) | `storefront.bob.toml` `[Identity.administrators.operator]` |
 | `storefront-alice-admin.eip191` | 7 (`0x14dc7996…`) | `storefront.alice.toml` `[Identity.administrators.operator]` |
-| `api-credits.eip191` | 3 (`0x90f79bf6…`) | `[identity]` in `storefront.credits.toml` |
+| `api-credits.eip191` | 3 (`0x90f79bf6…`) | `[identity]` and `[identity.administrators.storefront]` in `storefront.credits.toml` |
 | `api-credits.storefront.secrets.toml` | 3 (`0x90F79bf6…`) | `[wallet].address` in `storefront.credits.toml` |
 | `bob.storefront.secrets.toml` | 2 (`0x3C44CdDd…`) | `[Wallet].address` in `storefront.bob.toml` |
 | `alice.storefront.secrets.toml` | 4 (`0x15d34AAf…`) | `[Wallet].address` in `storefront.alice.toml` |

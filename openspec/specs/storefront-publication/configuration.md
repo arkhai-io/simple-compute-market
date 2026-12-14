@@ -175,6 +175,41 @@ reads the site again. The API-credit storefront's status is the
 administrator's signed read (`admin_system_status`), as VM's and bare metal's are;
 `/health` stays unauthenticated and is a process check.
 
+Each storefront's signed status also reports `identity`, whose `inactive_configured`
+lists each principal its configuration names for a durable subject that durable
+state does not hold as active, each with its `authority`, `subject`, `principal`
+and `cause`: `never_bound` when it was never bound to that subject, such as a second
+key added to an existing subject, or `not_active` when it was and is now retired,
+disabled, or past its overlap. The durable subjects are the VM storefront's
+administrators (`storefront.administrator`) and the VM and bare-metal storefronts'
+service peers (`storefront.service-peer`). Configuration grants such a principal
+nothing and the storefront still starts, logging one warning for each at startup.
+The list is always present, empty when none is inactive: bare-metal and API-credit
+administrators are configuration alone, admitted as configured, so none of them is
+ever listed, and the API-credit storefront's list is always empty. `/health` never
+carries it, since it names configured principals.
+
+## Administrator subjects
+
+Every storefront names its administrators as subjects, each with the principals it
+signs as: `[Identity.administrators.<subject>] principals` on the VM and bare-metal
+storefronts, `[identity.administrators.<subject>] principals` on the API-credit
+storefront. A subject names one principal, or its old and new principal while both
+are to be admitted, and a principal belongs to one subject; a subject naming none
+or more than two, or a principal named under two subjects, refuses startup, naming
+the subject or the principal and both subjects, before anything is seeded. Any
+number of subjects may be configured, and a subject removed from configuration
+stops being admitted at the next start.
+
+On the VM storefront configuration seeds a subject once, into durable state, which
+then owns its principals: they change by the two-proof rotation, and configuration
+must keep naming every one durable state holds active ("System status" above reports
+one it names that is not). Bare-metal and API-credit administrators are
+configuration alone, admitted as configured, so a key is replaced by naming the old
+and new principal, then, at a later restart, the new alone. The API-credit
+storefront's flat `[identity.admin_principals]` list refuses startup in any layer,
+naming the subject form.
+
 ## Listing bindings and storefront-wide terms of sale
 
 Each listing binding records its capacity backing, and each closed listing records

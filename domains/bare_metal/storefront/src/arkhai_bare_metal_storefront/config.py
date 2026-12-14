@@ -37,7 +37,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION, authenticated_requests_settings
-from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
+from core_storefront.identity_config import (
+    AdministratorConfigurationError,
+    AdministratorTrust,
+    IdentityConfig,
+    administrator_trust,
+    resolve_storefront_signer,
+)
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from core_storefront.service_peers import ServicePeerConfigs
 from dynaconf import Dynaconf
@@ -433,20 +439,23 @@ class BareMetalStorefrontSettings(_Section):
             )
         )
 
-    def administrator_principals(self) -> TrustedIdentitySet:
-        """Every principal ``[Identity.administrators]`` names, one or two in all."""
-        principals = [
-            principal
-            for subject in self.identity.administrators.values()
-            for principal in subject.principals
-        ]
+    def administrator_trust(self) -> AdministratorTrust:
+        """The administrators ``[Identity.administrators]`` names, any number of
+        subjects of one or two principals each, admitted as configured.
+
+        A bare-metal administrator holds no durable state: its subject names the
+        old and the new principal while both are to be admitted, and a principal
+        is admitted only while the configuration it started with names it.
+        """
         try:
-            return TrustedIdentitySet(identities=tuple(principals))
-        except ValidationError:
-            raise BareMetalConfigurationError(
-                "[Identity.administrators] must name one or two distinct principals "
-                "in all"
-            ) from None
+            return administrator_trust(
+                {
+                    subject: tuple(settings.principals)
+                    for subject, settings in self.identity.administrators.items()
+                }
+            )
+        except AdministratorConfigurationError as exc:
+            raise BareMetalConfigurationError(str(exc)) from None
 
     def service_peer_configs(self) -> ServicePeerConfigs:
         """Each configured service peer as core's service-peer state reads it:

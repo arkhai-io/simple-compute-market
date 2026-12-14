@@ -83,7 +83,7 @@ from apicredits_storefront.utils.config import (
     CHAINS,
     chain_address_books,
     configured_time_source,
-    resolve_admin_identities,
+    resolve_administrators,
     resolve_identity_signer,
     resolve_registry_authorities,
     settings,
@@ -211,7 +211,7 @@ def _build_api_credit_services(
     require_startable_storefront()
     require_coherent_release_model()
     marketplace_signer = resolve_identity_signer()
-    resolve_admin_identities()
+    resolve_administrators()
     if settings.enable_registry_discovery:
         resolve_registry_authorities()
     settlement_registry = build_storefront_settlement_registry()

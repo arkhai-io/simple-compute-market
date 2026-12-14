@@ -589,7 +589,7 @@ authorization bindings are durable" and "Storefront-owned principals rotate with
 overlap", and the renamed "A storefront's administrator never authenticates as a party and
 acts through its own operations"). Touches the three storefront packages.
 
-- [ ] 9.1 VM storefront: `domains/vms/storefront/src/market_storefront/server.py` runs
+- [x] 9.1 VM storefront: `domains/vms/storefront/src/market_storefront/server.py` runs
       section 8.1's check over the whole administrator map before
       `initialize_administrator_identities` and `service_peer_trust.seed()`, and logs one
       warning per entry of section 8.2's report after seeding;
@@ -602,7 +602,36 @@ acts through its own operations"). Touches the three storefront packages.
       `never_bound`; a rotated-out principal listed `not_active`; an administrator
       removed from configuration refused at once; a service peer asserting another site
       refused.
-- [ ] 9.2 Bare-metal storefront: `config.py`'s `administrator_principals` becomes the
+      Done: `admission.initialize_administrator_identities` checks the whole configured
+      map through `administrator_trust` before seeding any subject, and returns the
+      administrators' report; the lifespan adds the service peers' (`seed()`) and logs
+      each through `warn_inactive_configured`, before serving. The check is the first
+      step of `initialize_administrator_identities` rather than a call in `server.py`,
+      so every caller of it, the tests' among them, checks the map before seeding.
+      `admission.inactive_configured_principals(now=)` reads the administrators' durable
+      state and the trust's memory, and the status route serves it as `identity`;
+      `VmSystemStatusResponse` now extends core's `SystemStatusResponse` (8.3), so it is
+      required. Application integration through the typed client
+      (`tests/integration/test_administrator_subjects.py`, the real app and lifespan over
+      the degraded startup's refused dependencies, restarted over one database): three
+      administrators each admitted, none listed; two initialized subjects naming one
+      never-bound principal refused at the second start naming both (22 F2); a second
+      principal under an initialized subject warned at startup, listed `never_bound`, and
+      its signed read refused 403; after a zero-overlap rotation the old principal left
+      in configuration listed `not_active` and refused 403; a subject removed from
+      configuration refused 403 after the restart; the `not_active` case's zero-overlap
+      rotation goes through the rotation route before the restart. The
+      service peer asserting another site is the existing
+      `tests/integration/test_lifecycle_ends.py::test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_records_nothing`:
+      another site's peer is refused 403 and nothing is recorded. Passed; the unit
+      doubles of `test_server_app_composition.py` and
+      `test_admissibility_default_composition.py` now return an empty report. Left as
+      it is: the status route also admits a site's service peer, which therefore reads
+      `identity` too, configured administrator public principals among it, as it reads
+      the rest of the VM status; the field is required, so withholding it would mean an
+      empty report the storefront did not check. The administrators' report reads
+      SQLite on the event loop, as their admission already does on every request.
+- [x] 9.2 Bare-metal storefront: `config.py`'s `administrator_principals` becomes the
       per-subject map, and `admission.py`'s `storefront_trust` the union of section 8.1,
       in place of one two-principal set; the configuration form is unchanged.
       `models.py`'s `BareMetalHealthResponse` declares the required `identity`, its
@@ -614,7 +643,29 @@ acts through its own operations"). Touches the three storefront packages.
       key replaced through configuration admitted after restart and the old one refused;
       a rotation naming an administrator refused as not registered (22 F1); the signed
       status listing a never-bound service peer.
-- [ ] 9.3 API-credits storefront: `utils/config.py`'s `resolve_admin_identities` and
+      Done: `BareMetalStorefrontSettings.administrator_trust()` (was
+      `administrator_principals()`) folds through core's `administrator_trust`, refusing
+      as `BareMetalConfigurationError`; `runtime.admin_principals` is that
+      `AdministratorTrust`, which `storefront_trust` and the evidence readers
+      (`identities`) take unchanged. `seed_service_peer_trust` returns the peers' report,
+      which `server.py` logs; `runtime.status()` adds `identity` from the trust's memory,
+      administrators never listed. Differing from the plan as 8.3 does: the status route
+      returns a new `BareMetalSystemStatusResponse(BareMetalHealthResponse)`, `identity`
+      required, and the liveness probes keep `BareMetalHealthResponse`. Application
+      integration (`tests/integration/test_administrator_subjects.py`, the real app and
+      lifespan from configuration files, restarted over one database): three subjects
+      (the seller's own and two operators') each admitted and an unlisted principal
+      refused 403; one principal under two subjects refused naming both; a subject naming
+      old and new admits both, and after a restart naming only the new the old is refused
+      403; a rotation naming the administrator refused 409 "not registered", the
+      configured principal still admitted and the replacement refused; a second principal
+      under the seeded service peer warned at startup and listed `never_bound`.
+      `test-before` at the round's base (`TEST_BEFORE_DIST=dist-arkhai-core-storefront`):
+      all five fail, the key-replacement and rotation cases only because the base status
+      has no `identity`. The unit tests that build a runtime by hand still pass a
+      `TrustedIdentitySet` as `admin_principals`, which serves `allows` and `identities`
+      as the trust does; `tests/test_config_loader.py` reads the per-subject map. Passed.
+- [x] 9.3 API-credits storefront: `utils/config.py`'s `resolve_admin_identities` and
       `admission.py` read `[identity.administrators.<subject>]` with `principals` and fold
       them through section 8.1; `retired_settings.py` refuses `identity.admin_principals`
       stated in any layer, naming `[identity.administrators]`; `settings.toml`, the
@@ -625,7 +676,31 @@ acts through its own operations"). Touches the three storefront packages.
       application-integration tests in `domains/apicredits/storefront/tests/integration/`:
       a second operator admitted; the retired list refused naming the new section; a
       principal under two subjects refused; the status's empty list.
-- [ ] 9.4 D5: for each scenario of the renamed party requirement (opens a negotiation as
+      Done: `utils/config.resolve_administrators()` (was `resolve_admin_identities()`)
+      reads `[identity.administrators.<subject>].principals`, requiring at least one
+      subject as the flat list required one principal, and folds them through core's
+      `administrator_trust(section="[identity.administrators]")`, a problem raised as the
+      `RuntimeError` startup already raised; `retired_settings.RENAMED_SETTINGS` maps
+      `identity.admin_principals` to `[identity.administrators.<subject>].principals`, so
+      `require_startable_storefront` refuses it in any layer before the database opens.
+      The packaged `settings.toml` drops its empty `[identity.admin_principals]`, which
+      would otherwise refuse every start, for a commented example; both compose profiles
+      name `[identity.administrators.storefront]`, the storefront's own principal, as
+      the flat list did; `dev-env/identities/README.md`'s `api-credits.eip191` row names
+      it. The status route returns core's `SystemStatusResponse`, `identity` always
+      `{"inactive_configured": []}`. `tests/admission.py`'s `trust_administrators` builds
+      an `AdministratorTrust`, one subject per principal. Application integration
+      (`tests/integration/test_administrator_subjects.py`, the real app and lifespan):
+      two operators' signed reads admitted beside the storefront's own subject, each
+      status's `identity` the empty list, an unlisted principal refused 403; the retired
+      list refused with `StorefrontStartupError` naming it and its replacement before the
+      database client exists; one principal under two subjects refused naming both.
+      `test-before` at the round's base: all three fail on behaviour, not collection.
+      `make test`: 323 passed. The keys are described in
+      `openspec/specs/storefront-publication/configuration.md`'s new "Administrator
+      subjects", beside "System status", for all three storefronts, which no
+      configuration document named before.
+- [x] 9.4 D5: for each scenario of the renamed party requirement (opens a negotiation as
       a buyer, advances a negotiation, calls a seller route, interrupts a deal, API-credits
       negotiations read unsigned, reads a listing's negotiations), and for the scenarios
       the modified rotation and durability requirements keep unchanged (a VM administrator
@@ -633,21 +708,73 @@ acts through its own operations"). Touches the three storefront packages.
       configuration during a rotation), name the existing application-integration test
       that proves it in the section's handoff, and add one where none does; no admission
       changes.
-- [ ] 9.5 Write the operator handbook's upgrade note, a new `docs/operator-handbook.md`
+      Done, no admission changed. The party requirement's scenarios, in each storefront's
+      `tests/integration/test_administrator_reach.py` unless named: opens a negotiation
+      as a buyer, `test_a_party_route_refuses_the_administrator[POST
+      /api/v1/negotiate/new]` on all three; advances a negotiation,
+      `test_an_administrators_advance_is_recorded_as_the_administrators` on VM and API
+      credits (bare metal serves no advance route; its administrator's negotiation
+      control is force-accept); calls a seller route,
+      `test_a_party_route_refuses_the_administrator[POST /api/v1/listings/{listing_id}/close]`
+      on all three, which asserts the refusal and the negotiations unchanged, the refusal
+      coming at admission before the route reads the listing; interrupts a deal, bare
+      metal's `tests/integration/test_admin_interrupt.py::test_failure_ends_delivery_and_journals_a_delivery_end_filing`
+      (the administrator distinct from the seller; the end request carries its reason,
+      the filing is the storefront's own) and VM's
+      `tests/integration/test_lifecycle_admin.py::test_admin_interrupt_obeys_entitlement_and_retries_filing_independently`,
+      whose administrator is the seller's own principal, so it shows the record, not the
+      distinction; API-credit negotiations read unsigned,
+      `test_negotiation_reads_are_refused_unsigned_and_signed_by_a_buyer`; reads a
+      listing's negotiations through the canonical client,
+      `test_the_administrator_reads_a_listings_negotiations_through_the_client` on bare
+      metal and API credits, and VM's
+      `tests/integration/test_negotiations_api.py::TestListNegotiations::test_lists_threads`.
+      The kept rotation and durability scenarios: a service peer begins a rotation, VM's
+      `tests/integration/test_site_trust.py::test_a_sites_responses_and_callbacks_follow_its_rotation`
+      and bare metal's
+      `tests/test_site_trust.py::test_a_rotation_through_the_routes_moves_responses_and_callbacks`.
+      A VM administrator's had no application-level test, so
+      `domains/vms/storefront/tests/integration/test_administrator_subjects.py` adds three:
+      an administrator begins a rotation through its route (the replacement primary, the
+      old in overlap, both admitted, subject and role unchanged); a retirement naming an
+      unapplied rotation refused 409, the bindings unchanged; configuration naming only
+      the old or only the new principal during the overlap refuses the restart ("does
+      not cover durable active identities"), and naming both starts it. A service peer's
+      stale configuration is core's library-integration
+      `tests/integration/test_service_peers.py::test_seeding_after_a_rotation_keeps_the_durable_principals`.
+      Passed.
+- [x] 9.5 Write the operator handbook's upgrade note, a new `docs/operator-handbook.md`
       "## Upgrading from marketplace 0.5.0": the retired `ARKHAI_IDENTITY_CREDENTIAL` for
       a storefront or provisioning service run by hand (D10), API credits' retired
       `[identity.admin_principals]` and its new form (D9), and the refusal of a VM
       configuration naming one principal under two subjects (D9); and the `identity` field
       in `openspec/specs/storefront-publication/configuration.md`, "System status" (D4).
       Verify with `make check-doc-citations CHANGE=administer-a-storefront-as-an-operator`.
-- [ ] 9.6 Take no second version bump: section 3.6's minor bump of each storefront covers
+      Done: the handbook's new last section states the three refusals with what to
+      change (the file and the setting naming it per service; the subject form, with a
+      before-and-after example; removing a principal from the subject it does not belong
+      to), that each refuses startup and is an outage under `Recreate` until fixed, and
+      the new warning and status entry, linking "System status". "System status" gains a
+      paragraph on `identity.inactive_configured`: its entries and causes, the durable
+      subjects it covers, that it never stops startup, its empty list, and that
+      `/health` never carries it. `make check-doc-citations`: passed.
+- [x] 9.6 Take no second version bump: section 3.6's minor bump of each storefront covers
       this section's configuration change too, API credits' retired key included, as
       `make check-version-bumps` holds one bump per change; verify it passes.
-- [ ] 9.7 Verification: the three storefront suites (`make test-domains`), application
+      Done: no bump taken; `make check-version-bumps` passed.
+- [x] 9.7 Verification: the three storefront suites (`make test-domains`), application
       integration, and pre-commit. End-to-end: `e2e_deal`, `e2e_bare_metal_deal` and
       `e2e_credits_deal`, whose administrator calls sign as a configured administrator
       subject distinct from the storefront; none exercises an inactive principal or a
       second administrator, and none is owed.
+      Done: `make test` in each: VM unit 1168 and integration 759, bare metal 793, API
+      credits 323, all passed; pre-commit ran over sections 8 and 9 together, and they
+      are committed one after the other. End-to-end, corrected: `e2e_deal` and
+      `e2e_bare_metal_deal`'s administrator calls sign as an `operator` subject distinct
+      from the storefront, while `e2e_credits_deal`'s sign as the storefront's own
+      principal, now its `[identity.administrators.storefront]` subject, so that lane is
+      evidence its profile's new form starts and admits; none exercises an inactive
+      principal or a second administrator, and none is owed.
 
 ## 10. The canonical client reads the status's `identity`
 

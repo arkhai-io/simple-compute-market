@@ -25,6 +25,7 @@ from core_storefront.domain_registry import (
     StorefrontDomainBinding,
     StorefrontDomainRegistry,
 )
+from core_storefront.identity_authority import warn_inactive_configured
 from core_storefront.service_peers import ServicePeerConfigs, ServicePeerTrust
 from core_storefront.services.negotiation_service import NegotiationService
 from core_storefront.stage_log import set_stage_event_db_path, stage_event
@@ -520,8 +521,12 @@ async def _start_vm_services(services: VmStorefrontServices) -> None:
     try:
         _container.resolved_sqlite_client = services.sqlite_client
         _container.resolved_marketplace_signer = services.marketplace_signer
-        initialize_administrator_identities(services.sqlite_client.db_path)
-        services.service_peer_trust.seed()
+        inactive = initialize_administrator_identities(services.sqlite_client.db_path)
+        inactive += services.service_peer_trust.seed()
+        # A configured principal durable state does not hold as active grants
+        # nothing and does not stop startup; the operator sees it here and on the
+        # signed status read.
+        warn_inactive_configured(inactive, logger)
         _container.resolved_service_peer_trust = services.service_peer_trust
         _container.resolved_alkahest_clients = services.alkahest_clients
         _container.resolved_alkahest_chain_probe = services.alkahest_chain_probe
