@@ -76,4 +76,20 @@ unresolvable citation as a blocking defect rather than a stale link to fix later
 
 A record of one piece of work, such as a tracker item, an attachment, or a change's
 own documents, is not held to this. It describes the system as it stood when it was
-written, and is never reworded to follow a later removal.
+written, and is never reworded to follow a later removal. A tool that copies or moves
+such a record still keeps its links resolving, as "Relative links work where they sit"
+says.
+
+## Relative links work where they sit
+
+A relative link is written for the file that holds it, so whoever follows it — in a
+pull request's file view, in an editor, or an agent reading the path — reaches the
+target its author meant. Text that will later be copied into another file still links
+for the file it sits in now, never for its destination.
+
+A tool that copies a document's text into another file, or moves a document to another
+depth, rewrites each relative link the text carries so it names the same target from
+its new place, and stops with an error naming any link it cannot keep, rather than
+leaving it broken for a reader to find. A record of one piece of work is held to this
+as a permanent document is: its exemption from following a later removal does not
+exempt the tool that copies or moves it.
