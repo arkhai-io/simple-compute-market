@@ -1,7 +1,8 @@
 ## Why
 
-A deployed storefront's administrator routes admit a principal durably registered under one
-of its configured administrator subjects. Each compute storefront's CLI administrator client,
+A deployed VM storefront's administrator routes admit a principal durably registered under one
+of its configured administrator subjects; the bare-metal and API-credits storefronts' admit the
+principals their configuration names. Each compute storefront's CLI administrator client,
 however, can sign only as the storefront itself:
 
 - VM, `market_storefront.cli_common.admin_client`;
@@ -83,7 +84,8 @@ convenience.
 - `storefront-publication`:
   - D4: a configured principal that is not durably active is reported;
   - D5: the administrator-as-party requirement is clarified;
-  - D9: every storefront admits a list of administrators;
+  - D9: every storefront admits a list of administrators, and dual-proof rotation is scoped
+    to the durable subjects;
   - D1, D2, D3, D5, D6, D11: the compute storefronts' administrator commands sign with an
     operator's credential.
 - `marketplace-identity`: every signing service reads its credential from a file its
@@ -129,6 +131,8 @@ None.
 
 - [x] Existing subsystem specification — `openspec/specs/storefront-publication/spec.md`,
       `openspec/specs/marketplace-identity/spec.md`.
+- [x] Capability architecture — `openspec/specs/storefront-publication/architecture.md`,
+      "Role and service-peer identity".
 - [x] Capability guidance — `openspec/specs/storefront-publication/configuration.md`,
       `openspec/specs/marketplace-identity/configuration.md`.
 - [x] Repository guidance — `AGENTS.md`, "Exceptions to shared guidance".
@@ -157,8 +161,14 @@ None.
   test levels.
 - D8: no permanent destination — the cadence is this change's own.
 - D9: a list of administrator subjects on every storefront goes to `storefront-publication`'s
-  spec. API credits' retired `[identity.admin_principals]` goes to the operator handbook's
-  upgrade note. The three-step path to administrators by account and by role goes to
+  spec. Dual-proof rotation scoped to the VM storefront's administrators and the service
+  peers, and configuration rotation for bare-metal and API-credits administrators, go to its
+  spec ("Storefront-owned principals rotate with bounded overlap") and to
+  `storefront-publication/architecture.md`'s "Role and service-peer identity", whose
+  sentences giving durable state every administrator's authorization and dual proof every
+  administrator's rotation are rewritten to match. API credits' retired
+  `[identity.admin_principals]`, and the refusal of a VM configuration naming one principal
+  under two subjects, which 0.5.0 started, go to the operator handbook's upgrade note. The three-step path to administrators by account and by role goes to
   `docs/development/ROADMAP.md`, the role and enterprise goal's unowned row.
 - D10: the credential file goes to `marketplace-identity`'s spec and `configuration.md`,
   `AGENTS.md`'s shrunken exception row, `docs/development/DEPLOYMENT_AND_CONFIG.md`, both

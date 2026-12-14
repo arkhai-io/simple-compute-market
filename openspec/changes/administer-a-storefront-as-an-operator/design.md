@@ -36,8 +36,11 @@ Five more facts the design rests on:
   activates. `initialize_administrator_identities` (administrators) and
   `seed_service_peers` (service peers) apply the same check.
 - **Bare metal and API credits cap their administrators at two principals in all.** Each
-  folds every subject's principals into one `TrustedIdentitySet`, the rotation-overlap
-  type, `max_length=2` (`market_identity/models.py`).
+  builds one `TrustedIdentitySet`, the rotation-overlap type, `max_length=2`
+  (`market_identity/models.py`):
+  - bare metal folds every `[Identity.administrators.<subject>]` subject's principals into it;
+  - API credits has no subjects, and reads one flat list, `[identity.admin_principals]`,
+    into it.
 - **The services take their signing credential as a raw environment variable,
   `ARKHAI_IDENTITY_CREDENTIAL`.** `AGENTS.md` declares this as an exception to
   `configuration.md`'s secrets rule. The identity spec requires only that private signing
@@ -194,7 +197,8 @@ additive.
 The field travels typed (13 F3). Core's `HealthResponse`, which the VM and API-credits
 status routes return, and bare metal's `BareMetalHealthResponse` each declare `identity`
 with its `inactive_configured` list, since a route's model drops every key it does not
-name. Every storefront reports it: an empty list means it checked and found none. API
+name. Both declare it required, so a conforming server never omits it or sends it null
+(22 F3). Every storefront reports it: an empty list means it checked and found none. API
 credits, with neither durable administrators nor service peers, always reports
 `{"identity": {"inactive_configured": []}}`.
 
@@ -280,6 +284,8 @@ Rejected:
 **Specifications:**
 - `storefront-publication`:
   - D4's modified "Storefront authorization bindings are durable";
+  - D9's modified "Storefront-owned principals rotate with bounded overlap", scoped to the
+    durable subjects (22 F1);
   - D5's renamed and modified party requirement;
   - D9's list of administrators;
   - the operator-signed administrator commands (D1, D2, D3, D5, D6, D11).
@@ -295,7 +301,13 @@ Rejected:
   - D4's warnings and status;
   - D9's three or more administrators on each storefront, a principal under two subjects
     refused, and API credits' retired `[identity.admin_principals]` refused;
+  - on the VM storefront, two initialized subjects with different durable primaries naming
+    one never-bound principal, refused naming both (22 F2);
+  - a bare-metal administrator's key replaced through configuration, and a rotation
+    naming a bare-metal administrator refused as not registered (22 F1);
   - `status` against a storefront that omits `identity` (D11);
+- unit: the canonical client's `identity` parsing — absent, `null`, and wrong-kind values
+  and entries (22 F3);
 - chart render tests: the credential mount and its rendered path;
 - the end-to-end lanes: every service on the file form.
 
@@ -360,11 +372,29 @@ Bare-metal and API-credits administrators stay configuration, never durable subj
 "Storefront authorization bindings are durable" is scoped to the VM storefront's
 administrators and to service peers to say so (13 F2).
 
+"Storefront-owned principals rotate with bounded overlap" is scoped the same way (22 F1).
+Dual-proof durable rotation covers the VM storefront's administrators and the VM and
+bare-metal storefronts' service peers. A bare-metal or API-credits administrator changes
+principal by configuration: its subject names the old and the new principal while both are
+to be admitted, and the old principal stops being admitted when a restart's configuration
+no longer names it. Bare metal's identity routes refuse a rotation naming one of its
+administrators as not registered, as they do today; API credits serves no identity routes.
+No proof shows that the new key's holder agreed, which is the trust model bare metal has
+today: whoever edits the configuration already controls who is an administrator.
+
 Every storefront refuses at startup a principal named under two administrator subjects,
 naming both subjects, before its trust is built (13 F4). A union of per-subject sets would
 otherwise merge the duplicate silently, leaving two answers to which administrator acted.
-The VM storefront's durable authority already refuses one; bare metal's flat set refuses
-it today only as principals not distinct "in all".
+Every storefront, the VM storefront included, checks the whole configured administrator map
+before any durable seeding or coverage check (22 F2). VM's durable authority refuses a
+duplicate only when it binds one, so two initialized subjects that each name one
+never-bound principal would otherwise start, the principal reported `never_bound` twice.
+Bare metal's flat set refuses a duplicate today only as principals not distinct "in all". A
+0.5.0 VM configuration naming one principal under two subjects, with at most one of them
+bound, started; after this change it is refused, naming both, and the operator handbook's
+upgrade note says so. Under `Recreate` that is an outage until the values are fixed. It is
+accepted, where D4 rejects refusing `never_bound` for the same reason, because a duplicate leaves the subject
+ambiguous, and the subject is what this change and its sibling build on.
 
 Administrators are keyed by subject because the subject is the unit the next two steps
 attach to. Several email addresses become administrators along a three-step path:
@@ -451,8 +481,19 @@ does not report inactive principals. `None` is not an empty list, which means th
 storefront checked and found none: reading an older server's silence as clean would
 reassure an operator diagnosing a `403`.
 
+The client reads `None` only when the key is absent (22 F3). A present `identity` must be
+an object whose `inactive_configured` is a list, each entry naming an authority, a subject,
+a principal, and a cause of `never_bound` or `not_active`. Anything else, `null` included,
+is refused as a malformed status, and `status` exits with an error naming the field. No
+conforming server sends one (D4 declares the field required), so a malformed value means a
+broken or foreign server, and printing the older-server message for it would hide the
+report an operator came for.
+
 Rejected:
 - **Nothing.** D4's report would be reachable only by a hand-signed request.
+- **A malformed `identity` rendered as an invalid report.** It keeps the rest of the
+  status readable, but adds a third presentation state, in two CLIs, for a value no
+  conforming server sends.
 
 ## Risks / Trade-offs
 
@@ -474,8 +515,10 @@ and render its path. A storefront or provisioning service run by hand moves its 
 `ARKHAI_IDENTITY_CREDENTIAL` into a file and names it in `credential_file`. Startup refuses
 the variable, naming the setting. An API-credits storefront moves its
 `[identity.admin_principals]` list to `[identity.administrators.<subject>]`, one subject per
-administrator; startup refuses the old key, naming the new (D9). Operators install the new CLI, run `make
-administrator-key`, and have their principal pinned under a subject of their own. A
+administrator; startup refuses the old key, naming the new (D9). A VM configuration naming
+one principal under two administrator subjects, which 0.5.0 started when at most one of
+them was bound, is refused naming both; the principal stays under the subject it belongs
+to (D9). Operators install the new CLI, run `make administrator-key`, and have their principal pinned under a subject of their own. A
 deployment whose values carry a principal under an existing subject sees it reported as
 `never_bound`. Removing it, and pinning it under its own subject, makes it an
 administrator.

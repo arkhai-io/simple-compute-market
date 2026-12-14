@@ -36,6 +36,30 @@ A configured principal that durable state does not hold as active for its subjec
 - **WHEN** an administrator subject's entry is removed from configuration and the storefront restarts
 - **THEN** a request signed by that subject's principal under the `admin` role is refused
 
+### Requirement: Storefront-owned principals rotate with bounded overlap
+
+The VM storefront MUST rotate its administrator subjects, and the VM and bare-metal storefronts their service-peer subjects, only from a registered primary principal through one canonical intent signed by both that principal and its replacement. It MUST apply an identical intent idempotently, bound the overlap duration, preserve primary, overlap, retired, disabled, and audit history, and accept both principals only during the recorded overlap. Retirement MUST name the applied rotation and old principal, and disablement MUST remain distinct from replacement. A bare-metal or API-credits administrator, configuration alone, changes principal by configuration: its subject names the old and the new principal while both are to be admitted, and the old principal stops being admitted when a restart's configuration no longer names it. Bare metal's identity routes MUST refuse a rotation naming one of its administrators as not registered.
+
+#### Scenario: Administrator or service peer begins rotation
+
+- **WHEN** a VM administrator's or a service peer's active and replacement principals provide valid proofs over the same unexpired subject, authority, nonce, and overlap intent
+- **THEN** the storefront records the replacement as primary and the old principal as active only for the bounded overlap without changing the stable subject, role, or site
+
+#### Scenario: Retirement names another rotation
+
+- **WHEN** an administrator attempts to retire an old principal with a nonce that does not identify its applied rotation
+- **THEN** the storefront rejects retirement and preserves the recorded authorization bindings
+
+#### Scenario: A bare-metal administrator's key is replaced through configuration
+
+- **WHEN** a bare-metal administrator subject names its old and a new principal, and after a restart names only the new
+- **THEN** requests signed by either principal under the `admin` role are admitted while both are named, and afterwards a request signed by the old principal is refused
+
+#### Scenario: A rotation names a bare-metal administrator
+
+- **WHEN** a rotation intent names a bare-metal administrator subject
+- **THEN** the storefront refuses it as not registered and changes nothing
+
 ### Requirement: A storefront's administrator never authenticates as a party and acts through its own operations
 
 A storefront — VM, bare metal, or API credits — MUST refuse a request signed under the `admin` role on every route whose authorization binds the caller to a deal as a party: a buyer's negotiation, settlement, heartbeat and delivery routes, a route the storefront's own seller principal calls as counterparty, and a service peer's callback. The storefront's seller MUST be its own principal, established by the request's authentication and never by its body. Its administrator MUST act on the storefront's listings, negotiations and deals only through administrator operations, which the storefront carries out as itself and records as the administrator's, so a party's history holds only what that party sent. Every storefront MUST serve a listing's negotiation list and a negotiation's detail, `GET /api/v1/listings/{listing_id}/negotiations` and `GET /api/v1/listings/{listing_id}/negotiations/{neg_id}`, to its administrator alone, through the signed request and response its other administrator routes use, and MUST refuse an unsigned request to either. A storefront's own records of its deals, such as bare-metal lease-ready evidence, MAY admit its administrator as a reader.
@@ -103,7 +127,7 @@ Every storefront — VM, bare metal, and API credits — MUST admit any number o
 
 ### Requirement: A compute storefront's administrator commands sign with an operator's credential
 
-The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential, without matching it against `[Identity.principal]`. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, its `identity.inactive_configured` read through the canonical client's typed `identity` field, and, when the storefront omits that field, that the storefront does not report inactive principals rather than an empty list. Each storefront's signed status MUST carry `identity.inactive_configured`, an empty list when none is inactive. Each CLI MUST also serve `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through a provider that can write one, `secret_file.v1` or `keyring.v1`, refuses `environment.v1` before generating anything, naming the provider as read-only, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
+The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential, without matching it against `[Identity.principal]`. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, its `identity.inactive_configured` read through the canonical client's typed `identity` field, and, when the storefront omits that field, that the storefront does not report inactive principals rather than an empty list. The client MUST read the field as absent only when the key is absent; a present `identity` that is not an object whose `inactive_configured` is a list of entries each naming an authority, a subject, a principal and a cause of `never_bound` or `not_active`, `null` included, MUST be refused as a malformed status, and `status` MUST exit with an error naming the field. Each storefront's signed status MUST carry `identity.inactive_configured`, an empty list when none is inactive. Each CLI MUST also serve `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through a provider that can write one, `secret_file.v1` or `keyring.v1`, refuses `environment.v1` before generating anything, naming the provider as read-only, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
 
 #### Scenario: An operator's pinned key administers from its own machine
 
@@ -154,3 +178,8 @@ The VM and bare-metal storefront CLIs MUST resolve their administrator commands'
 
 - **WHEN** an operator runs `status` against a storefront whose signed status omits `identity`
 - **THEN** the printed status says the storefront does not report inactive principals, rather than showing an empty list
+
+#### Scenario: A storefront sends a malformed `identity`
+
+- **WHEN** an operator runs `status` against a storefront whose signed status carries `identity` as `null`, or as a value that is not an object holding a valid `inactive_configured` list
+- **THEN** the command exits with an error naming the malformed `identity` field, and does not print that the storefront does not report inactive principals
