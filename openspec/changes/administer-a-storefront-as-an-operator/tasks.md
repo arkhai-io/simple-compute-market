@@ -835,7 +835,7 @@ Delivers D11's typed field. Touches `core/storefront-client`.
 Delivers D1's resolution, its seller signer, D3's `[Administrator.credential]` declaration
 and D6's key creation, shared by both compute CLIs. Touches `core/storefront`.
 
-- [ ] 11.1 Add `core/storefront/src/core_storefront/administrator_signing.py`, beside
+- [x] 11.1 Add `core/storefront/src/core_storefront/administrator_signing.py`, beside
       `identity_config.py`: a typed `[Administrator.credential]` declaration (`provider`,
       `locator`), loaded through `market_identity.credentials.default_credential_registry()`
       (D2); the administrator signer, the operator's credential when one is configured,
@@ -847,15 +847,54 @@ and D6's key creation, shared by both compute CLIs. Touches `core/storefront`.
       each provider resolves; with no operator credential both signers are the
       storefront's; with one, the administrator signer is the operator's and its expected
       publisher the storefront's principal; the seller signer refuses naming the command.
-- [ ] 11.2 Add `core/storefront/src/core_storefront/administrator_key.py`: create an Ed25519
+      Done: `AdministratorConfig` (`credential: CredentialReference | None`, closed),
+      read by `administrator_config(raw)`, which refuses a malformed section as
+      `AdministratorSigningError` naming `[Administrator]`; `administrator_signing(identity,
+      administrator, *, registry=None)` returns the signer, the expected publishers (always
+      `[Identity.principal]`) and the operator reference it used, if any;
+      `seller_signer(identity, administrator, *, command)`; and `operator_signer(reference,
+      *, registry=None)`, the one loader, which section 11.2 reads a new key back through.
+      An operator credential is an Ed25519 key (`ADMINISTRATOR_SCHEME`), the scheme
+      section 11.2 generates, since a reference names no scheme. The loaded secret is
+      read as `load_credential_file` reads one, stripped of surrounding whitespace, and
+      the scheme's refusal is dropped rather than chained, as there. Errors name
+      `[Administrator.credential]` and the reference's fingerprint.
+      Unit, `tests/unit/test_administrator_signing.py`: each of the three providers
+      resolves to the operator's signer expecting the storefront's principal; with no
+      operator credential both signers are the storefront's; the seller signer refuses
+      in operator mode naming the command, the pod and the fingerprint, not the locator;
+      a missing credential and one that is no key are refused by fingerprint, without
+      the secret; the section is read, and four malformed forms refused; passed. The
+      keyring is `tests/keyring_provider.py`'s `DictionaryKeyring`, registered in the
+      registry the resolution is given, the seam it takes: the kit ships no keyring
+      double, so it answers as the kit's provider does, refusing a missing entry, an
+      existing one at generation and any scheme but Ed25519 as `CredentialProviderError`,
+      and is hand-written because it holds state between calls.
+- [x] 11.2 Add `core/storefront/src/core_storefront/administrator_key.py`: create an Ed25519
       key exclusively through `secret_file.v1` or `keyring.v1`, refuse `environment.v1`
       before generating anything as read-only, refuse an existing secret, and return the
       principal and the administrator entry to pin, nothing secret (D6). Verify by unit
       tests: a file created owner-only and a keyring entry created through the kit's
       keyring double; an existing file refused untouched; `environment.v1` refused with
       nothing generated; the output carries no private material.
-- [ ] 11.3 Verification: the `core/storefront` suite (`make test-core`), unit level, and
+      Done: `parse_credential_reference("<provider>:<locator>")`;
+      `create_administrator_key(reference, *, registry=None)` generates through the
+      registry, whose providers refuse before generating anything: `environment.v1` as
+      read-only, the file and keyring providers an existing secret. It then reads the
+      principal back through `operator_signer`, and returns a `CreatedAdministratorKey`
+      of the reference and the principal, whose `administrator_entry` is the
+      `{"principals": [...]}` entry to pin. Errors are `AdministratorKeyError`. Unit,
+      `tests/unit/test_administrator_key.py`: a file created `0600` whose principal the
+      signer loads, with no secret in the result or its entry; a keyring entry created
+      through `DictionaryKeyring`; an existing file and an existing keyring entry each
+      refused, unchanged, naming the fingerprint; `environment.v1` refused through the
+      kit's own environment provider, naming the provider as read-only and the
+      fingerprint; three malformed references refused; passed.
+- [x] 11.3 Verification: the `core/storefront` suite (`make test-core`), unit level, and
       pre-commit. End-to-end: none; section 12's CLIs compose it.
+      Done: `make test` in `core/storefront` (the project's own target rather than the
+      `make test-core` aggregate, which pre-commit's `make test` runs), 293 passed; pre-commit passed. End-to-end:
+      confirmed none; none is owed.
 
 ## 12. The VM and bare-metal CLIs administer as an operator
 
