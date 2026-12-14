@@ -61,7 +61,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core_registry.db.models import Rfq, RfqResponse, utcnow
+from core_registry.db.models import Rfq, RfqResponse, utcnow, wire_instant
 from core_registry.rfq_records import (
     RESPOND,
     SELECT,
@@ -80,7 +80,6 @@ from core_registry.rfqs import (
     response_view,
     rfq_not_found,
     state_of,
-    wire_instant,
 )
 
 __all__ = ["BUYER_ROLE", "RESPONDENT_ROLE", "RfqResponses"]

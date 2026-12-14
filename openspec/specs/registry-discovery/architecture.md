@@ -48,7 +48,7 @@ Two value types carry meanings a string or a number cannot. A `utc_instant` comp
 
 The resource-query compiler therefore reads the active filter specification before parsing field semantics. Aliases, accepted operators, types, and missing-value rules come from that document rather than a VM-specific CLI table. The compiled canonical parameters retain the same ETag and behavior-affecting values enter the signed semantic request body.
 
-This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. A future indexed path must first prove semantic equivalence under its own activation contract.
+This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. The measured activation contract governs listing filters: a future indexed path for them must first prove semantic equivalence under it. RFQ search is not that path: its filters are narrowed in the database by search values derived from the filter evaluator and decided by the evaluator over each candidate, under buyer compute RFQs' rules ([buyer compute RFQs, "Search in the database"](../buyer-compute-rfqs/architecture.md#search-in-the-database)), so it needs no measured activation, since the volume an RFQ search pays for is set by whoever posts rather than by a workload to measure.
 
 ## Configuration boundary
 

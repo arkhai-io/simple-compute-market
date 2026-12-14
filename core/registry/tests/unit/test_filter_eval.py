@@ -14,6 +14,7 @@ from core_registry.api.filter_eval import (
     FilterParamError,
     build_criteria,
     evaluate_all,
+    path_values,
 )
 from core_registry.api.filter_spec import FilterDecl, FilterSpec, get_loaded_spec
 
@@ -693,3 +694,28 @@ class TestRegion:
     def test_a_query_value_that_is_not_a_region_is_refused(self, value, fragment):
         with pytest.raises(FilterParamError, match=fragment):
             build_criteria(_demand_spec(), {"region": value})
+
+
+class TestPathValues:
+    """The evaluator's path resolution, public so the values RFQ search keeps are
+    resolved exactly as a filter resolves them."""
+
+    RFQ = {
+        "requirements": {"gpu_model": "H100", "gpu_count": 8, "sla": 99.5, "static_ip": True},
+        "node_count": 100,
+        "regions": ["DE", "150", "eu-central-1"],
+        "start_window": {"earliest": "2027-01-01T00:00:00Z", "latest": "2027-02-01T00:00:00Z"},
+        "term_seconds": 15552000,
+        "target_rate": {"amount": "18.50", "asset": "USD", "period": "hour"},
+        "note": "Deposits by arrangement.",
+    }
+
+    def test_an_array_projection_yields_every_element(self):
+        assert path_values(self.RFQ, "$.regions[*]") == ["DE", "150", "eu-central-1"]
+
+    def test_a_scalar_path_yields_its_one_value(self):
+        assert path_values(self.RFQ, "$.requirements.gpu_count") == [8]
+
+    def test_a_null_or_absent_value_yields_nothing(self):
+        assert path_values({"requirements": {"gpu_count": None}}, "$.requirements.gpu_count") == []
+        assert path_values(self.RFQ, "$.requirements.vcpu_count") == []
