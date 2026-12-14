@@ -6,7 +6,7 @@ Delivers the one credential-file reader every signing service uses, and the refu
 retired variable (D10; `marketplace-identity`, "A signing service reads its credential from
 a file its configuration names"). Touches `kit/identity` only.
 
-- [ ] 1.1 Add `kit/identity/src/market_identity/credential_file.py`: given a path and the
+- [x] 1.1 Add `kit/identity/src/market_identity/credential_file.py`: given a path and the
       configured principal, read the file once, build the signer for the principal's
       scheme (`ed25519`, `eip191`), and refuse when the signer's principal is not the
       configured one, or when the file is missing, unreadable or empty. A refusal names
@@ -18,18 +18,49 @@ a file its configuration names"). Touches `kit/identity` only.
       `kit/identity/tests/unit/test_credential_file.py`: each scheme loads; another key's
       file is refused naming the configured principal; a missing and an empty file are
       refused naming the path; no refusal's text contains the secret.
-- [ ] 1.2 Add to the same module the startup check that refuses when
+      Done: `load_credential_file(path, principal)` raises `CredentialFileError` (a
+      `ValueError`) naming the path and `<scheme>:<identifier>`, and drops the scheme's own
+      decoding error (`from None`) so nothing raised while decoding reaches a log; the
+      credential is `read_text(encoding="utf-8").strip()`, as the registry reads it. Unit
+      (`kit/identity/tests/unit/test_credential_file.py`): both schemes load with a trailing
+      newline; another key's file (named `<scheme>:<identifier>`), a missing, an empty and
+      an unreadable path (a directory), a file that is not UTF-8, and a credential of the
+      wrong scheme are refused; no refusal's text holds the
+      credential. Passed; at the round's base it fails at collection (the module is new).
+- [x] 1.2 Add to the same module the startup check that refuses when
       `ARKHAI_IDENTITY_CREDENTIAL` is set in the process environment, naming
       `credential_file` as the setting that replaced it (D10; the scenario "The retired
       variable is still set"). Verify by unit tests in the same file: set, the check
       refuses naming `credential_file` and not the value; unset, it passes.
-- [ ] 1.3 Bump `kit/identity`'s version once for the change, as a minor before 1.0.0
+      Done: `refuse_retired_credential_variable(environ=None)` refuses the variable set,
+      even empty, naming `credential_file` and not the value. Unit, same file: set, set
+      empty, unset, and the process environment by default. Passed.
+- [x] 1.3 Bump `kit/identity`'s version once for the change, as a minor before 1.0.0
       (`docs/guidance/repository/package-versions.md`, "Before 1.0.0"), and verify with
       `make check-version-bumps`.
-- [ ] 1.4 Verification: the `kit/identity` unit suite (`make test-kits`), unit level, and
+      Done: 0.8.0 → 0.9.0. Outside the plan, as the bump forces it: the 25 projects pinning
+      `arkhai-kit-identity==0.8.0` exactly moved to `==0.9.0` ("One bump per unit of work":
+      exact pins move with the bump), which changes each one's wheel at a version
+      `marketplace-v0.5.0` recorded, so `make check-release-versions` refused 24 of them
+      ("A version changes when its contents change"). Every project in the closure of exact
+      pins from `kit/identity` is bumped once, its own exact pins moved in turn: 29 packages.
+      The ones a later section bumps take that section's planned size now — minor for
+      `core/storefront` (2.2, 0.22.0), the VM (0.33.0), bare-metal (0.34.0) and API-credits
+      (0.25.0) storefronts (3.6), the provisioning service (4.2, 0.31.0) and
+      `core/storefront-client` (10.2, 0.32.0) — so those tasks take no second bump; every
+      other is a patch. `core/registry` is left for 5.2: its 0.10.0 on `dev` is unreleased
+      and its pin move changes no recorded wheel. `make lock` relocked every project, each
+      lock changing only internal versions and wheel names. `make check-version-bumps`,
+      `make check-locks` and `make check-release-versions` (68 components against 0.4.0 and
+      0.5.0) passed.
+- [x] 1.4 Verification: the `kit/identity` unit suite (`make test-kits`), unit level, and
       `change-workflow run pre-commit administer-a-storefront-as-an-operator`.
       End-to-end: none exercises the kit alone; the lanes exercise it once sections 3–7
       compose it.
+      Done: `make test` in `kit/identity` (its unit and library-integration tests), passed;
+      `change-workflow run pre-commit`, which ran every suite (`make test-kits` among them),
+      `check-packaging` and the workflow's checks, passed. End-to-end: none exercises the
+      kit alone, as planned.
 
 ## 2. `core_storefront` resolves the storefront's signer from its credential file
 
