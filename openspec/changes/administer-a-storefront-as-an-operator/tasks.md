@@ -1,0 +1,475 @@
+# Tasks
+
+## 1. The identity kit reads a signing credential from a file
+
+Delivers the one credential-file reader every signing service uses, and the refusal of the
+retired variable (D10; `marketplace-identity`, "A signing service reads its credential from
+a file its configuration names"). Touches `kit/identity` only.
+
+- [ ] 1.1 Add `kit/identity/src/market_identity/credential_file.py`: given a path and the
+      configured principal, read the file once, build the signer for the principal's
+      scheme (`ed25519`, `eip191`), and refuse when the signer's principal is not the
+      configured one, or when the file is missing, unreadable or empty. A refusal names
+      the path and the configured principal, never the file's content. It reads a plain
+      path, with no owner or mode check, since a Kubernetes Secret volume is root-owned
+      (D10); the strict `secret_file.v1` provider stays the operator's (D2). The
+      registry's reader (`core/registry/src/core_registry/main.py`) is the behaviour to
+      match, trailing-newline handling included. Verify by unit tests in
+      `kit/identity/tests/unit/test_credential_file.py`: each scheme loads; another key's
+      file is refused naming the configured principal; a missing and an empty file are
+      refused naming the path; no refusal's text contains the secret.
+- [ ] 1.2 Add to the same module the startup check that refuses when
+      `ARKHAI_IDENTITY_CREDENTIAL` is set in the process environment, naming
+      `credential_file` as the setting that replaced it (D10; the scenario "The retired
+      variable is still set"). Verify by unit tests in the same file: set, the check
+      refuses naming `credential_file` and not the value; unset, it passes.
+- [ ] 1.3 Bump `kit/identity`'s version once for the change, as a minor before 1.0.0
+      (`docs/guidance/repository/package-versions.md`, "Before 1.0.0"), and verify with
+      `make check-version-bumps`.
+- [ ] 1.4 Verification: the `kit/identity` unit suite (`make test-kits`), unit level, and
+      `change-workflow run pre-commit administer-a-storefront-as-an-operator`.
+      End-to-end: none exercises the kit alone; the lanes exercise it once sections 3–7
+      compose it.
+
+## 2. `core_storefront` resolves the storefront's signer from its credential file
+
+Delivers the shared storefront signer on the file form, which every storefront's
+composition root and in-pod CLI use (D10). Touches `core/storefront`.
+
+- [ ] 2.1 `IdentityConfig` in `core/storefront/src/core_storefront/identity_config.py`
+      gains `credential_file`, and `resolve_storefront_signer` reads it through section 1's
+      reader in place of the environment variable; its refusal of any credential but
+      `[Identity.principal]`'s is kept. Raise `core/storefront`'s lower bound on
+      `kit/identity` to the version 1.3 sets and relock the projects it changes (`make
+      lock`). Verify by unit tests in `core/storefront/tests/unit/`: the signer is built
+      from the named file; a file holding another key is refused naming the principal; a
+      configuration naming no `credential_file` is refused naming the setting.
+- [ ] 2.2 Bump `core/storefront`'s version once for the change (minor), and verify with
+      `make check-version-bumps`.
+- [ ] 2.3 Verification: the `core/storefront` unit suite (`make test-core`), unit level,
+      and pre-commit. End-to-end: none alone; section 3's storefronts compose it.
+
+## 3. The three storefronts start from `credential_file`
+
+Delivers the VM, bare-metal and API-credits storefronts, and their in-pod CLIs, reading
+their credential from `Identity.credential_file` and refusing the retired variable (D10;
+`marketplace-identity`'s new requirement, its scenarios "A storefront starts from its
+credential file", "The file holds another key" and "The retired variable is still set").
+Touches the three storefront packages.
+
+- [ ] 3.1 VM storefront: `domains/vms/storefront/src/market_storefront/utils/config.py`
+      drops `IDENTITY_CREDENTIAL_ENV`; `resolve_marketplace_signer` and
+      `IdentityConfigDeclaration` take `credential_file`; `settings.toml` documents it;
+      the composition root (`server.py`, through `startup_refusal.py`) runs section 1.2's
+      check before anything else; `groups/config.py`'s configuration template names
+      `credential_file` in place of the variable; `cli_common.py`'s in-pod signer reads
+      the same file. Verify by application-integration tests through the typed client in
+      `domains/vms/storefront/tests/integration/`: a storefront given its file starts and
+      its signed system status verifies under `[Identity.principal]`; a file holding
+      another key refuses startup before serving; the variable set refuses startup naming
+      `credential_file`; an in-pod administrator command run with only
+      `Identity.credential_file` signs as the storefront.
+- [ ] 3.2 Bare-metal storefront:
+      `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/config.py` drops
+      `IDENTITY_CREDENTIAL_ENV` and `identity_credential()` for `credential_file`;
+      `runtime.py`, `admin_cli.py` and `settings.toml` follow; its startup refusal
+      (`startup_refusal.py`) runs section 1.2's check. Verify by the same four cases in
+      `domains/bare_metal/storefront/tests/integration/`.
+- [ ] 3.3 API-credits storefront:
+      `domains/apicredits/storefront/src/apicredits_storefront/utils/config.py`, `cli.py`,
+      `startup.py` and `settings.toml` take `credential_file`, and its startup runs section
+      1.2's check. Verify by the first three cases in
+      `domains/apicredits/storefront/tests/integration/` (it has no administrator CLI).
+- [ ] 3.4 Move every existing test of the three storefronts that sets
+      `ARKHAI_IDENTITY_CREDENTIAL` to a credential file in its temporary directory, through
+      one fixture per suite, and verify that `rg ARKHAI_IDENTITY_CREDENTIAL domains/` then
+      finds only the refusal's own tests and `domains/vms/buyer`'s note that a buyer
+      refuses the variable, which is unchanged.
+- [ ] 3.5 Regenerate the storefronts' values-schema definitions with `make
+      helm-values-schema`, so `Identity.credential_file` is in each chart's schema, and
+      verify each storefront's committed-definition test passes
+      (`market_storefront.values_schema`, `arkhai_bare_metal_storefront.values_schema`).
+- [ ] 3.6 Raise each storefront's lower bounds on `kit/identity` and `core/storefront`,
+      relock (`make lock`), and bump each storefront package's version once for the change
+      (minor; its configuration's meaning changes, `package-versions.md`, "Before
+      1.0.0"); verify with `make check-version-bumps` and `make check-locks`.
+- [ ] 3.7 Verification: the VM storefront, bare-metal storefront and API-credits storefront
+      suites (`make test-domains`), unit and application integration, and pre-commit.
+      End-to-end: `storefront`, `e2e_deal`, `e2e_bare_metal_deal` and `e2e_credits_deal`
+      exercise each storefront starting from its file once section 7 moves the stacks to
+      it.
+
+## 4. The provisioning service reads its credential from `credential_file`
+
+Delivers the provisioning service on the file form (D10; the same requirement's scenarios
+for a service). Touches `provisioning/compute/service`.
+
+- [ ] 4.1 `provisioning/compute/service/src/compute_provisioning_service/config.py` and
+      `identity.py` take `credential_file` through section 1's reader and run section 1.2's
+      check at startup; `settings.toml`, `config/config-docker.yml`, `config/config-seller.yml`
+      and `config/config-local.yml.example` name the setting in place of the variable.
+      Verify by unit tests in `provisioning/compute/service/tests/unit/test_config.py`
+      (the setting is read; the variable refused naming it) and an application-integration
+      test in `provisioning/compute/service/tests/integration/` that the service started
+      from its file answers a signed read verifying under its configured principal, and
+      that a file holding another key refuses startup.
+- [ ] 4.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
+      (minor); verify with `make check-version-bumps` and `make check-locks`.
+- [ ] 4.3 Verification: the provisioning service's suite (`make test-compute-provisioning`),
+      unit and application integration, and pre-commit. End-to-end: `provisioning`,
+      `provisioning_security`, and every deal lane (`e2e_deal`, `e2e_bare_metal_deal`),
+      once section 7 moves the stacks.
+
+## 5. The registry adopts the kit's reader
+
+Delivers one credential-file form across the repository: the registry's own reader is
+replaced by section 1's, its setting `registry_authority_credential_file` unchanged (D10).
+Touches `core/registry`.
+
+- [ ] 5.1 `core/registry/src/core_registry/main.py` reads its credential through
+      `market_identity.credential_file`, and the duplicate reader it held is removed; the
+      configuration key and its meaning are unchanged, so no configuration bump is owed.
+      Verify by the registry's existing startup tests in `core/registry/tests/`, which
+      already cover a matching key and another key, passing unchanged.
+- [ ] 5.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
+      (patch: no interface or configuration change); verify with `make
+      check-version-bumps` and `make check-locks`.
+- [ ] 5.3 Verification: `make test-registry`, application integration, and pre-commit.
+      End-to-end: `registry`, and every lane's publication, which reads the registry's
+      signed answers.
+
+## 6. The charts mount the credential Secret and render its path
+
+Delivers deployments that upgrade with unchanged values (D10; the scenario "A chart deploys
+from existing values"). Touches `helm/charts/storefront`, `helm/charts/bare-metal-storefront`
+and `helm/charts/provisioning`.
+
+- [ ] 6.1 The storefront chart (`helm/charts/storefront/templates/_helpers.tpl`,
+      `templates/deployment.yaml`), the bare-metal chart
+      (`helm/charts/bare-metal-storefront/templates/_helpers.tpl`, `values.yaml`) and the
+      provisioning chart (`helm/charts/provisioning/templates/deployment.yaml`) keep
+      `identity.credentialSecret.{name,key}`, mount that key read-only as a file, and
+      render `credential_file` as the path derived from the mount, as the registry chart
+      does (`helm/charts/registry/templates/deployment.yaml`) and as `configuration.md`'s
+      "A private CA is mounted once, and each client names it" derives it; no chart renders
+      `ARKHAI_IDENTITY_CREDENTIAL`. Bump each chart's version once (minor).
+- [ ] 6.2 Verify by chart render tests (`docs/guidance/repository/chart-render-tests.md`)
+      in `helm/charts/storefront/tests/test_render.py`,
+      `helm/charts/bare-metal-storefront/tests/test_render.py` and the provisioning chart's
+      cases in `helm/scripts/test-render.sh`: rendered from the existing values, each
+      Deployment mounts the Secret's key read-only, its rendered configuration names the
+      mounted path, and no container's environment carries the variable; and
+      `helm/tests/test_release_topology.py` passes unchanged values.
+- [ ] 6.3 Verification: `make test-deployment-packaging`, and pre-commit. End-to-end: the
+      helm kind's scenarios (`contracts`, `e2e_alkahest_escrow_codecs`,
+      `e2e_alkahest_trusted_oracle`) run against the charts' deployment, so a service that
+      refuses its mounted credential fails them; none exercises the credential itself, and
+      none is owed.
+
+## 7. The stacks, lanes and documents use the credential file
+
+Delivers every Compose stack and lane on the file form, and the description of it (D10).
+Touches the compose files, `dev-env/`, the storefronts' committed configurations, the
+end-to-end configuration and the documents below.
+
+- [ ] 7.1 Each `dev-env/identities/*.identity.env` a stack binds becomes a key file
+      beside it, `<name>.eip191` (reusing one that already holds the same key, such as
+      `provisioning.eip191`), mounted read-only by `compose.vms-local.yml`,
+      `compose.bare-metal-local.yml` and `compose.apicredits-local.yml` in place of its
+      `env_file`, and named as `credential_file` by the storefronts' committed
+      configurations (`domains/vms/storefront/storefront.alice.toml`,
+      `storefront.bob.toml`, `storefront.alice.lane.toml`, `storefront.bob.lane.toml`,
+      `domains/bare_metal/storefront/storefront.dev.toml`,
+      `domains/apicredits/storefront/storefront.credits.toml`,
+      `storefront.credits.lane.toml`) and the provisioning profiles
+      (`dev-env/provisioning/config-*-site.yml`); the retired `*.identity.env` files are
+      deleted. `dev-env/bare-metal/buyer.identity.env` is the buyer's, which D10 does not
+      reach, and stays. `dev-env/identities/README.md`'s table and its paragraph on the
+      one secret in the environment are rewritten for the key files. Verify by
+      `scripts/tests/test_committed_stack_values.py` (each pin matches the key file its
+      stack binds), `scripts/tests/test_lane_compose.py`,
+      `scripts/tests/test_bare_metal_compose.py`,
+      `tools/payments-lane-double/tests/integration/test_lane_env.py` and
+      `e2e-tests/tests/unit/test_domain_stack_configuration.py`, updated where they
+      assert the variable, and `e2e-tests/config/config-docker.yml`,
+      `config-vms-lane.yml`, `config-bare-metal-lane.yml` and `config-apicredits-lane.yml`
+      updated where they name it.
+- [ ] 7.2 Bring up each lane's stack locally (`docs/development/VALIDATION_RUNBOOK.md`) and
+      verify that every storefront and provisioning service starts from its file and the
+      lane's deal scenario passes.
+- [ ] 7.3 Documents, written against what sections 1–7 landed:
+      `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret
+      mounting" and "Per-domain stack composition"; `openspec/specs/marketplace-identity/configuration.md`,
+      a new "## The signing credential file"; `docs/seller-quickstart.md`, "Prerequisites"
+      and "5. Bring it up"; `docs/bare-metal-seller-quickstart.md`, "Prepare service
+      credentials"; `docs/guidance/repository/service-configuration.md` where it names the
+      variable; the sentence of `openspec/specs/storefront-publication/configuration.md`'s
+      bare-metal CLI paragraph naming the variable (the paragraph is rewritten in
+      section 12); and `AGENTS.md`'s "Exceptions to shared guidance" row for
+      `configuration.md`'s secrets rule, shrunk to D10's form. Verify with `rg
+      ARKHAI_IDENTITY_CREDENTIAL` outside the change's own directory finding only the
+      refusal, its tests, the buyer's note and the buyer's env file, and with `make
+      check-doc-citations CHANGE=administer-a-storefront-as-an-operator` and `make
+      check-guidance`.
+- [ ] 7.4 Verification: `make test-e2e-unit`, `make test-release-tooling`, the payments
+      lane double's suite (`make test-payments-lane-double`), 7.2's local lanes, and
+      pre-commit. End-to-end: `storefront`, `registry`, `provisioning`, `e2e_deal`,
+      `e2e_bare_metal_deal` and `e2e_credits_deal`: every service of every lane starts from
+      its credential file.
+
+## 8. `core_storefront`'s administrator identity: subjects, inactive principals and the status field
+
+Delivers the shared pieces of D9 and D4: the refusal of a principal under two subjects, the
+per-subject trust, the report of configured principals not durably active, and the status
+model's `identity` field. Touches `core/storefront`.
+
+- [ ] 8.1 Add to `core/storefront/src/core_storefront/identity_config.py` the check of a
+      whole configured administrator map that refuses a principal named under two
+      subjects, naming both, and the trust built as the union of each subject's one- or
+      two-principal set (D9). Verify by unit tests in `core/storefront/tests/unit/`: three
+      subjects are admitted, each admitting its own principals; a subject naming three
+      principals is refused; a principal under two subjects is refused naming both.
+- [ ] 8.2 `core/storefront/src/core_storefront/identity_authority.py` and
+      `service_peers.py` (`seed_service_peers`) report every configured principal that
+      durable state does not hold as active, with its authority, subject, principal and
+      cause, `never_bound` or `not_active` (D4); the existing refusals of configuration
+      dropping a durable primary or an active overlap are unchanged. Verify by
+      library-integration tests over the durable authority in `core/storefront/tests/`:
+      a second principal under an initialized subject reads `never_bound`; a rotated-out
+      principal left in configuration reads `not_active`; an active one is not listed; a
+      dropped durable primary still refuses.
+- [ ] 8.3 Core's `HealthResponse` (`core/storefront/src/core_storefront/models/system_models.py`)
+      declares `identity` with its `inactive_configured` list as required (D4). Verify by
+      unit tests that the model serializes the list, an empty list included, and refuses
+      to be built without it.
+- [ ] 8.4 Verification: the `core/storefront` suite (`make test-core`), unit and library
+      integration, and pre-commit. End-to-end: none alone; section 9's storefronts serve
+      it.
+
+## 9. The three storefronts' administrator side
+
+Delivers D9's list of administrators on every storefront, D4's startup warnings and status
+field, and the evidence of D5's clarified party requirement (`storefront-publication`'s
+"Every storefront admits a list of administrator subjects", the modified "Storefront
+authorization bindings are durable" and "Storefront-owned principals rotate with bounded
+overlap", and the renamed "A storefront's administrator never authenticates as a party and
+acts through its own operations"). Touches the three storefront packages.
+
+- [ ] 9.1 VM storefront: `domains/vms/storefront/src/market_storefront/server.py` runs
+      section 8.1's check over the whole administrator map before
+      `initialize_administrator_identities` and `service_peer_trust.seed()`, and logs one
+      warning per entry of section 8.2's report after seeding;
+      `admission.py`'s status service returns the report as `identity`. Verify by
+      application-integration tests through the typed client in
+      `domains/vms/storefront/tests/integration/`: three administrators each admitted;
+      two initialized subjects with different durable primaries naming one never-bound
+      principal refused at startup naming both (22 F2); a second principal under an
+      initialized subject warned at startup and listed by the signed status as
+      `never_bound`; a rotated-out principal listed `not_active`; an administrator
+      removed from configuration refused at once; a service peer asserting another site
+      refused.
+- [ ] 9.2 Bare-metal storefront: `config.py`'s `administrator_principals` becomes the
+      per-subject map, and `admission.py`'s `storefront_trust` the union of section 8.1,
+      in place of one two-principal set; the configuration form is unchanged.
+      `models.py`'s `BareMetalHealthResponse` declares the required `identity`, its
+      status route serves its service peers' report, and startup warns for each entry;
+      `api.py`'s refusal of a rotation naming an administrator as not registered is kept.
+      Verify by application-integration tests in
+      `domains/bare_metal/storefront/tests/integration/`: three administrators each
+      admitted; a principal under two subjects refused naming both; an administrator's
+      key replaced through configuration admitted after restart and the old one refused;
+      a rotation naming an administrator refused as not registered (22 F1); the signed
+      status listing a never-bound service peer.
+- [ ] 9.3 API-credits storefront: `utils/config.py`'s `resolve_admin_identities` and
+      `admission.py` read `[identity.administrators.<subject>]` with `principals` and fold
+      them through section 8.1; `retired_settings.py` refuses `identity.admin_principals`
+      stated in any layer, naming `[identity.administrators]`; `settings.toml`, the
+      compose profiles `domains/apicredits/storefront/storefront.credits.toml` and
+      `storefront.credits.lane.toml`, `dev-env/identities/README.md`'s row for it, and
+      `tests/integration/test_alkahest_release_conditions.py`'s fixture move to the new
+      form; its status returns `{"identity": {"inactive_configured": []}}`. Verify by
+      application-integration tests in `domains/apicredits/storefront/tests/integration/`:
+      a second operator admitted; the retired list refused naming the new section; a
+      principal under two subjects refused; the status's empty list.
+- [ ] 9.4 D5: for each scenario of the renamed party requirement (opens a negotiation as
+      a buyer, advances a negotiation, calls a seller route, interrupts a deal, API-credits
+      negotiations read unsigned, reads a listing's negotiations), and for the scenarios
+      the modified rotation and durability requirements keep unchanged (a VM administrator
+      or service peer begins a rotation, a retirement naming another rotation, stale
+      configuration during a rotation), name the existing application-integration test
+      that proves it in the section's handoff, and add one where none does; no admission
+      changes.
+- [ ] 9.5 Write the operator handbook's upgrade note, a new `docs/operator-handbook.md`
+      "## Upgrading from marketplace 0.5.0": the retired `ARKHAI_IDENTITY_CREDENTIAL` for
+      a storefront or provisioning service run by hand (D10), API credits' retired
+      `[identity.admin_principals]` and its new form (D9), and the refusal of a VM
+      configuration naming one principal under two subjects (D9); and the `identity` field
+      in `openspec/specs/storefront-publication/configuration.md`, "System status" (D4).
+      Verify with `make check-doc-citations CHANGE=administer-a-storefront-as-an-operator`.
+- [ ] 9.6 Take no second version bump: section 3.6's minor bump of each storefront covers
+      this section's configuration change too, API credits' retired key included, as
+      `make check-version-bumps` holds one bump per change; verify it passes.
+- [ ] 9.7 Verification: the three storefront suites (`make test-domains`), application
+      integration, and pre-commit. End-to-end: `e2e_deal`, `e2e_bare_metal_deal` and
+      `e2e_credits_deal`, whose administrator calls sign as a configured administrator
+      subject distinct from the storefront; none exercises an inactive principal or a
+      second administrator, and none is owed.
+
+## 10. The canonical client reads the status's `identity`
+
+Delivers D11's typed field. Touches `core/storefront-client`.
+
+- [ ] 10.1 `HealthResponse.from_dict` in
+      `core/storefront-client/src/storefront_client/models.py` reads `identity`: absent,
+      `None`; present, an object whose `inactive_configured` is a list of entries, each
+      with an authority, a subject, a principal and a cause of `never_bound` or
+      `not_active`; anything else, `null` included, refused as a malformed status naming
+      the field (22 F3). Verify by unit tests in
+      `core/storefront-client/tests/test_health_response.py`:
+      absent, `null`, a non-object, a non-list, an entry missing each field, an unknown
+      cause, and a well-formed list, empty and not.
+- [ ] 10.2 Bump `core/storefront-client`'s version once (minor), and verify with `make
+      check-version-bumps`.
+- [ ] 10.3 Verification: the storefront client's suite (`make test-core`), unit level, and
+      pre-commit. End-to-end: none; section 12's `status` is its only reader.
+
+## 11. `core_storefront`'s administrator resolution and key creation
+
+Delivers D1's resolution, its seller signer, D3's `[Administrator.credential]` declaration
+and D6's key creation, shared by both compute CLIs. Touches `core/storefront`.
+
+- [ ] 11.1 Add `core/storefront/src/core_storefront/administrator_signing.py`, beside
+      `identity_config.py`: a typed `[Administrator.credential]` declaration (`provider`,
+      `locator`), loaded through `market_identity.credentials.default_credential_registry()`
+      (D2); the administrator signer, the operator's credential when one is configured,
+      else the storefront's own from `credential_file`, its expected publishers always
+      `[Identity.principal]`; and the seller signer, always the storefront's own, refusing
+      before anything is sent when an operator credential is configured, naming the command
+      and that it runs in the storefront's pod (D1, D5). Errors name the reference's
+      fingerprint, never the secret. Verify by unit tests in `core/storefront/tests/unit/`:
+      each provider resolves; with no operator credential both signers are the
+      storefront's; with one, the administrator signer is the operator's and its expected
+      publisher the storefront's principal; the seller signer refuses naming the command.
+- [ ] 11.2 Add `core/storefront/src/core_storefront/administrator_key.py`: create an Ed25519
+      key exclusively through `secret_file.v1` or `keyring.v1`, refuse `environment.v1`
+      before generating anything as read-only, refuse an existing secret, and return the
+      principal and the administrator entry to pin, nothing secret (D6). Verify by unit
+      tests: a file created owner-only and a keyring entry created through the kit's
+      keyring double; an existing file refused untouched; `environment.v1` refused with
+      nothing generated; the output carries no private material.
+- [ ] 11.3 Verification: the `core/storefront` suite (`make test-core`), unit level, and
+      pre-commit. End-to-end: none; section 12's CLIs compose it.
+
+## 12. The VM and bare-metal CLIs administer as an operator
+
+Delivers `storefront-publication`'s "A compute storefront's administrator commands sign with
+an operator's credential" on both CLIs (D1, D3, D5, D6, D11). Touches the VM and bare-metal
+storefront packages and the `Makefile`.
+
+- [ ] 12.1 VM CLI: `domains/vms/storefront/src/market_storefront/cli_common.py`'s
+      `admin_client`, `groups/deals.py` and `groups/pool_overrides.py` build from section
+      11.1's administrator signer; `cli_publish.py`'s seller client (close-all),
+      `groups/escrow.py`'s `_seller_client` (`claim`, `refund`) and `groups/contact.py`
+      (`redeliver`) from its seller signer; `utils/config.py`'s declaration gains the
+      client-only `[Administrator]` section, which `values_schema.py` leaves out of the
+      chart's schema; new `status` and `administrator create-key --reference
+      <provider>:<locator>` commands.
+- [ ] 12.2 Bare-metal CLI:
+      `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/admin_cli.py`'s
+      `storefront_admin_client` and `storefront_seller_client` on section 11.1's two
+      signers, used by `pool_override_cli.py`, `deals_cli.py`, `publication_cli.py` and
+      `cli.py` (`publish --abort-all` and `redeliver-introduction` on the seller signer);
+      `config.py`'s declaration gains the client-only `[Administrator]` section, left out
+      by `values_schema.py`; the same `status` and `administrator create-key` commands.
+- [ ] 12.3 Regenerate the values-schema definitions (`make helm-values-schema`), and add
+      `administrator-key` to the `Makefile`, running `administrator create-key
+      --reference $(REFERENCE)` and refusing without `REFERENCE`. Verify the committed
+      definitions' tests pass, a chart render test in
+      `helm/charts/storefront/tests/test_render.py` and
+      `helm/charts/bare-metal-storefront/tests/test_render.py` refuses values stating
+      `Administrator`, and `make administrator-key` run bare changes nothing and names
+      `REFERENCE`.
+- [ ] 12.4 Verify by application-integration tests running each CLI against an in-process
+      storefront in `domains/vms/storefront/tests/integration/` and
+      `domains/bare_metal/storefront/tests/integration/`, one per scenario of the
+      requirement: an operator key pinned under its own subject administers; one not
+      pinned gets `403`; a configuration naming another storefront's principal gets `421
+      audience_mismatch`; in-pod use with no `[Administrator]` is unchanged; each seller
+      command of D5's table refuses in operator mode before any request, naming its in-pod
+      form; `administrator create-key` generates into a file, refuses an existing one and
+      refuses `environment.v1`; `status` lists an inactive principal, prints that a
+      storefront omitting `identity` does not report inactive principals, and exits with an
+      error naming the field for a malformed one.
+- [ ] 12.5 Documents: `docs/operator-handbook.md`, a new "## Administering a storefront from
+      an operator's machine" giving the procedure (`make administrator-key`, pinning the
+      principal under a subject of its own, `status` to verify, one configuration directory
+      per storefront selected by `XDG_CONFIG_HOME`, the seller commands that stay in the
+      pod, reading an inactive principal); and
+      `openspec/specs/storefront-publication/configuration.md`'s bare-metal CLI paragraph
+      rewritten for both CLIs, with the operator's `$XDG_CONFIG_HOME/arkhai/storefront.toml`
+      and its `[Administrator.credential]`. Verify each documented command runs as written
+      against a local stack, and `make check-doc-citations
+      CHANGE=administer-a-storefront-as-an-operator`.
+- [ ] 12.6 Raise both storefronts' lower bounds on `core/storefront` and
+      `core/storefront-client`, relock, and verify with `make check-locks` and `make
+      check-version-bumps` (their bumps are section 3.6's).
+- [ ] 12.7 Verification: the VM and bare-metal storefront suites (`make test-domains`),
+      application integration, `make test-deployment-packaging`, and pre-commit.
+      End-to-end: none exercises the operator CLI; the VM and bare-metal lanes' administrator
+      calls sign through the typed client as a distinct administrator subject, which the
+      CLI's resolution composes. None is owed.
+
+## 13. Closeout
+
+Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts from
+`openspec/README.md#this-repositorys-closeout-parts` after campaign index currency.
+
+- [ ] 13.1 **Comment hygiene.** Run `make check-comment-hygiene` over the change's diff and
+      resolve every match.
+- [ ] 13.2 **Import placement.** Confirm every import the change added is at module top, or
+      carries its recorded reason; one that should move returns the change to
+      implementation.
+- [ ] 13.3 **Documentation compliance.** Re-check D1–D11 against `openspec/README.md`'s
+      placement rules, and the documents sections 7, 9 and 12 wrote against the code they
+      describe.
+- [ ] 13.4 **Narrative compression.** Compress completed-task notes to final behaviour,
+      material evidence, deferred work and destinations, moving durable rationale into
+      `design.md` first.
+- [ ] 13.5 **Roadmap currency.** In `docs/development/ROADMAP.md`, "Goal 9 — Let buyers
+      request compute and be introduced to sellers who can supply it", the unowned row
+      "Sellers and their administrators authenticated by account …" gains D9's three-step
+      path (a list of subjects, this change; a subject matched by its account,
+      `authorize-administrators-by-account`; a role an issuer is trusted to state, the role
+      and enterprise goal); record it in the design-promotion record.
+- [ ] 13.6 **Campaign index currency.** Update this change's row in
+      `openspec/changes/README.md`; confirm the gap row the design added (the
+      administrator's missing operations for the seller's acts, D5) against what landed;
+      note on `check-storefront-environment-reads`' row that its "Signing material"
+      question is answered and its design reverifies; then `make check-change-index`.
+- [ ] 13.7 **Packaging.** Run `make check-packaging` and resolve every failure (one needing a
+      code or lock change returns the change to implementation), then `make
+      check-architecture-change CHANGE=administer-a-storefront-as-an-operator`; the change
+      touches no `.agents/`, `.claude/` or `.codex/` path, so `make check-agent-skills` is
+      not owed.
+- [ ] 13.8 **End-to-end pipeline.** Record the run the latest passing validation gathered,
+      its result, and the scenarios that exercise this change (`storefront`, `registry`,
+      `provisioning`, `e2e_deal`, `e2e_bare_metal_deal`, `e2e_credits_deal`), or a run that
+      could not be made as unrun, naming its cause and the change that owns it.
+- [ ] 13.9 **Promotion.** Write `openspec/specs/storefront-publication/architecture.md`,
+      "Role and service-peer identity", rewriting its sentences giving durable state every
+      administrator's authorization and dual proof every administrator's rotation (D9);
+      confirm the documents sections 7, 9 and 12 wrote against the proposal's "Knowledge to
+      promote"; complete the design-promotion record. The specs
+      (`openspec/specs/storefront-publication/spec.md`,
+      `openspec/specs/marketplace-identity/spec.md`) are written by the archive; neither
+      capability has an `index.md`, so `make check-spec-index
+      CHANGE=administer-a-storefront-as-an-operator` checks nothing new.
+- [ ] 13.10 **Guidance placement.** Confirm `AGENTS.md`'s shrunk exception row and
+      `docs/guidance/repository/service-configuration.md` hold only rules, and run `make
+      check-guidance`.
+- [ ] 13.11 **Documentation citations.** Run `make check-doc-citations
+      CHANGE=administer-a-storefront-as-an-operator` and resolve every match.
+- [ ] 13.12 **Archival.** Last: `change-workflow openspec archive
+      administer-a-storefront-as-an-operator -y`, without `--skip-specs`, merging both
+      deltas into `openspec/specs/`; point the index row at the archived directory and run
+      `openspec validate --specs --strict`.

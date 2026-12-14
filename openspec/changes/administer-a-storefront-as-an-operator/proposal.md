@@ -169,11 +169,29 @@ None.
   administrator's rotation are rewritten to match. API credits' retired
   `[identity.admin_principals]`, and the refusal of a VM configuration naming one principal
   under two subjects, which 0.5.0 started, go to the operator handbook's upgrade note. The three-step path to administrators by account and by role goes to
-  `docs/development/ROADMAP.md`, the role and enterprise goal's unowned row.
+  `docs/development/ROADMAP.md`, "Goal 9 — Let buyers request compute and be introduced to
+  sellers who can supply it", the unowned row "Sellers and their administrators
+  authenticated by account", which belongs to the role and enterprise goal.
 - D10: the credential file goes to `marketplace-identity`'s spec and `configuration.md`,
   `AGENTS.md`'s shrunken exception row, `docs/development/DEPLOYMENT_AND_CONFIG.md`, both
   seller quickstarts, and the operator handbook's upgrade note.
 - D11: `status` goes to the operator handbook and `storefront-publication/configuration.md`.
+
+Settled in planning: the operator handbook's procedure is a new section of
+`docs/operator-handbook.md`, "Administering a storefront from an operator's machine", and
+its upgrade note a new section, "Upgrading from marketplace 0.5.0"; `marketplace-identity`'s
+`configuration.md` gains "The signing credential file"; `storefront-publication`'s
+`configuration.md` takes the status field under "System status" and the CLIs in its
+bare-metal CLI paragraph, rewritten for both.
+
+## New paths
+
+The paths this change creates:
+
+- `kit/identity/src/market_identity/credential_file.py`
+- `kit/identity/tests/unit/test_credential_file.py`
+- `core/storefront/src/core_storefront/administrator_signing.py`
+- `core/storefront/src/core_storefront/administrator_key.py`
 
 ## Dependencies and Related Changes
 
