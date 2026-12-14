@@ -268,17 +268,33 @@ Delivers one credential-file form across the repository: the registry's own read
 replaced by section 1's, its setting `registry_authority_credential_file` unchanged (D10).
 Touches `core/registry`.
 
-- [ ] 5.1 `core/registry/src/core_registry/main.py` reads its credential through
+- [x] 5.1 `core/registry/src/core_registry/main.py` reads its credential through
       `market_identity.credential_file`, and the duplicate reader it held is removed; the
       configuration key and its meaning are unchanged, so no configuration bump is owed.
       Verify by the registry's existing startup tests in `core/registry/tests/`, which
       already cover a matching key and another key, passing unchanged.
-- [ ] 5.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
+      Done: the lifespan builds its signer with `load_credential_file`; the refusal of a
+      mismatched key is now the kit's `CredentialFileError` naming the file and the
+      principal, where it was a `RuntimeError` naming neither, and an unreadable or empty
+      file is named too. Differs from the plan: the existing startup tests cover only the
+      matching key (`tests/integration/conftest.py`'s `configure_startup`, used by
+      `test_registry_descriptor.py`'s lifespan tests, which pass unchanged); none covered
+      another key, so `tests/integration/test_authority_credential_file.py` adds it,
+      application integration through the lifespan over the migrated database. It fails
+      at the round's base on collection, the kit module being new, and at section 3's
+      commit (`test-before --at 6ffe3a67e`) on the old reader's unnamed `RuntimeError`.
+- [x] 5.2 Raise its lower bound on `kit/identity`, relock, and bump its version once
       (patch: no interface or configuration change); verify with `make
       check-version-bumps` and `make check-locks`.
-- [ ] 5.3 Verification: `make test-registry`, application integration, and pre-commit.
+      Done: its `arkhai-kit-identity==0.9.0` pin moved in section 1; 0.10.0 → 0.10.1, and
+      `make lock` relocked `core/registry` and `core/buyer`, whose lock holds the
+      registry. `make check-version-bumps` and `make check-locks`: passed.
+- [x] 5.3 Verification: `make test-registry`, application integration, and pre-commit.
       End-to-end: `registry`, and every lane's publication, which reads the registry's
       signed answers.
+      Done: `make test-registry`: unit 421 passed, integration 386 passed (362 skipped, the
+      PostgreSQL variants with no server). Pre-commit ran with section 4's (4.3), passed.
+      End-to-end: confirmed as planned.
 
 ## 6. The charts mount the credential Secret and render its path
 
