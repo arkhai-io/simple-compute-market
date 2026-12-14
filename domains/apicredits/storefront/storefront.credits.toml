@@ -19,6 +19,9 @@ enable_registry_discovery = true
 [identity]
 scheme     = "eip191"
 identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+# The signing credential, never a setting: the file the stack mounts here from
+# dev-env/identities/api-credits.eip191.
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [identity.admin_principals]
 identities = [

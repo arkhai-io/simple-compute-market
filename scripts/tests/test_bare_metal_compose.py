@@ -85,14 +85,16 @@ def test_bare_metal_compose_merges_bindings_and_preserves_mount_paths(
             if volume["type"] == "volume":
                 assert volume["source"] in model["volumes"]
     storefront = services["bare-metal-storefront"]
-    # Every storefront setting is in a mounted file: the environment carries
-    # only the configuration directory and, from the overlay's identity file,
-    # the signer credential.
-    assert set(storefront["environment"]) == {"XDG_CONFIG_HOME"} | (
-        {"ARKHAI_IDENTITY_CREDENTIAL"} if development else set()
-    )
+    # Every storefront setting is in a mounted file, and so is the signer
+    # credential, which the overlay mounts where the development configuration's
+    # Identity.credential_file names it: the environment carries only the
+    # configuration directory.
+    assert set(storefront["environment"]) == {"XDG_CONFIG_HOME"}
     assert storefront["environment"]["XDG_CONFIG_HOME"] == "/etc"
     mounts = {v["target"]: v["source"] for v in storefront["volumes"]}
+    assert mounts.get("/var/run/secrets/arkhai/storefront-identity/credential") == (
+        str(REPO_ROOT / "dev-env/identities/bob.eip191") if development else None
+    )
     if development:
         assert mounts["/etc/arkhai/storefront.toml"] == str(
             REPO_ROOT / "domains/bare_metal/storefront/storefront.dev.toml"

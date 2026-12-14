@@ -38,12 +38,12 @@ _REPO = Path(__file__).resolve().parents[4]
 _LEAF = _REPO / "tools" / "lane-double-controls" / "tls" / "payments-double.pem"
 _RUNNER_PROFILES = _REPO / "e2e-tests" / "config"
 _IDENTITIES = _REPO / "dev-env" / "identities"
-# Each lane's runner profile and the identity file its payment storefront signs
+# Each lane's runner profile and the credential file its payment storefront signs
 # with, whose key the lane's scenarios use as the seller's credential.
 _LANE_SELLERS = {
-    "config-vms-lane.yml": "bob.identity.env",
-    "config-apicredits-lane.yml": "api-credits.identity.env",
-    "config-bare-metal-lane.yml": "bob.identity.env",
+    "config-vms-lane.yml": "bob.eip191",
+    "config-apicredits-lane.yml": "api-credits.eip191",
+    "config-bare-metal-lane.yml": "bob.eip191",
 }
 
 
@@ -60,10 +60,8 @@ def _payments(profile: str) -> dict:
 
 
 def _identity_credential(name: str) -> str:
-    for line in (_IDENTITIES / name).read_text(encoding="utf-8").splitlines():
-        if line.startswith("ARKHAI_IDENTITY_CREDENTIAL="):
-            return line.split("=", 1)[1]
-    raise AssertionError(f"{name} states no ARKHAI_IDENTITY_CREDENTIAL")
+    """The credential a file holds, read as the storefront reads it."""
+    return (_IDENTITIES / name).read_text(encoding="utf-8").strip()
 
 
 def test_the_script_imports_only_the_standard_library() -> None:

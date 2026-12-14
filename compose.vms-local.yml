@@ -39,9 +39,10 @@ services:
       - ./dev-env/registry:/etc/arkhai/registry:ro
       - ./dev-env/identities/registry-b.eip191:/run/secrets/arkhai/registry-identity/credential:ro
   bob-storefront:
-    env_file:
-      - ./dev-env/identities/bob.identity.env
     volumes:
+      # The signing credential, at the path the configuration's
+      # Identity.credential_file names, as the storefront chart mounts it.
+      - ./dev-env/identities/bob.eip191:/var/run/secrets/arkhai/storefront-identity/credential:ro
       - ./domains/vms/storefront/storefront.bob.toml:/etc/arkhai/storefront.toml:ro
       # The wallet key, the registry-b token, and in the VM lane the payments
       # key and the dispute credential.
@@ -51,20 +52,17 @@ services:
       # bound to a fixed path rather than referenced in place.
       - ./kit/alkahest/src/market_alkahest/data/alkahest_anvil_addresses.json:/app/alkahest_anvil_addresses.json:ro
   alice-storefront:
-    env_file:
-      - ./dev-env/identities/alice.identity.env
     volumes:
+      - ./dev-env/identities/alice.eip191:/var/run/secrets/arkhai/storefront-identity/credential:ro
       - ./domains/vms/storefront/storefront.alice.toml:/etc/arkhai/storefront.toml:ro
       - ./dev-env/identities/alice.storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
       - ./kit/alkahest/src/market_alkahest/data/alkahest_anvil_addresses.json:/app/alkahest_anvil_addresses.json:ro
   # Each provisioning authority loads the packaged base and container profiles
   # from their source, then its site's profile -- the service's, storefront's
-  # and administrator's identities and its site id -- then the run's mode. A
-  # mode with no profile file, `real`, is skipped by the loader, and `mock` is
-  # selected by its name alone.
+  # and administrator's identities, the path of its signing credential, and its
+  # site id -- then the run's mode. A mode with no profile file, `real`, is
+  # skipped by the loader, and `mock` is selected by its name alone.
   provisioning:
-    env_file:
-      - ./dev-env/identities/provisioning.identity.env
     environment:
       - CONFIG_DIRECTORY=/app/config
       - ACTIVE_PROFILES=docker,vms-bob-site,${PROVISIONING_MODE:-mock}
@@ -72,9 +70,8 @@ services:
       - ./provisioning/compute/service/src/compute_provisioning_service/config/config.yml:/app/config/config.yml:ro
       - ./provisioning/compute/service/src/compute_provisioning_service/config/config-docker.yml:/app/config/config-docker.yml:ro
       - ./dev-env/provisioning/config-vms-bob-site.yml:/app/config/config-vms-bob-site.yml:ro
+      - ./dev-env/identities/provisioning.eip191:/var/run/secrets/arkhai/provisioning-identity/credential:ro
   alice-provisioning:
-    env_file:
-      - ./dev-env/identities/provisioning-alice.identity.env
     environment:
       - CONFIG_DIRECTORY=/app/config
       - ACTIVE_PROFILES=docker,vms-alice-site,${PROVISIONING_MODE:-mock}
@@ -82,6 +79,7 @@ services:
       - ./provisioning/compute/service/src/compute_provisioning_service/config/config.yml:/app/config/config.yml:ro
       - ./provisioning/compute/service/src/compute_provisioning_service/config/config-docker.yml:/app/config/config-docker.yml:ro
       - ./dev-env/provisioning/config-vms-alice-site.yml:/app/config/config-vms-alice-site.yml:ro
+      - ./dev-env/identities/provisioning-alice.ed25519:/var/run/secrets/arkhai/provisioning-identity/credential:ro
   # A one-shot buyer, run by hand (`docker compose ... run --rm buyer-cli`). Its
   # profile and run-state directories are Git-ignored and must exist before it
   # runs, or Docker creates them owned by root, and uid and gid 1000, which it

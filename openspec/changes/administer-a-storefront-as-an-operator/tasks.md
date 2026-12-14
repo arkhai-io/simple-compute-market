@@ -385,7 +385,7 @@ Delivers every Compose stack and lane on the file form, and the description of i
 Touches the compose files, `dev-env/`, the storefronts' committed configurations, the
 end-to-end configuration and the documents below.
 
-- [ ] 7.1 Each `dev-env/identities/*.identity.env` a stack binds becomes a key file
+- [x] 7.1 Each `dev-env/identities/*.identity.env` a stack binds becomes a key file
       beside it, `<name>.eip191` (reusing one that already holds the same key, such as
       `provisioning.eip191`), mounted read-only by `compose.vms-local.yml`,
       `compose.bare-metal-local.yml` and `compose.apicredits-local.yml` in place of its
@@ -407,10 +407,65 @@ end-to-end configuration and the documents below.
       assert the variable, and `e2e-tests/config/config-docker.yml`,
       `config-vms-lane.yml`, `config-bare-metal-lane.yml` and `config-apicredits-lane.yml`
       updated where they name it.
-- [ ] 7.2 Bring up each lane's stack locally (`docs/development/VALIDATION_RUNBOOK.md`) and
+      Done: `bob.eip191`, `alice.eip191`, `api-credits.eip191` and
+      `provisioning-alice.ed25519` hold the value their `.identity.env` held;
+      `provisioning.eip191` already held provisioning's. Differs from the plan: Alice's
+      and the credits storefront's keys equal `registry-b.eip191`'s and
+      `registry-a.eip191`'s, which were not reused, so each mount names the role it
+      binds and a storefront and a registry never share a file; and all eight
+      `*.identity.env` were deleted, the three administrator ones bound by no stack.
+      The overlays mount each key read-only at
+      `/var/run/secrets/arkhai/storefront-identity/credential` or
+      `/var/run/secrets/arkhai/provisioning-identity/credential`, the charts' paths,
+      which the seven storefront configurations and three site profiles name.
+      Static configuration tests (`make test-release-tooling`, 1545 passed):
+      `test_committed_stack_values.py`'s new test reads each stack's storefronts'
+      `credential_file`, the key mounted there, and checks it signs as the configured
+      principal, and the site test reads the mounted key the same way;
+      `test_lane_compose.py` and `test_bare_metal_compose.py` hold each storefront's
+      environment to `XDG_CONFIG_HOME` (and the lanes' `PYTHONPATH`), the latter the
+      bare-metal mounts; `test_multi_storefront_compose.py` compares the site's
+      principal without its credential path. `make test-e2e-unit` (1779 passed),
+      `test_domain_stack_configuration.py` asserting the bare-metal mounts and that no
+      `env_file` remains, and each lane runner's seller credential read from the key
+      file; `make test-payments-lane-double` (101 passed), `test_lane_env.py` reading
+      the key files. `test-before` at the round's base: `test_domain_stack_configuration.py`
+      (4 failed) and `test_lane_env.py` (1 failed) fail on the missing key files; for
+      `scripts/tests/test_committed_stack_values.py` the hook's environment cannot
+      import `market_identity` (it fails collecting, `TEST_BEFORE_DIST=dist-identity`
+      included), so it shows nothing for that file.
+      Outside the plan: `compose/seller.yml`, the seller's production stack, also moves
+      to the file form, mounting `SELLER_IDENTITY_CREDENTIAL_FILE` and
+      `SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE` at the two paths, the packaged
+      `config/config-seller.yml` naming provisioning's `identity.credential_file`
+      (the provisioning service is already 0.31.0 against `dev`). Its provisioning
+      principals were set as `identity.principal.*` and `*.principals`, which the
+      service never reads, so the stack could not start: they are now
+      `PROVISIONING_{IDENTITY,STOREFRONT_IDENTITY,ADMIN_IDENTITY}__{SCHEME,IDENTIFIER}`,
+      each identifier quoted, since the loader reads a variable as TOML and an
+      unquoted `0x…` identifier as a number (checked by loading the seller profile
+      with those variables). They remain application settings in the environment, as
+      before; moving them into a profile is the stack's own change.
+- [x] 7.2 Bring up each lane's stack locally (`docs/development/VALIDATION_RUNBOOK.md`) and
       verify that every storefront and provisioning service starts from its file and the
       lane's deal scenario passes.
-- [ ] 7.3 Documents, written against what sections 1–7 landed:
+      Done, narrowed: the lanes' fixed project names and host ports would collide with
+      any other change's lane on this host, so no lane ran here; their deal scenarios
+      are validation's end-to-end kinds (7.4). Instead, with this change's images
+      (`IMAGE_SUFFIX=-administer-a-storefront-as-an-operator`), each signing service
+      ran alone under a project of its own (`docker compose -p aso-startup-… run
+      --no-deps`, no ports published) over its lane's files: `bob-storefront`,
+      `alice-storefront`, `provisioning`, `alice-provisioning`, `bare-metal-storefront`,
+      `bare-metal-provisioning` and `credits-storefront` each reached "Application
+      startup complete" from its mounted file, the only errors its absent
+      dependencies; every container and volume was removed. Found on the way:
+      `domains/apicredits/compose.yml` names its `apicredits-service`,
+      `apicredits-sample-app` and `apicredits-storefront` images without
+      `${IMAGE_SUFFIX:-}`, unlike every other stack, so a lane with a suffix runs
+      whatever unsuffixed image the host holds; the check overrode the image outside
+      the repository. Not fixed here: the release-image checks of the lanes read
+      those names.
+- [x] 7.3 Documents, written against what sections 1–7 landed:
       `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Kubernetes: ConfigMap and Secret
       mounting" and "Per-domain stack composition"; `openspec/specs/marketplace-identity/configuration.md`,
       a new "## The signing credential file"; `docs/seller-quickstart.md`, "Prerequisites"
@@ -424,11 +479,36 @@ end-to-end configuration and the documents below.
       refusal, its tests, the buyer's note and the buyer's env file, and with `make
       check-doc-citations CHANGE=administer-a-storefront-as-an-operator` and `make
       check-guidance`.
-- [ ] 7.4 Verification: `make test-e2e-unit`, `make test-release-tooling`, the payments
+      Done: each named document, and beyond the list `dev-env/identities/README.md`
+      (its credential-file paragraph now names the kit reader every storefront,
+      provisioning service and registry reads through), `chart-render-tests.md` (the
+      three charts' credential assertions), `docs/seller-quickstart.md`'s configuration
+      example and its bring-up's principal variables, which it never named. The
+      documents name the storefronts, provisioning and the registries, not every
+      signing service: the API-credit authority reads `site_signing_key_file` its own
+      way and the gated middleware still accepts `IDENTITY_CREDENTIAL`, neither in
+      D10's reach. Only the storefronts and provisioning refuse the variable; the
+      registry never read it. Outside the plan: the unowned row in
+      `openspec/changes/README.md` on the credential being the one secret delivered as
+      a variable is removed, since D10 decides that delivery. `rg
+      ARKHAI_IDENTITY_CREDENTIAL` outside this change finds the refusals and their
+      tests, the charts' and stacks' absence checks, the documents describing the
+      refusal, the buyer's note and env file, and two other changes' records
+      (`check-storefront-environment-reads`' design, which D10 says reverifies, and
+      `add-persistent-buyer-profiles`' completed task). `make check-doc-citations` and
+      `make check-guidance` pass.
+- [x] 7.4 Verification: `make test-e2e-unit`, `make test-release-tooling`, the payments
       lane double's suite (`make test-payments-lane-double`), 7.2's local lanes, and
       pre-commit. End-to-end: `storefront`, `registry`, `provisioning`, `e2e_deal`,
       `e2e_bare_metal_deal` and `e2e_credits_deal`: every service of every lane starts from
       its credential file.
+      Done: the three suites passed as 7.1 gives them, 7.2's startup check as it gives
+      it, and `change-workflow run pre-commit`, every suite included, passed.
+      End-to-end: confirmed as planned; the lanes' deal scenarios are the first run of
+      the stacks whole on the key files, which 7.2 did not run, so validation's
+      `e2e_deal`, `e2e_bare_metal_deal` and `e2e_credits_deal` are this section's deal
+      evidence. A lane run with an image suffix runs the API-credit lane's unsuffixed
+      images (7.2).
 
 ## 8. `core_storefront`'s administrator identity: subjects, inactive principals and the status field
 

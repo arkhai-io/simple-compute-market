@@ -205,18 +205,25 @@ Use separate owner-readable files:
 
 - the registry's signing credential, only the credential its configured public
   principal expects;
-- `storefront-identity.env`, holding the storefront's
-  `ARKHAI_IDENTITY_CREDENTIAL`, the one value the storefront reads from its
-  environment besides its configuration directory;
+- the storefront's signing credential file, holding only the credential its
+  `[Identity.principal]` expects, which the overlay mounts read-only where its
+  `[Identity] credential_file` names it;
 - the storefront's Secret overlay, `storefront.secrets.toml`: for Alkahest, the
   seller wallet's `[Wallet] private_key`, and any other secret setting, such as a
   delivery sink's credentials;
-- `provisioning-identity.env`, holding the provisioning authority's
-  `ARKHAI_IDENTITY_CREDENTIAL`;
+- the provisioning authority's signing credential file, holding only the
+  credential its site profile's `identity` expects, mounted where its
+  `identity.credential_file` names it;
 - the Ansible key for the selected host. It is not a marketplace credential.
 
-The files must be regular owner-readable files. Do not reuse one principal or
-credential across services, and do not commit credential values.
+The files must be regular owner-readable files. A credential file holds the
+credential as its scheme encodes it — unpadded base64url for `ed25519`,
+hexadecimal for `eip191` — and nothing else, a trailing newline aside. Each
+service reads its file once at startup and refuses to start when it is missing or
+signs as another principal; the storefront and the provisioning service also refuse
+to start while `ARKHAI_IDENTITY_CREDENTIAL` is set in their environment. Do not
+reuse one principal or credential across services, and do not commit credential
+values.
 
 ## Configure public bindings
 
@@ -246,6 +253,7 @@ trusts the storefront's principal and binds it to the site:
 identity:
   scheme: "<scheme>"
   identifier: "<canonical-site-authority-identifier>"
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 storefront_identity:
   scheme: "<scheme>"
   identifier: "<canonical-identifier>"
@@ -267,8 +275,6 @@ services:
       - /run/operator/registry:/etc/arkhai/registry:ro
       - /run/operator/registry-credential:/run/secrets/arkhai/registry-identity/credential:ro
   bare-metal-provisioning:
-    env_file:
-      - /run/operator/provisioning-identity.env
     environment:
       - CONFIG_DIRECTORY=/app/config
       - ACTIVE_PROFILES=docker,site
@@ -279,12 +285,12 @@ services:
       - /run/operator/host-definitions.yaml:/run/config/host-definitions.yaml:ro
       - /run/operator/resource-pools.yaml:/run/config/resource-pools.yaml:ro
       - /run/operator/site-ssh-key:/home/appuser/.ssh/id_ed25519:ro
+      - /run/operator/provisioning-credential:/var/run/secrets/arkhai/provisioning-identity/credential:ro
   bare-metal-storefront:
-    env_file:
-      - /run/operator/storefront-identity.env
     volumes:
       - /run/operator/storefront.toml:/etc/arkhai/storefront.toml:ro
       - /run/operator/storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
+      - /run/operator/storefront-credential:/var/run/secrets/arkhai/storefront-identity/credential:ro
 ```
 
 The site starts without its SSH key, which Ansible reads only when a job runs, so
@@ -298,6 +304,9 @@ key and its default. A minimal Alkahest seller's `storefront.toml`:
 
 ```toml
 base_url = "https://seller.example"
+
+[Identity]
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"   # where the overlay mounts it
 
 [Identity.principal]
 scheme     = "<scheme>"

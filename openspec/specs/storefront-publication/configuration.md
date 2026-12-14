@@ -424,7 +424,8 @@ A bare-metal storefront serves the same administrator operations, through
 `bare-metal-storefront pool-override` (`set --file`, `get`, `list`, `delete`,
 with `--mode` never defaulted). The command calls the administrator API, never
 the database. It signs as the storefront itself, as `[Identity.principal]` from
-the configuration files the server reads with `ARKHAI_IDENTITY_CREDENTIAL`, so
+the configuration files the server reads, with the credential their
+`[Identity] credential_file` names, so
 that principal must be one of `[Identity.administrators]`. It connects to
 `--storefront-url` (`-a`), else the configured `base_url`. `bare-metal-storefront
 publish` signs and connects the same way, running one publication cycle, or with

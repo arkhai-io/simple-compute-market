@@ -45,7 +45,8 @@ def test_storefront_authorities_are_isolated():
         principal = profile["Identity"]["principal"]
         assert site["storefront_identity"] == principal
         assert env["PROVISIONING_STOREFRONT_URL"] == f"http://{seller}-storefront:{port}"
-        expected = site["identity"]
+        # The site's principal, without the path of the file it signs from.
+        expected = {key: site["identity"][key] for key in ("scheme", "identifier")}
         authority_ids.add(tuple(expected.values()))
         # The site's responses verify against its service peer alone.
         assert "identity" not in profile["provisioning"]

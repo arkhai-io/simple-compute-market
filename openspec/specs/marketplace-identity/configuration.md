@@ -6,7 +6,8 @@ tags: [repository, configuration]
 
 How services and buyers configure their marketplace identities, as this repository's
 instance of [`configuration.md`](../../../docs/guidance/engineering/configuration.md).
-The services' signing credential, `ARKHAI_IDENTITY_CREDENTIAL`, is the exception to
+The services' signing credential, a file their configuration names
+("[The signing credential file](#the-signing-credential-file)"), is the exception to
 its secrets rule that
 [`AGENTS.md`, "Exceptions to shared guidance"](../../../AGENTS.md#exceptions-to-shared-guidance)
 declares.
@@ -32,6 +33,39 @@ Ed25519 is the wallet-free default. Optional EIP-191 wallet/RPC/chain inputs are
 separate mechanism resources and never determine profile selection. ConfigMaps,
 arguments, image layers, run logs, evidence, output, and examples contain no
 resolved signing value.
+
+## The signing credential file
+
+Each storefront, the provisioning service and each registry reads its own signing
+credential from a file its configuration names, through the kit reader
+`market_identity.credential_file`:
+
+| Service | Setting | Mounted by its chart and its development stack at |
+|---|---|---|
+| VM, bare-metal and API-credit storefronts | `[Identity] credential_file` | `/var/run/secrets/arkhai/storefront-identity/credential` |
+| Provisioning service | `identity.credential_file` (`PROVISIONING_IDENTITY__CREDENTIAL_FILE`) | `/var/run/secrets/arkhai/provisioning-identity/credential` |
+| Registry | `REGISTRY_AUTHORITY_CREDENTIAL_FILE` | `/var/run/secrets/arkhai/registry-identity/credential` under its chart, `/run/secrets/arkhai/registry-identity/credential` under Compose |
+
+The file holds the credential alone, as its scheme encodes it — unpadded
+base64url for `ed25519`, hexadecimal for `eip191` — with surrounding whitespace
+ignored, so it carries no comment. The service reads it once, at startup, to
+build its signer, and refuses to start, naming the path and the configured
+principal and never the file's content, when the file is missing, unreadable or
+empty, when its credential cannot be read in the principal's scheme, or when it
+signs as any other principal. The path is read plainly, with no owner or mode
+check, since a Kubernetes Secret volume is root-owned and mounted read-only into a
+process running as another user; an operator's own credential keeps the strict
+owner-only `secret_file.v1` provider.
+
+The loader reads the setting as a path only: the credential never enters
+settings, a configuration dump, or a log. A storefront or provisioning service
+whose environment sets the retired `ARKHAI_IDENTITY_CREDENTIAL` refuses to start,
+naming `credential_file` and never the variable's value. The charts keep the
+credential in the Secret `identity.credentialSecret.{name,key}` names, mount it
+read-only at the path above, and render that path into the configuration: the
+storefront charts refuse a stated path that differs, and the provisioning chart's
+values schema refuses any stated path. A bare-metal storefront's in-pod command
+line signs from the same `[Identity] credential_file`.
 
 ## Account login
 
