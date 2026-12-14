@@ -26,7 +26,8 @@ reader. Goal 9 accepts that limitation until this change closes out.
 
 - Listing search, and the indexing `index-registry-filters` keeps deferred.
 - Listing regions, which `name-listing-regions-by-code` owns.
-- Any change to what a search returns, to its paging, or to the RFQ wire.
+- Any change to what a search returns or to its paging; the RFQ wire changes only in refusing a
+  create whose body holds a text UTF-8 cannot encode (D11).
 - One registry serving several RFQ kinds.
 
 ## Capabilities
@@ -38,7 +39,7 @@ None.
 ### Modified Capabilities
 
 - `buyer-compute-rfqs`: RFQ search narrowed in the database and decided by the evaluator; the
-  search values and their rebuild.
+  search values and their rebuild; a create refuses a text UTF-8 cannot encode.
 - `registry-discovery`: the measured activation contract of indexed execution governs listing
   filters.
 

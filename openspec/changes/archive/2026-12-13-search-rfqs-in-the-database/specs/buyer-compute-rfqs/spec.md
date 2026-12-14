@@ -68,3 +68,41 @@ With RFQs on, the registry MUST derive an RFQ declaration from the active filter
 
 - **WHEN** an eligible listing property is declared through `$ref` and the registry starts with RFQs off
 - **THEN** the registry starts, deriving no declaration
+
+### Requirement: An RFQ document is closed and every field is optional
+
+An RFQ body MUST validate against `rfq_shape`: `requirements`, `node_count`, `regions`, `start_window`, `term_seconds`, `target_rate`, `respond_by` and `note`, each optional. Unknown fields and explicit nulls MUST be refused. An object reused from the listing schema MUST be whole when present. No body key may contain `listing`. A quantity in `requirements` is a per-node minimum, a categorical value one exact value, and an omitted field states no requirement. Every text the body holds, a key or a value, MUST be encodable as UTF-8; a body holding a lone surrogate, which JSON's escapes admit, MUST be refused.
+
+#### Scenario: An empty RFQ
+
+- **WHEN** a buyer creates an RFQ with the body `{}`
+- **THEN** the registry creates it with a default deadline
+
+#### Scenario: A partial target rate
+
+- **WHEN** an RFQ's `target_rate` carries an amount and an asset and no period
+- **THEN** the registry refuses it, naming the missing field
+
+#### Scenario: A region holds a lone surrogate
+
+- **WHEN** an RFQ states `regions` `["\ud800", "DE"]`
+- **THEN** the registry refuses it and stores nothing
+
+### Requirement: An RFQ names regions by code
+
+`regions`, when present, MUST hold 1 to 32 regions; an empty list MUST be refused. A two-letter value MUST be an ISO 3166-1 alpha-2 country and a three-digit value a UN M49 area, both from the registry's packaged snapshot, and an unknown country or area MUST be refused. Any other value MUST be trimmed text of 1 to 64 characters with no control character, and is an opaque region token the registry validates no further than every text of an RFQ.
+
+#### Scenario: Regions mix kinds
+
+- **WHEN** an RFQ states `regions` `["DE", "150", "eu-central-1", "Northern Virginia"]`
+- **THEN** the registry accepts a country, an area and two opaque region tokens
+
+#### Scenario: An unknown area
+
+- **WHEN** an RFQ states the region `999`
+- **THEN** the registry refuses it, naming the value
+
+#### Scenario: An empty list of regions
+
+- **WHEN** an RFQ states `regions` `[]`
+- **THEN** the registry refuses it, naming the field
