@@ -277,6 +277,43 @@ def test_a_text_value_beyond_an_index_entry_is_stored_found_and_rebuilt(registry
         assert found() == [stating]
 
 
+def test_a_stored_region_utf_8_cannot_encode_has_no_value_and_is_rebuilt_and_found(db_sessions) -> None:
+    """A region holding a lone surrogate, which a create refuses but a stored
+    RFQ's body may hold escaped, has no search value on either database: a
+    rebuild over such RFQs completes, and a search finds an RFQ stating one by
+    the region it states beside it."""
+    now = utcnow()
+    bodies = {
+        "beside": {"regions": ["\ud800", "DE"], "node_count": 1},
+        "alone": {"regions": ["\udfff"], "node_count": 2},
+    }
+    with db_sessions() as session:
+        for index, (rfq_id, body) in enumerate(bodies.items()):
+            session.add(
+                Rfq(
+                    rfq_id=rfq_id,
+                    owner_principal=principal_text(OWNER.identity),
+                    buyer_reference=f"br-{rfq_id}",
+                    body=json.dumps(body),
+                    respond_by=now + timedelta(days=10),
+                    latest_respond_by=now + timedelta(days=90),
+                    version=1,
+                    created_at=now - timedelta(seconds=index),
+                )
+            )
+        session.commit()
+
+        _mark(session, None)
+        assert RfqSearch(session, current_rfq_declaration()).rebuild_if_stale() == 2
+
+        assert {rfq_id: _rows(session, rfq_id) for rfq_id in bodies} == {
+            "beside": {("$.regions[*]", "DE", None, None), ("$.node_count", None, 1.0, None)},
+            "alone": {("$.node_count", None, 2.0, None)},
+        }
+        found = _service(session).search({"region": "DE"}, etag=None, limit=50, offset=0)
+        assert [item["rfq_id"] for item in found["items"]] == ["beside"] and found["count"] == 1
+
+
 # -- The rebuild -----------------------------------------------------------------
 
 

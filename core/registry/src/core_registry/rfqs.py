@@ -500,11 +500,19 @@ class Rfqs:
     def _parse_body(self, body: bytes) -> dict[str, Any]:
         # The body is kept and answered as UTF-8 JSON, so it is decoded as
         # UTF-8 alone rather than by the parser's guess at its encoding, and
-        # NaN and the infinities, which no JSON answer can carry, are refused.
+        # NaN and the infinities, which no JSON answer can carry, are refused,
+        # as is a text holding a lone surrogate, which JSON's escapes admit and
+        # no UTF-8 answer can carry.
         try:
             document = json.loads(body.decode("utf-8"), parse_constant=_refuse_constant)
         except (UnicodeDecodeError, ValueError):
             raise RfqRefused(422, "rfq_invalid", "The RFQ is not valid", problems=["<root>: not JSON"]) from None
+        try:
+            json.dumps(document, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:
+            raise RfqRefused(
+                422, "rfq_invalid", "The RFQ is not valid", problems=["<root>: a text holds a lone surrogate"]
+            ) from None
         problems = self.declaration.problems(document)
         if problems:
             raise RfqRefused(422, "rfq_invalid", "The RFQ is not valid", problems=problems)

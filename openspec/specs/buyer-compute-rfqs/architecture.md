@@ -298,6 +298,14 @@ texts sharing a key would only add a candidate, which the evaluator decides. A b
 length in the declaration would push a storage limit into the RFQ's contract, and leave the
 rebuild over RFQs stored before exposed.
 
+A create refuses a body holding a text UTF-8 cannot encode — one holding a lone surrogate, such
+as a region `"\ud800"`, which JSON's escapes and the region form admit — with `rfq_invalid`, as
+it refuses NaN and the infinities, since no answer serving the RFQ could carry it. A stored RFQ
+may still hold one, so the projection keeps such a text nowhere: neither database can store it,
+and no search can name it, since no member a query parameter carries holds a lone surrogate, its
+percent-escapes decoded as UTF-8 with invalid bytes replaced. The rebuild over stored RFQs
+completes, and such an RFQ's other values are kept.
+
 Other shapes were weighed. A row per scalar leaf of the body would be a second reader of the
 body beside the evaluator's resolution, guessing a type for any value that parses and keeping
 rows no filter reads. Typed columns on `rfqs` would need a migration per field. A queryable JSON
@@ -639,9 +647,9 @@ a listing and a marketplace deal of their own.
   a rebuild longer than the registry chart's liveness probe allows, about a minute, would roll
   back on every restart; the present scale is far from it, as is the retention sweep's run before
   RFQ routes, which shares the exposure.
-- A text holding a lone surrogate, which JSON admits, cannot be written to `text_value` on either
-  database, so an RFQ stating one at a text-filtered path fails its create; no shipped listing
-  schema admits a free string at such a path.
+- A stored RFQ holding a lone surrogate, which a create refuses, fails every answer that serves
+  its body — its detail, the administrator's read, and any search page holding it while it is
+  open — since the registry renders its answers as UTF-8, until it is purged.
 
 The roadmap's "Goal 9" names the changes that own the first two
 ([`ROADMAP.md`](../../../docs/development/ROADMAP.md)); the others are rows in the

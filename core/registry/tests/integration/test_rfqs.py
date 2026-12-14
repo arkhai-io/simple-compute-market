@@ -152,6 +152,30 @@ async def test_each_field_bound_is_refused_naming_the_field(owner, db_session, b
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        {"regions": ["\ud800", "DE"]},
+        {"note": "a\udfffb"},
+        {"requirements": {"gpu_model": "H\ud800"}},
+        {"requirements": {"\ud800": 1}},
+    ],
+    ids=["region", "note", "requirement", "key"],
+)
+async def test_a_text_holding_a_lone_surrogate_is_refused(owner, db_session, body) -> None:
+    """A lone surrogate, which JSON's escapes admit and the declaration's check
+    passes in a region or the note, is refused wherever it is, since no answer
+    serving the RFQ could carry it."""
+    with pytest.raises(RegistryClientError) as refused:
+        await owner.create_rfq(body)
+
+    assert refused.value.status_code == 422
+    refusal = _refusal(refused)
+    assert refusal["code"] == "rfq_invalid"
+    assert refusal["problems"] == ["<root>: a text holds a lone surrogate"]
+    assert db_session.query(Rfq).count() == 0
+
+
+@pytest.mark.parametrize(
     "respond_by", [_at(T), _at(T - 60), _at(T + 90 * DAY + 1)], ids=["now", "past", "past-the-horizon"]
 )
 async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> None:
@@ -164,8 +188,13 @@ async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> N
 
 @pytest.mark.parametrize(
     "body",
-    [b'{"requirements": {"sla": NaN}}', b'{"requirements": {"sla": Infinity}}', '{"node_count": 2}'.encode("utf-16")],
-    ids=["nan", "infinity", "utf-16"],
+    [
+        b'{"requirements": {"sla": NaN}}',
+        b'{"requirements": {"sla": Infinity}}',
+        '{"node_count": 2}'.encode("utf-16"),
+        b'{"regions": ["\\ud800"]}',
+    ],
+    ids=["nan", "infinity", "utf-16", "lone-surrogate"],
 )
 def test_a_body_no_json_answer_can_carry_is_refused(registry_authority, db_sessions, body) -> None:
     """Library integration: the RFQ service over a session, given bodies the

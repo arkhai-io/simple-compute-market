@@ -300,6 +300,31 @@ check at the RFQ body for a schema the derivation cannot read a length from, and
 rebuild over RFQs stored before exposed; and recording the limit as a fact, which leaves an
 admitted schema's RFQs unstorable.
 
+### D11 — A create refuses a text UTF-8 cannot encode, and the projection keeps none
+
+JSON's escapes admit a lone surrogate, such as `"\ud800"`, and the RFQ's stored body keeps it
+escaped, but UTF-8 cannot encode it, so neither its key (D10) nor `text_value` can be written on
+either database. A region admits one: its form refuses control characters, category `Cc`, and a
+lone surrogate is `Cs`. An RFQ stating one in `regions` passed its declaration's check and failed
+its create, and a 0.5.0 registry, which accepts the same region, would hold RFQs over which the
+startup rebuild stops the upgraded registry (36 F1). No answer can carry such text either: the
+registry renders its answers as UTF-8, so an RFQ holding one, once stored, fails its detail, the
+administrator's read and every search page holding it until it is purged.
+
+`Rfqs._parse_body` refuses a body holding a lone surrogate anywhere, with `rfq_invalid` and the
+problem `<root>: a text holds a lone surrogate`, as it refuses NaN and the infinities, which no
+JSON answer can carry; it narrows the accepted contract only by RFQs no reader could be shown.
+The projection keeps such a text nowhere, so the rebuild over RFQs stored before completes: no
+search can name it, since no member a query parameter carries holds a lone surrogate, its
+percent-escapes decoded as UTF-8 with invalid bytes replaced, so no member equals it, the
+evaluator never passes it, and keeping no row for it loses no candidate (D2). Such a stored RFQ
+still fails every answer serving its body, a defect that predates the change and is an unowned
+row in the change index. Rejected: the projection's skip alone, which commits the RFQ whose
+create then answers 500 and breaks every search page holding it, where the create failed before
+its commit; the refusal alone, which leaves the rebuild over RFQs stored before exposed; and an
+escaped form of such text in `text_value`, `text_key` and the query's members, a second
+representation in the projection and the narrowing for text no search can name.
+
 ### Implementation cadence
 
 One round of everything, in one session, before closeout: the migration with the table, its
@@ -352,11 +377,11 @@ closeout.
   state a requirement the shipped declaration refuses. The listing case beside RFQ search asserts
   answers only; that search is narrowed is shown by the counts. Running pytest by hand with
   `-p no:logging` breaks `test_migrations.py`'s `caplog` case; the make targets do not pass it.
-- **Found beside the change, not fixed.** A text holding a lone surrogate cannot be written to
-  `text_value` on either database, so its create fails; no shipped schema admits a free string at
-  a text-filtered path, and the fix is a refusal the owner decides. The replay store's engine the
-  registry's lifespan creates is never disposed, which predates the change. Both are unowned rows
-  in the change index.
+- **Found beside the change, not fixed.** The replay store's engine the registry's lifespan
+  creates is never disposed, which predates the change, an RFQ stored before the refusal of
+  D11, holding a lone surrogate, fails every answer serving its body, and a body's number
+  literal beyond binary64, such as `1e400`, is stored as an infinity no answer can carry; all
+  three are unowned rows in the change index.
 
 ## Design promotion record
 
@@ -372,6 +397,7 @@ closeout.
 | D8 | `openspec/specs/buyer-compute-rfqs/testing.md`, [Search narrowing](../../specs/buyer-compute-rfqs/testing.md#search-narrowing) |
 | D9 | `openspec/specs/buyer-compute-rfqs/spec.md`, "The RFQ declaration is derived from the listing schema", by the archive's merge of the delta; `openspec/specs/buyer-compute-rfqs/architecture.md`, [The declaration derived from the listing schema](../../specs/buyer-compute-rfqs/architecture.md#the-declaration-derived-from-the-listing-schema) and [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values) |
 | D10 | `openspec/specs/buyer-compute-rfqs/architecture.md`, [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values), its account of the table's indexes, and [The narrowing](../../specs/buyer-compute-rfqs/architecture.md#the-narrowing) |
-| Implementation notes | The rebuild's exposure to the liveness probe and the lone-surrogate text: `openspec/specs/buyer-compute-rfqs/architecture.md`, [Current limits](../../specs/buyer-compute-rfqs/architecture.md#current-limits); the marker covering the declaration alone: [Writes, the rebuild and the purge](../../specs/buyer-compute-rfqs/architecture.md#writes-the-rebuild-and-the-purge); the lone surrogate and the undisposed replay engine: `openspec/changes/README.md`, "Unowned work found by `search-rfqs-in-the-database`" |
+| D11 | `openspec/specs/buyer-compute-rfqs/architecture.md`, [The search values](../../specs/buyer-compute-rfqs/architecture.md#the-search-values) and [Current limits](../../specs/buyer-compute-rfqs/architecture.md#current-limits) (an RFQ stored before the refusal); `openspec/specs/buyer-compute-rfqs/testing.md`, [Search narrowing](../../specs/buyer-compute-rfqs/testing.md#search-narrowing); `openspec/changes/README.md`, "Unowned work found by `search-rfqs-in-the-database`" |
+| Implementation notes | The rebuild's exposure to the liveness probe: `openspec/specs/buyer-compute-rfqs/architecture.md`, [Current limits](../../specs/buyer-compute-rfqs/architecture.md#current-limits); the marker covering the declaration alone: [Writes, the rebuild and the purge](../../specs/buyer-compute-rfqs/architecture.md#writes-the-rebuild-and-the-purge); the undisposed replay engine and the RFQ stored before D11's refusal: `openspec/changes/README.md`, "Unowned work found by `search-rfqs-in-the-database`" |
 | Goal 9 (roadmap currency) | `docs/development/ROADMAP.md`, [Goal 9](../../../docs/development/ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it): its current state names RFQ search narrowed in the database and decided by the evaluator, this change's gap row removed, leaving `name-listing-regions-by-code`'s, and the accepted limitation on search removed |
 | Campaign index currency | `openspec/changes/README.md`, Goal 9's campaign: this change's row `in closeout`, its Notes what it delivered and where it was promoted, its link to the archived directory; the campaign's graph unchanged; a new "Unowned work found by `search-rfqs-in-the-database`" table |

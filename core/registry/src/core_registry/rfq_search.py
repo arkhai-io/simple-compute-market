@@ -19,7 +19,9 @@ float column, its exclusive bounds included, keeps every value the evaluator
 passes. How the database reaches the candidates is its engine's plan, with an
 index on each column by path for it. Text is indexed by its key
 (:func:`text_key`), a digest a PostgreSQL index entry holds whatever the text's
-length, and a member is matched by its key and its text both.
+length, and a member is matched by its key and its text both. A text UTF-8
+cannot encode is kept nowhere, since no search can name it
+(:func:`project_value`).
 
 Every value is written in the transaction that creates its RFQ, which never
 changes what a filter reads afterwards. ``rfq_search_state`` names the
@@ -86,6 +88,16 @@ def text_key(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _encodable(text: str) -> bool:
+    """Whether UTF-8 encodes ``text``: whether it holds no lone surrogate."""
+
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def project_number(value: object) -> float | None:
     """``value`` as the number column holds it, or ``None`` when it is no number.
 
@@ -136,10 +148,16 @@ def project_value(value: object, value_type: str) -> tuple[str | None, float | N
     text the evaluator parses (never a JSON number, which it drops); an instant for
     the instant text it parses; and for a boolean its JSON spelling with its number,
     and any other number, which the evaluator's equality may find equal to it.
+
+    A text UTF-8 cannot encode, one holding a lone surrogate that JSON's escapes
+    admit, is kept nowhere. A create refuses one, but a stored body may still
+    hold one; neither database can store it, and no search can name it, since no
+    member a query parameter carries holds a lone surrogate: its percent-escapes
+    are decoded as UTF-8, invalid bytes replaced.
     """
 
     if value_type in _TEXT_TYPES:
-        return (value, None, None) if isinstance(value, str) else None
+        return (value, None, None) if isinstance(value, str) and _encodable(value) else None
     if value_type == "boolean":
         if isinstance(value, bool):
             return ("true" if value else "false", project_number(value), None)

@@ -119,8 +119,9 @@ PostgreSQL through the `dialect` fixture:
 - **The projection**, unit (`core/registry/tests/unit/test_rfq_search_projection.py`): the number
   map never decreases, and equal values project equal, over generated integers, floats and
   decimals spanning beyond binary64; overflowing values project to the infinities and NaN to no
-  number; each value type keeps exactly what its filter can pass; and a text's key is its
-  SHA-256, of 64 hex digits whatever its length.
+  number; each value type keeps exactly what its filter can pass, and a text UTF-8 cannot
+  encode, a lone surrogate, none; and a text's key is its SHA-256, of 64 hex digits whatever
+  its length.
 - **The cost**, a deterministic count rather than a timing, library integration over `Rfqs`:
   the evaluator the service is given (`Rfqs(..., evaluate=...)`) is the registry's own behind a
   counting spy ([`test-seams.md`, "Injected collaborators"](../../../docs/guidance/engineering/test-seams.md#injected-collaborators)); of open RFQs
@@ -133,16 +134,18 @@ PostgreSQL through the `dialect` fixture:
   infinities, a create whose commit never lands leaves no value, a requirement of the longest
   name is stored and found, and a text of 4,000 characters, beyond a PostgreSQL index entry, is
   stored, found and rebuilt; a stale marker rebuilds every stored RFQ in every state, a current
-  one changes no row, and a declaration reading an added requirement gains its rows with every
-  table's columns unchanged.
+  one changes no row, a rebuild over stored RFQs holding a region with a lone surrogate completes
+  with no row for it, and a search finds such an RFQ by the region beside it, and a declaration
+  reading an added requirement gains its rows with every table's columns unchanged.
 - **Search behaviour**, application integration through the typed client (`test_rfqs.py`,
   `test_rfq_search.py`'s startup cases, `test_rfq_takedown.py`): results, order and count equal the
   evaluator's over every open RFQ, a value beside a bound is found by that bound, `start_from`
   alone finds an RFQ stating no latest start, and a listing query beside RFQ search answers as
-  before; a registry started over stored RFQs whose values are unbuilt, and one restarted under a
-  replaced specification, hold every RFQ's values under the current declaration before any
-  request, and one started with RFQs off leaves them as they were; and the purge leaves no
-  search value of the RFQ it deletes.
+  before; a create holding a lone surrogate, in a region, the note, a requirement or a key, is refused
+  with `rfq_invalid` and nothing kept; a registry started over stored RFQs whose values are
+  unbuilt, and one restarted under a replaced specification, hold every RFQ's values under the
+  current declaration before any request, and one started with RFQs off leaves them as they
+  were; and the purge leaves no search value of the RFQ it deletes.
 - **The migration**, through the chain against real storage (`test_migrations.py`): a database
   holding RFQs upgrades to the revision adding the tables, gaining no search value and a marker
   with no ETag, its RFQs unchanged.

@@ -10,6 +10,7 @@ sequence spanning binary64's range and beyond it, under a fixed seed.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import random
 import sys
@@ -134,11 +135,23 @@ def test_each_value_type_keeps_what_its_filter_compares(value, value_type, colum
         ("NaN", "decimal_text"),
         ("2027-02-01", "utc_instant"),
         (8, "region"),
+        ("\ud800", "region"),
+        ("H1\udfff00", "string"),
     ],
     ids=lambda value: repr(value),
 )
 def test_a_value_its_filter_cannot_compare_is_kept_nowhere(value, value_type) -> None:
     assert project_value(value, value_type) is None
+
+
+def test_a_text_utf_8_cannot_encode_yields_no_row_beside_the_text_it_can() -> None:
+    body = json.loads('{"regions": ["\\ud800", "DE"], "node_count": 1}')
+
+    rows = search_rows(body, current_rfq_declaration().filters)
+
+    assert sorted(rows, key=repr) == sorted(
+        [("$.regions[*]", "DE", None, None), ("$.node_count", None, 1.0, None)], key=repr
+    )
 
 
 def test_a_body_yields_a_row_per_value_each_filter_path_resolves() -> None:
