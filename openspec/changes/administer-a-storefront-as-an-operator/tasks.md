@@ -67,7 +67,7 @@ a file its configuration names"). Touches `kit/identity` only.
 Delivers the shared storefront signer on the file form, which every storefront's
 composition root and in-pod CLI use (D10). Touches `core/storefront`.
 
-- [ ] 2.1 `IdentityConfig` in `core/storefront/src/core_storefront/identity_config.py`
+- [x] 2.1 `IdentityConfig` in `core/storefront/src/core_storefront/identity_config.py`
       gains `credential_file`, and `resolve_storefront_signer` reads it through section 1's
       reader in place of the environment variable; its refusal of any credential but
       `[Identity.principal]`'s is kept. Raise `core/storefront`'s lower bound on
@@ -75,10 +75,25 @@ composition root and in-pod CLI use (D10). Touches `core/storefront`.
       lock`). Verify by unit tests in `core/storefront/tests/unit/`: the signer is built
       from the named file; a file holding another key is refused naming the principal; a
       configuration naming no `credential_file` is refused naming the setting.
-- [ ] 2.2 Bump `core/storefront`'s version once for the change (minor), and verify with
+      Done: `IdentityConfig` holds `scheme`, `identifier` and an optional `credential_file`;
+      `resolve_storefront_signer(config)` takes no credential and refuses a configuration
+      naming none (`Identity.credential_file is required`) with the kit's
+      `CredentialFileError`, a `ValueError` as before. `core/storefront` already pins
+      `arkhai-kit-identity==0.9.0` (1.3) and was relocked there. Unit
+      (`core/storefront/tests/unit/test_identity_config.py`): built from the named file,
+      which neither `repr` nor the model's dump holds; another key's file refused naming the
+      principal; no `credential_file` refused naming the setting. `make test` in
+      `core/storefront`: passed. The signature change breaks the three storefronts' callers
+      until section 3 lands, so sections 2 and 3 ran pre-commit together and are committed
+      one after the other.
+- [x] 2.2 Bump `core/storefront`'s version once for the change (minor), and verify with
       `make check-version-bumps`.
-- [ ] 2.3 Verification: the `core/storefront` unit suite (`make test-core`), unit level,
+      Done in section 1 (1.3): 0.21.0 → 0.22.0, the minor this task plans.
+- [x] 2.3 Verification: the `core/storefront` unit suite (`make test-core`), unit level,
       and pre-commit. End-to-end: none alone; section 3's storefronts compose it.
+      Done: `make test` in `core/storefront` (unit and library integration), passed;
+      `change-workflow run pre-commit`, run over sections 2 and 3 together, passed. End-to-end:
+      none alone, as planned.
 
 ## 3. The three storefronts start from `credential_file`
 
