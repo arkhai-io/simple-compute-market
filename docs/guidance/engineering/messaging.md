@@ -6,7 +6,8 @@ tags: [engineering, messaging]
 
 How services sign, verify, and keep the messages they exchange: who signs, what a
 receiver trusts, the format a signature takes and what it covers, which fields a
-message carries, and how a message holding a secret or kept as evidence is stored.
+message carries, how a reader treats a report that is empty or absent, and how a
+message holding a secret or kept as evidence is stored.
 How a service's events reach other services is [Eventing](eventing.md).
 
 ## Messages are signed in both directions
@@ -41,6 +42,9 @@ another, and adding a grant means touching authentication. A document service, f
 example, verifies a user's signed identity token on every request alike; whether that
 user may edit a document is the edit operation's decision, made from the verified
 identity, and a read that needs no identity still refuses a forged token.
+The party a request acts as is the one its authentication established: a field of
+the body naming a user, an account, or a seller names what the request is about,
+never who is asking.
 
 ## A standard signature format over a bespoke frame
 
@@ -116,6 +120,20 @@ skip a check by a sender leaving a field out, and a fixed set of fields per kind
 what lets a format accept one spelling of each message. An operation on one order,
 for example, always names the order; a list of orders never carries an empty order
 field.
+
+## An empty report is a statement, and an absent one is not
+
+A field that reports what its sender checked — a list of problems, a set of
+warnings — is read in three states, never two. Present and empty, the sender checked
+and found nothing. Absent, the sender stated nothing
+([Omission states no commitment](adversarial-design.md#omission-states-no-commitment)),
+and a reader showing the report says it is not reported rather than showing it as
+empty. Present but not of the field's declared shape, `null` included, is a broken
+message, refused naming the field and never read as either of the others. A reader
+that takes an absent report as empty tells its user nothing is wrong about a sender
+that never looked. A kind of message that carries the report declares it required, so
+absence means a sender that does not carry it at all; a field that reports no
+finding, such as a label, may take a default.
 
 ## Values travel in canonical units
 
