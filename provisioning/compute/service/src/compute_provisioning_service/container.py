@@ -910,7 +910,9 @@ class Container(containers.DeclarativeContainer):
         lease_lifecycle=lease_lifecycle_service,
         job_executors=job_executor_table,
         components=status_components,
-        identity_resolver=providers.Object(lambda: resolve_identity_context(settings)),
+        # The startup step's own signer: the credential file is read once, and a
+        # status read never reopens it.
+        identity_resolver=identity_context.provider,
         event_delivery=event_delivery_worker,
         capacity_reservation_watchdog=capacity_reservation_watchdog,
     )

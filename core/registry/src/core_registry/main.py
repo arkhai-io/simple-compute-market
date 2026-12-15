@@ -1,13 +1,13 @@
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import injected_time
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from market_authenticated_requests import Unauthenticated, install
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
-from market_identity import Identity, create_signer
+from market_identity import Identity
+from market_identity.credential_file import load_credential_file
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from core_registry.api import admission
@@ -78,16 +78,11 @@ async def lifespan(app: FastAPI):
         scheme=settings.registry_authority_scheme,
         identifier=settings.registry_authority_identifier,
     )
-    credential = (
-        Path(settings.registry_authority_credential_file)
-        .read_text(encoding="utf-8")
-        .strip()
+    # Refuses a file that cannot be read or holds any key but the configured
+    # principal's, naming the path and the principal, never the credential.
+    registry_signer = load_credential_file(
+        settings.registry_authority_credential_file, expected_registry
     )
-    registry_signer = create_signer(expected_registry.scheme, credential)
-    if registry_signer.identity != expected_registry:
-        raise RuntimeError(
-            "registry authority credential does not match configured principal"
-        )
     # The replay store's own engine on the registry's database: the
     # application's SQLite engine shares one connection between its sessions,
     # and a replay step's transaction must not interleave with a request's.

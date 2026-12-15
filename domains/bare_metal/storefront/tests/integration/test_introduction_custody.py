@@ -51,7 +51,6 @@ from market_settlement_runtime import derive_obligation_ref
 from storefront_client import StorefrontClient, SyncStorefrontClient
 
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
-from arkhai_bare_metal_storefront.config import IDENTITY_CREDENTIAL_ENV
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.runtime import build_runtime_from_configuration
@@ -69,7 +68,6 @@ from storefront_configuration import (
     ADMIN,
     CONTACT_SECTION,
     SELLER,
-    SELLER_CREDENTIAL,
     SITE,
     SITE_ID,
     publishable_configuration,
@@ -128,12 +126,11 @@ def _configure(
     document: dict[str, Any] | None = None,
     secrets: str | None = None,
 ) -> None:
-    """Write the configuration files, migrate the database they name, and
-    supply the credential, as an operator does before ``serve``."""
+    """Write the configuration files, with the credential file they name, and
+    migrate the database, as an operator does before ``serve``."""
     document = _document(tmp_path) if document is None else document
     write_configuration(monkeypatch, tmp_path, document, secrets=secrets, custody_keyset=keyset)
     migrate_storefront_database(document["db_path"])
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
 
 
 def _app(

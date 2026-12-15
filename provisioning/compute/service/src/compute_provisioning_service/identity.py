@@ -1,15 +1,40 @@
-"""Marketplace identity composition for the provisioning authority."""
+"""Marketplace identity composition for the provisioning authority.
+
+The service's public principal and its callers' trust pins are ordinary
+configuration. Its signing credential is not: configuration names only the file
+holding it, ``identity.credential_file``, read once to build the signer.
+"""
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from market_identity import Identity, Signer, create_signer
+from market_identity import Identity, Signer
+from market_identity.credential_file import (
+    CredentialFileError,
+    load_credential_file,
+    refuse_retired_credential_variable,
+)
 
-IDENTITY_CREDENTIAL_ENV = "ARKHAI_IDENTITY_CREDENTIAL"
+from compute_provisioning_service.config import RetiredSettingsError
+
+CREDENTIAL_FILE_SETTING = "identity.credential_file"
+
+
+def refuse_retired_signing_variable(environ: Mapping[str, str] | None = None) -> None:
+    """Refuse an environment that still sets ``ARKHAI_IDENTITY_CREDENTIAL``.
+
+    The service signs only with the key ``identity.credential_file`` names, so the
+    variable, set even to nothing, is refused as a retired setting is, naming
+    that setting. ``environ`` is the process environment unless given.
+    """
+
+    try:
+        refuse_retired_credential_variable(environ)
+    except CredentialFileError as exc:
+        raise RetiredSettingsError(str(exc)) from None
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,12 +47,13 @@ class ProvisioningIdentityContext:
     storefront_site_id: str
 
 
-def resolve_identity_context(
-    settings: Any,
-    *,
-    environ: Mapping[str, str] | None = None,
-) -> ProvisioningIdentityContext:
-    """Resolve public principals and require a matching Secret-injected signer."""
+def resolve_identity_context(settings: Any) -> ProvisioningIdentityContext:
+    """Resolve the public principals and the signer the credential file holds.
+
+    Raises ``RuntimeError`` naming what is missing or wrong; a credential file
+    that cannot be read, or holds any key but ``identity``'s, is named by its
+    path and the principal, never by its content.
+    """
 
     identity = _principal(settings, "identity")
     storefront = _principal(settings, "storefront_identity")
@@ -40,18 +66,16 @@ def resolve_identity_context(
     storefront_site_id = str(source.get("storefront_site_id", "") or "").strip()
     if not storefront_site_id:
         raise RuntimeError("storefront_site_id is required")
-    environment = os.environ if environ is None else environ
-    credential = environment.get(IDENTITY_CREDENTIAL_ENV)
-    if credential is None or credential == "":
-        raise RuntimeError(f"{IDENTITY_CREDENTIAL_ENV} is required")
-    try:
-        signer = create_signer(identity.scheme, credential)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError("provisioning identity credential is invalid") from exc
-    if signer.identity != identity:
+    credential_file = str(source.get(CREDENTIAL_FILE_SETTING, "") or "").strip()
+    if not credential_file:
         raise RuntimeError(
-            "provisioning identity credential does not match identity.scheme/identifier"
+            f"{CREDENTIAL_FILE_SETTING} is required: the path of the file holding "
+            "the service's signing credential"
         )
+    try:
+        signer = load_credential_file(credential_file, identity)
+    except CredentialFileError as exc:
+        raise RuntimeError(str(exc)) from None
     return ProvisioningIdentityContext(
         signer=signer,
         storefront_principal=storefront,

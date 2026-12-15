@@ -16,9 +16,7 @@ differs so colocated local runs can still be steered independently.
 from __future__ import annotations
 
 import logging
-import os
 import stat
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +25,13 @@ from core_storefront.admission import (
     AUTHENTICATED_REQUESTS_SECTION,
     authenticated_requests_settings,
 )
-from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
+from core_storefront.identity_config import (
+    AdministratorConfigurationError,
+    AdministratorTrust,
+    IdentityConfig,
+    administrator_trust,
+    resolve_storefront_signer,
+)
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from market_alkahest import (
     AlkahestSettlementConfig,
@@ -185,9 +189,11 @@ def retired_address_book_problems(source: Dynaconf | None = None) -> list[str]:
 
 
 def resolve_identity_config() -> IdentityConfig:
-    """Load the public marketplace principal without reading its credential."""
+    """Load the public marketplace principal and the path of its credential file,
+    without reading the credential."""
     scheme_raw = str(settings.get("identity.scheme", "") or "")
     identifier = str(settings.get("identity.identifier", "") or "")
+    credential_file = settings.get("identity.credential_file")
     if not scheme_raw or not identifier:
         raise RuntimeError(
             "[identity].scheme and [identity].identifier are required",
@@ -196,6 +202,7 @@ def resolve_identity_config() -> IdentityConfig:
         config = IdentityConfig(
             scheme=IdentityScheme(scheme_raw),
             identifier=identifier,
+            credential_file=None if credential_file is None else str(credential_file),
         )
         config.principal
     except (TypeError, ValueError) as exc:
@@ -203,19 +210,38 @@ def resolve_identity_config() -> IdentityConfig:
     return config
 
 
-def resolve_admin_identities() -> TrustedIdentitySet:
-    """Load the ordered public principals trusted for admin requests."""
-    raw = settings.get("identity.admin_principals.identities")
-    if not isinstance(raw, (list, tuple)):
+ADMINISTRATORS_SECTION = "[identity.administrators]"
+
+
+def resolve_administrators() -> AdministratorTrust:
+    """The administrator subjects ``[identity.administrators.<subject>]`` names,
+    each with its ``principals``, admitted as configured.
+
+    An API-credits administrator holds no durable state: its subject names the old
+    and the new principal while both are to be admitted, and a principal is
+    admitted only while the configuration it started with names it.
+    """
+    raw = settings.get("identity.administrators")
+    if not raw or not hasattr(raw, "items"):
         raise RuntimeError(
-            "[identity.admin_principals].identities must contain 1-2 principals",
+            f"{ADMINISTRATORS_SECTION} must name at least one administrator subject, "
+            "each with its principals",
         )
+    subjects: dict[str, tuple[Identity, ...]] = {}
+    for subject, value in dict(raw).items():
+        principals = value.get("principals") if hasattr(value, "get") else None
+        if not isinstance(principals, (list, tuple)):
+            raise RuntimeError(f"{ADMINISTRATORS_SECTION}.{subject}.principals must be a list")
+        try:
+            subjects[str(subject)] = tuple(Identity.model_validate(item) for item in principals)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError(
+                f"{ADMINISTRATORS_SECTION}.{subject}.principals holds an invalid principal"
+            ) from exc
     try:
-        return TrustedIdentitySet(
-            identities=tuple(Identity.model_validate(value) for value in raw),
-        )
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("invalid storefront admin trust set") from exc
+        return administrator_trust(subjects, section=ADMINISTRATORS_SECTION)
+    except AdministratorConfigurationError as exc:
+        raise RuntimeError(str(exc)) from None
 
 
 def resolve_registry_authorities() -> dict[str, RegistryAuthorityTrust]:
@@ -267,14 +293,10 @@ def resolve_registry_authorities() -> dict[str, RegistryAuthorityTrust]:
     return resolved
 
 
-def resolve_identity_signer(
-    environ: Mapping[str, str] | None = None,
-) -> Signer:
-    """Resolve the env-only credential and require its public identity to match."""
-    credential = (environ or os.environ).get("ARKHAI_IDENTITY_CREDENTIAL")
-    if not credential:
-        raise RuntimeError("ARKHAI_IDENTITY_CREDENTIAL is required")
-    return resolve_storefront_signer(resolve_identity_config(), credential)
+def resolve_identity_signer() -> Signer:
+    """Build the signer from the file ``[identity] credential_file`` names,
+    refused unless the credential it holds signs as the configured principal."""
+    return resolve_storefront_signer(resolve_identity_config())
 
 
 def _validate_agent_id(raw: Any) -> str:

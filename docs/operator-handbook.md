@@ -1638,6 +1638,101 @@ How the VM and bare-metal storefront charts render an agent's configuration is
   which restores that release's own values, then correct the values before
   upgrading again.
 
+## Administering a storefront from an operator's machine
+
+An operator administers a VM or bare-metal storefront from their own machine with
+its CLI, `market-storefront` or `bare-metal-storefront`, signing with a key of
+their own rather than copying the storefront's out of its Secret. How the CLIs
+resolve the key is
+[storefront publication's configuration, "Administering from an operator's machine"](../openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine).
+
+1. **Generate the key**, in a directory only you can write, with the storefront's
+   CLI, installed from PyPI as the buyer's is (`uv tool install
+   arkhai-vms-storefront`, or `arkhai-bare-metal-storefront`), pinned to your
+   storefront's release as [the buyer quickstart](buyer-quickstart.md#1-install)
+   pins the buyer's:
+
+   ```bash
+   market-storefront administrator create-key \
+     --reference secret_file.v1:/srv/operator/arkhai-prod/administrator.key
+   ```
+
+   `bare-metal-storefront administrator create-key` is the same command. The key
+   is Ed25519. `keyring.v1:<service>/<entry>` generates it into the OS keyring
+   instead. The command refuses `environment.v1`, which is read-only, and a
+   reference that already holds a key, leaving it unchanged. It prints the key's
+   principal and the entry naming it, and nothing secret.
+2. **Pin the principal under an administrator subject of its own** in the
+   storefront's configuration, and upgrade the release. In the VM chart's values
+   it sits in the agent's `config`; in the bare-metal chart's, in `config`:
+
+   ```yaml
+   agents:
+     bob:
+       config:
+         Identity:
+           administrators:
+             alice:
+               principals:
+                 - {scheme: ed25519, identifier: <the printed principal>}
+   ```
+
+   On a VM storefront, whose administrators are durable subjects, a principal
+   added under an existing subject is admitted for nothing, and the storefront
+   reports it as `never_bound` (step 4). A bare-metal storefront's administrators
+   are configuration alone, so a principal under one of its subjects is admitted
+   as configured; a subject of its own still keeps each person's key removable on
+   its own.
+3. **Name the storefront and the key** in `$XDG_CONFIG_HOME/arkhai/storefront.toml`
+   on your machine: the storefront's URL, its principal, your key's scheme, and the
+   reference to your key.
+
+   ```toml
+   base_url = "https://vm.example.com:443"
+
+   [Identity.principal]
+   scheme     = "ed25519"
+   identifier = "<the storefront's principal>"
+
+   [Administrator]
+   scheme = "ed25519"
+
+   [Administrator.credential]
+   provider = "secret_file.v1"
+   locator  = "/srv/operator/arkhai-prod/administrator.key"
+   ```
+
+   `scheme` is the scheme your key signs in: `ed25519` for a key `create-key`
+   generated, `eip191` for an EIP-191 administrator key you already hold. A
+   reference names where a key is, not what kind it is, so the CLI refuses one
+   named without it.
+
+   The storefront's principal is the one its values pin as `Identity.principal`;
+   a configuration naming another storefront's is refused with a 421. Keep one
+   configuration directory per storefront and select it with `XDG_CONFIG_HOME`:
+   `XDG_CONFIG_HOME=~/.config/arkhai-prod market-storefront status`. The loader
+   also reads `STOREFRONT_*` variables over the files, so keep none set in the
+   shell you administer from.
+4. **Verify with `status`**, which prints the storefront's signed system status
+   as JSON, every field the storefront reports. A `403` means the storefront does
+   not hold your principal as an active administrator. Its `identity.inactive_configured` lists each configured
+   principal of a durable subject it holds inactive — a VM storefront's
+   administrators and service peers, a bare-metal storefront's service peers:
+   `never_bound`, a principal never bound to its subject, such as a second
+   person's key under an existing subject, which belongs under a subject of its
+   own; `not_active`, one bound and since retired, disabled or past its overlap. A storefront that does not report the list prints `null`
+   and a line saying so, which is not an empty list.
+
+Every administrator command then signs with your key: `pool-override`, `deals`,
+`publish` and `publish --dry-run`. A seller's commands sign as the storefront and
+run only in its pod, so with `[Administrator.credential]` configured they refuse
+before sending anything: `publish --abort-all`, `market-storefront escrow claim`
+and `escrow refund`, `market-storefront settlement contact redeliver`, and
+`bare-metal-storefront redeliver-introduction`. Run them in the pod, as
+`kubectl exec deploy/<storefront deployment> -- market-storefront escrow claim …`.
+Removing your subject's entry from the values ends your key's admission at the
+next start.
+
 ## Injected time
 
 Every service reads the time from one source its configuration names: wall time,
@@ -2080,3 +2175,55 @@ sequence:
 
   The service also gains the site ledger's unique index on a capacity bucket's
   host, which its v0.3.0 release left out.
+
+## Upgrading from marketplace 0.5.0
+
+A deployment under the charts upgrades with its values unchanged. Three changes
+reach a storefront or provisioning service whose configuration an operator writes
+by hand, and each refuses startup until it is made, so make them before the
+upgrade: under the charts' `Recreate` strategy a refusal is an outage until the
+configuration is fixed.
+
+- **The signing credential is read from a file.** `ARKHAI_IDENTITY_CREDENTIAL` is
+  retired: a VM, bare-metal or API-credit storefront, or the provisioning service,
+  started with it set refuses to start, naming `credential_file`. Write the
+  credential into a file the service's user can read, unset the variable, and name
+  the file's path in the service's configuration: `[Identity] credential_file` for
+  the VM and bare-metal storefronts, `[identity] credential_file` for the API-credit
+  storefront, and `identity.credential_file` in the provisioning service's profile.
+  The service reads it once, to build its signer, and refuses to start unless it
+  signs as the configured principal, naming the file and the principal. The charts
+  mount `identity.credentialSecret` as that file and render its path themselves.
+- **The API-credit storefront's administrators are subjects.**
+  `[identity.admin_principals]` is retired: a configuration stating it in any layer
+  refuses startup, naming `[identity.administrators.<subject>].principals`. Move
+  each administrator to a subject of its own, which names its one principal, or
+  its old and new principal while both are to be admitted during a key change:
+
+  ```toml
+  # refused
+  [identity.admin_principals]
+  identities = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+
+  # instead
+  [identity.administrators.storefront]
+  principals = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+  ```
+
+  The old principal of a key change stops being admitted at the first restart
+  whose configuration no longer names it.
+- **A principal belongs to one administrator subject.** A storefront whose
+  configuration names one principal under two `[Identity.administrators.<subject>]`
+  subjects refuses to start, naming the principal and both subjects. The VM
+  storefront started such a configuration under 0.5.0 when at most one of the
+  subjects had bound the principal; remove it from the subject it does not belong
+  to. Bare metal refused it under 0.5.0, as more principals than it admitted in all,
+  and admits any number of subjects, each with its own one or two principals.
+
+A configured principal that durable state does not hold as active — a second key
+added to a VM administrator's existing subject, or a principal left in
+configuration after its rotation — is warned about at startup and listed on
+the signed status read as `identity.inactive_configured`
+([`storefront-publication`'s configuration, "System status"](../openspec/specs/storefront-publication/configuration.md#system-status)).
+It never stops startup, and it was never admitted: configuration seeds a subject
+once and never adds a principal to it.

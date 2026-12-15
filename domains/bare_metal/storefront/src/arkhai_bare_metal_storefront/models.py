@@ -9,7 +9,11 @@ from arkhai_bare_metal import (
     BareMetalResult,
     BareMetalReceipt,
 )
-from core_storefront.models.system_models import LoopStatus, ProjectionFamilyStatus
+from core_storefront.models.system_models import (
+    IdentityReportStatus,
+    LoopStatus,
+    ProjectionFamilyStatus,
+)
 from market_identity import Identity
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
@@ -95,6 +99,17 @@ class BareMetalHealthResponse(BaseModel):
     # ``rekey`` (``primary_key_id``, and ``keys``, each key's held contacts);
     # administrator status only.
     introduction_custody: dict[str, object] | None = None
+
+
+class BareMetalSystemStatusResponse(BareMetalHealthResponse):
+    """``GET /api/v1/system/status``, the signed status read.
+
+    ``identity`` is required here and absent from the liveness probes, which are
+    unauthenticated: it lists each configured service-peer principal durable
+    state does not hold as active, an empty list when there is none.
+    """
+
+    identity: IdentityReportStatus
 
 
 class BareMetalFulfillmentResponse(BaseModel):

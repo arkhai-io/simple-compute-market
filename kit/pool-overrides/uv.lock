@@ -53,7 +53,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -67,12 +67,12 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.9.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-pool-overrides"
-version = "0.4.1"
+version = "0.4.2"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -91,7 +91,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-identity", specifier = "==0.8.0" },
+    { name = "arkhai-kit-identity", specifier = "==0.9.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-kit-site-client" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -126,7 +126,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-site-client"
-version = "0.14.1"
+version = "0.14.2"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -136,7 +136,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_site_client-0.14.1-py3-none-any.whl" },
+    { path = "arkhai_kit_site_client-0.14.2-py3-none-any.whl" },
 ]
 
 [[package]]

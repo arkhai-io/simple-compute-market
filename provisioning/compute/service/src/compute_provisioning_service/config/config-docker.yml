@@ -22,7 +22,7 @@ management_vars_path: "/opt/domains/vms/provisioning/iac/ansible/inventory/manag
 #   PROVISIONING_STOREFRONT_IDENTITY__IDENTIFIER
 #   PROVISIONING_ADMIN_IDENTITY__SCHEME
 #   PROVISIONING_ADMIN_IDENTITY__IDENTIFIER
-# The service signer credential is injected separately through the
-# ARKHAI_IDENTITY_CREDENTIAL Secret environment boundary.
+# The service signer credential is a file mounted into the container, its path
+# named by identity.credential_file in the deployment's profile.
 storefront_url: "http://bob-storefront:8001"
 storefront_site_id: "default"

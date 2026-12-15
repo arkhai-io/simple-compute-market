@@ -20,6 +20,16 @@
 #                              /home/appuser/.ssh/id_ed25519, never carrying it.
 #   ./keys/id_ed25519        — private key authorized on every KVM host the
 #                              host definitions document declares.
+#   storefront credential    — a file holding only the storefront's signing
+#                              credential, mounted at
+#                              /var/run/secrets/arkhai/storefront-identity/credential,
+#                              the path config.seller.toml names as
+#                              [Identity] credential_file.
+#   provisioning credential  — a file holding only the provisioning authority's
+#                              signing credential, mounted at
+#                              /var/run/secrets/arkhai/provisioning-identity/credential,
+#                              which the seller profile's identity.credential_file
+#                              names.
 #
 # Required images (run `make build-seller` from the repo root):
 #   arkhai:storefront
@@ -38,6 +48,12 @@
 #                              bind-mount source would be created as a directory.
 #   SELLER_HOST_DEFINITIONS  — required: path to the host definitions document,
 #                              for the same reason.
+#   SELLER_IDENTITY_CREDENTIAL_FILE
+#                            — required: path to the storefront's credential file,
+#                              for the same reason.
+#   SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE
+#                            — required: path to the provisioning authority's
+#                              credential file, for the same reason.
 #   SELLER_CONFIG_PATH       — optional: path to seller TOML (default: ../config.seller.toml,
 #                              i.e. ./config.seller.toml relative to the project root)
 
@@ -91,10 +107,9 @@ services:
     depends_on:
       seller-storefront-data-init:
         condition: service_completed_successfully
-    env_file:
-      - ${SELLER_IDENTITY_ENV_FILE:?set marketplace signer credential environment file}
     volumes:
       - ${SELLER_CONFIG_PATH:-../config.seller.toml}:/etc/arkhai/storefront.toml:ro
+      - ${SELLER_IDENTITY_CREDENTIAL_FILE:?set the path to the storefront's signing credential file}:/var/run/secrets/arkhai/storefront-identity/credential:ro
       - seller-storefront-data:/app/src/market_storefront/data/storefront
       - zerotier-seller:/var/lib/zerotier-one
     restart: unless-stopped
@@ -112,20 +127,23 @@ services:
     depends_on:
       seller-provisioning-data-init:
         condition: service_completed_successfully
-    env_file:
-      - ${SELLER_PROVISIONING_IDENTITY_ENV_FILE:?set provisioning signer credential environment file}
     environment:
       - ACTIVE_PROFILES=seller
-      - PROVISIONING_IDENTITY__PRINCIPAL__SCHEME=${SELLER_PROVISIONING_IDENTITY_SCHEME:?set provisioning public identity scheme}
-      - PROVISIONING_IDENTITY__PRINCIPAL__IDENTIFIER=${SELLER_PROVISIONING_IDENTITY_IDENTIFIER:?set provisioning public identity identifier}
-      - 'PROVISIONING_STOREFRONT_IDENTITY__PRINCIPALS=[{"scheme":"${SELLER_IDENTITY_SCHEME:?set storefront public identity scheme}","identifier":"${SELLER_IDENTITY_IDENTIFIER:?set storefront public identity identifier}"}]'
+      # Each identifier is quoted, as the loader reads a variable's value as TOML
+      # and would read an unquoted 0x-prefixed EIP-191 identifier as a number.
+      - PROVISIONING_IDENTITY__SCHEME=${SELLER_PROVISIONING_IDENTITY_SCHEME:?set provisioning public identity scheme}
+      - 'PROVISIONING_IDENTITY__IDENTIFIER="${SELLER_PROVISIONING_IDENTITY_IDENTIFIER:?set provisioning public identity identifier}"'
+      - PROVISIONING_STOREFRONT_IDENTITY__SCHEME=${SELLER_IDENTITY_SCHEME:?set storefront public identity scheme}
+      - 'PROVISIONING_STOREFRONT_IDENTITY__IDENTIFIER="${SELLER_IDENTITY_IDENTIFIER:?set storefront public identity identifier}"'
       - PROVISIONING_STOREFRONT_SITE_ID=default
       - PROVISIONING_HOST_DEFINITIONS_PATH=/run/config/host-definitions.yaml
-      - 'PROVISIONING_ADMIN_IDENTITY__PRINCIPALS=[{"scheme":"${SELLER_PROVISIONING_ADMIN_IDENTITY_SCHEME:?set provisioning admin public identity scheme}","identifier":"${SELLER_PROVISIONING_ADMIN_IDENTITY_IDENTIFIER:?set provisioning admin public identity identifier}"}]'
+      - PROVISIONING_ADMIN_IDENTITY__SCHEME=${SELLER_PROVISIONING_ADMIN_IDENTITY_SCHEME:?set provisioning admin public identity scheme}
+      - 'PROVISIONING_ADMIN_IDENTITY__IDENTIFIER="${SELLER_PROVISIONING_ADMIN_IDENTITY_IDENTIFIER:?set provisioning admin public identity identifier}"'
     volumes:
       - seller-provisioning-data:/app/data
       - ${SELLER_SSH_PRIVKEY:?set the path to the KVM-host SSH private key}:/home/appuser/.ssh/id_ed25519:ro
       - ${SELLER_HOST_DEFINITIONS:?set the path to the host definitions document}:/run/config/host-definitions.yaml:ro
+      - ${SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE:?set the path to the provisioning authority's signing credential file}:/var/run/secrets/arkhai/provisioning-identity/credential:ro
     restart: unless-stopped
 
 volumes:

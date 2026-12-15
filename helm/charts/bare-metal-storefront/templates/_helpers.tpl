@@ -194,6 +194,38 @@ Naming both sources is refused, as is a source without its key.
 {{- end -}}
 
 {{/*
+Where the signing credential Secret key mounts, the file the derived
+`Identity.credential_file` names.
+*/}}
+{{- define "bare-metal-storefront.credentialFile" -}}/var/run/secrets/arkhai/storefront-identity/credential{{- end -}}
+
+{{/*
+`bare-metal-storefront.deriveCredentialFile`: set `Identity.credential_file` in
+`cfg`, in place, to the file the chart mounts `identity.credentialSecret`'s key
+as; where `cfg` states another path, refuse it naming both. The path is derived
+from the mount rather than configured beside it, so the two cannot disagree: a
+path naming no mounted file would refuse the storefront's start. Keys are matched
+in any spelling, as the loader matches them.
+Argument: dict with `root` (the chart root) and `cfg` (the configuration, nulls
+removed).
+*/}}
+{{- define "bare-metal-storefront.deriveCredentialFile" -}}
+{{- $file := include "bare-metal-storefront.credentialFile" .root -}}
+{{- $identityKey := include "bare-metal-storefront.foldedKey" (dict "doc" .cfg "name" "identity") | default "Identity" -}}
+{{- $identity := index .cfg $identityKey | default dict -}}
+{{- $pathKey := include "bare-metal-storefront.foldedKey" (dict "doc" $identity "name" "credential_file") -}}
+{{- if $pathKey -}}
+  {{- $stated := toString (index $identity $pathKey) -}}
+  {{- if ne $stated $file -}}
+    {{- fail (printf "bare-metal storefront config %s.%s %q differs from %q, where the chart mounts its identity.credentialSecret; state that path or none" $identityKey $pathKey $stated $file) -}}
+  {{- end -}}
+{{- else -}}
+  {{- $_ := set $identity "credential_file" $file -}}
+  {{- $_ := set .cfg $identityKey $identity -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Where the CA bundle mounts, the file the derived ca_bundle_path names.
 */}}
 {{- define "bare-metal-storefront.caBundleDirectory" -}}/etc/arkhai/ca{{- end -}}
@@ -255,31 +287,29 @@ check test pod, so the two cannot drift: the container's environment, the
 configuration, overlay, address-book, and CA-bundle mounts, and their volumes.
 Each takes the chart root and renders list items at column zero.
 
-`bare-metal-storefront.env`: XDG_CONFIG_HOME and the signing credential, neither
-a storefront setting: XDG_CONFIG_HOME selects the configuration loaded, and the
-credential must be kept from the loader. Every other value, the payments key and
-the CA bundle's path among them, is in a mounted file.
+`bare-metal-storefront.env`: XDG_CONFIG_HOME alone, which selects the
+configuration loaded and is no storefront setting. Every other value, the signing
+credential, the payments key and the CA bundle's path among them, is in a mounted
+file.
 */}}
 {{- define "bare-metal-storefront.env" -}}
 - name: XDG_CONFIG_HOME
   value: /etc
-- name: ARKHAI_IDENTITY_CREDENTIAL
-  valueFrom:
-    secretKeyRef:
-      name: {{ required "bare-metal storefront identity.credentialSecret.name is required" .Values.identity.credentialSecret.name | quote }}
-      key: {{ required "bare-metal storefront identity.credentialSecret.key is required" .Values.identity.credentialSecret.key | quote }}
 {{- end -}}
 
 {{/*
-`bare-metal-storefront.configMounts`: storefront.json, the Secret overlay when
-`secret` names one, the Alkahest address book when one is named, and the CA
-bundle when one is named, each read-only.
+`bare-metal-storefront.configMounts`: storefront.json, the signing credential,
+the Secret overlay when `secret` names one, the Alkahest address book when one is
+named, and the CA bundle when one is named, each read-only.
 */}}
 {{- define "bare-metal-storefront.configMounts" -}}
 {{- $bundle := include "bare-metal-storefront.caBundle" . | fromJson -}}
 - name: config
   mountPath: /etc/arkhai/storefront.json
   subPath: storefront.json
+  readOnly: true
+- name: storefront-identity
+  mountPath: {{ include "bare-metal-storefront.credentialFile" . | dir | quote }}
   readOnly: true
 {{- if .Values.secret.secretName }}
 - name: secrets
@@ -311,6 +341,12 @@ bundle when one is named, each read-only.
     items:
       - key: storefront.json
         path: storefront.json
+- name: storefront-identity
+  secret:
+    secretName: {{ required "bare-metal storefront identity.credentialSecret.name is required" .Values.identity.credentialSecret.name | quote }}
+    items:
+      - key: {{ required "bare-metal storefront identity.credentialSecret.key is required" .Values.identity.credentialSecret.key | quote }}
+        path: {{ include "bare-metal-storefront.credentialFile" . | base | quote }}
 {{- if .Values.secret.secretName }}
 - name: secrets
   secret:
@@ -480,6 +516,7 @@ site bound to it trusted through a service peer naming its principal. */ -}}
   {{- end -}}
 {{- end -}}
 {{- include "bare-metal-storefront.deriveCaBundlePath" (dict "root" . "cfg" $cfg) -}}
+{{- include "bare-metal-storefront.deriveCredentialFile" (dict "root" . "cfg" $cfg) -}}
 {{- /* JSON, not YAML: Helm's YAML encoder leaves a string bare unless it
 would read back as a 64-bit number, so a 160-bit EVM address is emitted
 unquoted and a YAML loader reads it as an integer. JSON quotes every string. */ -}}

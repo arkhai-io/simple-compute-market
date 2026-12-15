@@ -3,9 +3,9 @@
 Public values come from an operator's ``storefront.toml`` and, under Helm, the
 chart-rendered ``storefront.json``; environment-specific secrets come from
 ``storefront.secrets.toml`` or an approved environment Secret, which win over
-both. Marketplace signing material is never loaded into Dynaconf:
-``ARKHAI_IDENTITY_CREDENTIAL`` is resolved at the composition root and passed
-directly to the identity signer factory.
+both. Marketplace signing material is never loaded into Dynaconf: the settings
+name only the path of its file, ``[Identity] credential_file``, which the
+composition root reads once to build the signer.
 
 Wallet and chain tables are EVM-mechanism configuration. Alkahest call sites
 read them through the explicit ``get_evm_wallet_*`` helpers only after that mechanism is selected.
@@ -14,7 +14,6 @@ read them through the explicit ``get_evm_wallet_*`` helpers only after that mech
 from __future__ import annotations
 
 import logging
-import os
 import warnings
 from typing import Any
 
@@ -22,6 +21,14 @@ from arkhai_vms_negotiation.amounts import BASIS_POINTS, multiplier_floor
 from core_storefront.admission import (
     AUTHENTICATED_REQUESTS_SECTION,
     authenticated_requests_settings,
+)
+from core_storefront.administrator_signing import (
+    AdministratorConfig,
+    AdministratorSigning,
+    administrator_config,
+    administrator_signing,
+    refuse_seller_command,
+    seller_signer,
 )
 from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
@@ -61,7 +68,6 @@ logger = logging.getLogger(__name__)
 
 
 DEFAULT_AGENT_ID = "root_agent"
-IDENTITY_CREDENTIAL_ENV = "ARKHAI_IDENTITY_CREDENTIAL"
 _DEFAULTS_FILE = DEFAULTS_FILE
 
 
@@ -570,15 +576,15 @@ class IdentityConfigDeclaration(BaseModel):
     Not used to parse the section at runtime; the parsers above do that and
     use the same identity models for each principal. It declares the keys the
     section may hold, all public, so a chart's generated values schema refuses
-    anything else under ``Identity`` — private identity material arrives only
-    through ``ARKHAI_IDENTITY_CREDENTIAL``. A key the parsers gain must be
-    added here, or the values schema refuses it; see
-    docs/development/DEPLOYMENT_AND_CONFIG.md.
+    anything else under ``Identity`` — private identity material stays in the
+    file ``credential_file`` names. A key the parsers gain must be added here, or
+    the values schema refuses it; see docs/development/DEPLOYMENT_AND_CONFIG.md.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    principal: IdentityConfig | None = None
+    principal: Identity | None = None
+    credential_file: str | None = None
     administrators: dict[str, AdministratorDeclaration] = Field(default_factory=dict)
     service_peers: dict[str, ServicePeerDeclaration] = Field(default_factory=dict)
 
@@ -734,7 +740,8 @@ def get_service_peer_configs(
 
 
 def get_identity_config(source: Dynaconf | None = None) -> IdentityConfig:
-    """Resolve the current public marketplace principal without its credential."""
+    """Resolve the public marketplace principal and the path of its credential
+    file, without reading the credential."""
 
     active = settings if source is None else source
     principal_raw = active.get("identity.principal") or {}
@@ -746,25 +753,58 @@ def get_identity_config(source: Dynaconf | None = None) -> IdentityConfig:
         raise ValueError(
             "identity.principal is required and must be canonical"
         ) from exc
+    credential_file = active.get("identity.credential_file")
     return IdentityConfig(
         scheme=IdentityScheme(principal.scheme),
         identifier=principal.identifier,
+        credential_file=None if credential_file is None else str(credential_file),
     )
 
 
-def resolve_marketplace_signer(
-    source: Dynaconf | None = None,
-    *,
-    credential: bytes | str | None = None,
-) -> Signer:
-    """Build the configured signer from the dedicated Secret boundary."""
+def resolve_marketplace_signer(source: Dynaconf | None = None) -> Signer:
+    """Build the configured signer from its credential file, refused unless the
+    credential signs as ``[Identity.principal]``."""
 
-    secret = (
-        os.environ.get(IDENTITY_CREDENTIAL_ENV) if credential is None else credential
+    return resolve_storefront_signer(get_identity_config(source))
+
+
+def get_administrator_config(source: Dynaconf | None = None) -> AdministratorConfig:
+    """Resolve the CLI's client-only ``[Administrator]`` section, in any case.
+
+    An operator's own configuration states it, naming their credential; a
+    storefront's never does, and its chart's values schema refuses the section,
+    so the server reads nothing from it.
+    """
+
+    active = settings if source is None else source
+    return administrator_config(active.get("administrator"))
+
+
+def resolve_administrator_signing(source: Dynaconf | None = None) -> AdministratorSigning:
+    """The signer an administrator command sends with, and the storefront whose
+    answers it accepts."""
+
+    return administrator_signing(
+        get_identity_config(source), get_administrator_config(source)
     )
-    if secret is None or secret == "" or secret == b"":
-        raise ValueError(f"{IDENTITY_CREDENTIAL_ENV} is required")
-    return resolve_storefront_signer(get_identity_config(source), secret)
+
+
+def resolve_seller_signer(command: str, source: Dynaconf | None = None) -> Signer:
+    """The storefront's own signer for the seller command ``command``, refused
+    where ``[Administrator.credential]`` names an operator's credential."""
+
+    return seller_signer(
+        get_identity_config(source), get_administrator_config(source), command=command
+    )
+
+
+def refuse_seller_command_in_operator_mode(
+    command: str, source: Dynaconf | None = None
+) -> None:
+    """Refuse the seller command ``command`` where ``[Administrator.credential]``
+    names an operator's credential, reading nothing else."""
+
+    refuse_seller_command(get_administrator_config(source), command=command)
 
 
 # ---------------------------------------------------------------------------

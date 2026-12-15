@@ -83,6 +83,14 @@ Resolve the ConfigMap name for the production config profile.
 {{- end }}
 
 {{/*
+Where the signer credential Secret's key is mounted. The rendered profile names
+it as identity.credential_file, so the two cannot disagree.
+*/}}
+{{- define "provisioning.credentialFile" -}}
+/var/run/secrets/arkhai/provisioning-identity/credential
+{{- end }}
+
+{{/*
 PVC name backing the provisioning service's SQLite DB. Stable
 across releases so reinstalls rebind existing lease state.
 */}}

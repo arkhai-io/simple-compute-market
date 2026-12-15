@@ -109,6 +109,10 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
         # incomplete without one, so the whole entry belongs in the storefront's
         # secret overlay and none is accepted here.
         "disputecredential": False,
+        # `[Administrator]` references an operator's own credential, on the
+        # operator's machine; the storefront reads nothing from it, so a
+        # deployment stating it is a mistake, refused here.
+        "administrator": False,
         "identity": model_fragment(IdentityConfigDeclaration, role=role),
         "introduction_custody": model_fragment(
             IntroductionCustodyConfigDeclaration, role=role

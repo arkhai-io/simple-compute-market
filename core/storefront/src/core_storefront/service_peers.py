@@ -32,6 +32,7 @@ from core_storefront.auth import AuthError
 from core_storefront.identity_authority import (
     SERVICE_PEER_AUTHORITY,
     IdentitySubjectStatus,
+    InactiveConfiguredPrincipal,
     StorefrontIdentityAuthority,
 )
 
@@ -85,17 +86,21 @@ def require_one_service_peer_per_site(
 
 def seed_service_peers(
     db_path: str, peers: ServicePeerConfigs, *, now: int | None = None
-) -> None:
-    """Write each configured service peer into durable identity state, idempotently.
+) -> tuple[InactiveConfiguredPrincipal, ...]:
+    """Write each configured service peer into durable identity state, idempotently,
+    and return every configured principal durable state does not hold as active.
 
     A peer seen for the first time needs exactly one configured principal, its
     primary. A peer already seeded keeps its durable principals, which may have
     rotated since; its configuration must still name its role and site and cover
-    every principal durable state holds active.
+    every principal durable state holds active. A configured principal beyond
+    those, never bound to the peer or bound but not active, is admitted for
+    nothing and returned, never activated.
     """
 
     timestamp = injected_time.now() if now is None else now
     authority = StorefrontIdentityAuthority(db_path)
+    inactive: list[InactiveConfiguredPrincipal] = []
     for peer_id, (role, site_id, principals) in peers.items():
         try:
             status = authority.status(
@@ -132,6 +137,8 @@ def seed_service_peers(
             raise AuthError(
                 "Service-peer config does not cover durable active identities"
             )
+        inactive.extend(status.inactive_configured(principals.identities, now=timestamp))
+    return tuple(inactive)
 
 
 def _site_peer_status(
@@ -305,10 +312,28 @@ class ServicePeerTrust:
         """The configured service peers this trust was built from."""
         return self._peers
 
-    def seed(self, *, now: int | None = None) -> None:
-        """Seed the configured peers into durable state, then load them."""
-        seed_service_peers(self._db_path, self._peers, now=now)
+    def seed(self, *, now: int | None = None) -> tuple[InactiveConfiguredPrincipal, ...]:
+        """Seed the configured peers into durable state, then load them; return
+        every configured principal durable state does not hold as active."""
+        inactive = seed_service_peers(self._db_path, self._peers, now=now)
         self.reload()
+        return inactive
+
+    def inactive_configured(self, *, now: int) -> tuple[InactiveConfiguredPrincipal, ...]:
+        """Every configured peer principal the loaded records do not hold as
+        active at ``now``, read from memory, never SQLite.
+
+        A peer whose site the trust cannot answer for authenticates nothing, and
+        its reason is the trust's refusal, so it contributes no entry; nor does
+        any peer while the trust holds nothing.
+        """
+        sites = self._sites or {}
+        inactive: list[InactiveConfiguredPrincipal] = []
+        for peer_id, (_role, site_id, principals) in sorted(self._peers.items()):
+            status = sites.get(site_id)
+            if isinstance(status, IdentitySubjectStatus) and status.subject == peer_id:
+                inactive.extend(status.inactive_configured(principals.identities, now=now))
+        return tuple(inactive)
 
     def reload(self) -> None:
         """Read every configured site's peer records from durable state.

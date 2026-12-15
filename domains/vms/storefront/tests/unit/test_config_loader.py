@@ -186,38 +186,18 @@ def test_public_identity_defaults_do_not_include_secret_or_wallet_values():
     assert s.integrations.gemini_api_key == ""
 
 
-def _identity_source(principal):
+def test_the_identity_config_carries_the_credential_files_path_not_its_content():
+    """The settings name the file; the signer, built from it by
+    ``core_storefront.identity_config``, is the only reader of its content."""
+    principal = create_signer("ed25519", b"\x01" * 32).identity
     source = Dynaconf(environments=False)
     source.set("identity.principal", principal.model_dump(mode="json"))
-    return source
+    source.set("identity.credential_file", "/run/secrets/storefront.credential")
 
+    config = agent_config.get_identity_config(source)
 
-def test_resolve_marketplace_signer_matches_public_ed25519_principal(monkeypatch):
-    credential = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
-    principal = create_signer("ed25519", credential).identity
-    monkeypatch.setenv(agent_config.IDENTITY_CREDENTIAL_ENV, credential)
-
-    signer = agent_config.resolve_marketplace_signer(_identity_source(principal))
-
-    assert signer.identity == principal
-
-
-def test_resolve_marketplace_signer_rejects_mismatched_credential():
-    expected = create_signer("ed25519", b"\x01" * 32).identity
-
-    with pytest.raises(ValueError, match="does not match"):
-        agent_config.resolve_marketplace_signer(
-            _identity_source(expected),
-            credential=b"\x02" * 32,
-        )
-
-
-def test_resolve_marketplace_signer_requires_secret_boundary(monkeypatch):
-    principal = create_signer("ed25519", b"\x01" * 32).identity
-    monkeypatch.delenv(agent_config.IDENTITY_CREDENTIAL_ENV, raising=False)
-
-    with pytest.raises(ValueError, match=agent_config.IDENTITY_CREDENTIAL_ENV):
-        agent_config.resolve_marketplace_signer(_identity_source(principal))
+    assert config.principal == principal
+    assert config.credential_file == "/run/secrets/storefront.credential"
 
 
 def test_public_administrator_binding_is_scheme_tagged():

@@ -35,7 +35,11 @@
         "pool_definitions_path": false,
         "host_definitions_path": false,
         "capacity_definitions_path": false,
-        "playbook_path": false
+        "playbook_path": false,
+        "identity": {
+          "type": "object",
+          "properties": {"credential_file": false}
+        }
       }
     },
     "definitions": {

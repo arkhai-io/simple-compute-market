@@ -17,9 +17,8 @@ makes at startup (docs/guidance/engineering/configuration.md, "The configuration
 system carries every value"). See docs/development/DEPLOYMENT_AND_CONFIG.md for
 how the storefronts' files are mounted.
 
-The signing credential never enters these settings. ``ARKHAI_IDENTITY_CREDENTIAL``
-is read by the composition root and handed to the signer factory alone, and the
-override layer's prefix does not match it.
+The signing credential never enters these settings: ``[Identity] credential_file``
+names the file holding it, which is read only to build the signer.
 
 Keys are the ones the VM storefront uses for the same concepts. Section and key
 names are read in any case, as Dynaconf reads them; the names inside a table
@@ -32,14 +31,26 @@ wrote; a chart's generated values schema is what refuses a misspelled key.
 from __future__ import annotations
 
 import functools
-import os
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
 from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION, authenticated_requests_settings
-from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
+from core_storefront.administrator_signing import (
+    AdministratorConfig,
+    AdministratorSigning,
+    administrator_signing,
+    refuse_seller_command,
+    seller_signer,
+)
+from core_storefront.identity_config import (
+    AdministratorConfigurationError,
+    AdministratorTrust,
+    IdentityConfig,
+    administrator_trust,
+    resolve_storefront_signer,
+)
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from core_storefront.service_peers import ServicePeerConfigs
 from dynaconf import Dynaconf
@@ -71,8 +82,6 @@ from pydantic import (
 #: The environment override layer's prefix and its nesting separator.
 ENVVAR_PREFIX = "STOREFRONT"
 ENVVAR_SEPARATOR = "__"
-#: The one secret the storefront reads from its environment, outside its settings.
-IDENTITY_CREDENTIAL_ENV = "ARKHAI_IDENTITY_CREDENTIAL"
 
 _DEFAULTS_FILE = Path(__file__).with_name("settings.toml")
 #: How many poll intervals an unstated source-confirmation window spans.
@@ -160,11 +169,12 @@ class ServicePeerSettings(_Section):
 
 
 class StorefrontIdentitySettings(_Section):
-    """``[Identity]``: the storefront's own public principal, its administrators,
-    and the service peers its sites are trusted through. Private identity
-    material arrives only through ``ARKHAI_IDENTITY_CREDENTIAL``."""
+    """``[Identity]``: the storefront's own public principal, the path of the file
+    holding its signing credential, its administrators, and the service peers its
+    sites are trusted through. The credential itself is never a setting."""
 
     principal: Principal | None = None
+    credential_file: str | None = None
     administrators: dict[str, AdministratorSettings] = Field(default_factory=dict)
     service_peers: dict[str, ServicePeerSettings] = Field(default_factory=dict)
 
@@ -385,6 +395,15 @@ class BareMetalStorefrontSettings(_Section):
     authenticated_requests: AuthenticatedRequestsSettings = Field(
         default_factory=AuthenticatedRequestsSettings
     )
+    #: A CLI's client-only ``[Administrator]``: the operator's own credential,
+    #: on the operator's machine. The server reads nothing from it, and the
+    #: chart's values schema refuses it.
+    administrator: AdministratorConfig = Field(default_factory=AdministratorConfig)
+
+    @field_validator("administrator", mode="before")
+    @classmethod
+    def _administrator_in_any_case(cls, value: Any) -> Any:
+        return {} if value is None else _lowered(value)
 
     @field_validator("authenticated_requests", mode="before")
     @classmethod
@@ -419,33 +438,60 @@ class BareMetalStorefrontSettings(_Section):
         """The storefront's public URL, ``base_url``, without a trailing slash."""
         return self.base_url.rstrip("/")
 
-    def signer(self, credential: bytes | str) -> Signer:
-        """The storefront's marketplace signer, from ``[Identity.principal]`` and
-        the credential, refused unless the credential owns that principal."""
+    def identity_config(self) -> IdentityConfig:
+        """The storefront's ``[Identity.principal]`` and the path of its
+        credential file."""
         principal = self.identity.principal
         if principal is None:
             raise BareMetalConfigurationError(
                 "[Identity.principal] is required: the storefront's public principal"
             )
-        return resolve_storefront_signer(
-            IdentityConfig(scheme=principal.scheme, identifier=principal.identifier),
-            credential,
+        return IdentityConfig(
+            scheme=principal.scheme,
+            identifier=principal.identifier,
+            credential_file=self.identity.credential_file,
         )
 
-    def administrator_principals(self) -> TrustedIdentitySet:
-        """Every principal ``[Identity.administrators]`` names, one or two in all."""
-        principals = [
-            principal
-            for subject in self.identity.administrators.values()
-            for principal in subject.principals
-        ]
+    def signer(self) -> Signer:
+        """The storefront's marketplace signer, from ``[Identity.principal]`` and
+        the file ``[Identity] credential_file`` names, refused unless the
+        credential it holds owns that principal."""
+        return resolve_storefront_signer(self.identity_config())
+
+    def administrator_signing(self) -> AdministratorSigning:
+        """What an administrator command signs with: the operator's credential
+        ``[Administrator.credential]`` names, else the storefront's own; either
+        way accepting only answers ``[Identity.principal]`` signs."""
+        return administrator_signing(self.identity_config(), self.administrator)
+
+    def seller_signer(self, command: str) -> Signer:
+        """The storefront's own signer for the seller command ``command``,
+        refused where ``[Administrator.credential]`` names an operator's
+        credential."""
+        return seller_signer(self.identity_config(), self.administrator, command=command)
+
+    def refuse_seller_command(self, command: str) -> None:
+        """Refuse the seller command ``command`` where ``[Administrator.credential]``
+        names an operator's credential, for a command that does other work first."""
+        refuse_seller_command(self.administrator, command=command)
+
+    def administrator_trust(self) -> AdministratorTrust:
+        """The administrators ``[Identity.administrators]`` names, any number of
+        subjects of one or two principals each, admitted as configured.
+
+        A bare-metal administrator holds no durable state: its subject names the
+        old and the new principal while both are to be admitted, and a principal
+        is admitted only while the configuration it started with names it.
+        """
         try:
-            return TrustedIdentitySet(identities=tuple(principals))
-        except ValidationError:
-            raise BareMetalConfigurationError(
-                "[Identity.administrators] must name one or two distinct principals "
-                "in all"
-            ) from None
+            return administrator_trust(
+                {
+                    subject: tuple(settings.principals)
+                    for subject, settings in self.identity.administrators.items()
+                }
+            )
+        except AdministratorConfigurationError as exc:
+            raise BareMetalConfigurationError(str(exc)) from None
 
     def service_peer_configs(self) -> ServicePeerConfigs:
         """Each configured service peer as core's service-peer state reads it:
@@ -578,18 +624,8 @@ def _validated(raw: Mapping[str, Any]) -> BareMetalStorefrontSettings:
     )
 
 
-def identity_credential(environ: Mapping[str, str] | None = None) -> str:
-    """The signing credential, ``ARKHAI_IDENTITY_CREDENTIAL``, kept out of settings."""
-    active = os.environ if environ is None else environ
-    credential = active.get(IDENTITY_CREDENTIAL_ENV, "")
-    if not credential:
-        raise BareMetalConfigurationError(f"{IDENTITY_CREDENTIAL_ENV} is required")
-    return credential
-
-
 __all__ = [
     "ENVVAR_PREFIX",
-    "IDENTITY_CREDENTIAL_ENV",
     "AdministratorSettings",
     "BareMetalConfigurationError",
     "BareMetalStorefrontSettings",
@@ -603,7 +639,6 @@ __all__ = [
     "ServicePeerSettings",
     "StorefrontIdentitySettings",
     "WalletSettings",
-    "identity_credential",
     "load_storefront_settings",
     "packaged_settings",
     "settings_source",

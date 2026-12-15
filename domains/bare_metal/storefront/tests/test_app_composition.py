@@ -38,7 +38,7 @@ from arkhai_bare_metal_storefront.contribution import (
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.fulfillment_service import fulfill_bare_metal
 from arkhai_bare_metal_storefront.publication_composition import build_publication_cycle
-from arkhai_bare_metal_storefront.config import IDENTITY_CREDENTIAL_ENV, BareMetalConfigurationError
+from arkhai_bare_metal_storefront.config import BareMetalConfigurationError
 from arkhai_bare_metal_storefront.runtime import build_runtime_from_configuration
 from arkhai_bare_metal_storefront.server import (
     build_bare_metal_storefront_app,
@@ -55,7 +55,6 @@ from storefront_configuration import (
     CONTACT_SECTION,
     REGISTRY_URL,
     SELLER,
-    SELLER_CREDENTIAL,
     SITE,
     SITE_ID,
     publishable_configuration,
@@ -412,7 +411,6 @@ def _migrated_configuration(monkeypatch, tmp_path, document=None, *, secrets=Non
 
 def _configured_runtime(monkeypatch, tmp_path, document=None, *, secrets=None, **kwargs):
     _migrated_configuration(monkeypatch, tmp_path, document, secrets=secrets)
-    kwargs.setdefault("credential", SELLER_CREDENTIAL)
     return build_runtime_from_configuration(**kwargs)
 
 
@@ -477,7 +475,6 @@ def _started_app(monkeypatch, tmp_path, document=None, *, migrated=True):
             tmp_path,
             publishable_configuration(tmp_path / "storefront.db") if document is None else document,
         )
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     sites = SignedSites({"site-a.test": SignedSite(SITE)})
     domain = get_market_domain_contract()
     composed = []
@@ -547,18 +544,6 @@ async def test_configuration_that_no_longer_covers_a_seeded_peer_is_refused(
             pass
 
     assert _durable_peer(tmp_path / "storefront.db").primary == SITE.identity
-
-
-def test_a_credential_that_does_not_own_the_identity_is_refused(monkeypatch, tmp_path):
-    with pytest.raises(RuntimeError, match="Identity.principal"):
-        _configured_runtime(monkeypatch, tmp_path, credential="0x" + "22" * 32)
-
-
-def test_the_credential_is_read_from_its_own_environment_variable(monkeypatch, tmp_path):
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
-    _migrated_configuration(monkeypatch, tmp_path)
-
-    assert build_runtime_from_configuration().seller_principal == SELLER.identity
 
 
 def test_every_interval_and_term_is_read_from_configuration(monkeypatch, tmp_path):
@@ -1239,7 +1224,6 @@ async def test_a_storefront_that_cannot_publish_refuses_to_start(
     no service peer"."""
     database = tmp_path / "storefront.db"
     write_configuration(monkeypatch, tmp_path, broken(publishable_configuration(database)))
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     app = build_bare_metal_storefront_app(registry=_registry())
 
     with pytest.raises(BareMetalStartupError, match=named) as refused:
@@ -1258,7 +1242,7 @@ async def test_every_problem_is_named_in_one_refusal(monkeypatch, tmp_path):
     write_configuration(monkeypatch, tmp_path, document)
 
     with pytest.raises(BareMetalStartupError) as refused:
-        build_runtime_from_configuration(credential=SELLER_CREDENTIAL)
+        build_runtime_from_configuration()
 
     message = str(refused.value)
     for problem in ("no registry", "no settlement mechanism", "no site"):
@@ -1275,7 +1259,6 @@ async def test_a_storefront_configured_through_files_starts_and_serves(
     publishes to the configured registry, which nothing serves. Spec scenario:
     "An operator overrides a setting on a development cluster"."""
     _migrated_configuration(monkeypatch, tmp_path)
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     monkeypatch.setenv("STOREFRONT_NEGOTIATION_WATCHDOG_INTERVAL", "45")
     monkeypatch.setenv("STOREFRONT_CAPACITY__POLL_INTERVAL", "7")
     sites = SignedSites({"site-a.test": SignedSite(SITE)})
@@ -1322,7 +1305,6 @@ async def test_a_storefront_configured_for_an_undeliverable_model_refuses_startu
     write_configuration(
         monkeypatch, tmp_path, document, secrets=f'[Wallet]\nprivate_key = "{WALLET_KEY}"\n'
     )
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     sites = SignedSites({"site-a.test": SignedSite(SITE)})
     domain = get_market_domain_contract()
     app = build_bare_metal_storefront_app(
@@ -1362,7 +1344,6 @@ async def test_startup_does_not_wait_on_a_chain_whose_client_never_finishes_buil
     _migrated_configuration(
         monkeypatch, tmp_path, document, secrets=f'[Wallet]\nprivate_key = "{WALLET_KEY}"\n'
     )
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
     sites = SignedSites({"site-a.test": SignedSite(SITE)})
     domain = get_market_domain_contract()
     never_upgraded = threading.Event()

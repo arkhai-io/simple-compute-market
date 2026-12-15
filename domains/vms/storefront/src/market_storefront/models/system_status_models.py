@@ -1,6 +1,6 @@
 """The VM storefront's system status response.
 
-Extends the common status model with what only this storefront reports. The
+Extends the common status read's model with what only this storefront reports. The
 status route builds its response from the service's status dict, and a key the
 response model does not declare never reaches a caller, so every VM-specific
 status key is declared here.
@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from core_storefront.models.system_models import HealthResponse
+from core_storefront.models.system_models import SystemStatusResponse
 
 
-class VmSystemStatusResponse(HealthResponse):
+class VmSystemStatusResponse(SystemStatusResponse):
     """``GET /api/v1/system/status`` for the VM storefront."""
 
     #: Which listings bound before shapes carried a seller's close or pause,

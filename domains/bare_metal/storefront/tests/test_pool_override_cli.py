@@ -27,11 +27,9 @@ from typer.testing import CliRunner
 from arkhai_bare_metal_storefront import pool_override_cli
 from arkhai_bare_metal_storefront.admin_cli import storefront_url
 from arkhai_bare_metal_storefront.cli import app
-from arkhai_bare_metal_storefront.config import IDENTITY_CREDENTIAL_ENV
 from loopback import serving
 from storefront_configuration import (
     SELLER,
-    SELLER_CREDENTIAL,
     publishable_configuration,
     write_configuration,
 )
@@ -153,8 +151,9 @@ def test_the_url_is_the_flag_then_the_configured_base_url():
 def test_it_signs_as_the_configured_identity_at_the_configured_url(monkeypatch, tmp_path):
     """Application integration: the command reads the storefront's principal and
     its ``base_url`` from the configuration files the server reads, and its
-    credential from ARKHAI_IDENTITY_CREDENTIAL, then lists through the running
-    app's administrator API, which admits only that principal."""
+    credential from the file ``[Identity] credential_file`` names, then lists
+    through the running app's administrator API, which admits only that
+    principal."""
     runtime = dataclasses.replace(
         _with_sites(_runtime(str(tmp_path / "storefront.db")), "site-a"),
         admin_principals=TrustedIdentitySet(identities=(SELLER.identity,)),
@@ -163,7 +162,6 @@ def test_it_signs_as_the_configured_identity_at_the_configured_url(monkeypatch, 
         document = publishable_configuration(tmp_path / "unused.db")
         document["base_url"] = base_url
         write_configuration(monkeypatch, tmp_path, document)
-        monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
 
         result = runner.invoke(app, ["pool-override", "list"])
 
@@ -173,7 +171,6 @@ def test_it_signs_as_the_configured_identity_at_the_configured_url(monkeypatch, 
 
 def test_configuration_that_cannot_be_read_is_reported_as_such(monkeypatch, tmp_path):
     write_configuration(monkeypatch, tmp_path, {"capacity": {"poll_interval": 0}})
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
 
     result = runner.invoke(
         app, ["pool-override", "list", "--storefront-url", "http://127.0.0.1:9"]
@@ -188,14 +185,13 @@ def test_without_the_storefront_identity_it_refuses_before_connecting(
     monkeypatch, tmp_path
 ):
     write_configuration(monkeypatch, tmp_path)
-    monkeypatch.delenv(IDENTITY_CREDENTIAL_ENV, raising=False)
 
     result = runner.invoke(
         app, ["pool-override", "list", "--storefront-url", "http://127.0.0.1:9"]
     )
 
     assert result.exit_code != 0
-    assert "ARKHAI_IDENTITY_CREDENTIAL" in result.output
+    assert "credential_file" in result.output
 
 
 @pytest.mark.parametrize("flag", ["--storefront-url", "-a"])
@@ -203,7 +199,6 @@ def test_a_storefront_nothing_answers_for_is_reported_without_a_traceback(
     monkeypatch, tmp_path, flag
 ):
     write_configuration(monkeypatch, tmp_path, publishable_configuration(tmp_path / "unused.db"))
-    monkeypatch.setenv(IDENTITY_CREDENTIAL_ENV, SELLER_CREDENTIAL)
 
     result = runner.invoke(app, ["pool-override", "list", flag, "http://127.0.0.1:9"])
 

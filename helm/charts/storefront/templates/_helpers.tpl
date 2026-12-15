@@ -230,6 +230,13 @@ Argument: one agent, with its name.
 {{- end }}
 
 {{/*
+Where the agent's signing credential Secret key mounts, the file the derived
+`Identity.credential_file` names. Each agent is a pod of its own, so one path
+serves every agent.
+*/}}
+{{- define "storefront.credentialFile" -}}/var/run/secrets/arkhai/storefront-identity/credential{{- end }}
+
+{{/*
 Where the CA bundle mounts, the file the derived ca_bundle_path names.
 */}}
 {{- define "storefront.caBundleDirectory" -}}/etc/arkhai/ca{{- end }}
@@ -253,26 +260,19 @@ the configuration, overlay, address-book, and CA-bundle mounts, and their
 volumes. Each takes a dict with `root` (the chart root) and `agent` (one agent,
 with its name and a `secret` map), and renders list items at column zero.
 
-`storefront.agentEnv`: XDG_CONFIG_HOME and the signing credential, neither a
-storefront setting: XDG_CONFIG_HOME selects the configuration loaded, and the
-credential must be kept from the loader. Every other value, the payments key and
-the CA bundle's path among them, is in a mounted file.
+`storefront.agentEnv`: XDG_CONFIG_HOME alone, which selects the configuration
+loaded and is no storefront setting. Every other value, the signing credential,
+the payments key and the CA bundle's path among them, is in a mounted file.
 */}}
 {{- define "storefront.agentEnv" -}}
-{{- $agent := .agent -}}
 - name: XDG_CONFIG_HOME
   value: /etc
-- name: ARKHAI_IDENTITY_CREDENTIAL
-  valueFrom:
-    secretKeyRef:
-      name: {{ required "storefront agent identity.credentialSecret.name is required" $agent.identity.credentialSecret.name | quote }}
-      key: {{ required "storefront agent identity.credentialSecret.key is required" $agent.identity.credentialSecret.key | quote }}
 {{- end }}
 
 {{/*
-`storefront.agentConfigMounts`: storefront.json, the Secret overlay when the agent
-names one, its Alkahest address book when it names one, and its CA bundle when it
-names one, each read-only.
+`storefront.agentConfigMounts`: storefront.json, the signing credential, the
+Secret overlay when the agent names one, its Alkahest address book when it names
+one, and its CA bundle when it names one, each read-only.
 */}}
 {{- define "storefront.agentConfigMounts" -}}
 {{- $agent := .agent -}}
@@ -281,6 +281,9 @@ names one, each read-only.
 - name: arkhai-config
   mountPath: /etc/arkhai/storefront.json
   subPath: storefront.json
+  readOnly: true
+- name: storefront-identity
+  mountPath: {{ include "storefront.credentialFile" . | dir | quote }}
   readOnly: true
 {{- if $agent.secret.secretName }}
 - name: arkhai-secrets
@@ -313,6 +316,12 @@ names one, each read-only.
     items:
       - key: storefront.json
         path: storefront.json
+- name: storefront-identity
+  secret:
+    secretName: {{ required (printf "storefront agent %s identity.credentialSecret.name is required" $agent.name) $agent.identity.credentialSecret.name | quote }}
+    items:
+      - key: {{ required (printf "storefront agent %s identity.credentialSecret.key is required" $agent.name) $agent.identity.credentialSecret.key | quote }}
+        path: {{ include "storefront.credentialFile" . | base | quote }}
 {{- if $agent.secret.secretName }}
 - name: arkhai-secrets
   secret:
@@ -567,6 +576,7 @@ which must include the release's provisioning principal. */ -}}
   {{- end -}}
 {{- end -}}
 {{- include "storefront.deriveCaBundlePath" (dict "agent" $agent "cfg" $cfg) -}}
+{{- include "storefront.deriveCredentialFile" (dict "agent" $agent "cfg" $cfg) -}}
 {{- /* JSON, not YAML: Helm's YAML encoder leaves a string bare unless it
 would read back as a 64-bit number, so a 160-bit EVM address such as
 0x3c44...93bc is emitted unquoted and a YAML loader reads it as an integer.
@@ -611,9 +621,35 @@ configuration, nulls removed).
 {{- end }}
 
 {{/*
+`storefront.deriveCredentialFile`: set `Identity.credential_file` in `cfg`, in
+place, to the file the chart mounts the agent's `identity.credentialSecret` key
+as; where `cfg` states another path, refuse it naming both. The path is derived
+from the mount rather than configured beside it, so the two cannot disagree: a
+path naming no mounted file would refuse the storefront's start. Keys are matched
+in any spelling, as the loader matches them.
+Argument: dict with `agent` (one agent, with its name) and `cfg` (its
+configuration, nulls removed).
+*/}}
+{{- define "storefront.deriveCredentialFile" -}}
+{{- $file := include "storefront.credentialFile" . -}}
+{{- $identityKey := include "storefront.foldedKey" (dict "doc" .cfg "name" "identity") | default "Identity" -}}
+{{- $identity := index .cfg $identityKey | default dict -}}
+{{- $pathKey := include "storefront.foldedKey" (dict "doc" $identity "name" "credential_file") -}}
+{{- if $pathKey -}}
+  {{- $stated := toString (index $identity $pathKey) -}}
+  {{- if ne $stated $file -}}
+    {{- fail (printf "storefront agent %s config %s.%s %q differs from %q, where the chart mounts its identity.credentialSecret; state that path or none" .agent.name $identityKey $pathKey $stated $file) -}}
+  {{- end -}}
+{{- else -}}
+  {{- $_ := set $identity "credential_file" $file -}}
+  {{- $_ := set .cfg $identityKey $identity -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Render optional non-identity runtime secrets for local smoke deployments.
 Marketplace signer material is never accepted by this helper: the Deployment
-reads it directly from identity.credentialSecret.
+mounts it from identity.credentialSecret.
 */}}
 {{- define "storefront.agentSecretsToml" -}}
 {{- $agent := .agent -}}

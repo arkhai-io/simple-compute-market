@@ -17,18 +17,19 @@ development values of the same kind, each labelled inline.
 
 ## Why the credential files carry no comment
 
-`core/registry/src/core_registry/main.py` reads a credential file with
-`read_text().strip()` and passes the whole result to `create_signer`. A `#`
+Each registry, each storefront and each provisioning service reads its
+credential file through
+`kit/identity/src/market_identity/credential_file.py`, which strips the
+surrounding whitespace and passes the whole result to `create_signer`. A `#`
 comment line inside one of those files would become part of the credential and
 fail the signer construction. The fixture statement `AGENTS.md` requires
-therefore lives here, and in the shell-format `*.env` files where a comment is
-syntactically allowed. `api-credits-admin-key` is bare for the same reason:
+therefore lives here. `api-credits-admin-key` is bare for the same reason:
 `apicredits_middleware/config.py` reads it with `read_text().strip()` and
 compares the whole value.
 
 So the rule for this directory is: if a file is consumed as a single opaque
 value, it holds only that value and its provenance is documented here; if it
-is consumed as shell-format key/value pairs, it carries the statement inline.
+is configuration, such as the TOML overlays, it carries the statement inline.
 
 ## What each stack binds
 
@@ -59,9 +60,12 @@ discovery or publication, well away from its cause.
 A storefront's secrets — its wallet key, its introduction custody keyset, and
 where it settles payments, its payments key and dispute credentials — are
 settings in its secret overlay, `storefront.secrets.toml`, never variables in
-its environment. The one secret
-in the environment is the signing credential, `ARKHAI_IDENTITY_CREDENTIAL`,
-which each `*.identity.env` here carries and which the loader never reads.
+its environment. Its signing credential is neither: each overlay mounts the key
+file here read-only at `/var/run/secrets/arkhai/storefront-identity/credential`,
+the path the storefront's configuration names as its `credential_file`, and a
+provisioning service's at `/var/run/secrets/arkhai/provisioning-identity/credential`,
+its `identity.credential_file`. The loader reads only the path, and no
+storefront's or provisioning service's environment carries a credential.
 
 ## Where each value comes from
 
@@ -69,8 +73,8 @@ which each `*.identity.env` here carries and which the loader never reads.
 default `test test test ... junk` mnemonic. Their private keys are published in
 Foundry's own documentation and already appear in this repository — for example
 `core/registry/tests/integration/conftest.py`. The registry and site profiles
-pin the matching addresses, and `core/registry/src/core_registry/main.py`
-refuses to start if a credential does not derive the pinned identifier, so these
+pin the matching addresses, and every service refuses to start if its
+credential does not derive the identifier its configuration pins, so these
 assignments are not interchangeable. Repository tests
 (`scripts/tests/test_committed_stack_values.py`) hold each profile's pins to the
 credential its stack binds:
@@ -79,14 +83,14 @@ credential its stack binds:
 |---|---|---|
 | `registry-a.eip191` | 3 (`0x90f79bf6…`) | `dev-env/registry/config-registry-a.env` |
 | `registry-b.eip191` | 4 (`0x15d34aaf…`) | `dev-env/registry/config-registry-b.env` |
-| `provisioning.identity.env` | 0 (`0xf39fd6e5…`) | `identity` in `dev-env/provisioning/config-vms-bob-site.yml` |
-| `bob.identity.env` | 2 (`0x3c44cddd…`) | `storefront.bob.toml`, and `storefront_identity` in `config-vms-bob-site.yml` |
-| `alice.identity.env` | 4 (`0x15d34aaf…`) | `storefront.alice.toml`, and `storefront_identity` in `config-vms-alice-site.yml` |
+| `provisioning.eip191` | 0 (`0xf39fd6e5…`) | `identity` in `dev-env/provisioning/config-vms-bob-site.yml` |
+| `bob.eip191` | 2 (`0x3c44cddd…`) | `storefront.bob.toml`, and `storefront_identity` in `config-vms-bob-site.yml` |
+| `alice.eip191` | 4 (`0x15d34aaf…`) | `storefront.alice.toml`, and `storefront_identity` in `config-vms-alice-site.yml` |
 | `buyer.eip191` | 1 (`0x70997970…`) | not pinned; the buyer declares its own profile |
 | `provisioning-admin.eip191` | 5 (`0x9965507d…`) | `admin_identity` in each site profile |
 | `storefront-bob-admin.eip191` | 6 (`0x976ea740…`) | `storefront.bob.toml` `[Identity.administrators.operator]` |
 | `storefront-alice-admin.eip191` | 7 (`0x14dc7996…`) | `storefront.alice.toml` `[Identity.administrators.operator]` |
-| `api-credits.identity.env` | 3 (`0x90f79bf6…`) | `[identity]` in `storefront.credits.toml` |
+| `api-credits.eip191` | 3 (`0x90f79bf6…`) | `[identity]` and `[identity.administrators.storefront]` in `storefront.credits.toml` |
 | `api-credits.storefront.secrets.toml` | 3 (`0x90F79bf6…`) | `[wallet].address` in `storefront.credits.toml` |
 | `bob.storefront.secrets.toml` | 2 (`0x3C44CdDd…`) | `[Wallet].address` in `storefront.bob.toml` |
 | `alice.storefront.secrets.toml` | 4 (`0x15d34AAf…`) | `[Wallet].address` in `storefront.alice.toml` |
@@ -208,8 +212,8 @@ than one shared secret — `api-credits-admin-key` could not express it, and
 every caller holding it could do everything.
 
 Note the storefront's own principal is **eip191**, not ed25519: it signs with
-`ARKHAI_IDENTITY_CREDENTIAL` from `api-credits.identity.env`, and the
-authority's trust set names it with an explicit scheme for that reason.
+the key in `api-credits.eip191`, and the authority's trust set names it with an
+explicit scheme for that reason.
 
 ## The bare-metal lane
 
@@ -227,8 +231,8 @@ the same identifiers:
 | File | Anvil account | Bare-metal role |
 |---|---|---|
 | `registry-a.eip191` | 3 (`0x90f79bf6…`) | `bare-metal-registry`, authority `bare-metal-registry` |
-| `provisioning.identity.env` | 0 (`0xf39fd6e5…`) | the site authority, `bare-metal-provisioning` |
-| `bob.identity.env` | 2 (`0x3c44cddd…`) | the bare-metal storefront's principal and seller wallet |
+| `provisioning.eip191` | 0 (`0xf39fd6e5…`) | the site authority, `bare-metal-provisioning` |
+| `bob.eip191` | 2 (`0x3c44cddd…`) | the bare-metal storefront's principal and seller wallet |
 | `provisioning-admin.eip191` | 5 (`0x9965507d…`) | the site's administrator |
 | `storefront-bob-admin.eip191` | 6 (`0x976ea740…`) | the bare-metal storefront's administrator |
 | `buyer.eip191` | 1 (`0x70997970…`) | the buyer |
@@ -294,7 +298,7 @@ profiles, which restate the doubles' values too:
 control token, the payments accounts and the buyer's payments token, and the
 dispute authority's account and record key and the buyer's mediation token; and
 each `config-<lane>-lane.yml` the seller credential of the lane's storefront, its
-key in `bob.identity.env` or `api-credits.identity.env`; `config-vms-lane.yml` also
+key in `bob.eip191` or `api-credits.eip191`; `config-vms-lane.yml` also
 the account double's issuer, client and control token, from which the VM lane's
 buyer writes its `[Account]`.
 `tools/payments-lane-double/tests/integration/test_lane_env.py`,
@@ -306,7 +310,7 @@ The lane values that are not the double's:
 | Value | Where | Role |
 |---|---|---|
 | 32 bytes of `0xb1`, as unpadded base64url | `buyer_marketplace_credential` in `e2e-tests/config/config-payments-lane.yml` | the payment scenarios' wallet-free Ed25519 buyer marketplace seed |
-| `bob.identity.env`, `api-credits.identity.env` | this directory, restated in each `config-<lane>-lane.yml` | the seller credential a payment scenario refunds with: each lane storefront's own key, in its own scheme |
+| `bob.eip191`, `api-credits.eip191` | this directory, restated in each `config-<lane>-lane.yml` | the seller credential a payment scenario refunds with: each lane storefront's own key, in its own scheme |
 
 The full local stack mounts the same secret overlays. There the storefront
 configurations leave payments off, and its registries recommend no dispute
@@ -322,7 +326,7 @@ file configures, so it carries payments itself.
 
 ## Alice's provisioning authority
 
-`provisioning-alice.identity.env` contains a public deterministic Ed25519 seed:
+`provisioning-alice.ed25519` contains a public deterministic Ed25519 seed:
 SHA-256 of the UTF-8 string `arkhai-development-alice-provisioning-v1`, encoded
 as unpadded base64url. It must never be used on a public network. Its public
 identifier is `3NPn0gInwKKqVkrFl5_C07yYcjLOfVszbq51kw6EnPw`.
