@@ -7,7 +7,8 @@ tags: [engineering, helm]
 How a chart delivers a service's configuration: switching an umbrella's components,
 what its defaults may hold, deriving what it mounts, toggling a profile, and the ways
 Helm's merge and encoding change a value on its way through.
-The Kubernetes rules a chart renders are [Kubernetes](kubernetes.md); testing a
+The Kubernetes rules a chart renders, among them how a workload names its image, are
+[Kubernetes](kubernetes.md); testing a
 chart's output is [Helm chart render tests](helm-render-tests.md).
 
 ## Every component of an umbrella chart can be switched off
