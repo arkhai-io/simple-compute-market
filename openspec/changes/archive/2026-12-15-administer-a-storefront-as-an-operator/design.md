@@ -550,3 +550,79 @@ administrator.
 - **Named targets in the operator's configuration** (D3's rejected alternative). Revisit
   when one operator routinely administers more than two storefronts, or when the sibling's
   account sources make a per-target choice of credential common.
+
+## Implementation notes
+
+What implementation settled within the decisions above, kept here as the task notes are
+compressed:
+
+- **The status read's model is not the liveness probe's (D4).** `identity` is required
+  on `SystemStatusResponse`, which extends core's `HealthResponse`, and on bare metal's
+  `BareMetalSystemStatusResponse`, not on the models the unauthenticated probes return
+  (`/health`, `/api/v1/system/health`). Required there, a probe would either disclose
+  configured administrator principals or send an empty list it never checked.
+- **The VM status route also admits a site's service peer**, which therefore reads
+  `identity`, configured administrator public principals among it, as it reads the rest
+  of the VM status. The field is required, so withholding it would mean an empty report
+  the storefront did not check. The administrators' report reads SQLite on the event
+  loop, as their admission already does on every request.
+- **The administrator map is checked inside `initialize_administrator_identities` (D9),**
+  as its first step, rather than as a call beside it in `server.py`, so every caller
+  checks the whole map before any subject is seeded.
+- **A seller command that does other work before it signs refuses first (D5).** VM
+  `settlement contact redeliver` opens the database before it signs, so
+  `core_storefront`'s `refuse_seller_command` is split from `seller_signer`, and the
+  command refuses operator mode before its address-book check and its database. The
+  refusals name each command's full form (`market-storefront publish --abort-all`, the
+  VM close-all).
+- **Both CLIs print through one module (D11),** `core_storefront.administrator_output`,
+  which reads the status through a `SystemStatus` protocol, since `core/storefront`
+  takes the canonical client as a development dependency alone; its unit test fits the
+  client's model to the protocol from the client's contract fixture
+  (`storefront_client.fixtures.system_status`), which also holds the producer's and the
+  client's cause vocabularies to one set.
+- **The 421 case (D3).** Against a storefront other than the one pinned, the reached
+  storefront answers `421`, signed by itself, which the CLI refuses as `wrong_principal`;
+  `audience_mismatch` is the storefront's code to send, and no CLI test reads it.
+- **Credential files under Compose (D10).** Each stack mounts a key file named for the
+  role it binds, so a storefront and a registry never share a file even where the
+  development keys coincide. `compose/seller.yml` moved to the file form too, and its
+  provisioning principals, set under keys the service never read, became the
+  `PROVISIONING_*__{SCHEME,IDENTIFIER}` settings it reads, each identifier quoted since
+  the loader reads a variable as TOML.
+- **What D10 does not reach.** The API-credit authority reads its `site_signing_key_file`
+  its own way, and the gated credits middleware still accepts `IDENTITY_CREDENTIAL`;
+  neither is a storefront, provisioning service or registry. The registry never read
+  `ARKHAI_IDENTITY_CREDENTIAL`, so only the storefronts and provisioning refuse it.
+- **One bump cascade (D10).** Bumping `kit/identity` moved every exact pin on it, which
+  changes each pinning project's wheel at a version `marketplace-v0.5.0` recorded, so
+  every project in the closure of exact pins from `kit/identity` took one bump: minor
+  where the change alters its interface or configuration, patch elsewhere.
+- **What was not run.** The lanes were not brought up whole locally, since their fixed
+  project names and host ports collide with another change's lane on the same host;
+  each signing service was started alone from its mounted file instead, and the
+  pipeline's lanes are the deal evidence. The handbook's `kubectl exec` form and its
+  `XDG_CONFIG_HOME` selection were not run; the CLI commands it gives are the ones the
+  application integration tests run against the real app over HTTP. Starting the
+  services, the API-credit lane's images were found unsuffixed, recorded as unowned
+  work in the change index.
+
+## Design promotion record
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 | `openspec/specs/storefront-publication/spec.md`, "A compute storefront's administrator commands sign with an operator's credential", by the archive's merge; `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`, which takes the bare-metal CLI paragraph's signing for both CLIs; `openspec/specs/storefront-publication/architecture.md#role-and-service-peer-identity`, the signer resolved apart from the principal addressed |
+| D2 | `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`; `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine`, steps 1 and 3 |
+| D3 | `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`; `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine`, step 3, with one configuration directory per storefront |
+| D4 | `openspec/specs/storefront-publication/spec.md`, "Storefront authorization bindings are durable", by the archive's merge; `openspec/specs/storefront-publication/configuration.md#system-status`; `openspec/specs/storefront-publication/architecture.md#role-and-service-peer-identity`, why a configured inactive principal is reported rather than refused; `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine`, step 4, and `docs/operator-handbook.md#upgrading-from-marketplace-050` |
+| D5 | `openspec/specs/storefront-publication/spec.md`, "A storefront's administrator never authenticates as a party and acts through its own operations", renamed and modified by the archive's merge; `openspec/specs/storefront-publication/architecture.md#role-and-service-peer-identity`; the in-pod commands in `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine` and `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`; the missing administrator operations as an unowned row of `openspec/changes/README.md`, "Lesser goal — Service-to-service trust and event delivery" |
+| D6 | `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine`, step 1; `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`; the spec requirement of D1 |
+| D7 | No permanent destination: it places the other decisions |
+| D8 | No permanent destination: the cadence is the change's own |
+| D9 | `openspec/specs/storefront-publication/spec.md`, "Every storefront admits a list of administrator subjects" and the modified "Storefront-owned principals rotate with bounded overlap", by the archive's merge; `openspec/specs/storefront-publication/configuration.md#administrator-subjects`; `openspec/specs/storefront-publication/architecture.md#role-and-service-peer-identity`, its durable-subject and rotation sentences scoped to the VM storefront's administrators and the service peers, and the configuration-only administrators beside them; `docs/operator-handbook.md#upgrading-from-marketplace-050`, the retired `[identity.admin_principals]` and the refused duplicate; the three-step path in `docs/development/ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it` |
+| D10 | `openspec/specs/marketplace-identity/spec.md`, "A signing service reads its credential from a file its configuration names", and `openspec/specs/deployment-state/spec.md`, "Independently deployable bare-metal seller role" and "A storefront's configuration reaches it through its configuration system", by the archive's merge; `openspec/specs/marketplace-identity/configuration.md#the-signing-credential-file`; `AGENTS.md#exceptions-to-shared-guidance`, its row for the secrets rule; `docs/guidance/repository/service-configuration.md`; `docs/guidance/repository/chart-render-tests.md`; `docs/development/DEPLOYMENT_AND_CONFIG.md#kubernetes-configmap-and-secret-mounting`, `#per-domain-stack-composition` and `#bare-metal-role-configuration`; `docs/seller-quickstart.md#prerequisites` and `#5-bring-it-up`; `docs/bare-metal-seller-quickstart.md#prepare-service-credentials`; `dev-env/identities/README.md`; `docs/operator-handbook.md#upgrading-from-marketplace-050` |
+| D11 | `openspec/specs/storefront-publication/spec.md`, the requirement of D1, by the archive's merge; `openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine`; `docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine`, step 4 |
+| Implementation notes | The status model apart from the probes: `openspec/specs/storefront-publication/configuration.md#system-status` (`/health` never carries the list); the credential-file form under Compose: `dev-env/identities/README.md`; the unsuffixed API-credit images: `openspec/changes/README.md`, "Unowned work left by this campaign" of "Unblocking work — the local end-to-end stack"; the rest is this change's own |
+| Specification text behind the code | `openspec/specs/storefront-publication/spec.md`, "Every storefront admits a list of administrator subjects" (the API-credits section's spelling and its refusal of no subject) and "Storefront authorization bindings are durable" (never on the liveness probes); `openspec/specs/marketplace-identity/spec.md`, "A signing service reads its credential from a file its configuration names", its chart scenario; fixed after the archive's merge |
+| Roadmap currency | `docs/development/ROADMAP.md#goal-9--let-buyers-request-compute-and-be-introduced-to-sellers-who-can-supply-it`: its row "Sellers and their administrators authenticated by account" gains D9's three steps, the first, administrator subjects, holding today, the second `authorize-administrators-by-account`'s, the third the role and enterprise goal's |
+| Campaign index currency | `openspec/changes/README.md`, "Lesser goal — Service-to-service trust and event delivery": this change's row `in closeout`, linked to its archived directory; its graph line naming what it delivers; the D5 gap row naming the in-pod commands as they landed; `check-storefront-environment-reads`' Notes, that its "Signing material" question is answered and its design reverifies; a row in "Unblocking work — the local end-to-end stack" for the unsuffixed API-credit images |

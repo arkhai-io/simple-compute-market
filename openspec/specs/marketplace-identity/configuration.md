@@ -64,7 +64,7 @@ naming `credential_file` and never the variable's value. The charts keep the
 credential in the Secret `identity.credentialSecret.{name,key}` names, mount it
 read-only at the path above, and render that path into the configuration: the
 storefront charts refuse a stated path that differs, and the provisioning chart's
-values schema refuses any stated path. A bare-metal storefront's in-pod command
+values schema refuses any stated path. A compute storefront's in-pod command
 line signs from the same `[Identity] credential_file`.
 
 ## Account login

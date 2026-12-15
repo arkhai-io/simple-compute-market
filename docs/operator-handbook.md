@@ -2217,12 +2217,12 @@ configuration is fixed.
   subjects refuses to start, naming the principal and both subjects. The VM
   storefront started such a configuration under 0.5.0 when at most one of the
   subjects had bound the principal; remove it from the subject it does not belong
-  to. Bare metal refused it before, as more principals than it admitted in all,
-  and now admits any number of subjects, each with its own one or two principals.
+  to. Bare metal refused it under 0.5.0, as more principals than it admitted in all,
+  and admits any number of subjects, each with its own one or two principals.
 
 A configured principal that durable state does not hold as active — a second key
 added to a VM administrator's existing subject, or a principal left in
-configuration after its rotation — is now warned about at startup and listed on
+configuration after its rotation — is warned about at startup and listed on
 the signed status read as `identity.inactive_configured`
 ([`storefront-publication`'s configuration, "System status"](../openspec/specs/storefront-publication/configuration.md#system-status)).
 It never stops startup, and it was never admitted: configuration seeds a subject
