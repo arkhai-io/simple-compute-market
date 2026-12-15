@@ -165,3 +165,41 @@ def test_a_present_but_malformed_identity_report_is_refused_naming_the_field(
         HealthResponse.from_dict({"status": "ok", "identity": identity})
 
     assert str(refused.value) == f"the status's identity field is malformed: {problem}"
+
+
+def test_the_wire_form_is_every_reported_field_and_none_omitted():
+    reported = {
+        "status": "ok",
+        "checks": {"database": "ok"},
+        "chain_id": 31337,
+        "lifecycle": {"publication": {"state": "running", "last_outcome": None}},
+        "time": {"source": "wall"},
+        "disclosures": {},
+        "identity": build_identity_report(_ENTRY),
+        "custom": {"nested": [1, 2]},
+    }
+
+    assert HealthResponse.from_dict(reported).to_dict() == reported
+
+
+def test_the_wire_form_omits_an_identity_the_storefront_omitted():
+    assert "identity" not in HealthResponse.from_dict({"status": "ok"}).to_dict()
+
+
+def test_the_wire_form_adds_no_default_for_a_key_the_storefront_omitted():
+    assert HealthResponse.from_dict({"status": "ok"}).to_dict() == {"status": "ok"}
+
+
+def test_the_wire_form_keeps_a_field_the_storefront_sent_as_null():
+    reported = {"status": "ok", "provisioning_contract_version": None, "pool_overrides": None}
+
+    assert HealthResponse.from_dict(reported).to_dict() == reported
+
+
+def test_a_status_built_in_code_gives_back_each_field_it_holds():
+    assert HealthResponse(status="ok", chain_id=1).to_dict() == {
+        "status": "ok",
+        "checks": {},
+        "chain_id": 1,
+        "disclosures": {},
+    }

@@ -12,7 +12,8 @@ complete.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import copy
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from market_identity import Identity
@@ -266,6 +267,10 @@ class HealthResponse:
     #: which is not the empty report of one that checked and found none.
     identity: IdentityReport | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: The keys of the status ``from_dict`` read, so ``to_dict`` gives back the
+    #: fields the storefront sent and no default it did not; ``None`` for a
+    #: status built in code, which gives back each field that is not ``None``.
+    reported: frozenset[str] | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict) -> "HealthResponse":
@@ -311,7 +316,38 @@ class HealthResponse:
             time=dict(d["time"]) if d.get("time") is not None else None,
             identity=_identity_report(d["identity"]) if "identity" in d else None,
             extra={k: v for k, v in d.items() if k not in known},
+            reported=frozenset(d),
         )
+
+    def to_dict(self) -> dict[str, Any]:
+        """The status in its wire form, the inverse of ``from_dict``: every key
+        the storefront sent, each as this model read it, a ``null`` among them,
+        those ``extra`` keeps included, and no default for a key it omitted;
+        ``identity`` with each principal in its JSON form."""
+        document: dict[str, Any] = {}
+        for item in fields(self):
+            if item.name in ("extra", "identity", "reported"):
+                continue
+            value = getattr(self, item.name)
+            sent = (
+                value is not None if self.reported is None else item.name in self.reported
+            )
+            if sent:
+                document[item.name] = copy.deepcopy(value)
+        if self.identity is not None:
+            document["identity"] = {
+                "inactive_configured": [
+                    {
+                        "authority": entry.authority,
+                        "subject": entry.subject,
+                        "principal": entry.principal.model_dump(mode="json"),
+                        "cause": entry.cause,
+                    }
+                    for entry in self.identity.inactive_configured
+                ]
+            }
+        document.update(copy.deepcopy(self.extra))
+        return document
 
 
 @dataclass

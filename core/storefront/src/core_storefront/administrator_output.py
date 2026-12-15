@@ -3,10 +3,10 @@ create-key``, so the VM and bare-metal CLIs print the same documents."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from core_storefront.administrator_key import CreatedAdministratorKey
+from core_storefront.administrator_signing import GENERATED_ADMINISTRATOR_SCHEME
 
 #: What ``status`` says of a storefront whose status omits ``identity``, as one
 #: built before the field does, which is not the empty report of one that
@@ -16,28 +16,11 @@ NOT_REPORTED = "the storefront does not report inactive configured principals"
 #: What ``administrator create-key`` says after printing the key's principal.
 PIN_THE_PRINCIPAL = (
     "Pin the principal under an administrator subject of its own, "
-    "Identity.administrators.<subject>, in the storefront's configuration."
+    "Identity.administrators.<subject>, in the storefront's configuration, and "
+    "name the key in your own as [Administrator] scheme = "
+    f'"{GENERATED_ADMINISTRATOR_SCHEME.value}" with its [Administrator.credential] '
+    "reference."
 )
-
-
-class _Principal(Protocol):
-    def model_dump(self, *, mode: str) -> dict[str, Any]: ...
-
-
-class _InactiveConfiguredPrincipal(Protocol):
-    @property
-    def authority(self) -> str: ...
-    @property
-    def subject(self) -> str: ...
-    @property
-    def principal(self) -> _Principal: ...
-    @property
-    def cause(self) -> str: ...
-
-
-class _IdentityReport(Protocol):
-    @property
-    def inactive_configured(self) -> Sequence[_InactiveConfiguredPrincipal]: ...
 
 
 class SystemStatus(Protocol):
@@ -45,38 +28,16 @@ class SystemStatus(Protocol):
     client's ``HealthResponse`` gives it; this package takes the client as a
     development dependency alone, so the status is a port."""
 
-    @property
-    def status(self) -> str: ...
-    @property
-    def paused(self) -> bool | None: ...
-    @property
-    def checks(self) -> Mapping[str, str]: ...
-    @property
-    def identity(self) -> _IdentityReport | None: ...
+    def to_dict(self) -> dict[str, Any]: ...
 
 
 def status_document(status: SystemStatus) -> dict[str, Any]:
-    """The status ``status`` prints, from the canonical client's status: its
-    health, and its identity report, or ``None`` when the storefront omits it."""
-    report = status.identity
-    return {
-        "status": status.status,
-        "paused": status.paused,
-        "checks": status.checks,
-        "identity": None
-        if report is None
-        else {
-            "inactive_configured": [
-                {
-                    "authority": entry.authority,
-                    "subject": entry.subject,
-                    "principal": entry.principal.model_dump(mode="json"),
-                    "cause": entry.cause,
-                }
-                for entry in report.inactive_configured
-            ]
-        },
-    }
+    """The status ``status`` prints: the whole signed status, every field the
+    storefront reported, with ``identity`` ``None`` when the storefront omits
+    it."""
+    document = status.to_dict()
+    document.setdefault("identity", None)
+    return document
 
 
 def created_key_document(created: CreatedAdministratorKey) -> dict[str, Any]:

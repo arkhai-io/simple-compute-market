@@ -1060,6 +1060,52 @@ storefront packages and the `Makefile`.
       among them; pre-commit passed. End-to-end: confirmed none exercises the operator
       CLI; none is owed.
 
+- [x] 12.8 Round-2 triage fixes (reviews/36-implementation.triage.md,
+      reviews/38-implementation-owner.triage.md), outside the plan, on the owner's
+      dispositions.
+      36 F1, the operator key's scheme: `AdministratorConfig` gains `scheme`
+      (`IdentityScheme`), required beside `credential` and refused without it, as is a
+      scheme without a credential; `operator_signer(reference, scheme)` builds the
+      signer in it, and `administrator_signing` refuses rather than signs as the
+      storefront if a credential somehow arrives without one. `ADMINISTRATOR_SCHEME`
+      became `GENERATED_ADMINISTRATOR_SCHEME`, the scheme `create-key` generates and
+      `PIN_THE_PRINCIPAL` names. This supersedes 11.1's note that an operator credential
+      is an Ed25519 key. D3, the delta (new scenario "An operator's EIP-191 key
+      administers"), the configuration companion and the handbook's step 3 state it.
+      36 F2, the whole status: the canonical client's `HealthResponse.to_dict()`, the
+      inverse of `from_dict`, gives back every key the storefront sent (`reported`, the
+      keys read), a `null` and the `extra` keys among them, and no default for a key it
+      omitted; `status_document` prints it, `identity` `null` when omitted. This
+      supersedes 12.4's four-field document. D11, the delta (new scenario "An operator
+      reads the whole status"), the companion and the handbook's step 4 state it.
+      38 O1, `make administrator-key` removed from the `Makefile`: the handbook's step 1
+      runs `market-storefront administrator create-key` from the installed CLI; D6, the
+      delta's scenario "An operator generates a key", the proposal, the companion and
+      the index row no longer name the target. This supersedes 12.3's and 12.5's notes
+      that added and ran it.
+      Evidence: `core/storefront-client` 145 passed (unit, the round trip of a sent
+      `null`, an omitted key and an `extra` key); `core/storefront` 306 passed (unit:
+      the EIP-191 signer, a key not of the stated scheme refused without its secret,
+      each malformed `[Administrator]`, the fail-closed signer, the whole printed
+      status); bare-metal storefront 807 passed, VM storefront unit 1171 passed (1
+      skipped) and integration 772 passed, before the check's revisions below, then
+      both CLIs' operator suites again, VM 128 and bare metal 28, application
+      integration (an EIP-191 operator administers through each real app over HTTP;
+      `status` prints `lifecycle` and `time`, and bare metal's own `principal` and
+      `sites`). `change-workflow run test-before --at 773aa3b96`: the client's,
+      `administrator_output`'s and `administrator_signing`'s new tests and both CLIs'
+      operator suites fail there, the operator suites' existing cases too, since
+      that commit refuses the `scheme` key they now state. `change-workflow run
+      pre-commit`: after-functional-change passed; pre-commit-functional passed
+      (`check-packaging` passed, `make test` passed in 775 s); pre-commit passed.
+      A fresh-context check of the diff found `to_dict` printing defaults the
+      storefront never sent and dropping a typed field sent as `null` (fixed with
+      `reported`), stale wording in `design.md`'s goals, the proposal and the
+      companion (fixed), and nits: the signer falling back to the storefront on a
+      credential with no scheme, the hardcoded scheme in `PIN_THE_PRINCIPAL`,
+      pydantic's "Value error" prefix, a test type hint, the tests' scenario names,
+      and the handbook not saying where the CLI comes from (all fixed).
+
 ## 13. Closeout
 
 Per `arkhai-change-workflow`'s guidance, "Closeout", with this repository's parts from

@@ -505,7 +505,9 @@ sign their administrator commands the same way, from the configuration files
 they read, `$XDG_CONFIG_HOME/arkhai/storefront.toml` and those beside it. Where
 the configuration names `[Administrator.credential]`, a `provider`
 (`secret_file.v1`, `keyring.v1` or `environment.v1`) and a `locator`, a command
-signs with that operator's credential, an Ed25519 key, which must be the active
+signs with that operator's credential, in the scheme `[Administrator] scheme`
+states, `ed25519` or `eip191`; the CLI refuses a reference named without a scheme
+and a scheme named without a reference. The key's principal must be the active
 principal of an administrator subject the storefront pins. Otherwise it signs as
 the storefront itself, from `[Identity] credential_file`, so the storefront's own
 principal must be one of its `[Identity.administrators]`. Either way the request
@@ -523,14 +525,14 @@ refund`, `market-storefront settlement contact redeliver` and
 `bare-metal-storefront redeliver-introduction`. Where `[Administrator.credential]`
 is configured each exits 2 before sending anything, naming itself and that it runs
 in the storefront's pod. `status`, on both CLIs, prints the signed system status
-as JSON through the administrator client, its `identity` the storefront's
-`inactive_configured` report ("System status" above), or `null` with a line that
-the storefront does not report inactive configured principals; a malformed
-`identity` exits 1 naming the field. `administrator create-key --reference
+as JSON through the administrator client, every field the storefront sent, its
+diagnostics and the domain's own fields among them. Its `identity` is the
+storefront's `inactive_configured` report ("System status" above), or `null` with a
+line that the storefront does not report inactive configured principals. A
+malformed `identity` exits 1 naming the field. `administrator create-key --reference
 <provider>:<locator>` generates an Ed25519 key exclusively into `secret_file.v1` or
 `keyring.v1`, refuses `environment.v1` as read-only and an existing secret, and
-prints the principal and the `{"principals": [...]}` entry to pin;
-`make administrator-key REFERENCE=<provider>:<locator>` runs it. The operator
+prints the principal and the `{"principals": [...]}` entry to pin. The operator
 handbook's
 ["Administering a storefront from an operator's machine"](../../../docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine)
 gives the procedure.

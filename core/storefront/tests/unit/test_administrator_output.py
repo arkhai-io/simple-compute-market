@@ -29,9 +29,26 @@ def test_a_reported_list_is_printed_entry_by_entry() -> None:
     assert status_document(status) == {
         "status": "healthy",
         "paused": True,
-        "checks": {},
         "identity": {"inactive_configured": [entry]},
     }
+
+
+def test_the_whole_status_is_printed_its_diagnostics_and_domain_fields_among_it() -> None:
+    reported = {
+        "status": "degraded",
+        "checks": {"database": "ok"},
+        "paused": False,
+        "chain_id": 31337,
+        "publication_derivation": {"site-a": {"holds": [{"reason": "no_capacity"}]}},
+        "lifecycle": {"publication": {"state": "running", "last_outcome": None}},
+        "settlement": [{"mechanism": "escrow", "ready": True}],
+        "time": {"source": "injected", "now": 1794822300},
+        "disclosures": {},
+        "identity": build_identity_report(),
+        "sites": {"site-a": {"reachable": True}},
+    }
+
+    assert status_document(HealthResponse.from_dict(reported)) == reported
 
 
 def test_an_omitted_report_is_printed_as_none_not_an_empty_list() -> None:

@@ -23,7 +23,7 @@ from market_identity import (
 )
 
 from core_storefront.administrator_signing import (
-    ADMINISTRATOR_SCHEME,
+    GENERATED_ADMINISTRATOR_SCHEME,
     AdministratorSigningError,
     operator_signer,
 )
@@ -79,13 +79,15 @@ def create_administrator_key(
 
     providers = registry or default_credential_registry()
     try:
-        providers.generate(reference, scheme=ADMINISTRATOR_SCHEME)
+        providers.generate(reference, scheme=GENERATED_ADMINISTRATOR_SCHEME)
     except CredentialProviderError as exc:
         raise AdministratorKeyError(str(exc)) from exc
     # The principal is read back through the loader administrator commands sign
     # with, so a key this creates is one they can load.
     try:
-        signer = operator_signer(reference, registry=providers)
+        signer = operator_signer(
+            reference, GENERATED_ADMINISTRATOR_SCHEME, registry=providers
+        )
     except AdministratorSigningError as exc:
         raise AdministratorKeyError(str(exc)) from exc
     return CreatedAdministratorKey(reference=reference, principal=signer.identity)

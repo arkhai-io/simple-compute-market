@@ -17,7 +17,10 @@ from core_storefront.administrator_key import (
     create_administrator_key,
     parse_credential_reference,
 )
-from core_storefront.administrator_signing import operator_signer
+from core_storefront.administrator_signing import (
+    GENERATED_ADMINISTRATOR_SCHEME,
+    operator_signer,
+)
 from keyring_provider import DictionaryKeyring
 
 
@@ -36,7 +39,7 @@ def test_a_key_is_created_owner_only_in_a_file_and_only_its_principal_returned(
     created = create_administrator_key(reference)
 
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert created.principal == operator_signer(reference).identity
+    assert created.principal == operator_signer(reference, GENERATED_ADMINISTRATOR_SCHEME).identity
     assert created.administrator_entry == {
         "principals": [created.principal.model_dump(mode="json")]
     }
@@ -58,7 +61,9 @@ def test_a_key_is_created_in_the_keyring() -> None:
 
     created = create_administrator_key(reference, registry=registry)
 
-    assert created.principal == operator_signer(reference, registry=registry).identity
+    assert created.principal == operator_signer(
+        reference, GENERATED_ADMINISTRATOR_SCHEME, registry=registry
+    ).identity
     assert keyring.entries["arkhai/operator"] not in repr(created)
 
 

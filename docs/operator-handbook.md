@@ -1646,18 +1646,22 @@ their own rather than copying the storefront's out of its Secret. How the CLIs
 resolve the key is
 [storefront publication's configuration, "Administering from an operator's machine"](../openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine).
 
-1. **Generate the key**, in a directory only you can write, from a checkout with
-   the VM storefront's environment (`make init-storefront`):
+1. **Generate the key**, in a directory only you can write, with the storefront's
+   CLI, installed from PyPI as the buyer's is (`uv tool install
+   arkhai-vms-storefront`, or `arkhai-bare-metal-storefront`), pinned to your
+   storefront's release as [the buyer quickstart](buyer-quickstart.md#1-install)
+   pins the buyer's:
 
    ```bash
-   make administrator-key REFERENCE=secret_file.v1:/srv/operator/arkhai-prod/administrator.key
+   market-storefront administrator create-key \
+     --reference secret_file.v1:/srv/operator/arkhai-prod/administrator.key
    ```
 
-   `keyring.v1:<service>/<entry>` generates it into the OS keyring instead. The
-   command refuses `environment.v1`, which is read-only, and a reference that
-   already holds a key, leaving it unchanged. Either CLI's `administrator
-   create-key --reference <provider>:<locator>` is the same command. It prints the
-   key's principal and the entry naming it, and nothing secret.
+   `bare-metal-storefront administrator create-key` is the same command. The key
+   is Ed25519. `keyring.v1:<service>/<entry>` generates it into the OS keyring
+   instead. The command refuses `environment.v1`, which is read-only, and a
+   reference that already holds a key, leaving it unchanged. It prints the key's
+   principal and the entry naming it, and nothing secret.
 2. **Pin the principal under an administrator subject of its own** in the
    storefront's configuration, and upgrade the release. In the VM chart's values
    it sits in the agent's `config`; in the bare-metal chart's, in `config`:
@@ -1680,8 +1684,8 @@ resolve the key is
    as configured; a subject of its own still keeps each person's key removable on
    its own.
 3. **Name the storefront and the key** in `$XDG_CONFIG_HOME/arkhai/storefront.toml`
-   on your machine: the storefront's URL, its principal, and the reference to your
-   key.
+   on your machine: the storefront's URL, its principal, your key's scheme, and the
+   reference to your key.
 
    ```toml
    base_url = "https://vm.example.com:443"
@@ -1690,10 +1694,18 @@ resolve the key is
    scheme     = "ed25519"
    identifier = "<the storefront's principal>"
 
+   [Administrator]
+   scheme = "ed25519"
+
    [Administrator.credential]
    provider = "secret_file.v1"
    locator  = "/srv/operator/arkhai-prod/administrator.key"
    ```
+
+   `scheme` is the scheme your key signs in: `ed25519` for a key `create-key`
+   generated, `eip191` for an EIP-191 administrator key you already hold. A
+   reference names where a key is, not what kind it is, so the CLI refuses one
+   named without it.
 
    The storefront's principal is the one its values pin as `Identity.principal`;
    a configuration naming another storefront's is refused with a 421. Keep one
@@ -1702,8 +1714,8 @@ resolve the key is
    also reads `STOREFRONT_*` variables over the files, so keep none set in the
    shell you administer from.
 4. **Verify with `status`**, which prints the storefront's signed system status
-   as JSON. A `403` means the storefront does not hold your principal as an
-   active administrator. Its `identity.inactive_configured` lists each configured
+   as JSON, every field the storefront reports. A `403` means the storefront does
+   not hold your principal as an active administrator. Its `identity.inactive_configured` lists each configured
    principal of a durable subject it holds inactive — a VM storefront's
    administrators and service peers, a bare-metal storefront's service peers:
    `never_bound`, a principal never bound to its subject, such as a second

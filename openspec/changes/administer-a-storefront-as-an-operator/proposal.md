@@ -29,7 +29,8 @@ Two further limits came out of the design:
   already meet the identity specification with a file their configuration names.
 
 The owner asked for the procedure in the operator handbook and a Makefile target for
-convenience.
+convenience; triaging the implementation, the owner dropped the target for the CLI's own
+command (D6).
 
 ## What Changes
 
@@ -61,10 +62,10 @@ convenience.
   `identity.credentialSecret` as a file and render its path. The retired
   `ARKHAI_IDENTITY_CREDENTIAL` is refused at startup. `AGENTS.md`'s exception shrinks to this
   form (D10).
-- **New commands and a Makefile target.** Both storefront CLIs gain `status`, which prints
-  the signed system status (D11), and `administrator create-key`, which generates an operator
-  key through a credential reference and prints only its principal. `make administrator-key
-  REFERENCE=…` wraps it (D6).
+- **New commands.** Both storefront CLIs gain `status`, which prints the signed system status
+  (D11), and `administrator create-key`, which generates an operator key through a credential
+  reference and prints only its principal (D6). An operator's configuration states its key's
+  scheme beside the reference (D3).
 - **Documentation.** The operator handbook gives the procedure: generating the key, the
   per-storefront configuration directory, pinning a subject per person, verifying with
   `status`, removal, the in-pod commands, and the upgrade from 0.5.0.
@@ -123,7 +124,7 @@ None.
   stacks, `dev-env/identities`, and the lanes.
 - **Documents.** `AGENTS.md`, the operator handbook, both seller quickstarts,
   `docs/development/DEPLOYMENT_AND_CONFIG.md`, marketplace identity's `configuration.md`,
-  `storefront-publication/configuration.md`, `openspec/changes/README.md`, and the Makefile.
+  `storefront-publication/configuration.md`, and `openspec/changes/README.md`.
 - **Compatibility, read against `marketplace-v0.5.0`.** Deployment values are unchanged. The
   signed system status gains one additive field, `identity`, which an older client keeps in
   `extra` and an older server omits; no other wire form and no persistence form changes. API
@@ -158,8 +159,7 @@ None.
 - D5: the clarified party requirement goes to `storefront-publication`'s spec. The in-pod
   commands go to the operator handbook. The missing administrator operations go to an unowned
   gap row in `openspec/changes/README.md`.
-- D6: `administrator create-key` and `make administrator-key` go to the operator
-  handbook.
+- D6: `administrator create-key` goes to the operator handbook.
 - D7: no permanent destination — it places the other decisions and names the provisional
   test levels.
 - D8: no permanent destination — the cadence is this change's own.

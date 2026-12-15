@@ -47,6 +47,8 @@ _OPERATOR_SEED = b"\x91" * 32
 _OPERATOR = Ed25519Signer(_OPERATOR_SEED)
 _OTHER_STOREFRONT = Eip191Signer(bytes.fromhex("92" * 32))
 _UNBOUND_PEER = Eip191Signer(bytes.fromhex("93" * 32))
+_EIP191_OPERATOR_KEY = bytes.fromhex("94" * 32)
+_EIP191_OPERATOR = Eip191Signer(_EIP191_OPERATOR_KEY)
 #: Nothing listens on the discard port, so a request sent there is refused.
 _NOTHING_LISTENS = "http://127.0.0.1:9"
 
@@ -64,13 +66,16 @@ def _administrators(**subjects: tuple[Signer, ...]) -> dict:
     }
 
 
-def _operator_key(directory: Path) -> str:
-    """The operator's key file, owner-only in an owner-only directory, as the
-    secret-file provider requires."""
+def _operator_key(directory: Path, *, scheme: str = "ed25519") -> str:
+    """The operator's key file in ``scheme``'s encoding, owner-only in an
+    owner-only directory, as the secret-file provider requires."""
     keys = directory / "keys"
     keys.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = keys / "administrator.key"
-    encoded = base64.urlsafe_b64encode(_OPERATOR_SEED).rstrip(b"=").decode("ascii")
+    if scheme == "eip191":
+        encoded = _EIP191_OPERATOR_KEY.hex()
+    else:
+        encoded = base64.urlsafe_b64encode(_OPERATOR_SEED).rstrip(b"=").decode("ascii")
     path.write_text(encoded + "\n", encoding="utf-8")
     path.chmod(0o600)
     return str(path)
@@ -78,7 +83,7 @@ def _operator_key(directory: Path) -> str:
 
 def _operator_machine(
     monkeypatch, directory: Path, base_url: str, *, principal: Signer = SELLER,
-    credential: str | None = None,
+    credential: str | None = None, scheme: str = "ed25519",
 ) -> None:
     """Write the operator's ``storefront.toml`` and point the loader at it."""
     lines = [
@@ -90,6 +95,9 @@ def _operator_machine(
     ]
     if credential is not None:
         lines += [
+            "",
+            "[Administrator]",
+            f'scheme = "{scheme}"',
             "",
             "[Administrator.credential]",
             'provider = "secret_file.v1"',
@@ -139,9 +147,11 @@ def _status(*flags: str):
 def test_an_operator_key_pinned_under_its_own_subject_administers(
     storefront, monkeypatch, tmp_path
 ):
-    """Spec scenario "An operator's pinned key administers from its own
-    machine": the storefront admits the operator's signature, and the answer
-    verifies as the configured storefront's."""
+    """Spec scenarios "An operator's pinned key administers from its own
+    machine" and "An operator reads the whole status": the storefront admits the
+    operator's signature, the answer verifies as the configured storefront's, and
+    ``status`` prints every field of it, the bare-metal fields the canonical
+    client does not name among them."""
     key = _operator_key(tmp_path / "laptop")
     with storefront(_administrators(operator=(ADMIN,), alice=(_OPERATOR,))) as base_url:
         _operator_machine(monkeypatch, tmp_path / "laptop", base_url, credential=key)
@@ -151,7 +161,26 @@ def test_an_operator_key_pinned_under_its_own_subject_administers(
     assert listed.exit_code == 0, listed.output
     assert json.loads(listed.stdout) == {"overrides": []}
     assert status.exit_code == 0, status.output
-    assert json.loads(status.stdout)["identity"] == {"inactive_configured": []}
+    printed = json.loads(status.stdout)
+    assert printed["identity"] == {"inactive_configured": []}
+    assert {"status", "checks", "lifecycle", "time", "principal", "sites"} <= printed.keys()
+
+
+def test_an_eip191_operator_key_administers_in_the_scheme_its_configuration_states(
+    storefront, monkeypatch, tmp_path
+):
+    """Spec scenario "An operator's EIP-191 key administers": the key signs in
+    the scheme ``[Administrator] scheme`` states."""
+    key = _operator_key(tmp_path / "laptop", scheme="eip191")
+    with storefront(
+        _administrators(operator=(ADMIN,), alice=(_EIP191_OPERATOR,))
+    ) as base_url:
+        _operator_machine(
+            monkeypatch, tmp_path / "laptop", base_url, credential=key, scheme="eip191"
+        )
+        result = runner.invoke(cli, ["pool-override", "list"])
+
+    assert result.exit_code == 0, result.output
 
 
 def test_an_operator_key_not_pinned_is_refused(storefront, monkeypatch, tmp_path):

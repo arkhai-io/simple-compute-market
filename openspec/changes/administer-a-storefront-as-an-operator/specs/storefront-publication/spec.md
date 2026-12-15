@@ -127,12 +127,17 @@ Every storefront — VM, bare metal, and API credits — MUST admit any number o
 
 ### Requirement: A compute storefront's administrator commands sign with an operator's credential
 
-The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential, without matching it against `[Identity.principal]`. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, its `identity.inactive_configured` read through the canonical client's typed `identity` field, and, when the storefront omits that field, that the storefront does not report inactive principals rather than an empty list. The client MUST read the field as absent only when the key is absent; a present `identity` that is not an object whose `inactive_configured` is a list of entries each naming an authority, a subject, a principal and a cause of `never_bound` or `not_active`, `null` included, MUST be refused as a malformed status, and `status` MUST exit with an error naming the field. Each storefront's signed status MUST carry `identity.inactive_configured`, an empty list when none is inactive. Each CLI MUST also serve `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through a provider that can write one, `secret_file.v1` or `keyring.v1`, refuses `environment.v1` before generating anything, naming the provider as read-only, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
+The VM and bare-metal storefront CLIs MUST resolve their administrator commands' signer through one resolution. When the CLI's configuration names `[Administrator.credential]`, an exact credential reference through the identity kit's providers (`secret_file.v1`, `keyring.v1` or `environment.v1`), administrator commands MUST sign with that credential in the scheme `[Administrator] scheme` states, `ed25519` or `eip191`, without matching it against `[Identity.principal]`; a reference named without a scheme, or a scheme without a reference, MUST be refused before any request. Otherwise they MUST sign as the storefront from its configured credential file. In both cases a command MUST address its request to, and verify its answer against, the storefront's configured `[Identity.principal]`, and MUST NOT learn that principal from an answer. A credential that cannot be loaded MUST be refused before any request, naming the reference's fingerprint and never the secret. A command that signs as the storefront's seller MUST refuse before any request when an operator credential is configured, naming the command and that it runs in the storefront's pod. Each CLI MUST serve `status`, which prints the storefront's signed system status through the administrator client, every field the storefront sent, its `identity.inactive_configured` read through the canonical client's typed `identity` field, and, when the storefront omits that field, that the storefront does not report inactive principals rather than an empty list. The client MUST read the field as absent only when the key is absent; a present `identity` that is not an object whose `inactive_configured` is a list of entries each naming an authority, a subject, a principal and a cause of `never_bound` or `not_active`, `null` included, MUST be refused as a malformed status, and `status` MUST exit with an error naming the field. Each storefront's signed status MUST carry `identity.inactive_configured`, an empty list when none is inactive. Each CLI MUST also serve `administrator create-key --reference <provider>:<locator>`, which generates an Ed25519 key through a provider that can write one, `secret_file.v1` or `keyring.v1`, refuses `environment.v1` before generating anything, naming the provider as read-only, refuses a reference already holding a secret, and prints only the key's principal and the administrator entry naming it.
 
 #### Scenario: An operator's pinned key administers from its own machine
 
 - **WHEN** an operator's configuration names the storefront's URL, its principal, and an `[Administrator.credential]` holding a key pinned under an administrator subject of its own, and the operator runs `pool-override list`
 - **THEN** the request is signed by the operator's principal with the storefront's principal as its audience, the storefront admits it, and its answer verifies against the storefront's principal
+
+#### Scenario: An operator's EIP-191 key administers
+
+- **WHEN** an operator's configuration names `[Administrator] scheme = "eip191"` and an `[Administrator.credential]` holding an EIP-191 key pinned under an administrator subject of its own
+- **THEN** administrator commands sign as that key's EIP-191 principal, and the storefront admits them
 
 #### Scenario: An operator's key is not pinned
 
@@ -156,7 +161,7 @@ The VM and bare-metal storefront CLIs MUST resolve their administrator commands'
 
 #### Scenario: An operator generates a key
 
-- **WHEN** an operator runs `make administrator-key REFERENCE=secret_file.v1:<absolute path>` for a path holding no file
+- **WHEN** an operator runs `administrator create-key --reference secret_file.v1:<absolute path>` for a path holding no file
 - **THEN** an owner-only key file is created there, and the command prints its principal and the administrator entry naming it, and nothing secret
 
 #### Scenario: An operator generates a key over an existing one
@@ -173,6 +178,11 @@ The VM and bare-metal storefront CLIs MUST resolve their administrator commands'
 
 - **WHEN** an operator runs `status` against a storefront whose configuration names a principal never bound to its subject
 - **THEN** the printed status lists it under `identity.inactive_configured` with cause `never_bound`
+
+#### Scenario: An operator reads the whole status
+
+- **WHEN** an operator runs `status` against a storefront whose signed status reports its lifecycle loops and its time source
+- **THEN** the printed status carries both, beside `identity`
 
 #### Scenario: An operator reads status from a storefront that does not report inactive principals
 

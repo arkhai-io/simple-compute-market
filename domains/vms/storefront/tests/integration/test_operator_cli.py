@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from market_identity import CredentialReference, Ed25519Signer
+from market_identity import CredentialReference, Ed25519Signer, Eip191Signer, Signer
 from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
 from typer.testing import CliRunner
 
@@ -53,13 +53,15 @@ _OPERATOR_SEED = b"\x91" * 32
 _OPERATOR = Ed25519Signer(_OPERATOR_SEED)
 _OTHER_STOREFRONT = Ed25519Signer(b"\x92" * 32)
 _UNBOUND = Ed25519Signer(b"\x93" * 32)
+_EIP191_OPERATOR_KEY = bytes.fromhex("94" * 32)
+_EIP191_OPERATOR = Eip191Signer(_EIP191_OPERATOR_KEY)
 #: Nothing listens on the discard port, so a request sent there is refused.
 _NOTHING_LISTENS = "http://127.0.0.1:9"
 
 runner = CliRunner()
 
 
-def _administrators(**subjects: tuple[Ed25519Signer, ...]) -> dict:
+def _administrators(**subjects: tuple[Signer, ...]) -> dict:
     return {
         subject: {"principals": [_principal(signer) for signer in signers]}
         for subject, signers in subjects.items()
@@ -76,9 +78,21 @@ def _operator_key(directory: Path, seed: bytes) -> str:
     return str(path)
 
 
-def _operator_mode(path: str):
+def _eip191_operator_key(directory: Path) -> str:
+    """An EIP-191 operator key file, hexadecimal, owner-only in an owner-only
+    directory."""
+    keys = directory / "operator"
+    keys.mkdir(mode=0o700, exist_ok=True)
+    path = keys / "administrator.eip191"
+    path.write_text(_EIP191_OPERATOR_KEY.hex() + "\n", encoding="utf-8")
+    path.chmod(0o600)
+    return str(path)
+
+
+def _operator_mode(path: str, scheme: str = "ed25519"):
     return replaced_setting(
-        "administrator", {"credential": {"provider": "secret_file.v1", "locator": path}}
+        "administrator",
+        {"scheme": scheme, "credential": {"provider": "secret_file.v1", "locator": path}},
     )
 
 
@@ -133,9 +147,10 @@ def _status(base_url: str):
 
 
 def test_an_operator_key_pinned_under_its_own_subject_administers(storefront, tmp_path):
-    """Spec scenario "An operator's pinned key administers from its own
-    machine": the storefront admits the operator's signature, and the answer
-    verifies as the configured storefront's."""
+    """Spec scenarios "An operator's pinned key administers from its own
+    machine" and "An operator reads the whole status": the storefront admits the
+    operator's signature, the answer verifies as the configured storefront's, and
+    ``status`` prints every field of it."""
     key = _operator_key(tmp_path, _OPERATOR_SEED)
     with storefront(_administrators(operator=(ADMIN,), alice=(_OPERATOR,))) as base_url:
         with _operator_mode(key):
@@ -144,7 +159,22 @@ def test_an_operator_key_pinned_under_its_own_subject_administers(storefront, tm
 
     assert listed.exit_code == 0, listed.output
     assert status.exit_code == 0, status.output
-    assert json.loads(status.stdout)["identity"] == {"inactive_configured": []}
+    printed = json.loads(status.stdout)
+    assert printed["identity"] == {"inactive_configured": []}
+    assert {"status", "checks", "paused", "lifecycle", "time"} <= printed.keys()
+
+
+def test_an_eip191_operator_key_administers_in_the_scheme_its_configuration_states(
+    storefront, tmp_path
+):
+    """Spec scenario "An operator's EIP-191 key administers": the key signs in
+    the scheme ``[Administrator] scheme`` states."""
+    key = _eip191_operator_key(tmp_path)
+    with storefront(_administrators(operator=(ADMIN,), alice=(_EIP191_OPERATOR,))) as base_url:
+        with _operator_mode(key, "eip191"):
+            result = _status(base_url)
+
+    assert result.exit_code == 0, result.output
 
 
 def test_an_operator_credential_that_cannot_be_loaded_is_refused_before_any_request(
@@ -258,8 +288,7 @@ def test_a_seller_command_refuses_in_operator_mode_before_any_request(
 
 def test_create_key_generates_into_a_file_and_refuses_an_existing_one(tmp_path):
     """Spec scenarios "An operator generates a key" and "An operator generates a
-    key over an existing one", through the command ``make administrator-key``
-    runs."""
+    key over an existing one"."""
     directory = tmp_path / "operator"
     directory.mkdir(mode=0o700)
     path = directory / "administrator.key"

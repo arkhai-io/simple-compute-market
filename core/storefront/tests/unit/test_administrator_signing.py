@@ -10,7 +10,9 @@ from market_identity import (
     CredentialProviderRegistry,
     CredentialReference,
     Ed25519Signer,
+    Eip191Signer,
     EnvironmentCredentialProvider,
+    IdentityScheme,
     SecretFileCredentialProvider,
     TrustedIdentitySet,
 )
@@ -31,6 +33,12 @@ _STOREFRONT_SEED = bytes(range(32))
 _OPERATOR_SEED = bytes(range(64, 96))
 _STOREFRONT = Ed25519Signer(_STOREFRONT_SEED)
 _OPERATOR = Ed25519Signer(_OPERATOR_SEED)
+_EIP191_OPERATOR_KEY = bytes(range(96, 128))
+_EIP191_OPERATOR = Eip191Signer(_EIP191_OPERATOR_KEY)
+
+
+def _operator_config(reference: CredentialReference, scheme: str = "ed25519"):
+    return AdministratorConfig(scheme=scheme, credential=reference)
 
 
 def _encoded(seed: bytes) -> str:
@@ -87,7 +95,7 @@ def test_an_operator_credential_signs_administrator_commands_expecting_the_store
     reference, registry = _references(tmp_path)[provider]
 
     signing = administrator_signing(
-        storefront, AdministratorConfig(credential=reference), registry=registry
+        storefront, _operator_config(reference), registry=registry
     )
 
     assert signing.signer.identity == _OPERATOR.identity
@@ -95,6 +103,31 @@ def test_an_operator_credential_signs_administrator_commands_expecting_the_store
         identities=(_STOREFRONT.identity,)
     )
     assert signing.operator_reference == reference
+
+
+def test_an_eip191_operator_credential_signs_in_the_scheme_its_configuration_states(
+    storefront,
+) -> None:
+    reference = CredentialReference(provider="keyring.v1", locator="arkhai/operator")
+    registry = _registry(keyring={"arkhai/operator": _EIP191_OPERATOR_KEY.hex()})
+
+    signing = administrator_signing(
+        storefront, _operator_config(reference, "eip191"), registry=registry
+    )
+
+    assert signing.signer.identity == _EIP191_OPERATOR.identity
+
+
+def test_a_key_not_of_the_stated_scheme_is_refused_naming_the_scheme(storefront) -> None:
+    reference = CredentialReference(provider="keyring.v1", locator="arkhai/operator")
+    registry = _registry(keyring={"arkhai/operator": _EIP191_OPERATOR_KEY.hex()})
+
+    with pytest.raises(AdministratorSigningError) as refused:
+        administrator_signing(storefront, _operator_config(reference), registry=registry)
+
+    assert "valid ed25519 secret" in str(refused.value)
+    assert "[Administrator]" in str(refused.value)
+    assert _EIP191_OPERATOR_KEY.hex() not in str(refused.value)
 
 
 def test_with_no_operator_credential_both_signers_are_the_storefronts(storefront) -> None:
@@ -119,7 +152,7 @@ def test_a_seller_command_is_refused_in_operator_mode_naming_it_and_its_pod(
     with pytest.raises(AdministratorSigningError) as refused:
         seller_signer(
             storefront,
-            AdministratorConfig(credential=reference),
+            _operator_config(reference),
             command="market-storefront escrow claim",
         )
 
@@ -138,7 +171,7 @@ def test_a_seller_command_doing_other_work_first_is_refused_in_operator_mode_alo
     refuse_seller_command(AdministratorConfig(), command=command)
     with pytest.raises(AdministratorSigningError, match="storefront's pod") as refused:
         refuse_seller_command(
-            AdministratorConfig(credential=_operator_file(tmp_path)), command=command
+            _operator_config(_operator_file(tmp_path)), command=command
         )
 
     assert command in str(refused.value)
@@ -152,7 +185,7 @@ def test_a_missing_operator_credential_is_refused_naming_its_fingerprint(
     )
 
     with pytest.raises(AdministratorSigningError) as refused:
-        administrator_signing(storefront, AdministratorConfig(credential=reference))
+        administrator_signing(storefront, _operator_config(reference))
 
     assert reference.fingerprint in str(refused.value)
     assert "[Administrator.credential]" in str(refused.value)
@@ -167,7 +200,7 @@ def test_an_operator_credential_that_is_no_key_is_refused_without_its_secret(
     with pytest.raises(AdministratorSigningError) as refused:
         administrator_signing(
             storefront,
-            AdministratorConfig(credential=reference),
+            _operator_config(reference),
             registry=_registry(environ={"ARKHAI_OPERATOR_KEY": secret}),
         )
 
@@ -178,30 +211,61 @@ def test_an_operator_credential_that_is_no_key_is_refused_without_its_secret(
 
 @pytest.mark.parametrize(
     "keys",
-    [("credential", "provider", "locator"), ("Credential", "PROVIDER", "Locator")],
+    [
+        ("scheme", "credential", "provider", "locator"),
+        ("Scheme", "Credential", "PROVIDER", "Locator"),
+    ],
     ids=["lower", "mixed"],
 )
 def test_the_section_is_read_as_a_cli_states_it_in_any_case(tmp_path, keys) -> None:
-    credential, provider, locator_key = keys
+    scheme, credential, provider, locator_key = keys
     locator = str(tmp_path / "administrator.key")
 
     config = administrator_config(
-        {credential: {provider: "secret_file.v1", locator_key: locator}}
+        {scheme: "eip191", credential: {provider: "secret_file.v1", locator_key: locator}}
     )
 
+    assert config.scheme is IdentityScheme.EIP191
     assert config.credential == CredentialReference(provider="secret_file.v1", locator=locator)
 
 
 @pytest.mark.parametrize(
     "raw",
     [
-        {"credential": {"provider": "plaintext.v1", "locator": "/srv/key"}},
-        {"credential": {"provider": "secret_file.v1", "locator": "relative/key"}},
-        {"credential": {"provider": "secret_file.v1"}},
+        {"scheme": "ed25519", "credential": {"provider": "plaintext.v1", "locator": "/srv/key"}},
+        {"scheme": "ed25519", "credential": {"provider": "secret_file.v1", "locator": "relative/key"}},
+        {"scheme": "ed25519", "credential": {"provider": "secret_file.v1"}},
         {"key": "/srv/key"},
+        {"credential": {"provider": "secret_file.v1", "locator": "/srv/key"}},
+        {"scheme": "ed25519"},
+        {"scheme": "rsa", "credential": {"provider": "secret_file.v1", "locator": "/srv/key"}},
     ],
-    ids=["unknown-provider", "relative-path", "no-locator", "unknown-key"],
+    ids=[
+        "unknown-provider", "relative-path", "no-locator", "unknown-key",
+        "credential-without-scheme", "scheme-without-credential", "unknown-scheme",
+    ],
 )
 def test_a_malformed_section_is_refused_naming_it(raw) -> None:
     with pytest.raises(AdministratorSigningError, match=r"\[Administrator\] is malformed"):
         administrator_config(raw)
+
+
+def test_a_credential_named_without_a_scheme_is_refused_saying_what_to_state() -> None:
+    with pytest.raises(AdministratorSigningError) as refused:
+        administrator_config({"credential": {"provider": "secret_file.v1", "locator": "/srv/key"}})
+
+    assert str(refused.value) == (
+        "[Administrator] is malformed: credential is named without scheme: "
+        "state the operator key's scheme, ed25519 or eip191"
+    )
+
+
+def test_a_credential_without_a_scheme_never_falls_back_to_the_storefront(
+    storefront, tmp_path
+) -> None:
+    unvalidated = AdministratorConfig.model_construct(
+        scheme=None, credential=_operator_file(tmp_path)
+    )
+
+    with pytest.raises(AdministratorSigningError, match=r"without \[Administrator\] scheme"):
+        administrator_signing(storefront, unvalidated)

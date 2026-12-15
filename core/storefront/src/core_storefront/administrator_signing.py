@@ -1,8 +1,9 @@
 """The signers a compute storefront's CLI sends its commands with.
 
 An administrator command signs with an operator's own credential when the CLI's
-configuration names one in ``[Administrator.credential]``, and otherwise as the
-storefront, from its credential file, so one command runs the same on an
+configuration names one in ``[Administrator.credential]``, in the scheme
+``[Administrator] scheme`` states, and otherwise as the storefront, from its
+credential file, so one command runs the same on an
 operator's machine and in the storefront's pod. Either way the answers it accepts
 are the storefront's, signed by ``[Identity.principal]``: the storefront addressed
 is pinned in configuration, never learned from an answer.
@@ -20,7 +21,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic_core import PydanticCustomError
 
 from market_identity import (
     CredentialProviderError,
@@ -41,9 +43,9 @@ ADMINISTRATOR_SECTION = "[Administrator]"
 ADMINISTRATOR_CREDENTIAL_SECTION = "[Administrator.credential]"
 """The reference to the operator's credential: its ``provider`` and ``locator``."""
 
-ADMINISTRATOR_SCHEME = IdentityScheme.ED25519
-"""An operator's administrator credential is an Ed25519 key: a reference names
-no scheme, and this is the one a new administrator key is generated in."""
+GENERATED_ADMINISTRATOR_SCHEME = IdentityScheme.ED25519
+"""The scheme ``administrator create-key`` generates a new key in. A key the
+operator already holds is in whichever scheme ``[Administrator] scheme`` states."""
 
 
 class AdministratorSigningError(RuntimeError):
@@ -57,7 +59,24 @@ class AdministratorConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    scheme: IdentityScheme | None = None
+    """The scheme the credential's key signs in: a reference names where a key
+    is, never what kind of key it is."""
     credential: CredentialReference | None = None
+
+    @model_validator(mode="after")
+    def _scheme_with_credential(self) -> AdministratorConfig:
+        if self.credential is not None and self.scheme is None:
+            raise PydanticCustomError(
+                "scheme_missing",
+                "credential is named without scheme: state the operator key's "
+                "scheme, ed25519 or eip191",
+            )
+        if self.credential is None and self.scheme is not None:
+            raise PydanticCustomError(
+                "credential_missing", "scheme is named without credential"
+            )
+        return self
 
 
 def _lowered(value: Any) -> Any:
@@ -76,7 +95,11 @@ def administrator_config(raw: Mapping[str, Any] | None) -> AdministratorConfig:
         return AdministratorConfig.model_validate(_lowered(dict(raw or {})))
     except ValidationError as exc:
         problems = "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            ": ".join(
+                part
+                for part in (".".join(str(loc) for loc in error["loc"]), error["msg"])
+                if part
+            )
             for error in exc.errors()
         )
         raise AdministratorSigningError(
@@ -105,15 +128,20 @@ def administrator_signing(
     configured, else the storefront's own, expecting the storefront's answers."""
 
     expected = TrustedIdentitySet(identities=(identity.principal,))
-    reference = administrator.credential
+    reference, scheme = administrator.credential, administrator.scheme
     if reference is None:
         return AdministratorSigning(
             signer=resolve_storefront_signer(identity),
             expected_publishers=expected,
             operator_reference=None,
         )
+    if scheme is None:
+        raise AdministratorSigningError(
+            f"{ADMINISTRATOR_CREDENTIAL_SECTION} reference {reference.fingerprint} "
+            f"is named without {ADMINISTRATOR_SECTION} scheme"
+        )
     return AdministratorSigning(
-        signer=operator_signer(reference, registry=registry),
+        signer=operator_signer(reference, scheme, registry=registry),
         expected_publishers=expected,
         operator_reference=reference,
     )
@@ -146,10 +174,11 @@ def refuse_seller_command(administrator: AdministratorConfig, *, command: str) -
 
 def operator_signer(
     reference: CredentialReference,
+    scheme: IdentityScheme,
     *,
     registry: CredentialProviderRegistry | None = None,
 ) -> Signer:
-    """The signer an operator's credential at ``reference`` builds."""
+    """The ``scheme`` signer an operator's credential at ``reference`` builds."""
 
     providers = registry or default_credential_registry()
     try:
@@ -163,10 +192,10 @@ def operator_signer(
     # is dropped rather than chained: it is raised while decoding the secret, and
     # nothing raised there may reach a log.
     try:
-        return create_signer(ADMINISTRATOR_SCHEME, secret.strip())
+        return create_signer(scheme, secret.strip())
     except (TypeError, ValueError):
         raise AdministratorSigningError(
             f"{ADMINISTRATOR_CREDENTIAL_SECTION} reference {reference.fingerprint} "
             f"({reference.provider.value}) does not hold a valid "
-            f"{ADMINISTRATOR_SCHEME.value} secret"
+            f"{scheme.value} secret, the scheme {ADMINISTRATOR_SECTION} names"
         ) from None
