@@ -52,7 +52,15 @@ from core_registry.api.api_key_auth import seed_bootstrap_key
 from core_registry.api.write_attribution import WRITES_LOGGER
 from core_registry.config import settings
 from core_registry.db.database import get_db
-from core_registry.db.models import ApiKey, Listing, Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
+from core_registry.db.models import (
+    ApiKey,
+    Listing,
+    PublisherIdentityRotation,
+    Rfq,
+    RfqConsentRecord,
+    RfqResponse,
+    RfqWriteRecord,
+)
 from core_registry.main import api, app
 from tests.integration.conftest import ED25519_SECRET
 
@@ -655,6 +663,39 @@ async def test_an_exact_retry_a_re_run_route_serves_is_marked(open_gate, registr
     assert [(line["request_id"], line["exact_retry"]) for _, line in rotations] == [
         ("rotate-1", False),
         ("rotate-1", True),
+    ]
+
+
+async def test_a_re_run_retry_answered_as_applied_names_the_key_it_presented(
+    gated, registry_authority, db_session, writes
+):
+    # The bearer key is outside the signature, so a retry of an applied rotation
+    # may present another key; its 2xx line names that key, though the first key
+    # applied the rotation and the retry wrote nothing.
+    first_key, first_id = await _mint("write")
+    second_key, second_id = await _mint("write")
+    successor = Ed25519Signer(bytes(range(80, 112)))
+    origin = injected_time.now()
+    async with _client(registry_authority, None, role="seller", api_key=first_key) as client:
+        published = await client.publish_listing(_typed_listing("rotated-by-one-key"))
+    rotation = {
+        "nonce": "rotation-1",
+        "expires_at": origin + 300,
+        "request_id": "rotate-1",
+        "origin": origin,
+    }
+    for key in (first_key, second_key):
+        async with _client(registry_authority, None, role="seller", api_key=key) as client:
+            await client.rotate_publisher_identity(published["publisher_id"], successor, **rotation)
+
+    db_session.expire_all()
+    assert db_session.query(PublisherIdentityRotation).count() == 1
+    rotations = [line for _, line in writes("publisher.identity.rotate")]
+    assert [
+        (line["event"], line["status"], line["exact_retry"], line["granted_by"], line["key"]) for line in rotations
+    ] == [
+        ("admitted", 200, False, "write_key", {"id": first_id, "name": "write"}),
+        ("admitted", 200, True, "write_key", {"id": second_id, "name": "write"}),
     ]
 
 

@@ -298,6 +298,40 @@ resource forms, an introduction's end settled by its own repeat, a placeholder f
 the Compose service, which differs between stacks, and "every judged write". It
 raised the same placement question, left for closeout as above.
 
+Round fix (15 F1): a 2xx line is a write that took effect now or before. Four routes
+answer a write already applied as applied with a 2xx that writes nothing: a publisher
+rotation repeated with its nonce, a retirement of a retired rotation, a selection of a
+selected response, and an end of an ended introduction, whether or not as an exact
+retry. The key is outside the signature, so such a request's line names the key it
+presented. Qualified in D1, D4's `status` row and D8 item 2, the delta's ADDED
+requirement and its new scenario "A retry answered as applied names the key it
+presented", the proposal's D1 promotion note, `write_attribution.py`'s docstring
+(section 2), and the handbook section's item 2 and retry paragraph, which now say how to find
+the applying line: a selection's from its consent record; a rotation's and a
+retirement's at or after the rotation read's `applied_at` and `retired_at`, none for a
+retirement of a rotation with no overlap; and an introduction's end's at or after its
+`payloads_deleted_at`, none when its retention, the operator's deletion or a restore's
+redaction ended it. Added
+`test_a_re_run_retry_answered_as_applied_names_the_key_it_presented` (application
+integration, through the typed client): a rotation applied with one write key and
+retried exactly with another stores one rotation and logs both lines `admitted` 200,
+the second `exact_retry` true and naming the second key. No field was added (the
+owner's choice of option A). The test pins behaviour the commit before already had,
+so it passes there by design and `test-before` was not run. Evidence:
+`test_write_admission.py` and `test_publisher_rotation.py` pass on SQLite (42 cases;
+their PostgreSQL cases run in `make test`'s `test-registry-postgres`, below). The
+fresh-context check confirmed the four routes are exactly the re-run write routes and
+that no other write answers a repeat 2xx without writing; fixed from it: the
+retirement and introduction-end applying lines (a no-overlap rotation, and an
+introduction ended by its retention, deletion or redaction), "an end of an ended
+introduction" for "an introduction's end repeated", the UTC and "at or just after" of
+the timestamps, the test's `event` and `granted_by`, and wrapping.
+`change-workflow run pre-commit` ran every hook of a functional commit and passed:
+`after-functional-change ... passed, exit 0` (no lock changed), `pre-commit-functional
+... passed, exit 0` (`make validate-local`: packaging, and `make test`, every suite,
+the registry's PostgreSQL suite among them, in 718 s), and `pre-commit ... passed,
+exit 0`.
+
 ## 4. Closeout
 
 The closeout task works through the parts of the workflow guidance's section

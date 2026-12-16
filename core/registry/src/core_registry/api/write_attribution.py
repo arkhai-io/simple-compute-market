@@ -8,13 +8,18 @@ one JSON object, every field present on every line and ``null`` where it does no
 apply.
 
 ``event`` is the rule's judgement, not a claim that anything was stored, and
-``status`` is what became of the write: a 2xx took effect; a 4xx, or the 503 a
-rotation answers while the registry's authority is unset, was refused before
-anything was written, since every route raises its refusals before its commit; a
-500 is a route that raised, whose outcome is unknown, since a route can raise after
-its commit. A request the rule never judged writes no line: one the admission core
-refused before any route ran, and an exact retry answered from its recorded
-outcome, whose first attempt's line already attributes the write.
+``status`` is what became of the write. A 2xx took effect, now or before: a
+publisher rotation repeated with its nonce, a retirement of a retired rotation, a
+selection of a selected response and an end of an ended introduction are answered
+as applied with a 2xx that writes nothing, and since the signature does not cover
+the key, such a line names the key presented with the request, not necessarily the
+one whose write applied. A 4xx, or the 503 a rotation answers while the registry's
+authority is unset, was refused before anything was written, since every route
+raises its refusals before its commit. A 500 is a route that raised, whose outcome
+is unknown, since a route can raise after its commit. A request the rule never
+judged writes no line: one the admission core refused before any route ran, and an
+exact retry answered from its recorded outcome, whose first attempt's line already
+attributes the write.
 
 ``resource`` is what the request binds, unless its route reported the target it
 addresses or created (:func:`report_target`): a publication binds no resource, and

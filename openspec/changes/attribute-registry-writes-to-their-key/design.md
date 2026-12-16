@@ -61,9 +61,21 @@ generated, before its commit. A request the rule never judged — one the core r
 before any route ran, or an exact retry answered from its record — writes no line.
 
 `event` is the rule's judgement, not a claim that anything was stored; the status says
-what became of the write. A 2xx means the write took effect. A 4xx means the route
-refused it before writing: every route refusal in the registry is raised before its
-route's commit. A 500 means the outcome is unknown: a route can raise after its commit
+what became of the write. A 2xx means the write took effect, now or before: the four
+routes that answer a write already applied as applied — publisher rotation by its
+nonce, retirement of a retired rotation, selection of a selected response, and an end
+of an ended introduction — answer with a 2xx that wrote nothing, whether or not as an
+exact retry, and since the signature does not cover the key, its line names the key
+presented with it, not necessarily the one that applied the write (15 F1). The
+applying write's line is a selection's by the principal and request id its consent
+record keeps; a rotation's, whose line binds only its publisher, the earliest 2xx
+rotation line on it at or just after the rotation's `applied_at`; a retirement's the
+earliest 2xx retirement line on its resource at or just after its `retired_at`, none
+for a rotation with no overlap, which retired its old principal itself; and an
+introduction's end's the earliest 2xx end line at or just after its
+`payloads_deleted_at`, none when its retention, the operator's deletion or a restore's
+redaction ended it (D8). A 4xx means the route refused it before writing: every route
+refusal in the registry is raised before its route's commit. A 500 means the outcome is unknown: a route can raise after its commit
 — RFQ creation commits before building its answer — and the admission core says of a
 handler that raised that "whether the handler wrote anything before it raised is not
 known here". The operator resolves a 500 from the registry's state for the line's
@@ -73,7 +85,11 @@ for that write; the stored evidence still names its principal and request id.
 
 A route reporting separately that it committed was rejected (08-design F1): it would
 make a 2xx filter exact without a state read, but touches every write route's
-transaction path in a hotfix, where only the 500 is uncertain.
+transaction path in a hotfix, where only the 500 and the four routes' repeats are
+uncertain. A field reporting whether the route applied the write, set by those four
+routes' answers to a write already applied, was declined for the same hotfix
+(15 F1): the line still names a key the principal presented with a signed request,
+which revocation needs, and the applying line is found from the log and the target.
 
 Rejected:
 
@@ -147,7 +163,7 @@ every field present on every line, `null` where it does not apply:
 | `reason` | a refusal's reason (D3); otherwise `null` |
 | `operation` | the route's operation, such as `listing.update` |
 | `resource` | the resource the request binds — the listing id, the publisher id, the RFQ id, `<rfq_id>:<reference>` for a response, the introduction id; the body's `listing_id` for `listing.publish`, admitted or refused; the RFQ id `rfq.create` created, whatever its status; `null` for a publication whose body has no non-empty string `listing_id` and an RFQ creation that created no RFQ |
-| `status` | the status the route answered: 2xx took effect, 4xx refused before writing, 500 unknown (D1) |
+| `status` | the status the route answered: 2xx took effect, now or, on the four routes answering a write already applied, before; 4xx refused before writing; 500 unknown (D1) |
 | `principal` | the complete signing principal, `<scheme>:<identifier>` |
 | `request_id` | the request id, read with `principal` |
 | `exact_retry` | whether a re-run route serves an exact retry (D5) |
@@ -230,10 +246,12 @@ registry write to its key", beside the registry's other sections, giving:
 1. which key wrote listing L: read the listing's `publication.request` principal and
    request id from `GET /listings/{id}`, and find the `[WRITE]` line with that pair, or
    query by `resource` for every write and attempt on it;
-2. which writes key K made, by `key.id`; a 2xx line is a write that took effect, a 4xx
-   one a refusal, and a 500 one an unknown outcome, resolved from state: for a listing,
-   whether `GET /listings/{id}`'s `publication.request` carries the line's principal and
-   request id, and otherwise by reading the target the line names (D1);
+2. which writes key K made, by `key.id`; a 2xx line is a write that took effect — on
+   the four routes answering a write already applied, now or before, the applying
+   line found as D1 says — a 4xx one a refusal, and a 500 one an unknown outcome,
+   resolved from state: for a listing, whether `GET /listings/{id}`'s
+   `publication.request` carries the line's principal and request id, and otherwise by
+   reading the target the line names (D1);
 3. revocation by `DELETE /admin/api-keys/{id}`, after which a `revoked_key` WARNING
    names whoever still presents the key and the principal signing;
 4. the limits: the answer lasts only as long as the deployment keeps the registry's

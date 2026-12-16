@@ -1570,20 +1570,37 @@ serves equally; the queries ignore the prefix Compose adds.
      | jq -c 'select(.key.id == <K>) | {event, reason, operation, resource, status, principal, request_id}'
    ```
 
-   A line's `event` is the rule's judgement and its `status` what became of the
-   write. A 2xx line is a write that took effect. A 4xx line is a write refused before
-   anything was written: by the rule, with its `reason`, or, `admitted`, by its route,
-   such as a listing another publisher owns; so is a 503, a rotation the registry
-   refused while its authority was unset. A 500 line is a write whose outcome is
-   unknown, since a route can fail after its commit. For a listing, it took effect
-   when the listing's `publication.request`, or an entry of its `updates`, carries the
-   line's principal and request ID, and a deletion took effect when the listing is not
-   found; a later write replaces that evidence, so once one has, a missing pair
-   settles nothing. For any other target, read what the line names: a publisher's
-   identities through the client's signed read, `GET /publishers/{id}`, and an RFQ,
-   with its responses' states and consent records, from `GET /admin/rfqs/{rfq_id}`.
-   An introduction's end names only the introduction, and is settled by ending it
-   again, which answers when its contacts were deleted.
+   A line's `event` is the rule's judgement and its `status` what became of the write.
+   A 2xx line is a write that took effect, now or before. Four routes answer a write
+   already applied as applied, with a 2xx that writes nothing: a publisher rotation
+   repeated with its nonce, a retirement of a retired rotation, a selection of a
+   selected response, and an end of an ended introduction, whether or not as an exact
+   retry. The request's key is not signed, so such a request may present another key,
+   and its line names the key presented with it, not necessarily the key whose write
+   applied. The applying write's line is, for a selection, the one with the principal
+   and request ID its consent record holds, from `GET /admin/rfqs/{rfq_id}`. For a
+   rotation, whose line names only its publisher, it is the earliest 2xx rotation line
+   on the publisher logged at or just after the rotation's `applied_at`, and for a
+   retirement the earliest 2xx retirement line on its resource logged at or just after
+   its `retired_at`, both read from the signed
+   `GET /publishers/{id}/identity-rotations/{nonce}` and both UTC; a rotation with no
+   overlap retired its old principal itself, its `retired_at` its `applied_at`, so no
+   retirement applied it. For an introduction's end, it is the earliest 2xx end line
+   logged at or just after the `payloads_deleted_at` the end answers, and there is none
+   when the introduction's retention, the operator's deletion of the introduction or a
+   restore's redaction ended it. A 4xx line is a write refused before anything was
+   written: by the rule, with its `reason`, or, `admitted`, by its route, such as a
+   listing another publisher owns; so is a 503, a rotation the registry refused while
+   its authority was unset. A 500 line is a write whose outcome is unknown, since a
+   route can fail after its commit. For a listing, it took effect when the listing's
+   `publication.request`, or an entry of its `updates`, carries the line's principal
+   and request ID, and a deletion took effect when the listing is not found; a later
+   write replaces that evidence, so once one has, a missing pair settles nothing. For
+   any other target, read what the line names: a publisher's identities through the
+   client's signed read, `GET /publishers/{id}`, and an RFQ, with its responses' states
+   and consent records, from `GET /admin/rfqs/{rfq_id}`. An introduction's end names
+   only the introduction, and is settled by ending it again, which answers when its
+   contacts were deleted.
 3. **Revoking the key.** `DELETE /admin/api-keys/<K>`, with the administrator key,
    revokes it, logging `[API_KEY] revoked key id=<K> name=…` beside the
    `[API_KEY] minted key id=… name=… scope=…` line its minting wrote, or the
@@ -1608,8 +1625,9 @@ the log level, `config.logLevel` in the chart and `LOG_LEVEL` under Compose, is
 attempt's recorded outcome writes no line, the first attempt's line attributing the
 write; a retry presenting a key revoked since is still answered with that outcome,
 its key never judged. A retry a route runs again, such as a publisher rotation's,
-writes its own line with `exact_retry` true. A registry stopped between a write's commit and
-its answer leaves no line for it, and the listing's stored evidence still names its
+writes its own line with `exact_retry` true, naming the key it presented, though the
+first attempt applied the write (item 2). A registry stopped between a write's commit
+and its answer leaves no line for it, and the listing's stored evidence still names its
 principal and request ID. On an open registry every line reads `granted_by` `open`
 and names no key, leaving the principal as the attribution.
 
