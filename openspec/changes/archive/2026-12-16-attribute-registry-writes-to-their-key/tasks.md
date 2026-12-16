@@ -255,7 +255,8 @@ implementation.
   carries, `HEAD` since differing only in inert paths: workflow `e2e.yml` run
   49838901262, `success`; the VM lane 1258 passed, its marker selection including
   `multi_registry` and `e2e_buyer_rfq`, the API-credit lane 4 passed. Those scenarios
-  pass against the write-gated `registry-b`, asserting no line. No section owed an
+  pass against the write-gated `registry-b`; neither asserts a log line, and
+  application integration checks the attribution lines. No section owed an
   observation to validation.
 - [x] 4.9 Promotion: write the knowledge `proposal.md`'s "Knowledge to promote" names
   into its destinations. In `openspec/specs/registry-discovery/architecture.md`,
