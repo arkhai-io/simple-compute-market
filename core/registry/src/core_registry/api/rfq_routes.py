@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session
 from core_registry.api.admission import READ_ROLES, admit_write, registry_core
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_spec import FILTER_SPEC_ETAG_PARAM
+from core_registry.api.write_attribution import report_target
 from core_registry.config import settings
 from core_registry.custody import RegistryCustody
 from core_registry.db.database import get_db
@@ -262,7 +263,12 @@ async def create_rfq(
     """Create an RFQ from the signed body, which the registry keeps verbatim."""
 
     admit_write(admitted, request, db, accounts=True)
-    detail = _rfqs(db).create(owner=_caller(admitted), body=admitted.body, record=admitted.record)
+    detail = _rfqs(db).create(
+        owner=_caller(admitted),
+        body=admitted.body,
+        record=admitted.record,
+        on_created=lambda rfq_id: report_target(request, rfq_id),
+    )
     return JSONResponse(status_code=201, content=detail)
 
 

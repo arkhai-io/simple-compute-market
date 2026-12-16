@@ -76,17 +76,46 @@ def revoke_api_key(db: Session, *, key_id: int) -> bool:
     return True
 
 
+def seed_bootstrap_key(db: Session, raw: str) -> None:
+    """Seed the key table with the operator's bootstrap key when it is empty,
+    logging the seeded key's id and name, never its secret or hash.
+
+    Lets a private registry start with a known operator secret on a fresh
+    deploy without an admin POST. Idempotent: a restart with the same key is
+    a no-op once the row exists.
+    """
+    if db.query(ApiKey).count() == 0:
+        # Write scope: the bootstrap key is the operator's own
+        # full-access credential (write implies read).
+        seed = ApiKey(name="bootstrap", key_hash=_hash_key(raw), scope="write")
+        db.add(seed)
+        db.commit()
+        logger.info(
+            "[BOOTSTRAP] seeded api_keys with the env-provided write key id=%s name=%s",
+            seed.id,
+            seed.name,
+        )
+    else:
+        logger.info("[BOOTSTRAP] api_keys table not empty; bootstrap key ignored")
+
+
+def find_api_key(db: Session, raw: str) -> ApiKey | None:
+    """Look up a key by its hash, revoked or not, in one query: the row, or
+    ``None`` when no stored key has that hash. Constant-time hash comparison
+    is provided implicitly by indexing the unique hash column.
+
+    The write rule tells a revoked key from an unknown one with it, to name
+    the revoked key in its refusal's line while answering both alike, after
+    the same one query.
+    """
+    return db.query(ApiKey).filter(ApiKey.key_hash == _hash_key(raw)).one_or_none()
+
+
 def verify_api_key(db: Session, raw: str) -> ApiKey | None:
     """Look up a key by its hash. Returns the row when active and
-    not revoked, ``None`` otherwise. Constant-time hash comparison
-    is provided implicitly by indexing the unique hash column."""
-    row = (
-        db.query(ApiKey)
-        .filter(ApiKey.key_hash == _hash_key(raw))
-        .filter(ApiKey.revoked_at.is_(None))
-        .one_or_none()
-    )
-    return row
+    not revoked, ``None`` otherwise."""
+    row = find_api_key(db, raw)
+    return row if row is not None and row.revoked_at is None else None
 
 
 # ---------------------------------------------------------------------------
