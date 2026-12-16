@@ -70,7 +70,7 @@ None.
 - `docs/operator-handbook.md`: attributing a registry write to its key.
 - `openspec/specs/registry-discovery/architecture.md`, "Write admission".
 - Lands on `main`, where a fix ships in the next release
-  ([the release handbook, "Cutting a release"](../../../docs/release-handbook.md#cutting-a-release)).
+  ([the release handbook, "Cutting a release"](../../../../docs/release-handbook.md#cutting-a-release)).
   `main` is merged back into `dev` by the release procedure. The route, admission and
   key files are the same on both branches; the merge back should expect conflicts on
   the registry's version line, where `dev`'s 0.10.1 is kept, on the

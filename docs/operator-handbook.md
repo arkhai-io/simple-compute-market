@@ -1525,7 +1525,7 @@ A registry logs one line for every signed listing, publisher or RFQ write its wr
 rule judges, admitted or refused, once the route has answered: to the logger
 `core_registry.writes`, the tag `[WRITE]` and one JSON object, inside the registry's
 usual log format
-([registry discovery architecture, "Write admission"](../openspec/specs/registry-discovery/architecture.md#write-admission)).
+([registry discovery architecture, "Attribution in the logs"](../openspec/specs/registry-discovery/architecture.md#attribution-in-the-logs)).
 Every field is on every line, `null` where it does not apply:
 
 ```

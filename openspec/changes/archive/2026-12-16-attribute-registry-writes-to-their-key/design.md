@@ -13,10 +13,10 @@ and each RFQ keeps a consent record. What it cannot say is which key was present
 the key is the operator's handle for revocation (`DELETE /admin/api-keys/{id}`).
 
 The key travels in `Authorization`, which the request signature does not cover
-([registry discovery architecture, "Write admission"](../../specs/registry-discovery/architecture.md#write-admission)),
+([registry discovery architecture, "Write admission"](../../../specs/registry-discovery/architecture.md#write-admission)),
 so the attribution names the key presented with a request the principal provably
 signed. It is the operator's own record, not evidence a seller cannot dispute
-([`adversarial-design.md`, "A party's own log is believed as far as others hold commitments over it"](../../../docs/guidance/engineering/adversarial-design.md#a-partys-own-log-is-believed-as-far-as-others-hold-commitments-over-it)).
+([`adversarial-design.md`, "A party's own log is believed as far as others hold commitments over it"](../../../../docs/guidance/engineering/adversarial-design.md#a-partys-own-log-is-believed-as-far-as-others-hold-commitments-over-it)).
 A request id is unique per principal, as the replay store keys requests by
 `(principal, request_id)`, so a line is joined to stored evidence on both.
 
@@ -185,7 +185,7 @@ every field present on every line, `null` where it does not apply:
 
 JSON keeps every value exact whatever a key's operator-chosen name holds, and the
 frp plugin's admission line is the precedent for it
-([frp grant admission](../../specs/frp-grant-admission/spec.md)). Keeping the
+([frp grant admission](../../../specs/frp-grant-admission/spec.md)). Keeping the
 process's one format changes no logging configuration and keeps the lines in time
 order with the rest. Adding a field later is compatible, as a query ignores it;
 renaming or removing one changes what the handbook's queries rely on, and takes the
@@ -272,7 +272,7 @@ The durable record of the admitting key is `dev`'s (Open Questions).
 ### D9 — The change lands on `main`, its registry bumped one patch
 
 The change lands on `main`, where a fix ships in the next release, as
-[the release handbook, "Cutting a release"](../../../docs/release-handbook.md#cutting-a-release)
+[the release handbook, "Cutting a release"](../../../../docs/release-handbook.md#cutting-a-release)
 says; it cuts no release. `arkhai-core-registry` goes from 0.9.0 to 0.9.1, one patch
 step, as `make check-version-bumps` holds: the change is compatible, adding log lines
 and changing no wire, persistence or configuration. No other package and no chart file
@@ -319,6 +319,63 @@ is tracked there without its link of the same name in `.codex/skills/`, which `d
 holds. It fails every step's `run pre-commit`, and it is small and understood, so
 this change's implementation adds the link, the same symbolic link `dev` holds, which
 the merge back then meets unchanged.
+
+## Settled in implementation
+
+What implementation settled within the decisions, kept here as the task notes were
+compressed at closeout:
+
+- The rule judges revocation before scope, so a revoked read-scoped key is refused as
+  a revoked key, the 401 it already received. A refused line carries the
+  authenticated account too, as D4's `account` is not limited to admitted writes, so a
+  revoked key sent beside an account names both.
+- `verify_api_key` is built on the lookup that ignores revocation, `find_api_key`,
+  filtering a revoked row out of the same one query, so its other caller,
+  `_verify_bearer`, behaves as before.
+- The judgement record lives in `admission.py` (`WriteJudgement`, `JUDGEMENT_KEY`,
+  `recorded_judgement`) and carries the request's operation, resource, principal,
+  request id and `exact_retry` from `Admitted`, so the middleware needs nothing else
+  of the core; `write_attribution` imports `admission`, never the reverse, which
+  would cycle. The middleware is a pure ASGI middleware, added with
+  `api.add_middleware`, so it sits inside Starlette's `ServerErrorMiddleware` and the
+  core's wrapper.
+- The bootstrap seed is `seed_bootstrap_key` in `api_key_auth.py`, beside
+  `mint_api_key`, which owns key storage and `_hash_key`, rather than in `main.py`, so
+  its line comes from the logger `core_registry.api.api_key_auth` as the mint and
+  revoke lines do.
+- A rotation's 503 while the registry's authority is unset is a write refused before
+  writing; every write route's refusals were confirmed to precede its commit, in
+  `listing_routes.py`, `publisher_routes.py`, `rfqs.py` and `rfq_responses.py`.
+- The handbook resolves a listing's 500 from `publication.request` or an entry of
+  `updates`, which keeps each field's latest update's signed request, a deletion by
+  the listing no longer being found, and a missing pair settling nothing once a later
+  write has replaced the evidence. Its `sed` pipelines strip the format's prefix with
+  `^[^[]*`, which no key name can cut short, as a greedy `^.*` could.
+- Declined from the fresh-context checks: driving the lifespan for the bootstrap
+  case, since `SessionLocal` is bound at import to the configured database rather than
+  the suite's, so the case calls `seed_bootstrap_key` over the migrated database;
+  taking the ASGI type aliases from `starlette.types`, since the registry declares
+  `arkhai-request-replay` and not Starlette; and a minor bump, which `versioning.md`
+  gives new public API, for D9's patch.
+- A stated gap in the tests: the 500 case is a route raising before its commit; a
+  raise after RFQ creation's commit still naming the RFQ is not exercised.
+
+## Design promotion record
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — The line is written once the route has answered, its status saying what became of the write | [`registry-discovery/spec.md`, "Registry writes are attributed to their grant in the registry's logs"](../../../specs/registry-discovery/spec.md#requirement-registry-writes-are-attributed-to-their-grant-in-the-registrys-logs), written by the archive; [`registry-discovery/architecture.md`, "Attribution in the logs"](../../../specs/registry-discovery/architecture.md#attribution-in-the-logs) |
+| D2 — Every write the rule admits logs a line | the same requirement and section |
+| D3 — Every refusal the rule makes logs a line, a revoked key named | the same requirement and section; [`docs/operator-handbook.md`, "Attributing a registry write to its key"](../../../../docs/operator-handbook.md#attributing-a-registry-write-to-its-key), item 3 |
+| D4 — The line's form: `core_registry.writes`, `[WRITE]` and one JSON object | [`registry-discovery/architecture.md`, "Attribution in the logs"](../../../specs/registry-discovery/architecture.md#attribution-in-the-logs), its field table; the handbook section's queries |
+| D5 — An exact retry answered from its record writes no line | the requirement and "Attribution in the logs"; the handbook section's limits |
+| D6 — The administrator key routes keep their lines; the bootstrap seed names its key | the requirement's last sentence; "Attribution in the logs"; the handbook section, item 3 |
+| D7 — `WriteAdmission` carries the key that granted the write | [`registry-discovery/spec.md`, "Registry writes are admitted by a fixed rule over write keys and authenticated accounts"](../../../specs/registry-discovery/spec.md#requirement-registry-writes-are-admitted-by-a-fixed-rule-over-write-keys-and-authenticated-accounts), written by the archive; [`registry-discovery/architecture.md`, "Write admission"](../../../specs/registry-discovery/architecture.md#write-admission) |
+| D8 — The attribution is the logs'; a durable record stays on `dev` | [`docs/operator-handbook.md`, "Attributing a registry write to its key"](../../../../docs/operator-handbook.md#attributing-a-registry-write-to-its-key); "Attribution in the logs", its last paragraph; the durable record (Q1) stays open in the change index's row |
+| D9 — The change lands on `main`, its registry bumped one patch | none: this change's landing, recorded in its index row and here |
+| D10 — Implementation cadence | none: this change's plan |
+| Roadmap currency | none: `docs/development/ROADMAP.md` names no goal or gap this change serves; it serves the change index's "Lesser goal — Registry productionization" |
+| Campaign index currency | the change's row in [`openspec/changes/README.md`](../../README.md), "Lesser goal — Registry productionization"; its campaign graph line unchanged |
 
 ## Verification
 
