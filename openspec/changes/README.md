@@ -572,6 +572,7 @@ No change owns these yet; both are the VM admin interrupt route's, which is Alka
 ```text
 add-database-migration-commands (archived) ──► separate-marketplace-registry ──► migrate-registry-to-postgres ──► index-registry-filters
 add-database-migration-commands (archived) ──► store-registry-listings-as-published (archived) ··► migrate-registry-to-postgres
+attribute-registry-writes-to-their-key (behind no change; a hotfix landing on main, merged back into dev)
 ```
 
 `··►` is preferred order, not a dependency: landing `store-registry-listings-as-published` first puts its migration in the chain PostgreSQL inherits rather than adding it to both engines.
@@ -584,6 +585,7 @@ add-database-migration-commands (archived) ──► store-registry-listings-as-
 | 3 | [`migrate-registry-to-postgres`](migrate-registry-to-postgres/) | ready for design | `separate-marketplace-registry` | Waits for external infrastructure: the PostgreSQL instance, IAM, networking, backup, and secret provisioning. The registry's migration command (`registry-migrate`), its read-only startup check, and its blank-database baseline revision landed with `add-database-migration-commands`; this change keeps PostgreSQL, the cutover, the rollout Job, and the Secrets | Complete Alembic chain, preserved SQLite state, Secret-backed PostgreSQL rollout; waits for external infrastructure and step 2 |
 | 4 | [`index-registry-filters`](index-registry-filters/) | deferred | `migrate-registry-to-postgres` | Activation condition: PostgreSQL workload measurements exceed a named p95/SLO threshold | Activate only after PostgreSQL workload measurements exceed a named p95/SLO threshold |
 | 5 | [`expand-nvidia-gpu-vocabulary`](archive/2026-11-30-expand-nvidia-gpu-vocabulary/) | archived | — | Archived 2026-11-30. Promoted the GPU model acceptance scenario to the `registry-discovery` specification. | The packaged compute schema accepts B300, A30 and RTX PRO 6000 Blackwell beside all existing GPU names; signed publication and discovery retain exact model strings |
+| 6 | [`attribute-registry-writes-to-their-key`](attribute-registry-writes-to-their-key/) | ready for design | — | Proposal only; opened 2026-12-16 as a hotfix ahead of issuing write keys to external sellers. Lands on `main` and is merged back into `dev`. No schema change: the registry's migrations form a single line, and `dev` holds a revision this release does not. Binding a key to its signer is `bind-registry-write-keys-to-principals`', in the next release. Its open questions are its design session's | Every gated write a write key admits logs the key's id and name, the signer's principal, the operation, the resource and the request id, and a refused key logs a line too; the operator handbook says how to attribute a write to its key from the logs |
 
 ### Unowned work found by `store-registry-listings-as-published`
 
