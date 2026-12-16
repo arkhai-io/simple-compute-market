@@ -225,7 +225,7 @@ Delivers the operator handbook's procedure for attributing a registry write to i
 key, and its limits: D8, with the queries of D4, the refusal lines of D3, the retry of
 D5 and the key lifecycle lines of D6. Touches `docs/operator-handbook.md` only.
 
-- [ ] 3.1 Add the section `## Attributing a registry write to its key` to
+- [x] 3.1 Add the section `## Attributing a registry write to its key` to
   `docs/operator-handbook.md`, after "Registry account issuers" and before "RFQs on a
   registry", giving D8's four items: which key wrote listing L, from
   `GET /listings/{id}`'s `publication.request` principal and request id and the
@@ -237,12 +237,66 @@ D5 and the key lifecycle lines of D6. Touches `docs/operator-handbook.md` only.
   registry's `Recreate` upgrades, `LOG_LEVEL` at `info` or below, and a retry answered
   from its record leaving no line. Its queries are D4's `sed` and `jq` pipelines. (D8,
   D3, D4, D5, D6.)
-- [ ] 3.2 Verify: run the section's two query pipelines as written over lines section
+  Done: the section, between "Registry account issuers" and "RFQs on a registry". It
+  opens with the line's form, D4's example line and what an operator reads in each
+  field, saves the container log once (`kubectl logs deploy/<registry deployment> -c
+  registry`, or `docker compose logs --no-color registry`) and runs D8's four items
+  over it, the listing read as the signed `GET /listings/{id}`, through the core
+  `market listing show` where no domain replaces it; the field table itself is promoted to registry discovery's "Write
+  admission" at closeout, which the section links. Two additions to D8's text, from
+  the code: a 503 line, a rotation refused while the registry's authority is unset, is
+  a write refused before writing (section 2's notes), and a 500 on a listing is
+  resolved from `publication.request` or an entry of `updates`, since an update keeps
+  its signed request there too, a deletion by the listing no longer being found, and a
+  missing pair settling nothing once a later write has replaced the evidence. D4 gives
+  no pipelines of its own, so the section's are written here: `sed -n` stripping the
+  format's prefix up to `[WRITE] ` with `^[^[]*`, which no key name can cut short, as
+  a greedy `^.*` could, then `jq -c`.
+- [x] 3.2 Verify: run the section's two query pipelines as written over lines section
   2's tests emitted, saved to a file in place of `kubectl logs`, and confirm each
   selects the line it should; `make check-doc-citations
   CHANGE=attribute-registry-writes-to-their-key` passes; and `change-workflow run
   pre-commit attribute-registry-writes-to-their-key` reports no failure.
   End-to-end: none exercises it, and none is owed.
+  Done: `test_write_admission.py`'s SQLite cases run under pytest with `--log-file`
+  in the registry's format (`%(asctime)s - %(name)s - %(levelname)s - %(message)s`,
+  dated as `basicConfig` dates it) gave 35 `[WRITE]` lines, saved as `registry.log`.
+  The first pipeline, with the principal and `publish-1` of the write-key publication,
+  selected that one line, naming its key; the second, with `<K>` 1, selected 8 lines,
+  the number of lines naming key id 1 that a separate JSON parse of the file counted
+  (each case's database numbers its keys from 1); the `resource` variant on
+  `named-listing` selected the revoked key's refused publication. Rerun with the
+  section as it now stands (the `^[^[]*` pattern), with the same results, and over a
+  line carrying Compose's `registry-1  | ` prefix, which the pattern strips. `make
+  check-doc-citations CHANGE=attribute-registry-writes-to-their-key` passes, and
+  `change-workflow run pre-commit`, the handbook and the task list being inert paths,
+  ran its pre-commit checks alone and passed. End-to-end confirmed: none exercises it,
+  and none is owed.
+
+Notes: the fresh-context check found the text public and accurate to the code but
+for what follows, and the D3–D6 and D8 content present; placement it raised, as
+below. Fixed from it: 3.2's note, which named
+results it did not record; the listing read, now `market listing show`; `updates`
+holding the latest update of each field; a 500's resolution for a deletion, a
+superseded write, and responses through `GET /admin/rfqs/{rfq_id}`; the logs'
+retention under the kubelet's rotation and under Compose; the `sed` pattern, which a
+key name holding the format's own separators could cut short; revocation's effect
+only while the write gate is on, and a recorded retry with a since-revoked key still
+answered; "request ID" and "authenticated account" as registry discovery writes them;
+the chart's `config.logLevel` beside `LOG_LEVEL`; and the handbook's `deploy/<…>`
+form. Left for closeout: the check noted that the field glosses and what each status
+means describe the line, which 4.9 promotes to registry discovery's "Write admission";
+D8 gives the handbook the statuses' meaning, and 4.4's narrative compression and 4.9
+judge how much description the section keeps once that section holds the table, and
+the link to "Write admission" supports the line's form only once it does. The kubelet's
+log rotation is stated from Kubernetes' documented behaviour, not observed here.
+A second fresh-context check, after those fixes, found the core `market listing show`
+replaced by the VMs and API-credits buyers' own `listing` commands, which print no
+evidence, and the publisher read signed too; fixed by naming the signed reads and the
+core command only where no domain replaces it, by the response's and a retirement's
+resource forms, an introduction's end settled by its own repeat, a placeholder for
+the Compose service, which differs between stacks, and "every judged write". It
+raised the same placement question, left for closeout as above.
 
 ## 4. Closeout
 
