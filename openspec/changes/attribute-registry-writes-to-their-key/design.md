@@ -54,14 +54,26 @@ refused with its reason — on the request's state before it returns or raises. 
 middleware the registry adds to its application, inside the admission core's wrapper,
 writes one line once the route has answered, carrying the status it answered; a route
 that raised is logged with 500. The two routes whose target comes out of the route,
-`listing.publish` and `rfq.create`, report it on the same state. A request the rule
-never judged — one the core refused before any route ran, or an exact retry answered
-from its record — writes no line.
+`listing.publish` and `rfq.create`, report it on the same state as soon as they have
+it, before anything can stop them: publication its body's `listing_id`, when it is a
+non-empty string, before it calls `admit_write`; RFQ creation its RFQ's id once
+generated, before its commit. A request the rule never judged — one the core refused
+before any route ran, or an exact retry answered from its record — writes no line.
 
-A 2xx status means the write took effect; any other is an attempt, which is the misuse
-signal the operator wants beside the writes. A process stopped between the commit and
-the answer leaves no line for that write; the stored evidence still names its principal
-and request id.
+`event` is the rule's judgement, not a claim that anything was stored; the status says
+what became of the write. A 2xx means the write took effect. A 4xx means the route
+refused it before writing: every route refusal in the registry is raised before its
+route's commit. A 500 means the outcome is unknown: a route can raise after its commit
+— RFQ creation commits before building its answer — and the admission core says of a
+handler that raised that "whether the handler wrote anything before it raised is not
+known here". The operator resolves a 500 from the registry's state for the line's
+request and target (D8). Refused attempts are the misuse signal the operator wants
+beside the writes. A process stopped between the commit and the answer leaves no line
+for that write; the stored evidence still names its principal and request id.
+
+A route reporting separately that it committed was rejected (08-design F1): it would
+make a 2xx filter exact without a state read, but touches every write route's
+transaction path in a hotfix, where only the 500 is uncertain.
 
 Rejected:
 
@@ -134,8 +146,8 @@ every field present on every line, `null` where it does not apply:
 | `event` | `admitted` or `refused` |
 | `reason` | a refusal's reason (D3); otherwise `null` |
 | `operation` | the route's operation, such as `listing.update` |
-| `resource` | the resource the request binds — the listing id, the publisher id, the RFQ id, `<rfq_id>:<reference>` for a response, the introduction id; the body's `listing_id` for `listing.publish`; the RFQ id `rfq.create` created; `null` where the route refused before it had one |
-| `status` | the status the route answered |
+| `resource` | the resource the request binds — the listing id, the publisher id, the RFQ id, `<rfq_id>:<reference>` for a response, the introduction id; the body's `listing_id` for `listing.publish`, admitted or refused; the RFQ id `rfq.create` created, whatever its status; `null` for a publication whose body has no non-empty string `listing_id` and an RFQ creation that created no RFQ |
+| `status` | the status the route answered: 2xx took effect, 4xx refused before writing, 500 unknown (D1) |
 | `principal` | the complete signing principal, `<scheme>:<identifier>` |
 | `request_id` | the request id, read with `principal` |
 | `exact_retry` | whether a re-run route serves an exact retry (D5) |
@@ -162,7 +174,10 @@ delimiters right; a dedicated handler writing whole-line JSON, which suits a pip
 parsing only whole-line JSON but puts two formats in one process's output and adds
 logging configuration to a hotfix. A separate publisher id on a publication's line was
 dropped: the principal names the publisher, and one target field keeps queries
-uniform.
+uniform. A `null` resource on every refused publication was rejected (08-design F2): it
+would leave a revoked key's attempt on a listing out of the handbook's resource query,
+while the body is parsed before the route runs and its `listing_id` is one the
+principal's signature covers.
 
 ### D5 — An exact retry answered from its record writes no line
 
@@ -197,7 +212,7 @@ hash, and `None` unless a key granted the write. "Registry writes are admitted b
 fixed rule over write keys and authenticated accounts" returns it beside what granted
 the write and the account. The admission table is unchanged.
 
-Every caller does what it needs through the interface alone: the fifteen write routes
+Every caller does what it needs through the interface alone: the thirteen write routes
 call `admit_write` and need nothing of its return value, the RFQ routes reading the
 account from `admitted.account` as before; `listing.publish` and `rfq.create` report
 the target they addressed or created through one helper; the middleware is the only
@@ -215,7 +230,10 @@ registry write to its key", beside the registry's other sections, giving:
 1. which key wrote listing L: read the listing's `publication.request` principal and
    request id from `GET /listings/{id}`, and find the `[WRITE]` line with that pair, or
    query by `resource` for every write and attempt on it;
-2. which writes key K made, by `key.id`;
+2. which writes key K made, by `key.id`; a 2xx line is a write that took effect, a 4xx
+   one a refusal, and a 500 one an unknown outcome, resolved from state: for a listing,
+   whether `GET /listings/{id}`'s `publication.request` carries the line's principal and
+   request id, and otherwise by reading the target the line names (D1);
 3. revocation by `DELETE /admin/api-keys/{id}`, after which a `revoked_key` WARNING
    names whoever still presents the key and the principal signing;
 4. the limits: the answer lasts only as long as the deployment keeps the registry's
@@ -280,6 +298,7 @@ the merge back then meets unchanged.
 
 - **Integration** (`core/registry/tests/integration/test_write_admission.py`, the
   registry's fixtures, its log record captured): each grant's line, an admitted write
-  its route refuses, each refusal reason with the answer unchanged, a publication's and
-  an RFQ creation's resource, a recorded retry writing no line and a re-run retry
+  its route refuses, an admitted write whose route fails logged with 500, each refusal
+  reason with the answer unchanged, a publication's and an RFQ creation's resource, a
+  refused publication's resource, a recorded retry writing no line and a re-run retry
   marked, no line carrying a key's secret or hash, and the bootstrap seed's line.

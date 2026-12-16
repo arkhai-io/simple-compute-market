@@ -2,7 +2,7 @@
 
 ### Requirement: Registry writes are attributed to their grant in the registry's logs
 
-For every signed write `admit_write` judges, the registry MUST write one line to its logger `core_registry.writes` once the route has answered: `[WRITE]` and one JSON object carrying `event`, `reason`, `operation`, `resource`, `status`, `principal`, `request_id`, `exact_retry`, `granted_by`, `key` and `account`, each `null` where it does not apply. An admitted write MUST log `admitted` at INFO with its grant, `key` naming a granting write key's id and name only, and `account` the authenticated account's issuer and subject whenever there is one. A refused write MUST log `refused` with its reason — `unknown_key`, `revoked_key` or `read_scoped_key` at WARNING, a revoked or read-scoped key named by id and name, or `no_grant` at INFO — and its answer MUST be unchanged. `resource` MUST be the resource the request binds, a publication's body `listing_id`, or the RFQ a creation created. A line MUST NOT carry a key's secret or hash. A write answered from its recorded outcome MUST write no line, and an exact retry a re-run route serves MUST log `exact_retry` true. Seeding the bootstrap key MUST log the key's id and name.
+For every signed write `admit_write` judges, the registry MUST write one line to its logger `core_registry.writes` once the route has answered: `[WRITE]` and one JSON object carrying `event`, `reason`, `operation`, `resource`, `status`, `principal`, `request_id`, `exact_retry`, `granted_by`, `key` and `account`, each `null` where it does not apply. An admitted write MUST log `admitted` at INFO with its grant, `key` naming a granting write key's id and name only, and `account` the authenticated account's issuer and subject whenever there is one. A refused write MUST log `refused` with its reason — `unknown_key`, `revoked_key` or `read_scoped_key` at WARNING, a revoked or read-scoped key named by id and name, or `no_grant` at INFO — and its answer MUST be unchanged. `event` MUST record the rule's judgement, not whether the write was stored: `status` MUST be the status the route answered, a 500 where the route raised, and a route MUST NOT refuse with a 4xx after its write is committed, so a 2xx line is a write that took effect, a 4xx line a write its route refused before writing, and a 500 line a write whose outcome is unknown. `resource` MUST be the resource the request binds; for a publication, its body's `listing_id` when that is a non-empty string, reported before the rule judges it, so a refused publication names it too; for a creation, the RFQ it created, reported before its commit; and `null` otherwise. A line MUST NOT carry a key's secret or hash. A write answered from its recorded outcome MUST write no line, and an exact retry a re-run route serves MUST log `exact_retry` true. Seeding the bootstrap key MUST log the key's id and name.
 
 #### Scenario: A write key publishes a listing
 
@@ -13,6 +13,16 @@ For every signed write `admit_write` judges, the registry MUST write one line to
 
 - **WHEN** the write gate is on and a valid write-scoped key admits an update of a listing another publisher owns
 - **THEN** the registry answers 403 and logs one line, `admitted` with status 403, naming the key
+
+#### Scenario: An admitted write whose route fails is logged as unknown
+
+- **WHEN** a write is admitted and its route raises after admission
+- **THEN** the registry answers the signed 500 and logs one line, `admitted` with status 500
+
+#### Scenario: A refused publication names its listing
+
+- **WHEN** the write gate is on and a listing publication whose body names listing L presents a revoked key
+- **THEN** its `refused` line's `resource` is L
 
 #### Scenario: An open registry ignores a presented key
 

@@ -87,7 +87,9 @@ None.
 ### Knowledge to promote
 
 - D1: the line written once the route has answered, from the rule's recorded judgement,
-  to `openspec/specs/registry-discovery/spec.md` (the delta's added requirement) and
+  what its status says of the write (2xx took effect, 4xx refused before writing, 500
+  unknown), and each route's target reported as soon as it has it, to
+  `openspec/specs/registry-discovery/spec.md` (the delta's added requirement) and
   `openspec/specs/registry-discovery/architecture.md`, "Write admission".
 - D2: every grant logged, the key only when it granted, the account whenever
   authenticated, to registry discovery's specification and "Write admission".
