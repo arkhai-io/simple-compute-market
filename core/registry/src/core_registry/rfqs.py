@@ -279,9 +279,20 @@ class Rfqs:
 
     # -- writes ----------------------------------------------------------------
 
-    def create(self, *, owner: str, body: bytes, record: RequestRecord) -> dict[str, Any]:
+    def create(
+        self,
+        *,
+        owner: str,
+        body: bytes,
+        record: RequestRecord,
+        on_created: Callable[[str], None] = lambda rfq_id: None,
+    ) -> dict[str, Any]:
         """Create an RFQ from the exact bytes ``owner`` signed, keeping them and
-        the request's record. Answers the owner's detail."""
+        the request's record. Answers the owner's detail.
+
+        ``on_created`` is told the RFQ's id once it is generated, before the
+        commit, so a failure after the commit can still name the RFQ.
+        """
 
         document = self._parse_body(body)
         now = utcnow()
@@ -312,6 +323,7 @@ class Rfqs:
             version=1,
             created_at=now,
         )
+        on_created(rfq.rfq_id)
         self.db.add(rfq)
         self.db.flush()
         self.search_values.project(rfq.rfq_id, rfq.published_request())
