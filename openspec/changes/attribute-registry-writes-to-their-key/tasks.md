@@ -6,14 +6,28 @@ Restores the link `engineering-guidance-intake` in `.codex/skills/`, whose absen
 workflow's skills check in every step's `run pre-commit` ("Found during design" in
 `design.md`). Touches `.codex/skills/` only.
 
-- [ ] 1.1 Add the link `engineering-guidance-intake` in `.codex/skills/`, the relative symbolic link
+- [x] 1.1 Add the link `engineering-guidance-intake` in `.codex/skills/`, the relative symbolic link
   `../../.agents/skills/engineering-guidance-intake`, the same link `dev` holds (its
   blob is `0bde1603d18b00b6748977ce2a41fbf45eaac68a` on `dev`), beside the other
   `.codex/skills/` links; verify `git ls-files -s .codex/skills/`
   for that link shows mode `120000` with that blob. (Answers to: "Found during design".)
-- [ ] 1.2 Verify: `make check-agent-skills` passes, and `change-workflow run pre-commit
+  Done: `git ls-files -s` shows `120000 0bde1603d18b00b6748977ce2a41fbf45eaac68a`, and
+  the link resolves to the skill's `SKILL.md`.
+- [x] 1.2 Verify: `make check-agent-skills` passes, and `change-workflow run pre-commit
   attribute-registry-writes-to-their-key` reports the skills check passing.
   End-to-end: none exercises it, and none is owed.
+  Done: `make check-agent-skills` passes. The link lies outside the inert paths, so
+  `run pre-commit` ran every hook of a functional commit: after-functional-change
+  (the relock, no lock changed), pre-commit-functional (`make validate-local`:
+  packaging and `make test`, every suite, passed in 833 s) and pre-commit, whose
+  skills check now passes, with every other check passing too. End-to-end confirmed:
+  none exercises it, and none is owed.
+
+Notes: the change's index row is set `in implementation` with this section. The
+fresh-context check found nothing in the diff; it noted that
+`openspec/specs/market-change-workflow/README.md` on `main` still calls the committed
+skills OpenSpec's, which `engineering-guidance-intake` already contradicted before
+this change and `dev` no longer says, so the merge back settles it; left as it is.
 
 ## 2. Attribute every write the registry's rule judges in its logs
 
