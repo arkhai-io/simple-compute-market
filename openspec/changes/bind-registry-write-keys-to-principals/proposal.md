@@ -17,6 +17,11 @@ issue a seller a key that grants nothing to any other signer.
 
 Requested in issue #456.
 
+Attributing each write to the key that admitted it, from the registry's logs, ships
+first as the hotfix `attribute-registry-writes-to-their-key`. A durable record of the
+admitting key on stored listings and publishers, which needs a migration, is open for
+this change's design or a change of its own on `dev`.
+
 ## What Changes
 
 - An operator can issue a write key bound to one canonical signing principal, scheme
