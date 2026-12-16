@@ -332,6 +332,21 @@ the timestamps, the test's `event` and `granted_by`, and wrapping.
 the registry's PostgreSQL suite among them, in 718 s), and `pre-commit ... passed,
 exit 0`.
 
+Pre-closeout fix (22 F1): the earliest 2xx line need not be the applying write's. A
+line is written once its route has answered, not at its commit, so a request
+presenting another key between the two can log first, and a process stopped between
+them, or a log rotated since, leaves the applying write no line. D1, D8 item 2, the
+proposal's D1 promotion note and the handbook section's item 2 now give the log's
+lines as candidates for the applying line, naming the applying key only when the
+applying write left a line and no line naming another key was logged just after it,
+and otherwise each candidate's key as one the principal presented. Text only, no
+test: nothing now claims an ordering for one to pin. The delta and
+`write_attribution.py`'s docstring already said only "not necessarily the key that
+applied it", and are unchanged. No field was added (the owner took option A again).
+Evidence: `change-workflow run pre-commit`, the documentation paths' hooks alone,
+`pre-commit ... passed, exit 0` (`openspec validate --strict` and
+`make check-repository`'s checks among them).
+
 ## 4. Closeout
 
 The closeout task works through the parts of the workflow guidance's section

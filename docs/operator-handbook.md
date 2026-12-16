@@ -1577,18 +1577,27 @@ serves equally; the queries ignore the prefix Compose adds.
    selected response, and an end of an ended introduction, whether or not as an exact
    retry. The request's key is not signed, so such a request may present another key,
    and its line names the key presented with it, not necessarily the key whose write
-   applied. The applying write's line is, for a selection, the one with the principal
-   and request ID its consent record holds, from `GET /admin/rfqs/{rfq_id}`. For a
-   rotation, whose line names only its publisher, it is the earliest 2xx rotation line
-   on the publisher logged at or just after the rotation's `applied_at`, and for a
-   retirement the earliest 2xx retirement line on its resource logged at or just after
-   its `retired_at`, both read from the signed
+   applied. The log gives candidates for the applying write's line, not an answer. For
+   a selection, they are the 2xx selection lines with the principal and request ID its
+   consent record holds, from `GET /admin/rfqs/{rfq_id}`. For a rotation, whose line
+   names only its publisher, they are the 2xx rotation lines on the publisher logged at
+   or after the rotation's `applied_at`, and for a retirement the 2xx retirement lines
+   on its resource logged at or after its `retired_at`, both read from the signed
    `GET /publishers/{id}/identity-rotations/{nonce}` and both UTC; a rotation with no
    overlap retired its old principal itself, its `retired_at` its `applied_at`, so no
-   retirement applied it. For an introduction's end, it is the earliest 2xx end line
-   logged at or just after the `payloads_deleted_at` the end answers, and there is none
-   when the introduction's retention, the operator's deletion of the introduction or a
-   restore's redaction ended it. A 4xx line is a write refused before anything was
+   retirement applied it. For an introduction's end, they are the 2xx end lines logged
+   at or after the `payloads_deleted_at` the end answers, and there are none when the
+   introduction's retention, the operator's deletion of the introduction or a
+   restore's redaction ended it. The earliest candidate names the applying key only
+   when the applying write left a line and no candidate naming another key was logged
+   in the moment after it. A line is written once its route has answered, not at its
+   commit, so another request arriving in between can log first; and a write whose
+   registry stopped between its commit and its answer leaves no line, nor does one
+   whose line has since rotated out of the log, so the earliest candidate is then a
+   later request's. Where either can be so, the log cannot tell which key applied the
+   write: each key the candidates name was presented with a request the principal
+   signed, and an operator revoking for misuse treats each as in use. A 4xx line is a
+   write refused before anything was
    written: by the rule, with its `reason`, or, `admitted`, by its route, such as a
    listing another publisher owns; so is a 503, a rotation the registry refused while
    its authority was unset. A 500 line is a write whose outcome is unknown, since a

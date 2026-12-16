@@ -66,15 +66,21 @@ routes that answer a write already applied as applied — publisher rotation by 
 nonce, retirement of a retired rotation, selection of a selected response, and an end
 of an ended introduction — answer with a 2xx that wrote nothing, whether or not as an
 exact retry, and since the signature does not cover the key, its line names the key
-presented with it, not necessarily the one that applied the write (15 F1). The
-applying write's line is a selection's by the principal and request id its consent
-record keeps; a rotation's, whose line binds only its publisher, the earliest 2xx
-rotation line on it at or just after the rotation's `applied_at`; a retirement's the
-earliest 2xx retirement line on its resource at or just after its `retired_at`, none
-for a rotation with no overlap, which retired its old principal itself; and an
-introduction's end's the earliest 2xx end line at or just after its
-`payloads_deleted_at`, none when its retention, the operator's deletion or a restore's
-redaction ended it (D8). A 4xx means the route refused it before writing: every route
+presented with it, not necessarily the one that applied the write (15 F1). The log
+gives candidates for the applying write's line, not an answer (22 F1): a selection's
+are the 2xx lines carrying the principal and request id its consent record keeps; a
+rotation's, whose line binds only its publisher, the 2xx rotation lines on it at or
+after the rotation's `applied_at`; a retirement's the 2xx retirement lines on its
+resource at or after its `retired_at`, none for a rotation with no overlap, which
+retired its old principal itself; and an introduction's end's the 2xx end lines at or
+after its `payloads_deleted_at`, none when its retention, the operator's deletion or a
+restore's redaction ended it. The earliest names the applying key only when the
+applying write left a line and no line naming another key was logged just after it: a
+line is written once the route has answered, not at its commit, so a request arriving
+between the two can log first, and a process stopped between them, or a log rotated
+since, leaves the applying write no line. Otherwise the log cannot tell which key
+applied it, and each key a candidate names was presented with a request the principal
+signed (D8). A 4xx means the route refused it before writing: every route
 refusal in the registry is raised before its route's commit. A 500 means the outcome is unknown: a route can raise after its commit
 — RFQ creation commits before building its answer — and the admission core says of a
 handler that raised that "whether the handler wrote anything before it raised is not
@@ -89,7 +95,9 @@ transaction path in a hotfix, where only the 500 and the four routes' repeats ar
 uncertain. A field reporting whether the route applied the write, set by those four
 routes' answers to a write already applied, was declined for the same hotfix
 (15 F1): the line still names a key the principal presented with a signed request,
-which revocation needs, and the applying line is found from the log and the target.
+which revocation needs, and the log narrows the applying key to the keys its candidate
+lines name, each in use by the principal (22 F1). Such a field would settle a line's
+own effect, but not restore an applying line a stopped process or a rotated log lost.
 
 Rejected:
 
@@ -247,11 +255,11 @@ registry write to its key", beside the registry's other sections, giving:
    request id from `GET /listings/{id}`, and find the `[WRITE]` line with that pair, or
    query by `resource` for every write and attempt on it;
 2. which writes key K made, by `key.id`; a 2xx line is a write that took effect — on
-   the four routes answering a write already applied, now or before, the applying
-   line found as D1 says — a 4xx one a refusal, and a 500 one an unknown outcome,
-   resolved from state: for a listing, whether `GET /listings/{id}`'s
-   `publication.request` carries the line's principal and request id, and otherwise by
-   reading the target the line names (D1);
+   the four routes answering a write already applied, now or before, the log
+   narrowing its applying key to candidates as D1 says — a 4xx one a refusal, and a
+   500 one an unknown outcome, resolved from state: for a listing, whether
+   `GET /listings/{id}`'s `publication.request` carries the line's principal and
+   request id, and otherwise by reading the target the line names (D1);
 3. revocation by `DELETE /admin/api-keys/{id}`, after which a `revoked_key` WARNING
    names whoever still presents the key and the principal signing;
 4. the limits: the answer lasts only as long as the deployment keeps the registry's

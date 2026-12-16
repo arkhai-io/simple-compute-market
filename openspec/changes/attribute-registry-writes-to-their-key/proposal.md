@@ -88,9 +88,9 @@ None.
 
 - D1: the line written once the route has answered, from the rule's recorded judgement,
   what its status says of the write (2xx took effect, now or, on the four routes
-  answering a write already applied as applied, before, with how the applying line is
-  found; 4xx refused before writing; 500 unknown), and each route's target reported as
-  soon as it has it, to
+  answering a write already applied as applied, before, with what the log can and
+  cannot say of the applying key; 4xx refused before writing; 500 unknown), and each
+  route's target reported as soon as it has it, to
   `openspec/specs/registry-discovery/spec.md` (the delta's added requirement) and
   `openspec/specs/registry-discovery/architecture.md`, "Write admission".
 - D2: every grant logged, the key only when it granted, the account whenever
