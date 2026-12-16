@@ -11,10 +11,13 @@ from market_identity import Identity, create_signer
 from sqlalchemy import create_engine
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
+from core_registry.api.api_key_auth import seed_bootstrap_key
 from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
+from core_registry.api.write_attribution import WriteAttribution
 from core_registry.config import settings
 from core_registry.custody import open_registry_custody
+from core_registry.db.database import SessionLocal
 from core_registry.db.migrations import require_compatible_database
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.registry_descriptor import build_registry_descriptor
@@ -123,33 +126,11 @@ async def lifespan(app: FastAPI):
             declaration.derived_from["version"],
         )
 
-    # Bootstrap a single API key from env if configured AND the table
-    # is empty. Lets a private registry start with a known operator
-    # secret on a fresh deploy without an admin POST. Idempotent: a
-    # restart with the same env var is a no-op once the row exists.
+    # Bootstrap a single write key from env if configured AND the table
+    # is empty.
     if settings.bootstrap_api_key:
-        from core_registry.api.api_key_auth import _hash_key
-        from core_registry.db.database import SessionLocal
-        from core_registry.db.models import ApiKey
-
         with SessionLocal() as session:
-            if session.query(ApiKey).count() == 0:
-                # Write scope: the bootstrap key is the operator's own
-                # full-access credential (write implies read).
-                seed = ApiKey(
-                    name="bootstrap",
-                    key_hash=_hash_key(settings.bootstrap_api_key),
-                    scope="write",
-                )
-                session.add(seed)
-                session.commit()
-                logger.info(
-                    "[BOOTSTRAP] seeded api_keys with the env-provided write key"
-                )
-            else:
-                logger.info(
-                    "[BOOTSTRAP] api_keys table not empty; bootstrap key ignored"
-                )
+            seed_bootstrap_key(session, settings.bootstrap_api_key)
 
     # Custody before any route: with RFQs on, the settings refuse a missing or
     # unusable keyset naming the setting, and a keyset lacking a key a stored
@@ -201,6 +182,11 @@ api.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Every signed write the write rule judges is logged once its route has
+# answered, with the status it answered; added inside the admission core's
+# wrapper, below, which signs and sends that answer.
+api.add_middleware(WriteAttribution)
 
 # Register routes
 api.include_router(router)

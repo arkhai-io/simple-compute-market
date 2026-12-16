@@ -20,12 +20,14 @@ admits: the registry is open to every publisher, and each write route checks tha
 the principal owns what it acts on. Who signed is authenticated by the core, the
 account a certificate binds to the signer included; what a write may do is decided
 in its route by :func:`admit_write`, one rule over the write gate, the operator's
-write keys and an authenticated account.
+write keys and an authenticated account. The rule records its judgement of each
+write on the request's state, which the registry's write attribution reads to log
+the write once its route has answered (:mod:`core_registry.api.write_attribution`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
@@ -33,11 +35,11 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted, AdmissionCore, AuthenticatedRequestsSettings
-from market_identity import AccountIssuer, AccountView, Identity, Signer
+from market_identity import AccountIssuer, AccountView, Identity, Signer, principal_text
 from request_replay import Entry, Outcome, ReplayStore, Row
 from sqlalchemy.orm import Session
 
-from core_registry.api.api_key_auth import verify_api_key
+from core_registry.api.api_key_auth import find_api_key
 from core_registry.config import settings
 
 #: The roles a read admits; a write admits only a seller.
@@ -141,16 +143,67 @@ class RegistryRefusalCode(str, Enum):
 GrantedBy = Literal["open", "write_key", "account"]
 #: What a gated write route may grant on, as an ``admission_required`` refusal names it.
 Grant = Literal["write_key", "account"]
+#: Why the rule refused a write: a key matching no stored key, a revoked key, a key
+#: without ``write`` scope, or no grant the route accepts.
+RefusalReason = Literal["unknown_key", "revoked_key", "read_scoped_key", "no_grant"]
+
+
+@dataclass(frozen=True)
+class WriteKey:
+    """An operator's key named by its id and name alone: never its row, its
+    secret or its hash."""
+
+    id: int
+    name: str
 
 
 @dataclass(frozen=True)
 class WriteAdmission:
-    """A write :func:`admit_write` admitted: what granted it, and the account the
+    """A write :func:`admit_write` admitted: what granted it, the account the
     request's certificate authenticated, ``None`` when it carried none, whatever
-    granted the write."""
+    granted the write, and the key that granted it, ``None`` unless a write key
+    did."""
 
     granted_by: GrantedBy
     account: AccountView | None
+    key: WriteKey | None = None
+
+
+@dataclass(frozen=True)
+class WriteJudgement:
+    """What :func:`admit_write` decided of one signed write, and of which request.
+
+    ``event`` is ``admitted``, with ``granted_by``, or ``refused``, with
+    ``reason``. ``key`` names the key that granted the write, or the revoked or
+    read-scoped key refused; ``account`` is the account the request authenticated,
+    whatever the judgement. ``resource`` is what the route binds, ``None`` for an
+    operation with no target; ``principal`` is the complete signing principal,
+    ``<scheme>:<identifier>``, and ``exact_retry`` whether a re-run route serves an
+    exact retry.
+    """
+
+    event: Literal["admitted", "refused"]
+    operation: str
+    resource: str | None
+    principal: str
+    request_id: str
+    exact_retry: bool
+    granted_by: GrantedBy | None = None
+    reason: RefusalReason | None = None
+    key: WriteKey | None = None
+    account: AccountView | None = None
+
+
+#: Where :func:`admit_write` leaves its judgement, in the request's state.
+JUDGEMENT_KEY = "registry_write_judgement"
+
+
+def recorded_judgement(state: Mapping[str, object]) -> WriteJudgement | None:
+    """The judgement :func:`admit_write` recorded in a request's state, or
+    ``None`` for a request it never judged."""
+
+    judgement = state.get(JUDGEMENT_KEY)
+    return judgement if isinstance(judgement, WriteJudgement) else None
 
 
 class AdmissionRequired(Exception):
@@ -195,20 +248,64 @@ def admit_write(admitted: Admitted, request: Request, db: Session, *, accounts: 
     any other is refused 403 ``admission_required``. The account is the one the
     admission core authenticated (``admitted.account``): the rule verifies no
     certificate itself, and stores nothing per account.
+
+    The rule records its judgement on the request's state before it returns or
+    raises (:func:`recorded_judgement`). A revoked key and an unknown one are
+    answered alike, after the same one query, so a caller cannot tell them apart;
+    only the judgement names the revoked key.
     """
 
     account = admitted.account
     if not settings.require_write_api_key:
-        return WriteAdmission(granted_by="open", account=account)
+        return _admit(admitted, request, WriteAdmission(granted_by="open", account=account))
     authorization = request.headers.get("Authorization", "")
     if authorization.startswith("Bearer "):
         raw = authorization.removeprefix("Bearer ").strip()
-        key = verify_api_key(db, raw) if raw else None
-        if key is None:
+        row = find_api_key(db, raw) if raw else None
+        if row is None:
+            _refuse(admitted, request, "unknown_key", None)
             raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-        if key.scope != "write":
+        key = WriteKey(id=row.id, name=row.name)
+        if row.revoked_at is not None:
+            _refuse(admitted, request, "revoked_key", key)
+            raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+        if row.scope != "write":
+            _refuse(admitted, request, "read_scoped_key", key)
             raise HTTPException(status_code=403, detail="Write access requires a write-scoped API key")
-        return WriteAdmission(granted_by="write_key", account=account)
+        return _admit(admitted, request, WriteAdmission(granted_by="write_key", account=account, key=key))
     if accounts and account is not None:
-        return WriteAdmission(granted_by="account", account=account)
+        return _admit(admitted, request, WriteAdmission(granted_by="account", account=account))
+    _refuse(admitted, request, "no_grant", None)
     raise AdmissionRequired(("write_key", "account") if accounts else ("write_key",))
+
+
+def _record(
+    admitted: Admitted,
+    request: Request,
+    *,
+    event: Literal["admitted", "refused"],
+    granted_by: GrantedBy | None = None,
+    reason: RefusalReason | None = None,
+    key: WriteKey | None = None,
+) -> None:
+    request.scope.setdefault("state", {})[JUDGEMENT_KEY] = WriteJudgement(
+        event=event,
+        operation=admitted.binding.operation,
+        resource=admitted.binding.resource,
+        principal=principal_text(admitted.request.principal),
+        request_id=admitted.request.request_id,
+        exact_retry=admitted.exact_retry,
+        granted_by=granted_by,
+        reason=reason,
+        key=key,
+        account=admitted.account,
+    )
+
+
+def _admit(admitted: Admitted, request: Request, admission: WriteAdmission) -> WriteAdmission:
+    _record(admitted, request, event="admitted", granted_by=admission.granted_by, key=admission.key)
+    return admission
+
+
+def _refuse(admitted: Admitted, request: Request, reason: RefusalReason, key: WriteKey | None) -> None:
+    _record(admitted, request, event="refused", reason=reason, key=key)

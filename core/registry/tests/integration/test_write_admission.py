@@ -8,12 +8,18 @@ refusal from it. The RFQ writes are the routes granting to accounts, so the rule
 cases are RFQ creates and responses, served as a registry with RFQs on serves them
 (``rfqs_offered``); the create's request record and the response's consent record,
 which the registry keeps, carry the account the write was attributed to. The real listing and publisher write
-routes show that they never count an account.
+routes show that they never count an account. Each judged write's ``[WRITE]`` line is
+read from the log records ``core_registry.writes`` emits, as pytest captures them.
+Seeding the bootstrap key is the one case below the application: startup seeds
+through the session factory bound, as the registry is imported, to its configured
+database, so the case calls the seeding over the suite's migrated database.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -23,7 +29,7 @@ import httpx
 import injected_time
 import pytest
 from injected_time import InjectedTime
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
 from market_identity.fixtures.accounts import (
     DEVELOPMENT_ISSUER,
     DEVELOPMENT_SUBJECT,
@@ -41,9 +47,13 @@ from registry_client import (
     UpdateListingRequest,
 )
 
+from core_registry.api import api_key_auth
+from core_registry.api.api_key_auth import seed_bootstrap_key
+from core_registry.api.write_attribution import WRITES_LOGGER
 from core_registry.config import settings
-from core_registry.db.models import Listing, Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
-from core_registry.main import app
+from core_registry.db.database import get_db
+from core_registry.db.models import ApiKey, Listing, Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
+from core_registry.main import api, app
 from tests.integration.conftest import ED25519_SECRET
 
 T = 1_794_822_300
@@ -80,6 +90,35 @@ def open_gate(monkeypatch):
 @pytest.fixture
 def account_issuers():
     return (development_account_issuer(),)
+
+
+@pytest.fixture
+def writes(caplog):
+    """The ``[WRITE]`` lines the registry logs, as ``(level, fields)``, captured
+    at INFO, the registry's default level."""
+
+    caplog.set_level(logging.INFO, logger=WRITES_LOGGER)
+
+    def lines(operation: str | None = None) -> list[tuple[str, dict]]:
+        found = []
+        for record in caplog.records:
+            if record.name != WRITES_LOGGER:
+                continue
+            tag, _, fields = record.getMessage().partition(" ")
+            assert tag == "[WRITE]"
+            line = json.loads(fields)
+            if operation is None or line["operation"] == operation:
+                found.append((record.levelname, line))
+        return found
+
+    lines.messages = lambda: [record.getMessage() for record in caplog.records if record.name == WRITES_LOGGER]
+    return lines
+
+
+#: The signing principal of every case's caller, as a line names it.
+PRINCIPAL = principal_text(CALLER.identity)
+#: The development account, as a line names it.
+ACCOUNT = {"issuer": DEVELOPMENT_ISSUER, "subject": DEVELOPMENT_SUBJECT}
 
 
 class _Authorization(httpx.AsyncBaseTransport):
@@ -124,9 +163,9 @@ def _client(
     )
 
 
-async def _create(registry_authority, answer=None, **arguments):
+async def _create(registry_authority, answer=None, *, request_id=None, **arguments):
     async with _client(registry_authority, answer, **arguments) as client:
-        return await client.create_rfq({})
+        return await client.create_rfq({}, request_id=request_id)
 
 
 async def _respond(registry_authority, answer):
@@ -204,22 +243,57 @@ async def test_an_open_registry_admits_a_signed_write_with_no_grant(open_gate, r
 
 
 async def test_an_open_registry_ignores_any_key_and_keeps_the_account(
-    open_gate, rfqs_offered, registry_authority, db_session
+    open_gate, rfqs_offered, registry_authority, db_session, writes
 ):
     created = await _create(registry_authority, _certificate(), api_key="not-a-key")
 
     assert _kept_account(db_session, created.rfq_id) == _certificate()
+    # The presented key is never verified, so the line names none.
+    ((level, line),) = writes()
+    assert (level, line["event"], line["granted_by"], line["key"]) == ("INFO", "admitted", "open", None)
+    assert line["account"] == ACCOUNT
 
 
 async def test_a_gated_route_granting_to_accounts_admits_an_account_and_attributes_the_write_to_it(
-    gated, rfqs_offered, registry_authority, db_session
+    gated, rfqs_offered, registry_authority, db_session, writes
 ):
     # With the gate on and no key sent, the account is the one grant that can
     # admit the write; the kept record attributes the RFQ to its certificate.
-    created = await _create(registry_authority, _certificate())
+    created = await _create(registry_authority, _certificate(), request_id="create-1")
 
     assert created.state == "open"
     assert _kept_account(db_session, created.rfq_id) == _certificate()
+    # The create binds no resource; the line names the RFQ it created.
+    assert writes() == [
+        (
+            "INFO",
+            {
+                "event": "admitted",
+                "reason": None,
+                "operation": "rfq.create",
+                "resource": created.rfq_id,
+                "status": 201,
+                "principal": PRINCIPAL,
+                "request_id": "create-1",
+                "exact_retry": False,
+                "granted_by": "account",
+                "key": None,
+                "account": ACCOUNT,
+            },
+        )
+    ]
+
+
+async def test_an_account_closing_its_rfq_is_logged_as_granted_to_the_account(
+    gated, rfqs_offered, registry_authority, writes
+):
+    async with _client(registry_authority, _certificate()) as client:
+        created = await client.create_rfq({})
+        await client.close_rfq(created.rfq_id)
+
+    ((level, line),) = writes("rfq.close")
+    assert (level, line["event"], line["status"], line["resource"]) == ("INFO", "admitted", 200, created.rfq_id)
+    assert (line["granted_by"], line["key"], line["account"]) == ("account", None, ACCOUNT)
 
 
 async def test_a_gated_write_presenting_no_grant_is_refused_naming_both_grants(
@@ -257,8 +331,70 @@ async def test_a_gated_response_presenting_no_grant_is_refused_naming_both_grant
     assert db_session.query(RfqResponse).count() == 0
 
 
-async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(gated, rfqs_offered, registry_authority):
+async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(
+    gated, rfqs_offered, registry_authority, writes
+):
     key, key_id = await _mint("write")
+    await _revoke(key_id)
+
+    with pytest.raises(RegistryClientError) as refused:
+        await _create(registry_authority, _certificate(), api_key=key, request_id="revoked-1")
+
+    assert refused.value.status_code == 401
+    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    # The answer is an unknown key's; only the line names the revoked key, and who
+    # still presents it.
+    assert writes() == [
+        (
+            "WARNING",
+            {
+                "event": "refused",
+                "reason": "revoked_key",
+                "operation": "rfq.create",
+                "resource": None,
+                "status": 401,
+                "principal": PRINCIPAL,
+                "request_id": "revoked-1",
+                "exact_retry": False,
+                "granted_by": None,
+                "key": {"id": key_id, "name": "write"},
+                "account": ACCOUNT,
+            },
+        )
+    ]
+
+
+async def test_an_unknown_key_is_refused_with_the_revoked_key_s_answer_and_logged_naming_no_key(
+    gated, rfqs_offered, registry_authority, writes
+):
+    with pytest.raises(RegistryClientError) as refused:
+        await _create(registry_authority, _certificate(), api_key="not-a-key")
+
+    assert refused.value.status_code == 401
+    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    ((level, line),) = writes()
+    assert (level, line["event"], line["reason"], line["key"]) == ("WARNING", "refused", "unknown_key", None)
+
+
+async def test_a_read_scoped_key_beside_an_account_is_refused_without_falling_back(
+    gated, rfqs_offered, registry_authority, writes
+):
+    key, key_id = await _mint("read")
+
+    with pytest.raises(RegistryClientError) as refused:
+        await _create(registry_authority, _certificate(), api_key=key)
+
+    assert refused.value.status_code == 403
+    assert _refusal(refused) == {"detail": "Write access requires a write-scoped API key"}
+    ((level, line),) = writes()
+    assert (level, line["event"], line["reason"], line["status"]) == ("WARNING", "refused", "read_scoped_key", 403)
+    assert line["key"] == {"id": key_id, "name": "read"}
+
+
+async def test_a_revoked_read_scoped_key_is_refused_as_a_revoked_key(gated, rfqs_offered, registry_authority, writes):
+    # Revocation is judged before scope, so the answer stays the 401 an unknown
+    # key receives.
+    key, key_id = await _mint("read")
     await _revoke(key_id)
 
     with pytest.raises(RegistryClientError) as refused:
@@ -266,28 +402,25 @@ async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(g
 
     assert refused.value.status_code == 401
     assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
-
-
-async def test_a_read_scoped_key_beside_an_account_is_refused_without_falling_back(
-    gated, rfqs_offered, registry_authority
-):
-    key, _ = await _mint("read")
-
-    with pytest.raises(RegistryClientError) as refused:
-        await _create(registry_authority, _certificate(), api_key=key)
-
-    assert refused.value.status_code == 403
-    assert _refusal(refused) == {"detail": "Write access requires a write-scoped API key"}
+    ((_, line),) = writes()
+    assert (line["reason"], line["key"]) == ("revoked_key", {"id": key_id, "name": "read"})
 
 
 async def test_a_valid_key_and_an_account_are_admitted_keeping_the_account(
-    gated, rfqs_offered, registry_authority, db_session
+    gated, rfqs_offered, registry_authority, db_session, writes
 ):
-    key, _ = await _mint("write")
+    key, key_id = await _mint("write")
 
     created = await _create(registry_authority, _certificate(), api_key=key)
 
     assert _kept_account(db_session, created.rfq_id) == _certificate()
+    # The line names the granting key beside the account.
+    ((_, line),) = writes()
+    assert (line["granted_by"], line["key"], line["account"]) == (
+        "write_key",
+        {"id": key_id, "name": "write"},
+        ACCOUNT,
+    )
 
 
 async def test_an_authorization_header_of_another_scheme_sends_no_key(
@@ -348,7 +481,7 @@ async def test_a_publication_carrying_a_certificate_and_no_key_is_refused_and_pu
 
 
 async def test_a_gated_publication_sent_without_a_certificate_is_explained_with_the_source_s_reason(
-    gated, registry_authority
+    gated, registry_authority, writes
 ):
     reason = NoCertificate("the issuer https://accounts.example.net did not answer; run market login")
 
@@ -358,6 +491,10 @@ async def test_a_gated_publication_sent_without_a_certificate_is_explained_with_
 
     assert refused.value.accepts == ("write_key",)
     assert (refused.value.certificate_sent, refused.value.no_certificate) == (False, reason)
+    # No grant is no misuse: an unconfigured storefront, a buyer not signed in.
+    ((level, line),) = writes()
+    assert (level, line["event"], line["reason"], line["status"]) == ("INFO", "refused", "no_grant", 403)
+    assert (line["resource"], line["key"], line["account"]) == ("no-certificate", None, None)
 
 
 # The other listing and publisher write routes, each through its client method: the
@@ -378,6 +515,158 @@ async def test_no_other_listing_or_publisher_write_grants_to_an_account(gated, r
 
     assert refused.value.accepts == ("write_key",)
     assert refused.value.certificate_sent is True
+
+
+# -- Attribution of the listing and publisher writes ---------------------------------
+
+
+def _hash(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def test_a_write_key_publishing_a_listing_is_logged_naming_the_key_and_never_its_secret(
+    gated, registry_authority, writes
+):
+    key, key_id = await _mint("write")
+
+    async with _client(registry_authority, None, role="seller", api_key=key) as client:
+        await client.publish_listing(_typed_listing("attributed"), request_id="publish-1")
+
+    assert writes() == [
+        (
+            "INFO",
+            {
+                "event": "admitted",
+                "reason": None,
+                "operation": "listing.publish",
+                "resource": "attributed",
+                "status": 201,
+                "principal": PRINCIPAL,
+                "request_id": "publish-1",
+                "exact_retry": False,
+                "granted_by": "write_key",
+                "key": {"id": key_id, "name": "write"},
+                "account": None,
+            },
+        )
+    ]
+    (message,) = writes.messages()
+    assert key not in message and _hash(key) not in message
+
+
+async def test_a_key_admitted_update_its_route_refuses_is_logged_with_the_refusal_s_status(
+    gated, registry_authority, open_order, db_session, writes
+):
+    key, key_id = await _mint("write")
+
+    async with _client(registry_authority, None, role="seller", api_key=key) as client:
+        with pytest.raises(RegistryClientError) as refused:
+            await client.update_listing(open_order.listing_id, UpdateListingRequest(updates={"status": "closed"}))
+
+    assert refused.value.status_code == 403
+    db_session.expire_all()
+    stored = db_session.get(Listing, open_order.listing_id)
+    assert (stored.status.value, stored.updates) == ("open", None)
+    # Admitted by the key, refused by the route before anything was written.
+    ((level, line),) = writes()
+    assert (level, line["event"], line["status"], line["resource"]) == (
+        "INFO",
+        "admitted",
+        403,
+        open_order.listing_id,
+    )
+    assert line["key"] == {"id": key_id, "name": "write"}
+
+
+@pytest.fixture
+def failing_commits(db_sessions):
+    """Serve each request a session whose commit fails, as a database failing
+    once the route has written would."""
+
+    served = api.dependency_overrides[get_db]
+
+    def failing_db():
+        session = db_sessions()
+        session.commit = MagicMock(side_effect=RuntimeError("the database failed at commit"))
+        try:
+            yield session
+        finally:
+            session.close()
+
+    api.dependency_overrides[get_db] = failing_db
+    yield
+    api.dependency_overrides[get_db] = served
+
+
+async def test_an_admitted_write_whose_route_raises_is_logged_with_500(
+    open_gate, registry_authority, failing_commits, writes
+):
+    async with _client(registry_authority, None, role="seller") as client:
+        with pytest.raises(RegistryClientError) as failed:
+            await client.publish_listing(_typed_listing("unknown-outcome"))
+
+    assert failed.value.status_code == 500
+    ((level, line),) = writes()
+    assert (level, line["event"], line["status"], line["resource"]) == ("INFO", "admitted", 500, "unknown-outcome")
+
+
+async def test_a_refused_publication_names_the_listing_its_body_names(gated, registry_authority, writes):
+    key, key_id = await _mint("write")
+    await _revoke(key_id)
+
+    async with _client(registry_authority, None, role="seller", api_key=key) as client:
+        with pytest.raises(RegistryClientError) as refused:
+            await client.publish_listing(_typed_listing("named-listing"))
+
+    assert refused.value.status_code == 401
+    ((level, line),) = writes()
+    assert (level, line["reason"], line["resource"]) == ("WARNING", "revoked_key", "named-listing")
+    assert line["key"] == {"id": key_id, "name": "write"}
+    (message,) = writes.messages()
+    assert key not in message and _hash(key) not in message
+
+
+async def test_an_exact_retry_answered_from_its_record_writes_no_line(open_gate, registry_authority, writes):
+    origin = injected_time.now()
+    async with _client(registry_authority, None, role="seller") as client:
+        first = await client.publish_listing(_typed_listing("retried"), request_id="publish-once", origin=origin)
+        again = await client.publish_listing(_typed_listing("retried"), request_id="publish-once", origin=origin)
+
+    assert again == first
+    assert [line["request_id"] for _, line in writes()] == ["publish-once"]
+
+
+async def test_an_exact_retry_a_re_run_route_serves_is_marked(open_gate, registry_authority, writes):
+    successor = Ed25519Signer(bytes(range(80, 112)))
+    origin = injected_time.now()
+    async with _client(registry_authority, None, role="seller") as client:
+        published = await client.publish_listing(_typed_listing("rotating"))
+        for _ in range(2):
+            await client.rotate_publisher_identity(
+                published["publisher_id"],
+                successor,
+                nonce="rotation-1",
+                expires_at=origin + 300,
+                request_id="rotate-1",
+                origin=origin,
+            )
+
+    rotations = writes("publisher.identity.rotate")
+    assert [(line["request_id"], line["exact_retry"]) for _, line in rotations] == [
+        ("rotate-1", False),
+        ("rotate-1", True),
+    ]
+
+
+def test_seeding_the_bootstrap_key_logs_its_id_and_name_and_never_its_secret(db_session, caplog):
+    caplog.set_level(logging.INFO, logger=api_key_auth.logger.name)
+
+    seed_bootstrap_key(db_session, "bootstrap-secret")
+
+    seeded = db_session.query(ApiKey).one()
+    (message,) = [record.getMessage() for record in caplog.records if record.name == api_key_auth.logger.name]
+    assert f"id={seeded.id} name=bootstrap" in message
+    assert "bootstrap-secret" not in message and _hash("bootstrap-secret") not in message
 
 
 # -- The issuers the registry pins --------------------------------------------------

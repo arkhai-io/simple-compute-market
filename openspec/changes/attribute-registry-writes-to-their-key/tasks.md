@@ -43,11 +43,15 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
 `src/core_registry/rfqs.py`, `pyproject.toml` and the locks `make lock` rewrites, and
 `tests/integration/test_write_admission.py`.
 
-- [ ] 2.1 In `api_key_auth.py`, add a lookup of a key by its hash that does not filter
+- [x] 2.1 In `api_key_auth.py`, add a lookup of a key by its hash that does not filter
   revocation, in one query, beside `verify_api_key`, whose behaviour for its other
   callers (`_verify_bearer`) is unchanged; it returns the row or `None` and never logs
   the raw key or its hash. (D3.)
-- [ ] 2.2 In `admission.py`, give `WriteAdmission` a `key` — the granting key's id and
+  Done: `find_api_key`, one query on the hash with no revocation filter, returning the
+  row or `None` and logging nothing. `verify_api_key` is now built on it, filtering a
+  revoked row out of the same one query, so `_verify_bearer` behaves as it did
+  (`test_api_keys.py` passes unchanged).
+- [x] 2.2 In `admission.py`, give `WriteAdmission` a `key` — the granting key's id and
   name as a small frozen value, never the row, the secret or the hash, `None` unless a
   write key granted the write — and have `admit_write` use 2.1's lookup to tell
   `unknown_key`, `revoked_key` and `read_scoped_key` apart and to name a revoked or
@@ -55,13 +59,30 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
   `"Invalid or revoked API key"` for an unknown or a revoked key, the signed 403 for a
   read-scoped key, `admission_required` with its `accepts` for no grant, and an open
   gate ignoring any key. (D3, D7; MODIFIED requirement.)
-- [ ] 2.3 Have `admit_write` record its judgement on the request's state before it
+  Done: `WriteKey(id, name)`, frozen, and `WriteAdmission(granted_by, account, key)`,
+  `key` defaulting to `None`. A revoked key is checked before its scope, so a revoked
+  read-scoped key is still the 401 it was, which the new case
+  `test_a_revoked_read_scoped_key_is_refused_as_a_revoked_key` pins. The answers are
+  asserted unchanged by `test_write_admission.py`'s existing cases, whose answer
+  assertions stand as they were beside the line assertions added, and by the new
+  unknown-key case, which an unknown key's 401 in `test_api_keys.py` already covered
+  (application integration). The rule's result itself is read by no test: D7 has the
+  tests read the line, whose `granted_by` and `key` come from the `WriteAdmission`
+  the rule returns and whose `account` from the admitted request.
+- [x] 2.3 Have `admit_write` record its judgement on the request's state before it
   returns or raises: admitted with its `granted_by`, `key` and `account` — the account
   whenever the core authenticated one, whatever granted the write — or refused with
   its reason (`unknown_key`, `revoked_key`, `read_scoped_key` or `no_grant`) and the
   revoked or read-scoped key it named. A request `admit_write` never judges records
   nothing. (D1, D2, D3.)
-- [ ] 2.4 Add `core_registry/api/write_attribution.py`: the logger
+  Done: a frozen `WriteJudgement` in `scope["state"]` under `JUDGEMENT_KEY`, read
+  through `recorded_judgement`; besides the plan's fields it carries the request's
+  operation, bound resource, principal (`principal_text`), request id and
+  `exact_retry`, all from `Admitted`, so the middleware needs nothing else of the core.
+  A refused line carries the authenticated account too: D4's `account` field is "the
+  authenticated account" with no restriction to admitted writes, so a revoked key sent
+  beside an account names both.
+- [x] 2.4 Add `core_registry/api/write_attribution.py`: the logger
   `core_registry.writes`; the helper a route calls to report the target it addresses
   or created on the request's state (D7); and the middleware the registry adds to its
   FastAPI application in `main.py`, inside the admission core's wrapper, which writes
@@ -72,7 +93,14 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
   target, `exact_retry` from the admitted request — at INFO for `admitted` and
   `no_grant` and at WARNING for the three key refusals. No line carries a key's secret
   or hash. (D1, D4, D5; ADDED requirement.)
-- [ ] 2.5 In `listing_routes.py`, have `publish_listing` report its body's
+  Done: `WRITES_LOGGER`, `report_target` and the pure ASGI middleware
+  `WriteAttribution`, added in `main.py` with `api.add_middleware`, so it sits inside
+  Starlette's `ServerErrorMiddleware` and the core's wrapper: it reads the status from
+  `http.response.start`, and an exception propagating out of the route is logged with
+  500 and re-raised for the wrapper's signed 500. The judgement record lives in
+  `admission.py`, which `write_attribution` imports; the reverse import would be a
+  cycle. The message is `json.dumps` with its default separators, as D4's example.
+- [x] 2.5 In `listing_routes.py`, have `publish_listing` report its body's
   `listing_id`, when it is a non-empty string, through 2.4's helper before it calls
   `admit_write`. In `rfqs.py` and `rfq_routes.py`, have RFQ creation report the RFQ's
   id once `RfqService.create` has generated it and before its commit, through a
@@ -80,11 +108,29 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
   each of its refusals before its commit, so a 4xx line is a write refused before
   writing, as the triage found them (`listing_routes.py`, `publisher_routes.py`,
   `rfqs.py`). (D1, D4; ADDED requirement.)
-- [ ] 2.6 In `main.py`, have the bootstrap seed log the seeded key's id and name, and
+  Done: `publish_listing` reads `listing_id` and reports it before `admit_write`;
+  `Rfqs.create` takes `on_created`, a no-op by default, called with the generated id
+  before `add`, `flush` and `commit`, and `create_rfq` hands it `report_target`.
+  Confirmed every write's refusals precede its commit: `listing_routes.py` (publish,
+  update, delete), `publisher_routes.py` (rotation's early SQLite `commit()` ends a
+  read-only transaction before the `BEGIN IMMEDIATE`, nothing written; retirement),
+  `rfqs.py` (create, deadline move, close) and `rfq_responses.py` (respond, withdraw,
+  dismiss and select through `_settle` and their own checks, and an introduction's
+  end), which the triage did not list but which serves the RFQ writes too.
+- [x] 2.6 In `main.py`, have the bootstrap seed log the seeded key's id and name, and
   move the seeding into a function a test can call over a migrated database, its
   behaviour otherwise unchanged; leave the mint and revoke lines of `api_key_auth.py`
   as they are. (D6.)
-- [ ] 2.7 Extend `tests/integration/test_write_admission.py` at application integration
+  Done: `seed_bootstrap_key(db, raw)`, logging `[BOOTSTRAP] seeded api_keys with the
+  env-provided write key id=… name=…`; the lifespan calls it over a `SessionLocal()`
+  session. Differs from the plan: the function sits in `api_key_auth.py` beside
+  `mint_api_key`, which owns key storage and the private `_hash_key`, rather than in
+  `main.py` (the fresh-context check's finding), so its lines now come from the logger
+  `core_registry.api.api_key_auth`, as the mint and revoke lines do; their text is
+  unchanged but for the id and name. The lifespan's local imports are gone: `main.py`
+  imports `seed_bootstrap_key` and `SessionLocal` at its top, and nothing cycles,
+  since `core_registry.api.routes` already imports `core_registry.db.database`.
+- [x] 2.7 Extend `tests/integration/test_write_admission.py` at application integration
   through the typed client, the registry's fixtures and its captured log records of
   `core_registry.writes`, with one case per scenario of the ADDED requirement: a write
   key publishing a listing (201, `admitted`, `write_key`, the key's id and name, the
@@ -99,11 +145,33 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
   of a publisher rotation with `exact_retry` true; and the bootstrap seed's line,
   through 2.6's function. Extend "A key and an account are both valid"'s case so the
   rule's result carries the key's id and name. (ADDED and MODIFIED requirements.)
-- [ ] 2.8 Bump `arkhai-core-registry` in `core/registry/pyproject.toml` from 0.9.0 to
+  Done (application integration, through the typed client; the `writes` fixture reads
+  pytest's captured records of `core_registry.writes`). New cases: a write key
+  publishing (the whole line, and neither the secret nor its SHA-256 in the message);
+  a key-admitted update of `open_order`, another publisher's listing (403, its status
+  still `open` and its updates still unset); a publication whose session fails at commit (500,
+  through the `get_db` provider override, the conftest's own seam); a revoked key's
+  refused publication naming its listing; an account closing its RFQ; an unknown key;
+  a revoked read-scoped key;
+  a recorded retry of a publication writing one line for two dispatches; a rotation
+  retried with its request id and origin, logged `exact_retry` false then true; the
+  bootstrap seed through `seed_bootstrap_key` over the migrated database, the one
+  case below the application: startup seeds through `SessionLocal`, bound as the
+  registry is imported to its configured database rather than the suite's, so driving
+  the lifespan would not seed the suite's database (the module docstring says so). Extended
+  cases: the open registry ignoring a key, the account-granted create (the whole line,
+  `resource` the created RFQ), the revoked key beside an account (the whole line,
+  WARNING), the read-scoped key, the gated publication with no grant (`no_grant`,
+  INFO) and "A key and an account are both valid" (`write_key`, the key's id and
+  name, the account). The 500 case shows the line of a route raising before its
+  commit; a raise after RFQ creation's commit still naming the RFQ is not exercised.
+- [x] 2.8 Bump `arkhai-core-registry` in `core/registry/pyproject.toml` from 0.9.0 to
   0.9.1 and run `make lock`, which rewrites each lock pinning it; verify
   `make check-version-bumps CHANGE_BASE=main` passes. (D9; `package-versions.md`, "A
   version changes when its contents change".)
-- [ ] 2.9 Verify: `core/registry/tests/integration/test_write_admission.py` passes on
+  Done: 0.9.1; `make lock` rewrote `core/registry/uv.lock` and `core/buyer/uv.lock`,
+  the one other lock pinning it; `make check-version-bumps CHANGE_BASE=main` passes.
+- [x] 2.9 Verify: `core/registry/tests/integration/test_write_admission.py` passes on
   SQLite and, where `ARKHAI_TEST_POSTGRES_URL` is set, on PostgreSQL (application
   integration), with the registry's existing integration suites, among them
   `test_api_keys.py`, `test_listings.py`, `test_publisher_rotation.py` and
@@ -113,6 +181,43 @@ admitted by a fixed rule over write keys and authenticated accounts" (MODIFIED).
   `registry-b`, a write-key publication and account-granted RFQ writes, and show their
   answers unchanged; neither asserts a line, which is proven at application
   integration, and none is owed.
+  Done: `test_write_admission.py` passes on SQLite (35 cases) and on PostgreSQL (its
+  35 `[postgresql]` cases, under the disposable server `make test-registry-postgres`
+  starts where Docker runs), application integration. `change-workflow run
+  pre-commit` ran every hook of a functional commit and passed: the relock, `make
+  validate-local` (packaging, and `make test`, every suite, the registry's
+  `test_api_keys.py`, `test_listings.py`, `test_publisher_rotation.py`, `test_rfqs.py`
+  and `test_identity_publish.py` among them, unchanged and passing, in 712 s) and the
+  pre-commit checks. `change-workflow run test-before` of the test file against the
+  round's base fails as the file is collected, on its import of
+  `core_registry.api.write_attribution`, which only the change adds: it shows the
+  module is new, not each assertion failing. End-to-end confirmed: `multi_registry`
+  and `e2e_buyer_rfq` run against `registry-b`, write-gated and seeded with the
+  bootstrap key, so its startup now writes the seed's line and their gated writes
+  write `[WRITE]` lines; neither asserts a line, and none is owed.
+
+Notes: the fresh-context check found no departure from D1–D7 or the delta. Fixed
+from it: the seeding moved to `api_key_auth.py` (2.6), `verify_api_key` built on
+`find_api_key` (2.1), the 503 a rotation answers before writing named in
+`write_attribution`'s docstring and left for section 3's handbook text, a revoked
+read-scoped key case added, the update case asserting the status, a test name and a
+test comment that narrated history or overstated, and 2.2's evidence note. Declined:
+driving the lifespan for the bootstrap case (2.7's note says why); taking the ASGI
+type aliases from `starlette.types` rather than `request_replay.asgi`, since the
+registry declares `arkhai-request-replay` and not Starlette; and the order of
+`listing_routes.py`'s imports, which was not sorted before and no check holds. The
+check also noted that `versioning.md` gives new public API a minor bump while D9
+settled a patch, so as not to meet `dev`'s 0.10 line: the design's decision, left as
+it is. For closeout: the delta's scenario "A revoked key is presented" says the 401
+is answered "as before", which reads as history once archived; 4.12's read of the
+merged requirements should reword it, "the 401 an unknown key receives".
+
+Handoff: the judgement record and its key in `scope["state"]` are `admission.py`'s
+(`JUDGEMENT_KEY`, `recorded_judgement`), the target's `write_attribution.py`'s
+(`TARGET_KEY`, `report_target`); `write_attribution` imports `admission`, never the
+reverse. The `writes` fixture of `test_write_admission.py` parses captured lines and
+is the way to assert one. Section 3's queries can be run over a log made by running
+that file under pytest with `--log-file` and the registry's format.
 
 ## 3. Tell the operator how to attribute a write to its key
 
