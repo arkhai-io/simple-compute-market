@@ -588,6 +588,16 @@ No change owns this yet.
 |---|---|---|---|---|
 | [`automate-seller-spot`](automate-seller-spot/) | ready for design | — | To be rescoped to the strategy runner and its decision evidence as a caller of the lifecycle kit's seller half; current scope is the earlier splitter-specific one | Residual active-deal view and client, splitter execution, reference runner, and durable cross-authority decision evidence |
 | [`add-alkahest-attestation-reference-query`](add-alkahest-attestation-reference-query/) | blocked in implementation | — | Requires an upstream Alkahest release exposing the query contract; nothing in this repository can unblock it | Bounded attestation lookup by reference UID, making ambiguous submissions automatically reconcilable. Blocked on an upstream release; nothing in this repository can unblock it |
+| [`verify-reserved-delivery-before-service`](verify-reserved-delivery-before-service/) | in design | — | Design settled 2026-12-17 (D1–D20), awaiting its design review; three implementation rounds. Verifies and coordinates SCM #345, #346 and #378 and claims none closed; #378 is reproduced first and joins only if it breaks this change's funded-delivery boundary (D7). The new prepaid timing rule ships off; its qualification depends on external consumers — the published payments contract, the payments service, the dispute authority, and a buyer-side consumer's integrated acceptance owned outside this repository (D19, D20) | Both compute storefronts verify a deal at its own endpoint and record immutable evidence before availability; a signed buyer delivery read shows first availability and that evidence; new prepaid options state an immediate paid term from verified delivery or a scheduled one prepared before its start, offered only on every party's current evidence of support; non-delivery is returned only through the dispute authority's ruling; earlier Agreements keep their rule |
+
+### Unowned work found by `verify-reserved-delivery-before-service`'s design
+
+No change owns these yet.
+
+| Item | Origin |
+|---|---|
+| Verification of a real GPU workload on delivered compute: the delivery check proves the endpoint, host, tenant, buyer key and retrievable instructions, never that the accelerator the deal sold runs work | `verify-reserved-delivery-before-service`'s design, D4 and D14 |
+| Switching on the new prepaid timing rule once its external consumers have published and served their support and the buyer-side consumer's integrated acceptance has passed; until then the rule ships off | `verify-reserved-delivery-before-service`'s design, D17, D19 and D20 |
 
 ### Unowned work found by Goal 8's design
 
