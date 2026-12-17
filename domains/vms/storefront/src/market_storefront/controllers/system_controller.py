@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Annotated
 
+import injected_time
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
 from market_authenticated_requests import Admitted
@@ -16,7 +17,12 @@ from market_storefront_kit import (
 )
 
 import market_storefront.container as _container
-from market_storefront.admission import ADMIN_ROLE, SERVICE_ROLE, admission
+from market_storefront.admission import (
+    ADMIN_ROLE,
+    SERVICE_ROLE,
+    admission,
+    inactive_configured_principals,
+)
 from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
     HealthResponse,
@@ -67,6 +73,12 @@ class SystemController:
         body = await self._svc.get_health(include_registry=True)
         body["paused"] = trading_pause().paused
         body["time"] = StorefrontTimeRouteService().status()
+        body["identity"] = {
+            "inactive_configured": [
+                entry.as_status()
+                for entry in inactive_configured_principals(now=injected_time.now())
+            ]
+        }
         return VmSystemStatusResponse(**body)
 
     @router.get("/api/v1/system/events", summary="Stage event log, one page")

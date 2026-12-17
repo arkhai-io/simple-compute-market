@@ -131,6 +131,14 @@ def _provisioning_document(manifest: str) -> dict:
     return json.loads(_block(_source(manifest, "provisioning/templates/configmap.yaml"), "config-production.yml"))
 
 
+def _provisioning_principal(manifest: str) -> dict:
+    """The principal the provisioning service signs as: its ``identity`` but the
+    path of the credential file it signs with."""
+    identity = _provisioning_document(manifest)["identity"]
+    assert identity["credential_file"] == "/var/run/secrets/arkhai/provisioning-identity/credential"
+    return {key: value for key, value in identity.items() if key != "credential_file"}
+
+
 def _smoke_profile(manifest: str) -> dict:
     return json.loads(_block(_source(manifest, "templates/tests/helm-profile.yaml"), "config-helm.yml"))
 
@@ -206,9 +214,9 @@ def test_release_two_provisioning_admits_and_calls_back_the_bare_metal_storefron
     assert storefront["capacity"]["sites"] == {"default": provisioning_service}
     (peer,) = storefront["Identity"]["service_peers"].values()
     assert peer["role"] == "service" and peer["site_id"] == "default"
-    assert peer["principals"] == [provisioning["identity"]]
+    assert peer["principals"] == [_provisioning_principal(manifest)]
     # Release 2's provisioning signs as its own principal, not release 1's.
-    assert provisioning["identity"] != _provisioning_document(_release_one())["identity"]
+    assert _provisioning_principal(manifest) != _provisioning_principal(_release_one())
 
 
 def test_release_two_publishes_to_release_ones_registry_under_its_pinned_trust() -> None:
@@ -443,7 +451,7 @@ def test_the_smoke_profile_pins_each_releases_provisioning_signer() -> None:
     administrator credential, which is signing material."""
     ed25519 = _ok(_render(RELEASE_ONE, (UMBRELLA / "values.yaml", UMBRELLA / "fixtures/payments-ed25519-values.yaml")))
     for manifest in (_release_one(), _release_two(), ed25519):
-        signer = _provisioning_document(manifest)["identity"]
+        signer = _provisioning_principal(manifest)
         profile = _smoke_profile(manifest)["provisioning"]
         assert {"scheme": profile["authority_scheme"], "identifier": profile["authority_identifier"]} == signer
         assert "admin_credential" not in profile
@@ -731,9 +739,9 @@ def test_topology_secrets_creates_every_configmap_the_releases_read_and_no_chart
             document = _source(manifest, f"charts/{chart}/{path}")
             assert re.search(r'configMap:\n\s+name: "payments-ca-bundle"\n\s+items:\n\s+- key: "ca-bundle.pem"', document)
             assert re.search(rf'secret:\n\s+secretName: "{runtime}"\n\s+items:\n\s+- key: "?storefront\.secrets\.toml"?', document)
-            # The configuration directory and the signing credential, and no
+            # The configuration directory alone: no signing credential and no
             # payments variable.
-            assert _container_env_names(document) == ["XDG_CONFIG_HOME", "ARKHAI_IDENTITY_CREDENTIAL"], (chart, path)
+            assert _container_env_names(document) == ["XDG_CONFIG_HOME"], (chart, path)
 
 
 # --- the payments rehearsal -------------------------------------------------

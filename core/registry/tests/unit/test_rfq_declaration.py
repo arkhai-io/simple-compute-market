@@ -17,7 +17,13 @@ import pytest
 
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import FilterSpec, compute_etag, load_filter_spec
-from core_registry.rfq_declaration import RfqDeclaration, RfqDeclarationError, derive_rfq_declaration
+from core_registry.db.models import RfqSearchValue
+from core_registry.rfq_declaration import (
+    MAX_REQUIREMENT_NAME_LENGTH,
+    RfqDeclaration,
+    RfqDeclarationError,
+    derive_rfq_declaration,
+)
 
 _REGISTRY = Path(__file__).resolve().parents[2]
 COMPUTE = _REGISTRY / "src" / "core_registry" / "filter-spec.yaml"
@@ -136,6 +142,24 @@ def test_a_structured_or_open_property_is_not_a_requirement(compute_spec) -> Non
 def test_a_requirement_that_would_name_a_listing_refuses_startup(compute_spec) -> None:
     with pytest.raises(RfqDeclarationError, match="'listing_tier'"):
         derive_rfq_declaration(_with_resource(compute_spec, listing_tier={"type": "integer"}))
+
+
+def test_a_requirement_s_name_is_at_most_the_longest_a_filter_carries(compute_spec) -> None:
+    longest = "c" * MAX_REQUIREMENT_NAME_LENGTH
+    declaration = derive_rfq_declaration(_with_resource(compute_spec, **{longest: {"type": "integer"}}))
+    assert longest in _requirements(declaration)
+
+    with pytest.raises(RfqDeclarationError, match=f"'{longest}c' is longer than"):
+        derive_rfq_declaration(_with_resource(compute_spec, **{longest + "c": {"type": "integer"}}))
+
+
+def test_the_longest_requirement_s_paths_fit_the_search_values_path_column(compute_spec) -> None:
+    longest = "c" * MAX_REQUIREMENT_NAME_LENGTH
+    declaration = derive_rfq_declaration(_with_resource(compute_spec, **{longest: {"type": "integer"}}))
+    column = RfqSearchValue.__table__.c.path.type.length
+
+    assert all(len(item.path) <= column for item in declaration.filters)
+    assert any(longest in item.path for item in declaration.filters)
 
 
 def test_an_asking_rate_that_would_name_a_listing_refuses_startup(compute_spec) -> None:

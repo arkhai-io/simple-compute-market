@@ -28,11 +28,13 @@ from registry_client import RegistryClient, RegistryClientError, sign_registry_r
 from sqlalchemy import create_engine
 
 from core_registry.api import admission
+from core_registry.api.filter_eval import build_criteria, evaluate_all
 from core_registry.config import settings
 from core_registry.db.models import Rfq, RfqWriteRecord
 from core_registry.main import app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfqs import RfqLimits, RfqRefused, Rfqs
+from tests.integration.test_capacity_backing_filter import _listing
 
 T = 1_794_822_300
 DAY = 86_400
@@ -150,6 +152,30 @@ async def test_each_field_bound_is_refused_naming_the_field(owner, db_session, b
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        {"regions": ["\ud800", "DE"]},
+        {"note": "a\udfffb"},
+        {"requirements": {"gpu_model": "H\ud800"}},
+        {"requirements": {"\ud800": 1}},
+    ],
+    ids=["region", "note", "requirement", "key"],
+)
+async def test_a_text_holding_a_lone_surrogate_is_refused(owner, db_session, body) -> None:
+    """A lone surrogate, which JSON's escapes admit and the declaration's check
+    passes in a region or the note, is refused wherever it is, since no answer
+    serving the RFQ could carry it."""
+    with pytest.raises(RegistryClientError) as refused:
+        await owner.create_rfq(body)
+
+    assert refused.value.status_code == 422
+    refusal = _refusal(refused)
+    assert refusal["code"] == "rfq_invalid"
+    assert refusal["problems"] == ["<root>: a text holds a lone surrogate"]
+    assert db_session.query(Rfq).count() == 0
+
+
+@pytest.mark.parametrize(
     "respond_by", [_at(T), _at(T - 60), _at(T + 90 * DAY + 1)], ids=["now", "past", "past-the-horizon"]
 )
 async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> None:
@@ -162,8 +188,13 @@ async def test_a_deadline_outside_the_horizon_is_refused(owner, respond_by) -> N
 
 @pytest.mark.parametrize(
     "body",
-    [b'{"requirements": {"sla": NaN}}', b'{"requirements": {"sla": Infinity}}', '{"node_count": 2}'.encode("utf-16")],
-    ids=["nan", "infinity", "utf-16"],
+    [
+        b'{"requirements": {"sla": NaN}}',
+        b'{"requirements": {"sla": Infinity}}',
+        '{"node_count": 2}'.encode("utf-16"),
+        b'{"regions": ["\\ud800"]}',
+    ],
+    ids=["nan", "infinity", "utf-16", "lone-surrogate"],
 )
 def test_a_body_no_json_answer_can_carry_is_refused(registry_authority, db_sessions, body) -> None:
     """Library integration: the RFQ service over a session, given bodies the
@@ -403,6 +434,74 @@ async def test_search_pages_newest_first(owner, other, held_time) -> None:
 
     assert [item.rfq_id for item in page.items] == [created[2], created[1]]
     assert page.count == 5
+
+
+async def test_a_search_answers_what_the_evaluator_passes_over_every_open_rfq(owner, other, held_time) -> None:
+    """buyer compute RFQs, "Results equal the evaluator's": over open RFQs stating
+    and omitting each field searched, the answer's items and count are those the
+    filter evaluator passes over every open RFQ, in the same order."""
+    stated = [
+        {"requirements": {"gpu_count": 8}, "regions": ["DE"], "start_window": {"latest": "2027-02-01T00:00:00Z"}},
+        {"requirements": {"gpu_count": 4}, "regions": ["150"]},
+        {"requirements": {"gpu_count": 16}, "regions": ["DE"]},
+        {"regions": ["DE"], "start_window": {"latest": "2027-01-20T00:00:00Z"}},
+        {"requirements": {"gpu_count": 2}, "start_window": {"earliest": "2027-01-01T00:00:00Z"}},
+        {"requirements": {"gpu_count": 8}, "regions": ["FR"], "start_window": {"latest": "2027-01-10T00:00:00Z"}},
+        {"requirements": {"gpu_count": 1}, "regions": ["eu-central-1", "DE"], "start_window": {"latest": "2027-01-15T00:00:00Z"}},
+        {},
+    ]
+    for index, request in enumerate(stated):
+        held_time.set(T + index // 2)
+        await owner.create_rfq(request)
+    asked = {"gpu_count": "8", "region": "DE", "start_from": "2027-01-15T00:00:00Z"}
+    criteria = build_criteria(current_rfq_declaration().search_spec, asked)
+    every_open = (await _search(other)).items
+
+    found = await _search(other, **asked)
+
+    expected = [item.rfq_id for item in every_open if evaluate_all(item.request, criteria)]
+    assert [item.rfq_id for item in found.items] == expected
+    assert found.count == len(expected) == 3
+
+
+async def test_a_value_beside_a_bound_is_found_by_that_bound(owner, other) -> None:
+    """buyer compute RFQs, "A value beside a bound": a decimal the number column
+    rounds to its neighbour is still decided exactly."""
+    beside = await owner.create_rfq(
+        {"target_rate": {"amount": "18.000000000000000001", "asset": "USD", "period": "hour"}}
+    )
+    below = await owner.create_rfq({"target_rate": {"amount": "18", "asset": "USD", "period": "hour"}})
+    priced = {"target_rate_asset": "USD", "target_rate_period": "hour"}
+
+    assert await _search_ids(other, target_rate="18.000000000000000001", **priced) == [beside.rfq_id]
+    assert await _search_ids(other, target_rate_max="18", **priced) == [below.rfq_id]
+
+
+async def test_start_from_alone_finds_an_rfq_stating_no_latest_start(owner, other) -> None:
+    """buyer compute RFQs, "A filter passing on a missing value"."""
+    no_latest = await owner.create_rfq({"start_window": {"earliest": "2027-01-15T00:00:00Z"}})
+    stating_nothing = await owner.create_rfq({})
+    too_early = await owner.create_rfq({"start_window": {"latest": "2027-01-10T00:00:00Z"}})
+
+    found = await _search_ids(other, start_from="2027-01-12T00:00:00Z")
+
+    assert no_latest.rfq_id in found and stating_nothing.rfq_id in found
+    assert too_early.rfq_id not in found
+
+
+async def test_a_listing_query_beside_rfq_search_answers_the_listings_its_filters_pass(
+    owner, other, registry_client
+) -> None:
+    """registry discovery, "RFQ search is narrowed without activation": with RFQs
+    offered and searched by a filter, a listing query by the same filter answers
+    the listings its filter passes, and no RFQ search value enters it."""
+    await registry_client.publish_listing(_listing("backed-1", "backed"))
+    await registry_client.publish_listing(_listing("unbacked-1", "unbacked"))
+    wanted = await owner.create_rfq({"requirements": {"capacity_backing": "backed"}})
+
+    assert await _search_ids(other, capacity_backing="backed") == [wanted.rfq_id]
+    page = await registry_client.list_listings(limit=100, capacity_backing="backed")
+    assert {str(row.id) for row in page.listings} == {"backed-1"}
 
 
 async def test_a_stale_filter_spec_etag_is_answered_412(owner, other) -> None:

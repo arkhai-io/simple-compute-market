@@ -6,8 +6,9 @@ tags: [repository, configuration, deployment]
 
 What a storefront's configuration does to its publication: what it refuses at
 startup, how it starts while its dependencies are unreachable, what its system
-status reports, the terms, shapes, and per-pool overrides its listings publish, and
-how its retired publication configuration migrates.
+status reports, whether it holds capacity when terms are accepted, the terms, shapes,
+and per-pool overrides its listings publish, and how its retired publication
+configuration migrates.
 The rules these apply are
 [`configuration.md`](../../../docs/guidance/engineering/configuration.md) and
 [`deployment.md`](../../../docs/guidance/engineering/deployment.md); a storefront's
@@ -87,6 +88,41 @@ while it trades refuses sources older than the window as retryable, until an ope
 steps `site-projections`; the end-to-end lanes and the local Helm release widen it to
 an hour, a development value.
 
+## The acceptance hold
+
+`[capacity].hold_ttl_seconds` is how long a storefront asks its site to hold the
+agreed capacity for a negotiation whose terms are accepted, until the deal settles.
+The VM and API-credit storefronts carry the key, and each is packaged with 0, which
+places no hold; the bare-metal storefront has no such key and places none. No chart
+value sets it, so a storefront deployed from its chart runs at 0. It is not among
+the typed durations: it is read when terms are accepted, and a value that is not
+positive places no hold. With no hold, capacity is reserved once a deal's settlement
+is verified
+([negotiation protocol, "Acceptance holds no capacity under shipped configuration"](../negotiation-protocol/spec.md#requirement-acceptance-holds-no-capacity-under-shipped-configuration)).
+
+With a positive value a storefront asks for one hold for each accepted negotiation,
+on a capacity-backed listing only: the VM storefront for a deal on any settlement
+mechanism, the API-credit storefront for a deal on Arkhai payments alone, so its
+Alkahest deals hold nothing whatever the value. The VM storefront asks for no longer
+than the pool's `max_reservation_hold_seconds` policy tag, where the pool carries a
+valid one; the API-credit storefront asks for the configured value. The site decides
+the hold's expiry on its own clock. Settlement commits a live hold, and a hold it
+does not commit lapses at its expiry; nothing releases it earlier when its
+negotiation is abandoned.
+
+The hold is unpriced. It charges its holder nothing, no funds and no settlement gate
+its placement, and a storefront admits any buyer whose requests are signed. A
+positive value therefore lets a buyer take a capacity-backed listing's capacity out
+of sale for the hold's duration with one or two signed requests, and keep it out, at
+no cost, by repeating them under new identities; a shorter duration raises the
+request rate that takes and bounds nothing
+([`adversarial-design.md`, "A move that is cheap to make and costly to suffer is priced, or its abuse is bounded"](../../../docs/guidance/engineering/adversarial-design.md#a-move-that-is-cheap-to-make-and-costly-to-suffer-is-priced-or-its-abuse-is-bounded)).
+Four committed profiles set 900, a development value: `storefront.bob.toml` and
+`storefront.bob.lane.toml` for the VM storefront, and `storefront.credits.toml` and
+`storefront.credits.lane.toml` for the API-credit storefront. Their buyers are the
+stacks' own, and the value keeps the adoption of a hold at settlement exercised by
+the end-to-end lanes.
+
 ## The settlement servicing interval
 
 VM's and the API-credit storefront's settlement
@@ -138,6 +174,41 @@ other entries from the last cycle that read it stand beside that hold until a cy
 reads the site again. The API-credit storefront's status is the
 administrator's signed read (`admin_system_status`), as VM's and bare metal's are;
 `/health` stays unauthenticated and is a process check.
+
+Each storefront's signed status also reports `identity`, whose `inactive_configured`
+lists each principal its configuration names for a durable subject that durable
+state does not hold as active, each with its `authority`, `subject`, `principal`
+and `cause`: `never_bound` when it was never bound to that subject, such as a second
+key added to an existing subject, or `not_active` when it was and is now retired,
+disabled, or past its overlap. The durable subjects are the VM storefront's
+administrators (`storefront.administrator`) and the VM and bare-metal storefronts'
+service peers (`storefront.service-peer`). Configuration grants such a principal
+nothing and the storefront still starts, logging one warning for each at startup.
+The list is always present, empty when none is inactive: bare-metal and API-credit
+administrators are configuration alone, admitted as configured, so none of them is
+ever listed, and the API-credit storefront's list is always empty. `/health` never
+carries it, since it names configured principals.
+
+## Administrator subjects
+
+Every storefront names its administrators as subjects, each with the principals it
+signs as: `[Identity.administrators.<subject>] principals` on the VM and bare-metal
+storefronts, `[identity.administrators.<subject>] principals` on the API-credit
+storefront. A subject names one principal, or its old and new principal while both
+are to be admitted, and a principal belongs to one subject; a subject naming none
+or more than two, or a principal named under two subjects, refuses startup, naming
+the subject or the principal and both subjects, before anything is seeded. Any
+number of subjects may be configured, and a subject removed from configuration
+stops being admitted at the next start.
+
+On the VM storefront configuration seeds a subject once, into durable state, which
+then owns its principals: they change by the two-proof rotation, and configuration
+must keep naming every one durable state holds active ("System status" above reports
+one it names that is not). Bare-metal and API-credit administrators are
+configuration alone, admitted as configured, so a key is replaced by naming the old
+and new principal, then, at a later restart, the new alone. The API-credit
+storefront's flat `[identity.admin_principals]` list refuses startup in any layer,
+naming the subject form.
 
 ## Listing bindings and storefront-wide terms of sale
 
@@ -387,16 +458,14 @@ carry to the successor, and system status reports the carry-over.
 A bare-metal storefront serves the same administrator operations, through
 `bare-metal-storefront pool-override` (`set --file`, `get`, `list`, `delete`,
 with `--mode` never defaulted). The command calls the administrator API, never
-the database. It signs as the storefront itself, as `[Identity.principal]` from
-the configuration files the server reads with `ARKHAI_IDENTITY_CREDENTIAL`, so
-that principal must be one of `[Identity.administrators]`. It connects to
-`--storefront-url` (`-a`), else the configured `base_url`. `bare-metal-storefront
-publish` signs and connects the same way, running one publication cycle, or with
-`--dry-run` previewing one, and printing the cycle's report as JSON; with
-`--abort-all` it closes every open listing as its seller, refused beside
-`--dry-run`. A storefront refusal exits 1 with its message, and a request no
-storefront answers exits 1 naming the origin it was sent to and the transport
-error's type.
+the database, and connects to `--storefront-url` (`-a`), else the configured
+`base_url`; how it signs is "Administering from an operator's machine" below.
+`bare-metal-storefront publish` signs and connects the same way, running one
+publication cycle, or with `--dry-run` previewing one, and printing
+the cycle's report as JSON; with `--abort-all` it closes every open listing as
+its seller, refused beside `--dry-run`. A storefront refusal exits 1 with its
+message, and a request no storefront answers exits 1 naming the origin it was
+sent to and the transport error's type.
 
 - **A bare-metal override states no shapes.** It states settlement clauses, which
   replace every lower tier's clauses for that pool whole; asking rates; and the
@@ -428,3 +497,43 @@ error's type.
   the resource-pool projection the storefront holds for its site; until the
   storefront holds one, including just after a restart, its overrides read
   `unknown`.
+
+## Administering from an operator's machine
+
+Both compute storefronts' CLIs, `market-storefront` and `bare-metal-storefront`,
+sign their administrator commands the same way, from the configuration files
+they read, `$XDG_CONFIG_HOME/arkhai/storefront.toml` and those beside it. Where
+the configuration names `[Administrator.credential]`, a `provider`
+(`secret_file.v1`, `keyring.v1` or `environment.v1`) and a `locator`, a command
+signs with that operator's credential, in the scheme `[Administrator] scheme`
+states, `ed25519` or `eip191`; the CLI refuses a reference named without a scheme
+and a scheme named without a reference. The key's principal must be the active
+principal of an administrator subject the storefront pins. Otherwise it signs as
+the storefront itself, from `[Identity] credential_file`, so the storefront's own
+principal must be one of its `[Identity.administrators]`. Either way the request
+is addressed to `[Identity.principal]`, the storefront's, and its answer is
+accepted only signed by it, so an operator's configuration names the storefront's
+`base_url` and `[Identity.principal]` beside the reference; a principal that is not
+the storefront's reached is refused with a 421, whose answer the CLI cannot verify.
+A credential that cannot be loaded is refused before any request, naming the
+reference's fingerprint. `[Administrator]` is the CLI's alone: the storefront reads
+nothing from it, and each chart's values schema refuses it.
+
+A seller's commands sign as the storefront in either case and run in its pod:
+`publish --abort-all` on both CLIs, `market-storefront escrow claim` and `escrow
+refund`, `market-storefront settlement contact redeliver` and
+`bare-metal-storefront redeliver-introduction`. Where `[Administrator.credential]`
+is configured each exits 2 before sending anything, naming itself and that it runs
+in the storefront's pod. `status`, on both CLIs, prints the signed system status
+as JSON through the administrator client, every field the storefront sent, its
+diagnostics and the domain's own fields among them. Its `identity` is the
+storefront's `inactive_configured` report ("System status" above), or `null` with a
+line that the storefront does not report inactive configured principals. A
+malformed `identity` exits 1 naming the field. `administrator create-key --reference
+<provider>:<locator>` generates an Ed25519 key exclusively into `secret_file.v1` or
+`keyring.v1`, refuses `environment.v1` as read-only and an existing secret, and
+prints the principal and the `{"principals": [...]}` entry to pin. The operator
+handbook's
+["Administering a storefront from an operator's machine"](../../../docs/operator-handbook.md#administering-a-storefront-from-an-operators-machine)
+gives the procedure.
+

@@ -66,7 +66,6 @@ from test_http_settlement import ADMIN_SIGNER as ALKAHEST_ADMIN
 from test_http_settlement import BUYER, ESCROW_UID, SITE_SIGNER, _buyer
 from test_http_settlement import _app as _alkahest_app
 from storefront_configuration import ADMIN as ROTATION_ADMIN
-from storefront_configuration import SELLER_CREDENTIAL
 from storefront_configuration import SITE as ROTATION_SITE
 from test_site_trust import (
     NONCE,
@@ -353,7 +352,7 @@ def _rotating_app(monkeypatch, tmp_path) -> tuple[Any, str]:
         registry=build_bare_metal_storefront_registry(domain=domain),
         runtime_factory=lambda: replace(
             build_runtime_from_configuration(
-                credential=SELLER_CREDENTIAL, domain=domain, site_clients=sites.factories()
+                domain=domain, site_clients=sites.factories()
             ),
             loop_controller_factory=held_loop_controller,
         ),

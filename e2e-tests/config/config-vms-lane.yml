@@ -6,7 +6,7 @@
 # the seller credential the VM payment scenario signs its seller's requests with,
 # Bob's storefront key in its own scheme, eip191 (Anvil 2). A public
 # deterministic development value, never for a public network; it restates
-# dev-env/identities/bob.identity.env, and
+# dev-env/identities/bob.eip191, and
 # tools/payments-lane-double/tests/integration/test_lane_env.py holds the two
 # equal.
 # ---------------------------------------------------------------------------

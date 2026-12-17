@@ -5,9 +5,11 @@ storefront.secrets.toml (Secret, sensitive) — and points XDG_CONFIG_HOME at /e
 so dynaconf picks them up via its layered discovery and merge. An agent naming
 an Alkahest address-book ConfigMap mounts it read-only too, and one naming a CA
 bundle mounts it read-only, its rendered configuration's
-[Settlement.arkhai_payments].ca_bundle_path naming the file. No env-var-based
-config: the environment carries only the configuration directory and the signing
-credential; the payments key is a setting in the Secret overlay.
+[Settlement.arkhai_payments].ca_bundle_path naming the file. The signing
+credential's Secret key mounts read-only as a file, the rendered configuration's
+Identity.credential_file naming it. No env-var-based config: the environment
+carries only the configuration directory; the payments key is a setting in the
+Secret overlay.
 
 checksum/config + checksum/secrets annotations force a rollout when
 either source object changes, independently — flipping a log level
@@ -113,7 +115,7 @@ spec:
                 - SYS_MODULE
           {{- end }}
           # Public identity stays in storefront.json. The credential and the
-          # payments key are injected from Secrets and never rendered into a
+          # payments key are mounted from Secrets and never rendered into a
           # ConfigMap, command argument, or chart-generated Secret. The
           # environment and the configuration mounts are the payments check test
           # pod's too (templates/tests/payments-check-test.yaml).

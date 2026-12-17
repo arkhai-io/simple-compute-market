@@ -13,7 +13,6 @@ never used on a public network.
 
 from __future__ import annotations
 
-import base64
 import sqlite3
 from contextlib import ExitStack
 from unittest.mock import patch
@@ -33,6 +32,7 @@ from market_storefront.utils.migrations import (
     migrate_storefront_database,
 )
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (  # noqa: F401  (fixture)
     _CHAINS,
     _CONFIGURATION,
@@ -56,9 +56,6 @@ def _snapshot(path) -> dict:
 async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
     tmp_path, monkeypatch, lifecycle_registry
 ):
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     path = tmp_path / "storefront.db"
     migrate_storefront_database(path)
@@ -72,7 +69,11 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
             alkahest_json_rpc=chain.rpc,
         ),
     )
-    configuration = {**_CONFIGURATION, "db_path": str(path)}
+    configuration = {
+        **_CONFIGURATION,
+        "db_path": str(path),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
+    }
     with ExitStack() as stack:
         for key, value in configuration.items():
             stack.enter_context(replaced_setting(key, value))
@@ -93,9 +94,6 @@ async def test_the_storefront_refuses_to_start_on_a_database_it_has_not_migrated
 ):
     """Startup checks the database before anything opens it: with none migrated
     it refuses, naming the migration command, and creates no file."""
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     path = tmp_path / "storefront.db"
     chain = _Chain()
@@ -106,7 +104,11 @@ async def test_the_storefront_refuses_to_start_on_a_database_it_has_not_migrated
             alkahest_json_rpc=chain.rpc,
         ),
     )
-    configuration = {**_CONFIGURATION, "db_path": str(path)}
+    configuration = {
+        **_CONFIGURATION,
+        "db_path": str(path),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
+    }
     with ExitStack() as stack:
         for key, value in configuration.items():
             stack.enter_context(replaced_setting(key, value))

@@ -51,6 +51,15 @@ such a run is.
   bare-metal working-data helper's native account, filesystem and IPC tests run only
   when someone runs them locally.
 
+**A module fails late on a precondition it could check first.**
+`e2e_bare_metal_qualification` runs its working-data stages wherever its target sets
+`cleanup_qualification`, without checking that the release under test reclaims under
+`bounded_working_data`. Against a release with another policy it buys and delivers a real
+bare-metal deal, then fails at stage 09f
+(`e2e-tests/tests/e2e/roles/scenarios/bare_metal/test_bare_metal_qualification.py`), a
+precondition it could refuse as a blocked skip before any hold or write, as it does for a
+missing host. Marketplace 0.5.0's validation in a development deployment found it.
+
 **Two things a real host can show are in no list.** The nine guest-isolation
 observations are made by a module of their own and are not among what the runbook
 owes. And no observation covers a teardown that follows an interrupted create, which
@@ -76,6 +85,8 @@ owes. And no observation covers a teardown that follows an interrupted create, w
 - **The bare-metal cleanup native gate runs in the end-to-end pipeline** (Q7).
 - **The list of what a release owes says whether guest isolation and a teardown after
   an interrupted create are in it** (Q3, Q4).
+- **The bare-metal qualification module refuses a release that reclaims under
+  another policy** as a blocked skip, naming the policy, before any hold or write.
 - **Each new scenario or procedure is proven once against a target** before this
   change closes. The change makes no release's qualification record (D1).
 

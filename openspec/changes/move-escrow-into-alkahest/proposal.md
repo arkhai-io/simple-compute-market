@@ -56,13 +56,24 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
   - `core_storefront`'s `refund.py`, `token_transfer.py`, and `escrow_identity.py`
     are Alkahest and EVM helpers in the storefront role package, the first two
     importing `market_alkahest.schemas` and `web3` without declaring them. They move
-    to `kit/alkahest`, in coordination with
-    `kit-owned-storefront-auth-and-persistence`, which decides what remains of
-    `core_storefront`.
+    to `kit/alkahest`, in coordination with `kit-owned-storefront-shell`, whose
+    carve-out of what the kits import decides what remains of `core_storefront`.
   - The Alkahest client factory, `kit/storefront/src/market_storefront_kit/alkahest_clients.py`, and the
     `build_alkahest_clients` callback on `core_storefront.app_lifecycle`, become
-    the Alkahest registration's typed resource model; see
-    `kit-owned-storefront-shell`'s design for which change lands the lifespan step.
+    the Alkahest registration's typed resource model, and this change lands the
+    lifespan step that builds it. `kit-owned-storefront-shell` builds no resource
+    mechanism in its place (its D7); it removes the kit's eager factory
+    `build_alkahest_clients` and `core_storefront.app_lifecycle`, neither of which
+    has a production caller.
+  - The VM storefront's `escrow show` command builds its chain client by hand
+    (`domains/vms/storefront/src/market_storefront/groups/escrow.py:384-399`),
+    repeating the four steps of the factory's per-chain constructor
+    (`kit/storefront/src/market_storefront_kit/alkahest_clients.py:89-98`). It
+    constructs through the moved factory instead. The factory loads the Alkahest SDK
+    inside a function (`_load_dependencies`, `alkahest_clients.py:38-51`) with no
+    comment giving the reason; where the factory lands, the load moves to module
+    level or its reason is recorded. Both are leftovers of
+    `kit-storefront-composition-seam`, archived 2026-12-11.
   - `market_core.schemas`'s Alkahest-named escrow fields leave with
     `SettlementObligation`'s, which the first bullet above already moves.
   - `kit/config`'s settlement migration (`market_config/settlement_migration.py`)
@@ -105,6 +116,8 @@ Escrow is Alkahest's model, but it still sits in shared carriers. `SettlementObl
 ## Dependencies
 
 - `route-settlement-by-mechanism` (archived 2026-10-09): stages must exist before the escrow branch they replace can be removed.
+- Took two small code leftovers from `kit-storefront-composition-seam` when it was archived as delivered on 2026-12-11; "What Changes" lists them with the client factory.
+- `compose-one-alkahest-fulfillment-step` (Goal 4, ready for design) puts the Alkahest seller's fulfillment step, from an adopted obligation to a bound fulfillment, in `kit/alkahest`, and removes `SettlementJobCoordinator` and the VM and API-credit storefronts' own submission code. Neither change waits for the other. Landed first, it leaves this change one fulfillment step to move inside the mechanism and no coordinator; landed second, it writes that step beside a journal that is already Alkahest's. This change's design is written against whichever state it finds.
 
 ## Compatibility
 

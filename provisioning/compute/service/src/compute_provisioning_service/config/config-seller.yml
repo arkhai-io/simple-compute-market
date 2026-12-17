@@ -7,9 +7,13 @@
 # that differ for the seller compose stack.
 #
 # Public service, storefront seller, and distinct admin trust-pin settings are
-# supplied by the deployment profile. The matching service credential is
-# injected only through ARKHAI_IDENTITY_CREDENTIAL.
+# supplied by the deployment. The matching service credential is the file the
+# stack mounts at the path identity.credential_file names below.
 # ---------------------------------------------------------------------------
+
+# The signing credential, never a setting: the file compose/seller.yml mounts here.
+identity:
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 
 # Service name on the seller compose's default network.
 storefront_url: "http://seller-storefront:8001"

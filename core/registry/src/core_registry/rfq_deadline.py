@@ -12,13 +12,13 @@ marks it.
 
 Each cycle also purges, a batch at a time, each RFQ that ended -- closed, taken
 down, or expired at its deadline -- once ``REGISTRY_RFQ_RETENTION_SECONDS`` have
-passed since it ended, with its responses and its records, provided every
-introduction it authorizes is redacted or deleted and no response to it is still
-pending, and not before: the parties keep their terminal history that long, no
-introduction custody still holds is left without the RFQ it came from, and no
-held contact is left without its response. While custody's retention sweep is
-paused, an RFQ whose introduction is still live therefore stays, and is purged
-once the sweep has redacted it. An RFQ retained after the one it named as its
+passed since it ended, with its responses, its records and its search values,
+provided every introduction it authorizes is redacted or deleted and no response
+to it is still pending, and not before: the parties keep their terminal history
+that long, no introduction custody still holds is left without the RFQ it came
+from, and no held contact is left without its response. While custody's
+retention sweep is paused, an RFQ whose introduction is still live therefore
+stays, and is purged once the sweep has redacted it. An RFQ retained after the one it named as its
 replacement is purged names no replacement from then on, so no reference is left
 dangling.
 
@@ -42,7 +42,7 @@ import injected_time
 from market_introduction_custody import discard, format_timestamp, is_unredacted
 from sqlalchemy import Connection, Engine, and_, delete, exists, func, or_, select, update
 
-from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
+from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqSearchValue, RfqWriteRecord
 
 #: The loop name the registry runs the worker under, and its controls' path.
 RFQ_DEADLINE_LOOP = "rfq_deadline"
@@ -54,6 +54,7 @@ _responses = RfqResponse.__table__
 _rfqs = Rfq.__table__
 _consents = RfqConsentRecord.__table__
 _records = RfqWriteRecord.__table__
+_search_values = RfqSearchValue.__table__
 
 
 def settle_responses(conn: Connection, response_ids: Sequence[str], *, state: str, now: datetime) -> int:
@@ -114,8 +115,10 @@ def _purgeable(now: datetime, retention_seconds: int):
 
 
 def _purge(conn: Connection, rfq_ids: Sequence[str]) -> int:
-    """Delete the RFQs, their responses and their records, and the replacement
-    any retained RFQ names among them."""
+    """Delete the RFQs, their responses, their records and their search values,
+    and the replacement any retained RFQ names among them. Each child is deleted
+    here rather than by a declared cascade, which the registry's SQLite
+    connections, enforcing no foreign key, would not apply."""
 
     if not rfq_ids:
         return 0
@@ -124,6 +127,7 @@ def _purge(conn: Connection, rfq_ids: Sequence[str]) -> int:
     conn.execute(delete(_consents).where(_consents.c.response_id.in_(responses)))
     conn.execute(delete(_responses).where(_responses.c.rfq_id.in_(rfq_ids)))
     conn.execute(delete(_records).where(_records.c.rfq_id.in_(rfq_ids)))
+    conn.execute(delete(_search_values).where(_search_values.c.rfq_id.in_(rfq_ids)))
     return conn.execute(delete(_rfqs).where(_rfqs.c.rfq_id.in_(rfq_ids))).rowcount
 
 

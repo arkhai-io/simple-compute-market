@@ -33,6 +33,7 @@ spec:
         # history". Same image, only the command differs. `Init:Error` in pod
         # status is an unambiguous migration-failure signal, distinct from an
         # application crash. Idempotent: safe to re-run on every rollout/restart.
+        # Migration reads only the database settings, so it mounts no credential.
         - name: provisioning-migrate
           image: {{ include "provisioning.image" . }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
@@ -42,11 +43,6 @@ spec:
               value: {{ if .Values.mockMode }}"production,provisioning-secrets,mock"{{ else }}"production,provisioning-secrets"{{ end }}
             - name: CONFIG_DIRECTORY
               value: "/app/config"
-            - name: ARKHAI_IDENTITY_CREDENTIAL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "provisioning identity credential Secret name is required" .Values.identity.credentialSecret.name | quote }}
-                  key: {{ required "provisioning identity credential Secret key is required" .Values.identity.credentialSecret.key | quote }}
           volumeMounts:
             - name: data
               mountPath: /app/data
@@ -71,11 +67,6 @@ spec:
               value: {{ if .Values.mockMode }}"production,provisioning-secrets,mock"{{ else }}"production,provisioning-secrets"{{ end }}
             - name: CONFIG_DIRECTORY
               value: "/app/config"
-            - name: ARKHAI_IDENTITY_CREDENTIAL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "provisioning identity credential Secret name is required" .Values.identity.credentialSecret.name | quote }}
-                  key: {{ required "provisioning identity credential Secret key is required" .Values.identity.credentialSecret.key | quote }}
           volumeMounts:
             - name: data
               mountPath: /app/data
@@ -86,6 +77,11 @@ spec:
             - name: provisioning-secrets
               mountPath: /app/config/config-provisioning-secrets.yml
               subPath: config-provisioning-secrets.yml
+              readOnly: true
+            # The signing credential, which the rendered profile's
+            # identity.credential_file names.
+            - name: provisioning-identity
+              mountPath: {{ include "provisioning.credentialFile" . | dir | quote }}
               readOnly: true
             {{- if not .Values.mockMode }}
             # The key a host's ssh connection names by its key_path. The mock
@@ -163,6 +159,12 @@ spec:
         - name: provisioning-secrets
           secret:
             secretName: {{ include "provisioning.sshDecryptionKeySecretName" . }}
+        - name: provisioning-identity
+          secret:
+            secretName: {{ required "provisioning identity credential Secret name is required" .Values.identity.credentialSecret.name | quote }}
+            items:
+              - key: {{ required "provisioning identity credential Secret key is required" .Values.identity.credentialSecret.key | quote }}
+                path: {{ include "provisioning.credentialFile" . | base | quote }}
         {{- if not .Values.mockMode }}
         - name: ssh-key
           secret:

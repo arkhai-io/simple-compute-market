@@ -230,24 +230,30 @@ that mode.
 
 Use separate owner-readable files:
 
-- `storefront-identity.env`, holding the storefront's
-  `ARKHAI_IDENTITY_CREDENTIAL`, the one value the storefront reads from its
-  environment besides its configuration directory;
+- For a locally operated registry, the registry operator's signing credential.
+  An external registry needs no registry signing credential in the seller’s stack.
+  Keep its write bearer in the Secret overlay for the exact registry origin.
+- the storefront's signing credential file, holding only the credential its
+  `[Identity.principal]` expects, which the overlay mounts read-only where its
+  `[Identity] credential_file` names it;
 - the storefront's Secret overlay, `storefront.secrets.toml`: for Alkahest, the
   seller wallet's `[Wallet] private_key`, and any other secret setting, such as a
   delivery sink's credentials;
-- `provisioning-identity.env`, holding the provisioning authority's
-  `ARKHAI_IDENTITY_CREDENTIAL`;
-- the Ansible private key for the selected host, kept outside the checkout in
-  an owner-only directory with mode 0600 on the file. The example mounts
-  `/run/operator/site-ssh-key`.
+- the provisioning authority's signing credential file, holding only the
+  credential its site profile's `identity` expects, mounted where its
+  `identity.credential_file` names it;
+- the Ansible key for the selected host. The example mounts
+  `/run/operator/site-ssh-key`. Keep the source key outside the checkout,
+  in an owner-only directory with mode 0600 on the file.
 
-The files must be regular owner-readable files. Do not reuse one principal or
-credential across services, and do not commit credential values. The registry
-operator keeps the registry signing credential; a seller using an external
-registry neither receives nor mounts it. If that registry requires an
-authenticated write bearer, keep it in the storefront's protected Secret
-overlay, bound to the exact registry origin as described below.
+The files must be regular owner-readable files. A credential file holds the
+credential as its scheme encodes it — unpadded base64url for `ed25519`,
+hexadecimal for `eip191` — and nothing else, a trailing newline aside. Each
+service reads its file once at startup and refuses to start when it is missing or
+signs as another principal; the storefront and the provisioning service also refuse
+to start while `ARKHAI_IDENTITY_CREDENTIAL` is set in their environment. Do not
+reuse one principal or credential across services, and do not commit credential
+values.
 
 ## Configure public bindings
 
@@ -305,6 +311,7 @@ trusts the storefront's principal and binds it to the site:
 identity:
   scheme: "<scheme>"
   identifier: "<canonical-site-authority-identifier>"
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 storefront_identity:
   scheme: "<scheme>"
   identifier: "<canonical-identifier>"
@@ -327,8 +334,6 @@ services:
       - /run/operator/registry:/etc/arkhai/registry:ro
       - /run/operator/registry-credential:/run/secrets/arkhai/registry-identity/credential:ro
   bare-metal-provisioning:
-    env_file:
-      - /run/operator/provisioning-identity.env
     environment:
       - CONFIG_DIRECTORY=/app/config
       - ACTIVE_PROFILES=docker,site
@@ -339,12 +344,12 @@ services:
       - /run/operator/host-definitions.yaml:/run/config/host-definitions.yaml:ro
       - /run/operator/resource-pools.yaml:/run/config/resource-pools.yaml:ro
       - /run/operator/site-ssh-key:/home/appuser/.ssh/id_ed25519:ro
+      - /run/operator/provisioning-credential:/var/run/secrets/arkhai/provisioning-identity/credential:ro
   bare-metal-storefront:
-    env_file:
-      - /run/operator/storefront-identity.env
     volumes:
       - /run/operator/storefront.toml:/etc/arkhai/storefront.toml:ro
       - /run/operator/storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro
+      - /run/operator/storefront-credential:/var/run/secrets/arkhai/storefront-identity/credential:ro
 ```
 
 For the external-registry recipe, create `compose.bare-metal-site.yml` with
@@ -366,13 +371,16 @@ key and its default. A minimal Alkahest seller's `storefront.toml`:
 ```toml
 base_url = "https://seller.example"
 
+[Identity]
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"   # where the overlay mounts it
+
 [Identity.principal]
 scheme     = "<scheme>"
 identifier = "<canonical-identifier>"   # the storefront principal the site profile names
 
-# The built-in CLI uses the same storefront principal in the admin role.
-[Identity.administrators.storefront_cli]
-principals = [{ scheme = "<scheme>", identifier = "<canonical-identifier>" }]
+# Pin the operator’s own public principal.
+[Identity.administrators.operator]
+principals = [{ scheme = "ed25519", identifier = "<operator-public-principal>" }]
 
 # The site's service peer: the provisioning authority's principal.
 [Identity.service_peers.california_1_site]
@@ -440,12 +448,11 @@ principal serve distinct trust checks. If writes need a bearer, configure it
 only in `storefront.secrets.toml` for the exact origin. The external path does
 not use the local registry's signing file or credential mount.
 
-For this walkthrough, pin the storefront principal under
-`[Identity.administrators.storefront_cli]` as shown above. The built-in
-`bare-metal-storefront pool-override` and `publish --dry-run` commands use the
-storefront signer in the admin role. A separate operator using the signed
-storefront client needs its own configured administrator subject. The
-provisioning site's `admin_identity` authorizes the site's operations.
+Pin the operator’s own public principal under `[Identity.administrators.operator]`.
+Configure `bare-metal-storefront` on the operator’s machine using
+[the operator handbook](operator-handbook.md#administering-a-storefront-from-an-operators-machine).
+Verify the signed status for that operator before changing publication.
+The provisioning site has a separate administrator authority.
 
 Each `[capacity.sites]` entry is an exact trust binding: the site's URL, an
 HTTP(S) origin with no path, credentials, query, or fragment, and exactly one
@@ -1113,7 +1120,7 @@ seconds, and its publication loop runs a cycle every
 `[capacity].publication_interval_seconds` and whenever a poll sees a site's
 resource-pool generation change, so a machine a site declares is published
 without any command. To run or preview one cycle by hand, use
-`bare_metal_storefront publish --storefront-url http://127.0.0.1:8000`. Add
+`bare-metal-storefront publish` from the configured operator profile. Add
 `--dry-run` to preview. The CLI signs as the storefront's administrator and
 calls the running storefront's
 `POST /api/v1/admin/lifecycle/publication/run-cycle` (or `.../dry-run`), the

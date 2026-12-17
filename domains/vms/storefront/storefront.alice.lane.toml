@@ -2,8 +2,8 @@
 # local stack mounts, with the lane's injected time. compose.vms-lane.yml mounts
 # it in place of that file, and e2e-tests/tests/unit/test_lane_time_profiles.py
 # holds the two equal but for [Time]. Public marketplace identity and EVM
-# mechanism address are configuration; the signing credential arrives as
-# ARKHAI_IDENTITY_CREDENTIAL, and the wallet key in the secret overlay,
+# mechanism address are configuration; the signing credential is the file
+# Identity.credential_file names, and the wallet key is in the secret overlay,
 # dev-env/identities/alice.storefront.secrets.toml. Never use these Anvil values
 # publicly.
 #
@@ -40,6 +40,11 @@ offering_mode = "vm"
 domain_identity = "compute.v1"
 contract_version = "1.0"
 
+
+[Identity]
+# The signing credential, never a setting: the file the stack mounts here from
+# dev-env/identities/alice.eip191.
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [Identity.principal]
 scheme = "eip191"

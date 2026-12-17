@@ -8,7 +8,9 @@ the declaration from the filter specification it serves, once at startup:
   compare against: an ``integer``, a ``number``, a ``boolean``, or a ``string``
   with an ``enum``, each with the listing's own schema. ``region`` is replaced by
   the RFQ's ``regions``; open strings and untyped properties are not
-  requirements, and their substance goes in the note. An untyped or scalar
+  requirements, and their substance goes in the note. A requirement's name is
+  an identifier of at most :data:`MAX_REQUIREMENT_NAME_LENGTH` characters naming
+  no listing; any other refuses startup naming it. An untyped or scalar
   property whose schema the derivation cannot read whole -- one using ``$ref``,
   ``$dynamicRef``, ``anyOf``, ``oneOf`` or ``allOf`` -- or a list of types
   admitting a requirement's type refuses startup naming it, since it may be a
@@ -61,6 +63,7 @@ __all__ = [
     "DECLARATION_VERSION",
     "MAX_NOTE_LENGTH",
     "MAX_REGIONS",
+    "MAX_REQUIREMENT_NAME_LENGTH",
     "NODE_COUNT_BOUNDS",
     "RfqDeclaration",
     "RfqDeclarationError",
@@ -81,6 +84,10 @@ NODE_COUNT_BOUNDS = (1, 1_000_000)
 TERM_SECONDS_BOUNDS = (3_600, 315_360_000)
 #: The longest note, in characters.
 MAX_NOTE_LENGTH = 1_000
+#: The longest requirement name, in characters. A requirement's name is a filter
+#: name and a member of the path its search values are stored under, so the bound
+#: keeps every derived path within the search values' path column.
+MAX_REQUIREMENT_NAME_LENGTH = 64
 
 _SCALAR_TYPES = {"integer": "integer", "number": "number", "boolean": "boolean"}
 # Constructs whose meaning depends on schema outside the property, or on
@@ -262,6 +269,10 @@ def _requirement_type(name: str, schema: object) -> str | None:
         raise RfqDeclarationError(f"{where} would put a key naming a listing in an RFQ body")
     if not _REQUIREMENT_NAME.fullmatch(name):
         raise RfqDeclarationError(f"{where} is not a name an RFQ filter can carry")
+    if len(name) > MAX_REQUIREMENT_NAME_LENGTH:
+        raise RfqDeclarationError(
+            f"{where} is longer than the {MAX_REQUIREMENT_NAME_LENGTH} characters an RFQ filter's name can carry"
+        )
     return value_type
 
 

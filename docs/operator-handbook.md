@@ -1519,6 +1519,127 @@ The registry verifies certificates against these keys alone, never against keys
 fetched from the issuer, so a key the issuer serves but the values do not list is
 refused until the operator adds it.
 
+## Attributing a registry write to its key
+
+A registry logs one line for every signed listing, publisher or RFQ write its write
+rule judges, admitted or refused, once the route has answered: to the logger
+`core_registry.writes`, the tag `[WRITE]` and one JSON object, inside the registry's
+usual log format
+([registry discovery architecture, "Attribution in the logs"](../openspec/specs/registry-discovery/architecture.md#attribution-in-the-logs)).
+Every field is on every line, `null` where it does not apply:
+
+```
+2026-12-16 10:41:07,530 - core_registry.writes - INFO - [WRITE] {"event": "admitted", "reason": null, "operation": "listing.update", "resource": "lst-9f2", "status": 200, "principal": "ed25519:3b6a…da29", "request_id": "01JFB3Q5R8M2V6X9T4K7N0PZ1C", "exact_retry": false, "granted_by": "write_key", "key": {"id": 4, "name": "acme storefront EU"}, "account": null}
+```
+
+`key` names an operator's key by the id and name `GET /admin/api-keys` lists, never
+its secret; `principal` and `request_id` are the pair the registry keeps as evidence
+of who signed; `resource` is what the write addresses: a listing, a publisher, an
+RFQ, a response as `<rfq_id>:<reference>`, an introduction, or a rotation being
+retired as `<publisher id>:<nonce>`; `granted_by` is `open`, `write_key` or `account`, and `account` the
+authenticated account's issuer and subject. The lines are read from the registry's
+container log, saved to a file so each query below reads the same lines:
+
+```console
+kubectl logs deploy/<registry deployment> -c registry > registry.log
+```
+
+Under Compose, `docker compose logs --no-color <registry service> > registry.log`
+serves equally; the queries ignore the prefix Compose adds.
+
+1. **Which key wrote listing L.** Read the listing, `GET /listings/L`, a signed read
+   made through the registry's client by a profile that pins the registry's
+   authority — the core `market listing show L --registry-urls <the registry's URL>`
+   prints it as JSON where no installed domain replaces the `listing` commands: its
+   `publication.request` holds the
+   `principal` and `request_id` of the signed publication it stands on, and each
+   entry of `updates` those of the latest update of its field. Find the line with
+   that pair:
+
+   ```console
+   sed -n 's/^[^[]* - core_registry\.writes - [A-Z]* - \[WRITE\] //p' registry.log \
+     | jq -c 'select(.principal == "<principal>" and .request_id == "<request ID>")'
+   ```
+
+   Its `key` is the key that granted the write. To see every judged write and attempt
+   on the listing, by any key, select on `.resource == "L"` instead.
+2. **Which writes key K made.** Select on the key's id:
+
+   ```console
+   sed -n 's/^[^[]* - core_registry\.writes - [A-Z]* - \[WRITE\] //p' registry.log \
+     | jq -c 'select(.key.id == <K>) | {event, reason, operation, resource, status, principal, request_id}'
+   ```
+
+   A line's `event` is the rule's judgement and its `status` what became of the write.
+   A 2xx line is a write that took effect, now or before. Four routes answer a write
+   already applied as applied, with a 2xx that writes nothing: a publisher rotation
+   repeated with its nonce, a retirement of a retired rotation, a selection of a
+   selected response, and an end of an ended introduction, whether or not as an exact
+   retry. The request's key is not signed, so such a request may present another key,
+   and its line names the key presented with it, not necessarily the key whose write
+   applied. The log gives candidates for the applying write's line, not an answer. For
+   a selection, they are the 2xx selection lines with the principal and request ID its
+   consent record holds, from `GET /admin/rfqs/{rfq_id}`. For a rotation, whose line
+   names only its publisher, they are the 2xx rotation lines on the publisher logged at
+   or after the rotation's `applied_at`, and for a retirement the 2xx retirement lines
+   on its resource logged at or after its `retired_at`, both read from the signed
+   `GET /publishers/{id}/identity-rotations/{nonce}` and both UTC; a rotation with no
+   overlap retired its old principal itself, its `retired_at` its `applied_at`, so no
+   retirement applied it. For an introduction's end, they are the 2xx end lines logged
+   at or after the `payloads_deleted_at` the end answers, and there are none when the
+   introduction's retention, the operator's deletion of the introduction or a
+   restore's redaction ended it. The earliest candidate names the applying key only
+   when the applying write left a line and no candidate naming another key was logged
+   in the moment after it. A line is written once its route has answered, not at its
+   commit, so another request arriving in between can log first; and a write whose
+   registry stopped between its commit and its answer leaves no line, nor does one
+   whose line has since rotated out of the log, so the earliest candidate is then a
+   later request's. Where either can be so, the log cannot tell which key applied the
+   write: each key the candidates name was presented with a request the principal
+   signed, and an operator revoking for misuse treats each as in use. A 4xx line is a
+   write refused before anything was
+   written: by the rule, with its `reason`, or, `admitted`, by its route, such as a
+   listing another publisher owns; so is a 503, a rotation the registry refused while
+   its authority was unset. A 500 line is a write whose outcome is unknown, since a
+   route can fail after its commit. For a listing, it took effect when the listing's
+   `publication.request`, or an entry of its `updates`, carries the line's principal
+   and request ID, and a deletion took effect when the listing is not found; a later
+   write replaces that evidence, so once one has, a missing pair settles nothing. For
+   any other target, read what the line names: a publisher's identities through the
+   client's signed read, `GET /publishers/{id}`, and an RFQ, with its responses' states
+   and consent records, from `GET /admin/rfqs/{rfq_id}`. An introduction's end names
+   only the introduction, and is settled by ending it again, which answers when its
+   contacts were deleted.
+3. **Revoking the key.** `DELETE /admin/api-keys/<K>`, with the administrator key,
+   revokes it, logging `[API_KEY] revoked key id=<K> name=…` beside the
+   `[API_KEY] minted key id=… name=… scope=…` line its minting wrote, or the
+   `[BOOTSTRAP] seeded api_keys with the env-provided write key id=… name=bootstrap`
+   line of the key the bootstrap setting seeded. From then on, while
+   `REGISTRY_REQUIRE_WRITE_API_KEY` is on, a write presenting it is refused with the
+   401 an unknown key receives, `"Invalid or revoked API key"`, and logs a WARNING
+   line, `refused` with reason `revoked_key`, naming the key and the principal still
+   signing with it. A key matching no stored key logs `unknown_key`, and a read-scoped
+   key on a write `read_scoped_key`, both at WARNING; a gated write presenting no
+   grant logs `no_grant` at INFO, usually a storefront without its key or a buyer not
+   signed in. A registry with the setting off judges no key, so it refuses none.
+
+The answer lasts only as long as the deployment keeps the registry's logs. The
+kubelet rotates a container's log, and `kubectl logs` reads only its newest file,
+with `--previous` the container before; the registry Deployment's `Recreate`
+strategy replaces its pod on every upgrade that changes it, and a Compose container
+recreated starts a new log, so the lines go with them unless the deployment ships
+container logs elsewhere. Admitted lines are INFO, so they are written only while
+the log level, `config.logLevel` in the chart and `LOG_LEVEL` under Compose, is
+`info`, the default, or lower. An exact retry the registry answers from its first
+attempt's recorded outcome writes no line, the first attempt's line attributing the
+write; a retry presenting a key revoked since is still answered with that outcome,
+its key never judged. A retry a route runs again, such as a publisher rotation's,
+writes its own line with `exact_retry` true, naming the key it presented, though the
+first attempt applied the write (item 2). A registry stopped between a write's commit
+and its answer leaves no line for it, and the listing's stored evidence still names its
+principal and request ID. On an open registry every line reads `granted_by` `open`
+and names no key, leaving the principal as the attribution.
+
 ## RFQs on a registry
 
 A registry offering RFQs holds buyers' requests for compute, sellers' responses and
@@ -1637,6 +1758,101 @@ How the VM and bare-metal storefront charts render an agent's configuration is
   leaves no running pod. Recover with `helm rollback` to the previous release,
   which restores that release's own values, then correct the values before
   upgrading again.
+
+## Administering a storefront from an operator's machine
+
+An operator administers a VM or bare-metal storefront from their own machine with
+its CLI, `market-storefront` or `bare-metal-storefront`, signing with a key of
+their own rather than copying the storefront's out of its Secret. How the CLIs
+resolve the key is
+[storefront publication's configuration, "Administering from an operator's machine"](../openspec/specs/storefront-publication/configuration.md#administering-from-an-operators-machine).
+
+1. **Generate the key**, in a directory only you can write, with the storefront's
+   CLI, installed from PyPI as the buyer's is (`uv tool install
+   arkhai-vms-storefront`, or `arkhai-bare-metal-storefront`), pinned to your
+   storefront's release as [the buyer quickstart](buyer-quickstart.md#1-install)
+   pins the buyer's:
+
+   ```bash
+   market-storefront administrator create-key \
+     --reference secret_file.v1:/srv/operator/arkhai-prod/administrator.key
+   ```
+
+   `bare-metal-storefront administrator create-key` is the same command. The key
+   is Ed25519. `keyring.v1:<service>/<entry>` generates it into the OS keyring
+   instead. The command refuses `environment.v1`, which is read-only, and a
+   reference that already holds a key, leaving it unchanged. It prints the key's
+   principal and the entry naming it, and nothing secret.
+2. **Pin the principal under an administrator subject of its own** in the
+   storefront's configuration, and upgrade the release. In the VM chart's values
+   it sits in the agent's `config`; in the bare-metal chart's, in `config`:
+
+   ```yaml
+   agents:
+     bob:
+       config:
+         Identity:
+           administrators:
+             alice:
+               principals:
+                 - {scheme: ed25519, identifier: <the printed principal>}
+   ```
+
+   On a VM storefront, whose administrators are durable subjects, a principal
+   added under an existing subject is admitted for nothing, and the storefront
+   reports it as `never_bound` (step 4). A bare-metal storefront's administrators
+   are configuration alone, so a principal under one of its subjects is admitted
+   as configured; a subject of its own still keeps each person's key removable on
+   its own.
+3. **Name the storefront and the key** in `$XDG_CONFIG_HOME/arkhai/storefront.toml`
+   on your machine: the storefront's URL, its principal, your key's scheme, and the
+   reference to your key.
+
+   ```toml
+   base_url = "https://vm.example.com:443"
+
+   [Identity.principal]
+   scheme     = "ed25519"
+   identifier = "<the storefront's principal>"
+
+   [Administrator]
+   scheme = "ed25519"
+
+   [Administrator.credential]
+   provider = "secret_file.v1"
+   locator  = "/srv/operator/arkhai-prod/administrator.key"
+   ```
+
+   `scheme` is the scheme your key signs in: `ed25519` for a key `create-key`
+   generated, `eip191` for an EIP-191 administrator key you already hold. A
+   reference names where a key is, not what kind it is, so the CLI refuses one
+   named without it.
+
+   The storefront's principal is the one its values pin as `Identity.principal`;
+   a configuration naming another storefront's is refused with a 421. Keep one
+   configuration directory per storefront and select it with `XDG_CONFIG_HOME`:
+   `XDG_CONFIG_HOME=~/.config/arkhai-prod market-storefront status`. The loader
+   also reads `STOREFRONT_*` variables over the files, so keep none set in the
+   shell you administer from.
+4. **Verify with `status`**, which prints the storefront's signed system status
+   as JSON, every field the storefront reports. A `403` means the storefront does
+   not hold your principal as an active administrator. Its `identity.inactive_configured` lists each configured
+   principal of a durable subject it holds inactive — a VM storefront's
+   administrators and service peers, a bare-metal storefront's service peers:
+   `never_bound`, a principal never bound to its subject, such as a second
+   person's key under an existing subject, which belongs under a subject of its
+   own; `not_active`, one bound and since retired, disabled or past its overlap. A storefront that does not report the list prints `null`
+   and a line saying so, which is not an empty list.
+
+Every administrator command then signs with your key: `pool-override`, `deals`,
+`publish` and `publish --dry-run`. A seller's commands sign as the storefront and
+run only in its pod, so with `[Administrator.credential]` configured they refuse
+before sending anything: `publish --abort-all`, `market-storefront escrow claim`
+and `escrow refund`, `market-storefront settlement contact redeliver`, and
+`bare-metal-storefront redeliver-introduction`. Run them in the pod, as
+`kubectl exec deploy/<storefront deployment> -- market-storefront escrow claim …`.
+Removing your subject's entry from the values ends your key's admission at the
+next start.
 
 ## Injected time
 
@@ -2080,3 +2296,55 @@ sequence:
 
   The service also gains the site ledger's unique index on a capacity bucket's
   host, which its v0.3.0 release left out.
+
+## Upgrading from marketplace 0.5.0
+
+A deployment under the charts upgrades with its values unchanged. Three changes
+reach a storefront or provisioning service whose configuration an operator writes
+by hand, and each refuses startup until it is made, so make them before the
+upgrade: under the charts' `Recreate` strategy a refusal is an outage until the
+configuration is fixed.
+
+- **The signing credential is read from a file.** `ARKHAI_IDENTITY_CREDENTIAL` is
+  retired: a VM, bare-metal or API-credit storefront, or the provisioning service,
+  started with it set refuses to start, naming `credential_file`. Write the
+  credential into a file the service's user can read, unset the variable, and name
+  the file's path in the service's configuration: `[Identity] credential_file` for
+  the VM and bare-metal storefronts, `[identity] credential_file` for the API-credit
+  storefront, and `identity.credential_file` in the provisioning service's profile.
+  The service reads it once, to build its signer, and refuses to start unless it
+  signs as the configured principal, naming the file and the principal. The charts
+  mount `identity.credentialSecret` as that file and render its path themselves.
+- **The API-credit storefront's administrators are subjects.**
+  `[identity.admin_principals]` is retired: a configuration stating it in any layer
+  refuses startup, naming `[identity.administrators.<subject>].principals`. Move
+  each administrator to a subject of its own, which names its one principal, or
+  its old and new principal while both are to be admitted during a key change:
+
+  ```toml
+  # refused
+  [identity.admin_principals]
+  identities = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+
+  # instead
+  [identity.administrators.storefront]
+  principals = [{ scheme = "eip191", identifier = "0x90f79bf6eb2c4f870365e785982e1f101e93b906" }]
+  ```
+
+  The old principal of a key change stops being admitted at the first restart
+  whose configuration no longer names it.
+- **A principal belongs to one administrator subject.** A storefront whose
+  configuration names one principal under two `[Identity.administrators.<subject>]`
+  subjects refuses to start, naming the principal and both subjects. The VM
+  storefront started such a configuration under 0.5.0 when at most one of the
+  subjects had bound the principal; remove it from the subject it does not belong
+  to. Bare metal refused it under 0.5.0, as more principals than it admitted in all,
+  and admits any number of subjects, each with its own one or two principals.
+
+A configured principal that durable state does not hold as active — a second key
+added to a VM administrator's existing subject, or a principal left in
+configuration after its rotation — is warned about at startup and listed on
+the signed status read as `identity.inactive_configured`
+([`storefront-publication`'s configuration, "System status"](../openspec/specs/storefront-publication/configuration.md#system-status)).
+It never stops startup, and it was never admitted: configuration seeds a subject
+once and never adds a principal to it.

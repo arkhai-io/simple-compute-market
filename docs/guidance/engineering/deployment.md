@@ -43,6 +43,14 @@ dependency it cannot reach is reported, or exited on where the service has no
 meaningful work without it, never refused as wrong configuration
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
 
+A configuration entry that is well formed but takes no effect — a grant naming a key
+the service holds no record of, an entry left over after a rotation — is not
+incoherent: the service starts, warns at startup naming the entry, and reports it on
+its status surface. Such an entry grants nothing, so refusing it turns a harmless slip
+into an outage at the service's next restart. An entry that grants ambiguously — one
+key named under two identities — is incoherent and refused, naming both, because what
+it grants would depend on a choice nobody made.
+
 ## A deployment checks before it deploys, through the same command
 
 A target or script that deploys what a repository holds has a check, run through the

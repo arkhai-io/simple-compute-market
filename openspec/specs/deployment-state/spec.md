@@ -137,7 +137,7 @@ Published wheels MUST resolve internal runtime dependencies by distribution vers
 - **THEN** installation succeeds without the repository's relative directory layout
 
 ### Requirement: Independently deployable bare-metal seller role
-The bare-metal storefront MUST be buildable as a wheel from the repository `.dist` artifact set and as a dedicated image containing its declared domain and shared-role dependencies. It MUST own a writable database distinct from every other storefront, with separate immutable agreement-artifact, fulfillment-lifecycle, and reservation-to-site routing tables. It MUST read its configuration as every storefront does, from `storefront.toml`, `storefront.json`, and the Secret overlay `storefront.secrets.toml`, under the keys the other compute storefront uses for the same concepts. Operator configuration MUST bind every stable site identifier to one exact authority URL and to exactly one service peer, whose durable active principals that site's responses and callbacks are both verified against, while the signer credential remains Secret-injected and diagnostics carry no credential. A site's URL is public configuration, refused at startup if it carries credentials, so it may appear in a diagnostic's error text, although a report of the site bindings never names it.
+The bare-metal storefront MUST be buildable as a wheel from the repository `.dist` artifact set and as a dedicated image containing its declared domain and shared-role dependencies. It MUST own a writable database distinct from every other storefront, with separate immutable agreement-artifact, fulfillment-lifecycle, and reservation-to-site routing tables. It MUST read its configuration as every storefront does, from `storefront.toml`, `storefront.json`, and the Secret overlay `storefront.secrets.toml`, under the keys the other compute storefront uses for the same concepts. Operator configuration MUST bind every stable site identifier to one exact authority URL and to exactly one service peer, whose durable active principals that site's responses and callbacks are both verified against, while the signer credential remains in a Secret, read from the file `Identity.credential_file` names, and diagnostics carry no credential. A site's URL is public configuration, refused at startup if it carries credentials, so it may appear in a diagnostic's error text, although a report of the site bindings never names it.
 
 #### Scenario: Bare-metal storefront package is installed
 - **WHEN** the distribution is installed from staged wheels outside the source checkout
@@ -161,7 +161,7 @@ The bare-metal storefront MUST be buildable as a wheel from the repository `.dis
 
 #### Scenario: Helm deploys the one-domain role
 - **WHEN** an operator supplies the storefront's public configuration, an existing signer credential Secret, an optional existing Secret overlay, one persistent volume, and a pinned dedicated image to `helm/charts/bare-metal-storefront`
-- **THEN** the chart renders the configuration unchanged into `storefront.json`, mounts it and the overlay as files, injects only the credential and the configuration directory through the environment, and renders one unprivileged storefront process with startup, liveness, and readiness probes and no wait or import dependency on the VM storefront
+- **THEN** the chart renders the configuration into `storefront.json` with the mounted credential's path as `Identity.credential_file`, mounts it, the overlay and the credential's Secret key as read-only files, injects only the configuration directory through the environment, and renders one unprivileged storefront process with startup, liveness, and readiness probes and no wait or import dependency on the VM storefront
 
 ### Requirement: Installable compute provisioner
 
@@ -848,15 +848,15 @@ but the aggregate MUST NOT silently omit a kit.
 Every configuration value of a storefront MUST be supplied through its configuration system:
 its configuration files, its secret overlay, and its loader's documented override layer. A
 secret MUST reach it as a setting in its secret overlay, never as an environment variable its
-configuration names. A value MAY be supplied outside that system only when it controls which
-configuration is loaded — the configuration directory and the profiles to layer — or when it
-must be kept from the loader, as the signing credential is. A storefront's chart MUST know a
-configuration value only where the deployment itself needs it for a stated reason, such as the
-port its container, probes, and Service share, or the CA bundle path it mounts, and MUST supply
-outside the configuration system only values of those two kinds. Conformance is a compliance
-check of the source and charts, not a runtime refusal: a storefront MUST NOT refuse to start
-because a value reached it through its environment, and the loader's override layer remains
-available to an operator.
+configuration names; its signing credential, which is never a setting, MUST reach it as a file
+whose path its configuration names. A value MAY be supplied outside that system only when it
+controls which configuration is loaded — the configuration directory and the profiles to
+layer. A storefront's chart MUST know a configuration value only where the deployment itself
+needs it for a stated reason, such as the port its container, probes, and Service share, or
+the CA bundle and credential file paths it mounts, and MUST supply outside the configuration
+system only values of that kind. Conformance is a compliance check of the source and charts,
+not a runtime refusal: a storefront MUST NOT refuse to start because a setting reached it
+through its environment, and the loader's override layer remains available to an operator.
 
 #### Scenario: An operator overrides a setting on a development cluster
 
@@ -867,9 +867,9 @@ available to an operator.
 #### Scenario: The chart renders a storefront's environment
 
 - **WHEN** the bare-metal chart is rendered, with or without its CA bundle option
-- **THEN** its pod environment carries only the configuration directory and the signing
-  credential, and every other value, the payments key and CA bundle path included, is in a
-  mounted configuration or secret overlay file
+- **THEN** its pod environment carries only the configuration directory, and every other
+  value, the signing credential, the payments key and CA bundle path included, is in a
+  mounted configuration, credential, or secret overlay file
 
 ### Requirement: The provisioning chart mounts operator files it gives no meaning
 The provisioning chart MUST render each entry of `configFiles` verbatim into its ConfigMap and mount it read-only in the application container at `/app/config/<name>`, beside the rendered profile. The chart MUST NOT derive a setting from an operator file: a setting under `config` names it by that path. The values schema MUST refuse a name that is not a single file name, a name the chart mounts itself, and `config.yml` or `config-*.yml` and their `.yaml` forms, which the service would load as configuration profiles. A file's content and name MUST reach the container exactly as given.

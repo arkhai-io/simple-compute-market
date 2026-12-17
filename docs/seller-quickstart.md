@@ -29,13 +29,10 @@ inputs each mechanism needs.
   write token if that registry requires one. The seller owns the canonical
   signing key and keeps its private credential in the deployment secret store;
   the registry pin is public verification data, not a seller credential.
-- The seller operator owns the storefront administrator credential. The
-  built-in storefront CLI signs administrator operations with the storefront
-  signer, whose public principal must be pinned under
-  `[Identity.administrators]` for this walkthrough. The site operator owns a
-  separate provisioning administrator credential. The storefront verifies the
-  provisioning service through its service-peer pin, and the registry write
-  token authorizes writes only at the configured registry.
+- The seller operator owns a separate administrator key. Pin the operator’s
+  public principal in `[Identity.administrators.operator]`. The provisioning
+  administrator also has a separate authority. Keep the exact service-peer
+  and registry pins for these configured peers.
 - For paid offers, the seller owns the payment-service account and its API key;
   place that key in the payments Secret overlay. A TEST rental uses test-mode
   settlement and test funds, never a live payment account.
@@ -43,8 +40,9 @@ inputs each mechanism needs.
   `[Settlement.contact]` and keep the introduction-custody keyset in
   `[introduction_custody]` in the Secret overlay. A contact is revealed only to
   the accepted buyer; it is not a registry credential.
-- A canonical public marketplace identity and matching signing material
-  injected through `ARKHAI_IDENTITY_CREDENTIAL`.
+- A canonical public marketplace identity, and a file holding only its signing
+  credential, which the stack mounts read-only and the storefront reads once at
+  startup; likewise a provisioning authority identity and its credential file.
 - A listing registry URL, authority principal pin, and any write-scoped bearer
   token required to publish.
 - For Alkahest settlement only: an EVM wallet funded with gas and the accepted
@@ -82,13 +80,18 @@ base_url = "http://<YOUR_PUBLIC_IP>:8001/"
 db_path = "./src/market_storefront/data/storefront/agent.db"
 log_file_path = "./logs/seller.log"
 
+[Identity]
+# Where compose/seller.yml mounts the credential file; the storefront refuses to
+# start unless the credential in it signs as the principal below.
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
+
 [Identity.principal]
 scheme = "ed25519"
 identifier = "<unpadded-base64url-public-key>"
 
-# The built-in CLI uses the same public principal in the admin role.
-[Identity.administrators.storefront_cli]
-principals = [{ scheme = "ed25519", identifier = "<unpadded-base64url-public-key>" }]
+# Pin the operator’s own public principal.
+[Identity.administrators.operator]
+principals = [{ scheme = "ed25519", identifier = "<operator-public-principal>" }]
 
 [provisioning]
 service_url = "http://seller-provisioning:8081"
@@ -204,14 +207,14 @@ The API key is a secret setting: state it as `[Settlement.arkhai_payments]`
 `api_key` in the Secret overlay `storefront.secrets.toml`, never in the public
 file and never as a variable the configuration names. A `ca_bundle_path` makes the
 payments client, and nothing else in the process, trust a private CA for the
-service. Once the storefront runs, use [the storefront CLI helper](#5-bring-it-up).
-`seller_storefront check-payments --account
+service. Once the storefront runs, use [the Compose helper](#5-bring-it-up).
+`seller_compose exec -T seller-storefront market-storefront check-payments --account
 <YOUR_PAYEE_ACCOUNT>` reads that account's balance with exactly the client the
 storefront builds, and reports the first step that failed (see
 [settlement consumer configuration](../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)).
 A seller holding a `[[DisputeCredential]]` in the same overlay — with its own
 `ca_bundle_path` when the authority's certificate chains to a private CA — runs
-`seller_storefront check-mediation --origin <the authority's origin>` the same
+`seller_compose exec -T seller-storefront market-storefront check-mediation --origin <the authority's origin>` the same
 way: one authenticated read at that authority with exactly the credential the
 storefront would use.
 
@@ -466,8 +469,8 @@ document declaring them before it starts.
 ## 5. Bring it up
 
 `compose/seller.yml` bundles the storefront and provisioning services, but it is
-topology only: its required public identity values and private identity
-environment-file paths have no defaults. It also does not mount the storefront
+topology only: its required public identity values and private signing credential
+file paths have no defaults. It also does not mount the storefront
 Secret overlay. Keep the Compose inputs for this section in the ignored local
 directory `deploy-base-sepolia/`. Point `SELLER_SSH_PRIVKEY` to the private
 key outside the checkout, as prepared above. Keep the development identities
@@ -492,7 +495,7 @@ services:
 Create a local Compose interpolation file at
 `deploy-base-sepolia/compose.env`. Set every path to an absolute path and use
 the exact public principals supplied by the registry and provisioning-site
-operators. The Compose file requires both private signer environment files and
+operators. The Compose file requires both private signer credential files and
 all six public identity fields; `config --quiet` will fail if one is missing:
 
 ```dotenv
@@ -500,8 +503,8 @@ SELLER_CONFIG_PATH=/absolute/path/config.seller.toml
 SELLER_SSH_PRIVKEY=/absolute/path/.config/arkhai/seller-provisioning/id_ed25519
 SELLER_HOST_DEFINITIONS=/absolute/path/host-definitions.yaml
 SELLER_SECRET_CONFIG_PATH=/absolute/path/deploy-base-sepolia/storefront.secrets.toml
-SELLER_IDENTITY_ENV_FILE=/absolute/path/deploy-base-sepolia/storefront.identity.env
-SELLER_PROVISIONING_IDENTITY_ENV_FILE=/absolute/path/deploy-base-sepolia/provisioning.identity.env
+SELLER_IDENTITY_CREDENTIAL_FILE=/absolute/path/storefront.credential
+SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE=/absolute/path/provisioning.credential
 SELLER_IDENTITY_SCHEME=<storefront-principal-scheme>
 SELLER_IDENTITY_IDENTIFIER=<storefront-principal-identifier>
 SELLER_PROVISIONING_IDENTITY_SCHEME=<site-service-principal-scheme>
@@ -510,24 +513,25 @@ SELLER_PROVISIONING_ADMIN_IDENTITY_SCHEME=<site-admin-principal-scheme>
 SELLER_PROVISIONING_ADMIN_IDENTITY_IDENTIFIER=<site-admin-principal-identifier>
 ```
 
-The storefront principal in this file must match `[identity.principal]` in
+The storefront principal in this file must match `[Identity.principal]` in
 `config.seller.toml`. The provisioning service principal must match the
 configured site's service peer, and the provisioning admin principal must be
-the site's authorized administrator. Each identity environment file contains
-its own `ARKHAI_IDENTITY_CREDENTIAL` from the corresponding credential store;
-keep those files mode `0600` and never put their contents in this Compose file.
-The file format is one environment assignment per signer, for example
-`ARKHAI_IDENTITY_CREDENTIAL=<storefront-private-signing-credential>`; replace
-the placeholder from your credential store without printing the credential.
+the site's authorized administrator. Each signer file holds only that signer’s credential, in unpadded base64url
+for Ed25519 or hexadecimal for EIP-191. Keep each file outside the checkout,
+mode 0600. Compose mounts the files read-only at the configured
+`credential_file` paths. Services refuse `ARKHAI_IDENTITY_CREDENTIAL` in their
+environments.
 The Secret overlay holds `[introduction_custody] keyset`, the Alkahest wallet
 private key, and any registry write token or Arkhai Payments API key this
 deployment uses, not public configuration. Create it with mode `0600` and
 protect it according to the
 [introduction-custody configuration](../openspec/specs/introduction-custody/configuration.md).
 
-Define one helper so every later Compose command uses the same inputs and
-overlay. Define the storefront CLI helper in the same shell from the repository
-root. It uses the running container's mounted configuration and signer.
+Use one Compose helper for the stack. For administrator requests, use the CLI
+from the operator’s machine. Set up a distinct operator key and the storefront's
+URL and trust pin using
+[the operator handbook](operator-handbook.md#administering-a-storefront-from-an-operators-machine).
+Set `SELLER_OPERATOR_CONFIG_HOME` to the operator profile’s configuration root.
 
 ```bash
 seller_compose() {
@@ -538,13 +542,13 @@ seller_compose() {
 }
 
 seller_storefront() {
-  seller_compose exec -T seller-storefront market-storefront "$@"
+  XDG_CONFIG_HOME="${SELLER_OPERATOR_CONFIG_HOME:?set the operator config root}" \
+    market-storefront "$@"
 }
 ```
 
-The CLI examples below send API requests to the storefront's container-local
-HTTP listener. For commands that read an override file, the host shell opens
-`override.json` and passes its contents to the container on standard input.
+The operator profile names the running storefront. For an override read from
+standard input, the operator shell passes `override.json` to the CLI.
 
 Before starting services, render the complete configuration in a clean shell.
 This only parses Compose configuration; it does not connect to Docker or start
@@ -633,9 +637,8 @@ This path proves mock delivery only. It does not exercise the KVM/Ansible
 seller stack, a real VM rental, or buyer SSH access. It uses committed
 development identities and must never be used on a public network.
 
-Keep `ARKHAI_IDENTITY_CREDENTIAL`, the provisioning administrator's signing
-credential, and any Alkahest wallet private key in their deployment secret
-stores. Only public principals go into the configuration's identity pins.
+Keep the signer files, the provisioning administrator's key, and any Alkahest
+wallet private key in their deployment secret stores. Only public principals go into the configuration's identity pins.
 The provisioning service's execution settings determine whether a deal's
 delivery is mocked or live.
 
@@ -691,7 +694,7 @@ staging sequence for a clean start and after every restart:
 
    ```bash
    seller_storefront pool-override get --site default --pool vm-default \
-     --mode vm --storefront-url http://127.0.0.1:8001
+     --mode vm
    ```
 
    The dry-run report identifies the publication action and source; it does not
@@ -699,7 +702,7 @@ staging sequence for a clean start and after every restart:
 7. Preview the next cycle while paused:
 
    ```bash
-   seller_storefront publish --dry-run --storefront-url http://127.0.0.1:8001
+   seller_storefront publish --dry-run
    ```
 
    Confirm the report names the intended candidate and source. Read the
@@ -785,7 +788,7 @@ Apply the override while lifecycle loops are held, before the first resume.
 
 ```bash
 seller_storefront pool-override set --file /dev/stdin \
-  --storefront-url http://127.0.0.1:8001 < override.json
+  < override.json
 ```
 
 Then continue the staged preview and signed-readback sequence above. This first offer exchanges
@@ -1022,7 +1025,7 @@ dispute_window_seconds = 1296000
   A deal stopped today is paid out, at the earliest, the dispute window plus those
   7 days from now; a case filed in the window holds the money it protects longer.
 - **A spot seller's stop.** `seller_storefront deals preempt <negotiation-id> --operation-key <key>
-  --storefront-url http://127.0.0.1:8001` submits the seller's notice at the payment authority, which
+ ` submits the seller's notice at the payment authority, which
   stops the deal once the notice has run.
 - **A buyer's stop.** The buyer runs `market end --from <run_id>`; billing stops
   at the payment authority under the agreed notice, and service continues until
@@ -1032,7 +1035,7 @@ dispute_window_seconds = 1296000
   when it starts. It then publishes no recurring option, refusing each recurring
   clause `rate_servicing_undeclared`, and a buyer's earlier selection of one is
   refused before acceptance; a deal already under way keeps being serviced to its
-  end. `seller_storefront publish --dry-run --storefront-url http://127.0.0.1:8001` shows what the next cycle would do to
+  end. `seller_storefront publish --dry-run` shows what the next cycle would do to
   your open listings.
 
 ## Upgrading from CSV inventory
@@ -1076,7 +1079,7 @@ lived in: the migration after its v0.3.0 baseline drops them
 - **`[registry.auth]` keys must match `[registry] urls` exactly** —
   scheme, host, port, no trailing slash.
 - **The storefront CLI receives an administrator refusal.** Check that the
-  CLI's storefront principal matches an active pin in
+  operator's principal matches an active administrator subject in
   `[Identity.administrators]`. Check the site's configured storefront
   principal and the storefront's site service-peer pin when reservation,
   scheduling, result, or teardown requests fail authentication. The site

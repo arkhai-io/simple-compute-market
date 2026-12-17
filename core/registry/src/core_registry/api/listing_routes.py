@@ -30,6 +30,7 @@ from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import FILTER_SPEC_ETAG_PARAM, compute_etag, get_loaded_spec
 from core_registry.api.validate_routes import validate_listing_publication
+from core_registry.api.write_attribution import report_target
 from core_registry.api.utils import (
     active_identities,
     ensure_publisher_for_identity,
@@ -68,10 +69,15 @@ async def publish_listing(
 ):
     """Publish after verifying a body-bound proof by the complete principal."""
 
+    listing_id = body.get("listing_id")
+    # The operation binds no resource, so the listing its signed body names is
+    # reported before the write rule judges it: a refused publication's line
+    # names the listing too.
+    if isinstance(listing_id, str) and listing_id:
+        report_target(request, listing_id)
     admit_write(admitted, request, db, accounts=False)
     validate_listing_publication(body)
     evidence = publication_evidence(admitted)
-    listing_id = body.get("listing_id")
     if not isinstance(listing_id, str) or not listing_id:
         raise HTTPException(status_code=400, detail="listing_id is required")
 

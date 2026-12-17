@@ -48,7 +48,7 @@ Two value types carry meanings a string or a number cannot. A `utc_instant` comp
 
 The resource-query compiler therefore reads the active filter specification before parsing field semantics. Aliases, accepted operators, types, and missing-value rules come from that document rather than a VM-specific CLI table. The compiled canonical parameters retain the same ETag and behavior-affecting values enter the signed semantic request body.
 
-This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. A future indexed path must first prove semantic equivalence under its own activation contract.
+This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. The measured activation contract governs listing filters: a future indexed path for them must first prove semantic equivalence under it. RFQ search is not that path: its filters are narrowed in the database by search values derived from the filter evaluator and decided by the evaluator over each candidate, under buyer compute RFQs' rules ([buyer compute RFQs, "Search in the database"](../buyer-compute-rfqs/architecture.md#search-in-the-database)), so it needs no measured activation, since the volume an RFQ search pays for is set by whoever posts rather than by a workload to measure.
 
 ## Configuration boundary
 
@@ -186,11 +186,13 @@ reaches its holder, and with a valid key and an account both, the key grants. Th
 refusal of a gated write presenting no grant, `{"code": "admission_required",
 "accepts": [...], "detail": ...}`, names in `accepts` what the route grants on — which
 the descriptor already discloses — so a client can name the remedy, an operator key or
-`market login`. The rule returns `WriteAdmission(granted_by, account)`: what granted
-the write, `open`, `write_key` or `account`, and the authenticated account whatever
+`market login`. The rule returns `WriteAdmission(granted_by, account, key)`: what
+granted the write, `open`, `write_key` or `account`; the authenticated account whatever
 granted it, so a deny of an account can stand in front of it, a key-admitted write
-carrying one included. The registry stores nothing per account, and revoking an
-account at its account service takes effect when its certificate expires. A
+carrying one included; and, on a `write_key` grant alone, the granting key as a
+`WriteKey` of its id and name, never its row, secret or hash. The registry stores
+nothing per account, and revoking an account at its account service takes effect when
+its certificate expires. A
 configured mode for every write, accepted admissions per writer role, a failing key
 falling back to the account, a key and an account together refused, a list of
 admitted principals the account service maintains on the registry, and asking the
@@ -220,6 +222,108 @@ stripping the key only brings a refusal or, where the request carries an account
 grant to that account; replacing it needs another valid key; and adding an invalid one
 brings the refusal the rule gives, no more than dropping the request, which anyone on
 the path can do.
+
+### Attribution in the logs
+
+The rule records its judgement of every signed write on the request's state before it
+returns or raises — admitted with its grant, key and account, or refused with its
+reason — and `WriteAttribution` (`core_registry.api.write_attribution`), a middleware
+the registry adds to its application inside the admission core's wrapper, writes one
+line for it once the route has answered, carrying the status the route answered
+([Registry writes are attributed to their grant in the registry's logs](spec.md#requirement-registry-writes-are-attributed-to-their-grant-in-the-registrys-logs)).
+The line goes to a logger of its own, `core_registry.writes`, which no module's move
+moves and an operator filters on: the tag `[WRITE]` and one JSON object, inside the
+registry's one log format (`%(asctime)s - %(name)s - %(levelname)s - %(message)s`),
+every field present on every line and `null` where it does not apply. JSON keeps each
+value exact whatever an operator-chosen key name holds, as
+[frp grant admission](../frp-grant-admission/spec.md)'s line does. What an operator
+does with the lines is the operator handbook's
+[Attributing a registry write to its key](../../../docs/operator-handbook.md#attributing-a-registry-write-to-its-key).
+
+| Field | Value |
+|---|---|
+| `event` | `admitted` or `refused`: the rule's judgement, not a claim that anything was stored |
+| `reason` | a refusal's reason; otherwise `null` |
+| `operation` | the route's operation, such as `listing.update` |
+| `resource` | the resource the request binds — the listing id, the publisher id, the RFQ id, `<rfq_id>:<reference>` for a response, the introduction id, `<publisher id>:<nonce>` for a rotation's retirement; the body's `listing_id` for `listing.publish`, admitted or refused; the RFQ id `rfq.create` created, whatever its status; `null` for a publication whose body has no non-empty string `listing_id` and an RFQ creation that created no RFQ |
+| `status` | the status the route answered, 500 where it raised |
+| `principal` | the complete signing principal, `<scheme>:<identifier>` |
+| `request_id` | the request id, read with `principal` |
+| `exact_retry` | whether a re-run route serves an exact retry |
+| `granted_by` | `open`, `write_key` or `account` when admitted; `null` when refused |
+| `key` | `{"id", "name"}` of the granting key, or of a revoked or read-scoped key refused; otherwise `null` |
+| `account` | `{"issuer", "subject"}` of the authenticated account, whatever the judgement; otherwise `null` |
+
+`status` says what became of the write. A 2xx took effect, now or before: four routes
+answer a write already applied as applied, with a 2xx that writes nothing, whether or
+not as an exact retry — publisher rotation repeated with its nonce, retirement of a
+retired rotation, selection of a selected response, and the end of an ended
+introduction. Since the signature does not cover the key, such a line names the key
+presented with its request, not necessarily the one whose write applied, and the log
+gives candidates for the applying write's line rather than an answer: a line is
+written once its route has answered, not at its commit, so a request arriving between
+the two can log first, and a process stopped between them, or a log rotated since,
+leaves the applying write no line. A 4xx, or the 503 a rotation answers while the
+registry's authority is unset, is a write refused before anything was written: every
+write route raises its refusals before its commit. A 500 is a route that raised, whose
+outcome is unknown, since a route can raise after its commit — RFQ creation commits
+before it builds its answer — and the operator resolves it from the registry's state
+for the line's request and target. The two routes whose target is not the request's
+binding report it on the request's state (`report_target`) as soon as they have it, so
+a refusal or a failure names it too: publication its body's `listing_id`, when it is a
+non-empty string, before the rule judges it; RFQ creation its RFQ's id once generated,
+before its commit.
+
+Every grant logs, so an open registry's writes and account writes are attributed too,
+to their principal and account. `key` names a granting key on a `write_key` grant
+alone: an open registry ignores a presented key without verifying it. Every refusal
+the rule makes logs with its reason:
+
+| Reason | Status | Key named | Level |
+|---|---|---|---|
+| `unknown_key` | 401 | no | WARNING |
+| `revoked_key` | 401 | by id and name | WARNING |
+| `read_scoped_key` | 403 | by id and name | WARNING |
+| `no_grant` | 403 `admission_required` | no key was sent | INFO |
+
+The rule finds the presented key by its hash in one query that ignores revocation
+(`find_api_key`, `core_registry.api.api_key_auth`), and judges revocation before
+scope, so a revoked read-scoped key is refused as a revoked key. What the caller
+receives is the table above's: the 401 says `"Invalid or revoked API key"` for an
+unknown and a revoked key alike, after the same one query, and only the line names
+the revoked key and whoever still signs with it. A `no_grant` refusal is INFO, as it is
+usually a storefront without its key or a buyer not signed in. Admitted lines are INFO
+too, so they are written only at `LOG_LEVEL` `info`, the default, or below.
+
+A request the rule never judges writes no line: one the admission core refused before
+any route ran, whose refusals judge no key, and an exact retry a recorded route
+answers from its recorded outcome, whose first attempt's line attributes the write. A
+retry so answered presenting a key revoked since its first attempt still receives that
+outcome, its key never judged: a stated limit. An exact retry a re-run route serves is
+judged again and logs its own line, `exact_retry` true. A line names a key by its id
+and name alone, never its secret or hash. Minting and revoking a key, and seeding the
+bootstrap key, log its id and name on `core_registry.api.api_key_auth`
+(`[API_KEY] minted key id=… name=… scope=…`, `[API_KEY] revoked key id=… name=…`,
+`[BOOTSTRAP] seeded api_keys with the env-provided write key id=… name=…`) and not on
+`core_registry.writes`: the administrator routes are authenticated by the one shared
+administrator key, so they have no caller to attribute.
+
+The attribution is the operator's own record, kept as long as the deployment keeps the
+registry's logs; the registry stores no record of the key that admitted a write. What
+it stores names who signed: a listing's `publication.request` and each entry of its
+`updates` keep the signed request's principal and request id, and an RFQ its consent
+records, and a line is joined to them on that pair, which the replay store keeps unique
+per principal. Since the key travels outside the signature, a line names the key
+presented with a request the principal provably signed, not evidence a seller cannot
+dispute
+([`adversarial-design.md`, "A party's own log is believed as far as others hold commitments over it"](../../../docs/guidance/engineering/adversarial-design.md#a-partys-own-log-is-believed-as-far-as-others-hold-commitments-over-it)).
+Writing the line at admission was rejected, as "admitted" is not "wrote": a key's
+refused attempt on another publisher's listing would read as a write of it, and an RFQ
+creation could not name its RFQ. So were an admission line and an outcome line both,
+two lines per write joined in every query; the admission core's signed-outcome hook,
+which fires for reads too and whose records do not hold the key; `key=value` pairs,
+whose quoting of free text is an encoding of its own; and a whole-line JSON handler,
+which would put two formats in one process's output.
 
 ## Publisher principal rotation
 

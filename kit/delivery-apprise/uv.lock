@@ -39,7 +39,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-delivery"
-version = "0.3.1"
+version = "0.3.2"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -47,12 +47,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_delivery-0.3.1-py3-none-any.whl" },
+    { path = "arkhai_kit_delivery-0.3.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-delivery-apprise"
-version = "0.2.1"
+version = "0.2.2"
 source = { editable = "." }
 dependencies = [
     { name = "apprise" },
@@ -68,7 +68,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apprise", specifier = ">=1.9,<2" },
-    { name = "arkhai-kit-delivery", specifier = "==0.3.1" },
+    { name = "arkhai-kit-delivery", specifier = "==0.3.2" },
     { name = "pydantic", specifier = ">=2.7" },
 ]
 
@@ -77,7 +77,7 @@ dev = [{ name = "pytest", specifier = ">=8.3.4,<9.0.0" }]
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -91,7 +91,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.8.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.9.0-py3-none-any.whl" },
 ]
 
 [[package]]

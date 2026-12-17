@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-registry"
-version = "0.9.0"
+version = "0.10.1"
 license = "MIT"
 description = "Listing discovery/index service (registry role)"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ dependencies = [
     "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-authenticated-requests[sqlalchemy]>=0.2.0",
-    "arkhai-kit-identity==0.8.0",
+    "arkhai-kit-identity==0.9.0",
     "arkhai-kit-introduction-custody>=0.2.0",
     "arkhai-kit-introduction-custody-contracts>=0.1.0",
     "arkhai-kit-deal-lifecycle>=0.1.0",

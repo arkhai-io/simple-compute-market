@@ -6,7 +6,7 @@
 # Public development identities (standard Anvil accounts), never for a public
 # network; see dev-env/identities/README.md. Quoted, so each hex identifier
 # stays a string. A repository test holds them to the signer credential the
-# service mounts (dev-env/identities/provisioning.identity.env), the storefront
+# service mounts (dev-env/identities/provisioning.eip191), the storefront
 # principal storefront.bob.toml states, and the runner's pins in
 # e2e-tests/config/config-docker.yml.
 
@@ -14,6 +14,8 @@
 identity:
   scheme: "eip191"
   identifier: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+  # The signing credential, never a setting: the file the stack mounts here.
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 
 # The storefront whose requests this authority serves: Bob, Anvil 2.
 storefront_identity:

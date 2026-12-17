@@ -1,18 +1,23 @@
+import json
 from datetime import datetime, timezone
+from typing import Any
 
 import injected_time
+from market_core import format_utc_instant
 from sqlalchemy import (
     Boolean,
     Column,
     String,
     Integer,
     DateTime,
+    Double,
     Text,
     JSON,
     Enum as SQLEnum,
     ForeignKey,
     Index,
     UniqueConstraint,
+    and_,
     text,
 )
 from sqlalchemy.ext.declarative import declarative_base
@@ -48,6 +53,12 @@ class UtcDateTime(TypeDecorator):
         if value is None or value.tzinfo is None:
             return value
         return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def wire_instant(stored: datetime) -> str:
+    """A stored naive UTC time as a UTC instant on the wire."""
+
+    return format_utc_instant(stored.replace(tzinfo=timezone.utc))
 
 
 def utcnow() -> datetime:
@@ -257,6 +268,21 @@ class Rfq(Base):
         Index("idx_rfqs_created_at", "created_at", "rfq_id"),
     )
 
+    @classmethod
+    def open_at(cls, now: datetime) -> Any:
+        """The condition an RFQ open at ``now``, a naive UTC instant, meets."""
+
+        return and_(cls.closed_at.is_(None), cls.taken_down_at.is_(None), cls.respond_by > now)
+
+    def published_request(self) -> dict[str, Any]:
+        """The published request: the stored body without its note, the
+        registry's deadline laid over it."""
+
+        published = json.loads(self.body)
+        published.pop("note", None)
+        published["respond_by"] = wire_instant(self.respond_by)
+        return published
+
 
 class RfqPrincipalLock(Base):
     """One of a fixed set of lock stripes, seeded by the RFQ revision: a write
@@ -329,6 +355,44 @@ class RfqConsentRecord(Base):
     counterparty = Column(String(64), nullable=False)
     disclosed = Column(JSON, nullable=False)
     consent = Column(Boolean, nullable=False)
+
+
+class RfqSearchValue(Base):
+    """One RFQ search value: a value the filter evaluator's path resolution
+    yields at ``path`` from an RFQ's published body, in the column its filter's
+    value type compares it in. It is derived from the evaluator's reading and
+    never decides a match. Text is indexed by ``text_key``, the SHA-256 hex of
+    its UTF-8 bytes, since a PostgreSQL index entry cannot hold a long text.
+
+    The rows carry no foreign-key cascade the purge relies on: the registry's
+    SQLite connections enforce no foreign key, so the purge deletes them itself."""
+
+    __tablename__ = "rfq_search_values"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    rfq_id = Column(String(64), ForeignKey("rfqs.rfq_id"), nullable=False)
+    path = Column(String(256), nullable=False)
+    text_value = Column(Text, nullable=True)
+    text_key = Column(String(64), nullable=True)
+    number_value = Column(Double, nullable=True)
+    instant_value = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("idx_rfq_search_values_text", "path", "text_key"),
+        Index("idx_rfq_search_values_number", "path", "number_value"),
+        Index("idx_rfq_search_values_instant", "path", "instant_value"),
+        Index("idx_rfq_search_values_rfq_id", "rfq_id"),
+    )
+
+
+class RfqSearchState(Base):
+    """The one row naming the declaration ETag the search values were built
+    under; null until they are first built."""
+
+    __tablename__ = "rfq_search_state"
+
+    id = Column(Integer, primary_key=True, autoincrement=False)
+    declaration_etag = Column(String(64), nullable=True)
 
 
 class ApiKey(Base):

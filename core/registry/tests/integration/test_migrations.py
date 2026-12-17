@@ -5,7 +5,8 @@ the application's lifespan over an unmigrated database.
 
 On SQLite and on PostgreSQL, the chain builds the head from an empty database
 and a rerun applies nothing; the partial unique indexes hold the one-primary and
-one-pending rules; and the startup check reads every state. The rest reads SQLite
+one-pending rules; a database holding RFQs gains the RFQ search values with none
+built; and the startup check reads every state. The rest reads SQLite
 files: the v0.3.0 release's fixture is a SQLite database, and compaction and
 "unchanged byte for byte" are a file's.
 
@@ -65,8 +66,9 @@ RETAINED_PUBLICATIONS = "20261106_001_registry_retained_publications"
 REPLAY_TABLE = "20261127_001_registry_replay_table"
 RFQS = "20261209_001_registry_rfqs"
 CUSTODY = "20261209_002_registry_introduction_custody"
-HEAD = CUSTODY
-CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, RFQS, CUSTODY)
+SEARCH_VALUES = "20261213_001_registry_rfq_search_values"
+HEAD = SEARCH_VALUES
+CHAIN = (BASELINE, RETAINED_PUBLICATIONS, REPLAY_TABLE, RFQS, CUSTODY, SEARCH_VALUES)
 
 #: Why a test runs on SQLite alone.
 FLOOR_IS_SQLITE = "the v0.3.0 release's floor fixture is a SQLite database"
@@ -226,6 +228,72 @@ def test_the_rfq_revision_keeps_one_pending_response_per_respondent_and_rfq(regi
             assert connection.execute(text("SELECT count(*) FROM rfq_responses")).scalar_one() == 2
     finally:
         engine.dispose()
+
+
+def test_a_database_holding_rfqs_gains_the_search_values_with_none_built(empty_database: str) -> None:
+    """On either database, a database at the introduction custody revision
+    holding an RFQ upgrades to the head: it gains the search values' table, empty,
+    and the marker's one row, naming no declaration, its RFQ unchanged. No
+    revision computes a search value, since none reads the filter specification."""
+    command.upgrade(alembic_config(empty_database), CUSTODY)
+    engine = create_engine(empty_database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO rfqs (rfq_id, owner_principal, buyer_reference, body, respond_by, "
+                    "latest_respond_by, version, created_at) VALUES ('rfq-1', 'ed25519:owner', 'b-1', "
+                    "'{\"regions\": [\"DE\"]}', '2027-01-01 00:00:00', '2027-02-01 00:00:00', 1, "
+                    "'2026-12-09 00:00:00')"
+                )
+            )
+            rfqs_before = connection.execute(text("SELECT * FROM rfqs")).all()
+
+        report = migrate_database(empty_database)
+
+        assert report.applied == (SEARCH_VALUES,)
+        assert {"rfq_search_values", "rfq_search_state"} <= _tables(empty_database)
+        with engine.connect() as connection:
+            assert connection.execute(text("SELECT * FROM rfqs")).all() == rfqs_before
+            assert connection.execute(text("SELECT count(*) FROM rfq_search_values")).scalar_one() == 0
+            assert connection.execute(text("SELECT id, declaration_etag FROM rfq_search_state")).all() == [(1, None)]
+        assert migrate_database(empty_database).applied == ()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.sqlite_only(reason=FLOOR_IS_SQLITE)
+def test_a_floor_database_holding_rfqs_gains_the_search_values_with_none_built(tmp_path: Path) -> None:
+    """From a database the v0.3.0 release built, adopted at the baseline as the
+    command adopts it and brought to the introduction custody revision holding an
+    RFQ, the search values revision adds its tables, empty but for the marker
+    naming no declaration, and leaves the RFQ as it was."""
+    database = _floor_database(tmp_path / "registry.db", BASELINE)
+    command.upgrade(alembic_config(_url(database)), CUSTODY)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO rfqs (rfq_id, owner_principal, buyer_reference, body, respond_by, "
+            "latest_respond_by, version, created_at) VALUES ('rfq-1', 'ed25519:owner', 'b-1', "
+            "'{\"node_count\": 4}', '2027-01-01 00:00:00', '2027-02-01 00:00:00', 1, '2026-12-09 00:00:00')"
+        )
+        connection.commit()
+        rfqs_before = connection.execute("SELECT * FROM rfqs").fetchall()
+    finally:
+        connection.close()
+
+    assert migrate_database(_url(database)).applied == (SEARCH_VALUES,)
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("SELECT * FROM rfqs").fetchall() == rfqs_before
+        assert connection.execute("SELECT count(*) FROM rfq_search_values").fetchone() == (0,)
+        assert connection.execute("SELECT id, declaration_etag FROM rfq_search_state").fetchall() == [(1, None)]
+    finally:
+        connection.close()
+    fresh = tmp_path / "fresh.db"
+    migrate_database(_url(fresh))
+    assert _snapshot(database) == _snapshot(fresh)
 
 
 def _set_revision(url: str, revision: str) -> None:
@@ -702,7 +770,7 @@ def test_the_0_4_0_replay_table_is_dropped_its_evidence_renamed_and_the_file_com
 
     report = migrate_database(_url(database))
 
-    assert report.applied == (REPLAY_TABLE, RFQS, CUSTODY) and report.compacted
+    assert report.applied == (REPLAY_TABLE, RFQS, CUSTODY, SEARCH_VALUES) and report.compacted
     assert database.stat().st_size < before / 4
     assert "publisher_replay_reservations" not in _tables(database)
     assert "authenticated_request_replay" in _tables(database)

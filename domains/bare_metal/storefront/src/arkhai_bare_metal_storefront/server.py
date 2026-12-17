@@ -11,6 +11,7 @@ from typing import Any
 from core_storefront.app_composition import StorefrontAppConfig
 from core_storefront.domain_registry import StorefrontDomainRegistry
 from core_storefront.escrow_identity import backfill_escrow_obligation_records
+from core_storefront.identity_authority import warn_inactive_configured
 from core_storefront.stage_log import set_stage_event_db_path
 from market_authenticated_requests import AdmissionCore, AuthenticatedRequestsSettings
 from market_contact_exchange_storefront import retention_drain
@@ -75,7 +76,10 @@ async def _start_runtime(runtime: BareMetalStorefrontRuntime) -> None:
         payments_livemode=runtime.payments_livemode,
         logger=logger,
     )
-    seed_service_peer_trust(runtime)
+    # A configured peer principal durable state does not hold as active grants
+    # nothing and does not stop startup; the operator sees it here and on the
+    # signed status read.
+    warn_inactive_configured(seed_service_peer_trust(runtime), logger)
     set_stage_event_db_path(runtime.db.db_path)
     # The storefront starts regardless, so one mechanism's missing
     # configuration does not stop its other business; status reports the same

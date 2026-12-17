@@ -33,6 +33,15 @@ What is undone today:
 - **The storefront's disablement has no operator route.** `disable` exists in the
   storefront's identity authority; the administrator routes reach rotation, retirement
   and status only.
+- **The API-credit storefront's administrators have no lifecycle.** They are a static
+  set configured under `[identity.admin_principals].identities`
+  (`domains/apicredits/storefront/src/apicredits_storefront/utils/config.py`), with no
+  rotation, status or retirement route. The VM storefront's are durable identity
+  subjects seeded from `[identity.administrators.<subject>].principals`, with all
+  three routes
+  (`domains/vms/storefront/src/market_storefront/controllers/admin_controller.py`).
+  Noted on 2026-12-11 from `own-settlement-evidence-in-kit` (its design's D5); whether
+  this change takes it is settled in its design session.
 
 ## What Changes
 

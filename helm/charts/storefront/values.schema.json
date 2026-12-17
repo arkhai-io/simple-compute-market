@@ -110,6 +110,7 @@
     "storefrontServiceConfig": {
       "type": "object",
       "patternProperties": {
+        "^[aA][dD][mM][iI][nN][iI][sS][tT][rR][aA][tT][oO][rR]$": false,
         "^[aA][uU][tT][hH][eE][nN][tT][iI][cC][aA][tT][eE][dD]_[rR][eE][qQ][uU][eE][sS][tT][sS]$": {
           "additionalProperties": false,
           "type": [
@@ -719,12 +720,24 @@
                       ]
                     },
                     "^[iI][dD][eE][nN][tT][iI][fF][iI][eE][rR]$": {
+                      "maxLength": 128,
+                      "minLength": 1,
                       "type": [
                         "string",
                         "null"
                       ]
                     }
                   }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]_[fF][iI][lL][eE]$": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"

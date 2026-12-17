@@ -207,15 +207,17 @@ def test_no_storefront_carries_a_provisioning_mode(stack: str) -> None:
 
 @pytest.mark.parametrize("stack", sorted(STACKS))
 def test_no_storefront_reads_a_secret_from_its_environment(stack: str) -> None:
-    """A storefront's environment carries its configuration directory and its
-    signing credential, kept from the loader; every secret setting is in its
-    mounted secret overlay."""
+    """A storefront's environment carries only its configuration directory and
+    its interpreter's module path: every secret setting is in its mounted secret
+    overlay. Its signing credential is a mounted file, which
+    `test_committed_stack_values.py` holds to the principal its configuration
+    names."""
     services = _render(stack)["services"]
     for name, service in services.items():
         if "storefront" not in name:
             continue
         environment = set(service.get("environment") or {})
-        assert environment <= {"XDG_CONFIG_HOME", "PYTHONPATH", "ARKHAI_IDENTITY_CREDENTIAL"}, name
+        assert environment <= {"XDG_CONFIG_HOME", "PYTHONPATH"}, name
         assert "/etc/arkhai/storefront.secrets.toml" in _mounts(service), name
 
 

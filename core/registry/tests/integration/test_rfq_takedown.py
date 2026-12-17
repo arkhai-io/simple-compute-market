@@ -28,7 +28,7 @@ from registry_client import RegistryClient, RegistryClientError
 from sqlalchemy import func, select
 
 from core_registry.config import settings
-from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqWriteRecord
+from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqSearchValue, RfqWriteRecord
 from core_registry.rfq_administration import RfqAdministration
 from tests.integration.conftest import database_snapshot, mount_time_route
 from tests.integration.test_rfq_responses import (
@@ -98,10 +98,12 @@ def _count(db_session, model) -> int:
     return db_session.scalar(select(func.count()).select_from(model))
 
 
-async def _introduced(owner: RegistryClient, first: RegistryClient, second: RegistryClient):
-    """An RFQ with one introduction, the first respondent's, and one pending
-    response, the second's."""
-    rfq = await owner.create_rfq({})
+async def _introduced(
+    owner: RegistryClient, first: RegistryClient, second: RegistryClient, request: dict | None = None
+):
+    """An RFQ stating ``request``, by default nothing, with one introduction, the
+    first respondent's, and one pending response, the second's."""
+    rfq = await owner.create_rfq(request or {})
     chosen = await _respond(first, rfq)
     pending = await _respond(second, rfq, contact=SECOND_CONTACT)
     selected = await _select(owner, rfq.rfq_id, chosen.respondent_reference)
@@ -346,7 +348,7 @@ def _kept(db_session) -> tuple[int, int, int, int]:
 async def test_an_ended_rfq_past_its_retention_with_its_introduction_redacted_is_purged(
     owner, first, second, db_session
 ) -> None:
-    rfq, selected, _ = await _introduced(owner, first, second)
+    rfq, selected, _ = await _introduced(owner, first, second, {"regions": ["DE"], "node_count": 4})
     await owner.close_rfq(rfq.rfq_id)
     await owner.set_time(T + INTRODUCTION_WINDOW + 1, admin_key=ADMIN_KEY)
     await _step(owner, "introduction_retention")
@@ -355,6 +357,7 @@ async def test_an_ended_rfq_past_its_retention_with_its_introduction_redacted_is
     early = await _step(owner, "rfq_deadline")
     assert early["purged"] == 0
     assert _kept(db_session) == (1, 2, 1, 3)
+    assert _count(db_session, RfqSearchValue) == 2
 
     await owner.set_time(T + RFQ_RETENTION, admin_key=ADMIN_KEY)
     preview = await owner.preview_loop("rfq_deadline", admin_key=ADMIN_KEY)
@@ -363,6 +366,9 @@ async def test_an_ended_rfq_past_its_retention_with_its_introduction_redacted_is
     assert preview["purgeable"] == [rfq.rfq_id]
     assert due["purged"] == 1
     assert _kept(db_session) == (0, 0, 0, 0)
+    # The purge deletes the search values itself: the registry's SQLite
+    # connections enforce no foreign key, so no cascade would.
+    assert _count(db_session, RfqSearchValue) == 0
     with pytest.raises(RegistryClientError) as gone:
         await owner.get_rfq(rfq.rfq_id)
     assert gone.value.status_code == 404

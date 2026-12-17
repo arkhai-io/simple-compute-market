@@ -70,7 +70,7 @@ Nothing blocks `negotiation-capacity-feasibility-probe`: the site's dry-run rout
 
 Nothing blocks `publish-shape-bounds` either: the kit, the listing-level carrier and the registry's retention it builds on are released, and it waits for no other change and no other repository. What its published term claims while the advertised cap stands is settled with the probe's answer to what a buyer may ask above the offer. `unify-negotiation-shape-forms` waits for no other repository; the change index states when it starts.
 
-Reservation resizing keeps having no caller within this goal, deliberately: both storefronts place no hold before settlement, so the reservation created at settlement is built from the agreed shape and there is nothing to resize during negotiation. The first caller is Goal 5's `negotiation-time-capacity-hold`, the change that holds capacity before the shape is final.
+Reservation resizing keeps having no caller within this goal, deliberately: no storefront places a hold before settlement under its shipped configuration, so the reservation created at settlement is built from the agreed shape and there is nothing to resize during negotiation. The first caller would be Goal 5's `offer-paid-capacity-holds`, where a buyer pays to hold capacity and whether the held reservation is superseded when the shape changes is open, and may be left to a later round.
 
 Buyer-negotiated VM connectivity terms are no longer a gap of this goal. The relay a VM's tunnel uses is a physical fact recorded at the provisioning service and is not selectable per request, and the tunnel client runs on the host with one relay for every rented VM. The seller's relay is the bootstrap path to every VM; a buyer who wants their own relay reaches the VM through its relay port once and starts a client inside the guest. Avoiding the seller relay entirely would be guest-side first-boot configuration, a "Reach hosts" concern rather than a negotiation one.
 
@@ -130,25 +130,26 @@ the site refuse the cross-mode conflict. That scenario is the acceptance of
 
 ## Goal 4 — Make a domain a composition of kit
 
-**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. The storefront role does not follow it, so the marginal cost of a market domain is roughly three thousand lines of negotiation, settlement, capacity, publication, and failure-handling machinery that is identical in every domain but its codecs.
+**Value.** The architecture's layering is core for what applies to every domain, kit for composable functionality many domains share, and the domain layer for instantiating and configuring kit. A storefront follows it for its runtimes and not for the program around them. Negotiation, settlement, capacity, publication, the timer loops and request admission are kit's; the VM and API-credit storefronts each bind the same routes in controllers of their own, assemble themselves around the kit's application, carry their own status service, record settlement evidence in tables of their own, and write the Alkahest seller's fulfillment step their own way.
 
-That cost is why bare metal has been a storefront skeleton and why API credits carries a full parallel copy of eight VM services. It compounds: every defect fixed in one copy stays live in the other, and every new cross-cutting capability — billable holds, shape-aware pricing, feasibility verification — must be built once per domain or silently skip the domains that lack it. A capability that reads as "the market does X" is often really "the VM market does X."
+That remainder is what a market domain costs beyond its codecs, and it compounds. A defect fixed in one copy stays live in the other, the two copies answer some of the same requests differently, and a cross-cutting capability is built once per storefront or silently skips the one that lacks it. A capability that reads as "the market does X" can be "the VM market does X."
 
-Extracting that machinery into kit changes what adding a domain means. A Kubernetes-pod domain, an inference-token domain, or a model-training domain becomes codecs, a contract, and configuration rather than a fork of the VM storefront. The two domains delivered here are both the beneficiaries and the proof: bare metal because it has none of the machinery, API credits because it has a complete parallel copy, so composing them exercises both directions.
+With that program in kit, a Kubernetes-pod domain, an inference-token domain, or a model-training domain is codecs, a contract, and configuration rather than a fork of a storefront. The compute storefront and API credits are both the beneficiaries and the proof: one sells machines a site provisions and the other credits a storefront issues, so what the two compose from one kit is what a third domain gets without writing it.
 
-**Current state.** Kit's layering discipline now includes `kit/storefront`,
+**Current state.** Kit's layering discipline includes `kit/storefront`,
 `kit/negotiation-runtime`, `kit/settlement-runtime`, and
-`kit/capacity-publication`. The storefront kit owns application/lifespan
-assembly, container construction, route and middleware contribution, Alkahest
-client construction, and the stale-negotiation watchdog; VM and API-credit
-storefronts contribute their domain routes and timing, while bare metal
-composes the shared watchdog and chain factory.
+`kit/capacity-publication`. The storefront kit owns application and lifespan
+assembly around one exact registered contract, Alkahest client construction,
+and the stale-negotiation sweep. The VM, API-credit and bare-metal storefronts
+each contribute the hooks that build, start and stop their service container,
+their ordered routes with the admission core those routes admit through, and
+their timing, and each composes the shared sweep and chain-client construction.
 
 The negotiation kit owns signed round ordering, canonical-principal and
 terminal-state guards, durable transcript recovery, and the acceptance
-chokepoint. VM and API-credit storefronts inject their listing resolution,
-codecs, seller policy, configuration, accepted-artifact construction, and
-persistence/effect hooks, so neither retains a lifecycle copy. The settlement
+chokepoint. VM, bare-metal and API-credit storefronts inject their listing
+resolution, codecs, seller policy, configuration, accepted-artifact construction,
+and persistence/effect hooks, so none retains a lifecycle copy. The settlement
 kit owns one stable per-obligation operation journal, conditional-escrow client
 port, servicing worker, and failure dispatcher. It also owns how the
 administrator's settle wait resolves a reference — by settlement reference, then
@@ -169,7 +170,8 @@ selected-site fulfillment, result, and teardown, and has a deployable stack with
 its own end-to-end lane, which runs a mock-provisioned deal stage for stage with
 VM's. It negotiates through the kit negotiation runtime, as VM and API credits do,
 serving its own negotiate and listing routes over it from a storefront program of its
-own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. `kit/policy`,
+own, which Goal 3's `unify-vm-and-bare-metal-storefronts` removes. API credits runs a
+complete deal in a lane of its own on every pipeline run. `kit/policy`,
 `kit/identity`, `kit/fulfillment`, `kit/config`, and `kit/alkahest` likewise
 carry no domain vocabulary.
 
@@ -181,19 +183,27 @@ place a cycle runs and records each cycle's outcome, which every storefront's
 system status reports; a loop registers as a timer loop or as a fan-out, such as
 the per-site capacity-event poller aggregate the capacity kit owns.
 
-Beneath the extracted runtimes each storefront still duplicates its shell — a
-route set over the same core models, executable assembly, and health — its
-seller listing lifecycle and restart-safe fulfillment convergence,
-its authentication middleware, and a persistence client beside core's. Those are
-the next wave of extraction; each follows the rule that an extracted concern
-leaves no domain-local copy.
+Beneath the extracted runtimes the VM and API-credit storefronts each carry the
+rest of a storefront's program. Each binds the same routes over the same core
+models in controllers of its own, a listing's close, pause and resume among
+them: 26 of the API-credit storefront's 27 routes are on paths the VM storefront
+also serves. Each assembles itself around the kit's application and carries its
+own system status service, and the kits that would hold shared routes import the
+storefront role's composition under recorded exceptions to the layer rule. Each
+domain records settlement evidence in a table of its own, and two domains each
+add the same columns to a table every storefront shares. The Alkahest seller's
+fulfillment step is written three ways: bare metal starts, journals and
+publishes it through kit code, and the VM and API-credit storefronts each keep
+their own. Those are the next wave of extraction; each follows the rule that an
+extracted concern leaves no domain-local copy.
 
 Settlement assigns stable identity to every accepted-plan obligation, journals
 materialize/status/check/collect/reclaim attempts, persists opaque mechanism
 state across retry, preserves partial outcomes, and supports directional
-interval payments and seller penalty bonds. VM and API-credit roots use this
+interval payments and seller penalty bonds. All three storefronts use this
 runtime for exact verified-obligation adoption, fulfillment binding, and
-collection. Their connection details, credentials, capacity repair, refund,
+collection; bare metal alone uses its journaled fulfillment submission. Their
+connection details, credentials, capacity repair, refund,
 and issuance rollback remain at their real domain boundaries rather than
 becoming generic settlement state.
 
@@ -205,29 +215,12 @@ The domain layer's own structure is better than the duplication suggests. All th
 
 | Open gap | Owned by |
 |---|---|
-| Production buyers build storefront requests by hand instead of using the storefront's typed client, so the route contract has two independent implementations | [`buyers-use-the-storefront-client`](../../openspec/changes/buyers-use-the-storefront-client/) |
-| The API-credit lane does not hold and step its storefront's loops, and the storefront has no test that runs the production application | [`apicredits-end-to-end-lane`](../../openspec/changes/apicredits-end-to-end-lane/) |
-| Every storefront carries its own route set, executable assembly, and health service | [`kit-owned-storefront-shell`](../../openspec/changes/kit-owned-storefront-shell/) |
-| Every storefront reimplements the seller listing lifecycle and restart-safe fulfillment convergence | [`kit-owned-listing-and-fulfillment-lifecycles`](../../openspec/changes/kit-owned-listing-and-fulfillment-lifecycles/) |
-| Every storefront carries its own authentication middleware and a persistence client whose boundary with core's is unstated | [`kit-owned-storefront-auth-and-persistence`](../../openspec/changes/kit-owned-storefront-auth-and-persistence/) |
+| The VM and API-credit storefronts each bind the same routes in controllers of their own, assemble themselves around the kit's application, and carry their own status service; the buyer-facing settle status route resolves a reference its own way in each; the API-credit storefront answers a listing's resume and close differently from the compute storefronts; and the kits that would hold shared routes import the storefront role's composition | [`kit-owned-storefront-shell`](../../openspec/changes/kit-owned-storefront-shell/) |
+| The Alkahest seller's fulfillment step is written three ways. Bare metal starts it from the settlement worker and journals and publishes it through kit code; the VM and API-credit storefronts start it from an in-process task and keep submission code of their own, and API credits records no submission intent | [`compose-one-alkahest-fulfillment-step`](../../openspec/changes/compose-one-alkahest-fulfillment-step/) |
+| Each domain records settlement evidence in a table of its own (`vm_settlement_evidence`, `bare_metal_settlement_records`, `api_credit_settlement_evidence`) of one shape under differing status names, with its own copy of the refund transitions. Two domains each add the obligation columns to the shared `escrows` table and carry the same accessor for them, the API-credit storefront records no binding on a negotiation thread, and what a domain may do to a table every storefront shares is unstated | [`own-settlement-evidence-in-kit`](../../openspec/changes/own-settlement-evidence-in-kit/) |
 | A negotiation's continuation is resolved against the listing as currently stored in VM and against the opening's in bare metal, so a repriced option ends a VM negotiation that bare metal would continue | Unowned — needs a new change |
-| Each storefront's buyer-facing settle status route still resolves a reference its own way rather than through the settlement-runtime kit's resolver, as the administrator's settle wait does. Those routes carry their own authentication and replay semantics; with the resolver public, the move is a call-site change | Unowned — needs a new change |
-| Each domain records settlement evidence in a table of its own (`vm_settlement_evidence`, `bare_metal_settlement_records`, `api_credit_settlement_evidence`) of the same shape, rather than one store a kit owns. Moving them is a data migration across two status vocabularies | Unowned — needs a new change with a design of its own |
-| The typed lifecycle clients name no seller command but a notice and take no request ID, so the storefronts' and `kit/deal-servicing`'s exact-retry tests send those requests through the storefront client's generic transport or sign them raw | Unowned — needs a new change |
-| CLI tests replace library names, names a command module imports, or names inside core, rather than the module's own factories | Unowned — needs a new change. A command module's factory functions are its one test seam ([`testing-python.md`](../guidance/engineering/testing-python.md#a-command-modules-factories-are-its-seam)); the bare-metal buyer CLI has that shape, and every other CLI's tests, and the bare-metal buyer package's older unit test, still patch around it |
+| The storefronts' operator command tests replace library names or names a command module imports, rather than the module's own factories: the VM storefront's shared fixture replaces `sqlite3.connect` on a command module and `CHAINS` in the configuration module (`domains/vms/storefront/tests/unit/cli/conftest.py`) | Unowned — needs a new change. A command module's factory functions are its one test seam ([`testing-python.md`](../guidance/engineering/testing-python.md#a-command-modules-factories-are-its-seam)). The buyer commands' half is [`buyers-use-the-storefront-client`](../../openspec/changes/buyers-use-the-storefront-client/)'s |
 | API credits classifies an unknown mechanism with its own predicate rather than the kit's `MechanismReadiness.unknown`; VM's text `settlement status` prints each blocker's code and message but not its kind, which only its JSON carries; API-credit tests leak dotted `settings_overrides` keys; and no test covers a typed-client VM settle after a listing change, contact exchange's blockers beside `disabled`, or API credits' `negotiate` run-log recording and `--from` carry-forward | Unowned — needs a new change |
-
-**Design promotion (2026-08-15).** `kit-storefront-composition-seam`,
-`kit-owned-negotiation-runtime`, and `kit-owned-capacity-and-publication` are now
-implemented by `kit/storefront`, `kit/negotiation-runtime`, and
-`kit/capacity-publication` and recorded permanently in the market composition,
-negotiation, and storefront-publication specifications and architecture. VM and
-API credits preserve their one-domain route and timing behavior through
-explicit storefront contributions, inject domain hooks into the shared
-negotiation lifecycle, and use the shared durable capacity/publication binding;
-bare metal composes the previously missing watchdog and chain factory and the
-same capacity seams. The remaining multi-domain, domain-stack, and live
-settlement qualification gaps build on these seams rather than reopening them.
 
 API-credit issuance uses canonical principal ownership, deterministic fulfillment/grant identities, request digests, unknown-outcome retrieval, and a private credential result channel. Arkhai payment receipts gate issuance; Alkahest retains its own condition and collection path.
 
@@ -237,26 +230,26 @@ No domain's capacity declaration carries another domain's dimension name: the di
 
 ## Goal 5 — Make capacity exclusivity compensated
 
-**Value.** A capacity hold is exclusion: while one buyer holds capacity, no other buyer can have it. Today acquiring that exclusion costs two signed HTTP requests and nothing else — no funds, no chain interaction, and no limit on how many a single actor may hold. One adversary can therefore hold a storefront's entire sellable inventory indefinitely, at no cost, denying every legitimate buyer. Shortening the hold window does not fix this; it only raises the request rate the attacker needs.
+**Value.** A capacity hold is exclusion: while one buyer holds capacity, no other buyer can have it. Where a storefront holds capacity when terms are accepted, acquiring that exclusion costs one or two signed requests and nothing else — no funds, no chain interaction, and no limit on how many a single actor may hold. One adversary can therefore hold such a storefront's entire sellable inventory indefinitely, at no cost, denying every legitimate buyer. Shortening the hold window does not fix this; it only raises the request rate the attacker needs.
 
 Pricing held time closes that vector structurally rather than defensively. Cost scales with capacity-time held, so minting identities buys an attacker nothing and no rate limit has to punish a buyer who genuinely wants a lot of capacity. It is the only mechanism that stops the attack without also constraining the customer.
 
 Having closed it, the same mechanism unlocks what the market cannot currently afford to do. Holding capacity earlier — failing a deal at reservation rather than after payment, letting a buyer negotiate seriously over specific hardware, closing the race between two buyers wanting the same machine — is unaffordable today precisely because exclusivity is free. Once it is paid for, capacity can be held for as long as someone is willing to pay, which is the precondition for early reservation and eventually for forward reservation of future capacity windows. A pool whose holds are expensive also becomes a visible scarcity signal before any deal settles.
 
-**Current state.** The vector is closed by denying the capability: both storefronts now ship `capacity.hold_ttl_seconds = 0`, so no capacity is held before the buyer's escrow settles and exclusivity arises only from a settled deal. The two-phase reserve implementation remains and is exercised by local end-to-end profiles that deliberately override the default. The cost of that posture is a reopened race — a buyer whose escrow settles may find the capacity taken and need a refund — which is accepted as a bounded, recoverable failure against an unbounded one.
+**Current state.** The vector is closed by denying the capability. No shipped configuration holds capacity before a deal's settlement is verified: the VM and API-credit storefronts ship `capacity.hold_ttl_seconds = 0`, no chart sets the key, and the bare-metal storefront places no hold at all ([`negotiation-protocol`](../../openspec/specs/negotiation-protocol/spec.md)'s "Acceptance holds no capacity under shipped configuration"). The acceptance hold itself remains in the VM and API-credit storefronts, and local end-to-end profiles set a duration on purpose so that its adoption at settlement stays exercised. The cost of the posture is a race: two buyers can negotiate the same capacity to completion, and the one whose settlement arrives second finds the capacity taken after it has funded. Its deal ends as the seller's failure before anything is dispatched, and what it recovers is its settlement mechanism's. That is accepted as a bounded, recoverable failure against an unbounded one.
 
-Nothing else about a hold has changed. A reservation carries no rate, no funding reference, and no price; its duration comes from configuration capped by pool policy rather than from anything the holder committed. Held time is never charged and an early release returns nothing, because there is nothing to return. Hold placement during negotiation bypasses the reservation ledger's idempotency guard entirely, since that guard keys on a settlement identity that does not yet exist, so a retried placement mints a second reservation. Expiry loads every outstanding held reservation on every ledger operation and compares timestamps in application code, and terminal reservations are never pruned — both tolerable only because the population is currently small.
+Where an operator does configure the acceptance hold, it is unpriced. A reservation carries no price and no funding reference. The hold's duration is the storefront's setting, which the VM storefront caps by the pool's `max_reservation_hold_seconds` and the API-credit storefront does not, and the site accepts whatever duration it is sent. Nothing releases a hold when its negotiation is abandoned: it lapses at its expiry. A buyer receives no record that a hold exists.
+
+What a paid hold is built from exists. A per-period compute deal on Arkhai payments reserves each period ahead at the payment authority, which charges elapsed periods on its own clock and returns what is unearned; the buyer can stop at the authority without the seller; and one calculation ends delivery from what a deal has funded (Goal 8). A paid capacity hold is that lifecycle with exclusivity as the service, sold where a seller's terms state one: a listing that states nothing promises neither a hold nor its absence, and a seller can state that it holds none. No hold default is restored. An option settled through Alkahest offers no hold before settlement, since charging by elapsed time needs a streaming primitive Alkahest lacks. A paid hold moves the race and makes it small without removing it: the buyer funds before the seller reserves, so two buyers can both fund a hold on the last capacity, and the one refused has a charge that never starts.
+
+**Done when** a compute seller can state terms for holding capacity before a deal's payment, or state that it holds none, and a listing that states nothing promises neither; a hold is placed only after the seller verifies, on the payment authority's signed record, funds the buyer committed to that hold; the payment authority charges held time and returns the rest without the seller's cooperation; a hold ends when its funding does; a buyer charged for a hold the seller did not keep recovers the charge by an act of its own; and a lane shows, on every pipeline run, a hold bought and then adopted by its deal with no second reservation, a second buyer refused meanwhile before it funds anything, an abandoned hold charged with the remainder returned, and a buyer recovering the charge for a hold the seller did not keep. No shipped configuration grants exclusivity that nobody pays for.
+
+A buyer recovers such a charge alone, with nothing new from an authority, wherever the seller's own signed answer says the hold did not stand: the buyer files that answer and the dispute authority rules on the seller's signature. Against a seller that signs nothing, recovery needs the dispute authority to rule a buyer's contested claim on a hold's Agreement. Whether the criterion reaches that seller is open in `offer-paid-capacity-holds`; where it does, that ruling is what blocks the goal.
 
 | Open gap | Owned by |
 |---|---|
-| Holds bypass reservation idempotency; expiry scans all held rows on every operation; terminal reservations accumulate without bound | [`capacity-reservation-lifecycle-hardening`](../../openspec/changes/capacity-reservation-lifecycle-hardening/) |
-| Holding capacity is free, so exclusivity cannot be granted before payment without exposing the denial vector; no posted hold rate exists beside the lease rate | [`billable-capacity-reservations`](../../openspec/changes/billable-capacity-reservations/) |
-| Capacity is not held while a buyer is negotiating for it, so two buyers can negotiate the same capacity to completion | [`negotiation-time-capacity-hold`](../../openspec/changes/negotiation-time-capacity-hold/) |
-| An on-demand deal's default horizon is the seller's whole availability (`min(max_duration, available_until − start)`, possibly years) and admission accounts the full agreed window, so every on-demand deal holds its capacity in the admission view to the seller's availability date although most stop early; harmless while admission is first-come, in tension with forward reservation of future windows and `pools-6-fair-scheduling-policy` | Unowned — record before either goal designs forward admission; the default horizon is [`negotiation-protocol`](../../openspec/specs/negotiation-protocol/spec.md)'s "Compute horizons bind both seller bounds" |
-| A lease with no negotiated start begins at commit; a storefront cannot choose to start it on activation, as its own policy with an optional pool hint, which provisioning would carry out in the activation transaction | Unowned — needs a new change, with capacity-reservation pricing. Goal 8's [`activate-compute-leases-at-the-site`](../../openspec/changes/archive/2026-11-06-activate-compute-leases-at-the-site/) records the activation transition at the site and leaves the lease's start at commit; a start-on-activation would be designed against that transition |
-| The shipped default granted unfunded exclusivity, and framed the safe value as a performance trade | [`default-no-pre-settlement-capacity-hold`](../../openspec/changes/default-no-pre-settlement-capacity-hold/) |
-
-Restoring a non-zero hold default is `billable-capacity-reservations`' own work: the posture above is a denial of capability that this goal exists to buy back.
+| Exclusivity before payment is unpriced, so it is granted to nobody: no seller can state terms for a capacity hold or state that it holds none, nothing charges held time, and a buyer receives no record that a hold stands | [`offer-paid-capacity-holds`](../../openspec/changes/offer-paid-capacity-holds/) |
+| Capacity is not held while a buyer is negotiating for it, so two buyers can negotiate the same capacity to completion, and the one who loses learns at settlement's reserve, after it has funded | [`offer-paid-capacity-holds`](../../openspec/changes/offer-paid-capacity-holds/) |
 
 ---
 
@@ -352,7 +345,7 @@ Work this goal found and leaves unowned:
 
 **Value.** A buyer who needs a block of compute for a term — 100 eight-GPU nodes for six months, say — can search what sellers advertise, but cannot say what it needs. Much compute demand, committed blocks above all, starts from the buyer's requirement rather than from a listing, and is met by more than one provider or by capacity nobody has listed yet. Letting a buyer publish a structured request, and letting sellers respond, opens that demand to the market and introduces each buyer to the providers who can serve it. The marketplace's part ends at the introduction; the parties arrange the contract themselves.
 
-**Current state.** A buyer publishes structured demand to a registry that offers RFQs, from the CLI: `market rfq create` posts an RFQ stating its need in the registry's listing vocabulary, through a declaration the registry derives from its listing schema, and its own terms — node count, regions, a start window, a term, a target rate and a deadline — every field optional, with a short note shown only in the RFQ's detail. Sellers search open RFQs in their own direction and respond with a contact they consent to share, bound to the buyer reference and the retention disclosure they were shown; the buyer selects any responses it wants, and each selected pair reads the other's contact. The marketplace's part ends there: no price, payment, reservation or provisioning follows ([buyer compute RFQs](../../openspec/specs/buyer-compute-rfqs/architecture.md)). The registry composes introduction custody to hold those contacts — its PostgreSQL dialect, proven with the registry's suite on PostgreSQL in CI, the keyset in the registry's secret profile, the retention, re-encryption and deadline workers with their controls, restore redaction, and the retention disclosed in its descriptor — behind `REGISTRY_RFQS_ENABLED`, off in the service and on in the registry chart. An operator can take an RFQ down and read who signed it and what each party consented to. The VM lane shows a buyer and two respondents, each signed in through the account service's double, posting, answering and selecting, and each pair reading the other's contact, on every pipeline run. A region is one concept: a country, a UN M49 area or an opaque region token, matched by containment on RFQs, while a listing still names its single `region` in free text.
+**Current state.** A buyer publishes structured demand to a registry that offers RFQs, from the CLI: `market rfq create` posts an RFQ stating its need in the registry's listing vocabulary, through a declaration the registry derives from its listing schema, and its own terms — node count, regions, a start window, a term, a target rate and a deadline — every field optional, with a short note shown only in the RFQ's detail. Sellers search open RFQs in their own direction — a filtered search narrowed in the database by the search values each RFQ keeps and decided by the registry's filter evaluator, so the bodies it reads follow what matches rather than how many RFQs are open ([buyer compute RFQs, "Search in the database"](../../openspec/specs/buyer-compute-rfqs/architecture.md#search-in-the-database)) — and respond with a contact they consent to share, bound to the buyer reference and the retention disclosure they were shown; the buyer selects any responses it wants, and each selected pair reads the other's contact. The marketplace's part ends there: no price, payment, reservation or provisioning follows ([buyer compute RFQs](../../openspec/specs/buyer-compute-rfqs/architecture.md)). The registry composes introduction custody to hold those contacts — its PostgreSQL dialect, proven with the registry's suite on PostgreSQL in CI, the keyset in the registry's secret profile, the retention, re-encryption and deadline workers with their controls, restore redaction, and the retention disclosed in its descriptor — behind `REGISTRY_RFQS_ENABLED`, off in the service and on in the registry chart. An operator can take an RFQ down and read who signed it and what each party consented to. The VM lane shows a buyer and two respondents, each signed in through the account service's double, posting, answering and selecting, and each pair reading the other's contact, on every pipeline run. A region is one concept: a country, a UN M49 area or an opaque region token, matched by containment on RFQs, while a listing still names its single `region` in free text.
 
 A buyer's marketplace identity is a key pair held through a buyer profile; the buyer CLI signs every request with it. A person who knows only an email login signs in through the account service with `market login` — the authorization code grant with PKCE or the device grant, over verified TLS only — and the CLI keeps the key the account service writes back as an account-bound profile's ordinary key, with the login session beside it ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)). The account service holds each account's one key until buyers hold their own, so its operators can sign as any buyer: that custody is the design's stated limit. Every authority's admission core authenticates the account an account certificate binds to the signing key, against the issuers it pins, and the CLI attaches its certificate, best effort, wherever a registry's descriptor lists its issuer. The registry grants a write by one fixed rule over write keys and authenticated accounts: the RFQ writes grant a gated write to an account, while listing and publisher writes keep needing a write key ([registry discovery, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission)), and the registry's typed client proves an account-granted RFQ write against the composed registry. A lane logs a buyer in through the account service's double and makes a signed read carrying its certificate at a registry that verifies it. The account service rotates the refresh token on every refresh and revokes the session when a superseded token is presented past its reuse grace, and the CLI serializes its refreshes per profile ([marketplace identity, "Account certificates"](../../openspec/specs/marketplace-identity/architecture.md#account-certificates)); the lane logs in by both grants, rotates and logs out through the double on every pipeline run. The login is qualified against the hosted account service: a live run in the development deployment showed both grants' logins, rotation with reuse detection and logout answering as the double does, and a request the hosted web client signed for the same account verifying under the key the CLI holds ([the live verification summary](../attachments/qualify-account-login-against-the-hosted-service/live-verification.md); [`TESTING.md`, "Live verification"](TESTING.md#live-verification)).
 
@@ -360,7 +353,7 @@ Introductions exist for deals settled by contact exchange, and one custody layer
 
 | Open gap | Owned by |
 |---|---|
-| An RFQ search pays for every open RFQ, and listings name regions as free text while RFQs carry country, M49 area and opaque region values | [`search-rfqs-in-the-database`](../../openspec/changes/search-rfqs-in-the-database/) |
+| Listings name regions as free text while RFQs carry country, M49 area and opaque region values | `name-listing-regions-by-code`; its proposal is made in its own worktree |
 | A principal owns its RFQs directly, so a changed key cannot carry them | [`rotate-registry-account-principals`](../../openspec/changes/rotate-registry-account-principals/) |
 | A registry operator cannot ban a buyer account: a takedown removes one RFQ, and revocation at the account service waits for certificate expiry | [`deny-banned-buyer-accounts`](../../openspec/changes/deny-banned-buyer-accounts/) |
 
@@ -368,7 +361,7 @@ The account login above and the RFQs complete the minimum the goal launches with
 
 **Done when** every change in the table above has closed out, and a lane shows, on every pipeline run, a buyer logged in through the account service's double posting an RFQ that two respondents answer, and the buyer selecting both and each pair reading the other's contact.
 
-**Accepted limitations** until the changes that lift them close out: a buyer whose key is compromised closes and reposts its RFQs (`rotate-registry-account-principals`); an operator facing an abusive buyer takes its RFQs down one at a time (`deny-banned-buyer-accounts`); and search slows as open RFQs accumulate (`search-rfqs-in-the-database`).
+**Accepted limitations** until the changes that lift them close out: a buyer whose key is compromised closes and reposts its RFQs (`rotate-registry-account-principals`), and an operator facing an abusive buyer takes its RFQs down one at a time (`deny-banned-buyer-accounts`).
 
 Role-based access and enterprise accounts, where several people act for one organization, are not part of this goal; they are planned as a goal of their own. A web interface for RFQs is the web application's, which uses this repository's clients.
 
@@ -376,7 +369,7 @@ Role-based access and enterprise accounts, where several people act for one orga
 |---|---|
 | Private notes revealed with an introduction: nuance a party shares only with the counterparty it selects or is selected by, shown only after both consents | Unowned — an RFQ's note is public, shown in its detail to every reader; nothing is revealed only with an introduction but the contacts ([buyer compute RFQs, "What each reader sees"](../../openspec/specs/buyer-compute-rfqs/architecture.md#what-each-reader-sees)) |
 | Keys each device holds: the account service holds each account's one key and writes it back, so its operators can sign as any buyer. Keys each device generates, enrolled to the account by an existing key's signature, with records owned by the account, end that; the cutover destroys the service's copies and advises rotation | Unowned — the custody limit of the account login ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)) |
-| Sellers and their administrators authenticated by account — at a registry, a storefront or a site — through claims in the account certificate and a per-issuer scope at the receiver, a seller's publication evidence then carrying its account subject | Unowned — belongs to the role and enterprise goal, once keys are the users' own or an organization runs its own issuer |
+| Sellers and their administrators authenticated by account — at a registry, a storefront or a site — through claims in the account certificate and a per-issuer scope at the receiver, a seller's publication evidence then carrying its account subject. A storefront's administrators get there in three steps. The first holds today: every storefront admits a list of administrator subjects, each pinning its own key, and an operator administers from their own machine with that key ([storefront publication's configuration, "Administrator subjects"](../../openspec/specs/storefront-publication/configuration.md#administrator-subjects)). Next, a subject matched by its account; last, a grant to an account whose certificate carries a role an issuer is trusted to state | A subject matched by its account is [`authorize-administrators-by-account`](../../openspec/changes/authorize-administrators-by-account/)'s; the rest is unowned — belongs to the role and enterprise goal, once keys are the users' own or an organization runs its own issuer |
 
 ---
 

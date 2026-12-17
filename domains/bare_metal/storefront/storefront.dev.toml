@@ -4,10 +4,11 @@
 # Every principal, address, and URL below is a well-known deterministic
 # development value: the Anvil accounts dev-env/identities/README.md assigns in
 # "The bare-metal lane", and the lane's own Compose service names. None of them
-# may be used on a public network. Signing material is not here:
-# ARKHAI_IDENTITY_CREDENTIAL arrives through the lane's identity environment
-# file, and the wallet key and payments key through the secrets overlay the lane
-# mounts (dev-env/identities/bare-metal.storefront.secrets.toml).
+# may be used on a public network. Signing material is not here: the signing
+# credential is the file Identity.credential_file names, which the lane mounts
+# at the bare-metal chart's path, and the wallet key and payments key are in the
+# secrets overlay the lane mounts
+# (dev-env/identities/bare-metal.storefront.secrets.toml).
 
 base_url = "http://bare-metal-storefront:8000"
 # The port `serve` binds: the packaged default, stated because
@@ -21,6 +22,11 @@ port     = 8000
 negotiation_watchdog_interval         = 2
 settlement_servicing_interval_seconds = 2
 payment_reconciliation_interval       = 2
+
+# The signing credential, never a setting: the file the lane mounts here from
+# dev-env/identities/bob.eip191, at the path the bare-metal chart mounts it.
+[Identity]
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 # The storefront's principal: Anvil account 2, which also signs as its seller
 # wallet below.

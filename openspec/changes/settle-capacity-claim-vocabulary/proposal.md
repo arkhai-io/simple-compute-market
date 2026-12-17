@@ -116,8 +116,8 @@ None.
   lands later reverifies against the others.
 - `negotiation-capacity-feasibility-probe` builds and probes the claim this change adds a
   category to. Whichever lands second reverifies against the other.
-- `kit-owned-storefront-auth-and-persistence` is noted in the change index as the place
-  the `required_attributes` key is renamed, if it is.
+- Renaming the `required_attributes` key is recorded in the change index as unowned
+  work this change's rescope left.
 - **Builds on**, all archived: `gpu-optional-compute-shapes` (shapes without GPUs, and
   the one resource type for every VM shape), `inject-site-pool-authority` (the pool facts
   the site reads through a port), `pool-declared-offering-modes` (the precedent for a

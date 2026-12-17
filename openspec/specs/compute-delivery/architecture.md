@@ -128,7 +128,7 @@ admit and price a wider window, and is not offered.
 
 ### Commit and hold adoption
 
-A reserve carries `deal_ref.placement_key = "<negotiation_id>:<placement>"`, under
+A reserve carries `placement_key = "<negotiation_id>:<placement>"`, under
 which the site returns the recorded reservation to an exact replay and refuses a
 changed one ([site capacity](../site-capacity/architecture.md#reservation-lifecycle)).
 A reservation placed at settlement or recovery uses `:settlement`; VM's acceptance

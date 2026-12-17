@@ -7,7 +7,10 @@ import pytest
 from market_identity import Ed25519Signer, RotationIntent, sign_rotation
 
 from core_storefront.identity_authority import (
+    ADMINISTRATOR_AUTHORITY,
+    NEVER_BOUND,
     IdentityAuthorityError,
+    InactiveConfiguredPrincipal,
     StorefrontIdentityAuthority,
     coordinate_rotation,
 )
@@ -421,3 +424,40 @@ def test_a_retirement_retried_after_a_later_rotation_is_answered_with_its_status
     assert {binding.principal: binding.status for binding in status.bindings}[
         first.identity
     ] == "retired"
+
+
+def test_an_administrator_subject_reports_its_inactive_configured_principals(
+    tmp_path,
+) -> None:
+    db_path = str(tmp_path / "authority.db")
+    core_database(db_path)
+    authority = StorefrontIdentityAuthority(db_path)
+    current = Ed25519Signer(bytes(range(32)))
+    replacement = Ed25519Signer(bytes(range(1, 33)))
+    status = authority.register_subject(
+        authority=ADMINISTRATOR_AUTHORITY,
+        subject="operator",
+        role="admin",
+        principal=current.identity,
+        now=1_000,
+    )
+
+    assert status.inactive_configured((current.identity,), now=1_000) == ()
+    assert status.inactive_configured(
+        (current.identity, replacement.identity), now=1_000
+    ) == (
+        InactiveConfiguredPrincipal(
+            authority=ADMINISTRATOR_AUTHORITY,
+            subject="operator",
+            principal=replacement.identity,
+            cause=NEVER_BOUND,
+        ),
+    )
+    assert status.inactive_configured(
+        (current.identity, replacement.identity), now=1_000
+    )[0].as_status() == {
+        "authority": "storefront.administrator",
+        "subject": "operator",
+        "principal": replacement.identity.model_dump(mode="json"),
+        "cause": "never_bound",
+    }

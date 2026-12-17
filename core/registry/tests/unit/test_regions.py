@@ -55,6 +55,16 @@ def test_containment_reaches_through_nested_areas() -> None:
     assert not table.matches("eu-central-1", "DE")
 
 
+@pytest.mark.parametrize("query", ["DE", "AQ", "155", "150", "009", "001", "eu-central-1"])
+def test_the_regions_a_query_finds_are_those_it_matches(query) -> None:
+    """Over every known region and an opaque token, ``matched_by`` answers exactly
+    the document regions ``matches`` finds for the query."""
+    table = region_table()
+    known = table.countries | set(table.members) | {"eu-central-1", "us-east-1"}
+
+    assert table.matched_by(query) == {document for document in known if table.matches(query, document)}
+
+
 @pytest.mark.parametrize(
     ("value", "fragment"),
     [

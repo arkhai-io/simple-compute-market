@@ -21,7 +21,6 @@ never used on a public network.
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import threading
 from contextlib import ExitStack
@@ -45,6 +44,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 from tests.integration.test_lifecycle_ends import accepted_once_deal
 from tests.integration.test_rate_delivery import accepted_recurring_deal, approve
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
@@ -57,7 +57,8 @@ _SEED = b"\x79" * 32
 SIGNER = Ed25519Signer(_SEED)
 #: The seed of the test harness's seller, ``TEST_MARKETPLACE_SIGNER``.
 _HARNESS_SEED = b"\x41" * 32
-ADMIN = Ed25519Signer(b"\x7a" * 32)
+_ADMIN_SEED = b"\x7a" * 32
+ADMIN = Ed25519Signer(_ADMIN_SEED)
 _REGISTRY = Ed25519Signer(b"\x7b" * 32)
 _SITE = Ed25519Signer(b"\x7c" * 32)
 
@@ -164,9 +165,6 @@ async def test_the_storefront_starts_degraded_and_recovers_its_chain_without_a_r
 ):
     """Spec scenario "The VM storefront starts before its registry and chain",
     for the start and the chain's recovery; the registry is not brought back."""
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     # The process's database client is created by the first startup; this test
     # starts from none and leaves none behind.
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
@@ -178,7 +176,11 @@ async def test_the_storefront_starts_degraded_and_recovers_its_chain_without_a_r
             alkahest_json_rpc=chain.rpc,
         ),
     )
-    configuration = {**_CONFIGURATION, "db_path": str(tmp_path / "storefront.db")}
+    configuration = {
+        **_CONFIGURATION,
+        "db_path": str(tmp_path / "storefront.db"),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
+    }
     migrate_storefront_database(configuration["db_path"])
     with ExitStack() as stack:
         for key, value in configuration.items():
@@ -257,9 +259,6 @@ async def test_a_storefront_without_payments_servicing_starts_and_reports_its_op
     # The restarted storefront is the same seller, signing its lifecycle
     # answers as the Agreement's seller, and the administrator the first one
     # registered stays durable, so it is configured with both.
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_HARNESS_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     chain = _Chain()
     app = server.build_vm_storefront_app(
@@ -273,6 +272,7 @@ async def test_a_storefront_without_payments_servicing_starts_and_reports_its_op
         "identity": {
             **_CONFIGURATION["identity"],
             "principal": _principal(TEST_MARKETPLACE_SIGNER),
+            "credential_file": credential_file(tmp_path, _HARNESS_SEED),
             "administrators": {"operator": {"principals": [_principal(HARNESS_ADMIN)]}},
         },
         "db_path": str(tmp_path / "storefront.db"),
@@ -313,9 +313,6 @@ async def test_the_storefront_starts_while_a_chain_client_never_finishes_buildin
     storefront still starts and answers its health check; the probe constructs
     on a thread of its own, and, waiting on it no longer than the RPC timeout,
     reports the chain unreachable while its JSON-RPC answers."""
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     never_upgraded = threading.Event()
     constructed_on: list[str] = []
@@ -352,6 +349,7 @@ async def test_the_storefront_starts_while_a_chain_client_never_finishes_buildin
             },
         },
         "db_path": str(tmp_path / "storefront.db"),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
     }
     migrate_storefront_database(configuration["db_path"])
     try:

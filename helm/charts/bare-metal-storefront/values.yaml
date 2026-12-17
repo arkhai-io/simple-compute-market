@@ -33,7 +33,7 @@ replicaCount: 1
 # The storefront refuses to start unless `config` names a registry and its
 # authority pin, an enabled settlement mechanism, and at least one site bound to
 # exactly one service peer; examples/production-values.yaml states each. The
-# pod's environment carries only XDG_CONFIG_HOME and the signing credential.
+# pod's environment carries only XDG_CONFIG_HOME.
 # ---------------------------------------------------------------------------
 
 # The port the container listens on, its probes call, and its Service exposes;
@@ -44,9 +44,10 @@ service:
   type: ClusterIP
 
 identity:
-  # An existing Secret holding the storefront's signing credential, injected as
-  # ARKHAI_IDENTITY_CREDENTIAL. The chart renders only the reference, and the
-  # credential never enters the storefront's settings.
+  # An existing Secret holding the storefront's signing credential. Its key is
+  # mounted read-only as a file, and the rendered configuration's
+  # Identity.credential_file names the mounted path, where a config stating
+  # another path is refused. The credential never enters the settings.
   credentialSecret:
     name: bare-metal-storefront-identity
     key: credential

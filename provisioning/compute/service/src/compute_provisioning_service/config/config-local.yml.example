@@ -14,12 +14,13 @@
 # Uncomment to register hosts from a host definitions document at startup:
 # host_definitions_path: "/home/you/provisioning/host-definitions.yaml"
 
-# Public marketplace identity and exact storefront trust pin. Supply the
-# matching service signer only through ARKHAI_IDENTITY_CREDENTIAL.
+# Public marketplace identity and exact storefront trust pin. The matching
+# service signer is read from the file credential_file names.
 # storefront_site_id: "default"
 # identity:
 #   scheme: "ed25519"
 #   identifier: "<unpadded-base64url-public-key>"
+#   credential_file: "/home/you/provisioning/identity.credential"
 # storefront_identity:
 #   scheme: "ed25519"
 #   identifier: "<unpadded-base64url-public-key>"

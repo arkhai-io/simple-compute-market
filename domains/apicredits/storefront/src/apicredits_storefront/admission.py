@@ -30,6 +30,7 @@ from core_storefront.admission import (
     AnyVerifiedPrincipal,
     storefront_admission_core,
 )
+from core_storefront.identity_config import AdministratorTrust
 from fastapi import Depends
 from market_authenticated_requests import RouteAdmission, Trust, body_resource, path_resource
 from market_authenticated_requests.routes import ResourceOf
@@ -40,7 +41,7 @@ import apicredits_storefront.container as container
 from apicredits_storefront.listing_publication import PUBLISH_FROM_QUOTA_OPERATION
 from apicredits_storefront.utils.config import (
     authenticated_requests,
-    resolve_admin_identities,
+    resolve_administrators,
     resolve_identity_config,
 )
 
@@ -124,10 +125,10 @@ def _database_path() -> str:
     return str(db.db_path)
 
 
-def administrator_identities() -> TrustedIdentitySet:
+def administrator_identities() -> AdministratorTrust:
     """The storefront's configured administrators, whom its administrator
     routes admit."""
-    return resolve_admin_identities()
+    return resolve_administrators()
 
 
 _TRUST = {

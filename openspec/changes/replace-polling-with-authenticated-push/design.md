@@ -103,9 +103,8 @@ since July.
 With delivery, a scenario awaits the event the system emits when the work is done. The
 scenario becomes a statement about the system rather than about timing.
 
-The fixtures to build against are the generalized ones from
-`bare-metal-and-credits-domain-stacks` — building a second set here would duplicate that
-work and guarantee drift.
+The fixtures to build against are the shared deal state and stages the lanes already
+use — building a second set here would duplicate that work and guarantee drift.
 
 ## Risks / Trade-offs
 

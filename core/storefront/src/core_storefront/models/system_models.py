@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from market_identity import Identity
+
+from core_storefront.identity_authority import InactiveCause
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -122,6 +124,45 @@ class HealthResponse(BaseModel):
     #: seconds>}`` or ``{"source": "wall"}``. Present on system status, not on
     #: the liveness probes.
     time: dict[str, Any] | None = None
+
+
+class InactiveConfiguredPrincipalStatus(BaseModel):
+    """A principal the storefront's configuration names for a durable subject that
+    durable state does not hold as active: ``never_bound`` when it was never bound
+    to that subject, ``not_active`` when it was and is now retired, disabled, or
+    past its overlap. Configuration grants it nothing."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    authority: str
+    subject: str
+    principal: Identity
+    cause: InactiveCause
+
+
+class IdentityReportStatus(BaseModel):
+    """The storefront's report on its configured identities.
+
+    ``inactive_configured`` is required: an empty list means the storefront
+    checked and found none, which a reader must be able to tell from a storefront
+    that does not report at all.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    inactive_configured: list[InactiveConfiguredPrincipalStatus]
+
+
+class SystemStatusResponse(HealthResponse):
+    """``GET /api/v1/system/status``, the administrator's signed status read.
+
+    ``identity`` is required here and absent from the liveness probes, which share
+    :class:`HealthResponse` and are unauthenticated: the report names configured
+    administrator and service-peer principals, which only the signed read may
+    disclose.
+    """
+
+    identity: IdentityReportStatus
 
 
 class AdminPauseResponse(BaseModel):

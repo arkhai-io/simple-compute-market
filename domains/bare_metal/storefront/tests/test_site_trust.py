@@ -39,7 +39,6 @@ from signed_sites import SignedSite, SignedSites
 from storefront_configuration import (
     ADMIN,
     SELLER,
-    SELLER_CREDENTIAL,
     SITE,
     SITE_ID,
     publishable_configuration,
@@ -148,7 +147,7 @@ async def test_a_rotation_through_the_routes_moves_responses_and_callbacks(
         # the test while it rotates the site's principal.
         runtime_factory=lambda: replace(
             build_runtime_from_configuration(
-                credential=SELLER_CREDENTIAL, domain=domain, site_clients=sites.factories()
+                domain=domain, site_clients=sites.factories()
             ),
             loop_controller_factory=held_loop_controller,
         ),

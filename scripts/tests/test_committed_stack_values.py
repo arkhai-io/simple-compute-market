@@ -2,8 +2,8 @@
 
 The development stacks take their configuration from committed overlays,
 registry and site profiles, and secret overlays, and several of those restate a
-value whose source is another file: a registry's or site's pinned identity, the
-key that signs as it; a storefront's payments key, the payments double's
+value whose source is another file: a registry's, site's or storefront's pinned
+identity, the key file its stack mounts that signs as it; a storefront's payments key, the payments double's
 fixtures; the lanes' recommended dispute authority and each compute lane
 storefront's credential toward it, the mediation double's fixture; the VM lane
 registries' account issuer, the account double's fixture; a CA bundle path, where its overlay binds
@@ -251,10 +251,9 @@ def test_each_site_profile_pins_its_signer_and_the_runner_pins_the_same(stack: s
         profile = _site_profile(service)
         section, authority, admin = _SITE_PINS[name]
         pins = runner[section]
-        # The site's own identity is the key its environment's credential signs as.
-        derived = _identity(
-            profile["identity"]["scheme"], service["environment"]["ARKHAI_IDENTITY_CREDENTIAL"]
-        )
+        # The site's own identity is the key of the credential file its profile
+        # names, which the stack mounts there.
+        derived = _identity(profile["identity"]["scheme"], _mounted_credential(service, profile["identity"]))
         assert _same_identity(profile["identity"], derived), (name, profile["identity"], derived)
         runner_authority = {
             "scheme": pins[f"{authority}_scheme"], "identifier": pins[f"{authority}_identifier"],
@@ -268,6 +267,36 @@ def test_each_site_profile_pins_its_signer_and_the_runner_pins_the_same(stack: s
                 profile["storefront_identity"],
                 {"scheme": pins["storefront_scheme"], "identifier": pins["storefront_identifier"]},
             )
+
+
+def _mounted_credential(service: dict, identity: dict) -> str:
+    """The credential in the file ``identity``'s ``credential_file`` names, read
+    from the committed file the service mounts there, as the service reads it."""
+    source = _mounts(service).get(identity["credential_file"])
+    assert source, (identity["credential_file"], _mounts(service))
+    return Path(source).read_text(encoding="utf-8").strip()
+
+
+@pytest.mark.parametrize("stack", sorted(STACKS))
+def test_each_storefront_credential_file_signs_as_its_configured_principal(stack: str) -> None:
+    """Each storefront's configuration names its credential file, the stack
+    mounts a committed key there, and that key signs as the configuration's
+    principal; no storefront's environment sets the retired credential variable."""
+    storefronts = {
+        name: service for name, service in _render(stack).items()
+        if "/etc/arkhai/storefront.toml" in _mounts(service)
+    }
+    assert storefronts
+    for name, service in storefronts.items():
+        configuration = {key.lower(): value for key, value in _toml(
+            Path(_mounts(service)["/etc/arkhai/storefront.toml"])).items()}
+        identity = configuration["identity"]
+        principal = identity.get("principal") or {
+            "scheme": identity["scheme"], "identifier": identity["identifier"],
+        }
+        derived = _identity(principal["scheme"], _mounted_credential(service, identity))
+        assert _same_identity(principal, derived), (name, principal, derived)
+        assert "ARKHAI_IDENTITY_CREDENTIAL" not in (service.get("environment") or {}), name
 
 
 # --- storefront secret overlays and trust --------------------------------------

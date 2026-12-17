@@ -33,8 +33,10 @@ from core_storefront.admission import (
 from core_storefront.auth import AuthError
 from core_storefront.identity_authority import (
     ADMINISTRATOR_AUTHORITY,
+    InactiveConfiguredPrincipal,
     StorefrontIdentityAuthority,
 )
+from core_storefront.identity_config import administrator_trust
 from core_storefront.service_peers import SERVICE_PEER_ROLE
 from fastapi import Depends
 from market_authenticated_requests import (
@@ -69,6 +71,7 @@ __all__ = [
     "body_resource",
     "contract_admission",
     "core",
+    "inactive_configured_principals",
     "initialize_administrator_identities",
     "install_admission",
     "path_resource",
@@ -106,12 +109,25 @@ def administrator_configs() -> dict[str, TrustedIdentitySet]:
     return get_administrator_configs()
 
 
-def initialize_administrator_identities(db_path: str, *, now: int | None = None) -> None:
-    """Idempotently materialize the configured administrator trust pins."""
+def initialize_administrator_identities(
+    db_path: str, *, now: int | None = None
+) -> tuple[InactiveConfiguredPrincipal, ...]:
+    """Idempotently materialize the configured administrator trust pins, and
+    return every configured administrator principal durable state does not hold
+    as active.
+
+    The whole configured map is checked first, before any subject is seeded: the
+    durable authority refuses a principal active for two subjects only when it
+    binds one, so a principal that two initialized subjects each name without
+    binding would otherwise start, reported under both.
+    """
 
     timestamp = injected_time.now() if now is None else now
+    configs = administrator_configs()
+    administrator_trust({subject: pins.identities for subject, pins in configs.items()})
     authority = StorefrontIdentityAuthority(db_path)
-    for subject, principals in administrator_configs().items():
+    inactive: list[InactiveConfiguredPrincipal] = []
+    for subject, principals in configs.items():
         try:
             status = authority.status(authority=ADMINISTRATOR_AUTHORITY, subject=subject)
         except KeyError:
@@ -128,6 +144,30 @@ def initialize_administrator_identities(db_path: str, *, now: int | None = None)
         active = status.active_principals(timestamp)
         if status.primary not in configured or not active.issubset(configured):
             raise AuthError("Administrator config does not cover durable active identities")
+        inactive.extend(status.inactive_configured(principals.identities, now=timestamp))
+    return tuple(inactive)
+
+
+def inactive_configured_principals(*, now: int) -> tuple[InactiveConfiguredPrincipal, ...]:
+    """Every configured administrator and service-peer principal durable state does
+    not hold as active at ``now``, as the signed status read reports them.
+
+    Administrators are read from durable state, as their admission reads them;
+    service peers from the trust's records in memory.
+    """
+
+    authority = StorefrontIdentityAuthority(_database_path())
+    inactive: list[InactiveConfiguredPrincipal] = []
+    for subject, principals in sorted(administrator_configs().items()):
+        inactive.extend(
+            authority.status(authority=ADMINISTRATOR_AUTHORITY, subject=subject).inactive_configured(
+                principals.identities, now=now
+            )
+        )
+    trust = _container.resolved_service_peer_trust
+    if trust is not None:
+        inactive.extend(trust.inactive_configured(now=now))
+    return tuple(inactive)
 
 
 def active_administrators(db_path: str, *, now: int) -> frozenset[Identity]:

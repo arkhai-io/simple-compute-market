@@ -156,6 +156,7 @@ async def test_lifespan_publishes_and_clears_exact_contract_without_cross_app_le
 
         def seed():
             trust.seeded = True
+            return ()
 
         trust.seed = seed
         built["service_peer_trust"] = trust
@@ -283,7 +284,7 @@ async def test_lifespan_publishes_and_clears_exact_contract_without_cross_app_le
     monkeypatch.setattr(
         server,
         "initialize_administrator_identities",
-        lambda _path: None,
+        lambda _path: (),
     )
 
     first = build_vm_storefront_domain()

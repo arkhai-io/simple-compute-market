@@ -797,6 +797,27 @@ outcome. The listing MUST NOT be treated as the servicing declaration.
 - **WHEN** a buyer selects a cached recurring option and composition no longer declares servicing
 - **THEN** the seller refuses before persisting acceptance and asks the buyer to refetch
 
+### Requirement: Acceptance holds no capacity under shipped configuration
+
+A storefront running its shipped configuration, which is the defaults packaged with it and, where it has a chart, the chart's own values, MUST NOT reserve capacity for a negotiation at acceptance, whether what is accepted is the buyer's opening or a later counter. Under that configuration, capacity MUST become exclusive to a deal only through the reservation made at its settlement, after the selected mechanism's settlement is verified: a compute deal's settlement placement, as `compute-delivery` requires, or the quota the credits service reserves at issuance, as `api-credits` requires. A storefront MAY place a hold at acceptance only where its operator configures a positive acceptance-hold duration and the listing is capacity-backed. A hold placed at acceptance charges its holder nothing, which is why none is configured as shipped ([`adversarial-design.md`, "A move that is cheap to make and costly to suffer is priced, or its abuse is bounded"](../../../docs/guidance/engineering/adversarial-design.md#a-move-that-is-cheap-to-make-and-costly-to-suffer-is-priced-or-its-abuse-is-bounded)). Such a hold MUST lapse at its expiry unless settlement commits it, and settlement MUST NOT depend on one to reserve.
+
+#### Scenario: Terms are accepted and the buyer never settles
+
+- **WHEN** a negotiation's terms are accepted at a storefront running its shipped configuration and the buyer never settles
+- **THEN** the site holds no reservation for that negotiation, and another deal may reserve the capacity
+
+#### Scenario: A compute deal settles with no acceptance hold
+
+- **WHEN** a compute deal's settlement is verified and the deal has no acceptance hold
+- **THEN** delivery reserves under the deal's settlement placement and commits it for the Agreement's window before anything is dispatched
+- **AND** a settlement placement that finds no capacity ends the deal as the seller's failure, with nothing dispatched
+
+#### Scenario: An operator configures an acceptance hold
+
+- **WHEN** a VM storefront whose operator configured a positive acceptance-hold duration accepts terms on a capacity-backed listing
+- **THEN** it requests one hold of the agreed capacity under `<negotiation_id>:hold`, and a hold the site grants lapses at its expiry unless settlement commits it
+- **AND** on an unbacked listing it requests none
+
 ## Evidence
 
 - Selection-scalar openings and materialized-plan checks: `kit/policy/tests/unit/test_selection_scalar.py`, `kit/alkahest/tests/unit/test_selected_escrow_plan.py`, and, against the served storefront, `domains/vms/storefront/tests/integration/test_buyer_selection_negotiation.py`.
@@ -807,5 +828,6 @@ outcome. The listing MUST NOT be treated as the servicing declaration.
 - Agreed-term commit and authenticated administrator authorship: `domains/vms/storefront/tests/unit/services/test_negotiation_service.py` and `domains/vms/storefront/tests/integration/test_negotiations_api.py`.
 - Fail-closed recovery ownership: `core/buyer/tests/unit/test_identity_recovery.py`.
 - Immutable listing-to-thread inheritance, cross-domain rejection, exact contract resolution, and restart binding: `core/storefront/tests/unit/test_domain_registry.py`.
+- No hold at acceptance without a configured duration, one hold of the agreed capacity with one, and none on an unbacked listing: `domains/vms/storefront/tests/integration/test_vm_multiplier.py`, `domains/apicredits/storefront/tests/integration/test_sync_negotiation.py`, `domains/bare_metal/storefront/tests/test_http_negotiation.py`, and `kit/resource-pools-contracts/tests/unit/test_backing.py`; settlement's reserve with no hold, and its end when no capacity is found: `domains/compute/delivery/tests/integration/test_drive_commit.py`.
 
 The complete live VM/bare-metal restart proof is owned by the multi-domain system lane and remains gated on the production bare-metal contribution.

@@ -105,6 +105,19 @@ gives obtaining one).
   `app.kubernetes.io/name`, which every selector requires — and that each release
   renders exactly its expected test templates, so a test pod that stops rendering
   fails rather than leaving nothing to check.
+- The storefront, bare-metal storefront and provisioning charts' render tests
+  assert the service's signing credential. The storefront chart's, over the defaults, the local release and every rendering
+  fixture, and the bare-metal storefront chart's, over its production example and
+  its defaults, assert that the migration and the storefront containers mount
+  `identity.credentialSecret`'s key read-only at the storefront credential path,
+  that the rendered configuration names that path as `[Identity] credential_file`,
+  that a configuration stating the same path keeps it and one stating another is
+  refused naming both, and that no manifest names `ARKHAI_IDENTITY_CREDENTIAL`.
+  `helm/charts/provisioning/tests/test_render.py` asserts that the application
+  container alone mounts the credential read-only, that its profile names the path
+  as `identity.credential_file`, and that a stated path is refused; and
+  `helm/scripts/test-render.sh`, that no default or payments render names the
+  variable.
 - Both storefront charts' render tests assert the payments interface: the CA
   bundle option (`caBundle`) mounted from a ConfigMap or a Secret together with
   the `ca_bundle_path` it derives into the rendered configuration, neither

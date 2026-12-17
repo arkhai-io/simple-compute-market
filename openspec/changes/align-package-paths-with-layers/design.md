@@ -36,7 +36,8 @@ Only directories move. `arkhai-compute-provisioning-service` keeps its name and
 `compute_provisioning_service` its import root, so no lock, wheel, image, or
 consumer changes content. Renaming packages whose names now say the wrong layer
 (`core_storefront`, `market_storefront`, `core_buyer`) is real work with real
-consumers — `kit-owned-storefront-shell` already owns the VM storefront's rename —
+consumers — `unify-vm-and-bare-metal-storefronts` already owns the VM storefront's
+rename —
 and bundling it here would turn a mechanical move into a migration.
 
 ### One commit per move, plumbing included
@@ -50,11 +51,11 @@ unbuildable between the two.
 ## Open questions
 
 - **`core/storefront` after the carve-out.** What moves to the roles directory is
-  the composition that remains once `kit-owned-storefront-auth-and-persistence` has
-  extracted the hook shapes and models into `kit/storefront-contracts` and the
-  persistence and assembly into `kit/storefront`. If that extraction leaves nothing
-  but an entry point, the move is a deletion; decide once that change's inventory
-  exists.
+  the composition that remains once `kit-owned-storefront-shell` has carved out of
+  it what the kits import. That carve-out leaves the role's persistence, migrations
+  and identity authority there (its D4), and `own-settlement-evidence-in-kit` asks
+  whether the shared persistence client leaves too (its Q4, recommended to stay).
+  Decide once the shell's carve-out inventory exists.
 - **The roles directory's name.** `core/buyer`, `core/storefront`, and
   `core/registry` need a home for repository-wide compositions. `roles/` matches
   the architecture document's own word for the buyer and storefront
