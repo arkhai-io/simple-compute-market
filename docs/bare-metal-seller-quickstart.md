@@ -1002,8 +1002,10 @@ windows. Match the full authority identity in a private
 `[[DisputeCredential]]` entry. See
 [Dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences).
 Use the running storefront container and its existing overlay and TLS mounts
-for the read-only Mediation check. Set `DISPUTE_ORIGIN` to the public origin in
-the approved `[[Dispute]]` entry.
+for the read-only Mediation check. Set `DISPUTE_ORIGIN` to the selected
+authority's exact origin from the signed registry recommendation or local
+`[[Dispute]]` entry. Verify that the origin and authority identity match the
+scoped `[[DisputeCredential]]` before running the check.
 
 ```bash
 bare_metal_compose exec -T bare-metal-storefront python - "$DISPUTE_ORIGIN" <<'PYTHON'
