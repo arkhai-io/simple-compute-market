@@ -389,5 +389,48 @@ Three rounds, each reviewed before the next:
 
 ## Open Questions
 
-None. Switching the new rule on after external qualification is an unowned row of the change
+Design review 11 returned the design. The owner disposed of its findings as follows; the
+amended design settles each and rewrites the decisions and deltas it names.
+
+- **11 F1 (D1, D9, D15):** an immediate deal's full paid term starts at durable usable
+  access — the `available` instant — not at the probe's pass, which stays immutable evidence
+  apart from that trigger. Crash recovery keeps one stable start across the site, the
+  storefront and Payments, within a bounded envelope, billing no inaccessible time.
+- **11 F2 (D2, D18):** a scheduled deal is armed durably before its signed start —
+  preparation and a time-enforced access grant — with no renter access or disclosure before
+  the start and no commercial grace. Armed is distinguished from observed usable delivery; a
+  grant that fails to open may establish non-delivery with the same full return and is never
+  delivered for having been armed. Post-start evidence, clock behaviour, failure detection
+  and recovery count no inaccessible time as delivered; a domain that cannot establish them
+  keeps scheduled activation off, the gap reported.
+- **11 F3 (D12, D18):** reserve and accepted holds admit the whole preparation window or
+  immediate envelope, with exact replay identity and overlap accounting; the first commit
+  honours the reserved interval; the narrowest reliable period is kept afterwards and unused
+  capacity released; existing-mode behaviour is unchanged.
+- **11 F4 (D4, D9, D17, D19):** a versioned delivery record binds the buyer-facing endpoint
+  and its host key from its provisioning authority, the guest's identity apart from the VM
+  execution host's; the new rule fails closed without it; legacy behaviour is unchanged.
+- **11 F5 (D4, D9, D16):** on an existing-rule deal the check is a non-gating diagnostic
+  after the existing availability transition; the new rule keeps its required probe and
+  evidence gate.
+- **11 F6 (D17, D19):** positive, typed, source-authenticated evidence per authority, with
+  explicit scope, exact revision and validity through the approval deadline; live inputs
+  that can change are rechecked immediately before approval, and an unknown binding or
+  freshness rejects the new path; legacy offers and Agreements are unchanged; proof in local
+  fixtures activates no hosted environment.
+- **11 F7:** the delta modifies the permanent requirements it contradicts and adds the full
+  return — zero net buyer charge, no fee or earnings retained, no open extension — offered
+  only with an authority advertising it, a lesser ruling left unresolved, each of the three
+  non-delivery branches tested.
+- **11 F8 (D19):** a versioned `delivery_end` claim carries the journaled paid-term start and
+  the digest of the signed delivery evidence, within the Agreement's and the paid term's
+  bounds, replayed exactly from the original claim; a seller's assertion alone settles no
+  contested early end, conflicting evidence stays visible for the authority's decision, and
+  a never-delivered case returns the entire once payment with no fee retained.
+- **D7, redirected by the owner:** #378's small correction joins the funded-delivery work,
+  carried with its exact signed-duration reproduction and the owner's rehearsal of it as
+  evidence; the historical live operation is reconciled separately, outside this change's
+  execution.
+
+Switching the new rule on after external qualification is an unowned row of the change
 index, revisited when D19's external consumers have published and D20's acceptance has passed.
