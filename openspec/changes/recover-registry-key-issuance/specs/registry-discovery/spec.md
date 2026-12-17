@@ -2,7 +2,7 @@
 
 ### Requirement: Administrator keys are issued, listed and revoked behind the administrator key
 
-The registry MUST serve its key routes only to a request carrying `Authorization: Bearer` with its administrator key, `REGISTRY_ADMIN_API_KEY`, as its other `/admin` routes are, refusing any other with `401` and changing nothing, and answering them unsigned. `POST /admin/api-keys` MUST mint a key from `{"name", "scope"}`, `scope` `read` or `write` and `read` when absent, and answer `201` with the key's id, name, scope, creation time and its secret, `key`. A key's secret MUST be returned only in the answer to the request that minted it, and the registry MUST store only its SHA-256 hash, never the secret. `GET /admin/api-keys` MUST list every key, revoked ones included, by id, name, scope, creation and revocation time, never its secret or hash. `DELETE /admin/api-keys/{key_id}` MUST revoke exactly that key by setting its revocation time, keeping the row, answer `204`, leave an already-revoked key's revocation time as it is, and answer `404` for an unknown id. Minting and revoking MUST log the key's id and name, never its secret or hash.
+The registry MUST serve its key routes only to a request carrying `Authorization: Bearer` with its administrator key, `REGISTRY_ADMIN_API_KEY`, as its other `/admin` routes are, refusing any other with `401` and changing nothing, and answering them unsigned. `POST /admin/api-keys` MUST mint a key from `{"name", "scope"}`, `scope` `read` or `write` and `read` when absent, and answer `201` with the key's id, name, scope, creation time and its secret, `key`. A key's secret MUST be returned only in the answer to the request that minted it, and the registry MUST store only its SHA-256 hash, never the secret. `GET /admin/api-keys` MUST list every key, revoked ones included, by id, name, scope, creation and revocation time, never its secret or hash. `DELETE /admin/api-keys/{key_id}` MUST revoke exactly that key by setting its revocation time only while it has none, in one conditional write, keeping the row, and answer `204` with no body, so that concurrent and repeated revocations of a key answer `204` and keep its first revocation time; it MUST answer `404` for an unknown id. Minting MUST log the key's id and name, and only the revocation that set a key's revocation time MUST log its id and name, never a secret or hash.
 
 #### Scenario: A key is minted manually
 
@@ -14,6 +14,11 @@ The registry MUST serve its key routes only to a request carrying `Authorization
 - **WHEN** an operator deletes `/admin/api-keys/{key_id}` for a key that exists, and then again
 - **THEN** both answer `204`, the key keeps its first revocation time, and the list shows it revoked
 
+#### Scenario: Two revocations of one key overlap
+
+- **WHEN** two requests delete `/admin/api-keys/{key_id}` for one unrevoked key, the second arriving while the first has written and not committed, or a revocation whose answer was lost is repeated
+- **THEN** each answers `204`, the key's revocation time is the first one written, every later read shows that time, and one revocation is logged
+
 #### Scenario: A key route is called without the administrator key
 
 - **WHEN** a request to any key route carries no bearer key or a wrong one
@@ -21,7 +26,7 @@ The registry MUST serve its key routes only to a request carrying `Authorization
 
 ### Requirement: A key issuance is recovered by its issuance id without a second key
 
-The registry MUST serve `PUT /admin/api-keys/issuances/{issuance_id}` behind the administrator key, taking `{"name", "scope"}` with `scope` required, `read` or `write`, `name` of 1 to 128 characters after its surrounding whitespace is stripped, and no other field. An issuance id MUST match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$` and MUST be compared exactly; a request whose issuance id or body is not admitted MUST be refused `422` before any database work. A request whose issuance id has no record MUST mint one key, persisting the key and its issuance record in one transaction, and answer `201` with `issuance_id`, the key's `id`, `name`, `scope`, `created_at` and `revoked_at`, and its secret, `key`. A request whose issuance id minted a key whose name and scope equal its normalized input MUST be answered `200` with that key's receipt — the same fields without `key`, its current `revoked_at` included — whatever has happened to the key since, its revocation and the issuance's withdrawal included; one whose input differs MUST be answered `409` with code `issuance_conflict`; and one whose issuance id was withdrawn with no key MUST be answered `409` with code `issuance_withdrawn`; none of these MUST mint or change anything. Concurrent requests under one issuance id MUST serialize on that id, so at most one key is ever minted under it and each other request is answered from the committed record as above, never with a refusal for being concurrent. An issuance id MUST stay bound to what it recorded for the life of the registry's records. The issuance record MUST hold no key secret or hash and no copy of the request. The route MUST NOT answer `404` itself. The registry MUST log, never a secret or hash, `[API_KEY] minted key id=… name=… scope=… issuance=…` for a mint, `[API_KEY] issuance repeated issuance=… key id=…` for a receipt, and `[API_KEY] issuance refused issuance=… reason=conflict` or `reason=withdrawn` for a refusal.
+The registry MUST serve `PUT /admin/api-keys/issuances/{issuance_id}` behind the administrator key, taking `{"name", "scope"}` with `scope` required, `read` or `write`, `name` of 1 to 128 characters after its surrounding whitespace is stripped, and no other field. An issuance id MUST match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$` and MUST be compared exactly; a request whose issuance id or body is not admitted MUST be refused `422` before any database work. A request whose issuance id has no record MUST mint one key, persisting the key and its issuance record in one transaction, and answer `201` with `registry_authority`, `issuance_id`, the key's `id`, `name`, `scope`, `created_at` and `revoked_at`, and its secret, `key`. A request whose issuance id minted a key whose name and scope equal its normalized input MUST be answered `200` with that key's receipt — the same fields without `key`, its current `revoked_at` included — whatever has happened to the key since, its revocation and the issuance's withdrawal included; one whose input differs MUST be answered `409` with code `issuance_conflict`; and one whose issuance id was withdrawn with no key MUST be answered `409` with code `issuance_withdrawn`; none of these MUST mint or change anything. Every answer of the route MUST carry `registry_authority`, the authority principal the registry's signed descriptor names, derived from the same configured signer. Concurrent requests under one issuance id MUST serialize on that id through the database's own lock — on SQLite a bounded `BEGIN IMMEDIATE` on connections of the route's own over the registry's database, never a connection another session shares — so at most one key is ever minted under it and each other request waits and is answered from the committed record as above, never refused for being in flight. A request whose wait for that lock exceeds its bound MUST roll back only its own transaction and be answered `503` with code `issuance_busy` and `Retry-After`, an uncertain outcome its caller resolves only by repeating it under the same issuance id. A request whose issuance id or body is not admitted MUST be refused `422` before a repeat is recognised, and a repeat MUST be recognised before a conflict is judged. An issuance id MUST stay bound to what it recorded for the life of the registry's records. The issuance record MUST hold no key secret or hash and no copy of the request. The route MUST NOT answer `404` itself. The registry MUST log, never a secret or hash, `[API_KEY] minted key id=… name=… scope=… issuance=…` for a mint, `[API_KEY] issuance repeated issuance=… key id=…` for a receipt, and `[API_KEY] issuance refused issuance=… reason=conflict`, `reason=withdrawn` or `reason=busy` for a refusal.
 
 #### Scenario: An issuance mints once
 
@@ -36,7 +41,17 @@ The registry MUST serve `PUT /admin/api-keys/issuances/{issuance_id}` behind the
 #### Scenario: Concurrent requests resolve to one key
 
 - **WHEN** two requests under one issuance id with the same input reach the registry while the first has inserted and not committed
-- **THEN** exactly one key is minted, one request is answered `201` with its secret and the other `200` with its receipt
+- **THEN** exactly one key is minted, one request is answered `201` with its secret and the other `200` with its receipt, on SQLite and on PostgreSQL
+
+#### Scenario: A lock wait expires
+
+- **WHEN** an issuance request waits for the lock of an issuance in flight under the same id beyond its bound
+- **THEN** it is answered `503` `issuance_busy` and mints nothing, and an exact repeat after the first commits is answered from the one key minted
+
+#### Scenario: An issuance answer names its registry
+
+- **WHEN** two registries of distinct authorities each answer an issuance
+- **THEN** each answer's `registry_authority` is the authority principal that registry's signed descriptor names
 
 #### Scenario: A repeat after revocation reports it
 
@@ -60,7 +75,7 @@ The registry MUST serve `PUT /admin/api-keys/issuances/{issuance_id}` behind the
 
 ### Requirement: An issuance id is withdrawn without minting
 
-The registry MUST serve `DELETE /admin/api-keys/issuances/{issuance_id}` behind the administrator key, admitting the issuance id as the issuance route does. It MUST NOT mint and MUST NOT revoke. It MUST serialize against an issuance under the same id. Where the id minted a key, it MUST record the withdrawal's time once and answer `200` with `issuance_id`, `withdrawn_at` and `key`, the key's exact original id, name, scope and creation time with its current `revoked_at`, leaving the key as it is. Where the id has no record, it MUST record the id withdrawn with no key and answer `200` with `key` null, and every later issuance request under that id MUST be refused `409` `issuance_withdrawn`. A repeated withdrawal MUST answer the same record. The route MUST NOT answer `404` itself. The registry MUST log `[API_KEY] issuance withdrawn issuance=… key id=…`, or `key none`, never a secret or hash.
+The registry MUST serve `DELETE /admin/api-keys/issuances/{issuance_id}` behind the administrator key, admitting the issuance id as the issuance route does. It MUST NOT mint and MUST NOT revoke. It MUST serialize against an issuance under the same id as the issuance route does, and a wait beyond its bound MUST be answered `503` `issuance_busy`. Where the id minted a key, it MUST record the withdrawal's time once and answer `200` with `registry_authority`, `issuance_id`, `withdrawn_at` and `key`, the key's exact original id, name, scope and creation time with its current `revoked_at`, leaving the key as it is. Where the id has no record, it MUST record the id withdrawn with no key and answer `200` with `key` null, and every later issuance request under that id MUST be refused `409` `issuance_withdrawn`. A repeated withdrawal MUST answer the same record. The route MUST NOT answer `404` itself. The registry MUST log `[API_KEY] issuance withdrawn issuance=… key id=…`, or `key none`, never a secret or hash.
 
 #### Scenario: A withdrawal closes an id with no key
 
@@ -84,7 +99,7 @@ The registry MUST serve `DELETE /admin/api-keys/issuances/{issuance_id}` behind 
 
 ### Requirement: The key issuance contract is recorded in versioned artifacts
 
-The registry package MUST carry `api-key-issuance.v1.openapi.json`, the OpenAPI document of the issuance and withdrawal routes with `info.version` `"1"`, and `api-key-issuance.v1.cases.json`, recorded cases of requests each with its expected answer or a lost response, covering a first issue, an exact replay, a conflict, a withdrawn id with no key, an issuance minted then withdrawn, and a lost response. Every value in them MUST be synthetic. The registry's tests MUST fail when the OpenAPI the registry serves for these routes differs from the committed document, and MUST replay every case against the registry on SQLite and PostgreSQL, checking generated values by type and pattern. A change that breaks the contract MUST add a new version beside the earlier one rather than change it.
+The registry package MUST carry `api-key-issuance.v1.openapi.json`, the OpenAPI document of the Webapp's recovery operations — the issuance route, the withdrawal route and `DELETE /admin/api-keys/{key_id}` — with `info.version` `"1"`, stating each operation's bearer authorization and every answer with its schema, the `401`, `409`, `422` and `503` refusals and the revocation's bodyless `204` and its `404` included, and no other route; and `api-key-issuance.v1.cases.json`, recorded cases of requests each with its expected answer or a lost response, covering a first issue, an exact replay, a conflict, a withdrawn id with no key, an issuance minted then withdrawn, a lost response, an unauthorized request on each operation, a malformed issuance id, a malformed request under an id that minted, a revocation and its repeat after a lost answer, a revocation of an unknown key, and two registries holding the same key id. Every value in them MUST be synthetic, and no secret MUST be recorded. The package MUST declare the exact contract versions the registry serves. The registry's tests MUST fail when the OpenAPI the registry serves for a served version's operations differs from that version's committed document, and MUST replay every served version's cases over HTTP against the registry on SQLite and PostgreSQL, checking generated values by type and pattern, and checking that no repeat answer carries a secret field. A change that breaks the contract MUST add a new version on a path of its own beside the earlier one rather than change it, and the earlier version's routes and behaviour MUST stay served while it is supported.
 
 #### Scenario: The served contract drifts
 
@@ -95,3 +110,8 @@ The registry package MUST carry `api-key-issuance.v1.openapi.json`, the OpenAPI 
 
 - **WHEN** the registry's tests replay `api-key-issuance.v1.cases.json`
 - **THEN** every step answers as recorded, a lost response's repeat answering the receipt of the key its first step minted
+
+#### Scenario: A breaking version is added
+
+- **WHEN** a change breaks the issuance contract
+- **THEN** it adds a new version's documents and path beside v1, the package declares both served, and the tests hold each served version to its own documents

@@ -21,16 +21,27 @@ names are not unique. Minting again may leave a second usable write key.
 - The issuance id and its key are persisted together in a minimal record holding no
   key material, so concurrent attempts, a lost reply and a restart all resolve to the
   original key; other input under the same id is refused, writing nothing; an id
-  stays bound permanently (D3–D7).
+  stays bound permanently (D3–D7). Concurrent attempts serialize through each
+  engine's own lock, on SQLite a bounded `BEGIN IMMEDIATE` on connections of the
+  routes' own over the same database file; a lock wait that expires is answered
+  `503 issuance_busy`, an uncertain outcome repeated under the same id (D5).
+- Every issuance answer names the registry's authority principal, which a caller
+  binds to its issuance with the registry's origin and its credential context, so a
+  repeat, a withdrawal or a revoke never reaches another registry (D1's R5, D2).
 - `DELETE /admin/api-keys/issuances/{issuance_id}` withdraws an issuance id without
   minting or revoking: it reports the key an earlier mint made, or closes the id so
   no later request mints under it (D13).
 - A key whose secret was lost is retired through the existing exact-key
-  `DELETE /admin/api-keys/{id}`, and replaced under a new issuance id (D11).
-- The registry's key routes are specified: the manual route, listing, revocation,
-  hash-only storage and the one-time secret as they are, beside the issuance routes.
-- The contract is recorded in versioned, synthetic artifacts the registry package
-  carries and its tests hold it to: an OpenAPI document and recorded cases (D14).
+  `DELETE /admin/api-keys/{id}`, and replaced under a new issuance id. That route
+  sets a key's revocation time through one conditional write, so the time a caller
+  reads back never changes, keeping its answers (D11).
+- The registry's key routes are specified: the manual route, listing, hash-only
+  storage and the one-time secret as they are, and revocation with its first time
+  kept, beside the issuance routes.
+- The contract of the Webapp's recovery operations — issuance, withdrawal and the
+  exact-key revoke — is recorded in versioned, synthetic artifacts the registry
+  package carries, with the versions it serves declared, and its tests hold every
+  served version to them: an OpenAPI document and recorded cases (D14).
 
 ## Capabilities
 
@@ -47,9 +58,12 @@ None.
 
 ## Non-Goals
 
-- Do not change the manual `POST /admin/api-keys`, the list, the revoke route,
-  scopes, hashing, the bootstrap seed, write admission or its attribution; tools
-  using the manual route stay as they are.
+- Do not change the manual `POST /admin/api-keys`, the list, the revoke route's
+  answers, scopes, hashing, the bootstrap seed, write admission or its attribution;
+  tools using the manual route stay as they are. Only the revoke's write changes,
+  becoming conditional (D11).
+- Do not change the served SQLite engine the other routes share; that is an unowned
+  gap in the change index.
 - Do not bind keys to signers; that is `bind-registry-write-keys-to-principals`'s.
 - Do not add authorization, signing or a caller identity to the administrator
   routes, or return a secret anywhere but the minting reply.
@@ -62,15 +76,16 @@ None.
 This change is the registry's side of automated key issuance: the producer's HTTP
 contract, its record, and its proof in local fixtures. The caller owns its approval
 to create a key, the secure installation of the key it receives, and the cleanup of
-what it set up; rules R1 to R4 (design D1) are what it relies on the registry for.
+what it set up; rules R1 to R5 (design D1) are what it relies on the registry for.
 
 ## Impact
 
 - `core/registry`: an Alembic revision and the `api_key_issuances` model, the
-  issuance and withdrawal routes and the mint function they share, their entries in
+  issuance and withdrawal routes, the mint function they share and their SQLite
+  pool, the conditional write of `revoke_api_key`, their entries in
   the admission core's unauthenticated mark (`core_registry.main`), the key lines'
   logging, `core_registry/contract_data/`, and integration tests on SQLite and
-  PostgreSQL, the race tests in `make test-registry-postgres`.
+  PostgreSQL, the race tests on both, PostgreSQL's in `make test-registry-postgres`.
 - `openspec/specs/registry-discovery/architecture.md`, `openspec/specs/marketplace-identity/architecture.md`'s
   list of unauthenticated administrator routes, and `docs/operator-handbook.md`.
 - A registry release; no compatibility path, as `marketplace-v0.5.0` carried none of
@@ -86,18 +101,20 @@ what it set up; rules R1 to R4 (design D1) are what it relies on the registry fo
 ### Knowledge to promote
 
 - D1: the issuance route beside the untouched manual route, the term "issuance id",
-  the no-404 rule, and the callers' rules R1 to R4, to
+  the no-404 rule, and the callers' rules R1 to R5, to
   `openspec/specs/registry-discovery/spec.md` (the delta's added requirements),
   `openspec/specs/registry-discovery/architecture.md`, a new section "Recovering a key
   issuance", and `docs/operator-handbook.md`, a new section "Issuing a registry key by
   its issuance id".
-- D2: the typed 201 and the secret-free 200 receipt, and no read route, to registry
+- D2: the typed 201 and the secret-free 200 receipt, `registry_authority` in every
+  issuance answer, and no read route, to registry
   discovery's specification and "Recovering a key issuance".
 - D3: the minimal issuance record, compared against the key row, and the strict
   request model, to registry discovery's specification and "Recovering a key
   issuance".
 - D4: an issuance id bound permanently, to registry discovery's specification.
-- D5: serialization on the issuance id and the loser answered from the record, to
+- D5: serialization on the issuance id through each engine's own lock, the loser
+  answered from the record, and the busy answer, to
   registry discovery's specification and "Recovering a key issuance".
 - D6: `issuance_conflict`, nothing written, to registry discovery's specification.
 - D7: the issuance id's form and the shared namespace, to registry discovery's
@@ -109,13 +126,15 @@ what it set up; rules R1 to R4 (design D1) are what it relies on the registry fo
 - D10: no permanent destination — no client call is added, and the contract artifacts
   of D14 are the interface.
 - D11: retiring a lost secret by its exact key and replacing it under a new id, to the
-  operator handbook's section and "Recovering a key issuance".
+  operator handbook's section and "Recovering a key issuance"; the conditional
+  revoke keeping the first revocation time, to registry discovery's specification.
 - D12: no permanent destination — the relation to `bind-registry-write-keys-to-principals`
   is recorded in that change's index row and is its design's to apply.
 - D13: withdrawal, to registry discovery's specification, "Recovering a key issuance"
   and the operator handbook's section; the two routes to
   `openspec/specs/marketplace-identity/architecture.md`, "The admission core".
-- D14: the versioned artifacts, their drift and replay test and their versioning, to
+- D14: the versioned artifacts of the recovery operations, the served-version
+  declaration, their drift, replay and wire tests and their versioning, to
   registry discovery's specification and "Recovering a key issuance".
 - D15: no permanent destination — the implementation cadence is this change's plan.
 - Principles the owner stated, candidates for the engineering guidance, for the
