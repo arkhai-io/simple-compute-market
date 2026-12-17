@@ -556,14 +556,17 @@ bare_metal_compose() {
 }
 ```
 
-In the same shell, define the storefront CLI helper. It uses the running
-container's mounted configuration and signer. The CLI examples below use that
-container's HTTP listener. When a command reads `override.json`, the host shell
-opens the file and passes its contents to the container on standard input.
+Install the storefront CLI on the operator's machine, verify it against the
+deployed release, and configure the separate key and trusted storefront using
+[the operator handbook](operator-handbook.md#administering-a-storefront-from-an-operators-machine).
+Set `SELLER_OPERATOR_CONFIG_HOME` to the operator profile's configuration root
+and confirm the operator can read signed status before sending any change.
+The operator shell passes an override file to the CLI on standard input.
 
 ```bash
 bare_metal_storefront() {
-  bare_metal_compose exec -T bare-metal-storefront bare-metal-storefront "$@"
+  XDG_CONFIG_HOME="${SELLER_OPERATOR_CONFIG_HOME:?set the operator config root}" \
+    bare-metal-storefront "$@"
 }
 ```
 
@@ -762,10 +765,9 @@ resource publication disabled. Read back the override for
 resource.
 
 ```bash
-bare_metal_storefront pool-override set --file /dev/stdin \
-  --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override set --file /dev/stdin < override.json
 bare_metal_storefront pool-override get --site california-1 \
-  --pool whole-host-direct --mode bare_metal --storefront-url http://127.0.0.1:8000
+  --pool whole-host-direct --mode bare_metal
 ```
 
 If you are using configured terms for the unbacked offer, skip the override
@@ -773,7 +775,7 @@ write and run this read-back for the same scope.
 
 ```bash
 bare_metal_storefront pool-override get --site california-1 \
-  --pool whole-host-direct --mode bare_metal --storefront-url http://127.0.0.1:8000
+  --pool whole-host-direct --mode bare_metal
 ```
 
 Follow [Verify the selected pool's settlement terms](#verify-the-selected-pools-settlement-terms)
@@ -843,15 +845,14 @@ For a backed introduction-only override, apply the file with this command.
 For inherited terms, skip this write.
 
 ```bash
-bare_metal_storefront pool-override set --file /dev/stdin \
-  --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override set --file /dev/stdin < override.json
 ```
 
 For either backed path, read back the stored terms for the exact scope:
 
 ```bash
 bare_metal_storefront pool-override get --site california-1 \
-  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
+  --pool whole-host-california --mode bare_metal
 ```
 
 ##### Resolve settlement terms
@@ -925,7 +926,7 @@ input in the order above. The dry run checks the planned publication action
 and its source. Run it while the loops remain paused.
 
 ```bash
-bare_metal_storefront publish --dry-run --storefront-url http://127.0.0.1:8000
+bare_metal_storefront publish --dry-run
 ```
 
 Require the report to identify the intended candidate and source. Check the
@@ -1024,10 +1025,9 @@ checks after startup because the previous pause has cleared. Verify the existing
 target pool, then apply and read back the replacement with the loops held.
 
 ```bash
-bare_metal_storefront pool-override set --file /dev/stdin \
-  --storefront-url http://127.0.0.1:8000 < override.json
+bare_metal_storefront pool-override set --file /dev/stdin < override.json
 bare_metal_storefront pool-override get --site california-1 \
-  --pool whole-host-california --mode bare_metal --storefront-url http://127.0.0.1:8000
+  --pool whole-host-california --mode bare_metal
 ```
 
 With the replacement verified, [enable the resource and refresh its
@@ -1073,8 +1073,7 @@ operator handbook's [Pool definitions](operator-handbook.md#pool-definitions) an
 handling. The buyer's `market --config <buyer.toml> bare-metal end --run-id
 <run-id> --config <buyer.toml>` requests its stop under the accepted terms. For
 Spot only, the seller's notice command is
-`bare_metal_storefront deals preempt <negotiation-id> --operation-key <stable-key>
---storefront-url http://127.0.0.1:8000`;
+`bare_metal_storefront deals preempt <negotiation-id> --operation-key <stable-key>`;
 retry with the same key and do not use it to end an On-demand deal. The buyer
 quickstart's [On-demand and spot](buyer-quickstart.md#7-on-demand-and-spot)
 section explains reserves, period treatment, and notices. Do not describe a
