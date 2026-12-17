@@ -22,6 +22,20 @@ uses a separate test-chain configuration. See the
 [buyer quickstart](./buyer-quickstart.md#supported-settlement-methods) for the
 inputs each mechanism needs.
 
+## Publish on Arkhai Compute
+
+[Request app access](https://compute.arkhai.io/request-access) and select the
+seller option. Once you can sign in to [Arkhai Compute](https://app.arkhai.io),
+choose **Sell** to request publishing access. Arkhai supplies the dedicated
+registry write credential and, for paid offers, the seller account and scoped
+service credentials. Store the secrets in your deployment's private overlay.
+
+Use the [signed Arkhai registry directory](https://app.arkhai.io/.well-known/arkhai/registry-directory.json)
+to identify the production compute registry and verify its signing principal.
+Use that pin when reading the registry's signed descriptor. Keep the write
+credential separate from your storefront signing key. The local registry
+recipe applies when you operate your own registry.
+
 ## Prerequisites
 
 - Have the registry operator approve the seller principal for publication and
@@ -184,9 +198,13 @@ livemode = false                         # use true only for a live Payments dep
 
 [pricing]
 settlements = [
-  { mechanism = "arkhai.payments.v1", asset = "USD/2", rate = "200", per = "hour", mechanism_input = { payee_account = "<YOUR_PAYEE_ACCOUNT>", asset = "USD/2", delivery_deadline_seconds = 1800, dispute_window_seconds = 1296000 } },
+  { mechanism = "arkhai.payments.v1", asset = "USD/6", rate = "200", per = "hour", mechanism_input = { payee_account = "<YOUR_PAYEE_ACCOUNT>", asset = "USD/6", delivery_deadline_seconds = 1800, dispute_window_seconds = 1296000 } },
 ]
 ```
+
+For Arkhai Payments use `USD/6` in both asset fields. `rate` is a decimal
+dollar amount. The new scale changes the signed units and preserves the
+configured dollar price.
 
 A payments clause must state its `dispute_window_seconds`, and states a
 `delivery_deadline_seconds` too, without which a default buyer refuses its
@@ -816,11 +834,11 @@ dispute window, and the site and pool IDs you used above:
   "settlements": [
     {
       "mechanism": "arkhai.payments.v1",
-      "asset": "USD/2",
+      "asset": "USD/6",
       "rate": "200",
       "per": "hour",
       "mechanism_input": {
-        "asset": "USD/2",
+        "asset": "USD/6",
         "payee_account": "<TEST_PAYEE_ACCOUNT>",
         "delivery_deadline_seconds": 1800,
         "dispute_window_seconds": 1296000

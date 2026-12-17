@@ -19,6 +19,20 @@ uses a separate test-chain configuration. See the
 [buyer quickstart](./buyer-quickstart.md#supported-settlement-methods) for the
 inputs each mechanism needs.
 
+## Publish on Arkhai Compute
+
+[Request app access](https://compute.arkhai.io/request-access) and select the
+seller option. Once you can sign in to [Arkhai Compute](https://app.arkhai.io),
+choose **Sell** to request publishing access. Arkhai supplies the dedicated
+registry write credential and, for paid offers, the seller account and scoped
+service credentials. Store the secrets in your deployment's private overlay.
+
+Use the [signed Arkhai registry directory](https://app.arkhai.io/.well-known/arkhai/registry-directory.json)
+to identify the production compute registry and verify its signing principal.
+Use that pin when reading the registry's signed descriptor. Keep the write
+credential separate from your storefront signing key. The local registry
+recipe applies when you operate your own registry.
+
 ## Prerequisites
 
 - Docker/Podman with Compose v2.24 or later on a Linux host.
@@ -970,6 +984,57 @@ market --config '<buyer.toml>' bare-metal settlement contact introduce \
 Verify that `counterparty_contact` matches the seller's configured contact.
 Keep contact values in the restricted rehearsal record. Both steps complete
 without payment, reservation, or host provisioning.
+
+#### Prepare a paid Arkhai production offer
+
+Use the payee account, Payments origin and receipt-signing identity supplied
+through Sell. Put the Payments key in `[Settlement.arkhai_payments].api_key`
+in the private overlay. Use `livemode = true` only for the approved production
+configuration. Run the balance check from the configured storefront with
+`bare-metal-storefront check-payments --account SELLER_ACCOUNT`. This proves
+that the credential can read the named seller balance.
+
+Read the trusted registry's signed descriptor for any dispute recommendations.
+If the descriptor has no appropriate authority, ask Arkhai for its public
+`[[Dispute]]` configuration. It names the interface, origin, authority account,
+public record key, supported mechanisms and minimum dispute and case-hold
+windows. Match the full authority identity in a private
+`[[DisputeCredential]]` entry. See
+[Dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences).
+From the same host, use the configured Mediation client to read
+`GET /respondent` with that authority's scoped credential and TLS trust. An
+authenticated response, including an empty case list, confirms respondent
+access. The [operator handbook](operator-handbook.md#payments-access)
+describes the separate service checks.
+
+For the pool override, use the shape in the [reserved TEST example](#reserved-test-rental)
+with the approved live account and terms. Use `USD/6` in both fields of the
+paid clause. For example, these fields yield 500,000 units per hour in the
+signed offer:
+
+```json
+{
+  "mechanism": "arkhai.payments.v1",
+  "asset": "USD/6",
+  "rate": "0.50",
+  "per": "hour",
+  "mechanism_input": {
+    "asset": "USD/6",
+    "payee_account": "<SELLER_ACCOUNT>"
+  }
+}
+```
+
+Merge these fields into the complete pool override, keeping the other options.
+Use the approved approval window, delivery deadline and dispute window from
+the complete clause. A scheduled start promises usable access at that time.
+Qualify cancellation and full refund for missed delivery in TEST before
+offering a scheduled live rental.
+
+[Preview the offer](#preview-and-publish-the-offer) while publication is paused.
+Verify the exact paid option, both asset fields, the signed rate, the payee and
+the selected dispute authority. Publish only after the seller approves the
+verified preview.
 
 #### Reserved TEST rental
 
