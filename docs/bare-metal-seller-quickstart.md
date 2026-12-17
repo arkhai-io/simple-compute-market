@@ -1001,11 +1001,38 @@ public record key, supported mechanisms and minimum dispute and case-hold
 windows. Match the full authority identity in a private
 `[[DisputeCredential]]` entry. See
 [Dispute authority preferences](../openspec/specs/settlement-configuration/configuration.md#dispute-authority-preferences).
-From the same host, use the configured Mediation client to read
-`GET /respondent` with that authority's scoped credential and TLS trust. An
-authenticated response, including an empty case list, confirms respondent
-access. The [operator handbook](operator-handbook.md#payments-access)
-describes the separate service checks.
+Use the running storefront container and its existing overlay and TLS mounts
+for the read-only Mediation check. Set `DISPUTE_ORIGIN` to the public origin in
+the approved `[[Dispute]]` entry.
+
+```bash
+bare_metal_compose exec -T bare-metal-storefront python - "$DISPUTE_ORIGIN" <<'PYTHON'
+import sys
+
+from arkhai_bare_metal_storefront.config import load_storefront_settings
+from market_arkhai_mediation.access_check import check_configured_mediation_access
+from market_deal_lifecycle.configuration import dispute_config
+
+
+def credentials():
+    settings = load_storefront_settings()
+    return dispute_config(settings.model_dump(), role="seller").credentials
+
+
+try:
+    result = check_configured_mediation_access(credentials, sys.argv[1])
+except ValueError:
+    raise SystemExit("Use the exact configured dispute authority origin.") from None
+print(result.json_line())
+raise SystemExit(0 if result.ok else 1)
+PYTHON
+```
+
+An `ok` outcome confirms respondent access, including when the listing is
+empty. For `failed`, fix the reported configuration, credential, transport or
+refusal step before proceeding. The check prints neither the credential nor
+the case contents. The [operator handbook](operator-handbook.md#payments-access)
+describes how the two service checks differ.
 
 For the pool override, use the shape in the [reserved TEST example](#reserved-test-rental)
 with the approved live account and terms. Use `USD/6` in both fields of the
@@ -1031,10 +1058,12 @@ the complete clause. A scheduled start promises usable access at that time.
 Qualify cancellation and full refund for missed delivery in TEST before
 offering a scheduled live rental.
 
-[Preview the offer](#preview-and-publish-the-offer) while publication is paused.
-Verify the exact paid option, both asset fields, the signed rate, the payee and
-the selected dispute authority. Publish only after the seller approves the
-verified preview.
+While publication is paused, verify the complete effective clause from the
+[settlement read-back](#resolve-settlement-terms) and confirm the selected
+authority. [Run the publication preview](#preview-and-publish-the-offer) to
+check the intended candidate and its source. After the seller approves those
+checks and resumes publication, verify the signed registry option, both asset
+fields, rate, payee and authority before inviting a buyer.
 
 #### Reserved TEST rental
 
