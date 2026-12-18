@@ -2,7 +2,7 @@
 
 ### Requirement: Delivery commits the Agreement window
 
-Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + duration_seconds` under the same reservation identity, except a deal under the paid-term rule, as "An immediate paid-term deal's term runs from its verified instant" and "A scheduled paid-term deal is prepared before its start" state. Delivery MUST NOT substitute the current time for a start or a default for a duration; missing or conflicting timing MUST be repair-required without replacing an existing resource. Late settlement MUST shorten service and MUST NOT move the end of a deal under the existing rule. Every commit of a deal under the existing rule MUST also carry the deal's accepted `delivery_deadline_seconds` as end service's delivery record holds it, in both domains through the one commit step, and MUST omit it where the record holds none. A commit MUST NOT carry the deal's commitment instant.
+Every reserve, commit and recovery MUST use the Agreement's `start_utc` and `start_utc + duration_seconds` under the same reservation identity, except a deal under the paid-term rule: an immediate one reserves and commits its envelope, as "An immediate paid-term deal's term runs from durable usable access" states, and a scheduled one reserves its signed window with its preparation start, as "A scheduled paid-term deal is armed before its start and opened at it" states. Delivery MUST NOT substitute the current time for a start or a default for a duration; missing or conflicting timing MUST be repair-required without replacing an existing resource. Late settlement MUST shorten service and MUST NOT move the end of a deal under the existing rule. Every commit of a deal under the existing rule MUST also carry the deal's accepted `delivery_deadline_seconds` as end service's delivery record holds it, in both domains through the one commit step, and MUST omit it where the record holds none; an immediate paid-term commit MUST carry the deal's `readiness_seconds` in its place, and a scheduled paid-term commit MUST carry none. A commit MUST NOT carry the deal's commitment instant.
 
 #### Scenario: Settlement completes late
 
@@ -25,6 +25,12 @@ Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + 
 - **WHEN** delivery commits a deal whose option carries no lifecycle terms
 - **THEN** the commit carries no accepted deadline
 
+#### Scenario: An immediate paid-term deal commits its envelope
+
+- **GIVEN** an immediate paid-term Agreement accepted at 12:00:00 with an approval expiry of 12:15:00, a readiness allowance of 1800 seconds and a duration of 14400 seconds, and a clock bound of 5 seconds
+- **WHEN** delivery reserves and commits it
+- **THEN** the reservation and the commit name 12:00:00 through 16:45:05, and the commit carries 1800 seconds
+
 #### Scenario: The site's deadline follows the deal's when the start has passed
 
 - **GIVEN** a deal with an accepted deadline of 1800 seconds whose Agreement start has passed when delivery commits it, after its approval
@@ -39,7 +45,7 @@ Every commit and recovery MUST use the Agreement's `start_utc` and `start_utc + 
 
 ### Requirement: A deal that starts later waits for its start
 
-Capacity MAY be committed at settlement before the Agreement start. For a deal under the existing rule, dispatch, activation, billing start and disclosure MUST NOT happen before `start_utc`. For a scheduled deal under the paid-term rule, dispatch and verification MAY happen inside the preparation window the site admitted, and activation, billing start and disclosure MUST NOT happen before `start_utc`. Before a deal may act, `drive` MUST return `waiting` with the instant it may next act as its wake time — the start, or the preparation window's start — release the deal's convergence claim, and leave the deal to the domain's existing recovery worker, which MUST recheck admission when the deal is driven again.
+Capacity MAY be committed at settlement before the Agreement start. For a deal under the existing rule, dispatch, activation, billing start and disclosure MUST NOT happen before `start_utc`. For a scheduled deal under the paid-term rule, dispatch, verification, activation, billing start and the disclose authorization MAY happen inside the preparation window the site admitted, and disclosure, and the host's access, MUST NOT happen before `start_utc`. Before a deal may act, `drive` MUST return `waiting` with the instant it may next act as its wake time — the start, or the preparation window's start — release the deal's convergence claim, and leave the deal to the domain's existing recovery worker, which MUST recheck admission when the deal is driven again.
 
 #### Scenario: A forward reservation waits
 
@@ -52,72 +58,213 @@ Capacity MAY be committed at settlement before the Agreement start. For a deal u
 - **WHEN** the buyer's end is recorded at 11:00 for a deal waiting for a 12:00 start
 - **THEN** at 12:00 admission refuses and nothing is dispatched
 
-#### Scenario: A scheduled paid-term deal is prepared, then opened at its start
+#### Scenario: A scheduled paid-term deal is prepared before its start
 
 - **GIVEN** a scheduled paid-term Agreement from 09:00 through 13:00 with a readiness allowance of 1800 seconds, settled the day before
 - **WHEN** the domain's worker drives it at 08:30
-- **THEN** it is dispatched and verified before 09:00, and nothing is activated, billed or disclosed before 09:00
-- **AND** at 09:00 it is activated and disclosed, and its paid term is 09:00 through 13:00
+- **THEN** it is dispatched, activated and armed before 09:00, and nothing is disclosed and no buyer key is accepted before 09:00
+
+### Requirement: Activation precedes billing start and availability
+
+After ready evidence, admission for `activate` and, under the paid-term rule, the verification the deal's mode requires, the path MUST call `CapacityEffects.activate_lease` for the binding's site no earlier than the Agreement start, except that a scheduled paid-term deal's prepared lease MAY be activated from its preparation start. On success it MUST record the site's `activated_at_utc` once through the progress port and adopt the lease's current end; it MUST NOT extend or restore an end. On a 409 it MUST read the lease through the compute contract's `LeaseView`, entering the end hand-off for a `releasing` or `released` lease and repair-required otherwise; on a 404, or when the site cannot be asked or answers unsigned, the deal MUST be repair-required and MUST NOT be treated as activated. Activation is never delivery.
+
+#### Scenario: A truncation precedes activation
+
+- **WHEN** end service truncates a lease to 13:00 before activation
+- **THEN** activation records the site's instant and the deal's lease ends at 13:00
+
+#### Scenario: Expiry claims the lease first
+
+- **WHEN** activation is refused with 409 and `LeaseView` shows the lease `releasing`
+- **THEN** no billing start is issued and the deal goes to the end hand-off
+
+#### Scenario: The site cannot activate
+
+- **WHEN** the activation call reaches no site, or is answered without a valid signature
+- **THEN** the deal is repair-required, its activation instant stays null, and the call is retried later
+
+#### Scenario: A prepared lease is activated during preparation
+
+- **WHEN** a scheduled paid-term deal starting at 09:00 is armed at 08:41
+- **THEN** its lease is activated at 08:41, and the deal is not available until its opening is evidenced after 09:00
+
+### Requirement: Availability and convergence have explicit meanings
+
+Available MUST mean readiness, activation, billing start and disclose authorization are durable, without any buyer read; under the paid-term rule it MUST additionally mean the verification the deal's mode requires is journaled: for an immediate deal its pass, before activation, and for a scheduled deal its opening evidence, after its start. A scheduled paid-term deal whose readiness, activation, billing start, disclose authorization and arming evidence are durable before its start is armed, and armed MUST NOT be read as available or delivered. Converged MUST additionally mean the domain's continuation — an Alkahest claim or evidence publication — is acknowledged, or that the domain has none.
+
+An end due after availability MUST NOT stop the continuation, which settles service already delivered. Every drive of an available deal MUST run the continuation and then reconcile a due end: while the continuation is unacknowledged and an end is due, `drive` MUST return `pending`; once it is acknowledged, or the domain has none, it MUST return `ended`, never `available` or `converged`.
+
+#### Scenario: A buyer never reads
+
+- **WHEN** a deal's ready evidence, activation, billing start and disclose authorization complete
+- **THEN** `available` is recorded although the buyer has made no request
+
+#### Scenario: Provisioning is active while activation is unavailable
+
+- **WHEN** provisioning reports an active fulfillment but the site has not
+  acknowledged activation
+- **THEN** the settlement wait remains unready, and reports ready only after a later
+  delivery drive durably completes activation, billing start and disclose authorization
+- **AND** recovery retains the same reservation and fulfillment
+
+#### Scenario: An armed scheduled deal is not available
+
+- **WHEN** a scheduled paid-term deal is armed at 08:41 for a 09:00 start
+- **THEN** it is recorded armed and not available, and becomes available only when its opening probe after 09:00 is journaled
+
+#### Scenario: Evidence publication is pending
+
+- **WHEN** a deal is available but publishing its Alkahest evidence failed
+- **THEN** `drive` returns `available`, not `converged`, and retries the publication without another fulfillment
+
+#### Scenario: A buyer ends an available deal before its claim is acknowledged
+
+- **WHEN** a buyer's end falls due for an available Alkahest deal whose claim is not yet acknowledged
+- **THEN** the next drive runs the claim again and returns `pending`
+- **AND** the drive after the claim is acknowledged returns `ended`, with no delivery failure recorded beside the buyer's end
+
+### Requirement: Credentials are disclosed only through a live, admitted read
+
+A buyer's credential read MUST require `available` or `converged`, or, for a scheduled paid-term deal, armed, together with the Agreement start reached and end service's admission; a scheduled paid-term deal's read MUST be admitted by the same admission that answers its host's access gate. It MUST fetch from provisioning's fulfillment result outside any transaction and recheck the revision and due end before the response is signed, discarding the fetched material if an end won. It MUST NOT read a payment snapshot. A credential-capable route's exact retry MUST run this read again. Because a recorded replay body names no route, each compute storefront MUST clear access material from every recorded body by its shape when it upgrades, leaving each record's status and completion in place.
+
+#### Scenario: An end wins during the fetch
+
+- **WHEN** an end is admitted after the fetch begins but before the response is authorized
+- **THEN** the fetched material is discarded and disclosure is refused
+
+#### Scenario: A credential read is retried after an end
+
+- **WHEN** a buyer repeats an exact authenticated credential request after a locally admitted end
+- **THEN** the read runs again and is refused, and no earlier response body is returned
+
+#### Scenario: A bare-metal storefront upgrades with recorded access responses
+
+- **WHEN** a bare-metal storefront starts on a database whose replay records hold a body with `method` `ssh` and its host, port and username
+- **THEN** that body loses its host, port and username, and the record keeps its status and remains a completed outcome
+
+#### Scenario: A response is already in flight
+
+- **WHEN** a response was authorized before an end was admitted
+- **THEN** no claim is made to retract it, and physical teardown revokes the disclosed access
+
+#### Scenario: A scheduled buyer reads at its start
+
+- **WHEN** the buyer of a scheduled paid-term deal armed for 09:00 reads its credentials at 08:59:59 and again at 09:00:00 on the storefront's clock
+- **THEN** the first read is refused as not started and the second is admitted
 
 ## ADDED Requirements
 
-### Requirement: Delivery is verified at the deal's own endpoint before availability
+### Requirement: Delivery is verified at the deal's own endpoint
 
-After ready evidence and before activation, the compute delivery path MUST verify the deal through a verification port each compute storefront fills, against the authoritative endpoint already bound to the signed deal and its pinned allocation only. A pass MUST establish the recorded reservation and fulfillment, the SSH host by the host key provisioning pinned for that resource, the expected tenant user, the exact buyer public key from the signed provision terms by a `publickey` query carrying no signature answered as acceptable, and that the buyer's instructions are retrievable through the live, admitted credential read. The check MUST NOT add a seller key, ask for the buyer's private key, open a session, or record any credential. A failed check MUST leave the deal in progress and MUST NOT by itself establish non-delivery. A pass MUST NOT be presented as evidence of a GPU workload or of a buyer's login.
+The compute delivery path MUST verify a deal through a verification port each compute storefront fills, against the authoritative endpoint already bound to the signed deal and its pinned allocation only. A pass MUST establish the recorded reservation and fulfillment; the SSH host, by the host keys the deal's endpoint-identity record binds to that endpoint; the expected tenant user; the exact buyer public key from the signed provision terms, by a `publickey` query carrying no signature answered as acceptable; and that the buyer's instructions are retrievable, by reading provisioning's delivery and the endpoint-identity record directly, never through the buyer's credential read, discarding what it reads. The check MUST NOT add a seller key, ask for the buyer's private key, open a session, disclose anything to the buyer, or record any credential. A failed check MUST NOT by itself establish non-delivery. A pass MUST NOT be presented as evidence of a GPU workload or of a buyer's login. A paid-term deal without an endpoint-identity record whose endpoint equals its delivery's MUST fail closed.
 
 #### Scenario: The buyer's key is accepted at the deal's endpoint
 
-- **WHEN** a VM deal's disclosed endpoint presents its pinned host key and accepts the buyer's signed public key for the tenant user
-- **THEN** the check passes, and no seller key was added and no session was opened
+- **WHEN** a VM deal's endpoint presents the host key its endpoint-identity record binds and accepts the buyer's signed public key for the tenant user
+- **THEN** the check passes, and no seller key was added, no session was opened and nothing was disclosed
 
 #### Scenario: The buyer's key is not installed
 
-- **WHEN** a bare-metal deal's endpoint answers that the buyer's public key is not acceptable
+- **WHEN** a bare-metal paid-term deal's endpoint answers that the buyer's public key is not acceptable
 - **THEN** the deal is not recorded available and stays in progress, and no end is recorded on that failure
 
 #### Scenario: The host key differs from the pinned one
 
-- **WHEN** the endpoint presents a host key other than the one pinned for the deal's resource
+- **WHEN** the endpoint presents a host key other than the one its endpoint-identity record binds
 - **THEN** the check fails and nothing is recorded as verified
 
-### Requirement: The first pass is recorded as immutable evidence before activation and disclosure
+#### Scenario: Provisioning serves no endpoint identity
 
-The first pass MUST be journaled as one `delivery_verification` evidence item, classified `seller_assertion`, whose body is the exact bytes of its record — the negotiation, Agreement digest, reservation, fulfillment, endpoint, tenant user, host and buyer key fingerprints, the server's answer, the retrieval of the instructions and its instant — under a stable identity of the negotiation and fulfillment, before activation and disclosure. A retry with changed content MUST be refused. A failed attempt's latest reason MAY be kept on the domain's progress row and MUST NOT be evidence. Under the paid-term rule the pass's instant MUST be the deal's `available_at`; under the existing rule the check MUST NOT change the deal's availability, billing or end.
+- **WHEN** a paid-term deal's provisioning service answers 404 for its endpoint-identity record
+- **THEN** the check fails closed and the deal is not recorded available
 
-#### Scenario: An existing-rule deal gains evidence only
+### Requirement: Verification passes are recorded as immutable evidence
 
-- **WHEN** a deal under the existing rule passes the check after provisioning reports it active
-- **THEN** its evidence item is journaled, and its availability, billing start and end are what they would have been without the check
+Each pass MUST be journaled as one evidence item, classified `seller_assertion`, whose body is the exact bytes of its record — the negotiation, Agreement digest, reservation, fulfillment, endpoint, tenant user, the observed host key's fingerprint and the endpoint-identity record's digest, the buyer key's fingerprint, the server's answer, the retrieval of the instructions and its storefront-clock instant — under a stable identity of the negotiation, fulfillment and kind: `delivery_verification` for an immediate deal's pass, a scheduled deal's opening probe or an existing-rule diagnostic pass, and `delivery_arming` for a scheduled deal's arming probe. Under the paid-term rule each item MUST be journaled before the step it gates. A retry with changed content MUST be refused. A failed attempt's latest reason MAY be kept on the domain's progress row and MUST NOT be evidence. Each item MUST be appended to any case filed for the deal.
 
 #### Scenario: A retried pass changes nothing
 
 - **WHEN** the check passes again for a deal whose evidence item is already journaled
 - **THEN** the journaled item and its instant are unchanged
 
-### Requirement: An immediate paid-term deal's term runs from its verified instant
+### Requirement: An existing-rule deal's check is a diagnostic after availability
 
-An immediate deal under the paid-term rule MUST commit an envelope from the Agreement start to the latest instant its term can reach, the commitment's latest instant plus its readiness allowance plus its duration. After its evidence is journaled, the path MUST truncate the lease to the verified instant plus `duration_seconds`, through the existing idempotent truncation, then activate and disclose. The deal MUST be verified within its readiness allowance after its commitment, or non-delivery is established at that instant.
+On a deal under the existing rule the check MUST run only after the existing `available` transition and MUST NOT gate it: a pass MUST be kept as a `delivery_verification` item, a failure MUST stay on the progress row, and neither MAY change the deal's availability, billing, deadline, filing or refund.
 
-#### Scenario: Delivery verified early in the allowance
+#### Scenario: An existing-rule deal fails the check
 
-- **GIVEN** an immediate paid-term deal of 14400 seconds with a readiness allowance of 1800 seconds, committed at 12:00:30
-- **WHEN** it is verified at 12:07:12
-- **THEN** its lease ends at 16:07:12, and the envelope's remainder returns to the site
+- **WHEN** a deal under the existing rule that provisioning reports active fails the check after it became available
+- **THEN** its availability, billing start, deadline and end are what they would have been without the check, and no evidence item is journaled
 
-### Requirement: A scheduled paid-term deal is prepared before its start
+#### Scenario: An existing-rule deal passes the check
 
-A scheduled deal under the paid-term rule MUST commit its signed window with a preparation window starting its readiness allowance before `start_utc`, MUST be verified before `start_utc`, and MUST be activated and disclosed at `start_utc`, keeping its signed start and end. Non-delivery MUST be established at `start_utc` when no pass is journaled by then.
+- **WHEN** a deal under the existing rule passes the check after it became available
+- **THEN** its evidence item is journaled and nothing else about the deal changes
 
-#### Scenario: A scheduled deal is not ready at its start
+### Requirement: An immediate paid-term deal's term runs from durable usable access
 
-- **WHEN** a scheduled paid-term deal has no journaled pass at its 09:00 start
-- **THEN** non-delivery is established at 09:00 and its never-delivered filing is journaled, and nothing is activated or disclosed
+An immediate deal under the paid-term rule MUST reserve, hold and commit an envelope from the Agreement start to the once part's end plus the clock bound the operator handbook states, `ceil(approval expiry + readiness_seconds + duration_seconds) + b`. Its order MUST be: the pass journaled, activation, billing start, `available`, then truncation of the lease to `available_at + duration_seconds + b` through the existing idempotent truncation. Its paid term MUST be `[available_at, available_at + duration_seconds]`, its end written once in the transaction that records `available_at`, and end service MUST end the deal at that end. `available` MUST be durable by the commitment instant plus `readiness_seconds`, or non-delivery is established. The pass MUST NOT start the term.
+
+#### Scenario: Delivery usable early in the allowance
+
+- **GIVEN** an immediate paid-term deal of 14400 seconds with a readiness allowance of 1800 seconds and a clock bound of 5 seconds, committed at 12:00:30
+- **WHEN** its pass is journaled at 12:07:12, its lease activated at 12:07:13, and `available` recorded at 12:07:14
+- **THEN** its paid term is 12:07:14 through 16:07:14, its lease is truncated to 16:07:19, and the envelope's remainder returns to the site
+
+#### Scenario: Recovery delays availability
+
+- **WHEN** the storefront crashes after journaling the pass at 12:07:12 and recovers at 12:20:00
+- **THEN** `available` is recorded at 12:20:02 and the paid term is 12:20:02 through 16:20:02
+
+### Requirement: A scheduled paid-term deal is armed before its start and opened at it
+
+A scheduled deal under the paid-term rule MUST keep its signed window as its paid term. Inside its preparation window it MUST be provisioned, activated, its billing start and disclose authorization made durable, and an arming probe through the buyer's path MUST observe the pinned host key and the tenant with the buyer's key refused, journaled as a `delivery_arming` item, after which the deal is armed. Access MUST open at `start_utc` only by the storefront's admission, as "A scheduled deal's access opens by the storefront's decision" states. At `start_utc` on the storefront's clock the storefront MUST send one opening probe for the buyer's key; an acceptance by the pinned host answered within `δ` of the start MUST be journaled as the deal's `delivery_verification` pass and establish delivery for the whole signed window, and `available` MUST then be recorded at the instant it is established, never backdated. `δ` is 10 seconds and the reconciliation bound `r` is 300 seconds, constants of `paid_term.v1`. Non-delivery MUST be established at `start_utc` when the deal is not armed by then, and otherwise when the opening probe is refused, presents another host key or is not answered within `δ`, or when no accepted opening probe is journaled by `start_utc + r`, even if the buyer had access; nothing MAY count an armed deal as delivered. In each domain, scheduled activation MUST stay off until the host's connection to the storefront is qualified on a real host of that domain.
+
+#### Scenario: A scheduled deal opens at its start
+
+- **GIVEN** a scheduled paid-term deal from 09:00 through 13:00, armed at 08:41:12
+- **WHEN** the opening probe sent at 09:00:00 is accepted at 09:00:00.4 and journaled at 09:00:01
+- **THEN** `available` is recorded at 09:00:01, its paid term is 09:00:00 through 13:00:00, and its lease is not truncated
+
+#### Scenario: A scheduled deal is not armed by its start
+
+- **WHEN** a scheduled paid-term deal has no arming evidence at its 09:00 start
+- **THEN** non-delivery is established at 09:00, its never-delivered filing is journaled, and nothing is disclosed
+
+#### Scenario: A scheduled deal's opening fails
+
+- **WHEN** an armed scheduled deal's opening probe at 09:00:00 is refused, or is not answered by 09:00:10
+- **THEN** non-delivery is established, the credential read and the gate are refused, the resource is torn down, and the full return is filed
+
+#### Scenario: The storefront is down across the start
+
+- **WHEN** a storefront that stopped at 08:59 recovers at 09:10 with no opening probe journaled for a deal starting at 09:00
+- **THEN** non-delivery is established at recovery, and the full return is filed
+
+### Requirement: A scheduled deal's access opens by the storefront's decision
+
+A scheduled paid-term deal's host MUST return the buyer's key to sshd only on the storefront's answer that the deal is open, asked per login attempt for the tenant user alone with a per-deal gate credential the storefront mints, passes as a secret job parameter in the fulfillment request, and provisioning installs while arming. The storefront MUST answer through the admission its credential read uses — the deal armed, its own clock at or past `start_utc`, end service admitting `DISCLOSE` — and MUST answer closed otherwise, whatever the host's clock or the requester knows. The storefront MUST journal the first open answer it gives as the deal's `opened_at`, once. The host MUST cache an open answer for the deal and stop asking. A host that cannot reach the storefront MUST stay closed. The gate credential MUST admit that one question for that one deal and nothing else.
+
+#### Scenario: A repeat renter tries before the start
+
+- **WHEN** a buyer who knows a scheduled deal's endpoint and holds its key tries to log in at 08:59:58 on the storefront's clock
+- **THEN** the host asks the storefront, the storefront answers closed with reason `not_started`, and the login is refused
+
+#### Scenario: The gate opens at the start
+
+- **WHEN** the opening probe at 09:00:00 makes the host ask
+- **THEN** the storefront answers open, journals `opened_at` 09:00:00, and the host accepts the buyer's key and caches the answer
+
+#### Scenario: The storefront is unreachable after opening
+
+- **WHEN** the storefront is unreachable at 10:00 for a deal that opened at 09:00
+- **THEN** the host still accepts the buyer's key from its cached answer
 
 ### Requirement: A paid-term deal recovers without changing its evidence or term
 
-A crash between a paid-term deal's evidence, truncation and activation MUST be recovered by the existing re-drive from the journaled evidence: truncation to the same end and activation of the same reservation MUST be repeated idempotently, and neither the evidence nor the paid term MAY change.
+A crash between a paid-term deal's steps MUST be recovered by the existing re-drive from the journaled records: activation of the same reservation and truncation to the same end MUST be repeated idempotently, a journaled instant MUST be returned as first recorded, and neither the evidence nor a recorded paid term MAY change. A crash before `available_at` MUST only start an immediate term later or end in non-delivery; a crash after it MUST leave end service ending the deal at its paid term's end while the next drive truncates the lease.
 
-#### Scenario: A crash after the evidence and before truncation
+#### Scenario: A crash after availability and before truncation
 
-- **WHEN** the storefront restarts after journaling an immediate deal's pass at 12:07:12 and before truncating its lease
-- **THEN** the next drive truncates the lease to the verified instant plus the duration and activates it, and the journaled pass and its instant are unchanged
+- **WHEN** the storefront restarts after recording an immediate deal's `available_at` at 12:07:14 and before truncating its lease
+- **THEN** the next drive truncates the lease to 16:07:19, end service ends the deal at 16:07:14, and the journaled pass, availability and term are unchanged
