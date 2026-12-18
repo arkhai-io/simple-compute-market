@@ -34,6 +34,68 @@ A refund MUST be seller-initiated through `reverse`. `reverse` is authorized for
 - **WHEN** a seller-authenticated refund request names a deal whose Agreement carries `paid_term_start`, or such a deal fails with the `refund` failure action enabled
 - **THEN** the storefront refuses the refund, sends no `reverse`, and the deal's return follows its `delivery_end` filing
 
+### Requirement: Mandate holds and approval follow the option's timing
+
+Every `once` hold MUST last at least its part end plus the option's `adjudication.dispute_window_seconds`; prepaid service ends at Agreement term end under the existing rule, and at the end "A paid-term mandate's once part ends at the latest end its term can reach" states under the paid-term rule, and setup encodes its end at Agreement start, clamped effectively to approval if later. Every `rate` hold MUST be `{afterStop: dispute_window}`, so each earned amount stays held until its part's stop plus the window, and every rate part MUST end at `start_utc + duration_seconds`. Approval MUST expire after the option's `approval_window`, which readers also accept under the released name `window`. Each part MUST carry `maxHoldExtension` from `adjudication.case_hold_max_seconds`, `null` when unbounded. A hosted option MUST NOT carry `bond` until payments can hold a seller-funded part.
+
+#### Scenario: An unbounded case hold
+
+- **WHEN** an option's `adjudication.case_hold_max_seconds` is `null`
+- **THEN** every part of its mandate carries `maxHoldExtension: null`
+
+#### Scenario: A rate part's hold follows its stop
+
+- **WHEN** a rate mandate is derived
+- **THEN** its rate part's hold is `{afterStop: dispute_window}` and its end is the Agreement's absolute term end, however late the part starts
+
+#### Scenario: An immediate paid-term once part's hold
+
+- **WHEN** an immediate paid-term mandate is derived whose once part ends 17100 seconds after acceptance
+- **THEN** its once hold lasts at least until that end plus the dispute window, not the Agreement's `start_utc + duration_seconds` plus the window
+
+### Requirement: The payments mandate is derived exactly from the Agreement
+
+The mandate MUST be derived only from the exact accepted Agreement, binding its JCS hash, deterministic transaction ID, parties, asset, amounts, part shapes, authorities, holds, caps and approval window. Buyer and seller MUST derive the same mandate under the selected mechanism's vendored contract; unsupported bonds or terms MUST refuse. Rate authorities and term ends MUST use the deal-lifecycle codec. Every part MUST carry its own lifecycle authorities and its maximum hold extension, null where the accepted terms leave the case hold uncapped; the mandate MUST NOT carry mandate-level authorities, and a stored mandate that does is refused, never rewritten.
+
+#### Scenario: Hold and approval expiry follow the accepted timing
+
+- **WHEN** a seller derives a mandate from an Agreement under the existing rule accepted at `accepted_at`
+- **THEN** each prepaid once part has absolute end start_utc + duration_seconds and hold {afterStop: dispute_window}; approval expires at floor(accepted_at) + approval_window, and fractional Agreement timestamps stay unchanged in its deal hash
+- **AND** delayed approval does not shift the part end or replace the stop-relative hold with a duration from acceptance
+
+#### Scenario: A paid-term Agreement's part end follows its rule
+
+- **WHEN** a seller derives a mandate from an immediate paid-term Agreement accepted at `accepted_at`
+- **THEN** its prepaid once part has the absolute end `ceil(approval expiry + readiness_seconds + duration_seconds)`, the approval expiry being floor(accepted_at) + approval_window, and hold {afterStop: dispute_window}
+- **AND** delayed approval does not shift the part end, which is fixed by the approval expiry rather than the approval
+
+#### Scenario: A once mandate is derived
+
+- **WHEN** a mandate is derived from an option with one `once` part and no `early_termination`
+- **THEN** it has no `start` or `stop` authority, only the dispute authority may `extend` or `lift`, and its hold ends no earlier than the dispute window after the term end
+
+#### Scenario: A hosted option names a bond
+
+- **WHEN** a seller configures a hosted option with `bond`
+- **THEN** the builder refuses to emit it, naming the unsupported term
+
+#### Scenario: A mixed mandate is derived
+
+- **WHEN** a rate option includes setup_amount
+- **THEN** setup once precedes rate, each with per-part authorities and maxHoldExtension
+- **AND** setup's encoded end is Agreement start, effectively clamped to approval if later, both holds are afterStop plus dispute window, and approval expiry still uses approval_window
+
+#### Scenario: The part's own authorities grant nothing beyond the accepted rights
+
+- **WHEN** a seller derives a mandate and the buyer checks it
+- **THEN** both derive the identical mandate: each once part authorizes no start or stop, each rate part derives its start and stop entries only from the accepted rights, reverse is limited to the seller and dispute authority, only the dispute authority extends holds, and each part states its accepted maxHoldExtension, null when unbounded
+- **AND** there are no mandate-level authorities
+
+#### Scenario: A mandate in the previous wire is refused
+
+- **WHEN** stored settlement data or a counterparty's mandate carries mandate-level `authorities`, or a part without its own authorities or maximum hold extension
+- **THEN** it is refused before any approval or verification, and the stored Agreement bytes and mandate are left as they are
+
 ## ADDED Requirements
 
 ### Requirement: A paid-term mandate's once part ends at the latest end its term can reach

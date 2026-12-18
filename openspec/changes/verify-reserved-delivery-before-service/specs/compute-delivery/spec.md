@@ -180,12 +180,17 @@ The compute delivery path MUST verify a deal through a verification port each co
 
 ### Requirement: Verification passes are recorded as immutable evidence
 
-Each pass MUST be journaled as one evidence item, classified `seller_assertion`, whose body is the exact bytes of its record — the negotiation, Agreement digest, reservation, fulfillment, endpoint, tenant user, the observed host key's fingerprint and the endpoint-identity record's digest, the buyer key's fingerprint, the server's answer, the retrieval of the instructions and its storefront-clock instant — under a stable identity of the negotiation, fulfillment and kind: `delivery_verification` for an immediate deal's pass, a scheduled deal's opening probe or an existing-rule diagnostic pass, and `delivery_arming` for a scheduled deal's arming probe. Under the paid-term rule each item MUST be journaled before the step it gates. A retry with changed content MUST be refused. A failed attempt's latest reason MAY be kept on the domain's progress row and MUST NOT be evidence. Each item MUST be appended to any case filed for the deal.
+Each pass MUST be journaled as one evidence item, classified `seller_assertion`, whose body is the exact bytes of its record — the negotiation, Agreement digest, reservation, fulfillment, the SHA-256 digests of the endpoint, of the tenant user and of the buyer's public key, each over its canonical JSON as provisioning's delivery and the signed provision terms state it, the observed host key's fingerprint and the endpoint-identity record's digest, the server's answer, the retrieval of the instructions and its storefront-clock instant — under a stable identity of the negotiation, fulfillment and kind: `delivery_verification` for an immediate deal's pass, a scheduled deal's opening probe or an existing-rule diagnostic pass, and `delivery_arming` for a scheduled deal's arming probe. Under the paid-term rule each item MUST be journaled before the step it gates. A retry with changed content MUST be refused. A failed attempt's latest reason MAY be kept on the domain's progress row and MUST NOT be evidence. No item MAY carry a host, port, tenant user or buyer key in the clear. Each item MUST be appended to any case filed for the deal.
 
 #### Scenario: A retried pass changes nothing
 
 - **WHEN** the check passes again for a deal whose evidence item is already journaled
 - **THEN** the journaled item and its instant are unchanged
+
+#### Scenario: An item carries no access material
+
+- **WHEN** an immediate paid-term deal's pass is journaled before its activation
+- **THEN** its body carries the digests of the endpoint, tenant user and buyer key, and neither the buyer nor a case reading it learns the host, port or user from it
 
 ### Requirement: An existing-rule deal's check is a diagnostic after availability
 
@@ -203,7 +208,7 @@ On a deal under the existing rule the check MUST run only after the existing `av
 
 ### Requirement: An immediate paid-term deal's term runs from durable usable access
 
-An immediate deal under the paid-term rule MUST reserve, hold and commit an envelope from the Agreement start to the once part's end plus the clock bound the operator handbook states, `ceil(approval expiry + readiness_seconds + duration_seconds) + b`. Its order MUST be: the pass journaled, activation, billing start, `available`, then truncation of the lease to `available_at + duration_seconds + b` through the existing idempotent truncation. Its paid term MUST be `[available_at, available_at + duration_seconds]`, its end written once in the transaction that records `available_at`, and end service MUST end the deal at that end. `available` MUST be durable by the commitment instant plus `readiness_seconds`, or non-delivery is established. The pass MUST NOT start the term.
+An immediate deal under the paid-term rule MUST reserve, hold and commit an envelope from the Agreement start to the once part's end plus the clock bound the operator handbook states, `ceil(approval expiry + readiness_seconds + duration_seconds) + b`. Its order MUST be: the pass journaled, activation, billing start, `available`, then truncation of the lease to `available_at + duration_seconds + b` through the existing idempotent truncation. Its paid term MUST be `[available_at, available_at + duration_seconds]`, its end written once in the transaction that records `available_at`. The delivery record's service end is that paid term's end where one is recorded, and its `term_end` otherwise; end service's term-end recorder, admission, and the site, payment and terminal-settlement classifiers MUST read the service end wherever they read the term's end today, so end service ends the deal at the service end, classified `terms`, and the site's report of the truncated lease ending at the service end plus `b` MUST correlate with that end as `terms`. The truncation MUST NOT be recorded as an end. `available` MUST be durable by the commitment instant plus `readiness_seconds`, or non-delivery is established. The pass MUST NOT start the term.
 
 #### Scenario: Delivery usable early in the allowance
 
@@ -216,9 +221,15 @@ An immediate deal under the paid-term rule MUST reserve, hold and commit an enve
 - **WHEN** the storefront crashes after journaling the pass at 12:07:12 and recovers at 12:20:00
 - **THEN** `available` is recorded at 12:20:02 and the paid term is 12:20:02 through 16:20:02
 
+#### Scenario: The paid term ends naturally
+
+- **GIVEN** an immediate paid-term deal whose paid term runs 12:07:14 through 16:07:14, its lease truncated to 16:07:19, and its envelope's `term_end` 16:45:05
+- **WHEN** 16:07:14 passes and the site reports the lease ended at 16:07:19
+- **THEN** end service records the deal's end at 16:07:14 classified `terms`, the site's report correlates with it as `terms`, and nothing is filed
+
 ### Requirement: A scheduled paid-term deal is armed before its start and opened at it
 
-A scheduled deal under the paid-term rule MUST keep its signed window as its paid term. Inside its preparation window it MUST be provisioned, activated, its billing start and disclose authorization made durable, and an arming probe through the buyer's path MUST observe the pinned host key and the tenant with the buyer's key refused, journaled as a `delivery_arming` item, after which the deal is armed. Access MUST open at `start_utc` only by the storefront's admission, as "A scheduled deal's access opens by the storefront's decision" states. At `start_utc` on the storefront's clock the storefront MUST send one opening probe for the buyer's key; an acceptance by the pinned host answered within `δ` of the start MUST be journaled as the deal's `delivery_verification` pass and establish delivery for the whole signed window, and `available` MUST then be recorded at the instant it is established, never backdated. `δ` is 10 seconds and the reconciliation bound `r` is 300 seconds, constants of `paid_term.v1`. Non-delivery MUST be established at `start_utc` when the deal is not armed by then, and otherwise when the opening probe is refused, presents another host key or is not answered within `δ`, or when no accepted opening probe is journaled by `start_utc + r`, even if the buyer had access; nothing MAY count an armed deal as delivered. In each domain, scheduled activation MUST stay off until the host's connection to the storefront is qualified on a real host of that domain.
+A scheduled deal under the paid-term rule MUST keep its signed window as its paid term. Inside its preparation window it MUST be provisioned, activated, its billing start and disclose authorization made durable, and an arming probe through the buyer's path MUST observe the pinned host key and the tenant with the buyer's key refused, journaled as a `delivery_arming` item; the deal is armed only once that item is journaled and the storefront has journaled its own `closed` answer to the gate question the arming probe raised, signed with the deal's gate key, which shows the host reached the storefront. Access MUST open at `start_utc` only by the storefront's admission, as "A scheduled deal's access opens by the storefront's decision" states. At `start_utc` on the storefront's clock the storefront MUST send one opening probe for the buyer's key; an acceptance by the pinned host answered within `δ` of the start MUST be journaled as the deal's `delivery_verification` pass and establish delivery for the whole signed window, and `available` MUST then be recorded at the instant it is established, never backdated. `δ` is 10 seconds and the reconciliation bound `r` is 300 seconds, constants of `paid_term.v1`. Non-delivery MUST be established at `start_utc` when the deal is not armed by then, and otherwise when the opening probe is refused, presents another host key or is not answered within `δ`, or when `available` is not durably recorded by `start_utc + r`, even if the buyer had access; `r` absorbs only a delay or a crash between journaling an opening probe accepted within `δ` and recording `available`, grants no delivery time, and an observation never journaled counts for nothing. Nothing MAY count an armed deal as delivered. In each domain, scheduled activation MUST stay off until the host's connection to the storefront is qualified on a real host of that domain; while it is off, the domain's storefront MUST refuse a requested start on a paid-term option at acceptance, before any mandate is returned, naming the reason, and MAY still accept the option without a start under the immediate rule.
 
 #### Scenario: A scheduled deal opens at its start
 
@@ -239,11 +250,26 @@ A scheduled deal under the paid-term rule MUST keep its signed window as its pai
 #### Scenario: The storefront is down across the start
 
 - **WHEN** a storefront that stopped at 08:59 recovers at 09:10 with no opening probe journaled for a deal starting at 09:00
-- **THEN** non-delivery is established at recovery, and the full return is filed
+- **THEN** non-delivery is established at 09:05 and recorded at recovery, and the full return is filed
+
+#### Scenario: The storefront recovers within the reconciliation bound
+
+- **WHEN** an opening probe accepted at 09:00:00.4 is journaled at 09:00:01, the storefront stops before recording `available`, and recovers at 09:03
+- **THEN** `available` is recorded at 09:03, and the paid term is still 09:00:00 through 13:00:00
+
+#### Scenario: The host cannot reach the storefront while arming
+
+- **WHEN** a scheduled paid-term deal's arming probe at 08:41 sees the buyer's key refused, but no gate question from its host reaches the storefront
+- **THEN** the deal is not armed, and unless a later arming probe's gate question is answered before 09:00, non-delivery is established at 09:00
+
+#### Scenario: Scheduled activation is held in the domain
+
+- **WHEN** a buyer accepts a paid-term option asking for a 09:00 start from a bare-metal storefront whose domain's scheduled activation is still off
+- **THEN** the acceptance is refused before any mandate is returned, naming the held scheduled activation, and an acceptance asking for no start proceeds under the immediate rule
 
 ### Requirement: A scheduled deal's access opens by the storefront's decision
 
-A scheduled paid-term deal's host MUST return the buyer's key to sshd only on the storefront's answer that the deal is open, asked per login attempt for the tenant user alone with a per-deal gate credential the storefront mints, passes as a secret job parameter in the fulfillment request, and provisioning installs while arming. The storefront MUST answer through the admission its credential read uses — the deal armed, its own clock at or past `start_utc`, end service admitting `DISCLOSE` — and MUST answer closed otherwise, whatever the host's clock or the requester knows. The storefront MUST journal the first open answer it gives as the deal's `opened_at`, once. The host MUST cache an open answer for the deal and stop asking. A host that cannot reach the storefront MUST stay closed. The gate credential MUST admit that one question for that one deal and nothing else.
+A scheduled paid-term deal's host MUST return the buyer's key to sshd only on the storefront's answer that the deal is open, asked per login attempt for the tenant user alone. Each question MUST be signed with the deal's gate key, a key pair the host generates while arming, whose public half the deal's endpoint-identity record carries; the storefront MUST verify the signature against that record and refuse any other question. The fulfillment request MUST carry only the storefront's origin and the deal's identity for the gate, no secret, and MUST carry them only in a form a provisioning service that predates the gate refuses rather than ignores. The host MUST act only on an answer received over TLS from the storefront origin the request names. The storefront MUST answer through the admission its credential read uses — the deal armed, its own clock at or past `start_utc`, end service admitting `DISCLOSE` — and MUST answer closed otherwise, whatever the host's clock or the requester knows; it MUST journal its `closed` answer to the arming probe's question. The storefront MUST journal the first open answer it gives as the deal's `opened_at`, once. The host MUST cache an open answer for the deal and stop asking. A host that cannot reach the storefront MUST stay closed. The gate key MUST admit that one question for that one deal and nothing else.
 
 #### Scenario: A repeat renter tries before the start
 
@@ -260,9 +286,19 @@ A scheduled paid-term deal's host MUST return the buyer's key to sshd only on th
 - **WHEN** the storefront is unreachable at 10:00 for a deal that opened at 09:00
 - **THEN** the host still accepts the buyer's key from its cached answer
 
+#### Scenario: A provisioning service predates the gate
+
+- **WHEN** a storefront dispatches a scheduled deal's gated create or grant to a provisioning service that predates the gate
+- **THEN** the service refuses the request and installs nothing, the buyer's key is never accepted before 09:00, and the deal ends in non-delivery with the full return
+
+#### Scenario: A question signed with another key
+
+- **WHEN** the storefront receives a gate question for a deal signed with a key other than the one its endpoint-identity record carries
+- **THEN** it answers nothing open and journals no answer for the deal
+
 ### Requirement: A paid-term deal recovers without changing its evidence or term
 
-A crash between a paid-term deal's steps MUST be recovered by the existing re-drive from the journaled records: activation of the same reservation and truncation to the same end MUST be repeated idempotently, a journaled instant MUST be returned as first recorded, and neither the evidence nor a recorded paid term MAY change. A crash before `available_at` MUST only start an immediate term later or end in non-delivery; a crash after it MUST leave end service ending the deal at its paid term's end while the next drive truncates the lease.
+A crash between a paid-term deal's steps MUST be recovered by the existing re-drive from the journaled records: activation of the same reservation and truncation to the same end MUST be repeated idempotently, a journaled instant MUST be returned as first recorded, and neither the evidence nor a recorded paid term MAY change. A crash before `available_at` MUST only start an immediate term later or end in non-delivery, and a scheduled deal's crash before `available_at` MUST end in non-delivery unless `available` is recorded by `start_utc + r`; a crash after it MUST leave end service ending the deal at its paid term's end while the next drive truncates the lease.
 
 #### Scenario: A crash after availability and before truncation
 

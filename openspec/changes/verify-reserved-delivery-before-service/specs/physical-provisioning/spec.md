@@ -30,12 +30,17 @@ A bare-metal grant MUST record its host connection's `host_keys` as the fulfillm
 
 ### Requirement: A scheduled deal's access gate is installed while arming
 
-For a fulfillment whose request carries a scheduled deal's access gate, the create or grant MUST install, for the tenant user alone, an sshd `AuthorizedKeysCommand` that returns the buyer's key only when the storefront named in the request answers the deal open, authenticated by the per-deal gate credential the request carries as a secret job parameter, caching an open answer and staying closed while the storefront cannot be reached; it MUST NOT write the buyer's key to `authorized_keys`. The gate credential MUST be treated as a connection secret: never in a job's result, a log or an export.
+For a fulfillment whose request carries a scheduled deal's access gate — the storefront's origin and the deal's identity, and no secret — the create or grant MUST generate a per-deal gate key pair on the host, its private half readable only by the gate's command and its public half reported in the create or grant fact for the fulfillment's endpoint identity, and MUST install, for the tenant user alone, an sshd `AuthorizedKeysCommand` that asks the storefront named in the request, each question signed with the gate key, returns the buyer's key only on an answer received over TLS from that origin saying the deal is open, caches an open answer, and stays closed while the storefront cannot be reached. It MUST NOT write the buyer's key to `authorized_keys`, and on bare metal the tenant's `AuthorizedKeysFile` MUST be left empty. The gate key's private half MUST NOT enter a job's result, a log or an export. A gated request MUST take a form a service that predates the gate refuses: in the VM domain a requirements field its strict model refuses, and in the bare-metal domain a materialization kind its adapter does not accept.
 
 #### Scenario: A scheduled VM deal is armed
 
 - **WHEN** a VM create carries a scheduled deal's access gate
-- **THEN** the guest's tenant user has the gate's `AuthorizedKeysCommand`, no buyer key in `authorized_keys`, and no job result or log carries the gate credential
+- **THEN** the guest's tenant user has the gate's `AuthorizedKeysCommand`, no buyer key in `authorized_keys`, the create fact carries the gate key's public half, and no job result or log carries its private half
+
+#### Scenario: An older bare-metal service receives a gated grant
+
+- **WHEN** a bare-metal provisioning service that predates the gate receives a gated grant
+- **THEN** it refuses the materialization's kind and installs no key
 
 #### Scenario: A grant without a gate
 

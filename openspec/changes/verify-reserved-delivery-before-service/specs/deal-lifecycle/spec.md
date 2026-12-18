@@ -52,9 +52,66 @@ Non-delivery MUST be established when `available` is not durably recorded by the
 - **WHEN** an armed scheduled paid-term deal starting at 09:00 has no accepted opening probe journaled by 09:05
 - **THEN** non-delivery is established at 09:05 and its never-delivered filing is journaled at the Agreement start
 
+#### Scenario: A scheduled deal's opening was journaled but its availability was not
+
+- **WHEN** an armed scheduled paid-term deal starting at 09:00 journals an opening probe accepted at 09:00:00.4, and its storefront stops before recording `available` and recovers at 09:10
+- **THEN** non-delivery is established at 09:05, recorded at recovery, and the full return is filed although the buyer may have had access
+
+### Requirement: Dispute timing terms are bounded
+
+`case_hold_max_seconds` MUST be a nonnegative integer or `null`. A `dispute_window_seconds` or `case_hold_max_seconds` below the dispute authority's advertised minimum MUST be refused at publication and by the buyer. On a compute option, `dispute_window_seconds` MUST be at least `delivery_deadline_seconds` plus the authority's minimum window, and on a paid-term option at least the larger of `readiness_seconds` and the reconciliation bound of `paid_term.v1` plus the authority's minimum window, so no `once` part pays out before non-delivery can be established and filed on; publication and the buyer MUST refuse an option failing this.
+
+#### Scenario: A negative case hold is refused
+
+- **WHEN** a seller configures `case_hold_max_seconds: -1`
+- **THEN** publication refuses the option
+
+#### Scenario: A zero case hold is below the minimum
+
+- **WHEN** a seller configures `case_hold_max_seconds: 0` for an authority that advertises `null` as its minimum
+- **THEN** publication refuses the option
+
+#### Scenario: The dispute window ends before the delivery deadline can be filed on
+
+- **WHEN** a compute option carries a one-hour dispute window, a three-hour delivery deadline and an authority advertising a one-day minimum window
+- **THEN** publication refuses the option, naming the window that would let its setup part pay out before the seller could be found late, and a buyer offered it refuses it
+
+#### Scenario: A supported shorter authority minimum still covers delivery timing
+
+- **WHEN** an authority advertises a sixty-second minimum and a compute option has a
+  six-hundred-second delivery deadline
+- **THEN** publication and the buyer refuse a dispute window below six hundred and
+  sixty seconds and accept that threshold when all other terms are valid
+- **AND** the payment hold derives from the full accepted window, not only the
+  authority minimum
+
+#### Scenario: A paid-term option's window covers both deadlines
+
+- **WHEN** an authority advertises a sixty-second minimum and a paid-term option carries a readiness allowance of 120 seconds
+- **THEN** publication and the buyer refuse a dispute window below 360 seconds, the reconciliation bound of 300 seconds being the larger, and accept 360 seconds when all other terms are valid
+
+### Requirement: Receipts embed reusable signed claims
+
+For selected buyer surrender, end_delivery MUST embed SignedDeliveryEndClaim(cause=payer, delivered) at durable receipt time, its `delivered` stated from the deal's retained `available_at`, `false` where none was recorded, signed by Agreement.seller through its dispute adapter. An earlier selected end MUST suppress the claim and automatic payer filing. Same-key retry MUST preserve claim/proof while surrender stays selected. The buyer MUST verify/retain it and MAY later file Filing.concurrence. It MUST NOT claim the receipt attests earlier time ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
+
+#### Scenario: Payments is unreachable
+
+- **WHEN** end_delivery returns its signed claim while the buyer's own stop is pending
+- **THEN** the buyer can file receipt concurrence for the mechanical rule without a later seller response, and still reports separate stop/case progress
+
+#### Scenario: A buyer surrenders before delivery
+
+- **WHEN** a buyer surrenders a deal with no `available` record
+- **THEN** the receipt's embedded claim states `delivered: false` and `cause: payer`
+
+#### Scenario: A buyer surrenders after delivery
+
+- **WHEN** a buyer surrenders a deal whose `available_at` was recorded
+- **THEN** the receipt's embedded claim states `delivered: true` and `cause: payer`
+
 ### Requirement: Payee-caused ends return held unserved value
 
-For cause=payee, SCM MUST file the fixed delivery-end claim and evidence with the Agreement's authority, preserve its signed outcome and forward any delivery end to end service. The filer MUST NOT compute or apply stops, unserved-share reversals or penalties; those remedies belong to the external authority. On an Agreement under the paid-term rule the authority's remedy for every cause=payee claim, delivered or not, is the full return that "A paid-term deal is returned in full on non-delivery and on a seller's early end" states, never an unserved share.
+For cause=payee, SCM MUST file the fixed delivery-end claim and evidence with the Agreement's authority, preserve its signed outcome and forward any delivery end to end service. The filer MUST NOT compute or apply stops, unserved-share reversals or penalties; those remedies belong to the external authority. On an Agreement under the paid-term rule the authority's remedy for a cause=payee claim, delivered or not, ruled on a `payee_filed` or `payee_signed` basis, is the full return that "A paid-term deal is returned in full on non-delivery and on a seller's early end" states, never an unserved share; a cause=payee claim the buyer filed alone is ruled by the authority's operator, as "A paid-term deal is returned in full on non-delivery and on a seller's early end" states.
 
 #### Scenario: The seller files its failure
 
@@ -79,7 +136,7 @@ A compute option offering the paid-term rule MUST carry `lifecycle.delivery` wit
 
 ### Requirement: The paid-term rule is offered only on signed support valid through approval
 
-A storefront MUST offer the paid-term rule only when its configuration selects a qualified payments contract revision. At each acceptance of a paid-term option, before the mandate is returned for approval, it MUST require a support statement from the payments service and one from the option's dispute authority, each signed by the pinned identity, naming the selected revision and `paid_term.v1`, with `issued_at` not after its own clock and `valid_until` at or after the approval expiry plus the clock bound the operator handbook states; the site's signed support for preparation windows; and its provisioning service serving the endpoint-identity record and the access gate. Anything absent, unsigned, under another identity, of another revision, expired or unreadable MUST refuse the acceptance with a named reason. Each buyer MUST fetch both external statements again immediately before approving and approve only while both meet the same rules on its own clock. Both checkpoints MUST keep the statement bytes they relied on as evidence items. A legacy option and an existing Agreement MUST trigger none of these reads. The rule MUST be off by default, and a fixture's statement MUST NOT enable it in any hosted environment.
+A storefront MUST offer the paid-term rule only when its configuration selects a qualified payments contract revision. At each acceptance of a paid-term option, before the mandate is returned for approval, it MUST require a support statement from the payments service and one from the option's dispute authority, each signed by the pinned identity, naming the selected revision and `paid_term.v1`, with `issued_at` not after its own clock and `valid_until` at or after the approval expiry plus the clock bound the operator handbook states; for a scheduled acceptance, the site's signed projection stating support for preparation windows; and its provisioning service's health read stating support for `compute.endpoint-identity` schema version 1, and, for a scheduled acceptance, for the gated fulfillment. Anything absent, unsigned, under another identity, of another revision, expired or unreadable MUST refuse the acceptance with a named reason. Each buyer MUST fetch both external statements again immediately before approving and approve only while both meet the same rules on its own clock. Both checkpoints MUST keep the statement bytes they relied on as evidence items. A legacy option and an existing Agreement MUST trigger none of these reads. The rule MUST be off by default, and a fixture's statement MUST NOT enable it in any hosted environment.
 
 #### Scenario: The dispute authority's statement lapses before approval
 
@@ -96,9 +153,19 @@ A storefront MUST offer the paid-term rule only when its configuration selects a
 - **WHEN** a deal's site stops supporting preparation windows after its acceptance and the deal cannot be delivered
 - **THEN** non-delivery is established as the seller's, and the full return is filed
 
+#### Scenario: Provisioning predates the gate
+
+- **WHEN** a buyer accepts a scheduled paid-term option and the seller's provisioning service's health read states no support for the gated fulfillment
+- **THEN** the storefront refuses the acceptance naming provisioning's support, before any mandate is returned
+
+#### Scenario: An immediate acceptance on a site without preparation windows
+
+- **WHEN** a buyer accepts an immediate paid-term option on a site whose signed projection states no support for preparation windows
+- **THEN** the site's support for preparation windows is not required, and the acceptance proceeds on the other checks
+
 ### Requirement: A paid-term deal is returned in full on non-delivery and on a seller's early end
 
-On a deal under the paid-term rule, the return MUST be made only through the seller's journaled `delivery_end(cause=payee)` filing and the dispute authority's ruling, the claim's shape unchanged and the deal's evidence items appended to the case. The rule MUST be offered only with an authority whose signed statement advertises, for `paid_term.v1`, the full return on non-delivery and on a seller's early end: zero net charge to the buyer, no fee retained, no seller earnings and no open extension. Non-delivery and every early end the seller causes, after use or not and whether the time used is agreed or disputed, MUST be filed for that full return. A ruling that returns less MUST NOT be treated as settled and MUST stay visible on the deal's outstanding codes. A storefront MUST refuse a seller refund and the `refund` failure action on such a deal, and MUST NOT send a stop or reversal of its own. A buyer's own end MUST be ruled as on any other deal. Rate deals and Agreements under the existing rule MUST be unchanged.
+On a deal under the paid-term rule, the return MUST be made only through the seller's journaled `delivery_end(cause=payee)` filing and the dispute authority's ruling, the claim's shape unchanged and the deal's evidence items appended to the case. The rule MUST be offered only with an authority whose signed statement advertises, for `paid_term.v1`, the full return on non-delivery and on a seller's early end: zero net charge to the buyer, no fee retained, no seller earnings and no open extension. Non-delivery and every early end the seller causes, after use or not and whether the time used is agreed or disputed, MUST be filed for that full return. The authority's statement MUST advertise that full return as mechanical only for a claim ruled on a `payee_filed` or `payee_signed` basis; a cause=payee claim the buyer filed alone, without the seller's signature, is ruled by the authority's operator, who returns the payment in full where the seller caused the end or failed to deliver, and the buyer's assertion alone MUST NOT establish that entitlement, nor the seller's silence pay it. A ruling that returns less MUST NOT be treated as settled and MUST stay visible on the deal's outstanding codes. A storefront MUST refuse a seller refund and the `refund` failure action on such a deal, and MUST NOT send a stop or reversal of its own. A buyer's own end MUST be ruled as on any other deal. Rate deals and Agreements under the existing rule MUST be unchanged.
 
 #### Scenario: An immediate deal is never usable
 
@@ -121,6 +188,11 @@ On a deal under the paid-term rule, the return MUST be made only through the sel
 - **WHEN** the seller ends an immediate or scheduled paid-term deal two hours into its four-hour term, both parties agreeing on the time used
 - **THEN** its `delivery_end(cause=payee, delivered=true)` filing is dispatched and the entire once payment is returned, with no fee or earnings retained
 
+#### Scenario: A buyer files a seller-caused end alone
+
+- **WHEN** the buyer of a paid-term deal files `delivery_end(cause=payee)` without the seller's signature, and the seller files nothing
+- **THEN** the authority does not rule it mechanically: its operator rules it, returning the entire once payment with no fee where the seller failed to deliver or caused the end, and nothing is paid on the buyer's assertion or the seller's silence alone
+
 #### Scenario: A claim is filed twice
 
 - **WHEN** the same paid-term deal's filing is dispatched again after a lost answer
@@ -133,23 +205,19 @@ On a deal under the paid-term rule, the return MUST be made only through the sel
 
 ### Requirement: The buyer reads its deal's delivery record through a signed delivery read
 
-A compute storefront MUST serve `lifecycle_buyer_delivery_read` at `GET /api/v1/negotiations/{negotiation_id}/lifecycle/delivery`, admitted as the buyer's lifecycle read is and refused to any principal but the Agreement's buyer, answering the negotiation, commitment reference, Agreement digest, the rule and paid-term mode, the first recorded availability as `recorded` with its instant — and, for a scheduled deal, its `opened_at` — or `none_recorded` with none, the paid term where one exists, the arming and verification evidence items where journaled, and the recorded end. It MUST return no credential. `none_recorded` MUST state only that no availability was recorded, and the recorded end and the authority's outcome MUST remain the deal's outcome. The existing `lifecycle_buyer_read` and its response MUST be unchanged.
+A compute storefront MUST serve `lifecycle_buyer_delivery_read` at `GET /api/v1/negotiations/{negotiation_id}/lifecycle/delivery`, admitted as the buyer's lifecycle read is and refused to any principal but the Agreement's buyer, answering the negotiation, commitment reference, Agreement digest, the rule and paid-term mode, the first recorded availability as `recorded` with its instant — and, for a scheduled deal, its `opened_at` — or `none_recorded` with none, the paid term where one exists, the arming and verification evidence items where journaled, and the recorded end. It MUST return no credential, and no endpoint, port or tenant user: the evidence items carry those only as digests. `none_recorded` MUST state only that no availability was recorded, and the recorded end and the authority's outcome MUST remain the deal's outcome. The existing `lifecycle_buyer_read` and its response MUST be unchanged.
 
 #### Scenario: A deal ended with nothing recorded
 
 - **WHEN** the buyer reads the delivery record of a deal that ended at its deadline with nothing available
 - **THEN** the answer is signed, names the Agreement digest, states `none_recorded`, and carries the recorded non-delivery end
 
+#### Scenario: A buyer reads before availability
+
+- **WHEN** the buyer of an immediate paid-term deal whose pass is journaled reads its delivery record before `available` is recorded
+- **THEN** the answer carries the verification item with the endpoint, tenant user and buyer key as digests only, and no host, port or user is disclosed
+
 #### Scenario: A deployed client reads the existing lifecycle read
 
 - **WHEN** a `marketplace-v0.5.0` buyer reads a deal through `lifecycle_buyer_read` on an upgraded storefront, after its first availability and its end were recorded
 - **THEN** the response parses under its strict model exactly as before
-
-### Requirement: Surrender receipts state delivery from the retained record
-
-A storefront's signed `delivery_end` claim in a surrender receipt MUST state `delivered` from the deal's retained `available_at`, `false` where none was recorded.
-
-#### Scenario: A buyer surrenders before delivery
-
-- **WHEN** a buyer surrenders a deal with no `available` record
-- **THEN** the receipt's embedded claim states `delivered: false` and `cause: payer`

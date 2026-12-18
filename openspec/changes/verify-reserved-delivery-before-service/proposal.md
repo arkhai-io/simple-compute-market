@@ -34,7 +34,9 @@ needs one verified delivery and return contract for VM and bare-metal reservatio
   legacy offers stay separately identified.
 - **One full return.** Non-delivery, and any early end the seller causes even after use, is
   returned in full through the existing self-filing, ruled automatically by the dispute
-  authority; no refund happens without that authoritative outcome, and the claim is unchanged.
+  authority; a buyer's own filing, when the seller never files, is ruled by the authority's
+  operator, never paid on the buyer's assertion alone; no refund happens without that
+  authoritative outcome, and the claim is unchanged.
 - **Gated.** The new rule ships off and is offered only on authority-signed support statements
   valid through the approval deadline, checked at acceptance, rechecked by the buyer
   immediately before approval, and enforced by Payments refusing an unsupported approval.
@@ -48,8 +50,8 @@ needs one verified delivery and return contract for VM and bare-metal reservatio
 - Alkahest and API credits; rate (on-demand and spot) deals.
 - A buyer confirmation route; a buyer's observations stay supporting evidence, never a gate or
   a trigger for money or time.
-- Switching the new rule on, which follows the external consumers' qualification and, for
-  scheduled deals, each domain's host connection qualified on a real DEV host.
+- Switching the new rule on, which follows the external consumers' qualification; scheduled
+  deals stay refused in each domain until its host connection qualifies on a real DEV host.
 - Reconciling #378's historical live operation, and SCM #346, whose change is already in code;
   this change records their state and claims no closure.
 
@@ -68,16 +70,18 @@ None.
 - `deal-lifecycle`: the versioned delivery term and the Agreement's paid-term mode; the
   option's vocabulary; the deadline under the new rule; the full return on non-delivery and
   on a seller's early end; the gate and its signed statements; the buyer-scoped delivery read;
-  surrender receipts' `delivered`.
+  surrender receipts' `delivered`; the dispute window's bound on a paid-term option.
 - `negotiation-protocol`: acceptance states the paid-term mode and refuses a start the seller
   cannot prepare for, counted from the approval expiry.
 - `site-capacity`: a reserve's preparation start in admission, replay and overlap; the first
   commit within the reserved window; a prepared lease's activation and deadline.
-- `settlement-servicing`: the new rule's once-part end.
-- `compute-provisioning-contract`: the endpoint-identity record; the lease view's preparation
-  start.
+- `settlement-servicing`: the new rule's once-part end, and the mandate timing and derivation
+  requirements it modifies.
+- `compute-provisioning-contract`: the endpoint-identity record, with a gated fulfillment's
+  gate key; the health read's support field; the lease view's preparation start.
 - `physical-provisioning`: a VM guest's host key generated at create; bare metal's pin copied
-  at grant; the scheduled access gate's install and its credential.
+  at grant; the scheduled access gate's install, its host-generated gate key, and the request
+  forms an older service refuses.
 
 ## Dependencies and Related Changes
 
@@ -97,7 +101,10 @@ None.
   contracts, service and both domains' codecs and Ansible roles, the registry's lifecycle
   projection, both compute buyers, and a new SSH probe tool.
 - Wire: a lifecycle group, an `Agreement` field, a reserve field, a new signed read, a
-  provisioning read, a storefront gate route, and two external support statements; deployed
+  provisioning read, a support field in provisioning's health read, a storefront gate route
+  answering questions signed with a host-generated gate key, a gated VM requirements field and
+  bare-metal materialization kind that older provisioning services refuse, and two external
+  support statements; deployed
   `marketplace-v0.4.0` and `marketplace-v0.5.0` clients refuse only the new option, before
   acceptance; deployed sites and storefronts are fenced as D18 and D25 state.
 - Tests: library and application integration in both domains, compatibility matrices under
@@ -108,6 +115,7 @@ None.
 The paths this change creates:
 
 - `tools/ssh-access-probe/`
+- `openspec/specs/compute-delivery/configuration.md`
 
 ## Permanent documentation impact
 
@@ -124,7 +132,7 @@ Scoped to the capabilities the change modifies, the change index and the roadmap
   companion, "The delivery order", and `deal-lifecycle`'s spec, "Non-delivery is established
   at the delivery deadline".
 - D2: scheduled arming, opening and reconciliation to `compute-delivery`'s spec and
-  companion; the owner's principle that a scheduled deal opens on the deciding authority's
+  companion, and the clock bound `b` to a new `compute-delivery` `configuration.md`; the owner's principle that a scheduled deal opens on the deciding authority's
   clock, with no access before its start, no grace, and a full return on a missed opening, to
   `compute-delivery`'s companion.
 - D3: the versioned delivery term and `paid_term_start` to `deal-lifecycle`'s spec and
@@ -151,7 +159,11 @@ Scoped to the capabilities the change modifies, the change index and the roadmap
 - D16: existing-rule behaviour and the diagnostic to `deal-lifecycle`'s spec, beside the
   delivery term, and `compute-delivery`'s spec.
 - D17: the gate, the signed statements and the recheck to `deal-lifecycle`'s spec and
-  companion, and the operator handbook's storefront runbook for turning the rule on.
+  companion; the switch, the selected payments revision and the pinned signer identities to
+  `settlement-configuration`'s `configuration.md`, beside "Dispute authority preferences";
+  turning the rule on, and the drain before a downgrade, to a new operator handbook section,
+  "Turning the paid-term rule on and off"; provisioning's health support field to
+  `compute-provisioning-contract`'s spec.
 - D18: reserve-time admission of the occupied interval to `site-capacity`'s spec and
   companion, "Reservation lifecycle".
 - D19: the once-part end to `settlement-servicing`'s spec; the external consumers and their
@@ -163,7 +175,8 @@ Scoped to the capabilities the change modifies, the change index and the roadmap
   only through a live, admitted read".
 - D23: the immediate commit's deadline to `compute-delivery`'s and `site-capacity`'s specs.
 - D24: the storefront-decided gate to `compute-delivery`'s spec and companion and
-  `physical-provisioning`'s spec; its general rule, "An access fence opens on the deciding
+  `physical-provisioning`'s spec, and the storefront origin the gate's hosts reach to
+  `compute-delivery`'s `configuration.md`; its general rule, "An access fence opens on the deciding
   authority's clock", proposed to the engineering guidance's `adversarial-design.md` through
   its intake.
 - D25: the endpoint-identity record to `compute-provisioning-contract`'s spec, and its sources

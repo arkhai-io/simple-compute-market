@@ -105,8 +105,15 @@ evidence (D9), never the start. Activation, or a disclosure delayed after it, is
 
 - **End service's term.** The delivery record keeps the envelope's outer end as its immutable
   `term_end`, and holds the paid term beside it: its mode, readiness allowance, duration and
-  end, the end written once in the same transaction as `available_at`. Admission ends the deal
-  at the paid term's end. An existing-rule record has no paid term and is read as today.
+  end, the end written once in the same transaction as `available_at`. The record's **service
+  end** is the paid term's end where one is recorded, and `term_end` otherwise; every consumer
+  that reads the term's end today reads the service end instead — end service's term-end
+  recorder, admission, the site-end classifier, the payment classifier and terminal
+  settlement's — so the deal ends at the service end, classified `terms`, and the site's report
+  of the truncated lease, ending at the service end plus `b`, correlates with it as `terms`.
+  The truncation at availability returns capacity and is no end. An existing-rule record has
+  no paid term, so its service end is `term_end` and it is read as today (design review 35
+  F5).
 
   ```json
   {"start_at": 1797508800, "term_end": 1797525905, "committed_at": 1797508830,
@@ -160,8 +167,12 @@ a missed delivery is cancelled with a full return.
   (D18), the deal is provisioned, the site activates its prepared lease (A1), billing start (a
   no-op for a once part) and the disclose authorization are made durable, and an **arming
   probe** through the buyer's own path sees the pinned host key (D25) and the tenant, with the
-  buyer's key still refused. That probe is kept as an immutable `delivery_arming` item and the
-  storefront records `armed_at`. Armed is never delivered.
+  buyer's key still refused. That probe is kept as an immutable `delivery_arming` item. The
+  probe also makes the host ask the gate (D24), and the storefront journals its own `closed`
+  answer to that signed question; only with both journaled does the storefront record
+  `armed_at`, so armed means the whole opening path works but the clock, and a host that
+  cannot reach the storefront is found in preparation, not at the start (design review 35
+  F7). Armed is never delivered.
 - **Opened.** Access opens at the start by the storefront's own decision (D24): the buyer's
   credential read and the host's gate are admitted together, by one admission, from the
   storefront's clock reaching `start_utc`. Nothing else has to happen at the start.
@@ -173,31 +184,48 @@ a missed delivery is cancelled with a full return.
   rule ("Instants too close to tell apart are decided without them").
 - **The service cutoff and reconciliation are separate.** The cutoff is the signed start: a
   deal not armed by then is non-delivered at the start, nothing disclosed. Reconciliation is
-  internal: the storefront has until `start + r` to journal the observation it made by `start +
-  δ`, for instance after a crash. The buyer's access does not wait for it; a deal that cannot
-  be reconciled by then is non-delivered and returned in full even if the buyer used it, the
-  seller's loss.
+  internal: `available` must be durable by `start + r`, the same availability rule as every
+  other deal's ("Non-delivery is established at the delivery deadline"). `r` absorbs only a
+  delay or a crash between journaling an opening probe accepted within `δ` and recording
+  `available`; an observation never journaled is lost with the process that made it, and a
+  probe sent again after `δ` cannot meet the `δ` rule. Reconciliation grants no delivery time:
+  the buyer's access does not wait for it, and a deal whose `available` is not durable by then
+  is non-delivered and returned in full, with no fee, even if the buyer used it, the seller's
+  loss (design review 35 F1).
 - **`available_at`** for a scheduled deal is the instant delivery was established, recorded
   once and never backdated; the paid term is the signed window by rule.
 - **Constants.** `δ` is 10 seconds and `r` is 300 seconds, constants of `paid_term.v1`
   stated in the specification and named by the dispute authority's advertisement; they change
-  neither the term nor the price. `b` is the seller's operational clock bound, in the operator
-  handbook.
+  neither the term nor the price. `b` is the seller's operational clock bound, a key of
+  `compute-delivery`'s configuration, whose setting the operator handbook describes (design
+  review 35 F8).
 - **Held where not established.** Scheduled activation stays held in each domain behind D17's
   gate until the host's connection to the storefront (D24) is qualified on a real DEV host of
   that domain; for bare metal that is also the real-host qualification it still lacks (ROADMAP,
-  Goal 8). The lanes stay against the doubles (D20).
+  Goal 8). While it is held, the domain's storefront refuses a requested start on a paid-term
+  option at acceptance, before any approval, naming the held activation, as D21 refuses an
+  unpreparable start; a buyer asking for no start takes the immediate rule, and one wanting a
+  future start takes the seller's existing-rule option. The immediate rule therefore does not
+  wait on the gate's real-host qualification (D19). The lanes stay against the doubles (D20),
+  and D20's integrated DEV acceptance still covers both modes (design review 35 F10).
 
 Example, `δ` 10 s, `r` 300 s: preparation 08:30; armed 08:41:12; at 09:00:00 the read and the
 gate are admitted and the opening probe is sent; accepted 09:00:00.4; recorded 09:00:01; term
 09:00:00–13:00:00, lease 08:30–13:00 with nothing to truncate. Not armed by 09:00: non-delivery
 at 09:00. Probe refused or unanswered by 09:00:10: non-delivery, the read revoked, teardown,
-full return. Storefront down 08:59–09:10: non-delivery at recovery, full return.
+full return. Storefront down 08:59–09:10: non-delivery established at 09:05 and recorded at
+recovery, full return. Probe journaled at 09:00:01 and a crash before `available`: recovered
+at 09:03, `available` recorded at 09:03 and the term still 09:00:00–13:00:00; recovered at
+09:10, non-delivery at 09:05 and the full return.
 
 Decided by the owner, relayed by the coordinator: the signed window kept, a brief opening
 verification after the start accepted when prepared in advance, a failed verification
 refunded in full, subject to no buyer access before the booked start (S6); activation during
-preparation (A1); `δ` and `r` as rule constants (R1).
+preparation (A1); `δ` and `r` as rule constants (R1). From design review 35, decided by the
+owner's word relayed by the coordinator: `available` durable by `start + r` as a
+clarification of this decision only (F1); arming proven through the gate (F7); this
+decision's rejection of a split reaffirmed, with the requested start refused while
+scheduled activation is held (F10).
 
 Rejected:
 
@@ -207,7 +235,10 @@ Rejected:
 - **An opening allowance in the signed window**, the commercial grace the owner excluded.
 - **Disclosure at the start before any arming**, and **a case per deal to credit a late
   prefix**.
-- **Deferring scheduled deals**, a scope change.
+- **Deferring scheduled deals** to a change of their own, a scope change, reaffirmed after
+  design review 35 F10: real-host qualification gates switching on, not closeout, so a split
+  would not shorten the path to closeout, and adding `start_utc` to the strict signed
+  `paid_term_start` later would need a compatibility round of its own.
 - **Site activation at the start with its deadline after it**, which leaves an action at the
   start that can fail.
 - **`δ` and `r` signed in the delivery group**, where they would sit on immediate deals with
@@ -307,7 +338,10 @@ An existing-rule deal with nothing recorded answers `"rule": "existing"` and `"a
 was recorded and carries no verdict: the recorded end, and the authority view and filings of
 today's read, are the outcome, and a reader never replaces them with an absent observation.
 First availability and the evidence are immutable and kept apart from that outcome. The read
-returns no credential. Today's strict `lifecycle_buyer_read` is unchanged, and a deployed
+returns no credential, and no endpoint, port or tenant user: the evidence items carry those
+only as digests (D9), so the read discloses nothing at any phase, and the buyer compares the
+digests with what its credential read gives it once the deal is available (design review 35
+F3). Today's strict `lifecycle_buyer_read` is unchanged, and a deployed
 client, which never calls the new operation, is proven unaffected (#345's replay). Serving the
 read is switched on with compatible clients and serving components.
 
@@ -321,8 +355,15 @@ through the middleware, replay and evidence capture); the evidence item in `site
 A deal's return is the existing seller self-filing, `delivery_end(cause=payee)`, journaled
 when end service establishes non-delivery, the delivery path hands off a definitive failure,
 or the seller ends the deal, and ruled by the Agreement's dispute authority. On a new-rule
-deal that authority rules every payee-cause claim mechanically as the full return: zero net
-charge to the buyer, no retained fee, no seller earnings and no open extension. That covers
+deal that authority rules a payee-cause claim ruled on a `payee_filed` or `payee_signed` basis
+— the seller's own filing, or a claim it signed — mechanically as the full return: zero net
+charge to the buyer, no retained fee, no seller earnings and no open extension. A payee-cause
+claim the buyer filed alone is not mechanical: the authority's operator rules it, returning
+the payment in full where the seller failed to deliver or caused the end. The buyer's
+assertion alone establishes no entitlement, and the seller's silence pays nothing ("No
+party's protection depends on its counterparty"; "Silence never pays"). The buyer reaches
+this path only when the seller's own journaled filing, which end service makes on every
+non-delivery and every seller end, never comes. That covers
 the three ways a paid-term deal goes undelivered — an immediate deal not usable by its
 deadline, a scheduled deal not armed by its start, and a scheduled deal armed whose opening is
 not evidenced — and **any early end the seller causes after use**, immediate or scheduled,
@@ -335,7 +376,9 @@ unchanged.
 
 Decided by the owner, relayed by the coordinator: "Whenever the seller ends it early, even if
 both sides agree on how much time was used", replacing the recommended ruling of a seller's
-early end from the once part's end.
+early end from the once part's end. The mechanical ruling's limit to claims the seller filed
+or signed, and the operator's ruling of a buyer's own filing, decided by the owner's word
+relayed by the coordinator, from design review 35 F4.
 
 Rejected: the seller's own `reverse` before or instead of the filing, a second refund path
 the owner excluded; a pro-rata return of the unserved share, from the seller's stated start
@@ -369,16 +412,21 @@ enter the rule ("The class never enters an end").
 
 A pass is one evidence item in the servicing evidence store, classified `seller_assertion`,
 its body the exact bytes of its canonical JSON — the negotiation, the Agreement digest, the
-reservation and fulfillment, the endpoint and tenant user, the observed host key's
-fingerprint and the digest of D25's record, the buyer key's fingerprint, the server's answer,
-the retrieval of the instructions, and its storefront-clock instant — under a stable identity
+reservation and fulfillment, the SHA-256 digests of the endpoint, of the tenant user and of
+the buyer's public key, each over its canonical JSON as provisioning's version 1 delivery and
+the signed provision terms state it, the observed host key's fingerprint and the digest of
+D25's record, the server's answer, the retrieval of the instructions, and its
+storefront-clock instant — under a stable identity
 of the negotiation, fulfillment and kind, so a retry with changed content is refused. The
 kinds are `delivery_verification` (an immediate deal's pass, a scheduled deal's opening
 probe, an existing-rule diagnostic pass) and `delivery_arming` (a scheduled deal's arming
 probe). Under the new rule each is written before the step it gates. A failed attempt's
 latest reason stays on the domain's progress row as diagnosis, not evidence. Each item is the
 seller's assertion of what it observed, distinct from availability, from the paid term and
-from the authoritative outcome, and is appended to any case filed for the deal (D26).
+from the authoritative outcome, and is appended to any case filed for the deal (D26). No item
+carries access material: an immediate deal's pass is journaled before activation, with its
+buyer key already installed and no gate, so an endpoint in the clear would let the buyer of a
+deal that then failed use it unbilled (design review 35 F3).
 
 ### D10 — Surrender receipts state delivery from the retained record
 
@@ -423,8 +471,9 @@ start and disclose authorization, all before the start; the opening at the start
 admission; the opening probe; available. Each step repeats idempotently from the journaled
 records through the existing re-drive: truncation only shortens and repeating the same end
 changes nothing, activation repeats by reservation, and a journaled instant is returned as
-first recorded. A crash before `available_at` can only start the term later or end in
-non-delivery with the full return; a crash after it leaves the lease longer until the next
+first recorded. A crash before `available_at` can only start an immediate term later or end
+in non-delivery with the full return; a scheduled deal's ends in non-delivery unless
+`available` is recorded by `start + r` (D2); a crash after it leaves the lease longer until the next
 drive truncates it, while end service still ends the deal at the paid term's end.
 
 ### D16 — Existing-rule deals keep their behaviour
@@ -440,7 +489,9 @@ corrected `delivered`. Accepted by the owner from design review 11 F5.
 ### D17 — The new rule is offered only on signed, current evidence of every party's support
 
 The new path ships off by default, and a storefront offers it only while its configuration
-selects a qualified payments contract revision.
+selects a qualified payments contract revision. The switch, the selected revision and the
+pinned identities of both statement signers are keys of `settlement-configuration`'s
+configuration (design review 35 F8).
 
 - **Signed support statements.** Each external authority signs a statement naming its exact
   revision, the rules it supports, its scope, `issued_at` and `valid_until`; signing commits
@@ -466,10 +517,14 @@ selects a qualified payments contract revision.
 - **The seller's preflight at acceptance.** Before the mandate is returned for approval, the
   storefront requires both statements valid and positive, signed by the pinned identities,
   naming the revision its configuration selects, with `valid_until` at or after the approval
-  expiry plus `b`; the site's signed support for preparation windows; and its provisioning
-  service serving D25's record and D24's gate. Anything absent, unsigned, under another
-  identity, of another revision, expired or unreadable refuses the acceptance with a named
-  reason.
+  expiry plus `b`; for a scheduled acceptance, the site's signed projection stating support
+  for preparation windows (D18); and its provisioning service's health read stating, in an
+  additive support field, `compute.endpoint-identity` version 1 for every paid-term
+  acceptance and the gated fulfillment (D24) for a scheduled one — read from its own
+  provisioning service over its existing authenticated client, a service that predates the
+  field stating no support. Anything absent, unsigned, under another identity, of another
+  revision, expired or unreadable refuses the acceptance with a named reason. An immediate
+  acceptance needs no preparation window and asks for none (design review 35 F9).
 - **The buyer's recheck immediately before approval.** Both buyers fetch the two external
   statements again and apply the same rules on their own clock, approving only while both stay
   valid through the approval expiry.
@@ -484,6 +539,11 @@ selects a qualified payments contract revision.
   rule only when its own configuration selects a qualified revision and the live authorities'
   statements verify, which a fixture's proof never satisfies.
 - **Legacy.** A legacy option and an existing Agreement trigger none of these reads.
+- **Switching on and rolling back.** The operator handbook's "Turning the paid-term rule on
+  and off" covers switch-on and the procedure before a downgrade: the rule off, then paid-term
+  deals drained, since an older storefront cannot parse their Agreements under core's strict
+  `Agreement` and its scheduled hosts would ask a gate route that no longer exists (design
+  review 35 F8).
 
 Decided by the owner, relayed by the coordinator, from design review 11 F6.
 
@@ -540,22 +600,23 @@ reservations (the immediate envelope would rest on the storefront's check alone)
 | Codec and core `Agreement` | this repository | D3's group and field |
 | Payments kit mandate rule | this repository | A new-rule immediate deal's once part ends at `ceil(approval expiry + readiness + duration)`, its hold after that end; a scheduled one's at `ceil(start + duration)`; buyers re-derive it exactly |
 | Site | this repository | D18 |
-| Compute provisioning | this repository | D24's gate install and credential; D25's record and its sources |
+| Compute provisioning | this repository | D24's gate install and gate key, in a request form an older service refuses; D25's record, its sources and the gate key's public half; the health read's support field (D17) |
 | Both compute storefronts | this repository | D1, D2, D4, D5, D9, D11, D15, D17, D18, D21–D24 |
 | Buyers and the buyer kit | this repository | Decode, re-derive, recheck D17's statements before approval, show the terms, read D5 |
 | Registry | this repository | Project `readiness_seconds` |
 | Published payments contract | external | Map a new-rule Agreement to its mandate cleanly in both modes, with vectors |
 | Payments service | external | Serve that revision; serve D17's signed support statement; refuse to approve a new-rule mandate outside it; hold the derived once part |
-| Dispute authority | external | Rule every payee-cause `delivery_end` on a new-rule Agreement mechanically as the full return (D6, D26); sign its description with a validity and the `paid_term` entry; publish traces of the three non-delivery branches and of a seller's early end after use, immediate and scheduled |
+| Dispute authority | external | Rule a payee-cause `delivery_end` on a new-rule Agreement mechanically as the full return where its basis is `payee_filed` or `payee_signed`, and a buyer's own payee-cause filing by its operator, the full return where the seller failed to deliver or caused the end (D6, D26); sign its description with a validity and the `paid_term` entry; publish traces of the three non-delivery branches and of a seller's early end after use, immediate and scheduled |
 | A buyer-side consumer of the delivery read | external | Read D5, taking `none_recorded` as no verdict |
 
 The order: this repository ships everything it owns, off, with compatibility proven under
 both upgrade orders; the payments contract publishes and the payments service serves its
 revision and statement; the dispute authority advertises and publishes its traces; this
 repository's lanes adopt them in the doubles as DEV evidence for both storefronts; external
-integrated DEV acceptance passes (D20); each domain's scheduled activation qualifies its host
-connection on a real DEV host (D2); a seller then turns the rule on, behind D17's gate. Hosted
-TEST qualification is a later, separately authorized run.
+integrated DEV acceptance passes, covering both modes (D20); a seller may then turn the rule
+on, behind D17's gate, with each domain's scheduled activation held and its requested starts
+refused (D2) until that domain's host connection qualifies on a real DEV host. Hosted TEST
+qualification is a later, separately authorized run. Nothing here authorizes switching on.
 
 ### D20 — Cross-repository DEV integration is owned separately
 
@@ -603,13 +664,30 @@ A scheduled new-rule deal's host returns the buyer's key only on the storefront'
   host return the buyer's key.
 - **(c)** Before the start the answer is "closed" whatever the host's clock or the buyer
   knows: a repeat renter who knows the endpoint and holds the key cannot log in early.
-- **(d)** The storefront mints a per-deal gate credential and passes it as a secret job
-  parameter in the fulfillment request; provisioning installs it while arming. It admits that
-  one read-only question for that one deal.
+- **(d)** The host generates a per-deal **gate key** pair while arming, its private half
+  readable only by the gate's command, and reports its public half in the create or grant
+  fact, which D25's endpoint-identity record carries. The host signs each gate question with
+  it, and the storefront verifies the signature against that record and answers nothing else.
+  The fulfillment request carries only the storefront's origin and the deal's identity, so no
+  secret travels in a request, a job's status, a teardown's copied parameters or a log. The
+  key admits that one read-only question for that one deal; a buyer who reads it on the host
+  can ask only about its own deal (design review 35 F6).
+- **(d′)** The host acts only on an answer received over TLS from the storefront origin the
+  request names, a key of `compute-delivery`'s configuration (design review 35 F8).
+- **(d″)** A gated request takes only a form a provisioning service that predates the gate
+  refuses rather than ignores — in VM a requirements field its strict model refuses, in bare
+  metal a new materialization kind its adapter does not accept — so an older service installs
+  nothing and never puts the buyer's key in place before the start; the deal then ends in
+  non-delivery with the full return. The arming probe's refused key and journaled `closed`
+  answer (D2) are the second check, not the fence (design review 35 F6, under the condition
+  that no buyer access is permitted before the start even where an older service ignores the
+  gate's fields).
 - **(e)** The storefront journals the first "open" it decides as `opened_at`, durable evidence
   of the actual opening on the deciding clock, apart from the opening probe's observation.
-- **(f)** The opening probe at the start makes the host ask, obtains the first "open", and
-  shows the whole path works; any other result within `δ` is non-delivery with the full return.
+- **(f)** The arming probe makes the host ask before the start, and the storefront journals
+  its `closed` answer, which arming requires (D2). The opening probe at the start makes the
+  host ask again, obtains the first "open", and shows the whole path works; any other result
+  within `δ` is non-delivery with the full return.
 - **(g)** The host caches "open" once it has it for the deal, so a later storefront outage never
   locks the buyer out; closing at the end stays teardown's.
 - A host that cannot reach the storefront at the start stays closed, as does the credential
@@ -624,11 +702,18 @@ No fixed threshold on a host's clock can guarantee both "never early" and "usabl
 start" while the clocks differ by any nonzero bound: a host fence opening `b` early lets a
 buyer who knows the endpoint in up to `2b` early, and one opening on time can open up to `2b`
 late. Decided by the owner, relayed by the coordinator, with the host's connection qualified
-on the actual DEV case and failure refunded in full.
+on the actual DEV case and failure refunded in full. The gate key and the refused request form
+(F6), and arming through the gate (F7), decided by the owner's word relayed by the
+coordinator, from design review 35.
 
 Rejected: a time-gated key lookup on the host's clock (early or late by the clock bound); a
 per-deal SSH certificate disclosed at the start (every login, both buyers and the external
-consumer change their tooling, and D4's exact-key check changes); the relay's signed `nbf`
+consumer change their tooling, and D4's exact-key check changes); a gate credential the
+storefront mints and passes as a secret job parameter (the provisioning contract has no secret
+parameter class: a job's status returns its parameters, teardown copies them and job identity
+compares them, design review 35 F6); a credential derived from a storefront-held key and the
+deal's identity (a derivation scheme to specify and keep, for what the host's own key already
+gives); the relay's signed `nbf`
 (checked only when a proxy registers, never when a buyer connects); a timer installing the key
 at the start (an action at the start that can fail).
 
@@ -658,6 +743,9 @@ read of its own: each endpoint repeated, bound to its host keys, naming the sour
 - **Bare metal.** The buyer reaches the host's own sshd, whose connection `host_keys` are its
   pin; they are copied into the record when access is granted (`source:
   host_connection_pin`), so a later pin change does not change the deal's record.
+- **The gate key.** For a scheduled deal's gated fulfillment the record also carries the
+  public half of D24's gate key, so the storefront reads one record for both (design review
+  35 F6).
 - **For the deal's life.** A host presenting another key fails the probe; before delivery
   that is non-delivery with the full return. Bare-metal rotation follows the existing pin rule.
 
@@ -676,8 +764,10 @@ The claim stays `{kind, ended_at, delivered, cause}`:
 {"kind": "delivery_end", "ended_at": "2026-12-17T14:07:14Z", "delivered": true, "cause": "payee"}
 ```
 
-On an Agreement carrying `paid_term_start`, the authority rules every payee-cause claim as the
-full return (D6), as part of its `paid_term.v1` advertisement (D17). The signed delivery
+On an Agreement carrying `paid_term_start`, the authority rules a payee-cause claim the
+seller filed or signed mechanically as the full return, and a buyer's own payee-cause filing
+by its operator (D6), as part of its `paid_term.v1` advertisement (D17), whose `endorsement:
+payee` states that limit. The signed delivery
 evidence travels as case items through the filing's existing `items`, each with its SHA-256
 digest, independent and visible to the authority and to the buyer, who can compare them with
 D5. End service journals the claim once and replays exactly that command. No amount depends
@@ -697,17 +787,22 @@ The change's implementation cadence: four rounds, each reviewed before the next.
 1. **Verification and evidence under the existing rule** (two sessions): (a) the probe tool,
    the library's verification port, the evidence record and D16's diagnostic;
    `compute.endpoint-identity` in the provisioning contracts and both codecs, the VM create
-   role's guest host key, bare metal's pin copy (D4, D9, D16, D22, D25); (b) the delivery read
+   role's guest host key, bare metal's pin copy, the evidence bodies' digests and the
+   service end every classifier reads (D1, D4, D9, D16, D22, D25); (b) the delivery read
    with its #345 compatibility tests, the surrender `delivered` fix, the refusal of a second
    refund path, and #378's correction with its reproduction (D5, D7, D10, D11).
 2. **The immediate paid term, off** (two sessions): (a) the codec and core `Agreement`, the
    payments kit's mandate rule, the registry projection, both buyers' decoding, re-derivation
    and recheck, the support-statement models and the doubles (D3, D8, D17, D19's
    in-repository rows); (b) the site's admission, commit check, prepared activation and
-   deadlines, the storefront's envelope, truncation and recovery, the preflight, and the
-   earliest scheduled start (D1, D12, D15, D17, D18, D21, D23).
-3. **Scheduled delivery, off** (two sessions): (a) the gate route and per-deal credential,
-   and the gate's install in both domains' roles (D24); (b) the arming and opening probes,
+   deadlines, the storefront's envelope, truncation and recovery, the preflight with
+   provisioning's health support field, the earliest scheduled start, and the refusal of a
+   requested start while scheduled activation is held (D1, D2, D12, D15, D17, D18, D21,
+   D23).
+3. **Scheduled delivery, off** (two sessions): (a) the gate route, the per-deal gate key and
+   its public half in the endpoint-identity record, the request forms older services refuse,
+   and the gate's install in both domains' roles (D24, D25); (b) the arming and opening
+   probes, arming through the gate's journaled `closed` answer,
    reconciliation within `r`, scheduled availability and the read admitted at the start (D2,
    D15).
 4. **Evidence and documentation** (one session): both compute lanes on DEV against the
@@ -727,6 +822,9 @@ is coordinated with them before shared code is edited, and none of their drafts 
 - The verification evidence and `available_at` are the seller's assertions; the buyer reads
   them with their evidence (D5) and contests with its own observations. No amount depends on
   them on a new-rule deal (D6, D26).
+- A buyer whose seller never files — its software down, or its pass false — reaches the full
+  return only through a case it files itself, which the authority's operator rules rather than
+  mechanically: slower, but defined, and never paid on the buyer's assertion alone (D6).
 - A scheduled deal's first `δ` after its start is decided by the opening probe's rule, not
   observed instant by instant (D2).
 - A scheduled deal's host must reach the storefront at the start; if it cannot, the deal is
@@ -739,5 +837,6 @@ is coordinated with them before shared code is edited, and none of their drafts 
 ## Open Questions
 
 - **Switching the new rule on** after external qualification is an unowned row of the change
-  index, revisited when D19's external consumers have published, D20's acceptance has passed,
-  and each domain's scheduled host connection has qualified on a real DEV host (D2).
+  index, revisited when D19's external consumers have published and D20's acceptance has
+  passed; each domain's scheduled activation stays held, its requested starts refused, until
+  its host connection has qualified on a real DEV host (D2).
