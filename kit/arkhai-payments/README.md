@@ -1,9 +1,13 @@
 # Arkhai payments client
 
-`arkhai-kit-arkhai-payments` is a stateless Python client for the external
-`arkhai.payments.v1` HTTP service. The payments service owns the ledger,
-credential validation, fee policy, hold release and cash operations;
-this kit persists no settlement state and runs no background worker.
+`arkhai-kit-arkhai-payments` is the Python client for the external
+`arkhai.payments.v1` HTTP service, with the settlement stages that use it. The
+payments service owns the ledger, credential validation, fee policy, hold release
+and cash operations. The kit's one table holds the signed fee quotes a storefront
+records as its evidence of the fee each checkout was promised: the kit contributes
+its migration to a storefront's chain (`migrations.py`), its store
+(`quote_store.py`), and a retention sweep a storefront runs as a lifecycle loop
+(`quote_retention.py`). It holds no other settlement state.
 
 The standalone JSON Schema and current producer conformance vectors are vendored
 by content hash. Historical vectors remain separate raw signing and hashing

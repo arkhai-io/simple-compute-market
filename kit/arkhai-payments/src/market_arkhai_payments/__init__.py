@@ -53,6 +53,14 @@ from market_arkhai_payments.models import (
     StoredDealAttachment,
     StoredEvent,
 )
+from market_arkhai_payments.quote_retention import (
+    FEE_QUOTE_RETENTION_LOOP,
+    FEE_QUOTE_RETENTION_ROUTE,
+    FeeQuoteRetention,
+    FeeQuoteRetentionSweep,
+    fee_quote_retention,
+)
+from market_arkhai_payments.quote_store import RecordedFeeQuote, SQLiteFeeQuoteStore
 from market_arkhai_payments.receipts import (
     agreement_hash,
     receipt_message,
@@ -85,6 +93,7 @@ from market_arkhai_payments.settlement_config import (
     ArkhaiPaymentsConfig,
     ArkhaiPaymentsConfigurationError,
     ArkhaiPaymentsPublicationInput,
+    INDEFINITE_FEE_QUOTE_RETENTION,
     create_arkhai_payments_registration,
     payments_client_for_owner,
     payments_livemode,
@@ -94,6 +103,9 @@ from market_arkhai_payments.settlement_config import (
 __all__ = [
     "ARKHAI_PAYMENTS_CONFIG_KEY",
     "ARKHAI_PAYMENTS_MECHANISM",
+    "FEE_QUOTE_RETENTION_LOOP",
+    "FEE_QUOTE_RETENTION_ROUTE",
+    "INDEFINITE_FEE_QUOTE_RETENTION",
     "ApiError",
     "ApprovalRequest",
     "ArkhaiPaymentsConfig",
@@ -102,6 +114,8 @@ __all__ = [
     "ClientForOwner",
     "ConfirmPayment",
     "DealAttachment",
+    "FeeQuoteRetention",
+    "FeeQuoteRetentionSweep",
     "Mandate",
     "MandatePolicy",
     "MandatePolicyError",
@@ -134,10 +148,12 @@ __all__ = [
     "ReceiptVerificationError",
     "ReceiptVerified",
     "ReconciliationPass",
+    "RecordedFeeQuote",
     "RefundBlocked",
     "RefundOutcome",
     "RefundUnavailable",
     "Refunded",
+    "SQLiteFeeQuoteStore",
     "SnapshotVerifier",
     "SignedReceipt",
     "SignedTransactionSnapshot",
@@ -153,6 +169,7 @@ __all__ = [
     "derive_mandate",
     "derive_part_terms",
     "duration_seconds",
+    "fee_quote_retention",
     "format_duration",
     "mandate_policy_for_agreement",
     "payments_client_for_owner",

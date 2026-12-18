@@ -33,7 +33,7 @@ dependencies = [
     "arkhai-kit-site-client>=0.14.0",
     "arkhai-kit-capacity-publication==0.14.1",
     "arkhai-kit-pool-overrides==0.4.2",
-    "arkhai-kit-arkhai-payments==0.10.3",
+    "arkhai-kit-arkhai-payments==0.11.0",
     "arkhai-kit-settlement-runtime>=0.9.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-storefront==0.13.2",

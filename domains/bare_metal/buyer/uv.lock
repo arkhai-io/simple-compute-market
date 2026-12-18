@@ -154,7 +154,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.1"
+version = "0.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -194,7 +194,7 @@ requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.9.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
-    { name = "arkhai-kit-arkhai-payments", specifier = "==0.10.3" },
+    { name = "arkhai-kit-arkhai-payments", specifier = "==0.11.0" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.6.3" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
@@ -326,7 +326,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.11.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -334,13 +334,14 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-deal-lifecycle-contracts" },
     { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-settlement-runtime" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.3-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]

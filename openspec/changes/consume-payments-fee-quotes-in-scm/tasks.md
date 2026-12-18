@@ -160,10 +160,15 @@ only:
   and `pyproject.toml`;
 - tests: new `tests/test_fee_quote_store.py`, and `tests/test_settlement_config.py`.
 
-- [ ] 2.1 Settle `kit/arkhai-payments`' version and lock edits with open pull request #387 before
+- [x] 2.1 Settle `kit/arkhai-payments`' version and lock edits with open pull request #387 before
   making them: rebase on it if it has merged into the branch this change lands on, or else take
   the next version beyond the one it claims. (Index row's notes; `design.md`, "Risks / Trade-offs".)
-- [ ] 2.2 Add `migrations.py`: the payments kit's segment for a storefront's migration chain, as
+
+  Done: #387 is still open against `dev` and unmerged. It claims 0.10.0, while the landing branch
+  already carries 0.10.3, so this branch takes 0.11.0 for `arkhai-kit-arkhai-payments`, a minor
+  (new public API, and later sections change it incompatibly). Whichever of the two lands second
+  relocks.
+- [x] 2.2 Add `migrations.py`: the payments kit's segment for a storefront's migration chain, as
   `market_contact_exchange_storefront.migrations` contributes one. It holds one migration creating
   the fee-quote table, keyed by negotiation ID and terms hash, with:
   - the signed quote as read;
@@ -172,19 +177,47 @@ only:
   - when it was recorded.
 
   Nothing else refers to its rows. (D5.)
-- [ ] 2.3 Add `quote_store.py`: a store over a migrated connection that records a verified quote,
+
+  Done: `FEE_QUOTES`, ID `arkhai_payments_fee_quotes`, creates `arkhai_payments_fee_quotes`
+  (`negotiation_id`, `terms_hash`, `transaction_id`, `signed_quote`, `deadline`, `recorded_at`;
+  primary key the first two; an index on `deadline`, which retention selects by). `MIGRATIONS` is
+  the segment a chain composes. Times are Unix seconds.
+- [x] 2.3 Add `quote_store.py`: a store over a migrated connection that records a verified quote,
   reads the quote recorded for a negotiation ID and terms hash, and deletes the rows whose deadline
   is older than a retention window, reading the injected time source. An `indefinite` retention
   deletes nothing. The store never reads or writes `settlement_data`. (D5; "The storefront retains
   the signed fee quote".)
-- [ ] 2.4 In `settlement_config.py`, add `fee_quote_retention_seconds`, a positive integer of
+
+  Done: `SQLiteFeeQuoteStore(db_path)` runs each operation on a worker thread over its own
+  connection. `record` keeps the first row under a key, since an identical quote request answers
+  the quote first issued; `read`, `count_deadlines_before` and `delete_deadlines_before` are the
+  rest. The cutoff comes from `quote_retention.py`, which reads the injected time.
+- [x] 2.4 In `settlement_config.py`, add `fee_quote_retention_seconds`, a positive integer of
   seconds or `indefinite` with `indefinite` the default, and its sweep interval. Validation refuses
   zero, a negative number and any other value, naming the setting, following
   `market_contact_exchange`'s `retention_seconds`. Add `quote_retention.py`: the retention policy
   built from them, and one sweep cycle and its preview over the store, under a loop name and route
   name a storefront registers, as `market_contact_exchange_storefront.retention` names
   `introduction_retention`. (D5; the configuration requirement's retention sentence.)
-- [ ] 2.5 Add `tests/test_fee_quote_store.py`, library integration over a SQLite file migrated
+
+  Done: `fee_quote_retention_seconds` (default `INDEFINITE_FEE_QUOTE_RETENTION`) and
+  `fee_quote_retention_sweep_interval_seconds` (default 3600, positive) are seller-role fields of
+  `ArkhaiPaymentsConfig`. The strict model refuses a string, float, boolean or null window, and
+  the validator a window of zero or less, each naming the setting. `quote_retention.py` holds
+  `FeeQuoteRetention`, `fee_quote_retention(config)`, `FeeQuoteRetentionSweep` (`run_cycle`,
+  `preview`), and `retention_cycle` and `retention_preview`, which answer
+  `{"loop", "enabled": False}` for a storefront with no sweep. The names are
+  `FEE_QUOTE_RETENTION_LOOP = "fee_quote_retention"` and
+  `FEE_QUOTE_RETENTION_ROUTE = "fee-quote-retention"`.
+
+  Outside the plan's file list: the storefronts' Helm values schemas are generated from this model,
+  so `make helm-values-schema` regenerated three files: `helm/values.schema.json`,
+  `helm/charts/storefront/values.schema.json` and
+  `helm/charts/bare-metal-storefront/values.schema.json`. Each gains the two keys, with `null`
+  accepted as everywhere. A packaged schema file changed, so the charts are bumped: `storefront`
+  and `bare-metal-storefront` 0.6.0 → 0.7.0, and the umbrella 0.9.0 → 0.10.0, with its dependency
+  entries.
+- [x] 2.5 Add `tests/test_fee_quote_store.py`, library integration over a SQLite file migrated
   through the kit's own segment
   ([`migration-chain-tests.md`](../../../docs/guidance/repository/migration-chain-tests.md)):
   - a recorded quote reads back by negotiation ID and terms hash;
@@ -194,10 +227,41 @@ only:
 
   Extend `tests/test_settlement_config.py` with the scenario "Fee quote retention is configured".
   (D5; scenarios "Quote evidence is kept by default" and "Fee quote retention is configured".)
-- [ ] 2.6 Bump `arkhai-kit-arkhai-payments`' version, as 2.1 settled it. Add its dependency on
+
+  Done, at `tests/integration/test_fee_quote_store.py` rather than the plan's flat path, as
+  [`test-placement.md`, "Integration tests"](../../../docs/guidance/repository/test-placement.md#integration-tests)
+  places a kit's library integration; `tests/integration/` is a package, and the kit's existing
+  tests stay flat. Library integration over a SQLite file migrated through the kit's own segment as
+  a chain's baseline, under a held injected time: 5 passed. They cover:
+  - read-back by key, and a repeated record keeping the first;
+  - finite pruning by deadline alone: past the window, inside it and exactly at its edge. The
+    store reads no acceptance, so a row whose acceptance was never recorded is pruned as any other;
+    the test's orphan row is such a row by name only;
+  - the default configuration's retention keeping every row;
+  - a storefront table holding `settlement_data` left unchanged.
+
+  Unit: `tests/test_quote_retention.py` (3) covers the cutoff and the loop's disabled answers given
+  no sweep. `tests/test_settlement_config.py` adds 12 cases: the default, a finite window and
+  interval, and refusals each naming its setting. `change-workflow run test-before` on the store
+  test fails at the base as collected (no `market_arkhai_payments.migrations`), which shows less
+  than a behavioural failure.
+
+  Also outside the plan's file list, found by the fresh-context check:
+  - `docs/guidance/repository/published-packages.md`'s package table gains the kit's new
+    dependency, which `scripts/tests/test_publish_matrix.py` holds it to;
+  - the kit's README and its `pyproject.toml` description no longer call it stateless;
+  - the Makefile's `test-unit` label names both levels it runs.
+- [x] 2.6 Bump `arkhai-kit-arkhai-payments`' version, as 2.1 settled it. Add its dependency on
   `arkhai-kit-schema-migrations`, and confirm `make check-architecture` admits it
   ([`package-layers.md`](../../../docs/guidance/repository/package-layers.md)).
-- [ ] 2.7 Verify:
+
+  Done: 0.10.3 → 0.11.0, depending on `arkhai-kit-schema-migrations>=0.2.0`; `make
+  check-architecture` passes. Outside the plan's file list: the bare-metal storefront and buyer
+  pin the kit exactly, so both pins move to `==0.11.0`. The storefront keeps the version section 1
+  gave it. The buyer is bumped once for the branch, 0.11.1 → 0.12.0, a minor because section 7
+  changes it incompatibly; task 7.4 leaves it as it is. `make lock` rewrote the locks of every
+  project that resolves the kit.
+- [x] 2.7 Verify:
   - `kit/arkhai-payments`' suite passes, `make -C kit/arkhai-payments test` included (library
     integration and unit);
   - `make check-architecture` passes;
@@ -205,6 +269,31 @@ only:
 
   End-to-end: none exercises the store before section 4 adds it to the storefronts' chains, and
   none is owed.
+
+  Done: `make -C kit/arkhai-payments test` passed: mypy, the vectors, the generated-model check
+  and 383 tests (unit and library integration). `make check-architecture` passes. The storefronts'
+  values-schema tests pass against the regenerated schemas (VM 36, bare metal 14), and
+  `make -C helm test-render` passes with the bumped charts. `change-workflow run pre-commit` (Helm
+  v4.3.0, `cargo` and `bunx` on `PATH`): every functional check passed, including `check-packaging`
+  and the whole `make test`, as did every change check and the strict OpenSpec validation. In
+  `make check-repository`, 7 of 8 checks pass; the eighth, citations, fails only on the
+  interpreter, as in section 1, and passes when run with the workflow's Python. The end-to-end
+  paragraph above is confirmed.
+
+  Handoff:
+  - **Switching payments off keeps the sweep, against task 4.2's wording.** The fresh-context
+    check cited
+    [`implementation.md`, "Operator lifecycle controls"](../../../docs/guidance/engineering/implementation.md#operator-lifecycle-controls):
+    a subsystem an operator switches off keeps running the cleanup that needs neither the secret
+    nor the service. Pruning recorded quotes needs neither, so `quote_retention.py` says the sweep
+    keeps running while payments are switched off. Task 4.2's "with Arkhai payments disabled it
+    answers disabled" is taken to mean a storefront with no `[Settlement.arkhai_payments]` section.
+    That is how the VM composition already builds its payments stage: from the servicing fields,
+    whatever `enabled` says. Contact exchange's sweep stops while that mechanism is disabled, which
+    the rule would also refuse. That is outside this change, and noted for the triage.
+  - The settings reach the Helm values schemas through `make helm-values-schema`; any later
+    setting on `ArkhaiPaymentsConfig` regenerates them, and bumps the charts if this branch has not
+    already done so.
 
 ## 3. Prepare a verified quote for an acceptance behind a provisional port
 

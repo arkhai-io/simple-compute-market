@@ -10,8 +10,10 @@ import market_arkhai_payments.settlement_config as settlement_config
 import pytest
 from market_arkhai_payments import PaymentsClient
 from market_core.schemas import PriceBasis, SettlementOption, derive_settlement_option_id
+from market_arkhai_payments.quote_retention import fee_quote_retention
 from market_arkhai_payments.settlement_config import (
     ARKHAI_PAYMENTS_MECHANISM,
+    INDEFINITE_FEE_QUOTE_RETENTION,
     ArkhaiPaymentsConfig,
     ArkhaiPaymentsConfigurationError,
     arkhai_payments_option_builder,
@@ -30,6 +32,7 @@ from market_settlement_runtime import (
     SettlementPublicationClause,
 )
 from market_settlement_runtime.rate_publication import PoolDeliveryDeadline
+from pydantic import ValidationError
 
 import payment_terms
 
@@ -549,3 +552,39 @@ def test_live_payments_are_read_only_from_a_section_stating_true() -> None:
     assert payments_livemode({"arkhai_payments": {"livemode": "true"}}) is False
     assert payments_livemode({"arkhai_payments": "on"}) is False
     assert payments_livemode({"Arkhai_Payments": {"LIVEMODE": True}}) is True
+
+
+def test_fee_quote_retention_defaults_to_keeping_every_quote() -> None:
+    config = _config()
+
+    assert config.fee_quote_retention_seconds == INDEFINITE_FEE_QUOTE_RETENTION
+    assert fee_quote_retention(config).cutoff(1_900_000_000) is None
+    assert config.fee_quote_retention_sweep_interval_seconds > 0
+
+
+def test_fee_quote_retention_takes_a_positive_window_and_its_interval() -> None:
+    config = _config(
+        fee_quote_retention_seconds=86_400,
+        fee_quote_retention_sweep_interval_seconds=600,
+    )
+
+    retention = fee_quote_retention(config)
+    assert retention.window_seconds == 86_400
+    assert retention.sweep_interval_seconds == 600
+    assert retention.cutoff(1_900_000_000) == 1_900_000_000 - 86_400
+
+
+@pytest.mark.parametrize("window", [0, -1, "forever", "86400", 1.5, True, None])
+def test_fee_quote_retention_refuses_a_window_that_is_not_positive_or_indefinite(
+    window: object,
+) -> None:
+    with pytest.raises(ValidationError, match="fee_quote_retention_seconds"):
+        _config(fee_quote_retention_seconds=window)
+
+
+@pytest.mark.parametrize("interval", [0, -60, "3600"])
+def test_fee_quote_retention_refuses_a_sweep_interval_that_is_not_positive(
+    interval: object,
+) -> None:
+    with pytest.raises(ValidationError, match="fee_quote_retention_sweep_interval_seconds"):
+        _config(fee_quote_retention_sweep_interval_seconds=interval)

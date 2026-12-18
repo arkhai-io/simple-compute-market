@@ -7,7 +7,7 @@ import os
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from market_core.query_dsl import ComparisonOperator, FieldDescriptor, QueryValueType
@@ -52,6 +52,12 @@ ARKHAI_PAYMENTS_CONFIG_KEY = "arkhai_payments"
 #: Seconds a verified snapshot's ``observedAt`` may lag the storefront's clock
 #: when it decides a rate delivery phase, unless the seller configures another.
 DEFAULT_SNAPSHOT_FRESHNESS_SECONDS = 5
+#: The ``fee_quote_retention_seconds`` that keeps every recorded fee quote, its
+#: default: a quote is the seller's evidence of the fee a checkout was promised.
+INDEFINITE_FEE_QUOTE_RETENTION: Literal["indefinite"] = "indefinite"
+#: Seconds between two sweeps of the recorded fee quotes, unless the seller
+#: configures another.
+DEFAULT_FEE_QUOTE_RETENTION_SWEEP_INTERVAL_SECONDS = 3600
 
 _ENVIRONMENT_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 # The readiness resource, and the public detail, naming the registries whose
@@ -123,6 +129,19 @@ class ArkhaiPaymentsConfig(BaseModel):
     # default because the Agreement discloses both parties and provision terms
     # to the payments service, and a deposit cannot be withdrawn.
     attach_agreement: bool = False
+    # Seller role: how long a recorded fee quote is kept, in seconds counted from
+    # its deadline, or ``indefinite``. It governs only how long the storefront
+    # keeps its evidence, never the fee. Zero is refused, so a typo cannot delete
+    # quotes as soon as they lapse.
+    fee_quote_retention_seconds: int | Literal["indefinite"] = Field(
+        default=INDEFINITE_FEE_QUOTE_RETENTION,
+        json_schema_extra={"roles": ["seller"]},
+    )
+    fee_quote_retention_sweep_interval_seconds: int = Field(
+        default=DEFAULT_FEE_QUOTE_RETENTION_SWEEP_INTERVAL_SECONDS,
+        gt=0,
+        json_schema_extra={"roles": ["seller"]},
+    )
 
     @property
     def receipt_trust(self) -> tuple[ReceiptIdentity, ...]:
@@ -138,6 +157,17 @@ class ArkhaiPaymentsConfig(BaseModel):
         ):
             raise ValueError("receipt_identities must include the current service_identity")
         return self
+
+    @field_validator("fee_quote_retention_seconds")
+    @classmethod
+    def require_positive_fee_quote_retention(
+        cls, value: int | Literal["indefinite"]
+    ) -> int | Literal["indefinite"]:
+        if isinstance(value, int) and value <= 0:
+            raise ValueError(
+                "fee_quote_retention_seconds must be positive or 'indefinite'"
+            )
+        return value
 
     @field_validator("service_url")
     @classmethod
@@ -724,6 +754,8 @@ __all__ = [
     "ArkhaiPaymentsConfig",
     "ArkhaiPaymentsConfigurationError",
     "ArkhaiPaymentsPublicationInput",
+    "DEFAULT_FEE_QUOTE_RETENTION_SWEEP_INTERVAL_SECONDS",
+    "INDEFINITE_FEE_QUOTE_RETENTION",
     "arkhai_payments_buyer_compatibility",
     "arkhai_payments_option_builder",
     "arkhai_payments_preflight",

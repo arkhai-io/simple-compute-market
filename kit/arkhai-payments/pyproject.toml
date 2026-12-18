@@ -1,13 +1,14 @@
 [project]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.11.0"
 license = "MIT"
-description = "Stateless client for the Arkhai payments HTTP API"
+description = "Client, settlement stages and fee-quote store for the Arkhai payments HTTP API"
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-identity>=0.6.0",
+    "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-deal-lifecycle>=0.4.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.2.0",
     "arkhai-kit-settlement-runtime==0.9.3",

@@ -864,6 +864,27 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "^[fF][eE][eE]_[qQ][uU][oO][tT][eE]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "const": "indefinite",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "^[fF][eE][eE]_[qQ][uU][oO][tT][eE]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][wW][eE][eE][pP]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+                  "exclusiveMinimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
                 }
               }
             },

@@ -22,7 +22,7 @@ reinit: ## Reinstall the local package environment
 
 test: reinit typecheck check-vectors check-generated test-unit ## Run every kit gate
 
-test-unit: ## Run the unit suite
+test-unit: ## Run the unit and library-integration suites
 	uv run pytest tests -q
 
 typecheck: ## Type-check the package and the local example
