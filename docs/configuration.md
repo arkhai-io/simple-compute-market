@@ -384,7 +384,8 @@ Returning `None` means "no candidate agreed."
 
 ### Custom policies
 
-Same two paths as on the seller side:
+A custom aggregation policy is registered by the decorator or by file
+discovery:
 
 **1. Decorator (in-process):**
 
@@ -409,7 +410,7 @@ exposing `factory(cfg) -> AggregationPolicy`, or list extra
 directories in `[aggregation] extra_policy_paths`. The folder name
 becomes the policy name.
 
-(Note: the seller's policy directory is `policies/` under
+(Note: the VM storefront's policy directory is `policies/` under
 `~/.config/arkhai/`; the buyer's is `aggregation_policies/`. Distinct
 folders because the two policy types are unrelated and a single
 registry would conflict if a folder name overlapped.)

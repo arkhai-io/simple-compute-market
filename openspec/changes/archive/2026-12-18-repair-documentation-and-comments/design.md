@@ -3,8 +3,8 @@
 ## Context
 
 An audit of the tree at `2abb13c69` against
-[`documentation.md`](../../../docs/guidance/engineering/documentation.md) and
-[`comments.md`](../../../docs/guidance/engineering/comments.md) found, among other
+[`documentation.md`](../../../../docs/guidance/engineering/documentation.md) and
+[`comments.md`](../../../../docs/guidance/engineering/comments.md) found, among other
 categories this pass leaves to a later one:
 
 - **An obsolete guide in a wheel.** The policy kit's authoring guide, `policy-making.md`
@@ -34,7 +34,7 @@ categories this pass leaves to a later one:
   synchronous compute provisioning client; and the compute provisioning contract's
   version constant citing a whole specification.
 
-Two unowned rows of [the change index](../README.md) are this work: the
+Two unowned rows of [the change index](../../README.md) are this work: the
 `policy-making.md` row and the row on "Some 39 sentences in the capability
 documents … record decisions rather than state rationale".
 
@@ -64,7 +64,7 @@ Facts the design rests on:
 - `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/policy-making.md` is as
   obsolete (`ensure_negotiation_policy`, `NEGOTIATION_POLICY_MODE` and
   `EventType.NEGOTIATION` exist nowhere), and what it says is
-  [`repair-rl-training-tooling`](../repair-rl-training-tooling/proposal.md)'s to
+  [`repair-rl-training-tooling`](../../repair-rl-training-tooling/proposal.md)'s to
   decide. This change reads it for the comparison only.
 - The installed `change-workflow openspec archive`, exercised on a fixture holding
   links to a repository guide, a permanent specification and an archived sibling, each
@@ -164,10 +164,10 @@ restates describe behaviour their specifications already require.
 At implementation, after the edits, each package whose built wheel's contents changed is
 compared with the latest `marketplace-v*` bill of materials, the release tags fetched
 first: one whose version on `dev` that record carries takes one patch bump
-([`package-versions.md`, "A version changes when its contents change"](../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)),
+([`package-versions.md`, "A version changes when its contents change"](../../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)),
 and one already past it takes none, since bumping an unreleased version again only moves
 the pins on it
-([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)).
+([`versioning.md`, "One bump per unit of work"](../../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)).
 With `marketplace-v0.5.0` the latest, that is `arkhai-kit-alkahest` 0.14.2 → 0.14.3 and
 `arkhai-vms-provisioning-operator-client` 0.13.0 → 0.13.1, whose dependents bound them
 from below, so no pin moves, and every lock naming either is relocked with `make lock
@@ -195,7 +195,7 @@ The unowned `policy-making.md` row is removed with the guide, in the same commit
 the row's citation of the guide stops resolving then and every pre-commit would refuse
 it; closeout removes the "Some 39 sentences" row, and
 adds one unowned row for what the later pass owns
-([`AGENTS.md`, "Deferred work"](../../../AGENTS.md#deferred-work)): the testing
+([`AGENTS.md`, "Deferred work"](../../../../AGENTS.md#deferred-work)): the testing
 description's offline review-wheelhouse procedure; the root README's Development
 section; the change links in the roadmap's completed goals; the generic change-index
 pointers in `DEPLOYMENT_AND_CONFIG.md` and `package-layers.md`; generated-file headers
@@ -227,16 +227,89 @@ None.
   and the non-VM storefronts' file discovery (D2).
 - Strict validation refused the change, which had no delta and no `skip_specs` (D3).
 
+## Found during implementation
+
+Kept here from the task notes at closeout, which now hold the outcome alone.
+
+- **The configuration page's wording (D2).** File discovery is stated as running
+  "once, before it first resolves its negotiation chain" rather than "at startup",
+  since `_discover_file_policies` runs once per process from `_load_storefront_chain`.
+  The buyer paragraph says a buyer's policy directories hold aggregation policies
+  rather than naming `[aggregation] extra_policy_paths` as the only one, since
+  `core_buyer.aggregation` also scans `$XDG_CONFIG_HOME/arkhai/aggregation_policies/`.
+  Three of the page's claims rest on reading the code, no test proving them: the
+  storefront reading `[negotiation] extra_policy_paths` through
+  `negotiation_runtime._extra_policy_paths`, the scan running before the first chain
+  resolves, and a name resolving through the entry-point group.
+- **The kit's description (D2).** D2's list named "the scalar and buyer policies, the
+  listing-source guards"; the kit holds the buyer-policy interface and registry
+  (`buyer_policy.py`, the concrete buyer policies being the domains') and one
+  listing-source check with its one guard (`classify_listing_source`,
+  `has_matching_inventory_guard`), so the description names those. The hook's
+  docstring also says policy files are the VM storefront's to discover, which is why
+  the hook is empty.
+- **The archived links (D1, D5).** Four of the drafted repairs, in
+  `2026-09-13-repair-e2e-fixture-drift` and
+  `2026-11-16-spot-deals-through-arkhai-payments`, wrote `../archive/<sibling>/` in the
+  normalized form `../<sibling>/`; they are written `../../archive/<sibling>/`, one more
+  `../` and nothing else, so each repair changes only its depth.
+- **The current-state passages.** Neither draft was taken where it lost a property:
+  `ARCHITECTURE.md`, "Operators", keeps the sentence that a storefront calling an
+  operation its site does not offer is unsupported, and keeps "designs record where
+  such ordering would matter" as a property, linking `storefront-publication`'s pool
+  constraints. No re-entry step joins the operator handbook for the retired pool-keyed
+  import record: it was retired by `c22453bc6`, an ancestor of `marketplace-v0.3.0` and
+  later and of no `v0.2.*` tag, and the handbook's "Supported databases" upgrades a
+  pre-v0.3.0 database through marketplace 0.3.0 first, whose storefront reads none of
+  the record's values, so no supported upgrade meets it. `settlement-servicing`'s
+  rejected typed outcome is restated as the property it explains: the ready step signals
+  the wait through `defer_fulfillment`'s journal write alone, since a typed outcome
+  would be a second signal that must agree with the released lease.
+- **The decision history (D1).** The search found 45 history lines in 15 files at
+  `af84efcc3`, besides four where a line break splits the phrase, which a multi-line
+  search of the same phrases found. Each states the option the system does not take
+  with the reason it carried, as the owner directed; none was removed. Restatements a
+  subagent drafted were each read against their paragraph, and the section's
+  fresh-context check corrected three that changed meaning — `buyer-orchestration`'s
+  waivers (each refusal waived on its own, the `--allow-unprotected-terms` shorthand
+  setting all four), `introduction-delivery`'s reversed reason, and
+  `marketplace-identity`'s clock-advance exemption, narrowed to a signed administrator
+  surface — and reworded negated "which would" clauses and four ambiguous sentences.
+- **The history comments (D1).** Beyond the draft's twenty, the screen's 197 remaining
+  hits held 17 more history comments, and D1's phrases over non-Python files four more;
+  `pool_overrides.py`'s `positive_lease_bound` docstring, which contradicted the
+  corrected bare-metal passage, was rewritten too though no search finds it. The 180
+  hits left describe the system: state transitions, retired-settings contracts and
+  their refusals, key and principal rotation, the ledger's resize, "replaced by" naming
+  a substitution or a double, "used to" meaning "employed to", and "previously"
+  ordering a test's states. The fresh-context check corrected several rewrites and
+  restored what drafts dropped (the `Makefile` and `check_doc_citations.py` naming
+  `scripts/tombstones.py`; `alkahest.py` keeping no copy of the addresses). The
+  implementation review's one finding (10 F1) corrected the API-credit `settings.toml`
+  comment to the fallback gate's real exemptions: it exempts the basic health path and
+  the docs routes and gates the versioned health and version routes, and is installed
+  only while the site has no signing credential or trusted principals.
+- **The pointer docstrings (D1).** A subagent completed the draft's summaries; each was
+  read against its body and its asynchronous counterpart, which corrected the pause
+  methods' `at_gate`, `capture_host_key`, `export_hosts`, `poll_until_complete` and
+  `set_time`, and the fresh-context check added `capture_host_key`'s 409 and 422 cases
+  and `rotate_relay_token`'s 409 condition.
+- **The bumps (D4).** The comment work reached fourteen packages, more than D4 named, so
+  D4's rule picked two bumps beyond its two: `arkhai-kit-site` and
+  `arkhai-compute-provisioning`, each at the version `marketplace-v0.5.0` records.
+
 ## Design promotion record
 
 Kept during implementation and completed at closeout.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 — The work covers the inventory and every further instance its searches find | the documents and comments sections 2–5 of `tasks.md` change |
-| D2 — The guide retires; its one valid detail and the claims beside it are corrected | `docs/configuration.md`, "Custom policies" and "Buyer: negotiation policy"; `kit/policy/pyproject.toml` |
-| D3 — The change carries no delta | none: the change's own OpenSpec configuration |
-| D4 — A package is bumped only where a release recorded its version | none: the versions and locks the change moves |
-| D5 — The archive fixture is run again and recorded | none: the change's records, and an unowned row only if the fixture finds a defect |
-| D6 — Closeout closes the two rows this change resolves and records the later pass | `openspec/changes/README.md`, its unowned rows |
+| D1 — The work covers the inventory and every further instance its searches find | the documents and comments sections 2–5 of `tasks.md` change: `docs/development/ARCHITECTURE.md`, ["Operators"](../../../../docs/development/ARCHITECTURE.md#operators); `docs/development/DEPLOYMENT_AND_CONFIG.md`, ["Bare-metal role configuration"](../../../../docs/development/DEPLOYMENT_AND_CONFIG.md#bare-metal-role-configuration); fifteen companions under `openspec/specs/`; the archived records' links; and the comments and docstrings of fourteen packages |
+| D2 — The guide retires; its one valid detail and the claims beside it are corrected | `docs/configuration.md`, ["Custom policies"](../../../../docs/configuration.md#custom-policies) and ["Buyer: negotiation policy"](../../../../docs/configuration.md#buyer-negotiation-policy); `kit/policy/pyproject.toml`'s description |
+| D3 — The change carries no delta | none: the change's own OpenSpec configuration; archived with `--skip-specs`, so no `spec.md` changes |
+| D4 — A package is bumped only where a release recorded its version | none: the versions and locks the change moves, under [`package-versions.md`, "A version changes when its contents change"](../../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change) |
+| D5 — The archive fixture is run again and recorded | none: the change's records; the fixture kept every link, so no unowned row is owed |
+| D6 — Closeout closes the two rows this change resolves and records the later pass | `openspec/changes/README.md`, ["Unowned work with no campaign"](../../README.md#unowned-work-with-no-campaign): the `policy-making.md` and decision-history rows removed, the later pass's row added |
 | D7 — Implementation cadence | none: this change's plan |
+| Roadmap currency | none: `docs/development/ROADMAP.md` names no goal or gap this change serves |
+| Campaign index currency | `openspec/changes/README.md`, ["Independent active changes"](../../README.md#independent-active-changes): the change's row, `in closeout`; it has no campaign and no graph line |
