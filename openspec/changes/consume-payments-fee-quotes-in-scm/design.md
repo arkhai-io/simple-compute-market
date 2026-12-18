@@ -101,6 +101,16 @@ attempt has a new
 `accepted_at` and so a new deal and quote; a quote left by a failed attempt is never adopted and
 expires. Servicing, other mechanisms and contact-only listings are untouched.
 
+**The opening preview runs no preparation step.** `NegotiationRuntime.preview_opening` shares
+`_plan_opening` with `start`, so on an accepting decision it fixes the acceptance time and builds
+the accepted artifacts. `market-composition`'s "Kit-owned synchronous negotiation runtime" requires
+a side-effect-free preview that records no artifact, and its "Storefront deal controls are kit-owned
+route services" requires evaluate-negotiate to make no durable write. The preparation step creates
+a quote at Payments and writes D5's row, so the preview never runs it. With no quote there is no
+mandate to build, so the preview builds no accepted payments artifact. It reports its decision as
+it does today, and never reports `payments_fee_quote_unavailable`, because it never asks Payments.
+The owner confirmed this condition on planning's return (it follows from those requirements).
+
 Decided by the owner, relayed by the coordinator. Rejected: falling back to the configured fee when
 quoting fails (a local rate, which the owner ruled out, and a second fee source); accepting without
 a fee and preparing payment in a later step (accepts a paid booking before a valid quote, and
@@ -277,23 +287,58 @@ metal. The approval request carries the quote reference and key (D3, D4).
 
 ### D11 — Implementation cadence, held behind the provider's contract
 
-Two rounds, each reviewed before the next:
+Two rounds, each reviewed and validated before the next. Each round passes every evidence kind the
+repository requires: round 1 changes no fee behaviour of the running storefronts or buyers, so the
+lanes it leaves behind still pass, and round 2 replaces that behaviour only once the contract and
+the lanes' doubles serve quotes.
 
-- **Round 1, wire-independent, two sessions.** First the storefront: D1's preparation seam
-  against a provisional in-kit quote port with test doubles, D5's table, its retention and
-  migrations, D6's configuration retirement, readiness, examples and charts. Then the buyer: D4's
-  key and recorded approval request, D5's run-log event, D3's quote-less path and refusals, and the
-  resume paths, behind the same port.
-- **Round 2, after Payments publishes its contract, two sessions.** First D8's vendoring, the
-  client's quote methods and the verifier; then the doubles and the lanes: a step between two
-  synthetic rates with an earlier quote just before and at its deadline, recovery from a lost
-  response before and after the deadline, an altered, unrelated and expired quote, and the
-  Migration Plan's matrix — each admitted combination with exactly one approval, and each refused
-  one with its stated refusal.
+- **Round 1, compatible with today's fee behaviour, two sessions.** It lands the seam, the quote
+  evidence and approval recovery. Every storefront and buyer still derives and checks the mandate
+  with its configured `fee_bps`, as today, and still reads it.
+  - *The storefront session.* The runtime's awaited preparation step, which a composition may
+    supply and the preview never runs (D1). The payments kit's seller preparation behind a
+    provisional in-kit quote port: deriving the pre-fee terms, creating the quote off the event
+    loop with its bounded repeat, and verifying it through the verifier's interface (D1, D8). It is
+    proven with in-process doubles of the port at unit and library-integration level, and is not
+    wired into the deployed compositions. D5's table, its store, its retention setting and sweep,
+    and its segment in the VM, bare-metal and API-credit migration chains.
+  - *The buyer session.* D4's operation key on every approval. The run-log event that records the
+    exact approval request before its first send (D5). Re-sending the recorded request on a retry
+    and a resume (D4). This is all wired into the VM, bare-metal and API-credit buyers. Today's
+    Payments and the lanes' double ignore the key, so approvals behave as they do now. Approving
+    still checks the configured fee. The quote read and D3 wait for round 2.
+- **Round 2, after Payments publishes its contract, three sessions.** It integrates the published
+  contract and replaces the configured fee.
+  - *The contract session.* D8's vendoring and regenerated models, the client's quote creation
+    and quote read, the verifier tested against the published vectors in place of the provisional
+    port, and the kit's fixture authority serving quotes.
+  - *The switch session.* The three storefronts obtain and record the quote at acceptance (D1, D5)
+    and derive the mandate with its fee. The three buyers read, verify and adopt it, or take the
+    quote-less path (D3), with the quote in the run-log event. `fee_bps` is ignored and reported, its
+    readiness blocker goes, and it leaves the examples, charts and e2e settings. `check payments`
+    reports whether Payments answers the quote read, and the operator handbook states the upgrade
+    steps (D6).
+  - *The lanes session.* The payments-lane double serves quote creation, the quote read and
+    keyed quoted approval (D8). The lanes cover a step between two synthetic rates with an earlier
+    quote just before and at its deadline, recovery from a lost response before and after the
+    deadline, an altered, unrelated and expired quote, and the Migration Plan's matrix: each
+    admitted combination with exactly one approval, and each refused one with its stated refusal.
+
+Round 1's interim behaviour, the configured fee, never lands: the change merges whole, after round
+2. So no released storefront or buyer has both the seam and a local rate, and the owner's rule that
+no consumer falls back to a configured rate holds for everything released.
+
+Changed by the owner on planning's return. In the cut first chosen, round 1 retired the configured
+fee against the provisional port. Its validation could not pass, because every paid scenario in the
+pipeline fails against a payments double with no quote route. Rejected: moving provisional quote
+routes into the double in round 1 (speculative wire work before publication, reworked if the
+contract's names change); keeping the first cut and waiving the `pipeline` kind for round 1 (a
+validation gate the owner keeps).
 
 The Payments contract is recorded as a gate in the change's index notes, not as a dependency, since
 it lives in another repository. Lane runs are scheduled so they do not run concurrently with other
-integrated acceptance gates. Decided by the owner, relayed by the coordinator, as D3–D10 were.
+integrated acceptance gates. No step of either round activates a rate or promotes anything to
+production. Decided by the owner, relayed by the coordinator, as D3–D10 were.
 
 ## Principles
 
@@ -351,47 +396,3 @@ Payments and are honoured until their deadlines.
 - The provider's route, field, header and refusal names, and the approval recovery semantics its
   review is settling. Revisit when Payments publishes its contract, before round 2 is planned in
   detail; a semantic change returns this change to design.
-- **Round 1 cannot pass its validation as D11 cuts it (found in planning).** A round advances only
-  on a passing validation, and validation gathers the `pipeline` kind, which is `always` required,
-  on every commit. Once round 1 lands, the storefronts refuse every new paid acceptance that has no
-  verified quote, with no fallback (D1), and the buyers refuse every quote read other than a
-  verified quote or an exact `quote_not_found` (D3). The lanes' Payments stand-in,
-  `tools/payments-lane-double`, serves no quote route until round 2 (D8, D11), so every paid
-  scenario in the pipeline fails after round 1: among them `e2e_vm_payment_purchase`,
-  `e2e_vm_payment_deal`, `e2e_vm_recurring_purchase`, `e2e_vm_rate_servicing`,
-  `e2e_vm_rate_dispute`, `e2e_vm_rate_watchdog`, `e2e_vm_activation_lapse` and
-  `e2e_credits_payment_deal`. The `helm` kind is not affected: its served scenarios,
-  `HELM_SCENARIOS` in `scripts/validate_slice.py`, include no paid deal, and round 1 leaves
-  `check-payments` as it is. So round 1 depends on round 2's doubles, and the design must choose
-  one of these:
-  - **A. Move the provisional quote routes into round 1.** The payments-lane double and the kit's
-    fixture authority gain quote creation, the quote read and keyed approval under the names the
-    provider's design states, so round 1 validates end to end. Round 2 then re-pins them to the
-    published contract and adds the rate-step and matrix lanes. Cost: round 1 does wire-coupled work
-    before publication, which D11 held back, and any name the contract changes is reworked.
-  - **B. Hold the switch until round 2.** Round 1 lands the runtime seam, the port, the table and
-    its retention, and the buyer's key, recording and resume, but the deployed compositions keep
-    today's fee derivation until round 2 wires D1 and D3 into them and retires `fee_bps` (D6).
-    Cost: round 2 grows, and round 1's behaviour is shown only below the running lanes.
-  - **C. Keep D11's cut, and the owner waives the `pipeline` kind for round 1's validation.** The
-    validation records the waiver in the change's log, and round 1 is validated by the `local` and
-    `helm` kinds, with in-process doubles of the provisional port (D11's "test doubles") standing in
-    at application integration. Round 2's validations gather every kind. Cost: between the rounds the
-    branch cannot take a paid booking in a lane, and an unrelated regression round 1 brings to the
-    paid lanes is seen only in round 2. Nothing lands before round 2, since the change is merged
-    whole.
-
-  Planning's recommendation is C: it keeps the owner's decision to hold wire-coupled work until the
-  contract is published, and it costs no rework. The waiver is the owner's to give, so the design
-  records whichever the owner chooses in D11.
-- **The opening preview runs no preparation step (found in planning; for the design to confirm).**
-  `NegotiationRuntime.preview_opening` (`kit/negotiation-runtime`, `runtime.py`) shares
-  `_plan_opening` with `start`, so on an accepting decision it fixes the acceptance time and builds
-  the accepted artifacts. `market-composition`'s "Kit-owned synchronous negotiation runtime"
-  requires a side-effect-free preview that records no artifact, and "Storefront deal controls are
-  kit-owned route services" requires evaluate-negotiate to make no durable write. D1's preparation
-  step creates a quote at Payments and writes D5's row, so the preview must not run it. Without a
-  quote it has no mandate to build, so the preview builds no accepted payments artifact and reports
-  its decision as it does today. It never reports `payments_fee_quote_unavailable`, because it never
-  asks Payments. Planning reads this as following from those requirements, not as a new decision.
-  It is recorded here so the design review that follows the return sees it.
