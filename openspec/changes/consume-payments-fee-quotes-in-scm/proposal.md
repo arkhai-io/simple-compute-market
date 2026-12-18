@@ -104,14 +104,19 @@ production promotion, live rental or credential action follows from this change.
   `kit/arkhai-payments/README.md`.
 - D3: `openspec/specs/settlement-servicing/spec.md` (adoption, the quote-less path, refusals).
 - D4: `openspec/specs/settlement-servicing/spec.md` and `openspec/specs/buyer-orchestration/spec.md`
-  (the operation key and resume).
+  (the operation key and resume); `openspec/specs/settlement-servicing/architecture.md`, "Charge-first
+  payment settlement" (the prepared request and its one sending path);
+  `openspec/specs/buyer-orchestration/architecture.md`, "Persisted runs" (the prepared-approval
+  event and the resume to its authority).
 - D5: `openspec/specs/settlement-servicing/spec.md`, `openspec/specs/buyer-orchestration/spec.md`
-  (retention); `openspec/specs/settlement-configuration/spec.md` and
+  (retention); `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment
+  settlement" (the quote table); `openspec/specs/settlement-configuration/spec.md` and
   `openspec/specs/settlement-configuration/configuration.md` (the retention setting);
   `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup").
 - D6: `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/settlement-configuration/configuration.md`,
   `openspec/specs/deployment-state/spec.md`; the release handbook's "Compatibility to retire" row;
-  the operator handbook (upgrade steps); `docs/seller-quickstart.md`.
+  the operator handbook's "Upgrading a deployment" (upgrade steps) and "Payments access"
+  (`check-payments` and the quote read); `docs/seller-quickstart.md`.
 - D7: no permanent destination — its effect is carried by D1–D6's requirements, which name all
   three consumers.
 - D8: `kit/arkhai-payments/schema/SOURCE.md` and `kit/arkhai-payments/README.md`;
