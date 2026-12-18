@@ -19,13 +19,22 @@ corrected in place, and the kit's own text says what exists. Touches
 `kit/policy/src/market_policy/` (the guide and `negotiation_middleware.py`),
 `kit/policy/pyproject.toml`, `docs/configuration.md` and `openspec/changes/README.md`.
 
-- [ ] 1.1 Remove `policy-making.md` from `kit/policy/src/market_policy/` (D2), and in the
+- [x] 1.1 Remove `policy-making.md` from `kit/policy/src/market_policy/` (D2), and in the
   same commit remove the unowned `policy-making.md` row of `openspec/changes/README.md`
   (D6), whose citation of the guide stops resolving with it. Verify: `make
   check-citations` passes with no reference to the five absent modules, `make
   check-change-index` passes, and the wheel `make dist` builds for `arkhai-kit-policy`
   lists no `policy-making.md` (`python3 -m zipfile -l` on it).
-- [ ] 1.2 In `docs/configuration.md`, "Custom policies" (D2): add the
+  Done: the guide removed with `git rm`, its row removed. `make check-citations
+  CHANGE=repair-documentation-and-comments` passes; the unscoped `make
+  check-citations` reports none of the core agent's policy modules, and fails only on
+  two lines this change did not write — `openspec/changes/README.md:663` and
+  `openspec/changes/load-builds-as-inventories/proposal.md:181`, each citing the Helm
+  build record that proposal plans to create, which arrived with `ecd582550` in this
+  branch's base. `make check-change-index` passes. `make
+  dist-policy` built `arkhai_kit_policy-0.7.4-py3-none-any.whl`, whose `python3 -m
+  zipfile -l` lists no `.md` file.
+- [x] 1.2 In `docs/configuration.md`, "Custom policies" (D2): add the
   `market_policy.negotiation_middlewares` entry-point group as a registration route,
   with the `[project.entry-points."market_policy.negotiation_middlewares"]` example, and
   that `load_negotiation_chain` resolves a name not yet registered from it; state file
@@ -41,7 +50,20 @@ corrected in place, and the kit's own text says what exists. Touches
   `domains/vms/storefront/src/market_storefront/negotiation_runtime.py`, and that
   `core/buyer` and `domains/vms/buyer` read `extra_policy_paths` only under
   `[aggregation]` (`git grep -n extra_policy_paths -- core/buyer domains/vms/buyer`).
-- [ ] 1.3 In `kit/policy` (D2): `pyproject.toml`'s `description` names what the kit holds
+  Done, each claim read from the code: `load_negotiation_chain` falls back to the
+  entry-point group for a name absent from `_REGISTRY`; `_register_file_policy` loads
+  `folder/policy.py` and registers its `middleware` callable under the folder name;
+  `_discover_file_policies` scans `_default_policy_dir()` (`$XDG_CONFIG_HOME` or
+  `~/.config`, then `arkhai/policies`) and `extra_policy_paths` once per process, called
+  from `_load_storefront_chain` — so the page says "once, before it first resolves its
+  negotiation chain" rather than "at startup". `git grep extra_policy_paths` finds no
+  reader in `domains/bare_metal` or `domains/apicredits`, and in `core/buyer` and
+  `domains/vms/buyer` only `[aggregation]`'s; the buyer's chain is resolved through
+  `load_negotiation_chain` (`core_buyer/negotiation_client.py`), so the entry-point
+  route holds for it. The buyer paragraph says a buyer scans only aggregation-policy
+  directories rather than naming `[aggregation] extra_policy_paths` as the only one,
+  since `core_buyer.aggregation` also scans `$XDG_CONFIG_HOME/arkhai/aggregation_policies/`.
+- [x] 1.3 In `kit/policy` (D2): `pyproject.toml`'s `description` names what the kit holds
   — the negotiation middleware chain and its registry, the scalar and buyer policies,
   the listing-source guards and the negotiation thread store — and
   `_discover_file_middlewares` in `negotiation_middleware.py` keeps its body and its call
@@ -49,13 +71,36 @@ corrected in place, and the kit's own text says what exists. Touches
   resolves and registers nothing, a middleware being registered by the decorator or
   found in the entry-point group. Verify: `git diff` of the module changes only the
   docstring; `make check-history-wording` passes.
-- [ ] 1.4 Verification point. Unit: `kit/policy`'s suite (`make -C kit/policy test`), and
+  Done: the module's diff is the docstring alone; `make check-history-wording` passes.
+  Correction to the task's list: the kit holds the buyer-policy interface and registry
+  (`buyer_policy.py`; the concrete buyer policies are the domains'), and one
+  listing-source check with its one guard (`classify_listing_source`,
+  `has_matching_inventory_guard`), so the description names those, with the scalar
+  middlewares, rather than "buyer policies" and "guards". The docstring also says
+  policy files are the VM storefront's to discover, which is why the hook is empty.
+  The section's fresh-context check found these, the two wordings of 1.2 tightened
+  (the policy folders a scan skips; the decorator's module imported by "the storefront
+  or the buyer"), and the change's own index row brought to the plan.
+- [x] 1.4 Verification point. Unit: `kit/policy`'s suite (`make -C kit/policy test`), and
   the VM storefront's file-discovery unit tests,
   `domains/vms/storefront/tests/unit/test_file_policy_discovery.py`, which prove the
   `middleware` callable and `[negotiation] extra_policy_paths` the page now describes.
   `change-workflow run pre-commit repair-documentation-and-comments` passes.
   End-to-end: none exercises this section; the edit changes no behaviour, and none is
   owed.
+  Done. Unit: `make -C kit/policy test`, 97 passed. Unit: `make -C
+  domains/vms/storefront test-unit`, 1171 passed and 1 skipped; five of
+  `test_file_policy_discovery.py`'s tests prove discovery from the directories handed to
+  `_discover_file_policies` — each subdirectory of a listed path and the XDG default
+  registered by its `middleware` callable, a file policy overriding a built-in, a broken
+  policy not blocking its siblings, discovery once per process — and its other two test
+  chain composition. Correction to the plan's claim: no test reads the `[negotiation]
+  extra_policy_paths` setting through `negotiation_runtime._extra_policy_paths`, shows
+  the scan running before the first chain resolves, or resolves a name through the
+  entry-point group; those three claims of the page rest on reading the code (1.2's
+  note), unchanged by this section. `change-workflow run pre-commit` passes, its `make
+  validate-local` running every suite. End-to-end: none, as planned; the edits change
+  no behaviour.
 
 ## 2. Exercise the archive and repair the archived links
 
