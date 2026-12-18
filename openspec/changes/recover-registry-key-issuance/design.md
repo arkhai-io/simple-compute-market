@@ -457,7 +457,7 @@ test signer, was rejected: it ties every replay to that one signer, the cross-re
 case to a second, and still needs a binding for the administrator key, which no case
 may record.
 
-The artifact covers the Webapp's recovery operations and nothing else (09 F2): the
+The artifact covers the external consumer's recovery operations and nothing else (09 F2): the
 issuance `PUT`, the withdrawal `DELETE`, and the exact-key conditional revoke,
 `DELETE /admin/api-keys/{key_id}` (D11); the manual mint and the list stay out of it.
 Its OpenAPI states each operation's bearer security, its `Expected-Registry-Authority`

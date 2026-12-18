@@ -44,7 +44,7 @@ names are not unique. Minting again may leave a second usable write key.
 - The registry's key routes are specified: the manual route, listing, hash-only
   storage and the one-time secret as they are, and revocation with its first time
   kept, beside the issuance routes.
-- The contract of the Webapp's recovery operations — issuance, withdrawal and the
+- The contract of the external consumer's recovery operations — issuance, withdrawal and the
   exact-key revoke — is recorded in versioned, synthetic artifacts the registry
   package carries, with the versions it serves declared, and its tests hold every
   served version to them: an OpenAPI document and recorded cases (D14).
@@ -98,6 +98,19 @@ what it set up; rules R1 to R5 (design D1) are what it relies on the registry fo
   list of unauthenticated administrator routes, and `docs/operator-handbook.md`.
 - A registry release; no compatibility path, as `marketplace-v0.5.0` carried none of
   these forms (D8).
+
+## New paths
+
+- `core/registry/src/core_registry/alembic/versions/20261218_001_registry_api_key_issuances.py`
+- `core/registry/src/core_registry/key_issuance.py`
+- `core/registry/src/core_registry/api/key_issuance_routes.py`
+- `core/registry/src/core_registry/contract_data/`
+- `core/registry/src/core_registry/contract_data/api-key-issuance.v1.openapi.json`
+- `core/registry/src/core_registry/contract_data/api-key-issuance.v1.cases.json`
+- `core/registry/src/core_registry/contract_data/api-key-issuance.served.json`
+- `core/registry/tests/integration/test_api_key_issuance.py`
+- `core/registry/tests/integration/test_api_key_issuance_races.py`
+- `core/registry/tests/integration/test_api_key_issuance_contract.py`
 
 ## Permanent documentation impact
 
