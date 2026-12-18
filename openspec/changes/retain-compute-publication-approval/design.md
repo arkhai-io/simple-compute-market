@@ -135,6 +135,16 @@ coordinator under the same rule (workflow log seq 60–79):
 - 26 F5 configures the approval record's retention (D3).
 - 26 F6 qualifies the delta's unchanged scenarios by mode.
 
+The design review `36-design` was triaged against the amended design, and its findings
+amended it again, each settled as recommended on the owner's word relayed by the
+coordinator under the same rule (workflow log seq 86–96):
+- 36 F1 extends the hold to an unread registry whose recommended dispute authorities a
+  listing's options carry (D2, D4).
+- 36 F2 refuses an approval of a held candidate and lists it as held (D10).
+- 36 F3 measures an earlier-epoch approval's age from its key's latest withdrawal (D3).
+- 36 F4 states the paused VM listing's local refresh as a requirement of its own,
+  covering a listing created paused (D2, D7).
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -239,12 +249,13 @@ kinds of successor:
   closed by its seller and unpublished. It copies its predecessor's published terms
   exactly, and those are its approved terms (D3).
   - It is published only on its seller's explicit resume or reopen, and never by a
-    cycle. A cycle that refreshes a paused listing no registry holds, to approved terms
-    or by D4's withdrawal, writes the listing locally and publishes nothing; the
-    seller's resume publishes its stored terms (26 F4). That holds in either mode: a
-    cycle in automatic mode publishing such a listing breaks the released requirement
-    that it stays withheld until its seller resumes it, a defect predating this change
-    that the same check corrects, outside its stated scope.
+    cycle. A cycle that refreshes any paused VM listing no registry holds — a carried
+    successor or a listing its seller created paused — to approved terms or by D4's
+    withdrawal, writes the listing locally and publishes nothing; the seller's resume
+    publishes its stored terms (26 F4; 36 F4). That holds in either mode: a cycle in
+    automatic mode publishing such a listing breaks the released requirement that it
+    stays withheld until its seller resumes it, a defect predating this change that the
+    same check corrects, outside its stated scope.
   - A term of its source that differs from them is a `terms_differ` change like any
     other: in operator mode it awaits a fresh approval of its own (D4).
   - Tests cover both carried states, before and after the seller's resume or reopen,
@@ -255,8 +266,9 @@ approval and refresh cannot disagree about what a change is. One compared field 
 without a seller's decision: `settlement_options` carries only what each mechanism's
 readiness admits at the cycle, and, where `use_registry_dispute_authorities` is on, the
 authorities a registry recommends. D4 therefore holds a listing or candidate while any
-of its mechanisms is unknown, so no digest an operator is asked to approve depends on
-whether a dependency answered (26 F2).
+of its mechanisms is unknown (26 F2), and while a registry whose recommendations its
+options carry is unread (36 F1), so no digest an operator is asked to approve depends
+on whether a dependency answered.
 
 Alternatives rejected:
 
@@ -328,9 +340,15 @@ who approved what, so `publication_approvals` is retained as `persistence.md`, "
 kept for notification or audit is retained by time", requires:
 `[capacity].publication_approval_retention_seconds`, a positive whole number of
 seconds, absent meaning no limit.
-- With a limit, the publication cycle prunes only rows older than it whose epoch is
-  earlier than their key's current one. A current-epoch approval is never pruned, since
-  it may authorize a candidate still waiting to publish.
+- With a limit, the publication cycle prunes only rows whose epoch is earlier than
+  their key's current one, once their key's latest withdrawal, its `withdrawn_at`, is
+  older than the limit (36 F3). An earlier-epoch row stops authorizing when the raise
+  supersedes it, and a narrowed listing goes on advertising the rest of the terms it
+  approved, so its age is measured from that raise, never from `approved_at`, which
+  would prune an old approval the moment it was superseded. The key's latest
+  withdrawal is never earlier than the raise that superseded any of its earlier rows,
+  so the clock is conservative and needs no column. A current-epoch approval is never
+  pruned, since it may authorize a candidate still waiting to publish.
 - `publication_withdrawals` is not retained by time: it is operational state, and
   pruning a row would return its key to epoch 0, letting an approval made before a
   withdrawal authorize publication again.
@@ -421,6 +439,24 @@ candidate one of whose admissible mechanisms is unknown is held and reported the
 way, never offered for approval. Once every mechanism answers, the change is reported
 awaiting approval at a digest no outage shaped.
 
+**An unread registry holds the change too (36 F1).** Where
+`use_registry_dispute_authorities` is on, a registry whose descriptor read failed
+contributes no recommended authorities, and its mechanism's readiness reports it as
+`dispute_authorities_unread` without a blocker
+(`kit/alkahest/src/market_alkahest/settlement_config.py`), so the mechanism stays
+ready while a fresh derivation's options carry the seller's local entries alone.
+Because a shared listing offers only the authorities every destination allows
+(`RegistryDisputePolicy.for_publication`,
+`kit/storefront/src/market_storefront_kit/dispute_configuration.py`), any unread
+registry the storefront publishes through moves every option that carries dispute
+authorities. While the setting is on and such a registry is unread, a published
+listing or new candidate any of whose approved or admissible options carries dispute
+authorities is held as the unknown mechanism holds it, ruled-out options still
+withdrawn, and reported as `dispute_authorities_unread`. A successful read is kept until
+the storefront restarts, and an unread registry is read again until a read succeeds,
+so the hold arises when a storefront starts during a registry outage and lifts with
+the re-read.
+
 **The domain hook classifies each approved option (18 F4; 26 F3).** A fresh derivation
 cannot tell a ruled-out option from an unknown one: the payload builder drops both
 whenever a peer is ready (`publication_artifacts` compiles only ready mechanisms), and
@@ -488,6 +524,12 @@ Alternatives rejected:
 - *Report it at the fresh derivation plus the unknown mechanisms' approved options
   (26 F2).* Precise, but it digests terms no derivation produced, a second definition
   of a change beside the comparison.
+- *Leave registry-recommended authorities out of the terms document (36 F1).* The
+  digest stays stable, but an approval would not bind the dispute authorities a buyer
+  is offered, unbinding a field the comparison names.
+- *Narrow D2's rationale to mechanism readiness and document the registry case
+  (36 F1).* No machinery, but an approval could drop an authority during a registry
+  outage.
 
 ### D5 — The seller quickstarts change in the last round, after #427
 
@@ -569,7 +611,11 @@ flag keeps its meaning. `market-composition`'s loop requirements are unchanged.
 Approval is a record of its own (D3), so neither pause carries it. The one new read of
 the flag is VM's reconcile path, which refreshes a paused listing no registry holds
 locally without publishing it, so the flag's existing meaning, withheld until its
-seller resumes it, holds on that path too (D2; 26 F4).
+seller resumes it, holds on that path too (D2; 26 F4). That rule governs every paused
+VM listing no registry holds, a listing its seller created paused as much as a carried
+successor, so the delta states it as a requirement of its own, "A cycle never
+publishes a paused VM listing no registry holds", not inside the shape requirement
+(36 F4).
 
 ### D8 — Closes need no approval; a seller's own create approves its terms
 
@@ -616,6 +662,7 @@ candidates and finds approvals in the database.
   | The candidate's current digest | Recorded, or already recorded; both succeed, and repeating changes nothing |
   | A derivation key no candidate derives and no listing holds | Refused, `candidate_unknown` |
   | A key whose candidate cannot be derived now: its site's projection not held, its declaration unreadable, or its payload unbuildable | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded against terms the route could not check |
+  | A key whose candidate or listing the gate holds, `settlement_mechanism_unknown` or `dispute_authorities_unread` (D4), whatever digest the request gives | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded, and no outage-shaped digest is named as current (36 F2) |
   | A digest not of the form `sha256:` and 64 lowercase hexadecimal digits | Refused, `terms_digest_malformed` |
   | A well-formed digest that is not the current one, including one under an earlier document version | Refused, `terms_digest_stale`, naming the current digest |
 
@@ -632,8 +679,9 @@ candidates and finds approvals in the database.
   long with a site whose projection stays unheld.
 
 - **The list route's outcomes.** It reports, per site, the approvals and the candidates
-  awaiting one. A site whose derivation failed is reported as failed, with its reason,
-  never as an empty list.
+  awaiting one, and each candidate or listing the gate holds as held, with its hold's
+  reason (36 F2). A site whose derivation failed is reported as failed, with its
+  reason, never as an empty list.
 - Recording an approval wakes the publication loop, as a projection change does; while
   the lifecycle loops are held, the approval waits for a stepped cycle or a resume.
 
@@ -693,13 +741,19 @@ Two rounds:
   other options while a pending change still waits (26 F3); a listing with one ready
   and one unknown mechanism and a rate change pending reports the hold and no awaiting
   entry until the unknown mechanism answers, and a new candidate with an unknown
-  admissible mechanism is held, not offered for approval (26 F2); a carried paused
-  successor whose changed terms are approved, or whose option is withdrawn, is
-  refreshed locally and published only on its seller's resume, at the refreshed terms,
-  in either mode (26 F4); the epoch raised before a withdrawal's listing write leaves,
-  after a crash between them, no earlier approval able to re-add the option (26 F1);
-  and with a retention limit set, an earlier epoch's approval past it is pruned while a
-  current-epoch one is kept (26 F5).
+  admissible mechanism is held, not offered for approval (26 F2); with
+  `use_registry_dispute_authorities` on, a registry read failing while a rate change is
+  pending reports the hold as `dispute_authorities_unread` and no awaiting entry until
+  the registry is read (36 F1); approving a held candidate is refused as retryable
+  `candidate_unavailable` naming its hold, records nothing, and the list route reports
+  it held (36 F2); a carried paused successor, and a listing its seller created paused,
+  whose changed terms are approved, or whose option is withdrawn, is refreshed locally
+  and published only on its seller's resume, at the refreshed terms, in either mode
+  (26 F4; 36 F4); the epoch raised before a withdrawal's listing write leaves, after a
+  crash between them, no earlier approval able to re-add the option (26 F1); and with a
+  retention limit set, an earlier epoch's approval is pruned once its key's latest
+  withdrawal is past the limit, an old earlier-epoch approval behind a recent
+  withdrawal is kept, and a current-epoch one is always kept (26 F5; 36 F3).
 - **Round 2, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).

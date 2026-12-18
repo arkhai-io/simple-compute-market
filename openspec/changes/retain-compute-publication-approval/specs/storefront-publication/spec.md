@@ -273,10 +273,9 @@ The carry-over MUST be idempotent. A successor it binds MUST hold its predecesso
 published terms exactly, and those are its approved terms: where the storefront's
 publication approval is `operator`, it MUST be published at them only on its seller's
 explicit resume or reopen, never by a publication cycle, and a term of its source that
-differs from them MUST await a publication approval of its own. In either mode, a
-publication cycle that refreshes a paused VM listing no registry holds MUST write the
-listing's refreshed terms locally and MUST NOT publish it; its seller's resume MUST
-publish its stored terms. An open, unpaused
+differs from them MUST await a publication approval of its own. A carried paused
+successor is refreshed by a cycle as the requirement that a cycle never publishes a
+paused VM listing no registry holds governs. An open, unpaused
 listing bound before shapes has no carried successor: its equivalent shape derives under
 a key no listing holds and, in `operator` mode, awaits approval like any new candidate.
 
@@ -613,16 +612,24 @@ with published listings, MUST therefore keep those listings published at their s
 terms with no approval recorded for them.
 
 Approvals MUST be retained by time as `[capacity].publication_approval_retention_seconds`
-configures: with a limit, the publication cycle MUST prune only approvals older than it
-whose epoch is earlier than their key's current one, and MUST NOT prune an approval of
-the key's current epoch; absent, every approval MUST be kept. A key's withdrawal epoch
-and its no-option close mark MUST NOT be pruned.
+configures: with a limit, the publication cycle MUST prune only approvals whose epoch
+is earlier than their key's current one, and only once the key's latest withdrawal is
+older than the limit, measuring an approval's age from that withdrawal and never from
+when it was approved; it MUST NOT prune an approval of the key's current epoch; absent,
+every approval MUST be kept. A key's withdrawal epoch and its no-option close mark MUST
+NOT be pruned.
 
 #### Scenario: Approvals past their retention
 
-- **GIVEN** a storefront in `operator` mode with a retention limit, holding for one key an approval of an earlier epoch and an approval of its current epoch, both older than the limit
+- **GIVEN** a storefront in `operator` mode with a retention limit, holding for one key an approval of an earlier epoch and an approval of its current epoch, both approved before the limit, and the key's latest withdrawal older than the limit
 - **WHEN** a publication cycle runs
 - **THEN** the earlier epoch's approval is pruned, the current epoch's approval is kept, and the key's withdrawal epoch is unchanged
+
+#### Scenario: A recent withdrawal keeps an old approval
+
+- **GIVEN** a storefront in `operator` mode with a retention limit, holding for one key an earlier epoch's approval given before the limit, and the key's latest withdrawal more recent than the limit
+- **WHEN** a publication cycle runs
+- **THEN** the earlier epoch's approval is kept
 
 #### Scenario: An approval is repeated
 
@@ -675,8 +682,14 @@ listing MUST be held at its approved terms less any ruled-out options: no change
 MUST be reported awaiting approval or applied, and its site's derivation MUST report
 the hold as `settlement_mechanism_unknown`. A candidate under a key no listing holds
 any of whose admissible mechanisms is unknown MUST be held and reported the same way,
-and MUST NOT be reported awaiting approval, so that no terms digest offered for approval
-depends on whether a dependency could be reached.
+and MUST NOT be reported awaiting approval.
+
+Where `use_registry_dispute_authorities` is on and a registry the storefront publishes
+through is unread, a published listing, or a candidate under a key no listing holds,
+any of whose approved or admissible options carries dispute authorities MUST be held in
+the same way, its ruled-out options still withdrawn, and its site's derivation MUST
+report the hold as `dispute_authorities_unread`. So no terms digest offered for
+approval depends on whether a dependency could be reached.
 
 A close MUST NOT need approval: a withdrawn source, a candidate whose
 configuration admits no settlement option, an identity or backing change,
@@ -746,6 +759,12 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 - **WHEN** a new candidate in `operator` mode has one ready and one unknown admissible mechanism
 - **THEN** it is held and reported as `settlement_mechanism_unknown`, not as awaiting approval, until the unknown mechanism answers
 
+#### Scenario: A change waits out an unread registry
+
+- **GIVEN** an approved listing in `operator` mode with `use_registry_dispute_authorities` on, whose options carry a registry's recommended dispute authorities, and whose asking rate has changed
+- **WHEN** the storefront restarts while that registry's descriptor cannot be read, publication cycles run, and then a re-read succeeds
+- **THEN** each cycle before the re-read reports the listing held as `dispute_authorities_unread`, with no entry awaiting approval and its approved authorities kept, and after it the rate change is reported awaiting approval at a digest carrying the recommended authorities
+
 #### Scenario: A rate treatment is withdrawn from the servicing declaration
 
 - **GIVEN** an approved listing in `operator` mode offering a rate option whose treatment is `returned` and a once option, through a ready mechanism, with an asking-rate change awaiting approval
@@ -785,13 +804,17 @@ answers, and MUST:
 - refuse a key whose candidate cannot be derived now — its site's projection not held,
   its declaration unreadable, or its payload unbuildable — as the retryable
   `candidate_unavailable`, naming the reason, and record nothing;
+- refuse a key whose candidate or listing is held, as `settlement_mechanism_unknown` or
+  `dispute_authorities_unread`, whatever digest the request gives, as the retryable
+  `candidate_unavailable`, naming the hold's reason, and record nothing;
 - refuse a digest not of the form `sha256:` and 64 lowercase hexadecimal digits as
   `terms_digest_malformed`;
 - refuse a well-formed digest that is not the current one as `terms_digest_stale`,
   naming the current digest.
 
-The list route MUST report approvals and candidates per site, and MUST report a site
-whose derivation failed as failed, with its reason, never as having no candidates. `market-storefront publish approve` and `bare-metal-storefront publish
+The list route MUST report approvals and candidates per site, MUST report each
+candidate or listing that is held as held, with its hold's reason, and MUST report a
+site whose derivation failed as failed, with its reason, never as having no candidates. `market-storefront publish approve` and `bare-metal-storefront publish
 approve` MUST record an approval through those routes, signed with the operator's
 administrator credential, and MUST open no database. A recorded approval MUST wake the
 publication loop; while the lifecycle loops are held it MUST wait for a stepped cycle
@@ -806,6 +829,12 @@ or a resume.
 
 - **WHEN** an operator approves a candidate whose site's projection the storefront does not hold
 - **THEN** the approval is refused as retryable `candidate_unavailable`, naming the site, and nothing is recorded
+
+#### Scenario: An operator approves a held candidate
+
+- **GIVEN** a new candidate in `operator` mode held as `settlement_mechanism_unknown`, one ready and one unknown admissible mechanism
+- **WHEN** an operator approves its derivation key at any well-formed digest, and then lists approvals
+- **THEN** the approval is refused as retryable `candidate_unavailable`, naming `settlement_mechanism_unknown`, no digest is named as current, nothing is recorded, and the list reports the candidate held with that reason
 
 #### Scenario: An operator approves an unmatched key while a site fails
 
@@ -837,3 +866,17 @@ or a resume.
 
 - **WHEN** an operator approves a candidate while the lifecycle loops are held
 - **THEN** nothing is published until an operator steps a publication cycle or resumes the loops
+
+### Requirement: A cycle never publishes a paused VM listing no registry holds
+
+In either publication approval mode, a VM publication cycle that refreshes a paused
+listing no registry holds — a listing its seller created paused, or a carried paused
+successor — to approved terms, or by the withdrawal of a settlement option the
+storefront rules out, MUST write the listing's refreshed terms locally and MUST NOT
+publish it to any registry. Its seller's resume MUST publish its stored terms.
+
+#### Scenario: A listing created paused is refreshed before its resume
+
+- **GIVEN** a VM listing its seller created paused, which no registry holds
+- **WHEN** its source's asking rate changes, in `automatic` mode or in `operator` mode once an operator approves the new digest, and publication cycles run before its seller resumes it
+- **THEN** each cycle refreshes the listing locally and publishes it to no registry, and on the seller's resume it is published at its refreshed terms
