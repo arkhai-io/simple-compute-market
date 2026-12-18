@@ -28,19 +28,24 @@ existing deals serviced.
 - **Approvals are durable and separate from listings.** An approval is a row keyed by
   derivation key and terms digest, recording who approved and when; a stored listing
   is its own approved baseline, because every way a row comes to be stored approves its
-  terms, so the migration adds a table and backfills nothing (D3). A repeated approval or a lost publication response publishes nothing twice,
+  terms, so the migration adds tables and backfills nothing. Approvals are scoped to a
+  key's withdrawal epoch, so a withdrawn settlement option, or a listing closed for
+  having none, returns only on a fresh approval (D3). A repeated approval or a lost publication response publishes nothing twice,
   through the existing local-record-first rule and registry convergence (D9).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
   without approval, as withdrawals and seller closes are, while adding an option needs
-  approval; deal servicing is untouched (D4, D8).
+  approval; each domain classifies every approved option's mechanism on its own, so an
+  unreachable one is kept while a ruled-out one is withdrawn; deal servicing is
+  untouched (D4, D8).
 - **The operator previews, then approves.** The preview reports each candidate
   awaiting approval with its identity, terms and digest; `publish approve
   <derivation-key> --terms <digest>`, signed with the operator's existing
   administrator credential, records the approval and wakes the publication loop, and
   refuses an unknown key, an underivable candidate, a malformed digest and a stale one
-  each with its own code;
+  each with its own code, an unmatched key being retryable while any site's derivation
+  fails;
   system status reports the mode and every candidate awaiting approval (D10, D11).
 - **The gate is the publication kit's.** `kit/capacity-publication` owns the store,
   the gate, the routes and the status entries; each domain supplies only its
@@ -83,7 +88,11 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   their carried terms only on their seller's resume or reopen, and a changed term of
   either awaits approval.
 - A settlement option the configuration rules out is withdrawn without approval while
-  the listing's other pending change still waits.
+  the listing's other pending change still waits; a seller's own removal of an option
+  or a rate awaits approval.
+- A withdrawn option whose mechanism returns, and a listing closed for having no option,
+  publish again only on a fresh approval, while an availability close reopens without
+  one.
 
 ## Non-Goals
 

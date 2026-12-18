@@ -8,8 +8,10 @@ list approvals, and the `awaiting_approval` status entries MUST be owned by the
 storefront-side capacity and publication kit. A composing domain MUST contribute only a
 hook returning a candidate's identity-and-terms document and its terms digest, built from
 the domain's own listing comparison, and the same document for a listing's approved terms
-less the settlement options the storefront now rules out, and MUST NOT keep an approval record, gate, or route
-of its own. The kit MUST NOT read the document's fields. The lifecycle pause and a
+less the settlement options the storefront now rules out, classifying the mechanism of
+each approved option on its own as kept, ruled out or unknown from the storefront's
+configuration and the mechanism's readiness, and MUST NOT keep an approval record,
+withdrawal epoch, gate, or route of its own. The kit MUST NOT read the document's fields. The lifecycle pause and a
 listing's pause MUST NOT carry approval.
 
 #### Scenario: Both compute storefronts gate through the kit

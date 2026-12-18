@@ -111,13 +111,26 @@ amended it; each amendment names its finding.
 coordinator, which applies the owner's rule for routine reviewer recommendations
 (workflow log seq 22–35).
 
+The design review `18-design` was triaged against the amended design, and its
+findings amended it in turn, each settled as recommended on the owner's word relayed
+by the coordinator under the same rule (workflow log seq 41–51):
+- 18 F1 settles how the approve route answers an unmatched key while a site's
+  derivation fails (D10).
+- 18 F2 scopes approvals to a key's withdrawal epoch, so a withdrawn option or a
+  listing closed for having none returns only on a fresh approval (D3, D4, D8).
+- 18 F4 settles the domain hook's per-mechanism classification of approved options
+  (D4).
+- 18 F3 brings the delta's general gate clauses and rate removal into line with D4's
+  withdrawal (D1).
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
 or `operator`. Absent, it is `automatic`: publication runs as the released storefronts
 run it. In `operator` mode no new listing is published, and no changed term of sale
 is applied to a published listing, until an operator has approved its exact terms
-(D2–D4). A value other than the two refuses startup, as the storefront's other
+(D2–D4), except the withdrawal of a settlement option the storefront rules out, which
+needs no approval (D4; 18 F3). A value other than the two refuses startup, as the storefront's other
 unpublishable configuration does. System status reports the mode in force.
 
 New self-service storefronts set `operator` explicitly: the seller quickstarts and the
@@ -159,13 +172,16 @@ Alternatives rejected:
 A publication approval names a candidate's derivation key and a terms digest: a
 SHA-256 digest over the canonical JSON of the identity and term fields the domain's
 own listing comparison names. A material change is exactly what that comparison
-reports, with one exception, D4's withdrawal of a ruled-out settlement option:
+reports, with two exceptions, both D4's: the withdrawal of a ruled-out settlement
+option, which needs no approval, and the reopening of a listing closed for having no
+option, which does:
 
 | Change | Comparison | Approval |
 |---|---|---|
 | A new derivation key, a new shape included | no listing under the key | required |
 | A term of sale changes, such as the asking rate | `terms_differ` | required for the new digest |
 | A backed listing is leased, freed and reopens with the same terms | reopen, unchanged terms | none |
+| A withdrawn option's mechanism returns, or a listing closed for having no option reopens | `terms_differ`, or reopen | required, of the key's current withdrawal epoch (D3, D4) |
 | A listing is refreshed only to disclose its binding's backing | `backing_undisclosed` | none |
 | The publisher principal rotates | unchanged | none |
 | An identity change under an existing key, or a backing change | closes | none (D8) |
@@ -241,14 +257,38 @@ digest, recording the administrator subject that approved it and when:
 CREATE TABLE publication_approvals (
   derivation_key TEXT NOT NULL,
   terms_digest   TEXT NOT NULL,
+  epoch          INTEGER NOT NULL,
   approved_by    TEXT NOT NULL,
   approved_at    TEXT NOT NULL,
-  PRIMARY KEY (derivation_key, terms_digest)
+  PRIMARY KEY (derivation_key, terms_digest, epoch)
+);
+CREATE TABLE publication_withdrawals (
+  derivation_key TEXT PRIMARY KEY,
+  epoch          INTEGER NOT NULL,
+  closed         INTEGER NOT NULL,  -- 1 while a no-option close awaits a fresh approval
+  withdrawn_at   TEXT NOT NULL
 );
 ```
 
+**Approvals are scoped to a withdrawal epoch (18 F2).** Each derivation key has a
+withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
+- In operator mode, each withdrawal of a ruled-out settlement option (D4) raises the
+  key's epoch, in the transaction that writes the listing: a refresh to the approved
+  terms less the ruled-out options, and a close as `no_settlement_option`, which also
+  sets `closed`.
+- An approval records the epoch it was made in, and the gate honours only approvals of
+  the key's current epoch. Earlier rows stay as the record of who approved what.
+- So a withdrawn option that returns, whose digest is one approved before the
+  withdrawal, needs a fresh approval, recorded as a new row.
+- A listing whose key is marked `closed` reopens only on an approval of the current
+  epoch, and the mark clears when it reopens. A listing reconciliation closed for
+  availability is not marked, and reopens at unchanged terms without approval, as D2's
+  table says.
+- Automatic mode never raises an epoch.
+
 Pending candidates are not stored: each cycle derives them, reports them (D11) and
-holds them back. Approving is an idempotent insert; repeating it changes nothing. The
+holds them back. Approving is an idempotent insert within an epoch; repeating it
+changes nothing. The
 approve route refuses a digest that differs from the candidate's latest derivation,
 and the cycle's own check at publish, refresh and reopen is the guard, so an approval
 that races a terms change still publishes nothing stale. A failed publication consumes
@@ -263,8 +303,10 @@ A stored listing is its own approved baseline, because of how a row comes to be 
 - a seller's own create (D8);
 - VM's pre-shape carry-over, which copies a published predecessor's terms exactly (D2).
 
-A never-approved candidate is therefore one with no listing under its key. The
-migration adds the table only, with no backfill, and
+A never-approved candidate is therefore one with no listing under its key. A stored
+listing's terms are its baseline, but a listing closed for having no settlement option
+returns only on a fresh approval, as the withdrawal epoch above requires. The
+migration adds the two tables only, with no backfill, and
 switching a storefront from `automatic` to `operator` needs none either. Which
 migration chain carries the table — core's, or each storefront's until
 `unify-vm-and-bare-metal-storefronts` merges them — is planning's.
@@ -288,6 +330,13 @@ Alternatives rejected:
   would come to publish.
 - *The listing `paused` flag.* It has two meanings today and publication does not read
   it (Context).
+- *Revoking a key's approvals on a withdrawal (18 F2).* A listing stored by automatic
+  mode or a seller's create has no row to revoke, so a no-option close still needs the
+  epoch's `closed` mark, and re-approving a revoked digest either loses the first
+  approval's record or needs the epoch's key anyway.
+- *Letting a withdrawn option return at a digest approved before (18 F2).* It needs no
+  state, but reverses the owner's condition on 09 F4 that a re-added option needs
+  approval.
 
 ### D4 — An approved listing keeps its approved terms while a change waits
 
@@ -301,23 +350,39 @@ never approved automatically.
 
 **A ruled-out settlement option is withdrawn without approval (09 F4).** Some
 settlement options of a listing's approved terms may be ruled out: by the storefront's
-configuration, or by a mechanism's readiness, as the classification `RefusedCandidates`
-makes per mechanism. The cycle withdraws those options without approval, as D8
-withdraws a source.
+configuration, or by a mechanism's readiness. The cycle withdraws those options without
+approval, as D8 withdraws a source.
 
 - The listing is refreshed in place to its approved terms less those options. It keeps
   every other approved term and every other option, and any other pending change still
   waits for its own approval.
 - When no option remains, the listing closes as `no_settlement_option`, as today.
+- Each withdrawal raises the key's withdrawal epoch (D3; 18 F2).
 - Adding an option is a new term and needs approval. That includes re-adding one whose
-  mechanism became ready again.
+  mechanism became ready again, and reopening a listing closed for having no option,
+  even at a digest approved before the withdrawal (18 F2).
 - A mechanism that is only unknown, because its chain or service could not be reached,
-  rules nothing out: the listing is held at its last terms, as today.
+  rules nothing out: its option is kept, and with no option ruled out the listing is
+  held at its last terms, as today.
 - Accepted deals and their obligations are serviced under the terms they were accepted
   on.
 
-Each domain's hook therefore also builds "the approved terms less the ruled-out
-options", and its terms document and digest, so the kit stays schema-opaque. The
+**The domain hook classifies each approved option (18 F4).** A fresh derivation cannot
+tell a ruled-out option from an unknown one: the payload builder drops both whenever a
+peer is ready (`publication_artifacts` compiles only ready mechanisms), and
+`RefusedCandidates` sees a candidate only once no option remains. So each domain's hook
+takes the listing's stored approved terms with the current configuration and each
+mechanism's `MechanismReadiness`, and classifies the mechanism of every approved option:
+
+- **ruled out** — not composed, not configured or not enabled, or unready with any
+  blocker other than a reachability one: a configuration or authority blocker rules a
+  mechanism out, since reaching a dependency would not clear it;
+- **unknown** — unready with only reachability blockers (`MechanismReadiness.unknown`);
+- **kept** — ready.
+
+Each mechanism is judged on its own: an unknown one keeps its option while a separately
+ruled-out one is withdrawn. The hook returns the approved terms less the ruled-out
+options, as a terms document with its digest, so the kit stays schema-opaque. The
 refreshed listing is its own baseline (D3).
 
 ```json
@@ -348,6 +413,9 @@ Alternatives rejected:
   settlement recheck keeps settlement state safe, but buyers would meet refusals for
   an option automatic mode would already have withdrawn. Replaced on 09 F4.
 - *Refresh changed terms without approval.* D2 requires approval for `terms_differ`.
+- *Classify the mechanisms in the payload builder's result (18 F4).* It reuses one
+  derivation, but widens the runner's result every cycle reads, and must still be
+  matched against the stored approved options the narrowing applies to.
 
 ### D5 — The seller quickstarts change in the last round, after #427
 
@@ -401,7 +469,9 @@ configuration admits, an identity or backing change, reconciliation's availabili
 close, the `retire_unheld` sweep, and a seller's close all happen as they do today. A
 seller's own listing create approves the terms it states, because the seller submits
 them explicitly. A seller's reopen of a listing they closed reopens it at its stored,
-approved terms; a pending change of its terms still waits for its own approval.
+approved terms; a pending change of its terms still waits for its own approval. A
+listing closed for having no settlement option is not reopened at unchanged terms as
+an availability close is: it needs a fresh approval (D3, D4; 18 F2).
 
 Rationale. Withdrawal must never wait on an operator, and the storefront's durable
 seller close is unchanged. A reopen does not show the seller any changed terms, so it
@@ -438,6 +508,18 @@ candidates and finds approvals in the database.
   | A key whose candidate cannot be derived now: its site's projection not held, its declaration unreadable, or its payload unbuildable | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded against terms the route could not check |
   | A digest not of the form `sha256:` and 64 lowercase hexadecimal digits | Refused, `terms_digest_malformed` |
   | A well-formed digest that is not the current one, including one under an earlier document version | Refused, `terms_digest_stale`, naming the current digest |
+
+  **An unmatched key while a site fails (18 F1).** A derivation key is a fixed-size
+  hash of its site and source (`build_storefront_derivation_key`), so the route cannot
+  tell which site an unmatched key would come from. A key a listing holds is judged
+  against that listing's site alone. A key that no derived candidate and no listing
+  matches is refused as the retryable `candidate_unavailable`, naming every site whose
+  derivation failed and its reason, whenever any configured site's derivation failed in
+  that request; it is `candidate_unknown` only when every site derived. A mistyped key
+  during an outage therefore reads as retryable, and becomes `candidate_unknown` once
+  the site recovers. The rejected alternative, a site locator on the request, would be
+  more precise but enlarges the route and both CLIs; revisit it if storefronts run for
+  long with a site whose projection stays unheld.
 
 - **The list route's outcomes.** It reports, per site, the approvals and the candidates
   awaiting one. A site whose derivation failed is reported as failed, with its reason,
@@ -488,7 +570,15 @@ Two rounds:
   seller-closed successor publish at their carried terms only on their seller's resume
   or reopen, and a changed term of either awaits approval (09 F1); a ruled-out
   settlement option is withdrawn without approval while another pending change waits
-  (09 F4); and the approve route returns each of its refusal codes (09 F3).
+  (09 F4); and the approve route returns each of its refusal codes (09 F3), an
+  unmatched key while a site's derivation fails included (18 F1); a withdrawn option
+  whose mechanism becomes ready again, and a listing closed for having no option whose
+  mechanism returns, each publish only on a fresh approval, even of a digest approved
+  before the withdrawal, while an availability close reopens at unchanged terms without
+  one (18 F2); a listing with one unknown mechanism and one ruled-out mechanism keeps
+  the first option and loses the second (18 F4); and a seller's removal of a declared
+  rate or option awaits approval while the configuration's ruling out of the same
+  option withdraws it (18 F3).
 - **Round 2, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).

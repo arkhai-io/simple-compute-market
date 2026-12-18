@@ -445,7 +445,9 @@ retaining its identity and derivation key; where the storefront's publication ap
 is `operator`, the refresh MUST wait for a publication approval of the new terms, the
 listing keeping its approved rate meanwhile. Removing the rate that applies to a
 listing MUST refresh it without an asking rate; it remains discoverable and becomes
-absent from rate-bounded queries.
+absent from rate-bounded queries. Where the storefront's publication approval is
+`operator`, that refresh MUST likewise wait for a publication approval of the new
+terms, the listing keeping its approved rate meanwhile.
 
 A rate change MUST NOT close a listing and publish it under a new identity.
 
@@ -475,6 +477,13 @@ A rate change MUST NOT close a listing and publish it under a new identity.
   refreshed carrying the new rate under its existing identity once an operator approves
   its digest
 
+#### Scenario: A seller removes a declared rate in operator mode
+
+- **WHEN** the entry pricing a published shape is removed and the storefront's
+  publication approval is `operator`
+- **THEN** the listing keeps its approved rate and is reported awaiting approval, and is
+  refreshed without an asking rate once an operator approves its digest
+
 ## ADDED Requirements
 
 ### Requirement: A compute storefront's publication approval is configured
@@ -484,7 +493,9 @@ whose value is `automatic` or `operator`, and MUST treat an absent key as `autom
 A storefront whose value is neither MUST refuse to start, naming the key. In
 `automatic`, publication MUST run as it runs without the key. In `operator`, no new
 listing MUST be published, and no changed term of sale MUST be applied to a published
-listing, until a publication approval of its exact terms exists. System status MUST
+listing, until a publication approval of its exact terms exists, except the withdrawal
+of a settlement option the storefront rules out, which the requirement that an approved
+listing keeps its approved terms while a change awaits approval governs. System status MUST
 report the mode in force. The API-credit storefront has no such setting.
 
 A seller's own listing create MUST be published as it is today in either mode, its
@@ -521,13 +532,22 @@ then matches no candidate, which is reported awaiting approval at its new digest
 In `operator` mode a candidate under a derivation key no listing holds, the
 shape-bearing successor of an open, unpaused listing bound before shapes included, MUST
 await an approval of its current digest. A published listing whose comparison reports `terms_differ` MUST await
-an approval of its new digest before the change is applied. A reopen whose terms are
-unchanged, a refresh that only discloses the binding's backing, and a change no term
-field reports, such as a rotation of the publisher principal, MUST need no approval.
+an approval of its new digest before the change is applied, except the withdrawal of a
+settlement option the storefront rules out, which MUST need no approval. A reopen whose
+terms are unchanged, a refresh that only discloses the binding's backing, and a change
+no term field reports, such as a rotation of the publisher principal, MUST need no
+approval; a listing closed for having no settlement option MUST NOT reopen without an
+approval.
+
+Each derivation key MUST have a withdrawal epoch, which each withdrawal of a ruled-out
+settlement option in `operator` mode MUST raise in the transaction that writes the
+listing. An approval MUST record the epoch it was made in, and only an approval of the
+key's current epoch MUST authorize publication.
 
 An approval whose digest is not the candidate's current digest MUST be refused, naming
 the current digest, and a cycle MUST publish or apply only terms whose digest an
-approval names.
+approval of the key's current epoch names, or a listing's approved terms less the
+settlement options the storefront rules out.
 
 #### Scenario: An operator approves the previewed terms
 
@@ -559,10 +579,12 @@ approval names.
 ### Requirement: Publication approvals are durable and idempotent
 
 A publication approval MUST be recorded in the storefront's database, keyed by
-derivation key and terms digest, with the administrator subject that approved it and
-when, before the request is answered. Recording an approval MUST NOT publish anything;
-the publication cycle publishes. Repeating an approval MUST change nothing, and a
-publication that fails MUST leave its approval in place. A storefront MUST NOT store
+derivation key, terms digest and withdrawal epoch, with the administrator subject that
+approved it and when, before the request is answered. Recording an approval MUST NOT
+publish anything; the publication cycle publishes. Repeating an approval within an
+epoch MUST change nothing; an approval of the same digest in a later epoch MUST be
+recorded as a new approval, and an earlier epoch's approvals MUST be kept as the record
+of who approved what. A publication that fails MUST leave its approval in place. A storefront MUST NOT store
 pending candidates: each cycle derives them. A listing stored by the storefront MUST be
 its own approved baseline: a listing is stored only by a publication its mode admitted,
 a refresh to approved terms or a withdrawal of a ruled-out settlement option, a seller's
@@ -598,10 +620,21 @@ A settlement option of a listing's approved terms that the storefront's configur
 a mechanism's readiness now rules out MUST be withdrawn without approval: the listing
 MUST be refreshed in place to its approved terms less those options, keeping every other
 term and option, while any other pending change still awaits its own approval, and it
-MUST close as having no settlement option when none remains. Adding an option, including
-one whose mechanism became ready again, MUST await approval. A mechanism that is only
-unknown rules nothing out, and its listing MUST be held at its last terms. Accepted deals
-MUST be serviced under the terms they were accepted on.
+MUST close as having no settlement option when none remains. Each such withdrawal MUST
+raise the key's withdrawal epoch. Adding an option, including one whose mechanism became
+ready again, and reopening a listing closed for having no settlement option MUST await
+an approval of the key's current epoch, even of a digest approved before the withdrawal.
+A listing reconciliation closed for availability MUST reopen at unchanged terms without
+approval.
+
+Each domain's publication hook MUST classify the mechanism of every option of a
+listing's stored approved terms on its own: ruled out when the storefront does not
+compose, configure or enable it, or when it is unready with any blocker other than a
+reachability blocker; unknown when it is unready with reachability blockers only; kept
+when it is ready. A ruled-out mechanism's option MUST be withdrawn; an unknown
+mechanism rules nothing out and its option MUST be kept, so a listing with no option
+ruled out MUST be held at its last terms. Accepted deals MUST be serviced under the
+terms they were accepted on.
 
 A close MUST NOT need approval: a withdrawn source, a candidate whose
 configuration admits no settlement option, an identity or backing change,
@@ -637,15 +670,33 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 - **WHEN** the storefront's configuration rules out the Arkhai payment mechanism
 - **THEN** the next cycle refreshes the listing to its approved terms without the Arkhai payment option and without the new rate, and the rate change is still reported awaiting approval
 
+#### Scenario: A seller removes an option the storefront still admits
+
+- **GIVEN** an approved listing in `operator` mode offering an Alkahest escrow option and an Arkhai payment option
+- **WHEN** its seller removes the Arkhai payment option from its declaration while the storefront's configuration and the mechanism's readiness still admit it
+- **THEN** the listing keeps the Arkhai payment option and the change is reported awaiting approval, whereas the configuration ruling the same mechanism out would withdraw the option at once
+
 #### Scenario: A ruled-out mechanism becomes ready again
 
-- **WHEN** a mechanism whose option was withdrawn becomes ready again in `operator` mode
-- **THEN** the option's return is reported awaiting approval, and the listing is not refreshed to carry it until an operator approves its digest
+- **GIVEN** a listing approved at digest D in `operator` mode, one of whose options was then withdrawn
+- **WHEN** the option's mechanism becomes ready again, so that the candidate's digest is D once more
+- **THEN** the option's return is reported awaiting approval, the approval recorded at D before the withdrawal authorizes nothing, and the listing is refreshed to carry it only once an operator approves D again
+
+#### Scenario: A listing closed for having no option reopens
+
+- **GIVEN** a listing in `operator` mode closed because every option it offered was ruled out
+- **WHEN** a mechanism of its stored terms becomes ready again
+- **THEN** the listing is reported awaiting approval and reopens only once an operator approves its digest, while a listing closed for availability reopens at unchanged terms without approval
 
 #### Scenario: A mechanism is unknown
 
 - **WHEN** a listing's settlement mechanism cannot be reached in `operator` mode
 - **THEN** the listing is held at its last terms and no option is withdrawn
+
+#### Scenario: One mechanism is unknown and another is ruled out
+
+- **WHEN** one of an approved listing's mechanisms in `operator` mode reports only reachability blockers and another is ruled out by a configuration blocker
+- **THEN** the next cycle refreshes the listing to its approved terms without the ruled-out option, keeping the unknown mechanism's option
 
 #### Scenario: A candidate cannot be built
 
@@ -665,10 +716,13 @@ of one derivation key at one digest and that list approvals and the candidates
 awaiting one. The approve route MUST derive the candidate's current terms before it
 answers, and MUST:
 
-- record the approval of the current digest, and succeed without change when it is
-  already recorded;
-- refuse a derivation key that no candidate derives and no listing holds as
-  `candidate_unknown`;
+- record the approval of the current digest in the key's current withdrawal epoch, and
+  succeed without change when it is already recorded in that epoch;
+- judge a key a listing holds against that listing's site alone;
+- refuse a derivation key that no candidate derives and no listing holds as the
+  retryable `candidate_unavailable`, naming every site whose derivation failed and its
+  reason, when any configured site's derivation failed in that request, and otherwise
+  as `candidate_unknown`;
 - refuse a key whose candidate cannot be derived now — its site's projection not held,
   its declaration unreadable, or its payload unbuildable — as the retryable
   `candidate_unavailable`, naming the reason, and record nothing;
@@ -694,9 +748,14 @@ or a resume.
 - **WHEN** an operator approves a candidate whose site's projection the storefront does not hold
 - **THEN** the approval is refused as retryable `candidate_unavailable`, naming the site, and nothing is recorded
 
+#### Scenario: An operator approves an unmatched key while a site fails
+
+- **WHEN** an operator approves a derivation key that no derived candidate and no listing matches while one configured site's derivation fails
+- **THEN** the approval is refused as retryable `candidate_unavailable`, naming the failed site and its reason, and nothing is recorded
+
 #### Scenario: An operator approves an unknown key or a malformed digest
 
-- **WHEN** an operator approves a derivation key no candidate derives and no listing holds, or gives a digest that is not `sha256:` and 64 hexadecimal digits
+- **WHEN** every configured site derives and an operator approves a derivation key no candidate derives and no listing holds, or gives a digest that is not `sha256:` and 64 hexadecimal digits
 - **THEN** the approval is refused as `candidate_unknown` or `terms_digest_malformed` respectively, and nothing is recorded
 
 #### Scenario: An approval predates a terms-document version
