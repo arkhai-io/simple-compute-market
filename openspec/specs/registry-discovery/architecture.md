@@ -317,13 +317,14 @@ per principal. Since the key travels outside the signature, a line names the key
 presented with a request the principal provably signed, not evidence a seller cannot
 dispute
 ([`adversarial-design.md`, "A party's own log is believed as far as others hold commitments over it"](../../../docs/guidance/engineering/adversarial-design.md#a-partys-own-log-is-believed-as-far-as-others-hold-commitments-over-it)).
-Writing the line at admission was rejected, as "admitted" is not "wrote": a key's
-refused attempt on another publisher's listing would read as a write of it, and an RFQ
-creation could not name its RFQ. So were an admission line and an outcome line both,
-two lines per write joined in every query; the admission core's signed-outcome hook,
-which fires for reads too and whose records do not hold the key; `key=value` pairs,
-whose quoting of free text is an encoding of its own; and a whole-line JSON handler,
-which would put two formats in one process's output.
+The line is not written at admission, as "admitted" is not "wrote": a key's refused
+attempt on another publisher's listing would read as a write of it, and an RFQ
+creation could not name its RFQ. Nor is it an admission line and an outcome line both,
+two lines per write joined in every query; nor does it come from the admission core's
+signed-outcome hook, which fires for reads too and whose records do not hold the key;
+nor is it written as `key=value` pairs, whose quoting of free text is an encoding of
+its own, or by a whole-line JSON handler, which would put two formats in one
+process's output.
 
 ## Publisher principal rotation
 
@@ -357,7 +358,7 @@ The read lays this evidence over the seller's published document, whose shape ad
 
 A compute listing's listing-level prices travel together in one top-level `pricing` object: the `asking_rate` that rate filters read, and, for a shape-priced listing, the `rate_structure` of resolved family rates its prices derive from, keyed directly by family. A settlement option's price stays with its option, and the capacity description carries no price. The compute specification declares the object and names no family; the registry stores and serves it like any admitted term and never names or calculates a rate, so a domain's rate vocabulary belongs to its publication codec and schema, never to registry storage.
 
-The specification refuses a price at its earlier locations, `listing_resource.asking_rate` and a top-level `rate_structure`, naming the replacement in the refusal, as it refuses its other retired names: admitted, a rate there would publish, store, and match no rate bound, and its seller would get no signal. Reading both locations was rejected, since it needs a precedence rule and temporary logic in every reader. Registries and storefronts therefore upgrade together: a storefront writing the earlier location is refused by a registry that requires `pricing`, visibly, and a registry that keeps only named carriers drops `pricing` with every other unnamed term. No publisher reads its registry's specification to adapt, which would be a new interface across every domain.
+The specification refuses a price at its earlier locations, `listing_resource.asking_rate` and a top-level `rate_structure`, naming the replacement in the refusal, as it refuses its other retired names: admitted, a rate there would publish, store, and match no rate bound, and its seller would get no signal. No reader reads both locations, since that would need a precedence rule and temporary logic in every reader. Registries and storefronts therefore upgrade together: a storefront writing the earlier location is refused by a registry that requires `pricing`, visibly, and a registry that keeps only named carriers drops `pricing` with every other unnamed term. No publisher reads its registry's specification to adapt, which would be a new interface across every domain.
 
 A buyer pricing a shape the listing does not offer reads `pricing.rate_structure` from the registry listing and can check it against the seller's publication evidence, so the registry is the carrier of the seller's own rates rather than an authority on them. Whether and how a buyer verifies before pricing is decided where the buyer's resize negotiation is built; no buyer reads the evidence today. A rebuilt row has no seller evidence to verify, and a buyer sees a local rate change only once its seller republishes.
 

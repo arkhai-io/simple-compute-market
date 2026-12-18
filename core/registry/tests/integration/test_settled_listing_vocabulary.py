@@ -53,9 +53,9 @@ class TestPublishAndQueryUnderTheSettledNames:
 
         assert fetched.listing_resource == _COMPUTE_LISTING_RESOURCE
         assert fetched.listing_resource["offering_mode"] == "vm"
-        # `ListingSummary` no longer carries the retired attribute at all, so
-        # a caller reading the old name fails loudly rather than silently
-        # receiving an empty shape.
+        # `ListingSummary` carries no `offer` attribute, so a caller reading
+        # the retired name fails loudly rather than silently receiving an
+        # empty shape.
         assert not hasattr(fetched, "offer")
 
     async def test_offering_mode_filter_reads_the_settled_path(

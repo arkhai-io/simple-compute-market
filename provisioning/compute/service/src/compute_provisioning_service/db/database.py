@@ -24,8 +24,8 @@ def create_db_engine(database_url: str, is_sqlite: bool) -> Engine:
         # File-backed: one connection per session. A single shared
         # connection (StaticPool) interleaves concurrent sessions'
         # transactions on one sqlite handle ("cannot commit - no
-        # transaction is active") — rare under the old request rates,
-        # but the capacity ledger's event-feed polling made it routine.
+        # transaction is active"), which the capacity ledger's event-feed
+        # polling makes routine.
         # SQLite's file lock serializes writers; the busy timeout keeps
         # contending sessions waiting instead of erroring.
         return create_engine(

@@ -8,7 +8,7 @@ floor should not matter once the floor release has run on it.
 The migrate commands do not hold to that. Each stateful service's chain adopts a
 database recording every migration ID that a *fresh* database built by the floor
 release (v0.3.0) records
-([`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup)).
+([`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"](../../../../docs/development/DEPLOYMENT_AND_CONFIG.md#migrations-at-startup)).
 Its classifier, `market_schema_migrations.engine.classify`, judges any other recorded
 ID *ahead*. A database that reached v0.3.0 by upgrading from an earlier release
 carries records that a fresh v0.3.0 database lacks, so it is refused. The guidance
@@ -40,7 +40,7 @@ this one release, which is not an acceptable remedy to repeat.
 
 The floor fixtures could not have caught it. Each is the schema and recorded IDs of a
 fresh database built by the floor release
-([`migration-chain-tests.md`](../../../docs/guidance/repository/migration-chain-tests.md),
+([`migration-chain-tests.md`](../../../../docs/guidance/repository/migration-chain-tests.md),
 "The floor fixture"). No test holds a database that reached the floor by upgrading.
 
 ## What Changes

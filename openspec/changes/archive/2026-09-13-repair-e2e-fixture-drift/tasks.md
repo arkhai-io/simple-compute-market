@@ -312,7 +312,7 @@ Every material decision classified, per the completion checklist:
 
 ## Inherited open questions
 
-Carried from [`provide-e2e-development-identities`](../archive/2026-09-12-provide-e2e-development-identities/),
+Carried from [`provide-e2e-development-identities`](../../archive/2026-09-12-provide-e2e-development-identities/),
 which deferred them deliberately. None blocked startup.
 
 - [ ] 6.1 `storefront.credits.toml` pins `ed25519 My6-jSfLcyOzpAHBwTtd1kvMwOEOzaHCtdEaA3eaheU`

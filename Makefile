@@ -746,12 +746,10 @@ check-time-reads: ## Fail on a direct wall-clock read (time.time, datetime.now, 
 # each must resolve on this branch, and an unresolvable one is a blocking defect
 # rather than a stale link.
 #
-# Rejects a tombstoned target as well as an absent one. The existence test
-# this replaces could not fail on a rename-to-tombstone -- the likeliest
-# broken citation in a renaming change -- because a tombstoned file still
-# exists on disk while its content is gone. The predicate is imported from
-# scripts/tombstones.py rather than reimplemented, so this check and the
-# prune utility cannot disagree about what a tombstone is.
+# A tombstoned target is refused as an absent one is: it still exists on disk
+# although its content is gone. The check imports the prune utility's predicate
+# from scripts/tombstones.py, so it refuses links to files the utility will
+# delete.
 #
 # Archived changes are excluded: they record what was true when archived. A
 # change runs this during its own closeout, while its citations are still

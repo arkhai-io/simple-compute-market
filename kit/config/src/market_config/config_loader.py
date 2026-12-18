@@ -67,10 +67,9 @@ class ChainConfig:
     :func:`chains_from_config` is keyed by this exact value, and listings
     advertise it in their ``accepted_escrows[].chain_name`` tuples.
 
-    Identity is no longer carried per-chain: after the pluggable-identity
-    refactor the storefront's identity is its EIP-191 wallet address,
-    advertised once at the registry layer and reused across every chain
-    it supports.
+    Identity is not carried per chain: the storefront's identity is its
+    EIP-191 wallet address, advertised once at the registry layer and reused
+    across every chain it supports.
     """
 
     name: str

@@ -147,8 +147,8 @@ class TestProjectedResourceUsage:
         assert usage.available == 5
 
     def test_a_derived_declarations_projection_is_read_as_live_availability(self):
-        """A host formerly projected from its host row (no ``available``)
-        now projects its declaration, which always reports availability.
+        """A projected declaration's reported availability wins over the member
+        lookup, and a row reporting none falls back to it.
         Built through the site's own projection so the row is the one the
         storefront receives: the reported figure is used, not a stale
         member lookup, and a present value is never mistaken for unknown."""

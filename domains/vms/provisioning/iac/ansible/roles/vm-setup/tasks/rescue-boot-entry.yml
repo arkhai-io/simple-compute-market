@@ -1,7 +1,7 @@
 ---
 # Install a boot entry that contends for no device.
 #
-# With binding applied at runtime, a wrong bind list no longer survives a
+# With binding applied at runtime, a wrong bind list does not survive a
 # reboot as an unreachable machine — the unit fails and the host stays up. This
 # entry covers the remaining case: a bind list that is wrong *and* correct
 # enough to take the host's network with it before anyone can intervene. From a

@@ -6,7 +6,7 @@ continued payment authorization: a rate part starts after provisioning and ends 
 an authority-recorded stop, at exhaustion, or at the agreed maximum term.
 
 The lifecycle foundation,
-[`agreed-evidence-and-early-termination`](../archive/2026-11-03-agreed-evidence-and-early-termination/),
+[`agreed-evidence-and-early-termination`](../../archive/2026-11-03-agreed-evidence-and-early-termination/),
 supplies the terms, the payment and dispute adapter boundary, the evidence stores
 and end service. This change completes its hosted payment adapter for rate parts
 and supplies both domains' presets and the seller notice command. The storefront's

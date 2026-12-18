@@ -230,9 +230,8 @@ class TestOrderPauseHelpers:
     async def test_load_listing_returns_paused_flag(self, db):
         """load_listing must surface the paused column.
 
-        Regression guard: load_listing previously omitted 'paused' from its
-        SELECT, so the controller always fell back to paused=False regardless
-        of what set_listing_paused had written.
+        The controller falls back to paused=False when the column is absent,
+        so the read must include the value written by set_listing_paused.
         """
         # Default: paused should be False
         row = await db.load_listing(listing_id="order-001")

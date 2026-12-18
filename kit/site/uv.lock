@@ -132,7 +132,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-site"
-version = "0.15.0"
+version = "0.15.1"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-eventing" },

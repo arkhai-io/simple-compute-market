@@ -17,9 +17,8 @@ Three sources of truth, in priority order:
    uses Base Sepolia internally. ``resolve_alkahest_address_config`` returns
    ``None`` for that case so the client takes the path it was designed for.
 
-The named-network constants used to live here (~270 lines of hand-copied
-addresses); the SDK now exposes them via ``DefaultExtensionConfig.for_chain``
-so we delete the duplicate.
+The SDK supplies the named-network addresses through
+``DefaultExtensionConfig.for_chain``; this module keeps no copy of them.
 """
 
 from __future__ import annotations

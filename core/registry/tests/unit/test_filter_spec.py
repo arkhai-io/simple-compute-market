@@ -254,8 +254,7 @@ def test_repo_default_spec_loads() -> None:
     spec = load_filter_spec()
     assert spec.version >= 1
     names = {f.name for f in spec.filters}
-    # Sanity: spec must cover the discovery axes the storefront used to
-    # mirror, otherwise we've regressed query reach.
+    # These filter declarations let buyers query all four discovery axes.
     assert {"gpu_model", "region", "ram_gb_min", "token"} <= names
     by_name = {declaration.name: declaration for declaration in spec.filters}
     assert by_name["ram_gb_min"].query_name == "ram_gb"
