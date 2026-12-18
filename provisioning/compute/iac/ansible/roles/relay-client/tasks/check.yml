@@ -1,0 +1,120 @@
+---
+# The per-lease check of the buyer-facing client: a grant or VM create runs it
+# before writing its proxy block, and relay-client-check.yaml runs it across an
+# inventory. It only reads. The host must already be prepared as this run's relay
+# inputs describe — its frpc matching its pin, its baseline naming this relay,
+# its unit as the template renders it — and the client must be stable and
+# answer its authenticated status. Anything else fails, naming what differs and
+# host preparation, before anything is written: installing, replacing,
+# reconfiguring or restarting the client would cut every other buyer's session
+# the client carries, so only explicit host preparation does any of them.
+#
+# client_config.py runs from the role's own copy, so a host prepared by an
+# earlier release, whose installed copy may lack the check, is read as it is.
+- name: Require the relay address and admission token
+  ansible.builtin.assert:
+    that:
+      - frp_server_addr is defined and frp_server_addr | length > 0
+      - frp_auth_token is defined and frp_auth_token | length > 0
+      - frp_admin_port | int > 0 and frp_admin_port | int < 1024
+  no_log: true
+
+- name: Read the host privileged-port boundary
+  ansible.builtin.command: cat /proc/sys/net/ipv4/ip_unprivileged_port_start
+  register: relay_privileged_port_start
+  changed_when: false
+  check_mode: false
+
+- name: Require the admin port to be privileged on this host
+  ansible.builtin.assert:
+    that:
+      - frp_admin_port | int < relay_privileged_port_start.stdout | int
+    fail_msg: The buyer client admin port must require root to bind on this host
+
+- name: Check the buyer client binary against its pin
+  ansible.builtin.include_role:
+    name: frp-binary
+    tasks_from: check
+  vars:
+    frp_binary_name: frpc
+
+- name: Compare the client baseline with this run's relay inputs
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
+      - check
+      - "{{ relay_client_config }}"
+    stdin: "{{ {'serverAddr': frp_server_addr, 'serverPort': frp_server_port | int, 'auth.token': frp_auth_token, 'webServer.port': frp_admin_port | int} | to_json }}"
+  register: relay_client_baseline_check
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Compare the client unit with its template
+  ansible.builtin.template:
+    src: frpc-buyers.service.j2
+    dest: /etc/systemd/system/frpc-buyers.service
+    owner: root
+    group: root
+    mode: '0644'
+  check_mode: true
+  register: relay_client_unit_check
+
+- name: Require the client prepared for this run's relay
+  ansible.builtin.assert:
+    that:
+      - frp_binary_verdict == 'match'
+      - relay_client_baseline_check.stdout == 'match'
+      - not relay_client_unit_check.changed
+    fail_msg: >-
+      {% if frp_binary_verdict == 'absent' and relay_client_baseline_check.stdout == 'absent' %}The buyer-facing
+      client is not prepared on this host: a grant never prepares a host.{% else %}The buyer-facing client on
+      this host is not prepared for this run's relay:{{ ' the frpc at ' ~ frp_binary_path ~ (' is missing;' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin;') if frp_binary_verdict != 'match' else '' }}{{ ' there is no client baseline;' if relay_client_baseline_check.stdout == 'absent' else ' its baseline differs in ' ~ relay_client_baseline_check.stdout ~ ';' if relay_client_baseline_check.stdout != 'match' else '' }}{{ ' its unit differs from its template;' if relay_client_unit_check.changed else '' }}{% endif %}
+      Run host preparation for this host with this relay, then retry. Nothing on the
+      host was changed.
+
+- name: Check the buyer client stays running
+  ansible.builtin.include_tasks: stability.yml
+  vars:
+    frp_unit_name: frpc-buyers
+    frp_unit_log: /var/log/frp/frpc-buyers.log
+    frp_unit_outcome: Run host preparation for this host to recover the client, then retry. Nothing on the host was changed.
+
+- name: Read the root-only admin credentials for the status check
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
+      - credentials
+      - "{{ relay_client_config }}"
+  register: relay_admin_credentials
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read the buyer client's authenticated status
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ (relay_admin_credentials.stdout | from_json)['webServer.port'] }}/api/status"
+    url_username: admin
+    url_password: "{{ (relay_admin_credentials.stdout | from_json)['webServer.password'] }}"
+    force_basic_auth: true
+    use_proxy: false
+    status_code: 200
+  register: relay_client_status
+  failed_when: false
+  no_log: true
+
+# The read above is no_log, for its password; its status code is not secret.
+- name: Require the buyer client's authenticated status to answer
+  ansible.builtin.assert:
+    that:
+      - relay_client_status.status | default(-1) == 200
+    fail_msg: >-
+      frpc-buyers did not answer its authenticated status on 127.0.0.1 (status
+      {{ relay_client_status.status | default(-1) }}). See journalctl -u
+      frpc-buyers and /var/log/frp/frpc-buyers.log on the host. Run host
+      preparation for this host to recover the client, then retry. Nothing on the
+      host was changed.

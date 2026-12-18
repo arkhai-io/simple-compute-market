@@ -227,14 +227,31 @@ enables a host", "Teardown does not depend on the client's readiness"). Touches
 `roles/relay-client/`, `roles/relay-proxy/tasks/add.yml`, `iac/ansible/playbooks/`,
 `iac/scripts/` and `iac/tests/`.
 
-- [ ] 2.1 Add a read-only `check` action to `roles/relay-client/files/client_config.py`:
+- [x] 2.1 Add a read-only `check` action to `roles/relay-client/files/client_config.py`:
   given the run's values on stdin, compare the top-level baseline fields `prepare`
   owns and print `match` or the names of the differing fields, never a value, and
   never write; and a `relay` action printing the installed `serverAddr` and
   `serverPort` only (for section 6). Extend `iac/tests/test_client_baseline.py`
   (unit): matching, each differing field named without its value, the token never
   printed, a proxy block ignored, the file unchanged byte for byte. (D3.)
-- [ ] 2.2 Add a stability read, `roles/relay-client/tasks/stability.yml`, usable for
+  Done: `check` prints `match`, `absent` when there is no baseline file, or the
+  differing field names comma-separated; a field differs exactly when `prepare`
+  would rewrite its line (a missing line, any other text on a line of that key, or
+  no admin password to retain). `prepare`, `check` and `relay` share the
+  baseline/proxy split and the field list. `relay` prints `{"serverAddr",
+  "serverPort"}` as JSON and refuses a missing or malformed one. Evidence: five new
+  tests in `test_client_baseline.py`, library integration as the module's existing
+  tests are (in process and through the command, against real temporary files),
+  not unit as the plan says: the four run inputs differing alone and two together,
+  named with no value or token printed; a proxy block's own `serverAddr` ignored;
+  the file unchanged byte for byte; every other baseline field (`log.level`,
+  `log.to`, `log.maxDays`, `webServer.addr`, `webServer.user`,
+  `transport.tls.enable`, a missing password, a duplicated `auth.method`) named in
+  process and cleared by `prepare`; no file for `absent`; `relay`'s output, and its
+  refusal of a missing or malformed address or port; and the released editor (the
+  0.5.0 fixture) and this one each leaving the other's baseline unchanged, the
+  files equal but for the generated password.
+- [x] 2.2 Add a stability read, `roles/relay-client/tasks/stability.yml`, usable for
   any unit: `systemctl show <unit> -p
   ActiveState,SubState,InvocationID,NRestarts,ActiveEnterTimestampMonotonic,Result,ExecMainStatus`
   and the monotonic clock, waiting until the unit has been up
@@ -244,19 +261,62 @@ enables a host", "Teardown does not depend on the client's readiness"). Touches
   fails with D4's message (systemd's fields and the log paths, no log contents),
   changing no unit, journal or log. The client's caller adds the authenticated
   `/api/status` answering 200. (D4, D15.)
-- [ ] 2.3 Add `roles/relay-client/tasks/check.yml`: the relay inputs and privileged
+  Done: `stability.yml` runs the role's `files/unit_stability.py` through the
+  target's interpreter with `-c` and the file's text, so nothing is installed on
+  the host; inputs `frp_unit_name`, `frp_unit_log` and an optional closing
+  `frp_unit_outcome`. The script reads the monotonic clock before each `systemctl
+  show <unit> --property=…`, reads at least twice, sleeps at most 1 s at a time,
+  and ends early when the invocation or restart count changed (a restart during the
+  read), when the unit has been `active`/`running` for the threshold, or at the
+  bound. The assert names systemd's fields, `(systemd could not execute
+  <frp_binary_path>)` for `ExecMainStatus=203`, the uptime against the threshold,
+  and `journalctl -u <unit>` and the log path. Defaults in `relay-client`:
+  `relay_client_stable_seconds: 15`, `relay_client_stable_bound: 60`. The
+  decision takes its read and sleep as parameters (`verdict`), and
+  `test_unit_stability.py` (unit, 6 tests, a scripted clock, no wait) proves it: two
+  reads and no wait for a unit up past the threshold, the wait for a unit just
+  started, a restart ending the read at once, a unit that cannot start read to the
+  bound, one up too briefly when the bound passes, and a missing invocation or entry
+  time. Evidence through Ansible: 2.7, where the script runs in real time against
+  the faked `systemctl` (1 s threshold, 3 s bound), as it does deployed.
+- [x] 2.3 Add `roles/relay-client/tasks/check.yml`: the relay inputs and privileged
   admin port as `main.yml` requires them; `frp-binary` `tasks_from: check`
   requiring `match`; `client_config.py check` requiring `match`; the unit rendered
   by `template` in check mode requiring no change; the stability read and the
   authenticated status. Any failure names what differs and host preparation, before
   anything is written. It never installs, writes, enables, starts or restarts.
   (D3; "A per-lease run only checks the buyer-facing client".)
-- [ ] 2.4 Make `roles/relay-proxy/tasks/add.yml` include `relay-client`
+  Done. `client_config.py` (`check`, then `credentials` for the status) runs from
+  the role's copy through `-c`, so a 0.5.0 host's installed copy, which lacks
+  `check`, is never relied on. One assert names every difference — the frpc missing
+  or not matching its platform's pin, no baseline or the fields it differs in, the
+  unit differing — or, with neither binary nor baseline, that a grant never
+  prepares a host; each ends "Run host preparation for this host with this relay,
+  then retry. Nothing on the host was changed." Then the stability read, whose
+  failure ends "Run host preparation for this host to recover the client, then
+  retry. Nothing on the host was changed.", and the authenticated `/api/status`:
+  the read is `no_log` with `failed_when: false`, and an assert outside `no_log`
+  names its status code, the logs and host preparation. The check-mode template
+  reports a unit it would write as `changed`, so an Ansible recap counts a refused
+  host as changed though nothing is written. Evidence: 2.7.
+- [x] 2.4 Make `roles/relay-proxy/tasks/add.yml` include `relay-client`
   `tasks_from: check` in place of the role's main tasks, before the proxy block is
   written; leave `remove.yml` and `helper.yml` including neither `relay-client` nor
   `frp-binary`. (D3; "A relayed delivery's relay is its declaration's pool's",
   "Teardown does not depend on the client's readiness".)
-- [ ] 2.5 Rework `roles/relay-client/tasks/main.yml` as host preparation: install
+  Done; `main.yml`, `remove.yml` and `helper.yml` are unchanged, and
+  `test_relay_assets.py`'s `test_teardown_reaches_neither_the_client_nor_its_binary`
+  holds them to naming neither role. `relay-proxy`'s `main.yml` still installs the
+  teardown helper on every attempt before `add.yml` runs, so a grant refused by the
+  check has written that one file (relay-proxy's own, not the client's); the
+  requirement's "nothing is installed, written" for a never-prepared host is met
+  for the client only. Left so a failed grant's cleanup finds the helper; for the
+  review and the owner to weigh. The static test of the per-lease path is rewritten:
+  `relay-client` is included once, `tasks_from: check`, before the block and the
+  reload, and `check.yml` holds no file, copy, systemd, blockinfile or handler
+  task, its template is in check mode, its only includes are `frp-binary`'s check
+  and `stability.yml`.
+- [x] 2.5 Rework `roles/relay-client/tasks/main.yml` as host preparation: install
   through `frp-binary`'s main entry; compute, before any write, whether the run
   would replace the binary, change the baseline (`client_config.py check`) or change
   the unit (template in check mode); when it would and a client is already
@@ -266,13 +326,37 @@ enables a host", "Teardown does not depend on the client's readiness"). Touches
   of the client on it as today; end with the stability read and the authenticated
   status; never enable a host. (D3, D13, D4; "Host preparation never enables a
   host".)
-- [ ] 2.6 Add `iac/ansible/playbooks/relay-client-check.yaml`, running `relay-client`
+  Done. Before any write: `frp-binary` `tasks_from: check`, `client_config.py check`
+  (role copy), a `stat` of the unit and the template in check mode. A client is
+  installed when the binary or the baseline is present or the unit file exists;
+  its restart causes are the binary not matching (or missing), the baseline
+  absent or differing, and the unit differing. With causes, preparation fails
+  without `relay_maintenance_window` ("Host preparation would replace, reconfigure
+  or restart frpc-buyers on this host, because …; … rerun host preparation with
+  relay_maintenance_window naming it. Nothing on the host was changed.") and with
+  it ("relay_maintenance_window names …, but host preparation cannot yet read the
+  provisioning service to check a maintenance window, so it restarts no installed
+  client. …"). An unhealthy unit gets no exemption. Otherwise the released tasks
+  run unchanged (install through `frp-binary`'s main entry, baseline sync and unit
+  with the restart handler, which only initialization can now trigger), then the
+  stability read and the authenticated status, through the installed
+  `client_config.py`, the status failure named as in `check.yml` without its
+  host-preparation sentence. Nothing calls the provisioning service, so no host is
+  enabled. The no-window message already names `relay_maintenance_window`, which
+  refuses too until preparation reads the service. Evidence: 2.7.
+- [x] 2.6 Add `iac/ansible/playbooks/relay-client-check.yaml`, running `relay-client`
   `tasks_from: check` against every host of an inventory group given to it and
   reporting each host's verdict, changing nothing; add it to
   `iac/scripts/native_ansible_gate.sh`'s syntax checks, and `check.yml` and
   `stability.yml` to `relay-task-files.yaml`. (D3, the staged upgrade
   prerequisite.)
-- [ ] 2.7 Add native tests in `iac/tests/` (a new `test_relay_client_check.py`, and
+  Done: the hosts are `relay_client_check_group`, which has no default, so a bare
+  run refuses; each host's check runs in a `block` whose `rescue` records the
+  failure's message, every host's verdict is printed, and a host a grant would
+  refuse then fails, so the run checks every host and exits non-zero. The gate's
+  syntax check passes `-e relay_client_check_group=all`, since `--syntax-check`
+  templates `hosts`. Parse-only playbook imports `check` and `stability`.
+- [x] 2.7 Add native tests in `iac/tests/` (a new `test_relay_client_check.py`, and
   `test_frp_proxy_wait.py` extended; both in the gate's list), with faked `uname`,
   `systemctl` and admin API as the VM host diagnostics' faked-`systemctl` tests do:
   a healthy client passing with no wait and no unit change; `203/EXEC`; a crash
@@ -288,12 +372,108 @@ enables a host", "Teardown does not depend on the client's readiness"). Touches
   and changing nothing, and initializing an empty host; the check playbook
   reporting one prepared and one never-prepared host, changing neither. (D3, D4,
   D11, D13.)
-- [ ] 2.8 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
+  Done: `test_relay_client_check.py`, 10 native tests in the gate's list, library and
+  external-process integration (the shipped roles through real `ansible-playbook`
+  against faked `uname`, a stateful faked `systemctl`, a faked `curl` for the
+  teardown helper's reload — the image has no `curl` — a loopback admin API on a
+  free port below 1000, and test_frp_binary's archive peer). The gate runs
+  unprivileged, so the roles run from a copy whose task files drop `owner: root`
+  and `group: root` and root three host paths (the unit, `/var/log/frp`, the
+  `/proc` port boundary) in each host's tree through a test-only
+  `relay_test_root`; templates and files are copied unchanged, the copy asserts how
+  often each path occurs, and `test_relay_assets.py`'s
+  `test_the_clients_files_are_root_owned` holds the shipped tasks to root
+  ownership. The copy counts the rooted paths in `relay-client`'s task files, the
+  only role naming them. The 0.5.0 fixture is that release's `client_config.py` and unit
+  template, taken from the `marketplace-v0.5.0` tag into
+  `tests/fixtures/relay-client-0.5.0/` (the roles are byte-identical to the tag
+  today). Cases: a 0.5.0-prepared AMD64 host passing a grant with only the block
+  added, a reload, no systemd change and exactly two `systemctl show --property`
+  reads (no wait); a
+  never-prepared host, an AMD64 frpc on an ARM64 host, and a baseline naming another
+  relay and token, each refused before the block with the client untouched; 203,
+  a crash between the reads, and a client exiting on a refused login, each refused
+  naming systemd's fields and the logs, with the unit state, journal, log, the other
+  tenant's block and the binary unchanged and no reload; an admin API answering 503,
+  refused naming the status, the logs and host preparation; teardown of the other
+  tenant's block on a `Linux riscv64` host with an AMD64 frpc and a 203 unit, with no
+  `systemctl` call at all and no fetch; preparation refusing that host's change to another relay
+  with and without the window, changing nothing; an empty ARM64 host initialized
+  (fetch, baseline, unit, restart and enable, stability, status), then a second run
+  changing nothing but a `daemon-reload`; the check playbook over a prepared and a
+  never-prepared host, reporting the latter and changing neither, and run bare
+  refusing on the undefined group. Every refusal
+  case asserts no fetch, no `systemctl` start/restart/stop/enable/daemon-reload, no
+  reload request, no file change outside relay-proxy's helper, and no token in the
+  output. `test_frp_proxy_wait.py` is not extended, unlike the plan: the task it
+  tests is unchanged, and the check's status is covered here. Result: see 2.8.
+
+  Outside the plan, fixed here: VM create included `relay-proxy` with `apply:
+  no_log: true`, which censors every included task's result, the check's refusal
+  included (shown in the image: an applied `no_log` hides a nested include's
+  assert message, while a task-level `no_log` on the include does not). The `apply`
+  in `domains/vms/provisioning/iac/ansible/roles/vm-management/tasks/vm-create.yml`
+  no longer sets it; every task of the family roles carrying a secret is `no_log`
+  itself, as `test_relay_assets.py` holds, and
+  `test_vm_management_contracts.py` now refuses an applied `no_log`. `make
+  domains-test-provisioning-iac`: 233 passed, 15 skipped.
+- [x] 2.8 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
   then `make test-provisioning-iac-native` (no skip), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. Unit
   (`client_config.py`), library and external-process integration (the native role
   tests). End-to-end: none in the pipeline's lanes; the pipeline's
   `native-ansible-gate` job runs these native tests. None is owed.
+  Confirmed: no lane scenario exercises the client check or preparation; the
+  `native-ansible-gate` job runs `test_relay_client_check.py` and the syntax checks of
+  `relay-client-check.yaml` and the parse-only playbook. Nothing is owed by
+  validation. The level of `client_config.py`'s tests is library integration, not
+  unit (2.1); `unit_stability.py`'s decision has unit tests (2.2). `make
+  test-provisioning-iac`: 49 passed, 40 skipped (the native modules). `make
+  domains-test-provisioning-iac`: 233 passed, 15 skipped. The native gate's three
+  steps, with 1.5's substitution (no `buildx` here): the VM gate and the image syntax
+  gate passed; the family gate ran 40 tests, 0 failed, 0 skipped, in 472 s. After the
+  fixes the fresh-context check prompted, it ran 41 with one failure,
+  `test_admission_installer`'s listener relocation, a test this section does not
+  touch: its `ansible-playbook` hit its own 120 s timeout while the host's load
+  average was 15–22 on 8 CPUs from other work. That module then passed alone (6
+  run, 0 failed), and every test of this section passed in that run. `change-workflow run
+  pre-commit select-provisioning-relay-architecture --base dev`: `make lock`
+  changed nothing; `check-packaging` passed; `make test` passed every target up
+  to `test-deployment-packaging`, which could not start (no `helm`), and the
+  targets after it, run with `make -k`, passed; every workflow check passed,
+  OpenSpec strict validation included; `make check-repository` passed 7 of 8, the
+  citation check failing on the `/bin/sh` trampoline as in 1.7 and passing with
+  `CHANGE_WORKFLOW_PYTHON` set to the engine's interpreter. `change-workflow run
+  test-before` could not create its worktree (as 1.6). At the round's base
+  `client_config.py` has no `check` or `relay` action, `unit_stability.py`,
+  `check.yml` and the playbook do not exist, and `relay-proxy` add runs
+  preparation, so the new tests fail there.
+
+Section 2 handoff:
+
+- Section 4 must reserve, beyond 4.1's list: the stability read's inputs
+  `frp_unit_name`, `frp_unit_log` and `frp_unit_outcome`, passed as include
+  variables rather than registered, so 4.2's static test must read include
+  `vars:` too; and the names `relay-client` registers or sets:
+  `relay_client_baseline_check`, `relay_client_unit_file`,
+  `relay_client_unit_check`, `relay_client_restart_causes`,
+  `relay_client_installed`, `relay_client_status` and, in the check playbook,
+  `relay_client_check_verdict`. `relay_admin_credentials`, `relay_client_baseline`
+  and `relay_privileged_port_start` are already reserved.
+- The relay-client native tests take about 40–170 s each under the gate's
+  parallel run, and the family gate now takes about 8 minutes. Under a heavily
+  loaded host, an older module's fixed 120 s `ansible-playbook` timeout has failed
+  once (2.8).
+- `test_relay_client_check.py`'s `unprivileged_roles` and `Host` are the
+  harness for section 3's frps tests: extend `ROOTED` with `relay-server`'s host
+  paths rather than writing a second copy.
+- `relay-proxy`'s helper is written by a grant the check refuses (2.4); left for
+  the review and the owner.
+- `provisioning/compute/iac/README.md` still says a changed baseline restarts the
+  client on a grant, and `physical-provisioning/architecture.md`, "Relay sharing
+  and containment", still describes the per-lease baseline synchronization;
+  section 8 and closeout's promotion rewrite them.
+
 
 ## 3. Refuse an unproven relay architecture and check frps runs
 

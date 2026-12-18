@@ -1,4 +1,14 @@
 ---
+# Host preparation of the buyer-facing client, the only path that installs,
+# replaces, reconfigures, enables, starts or restarts it; a grant runs check.yml.
+#
+# Before anything is written it works out whether the run would restart an
+# installed client: its frpc not matching its pin, its baseline differing from
+# this run's relay inputs, or its unit differing from the template. A restart
+# cuts every buyer session the client carries, so such a run refuses, reporting
+# what it would restart and why. A host with nothing of the client on it is
+# initialized, which restarts nothing. Preparation never enables the host for
+# delivery: that stays its operator's decision.
 - name: Require the relay address and admission token
   ansible.builtin.assert:
     that:
@@ -11,12 +21,90 @@
   ansible.builtin.command: cat /proc/sys/net/ipv4/ip_unprivileged_port_start
   register: relay_privileged_port_start
   changed_when: false
+  check_mode: false
 
 - name: Require the admin port to be privileged on this host
   ansible.builtin.assert:
     that:
       - frp_admin_port | int < relay_privileged_port_start.stdout | int
     fail_msg: The buyer client admin port must require root to bind on this host
+
+- name: Check the installed buyer client binary against its pin
+  ansible.builtin.include_role:
+    name: frp-binary
+    tasks_from: check
+  vars:
+    frp_binary_name: frpc
+
+- name: Compare the installed client baseline with this run's relay inputs
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
+      - check
+      - "{{ relay_client_config }}"
+    stdin: "{{ {'serverAddr': frp_server_addr, 'serverPort': frp_server_port | int, 'auth.token': frp_auth_token, 'webServer.port': frp_admin_port | int} | to_json }}"
+  register: relay_client_baseline_check
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read whether a client unit is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/frpc-buyers.service
+    get_checksum: false
+  register: relay_client_unit_file
+
+- name: Compare the installed client unit with its template
+  ansible.builtin.template:
+    src: frpc-buyers.service.j2
+    dest: /etc/systemd/system/frpc-buyers.service
+    owner: root
+    group: root
+    mode: '0644'
+  check_mode: true
+  register: relay_client_unit_check
+
+- name: Work out what this run would restart
+  ansible.builtin.set_fact:
+    relay_client_restart_causes: >-
+      {{ ([] if frp_binary_verdict == 'match' else
+          ['its frpc at ' ~ frp_binary_path ~ (' is missing' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin')])
+         + ([] if relay_client_baseline_check.stdout == 'match' else
+          ['there is no client baseline' if relay_client_baseline_check.stdout == 'absent' else 'its baseline differs in ' ~ relay_client_baseline_check.stdout])
+         + (['its unit differs from its template'] if relay_client_unit_check.changed else []) }}
+    relay_client_installed: >-
+      {{ frp_binary_verdict != 'absent' or relay_client_baseline_check.stdout != 'absent'
+         or relay_client_unit_file.stat.exists }}
+
+- name: Refuse to restart an installed client without a maintenance window
+  ansible.builtin.fail:
+    msg: >-
+      Host preparation would replace, reconfigure or restart frpc-buyers on this
+      host, because {{ relay_client_restart_causes | join('; ') }}. A restart cuts
+      every buyer session the client carries, so it is made only inside a
+      maintenance window: disable the host, then rerun host preparation with
+      relay_maintenance_window naming it. Nothing on the host was changed.
+  when:
+    - relay_client_installed | bool
+    - relay_client_restart_causes | length > 0
+    - relay_maintenance_window is not defined
+
+# Preparation makes no read of the provisioning service, so a named window is
+# unchecked and proves nothing: nothing installed is restarted.
+- name: Refuse a maintenance window this preparation cannot check
+  ansible.builtin.fail:
+    msg: >-
+      relay_maintenance_window names {{ relay_maintenance_window }}, but host
+      preparation cannot yet read the provisioning service to check a
+      maintenance window, so it restarts no installed client. frpc-buyers would
+      be restarted because {{ relay_client_restart_causes | join('; ') }}.
+      Nothing on the host was changed.
+  when:
+    - relay_client_installed | bool
+    - relay_client_restart_causes | length > 0
+    - relay_maintenance_window is defined
 
 - name: Install the pinned buyer client binary
   ansible.builtin.include_role:
@@ -80,3 +168,43 @@
     enabled: true
     state: started
     daemon_reload: true
+
+- name: Check the buyer client stays running
+  ansible.builtin.include_tasks: stability.yml
+  vars:
+    frp_unit_name: frpc-buyers
+    frp_unit_log: /var/log/frp/frpc-buyers.log
+
+- name: Read the root-only admin credentials for the status check
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - "{{ frp_binary_path | dirname | dirname }}/client_config.py"
+      - credentials
+      - "{{ relay_client_config }}"
+  register: relay_admin_credentials
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Read the buyer client's authenticated status
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ (relay_admin_credentials.stdout | from_json)['webServer.port'] }}/api/status"
+    url_username: admin
+    url_password: "{{ (relay_admin_credentials.stdout | from_json)['webServer.password'] }}"
+    force_basic_auth: true
+    use_proxy: false
+    status_code: 200
+  register: relay_client_status
+  failed_when: false
+  no_log: true
+
+# The read above is no_log, for its password; its status code is not secret.
+- name: Require the buyer client's authenticated status to answer
+  ansible.builtin.assert:
+    that:
+      - relay_client_status.status | default(-1) == 200
+    fail_msg: >-
+      frpc-buyers did not answer its authenticated status on 127.0.0.1 (status
+      {{ relay_client_status.status | default(-1) }}). See journalctl -u
+      frpc-buyers and /var/log/frp/frpc-buyers.log on the host.

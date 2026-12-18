@@ -67,6 +67,13 @@ def test_secret_bearing_tasks_are_suppressed():
         found = {task["name"]: task for task in tasks(role)}
         for name in required:
             assert found[name].get("no_log") is True
+    # Every task of the client's preparation and check that carries the token,
+    # the admin password or the credentials read.
+    for name in ("main", "check"):
+        for task in tasks("relay-client", name):
+            text = str(task)
+            if any(secret in text for secret in ("frp_auth_token", "credentials", "url_password")):
+                assert task.get("no_log") is True, (name, task["name"])
     for document in (tasks("relay-proxy", "add"), tasks("relay-proxy", "remove")):
         for task in document:
             if "ansible.builtin.include_role" not in task:
@@ -130,28 +137,28 @@ def test_family_roles_are_available_in_repository_and_image():
     assert 'ANSIBLE_ROLES_PATH="/opt/provisioning/compute/iac/ansible/roles"' in dockerfile
 
 
-def test_a_proxy_is_added_only_after_the_client_baseline_names_the_jobs_relay():
+def test_a_proxy_is_added_only_after_the_read_only_client_check():
     """A delivery's port is leased on its declaration's pool's relay, whatever
-    pool the host is placed in, so the job adding its proxy first points the
-    host's one buyer client at that relay: the baseline is synchronized from the
-    job's relay address, port and token, the synchronization notifying the
-    client's restart only when that baseline changed, and pending restarts run
-    before any proxy is written or reloaded."""
+    pool the host is placed in, so the job adding its proxy first checks that
+    the host's one buyer client points at that relay, through relay-client's
+    check entry, before the block is written or the client reloaded. The check
+    changes nothing: no write, start, restart or handler, so a grant never
+    rewrites a baseline or restarts a client carrying other buyers' sessions."""
     add = tasks("relay-proxy", "add")
     names = [task["name"] for task in add]
-    include = next(
+    (include,) = [
         index for index, task in enumerate(add)
         if task.get("ansible.builtin.include_role", {}).get("name") == "relay-client"
-    )
+    ]
+    assert add[include]["ansible.builtin.include_role"]["tasks_from"] == "check"
     proxy = next(
         index for index, task in enumerate(add) if "ansible.builtin.blockinfile" in task
     )
     assert include < proxy, names
     assert include < names.index("Reload the buyer client with authentication")
 
-    client = tasks("relay-client")
-    client_names = [task["name"] for task in client]
-    sync = client[client_names.index("Synchronize the client baseline and retain its per-host password")]
+    check = list(flatten(tasks("relay-client", "check")))
+    sync = next(task for task in check if task["name"] == "Compare the client baseline with this run's relay inputs")
     stdin = sync["ansible.builtin.command"]["stdin"]
     for field, variable in (
         ("'serverAddr'", "frp_server_addr"),
@@ -159,16 +166,30 @@ def test_a_proxy_is_added_only_after_the_client_baseline_names_the_jobs_relay():
         ("'auth.token'", "frp_auth_token"),
     ):
         assert f"{field}: {variable}" in stdin
-    assert sync["changed_when"] == "relay_client_baseline.stdout == 'changed'"
-    assert sync["notify"] == "restart frpc-buyers"
-    handlers = yaml.safe_load((ROLES / "relay-client/handlers/main.yml").read_text())
-    restart = next(handler for handler in handlers if handler["name"] == "restart frpc-buyers")
-    assert restart["ansible.builtin.systemd"]["state"] == "restarted"
-    flush = client_names.index("Apply a changed baseline before any proxy reload")
-    assert client[flush]["ansible.builtin.meta"] == "flush_handlers"
-    assert flush > client_names.index(
-        "Synchronize the client baseline and retain its per-host password"
-    )
+    assert sync["ansible.builtin.command"]["argv"][3] == "check"
+    writes = ("ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.systemd",
+              "ansible.builtin.service", "ansible.builtin.blockinfile", "ansible.builtin.lineinfile")
+    for task in check:
+        assert not any(module in task for module in writes), task["name"]
+        assert "notify" not in task, task["name"]
+        if "ansible.builtin.template" in task:
+            assert task["check_mode"] is True, task["name"]
+        if "ansible.builtin.include_role" in task:
+            assert task["ansible.builtin.include_role"] == {"name": "frp-binary", "tasks_from": "check"}
+        if "ansible.builtin.include_tasks" in task:
+            assert task["ansible.builtin.include_tasks"] == "stability.yml"
+    stability = list(flatten(tasks("relay-client", "stability")))
+    assert [list(task)[1] for task in stability] == ["ansible.builtin.command", "ansible.builtin.assert"]
+    assert "unit_stability.py" in str(stability[0]["ansible.builtin.command"]["argv"])
+    script = (ROLES / "relay-client/files/unit_stability.py").read_text()
+    assert '["systemctl", "show", unit, "--property="' in script
+    assert script.count("subprocess.run(") == 1
+
+
+def test_teardown_reaches_neither_the_client_nor_its_binary():
+    for name in ("main", "remove", "helper"):
+        text = str(tasks("relay-proxy", name))
+        assert "relay-client" not in text and "frp-binary" not in text, name
 
 
 def test_every_proxy_attempt_installs_the_root_owned_shared_helper_first():
@@ -187,3 +208,13 @@ def test_every_proxy_attempt_installs_the_root_owned_shared_helper_first():
     shell = tasks("relay-proxy", "remove")[0]["ansible.builtin.shell"]
     assert "source {{ relay_proxy_teardown_library | quote }}" in shell
     assert "set -euo pipefail" in shell
+
+
+def test_the_clients_files_are_root_owned():
+    """The native tests run an unprivileged copy of these tasks without their
+    root ownership; this holds the shipped tasks to it."""
+    for role, name in (("relay-client", "main"), ("relay-client", "check"), ("relay-proxy", "helper")):
+        for task in flatten(tasks(role, name)):
+            for module in ("ansible.builtin.file", "ansible.builtin.copy", "ansible.builtin.template"):
+                if module in task:
+                    assert (task[module]["owner"], task[module]["group"]) == ("root", "root"), task["name"]

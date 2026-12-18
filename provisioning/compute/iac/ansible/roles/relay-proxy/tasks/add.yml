@@ -7,9 +7,14 @@
       - relay_grant is defined and relay_grant | length > 0
   no_log: true
 
-- name: Check the buyer client baseline
+# A grant only checks the host's client: installing, reconfiguring or restarting
+# it would cut every other buyer's session, so that is host preparation's alone.
+# A client not prepared for this job's relay fails here, before the block is
+# written.
+- name: Check the buyer client is prepared for this relay and running
   ansible.builtin.include_role:
     name: relay-client
+    tasks_from: check
 
 - name: Read the root-only admin credentials
   ansible.builtin.command:

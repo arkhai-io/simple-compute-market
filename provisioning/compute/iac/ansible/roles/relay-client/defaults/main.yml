@@ -2,3 +2,7 @@
 frp_server_port: 7000
 frp_admin_port: 740
 relay_client_config: /etc/frp/frpc-buyers.toml
+# The stability read's threshold, three times the units' RestartSec, and its
+# bound on any wait.
+relay_client_stable_seconds: 15
+relay_client_stable_bound: 60

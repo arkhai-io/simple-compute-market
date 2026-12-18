@@ -1,0 +1,95 @@
+"""Unit tests of the stability read's decision, through its injected read and sleep.
+
+The read answers as `systemctl show` does for a unit at each moment of a
+scripted clock, and the sleep advances that clock, so no test waits. The
+invocation IDs are synthetic.
+"""
+
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / "ansible/roles/relay-client/files/unit_stability.py"
+spec = importlib.util.spec_from_file_location("unit_stability", MODULE)
+unit_stability = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(unit_stability)
+
+SECOND = 1_000_000
+BOOTED = 500 * SECOND
+
+
+def running(invocation="a" * 32, restarts=2, entered=BOOTED - 100 * SECOND):
+    return {"ActiveState": "active", "SubState": "running", "InvocationID": invocation,
+            "NRestarts": str(restarts), "ActiveEnterTimestampMonotonic": str(entered),
+            "Result": "success", "ExecMainStatus": "0"}
+
+
+class Unit:
+    """A unit whose state at each read is ``states(clock, reads)``."""
+
+    def __init__(self, states):
+        self.states = states
+        self.clock = BOOTED
+        self.reads = 0
+        self.slept = []
+
+    def read(self, name):
+        assert name == "frpc-buyers"
+        state = self.states(self.clock, self.reads)
+        self.reads += 1
+        return self.clock, state
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.clock += int(seconds * SECOND)
+
+    def verdict(self, stable=15, bound=60):
+        return unit_stability.verdict("frpc-buyers", str(stable), str(bound), read=self.read, sleep=self.sleep)
+
+
+def test_a_unit_up_past_the_threshold_is_read_twice_with_no_wait():
+    unit = Unit(lambda clock, reads: running())
+    result = unit.verdict()
+    assert result["stable"] is True
+    assert (unit.reads, unit.slept) == (2, [])
+    assert result["UpSeconds"] == 100
+
+
+def test_a_unit_just_started_is_read_again_once_it_has_been_up_the_threshold():
+    unit = Unit(lambda clock, reads: running(entered=BOOTED))
+    result = unit.verdict(stable=3)
+    assert result["stable"] is True
+    assert unit.slept == [1.0, 1.0, 1.0]
+    assert result["UpSeconds"] == 3
+
+
+def test_a_restart_between_reads_ends_the_read_at_once():
+    unit = Unit(lambda clock, reads: running() if reads == 0 else running("b" * 32, 3, clock))
+    result = unit.verdict()
+    assert result["stable"] is False
+    assert (unit.reads, unit.slept) == (2, [])
+    assert (result["FirstInvocationID"], result["InvocationID"]) == ("a" * 32, "b" * 32)
+    assert (result["FirstNRestarts"], result["NRestarts"]) == ("2", "3")
+
+
+def test_a_unit_that_cannot_start_is_read_until_the_bound():
+    failing = {**running(), "ActiveState": "activating", "SubState": "auto-restart",
+               "Result": "exit-code", "ExecMainStatus": "203"}
+    unit = Unit(lambda clock, reads: failing)
+    result = unit.verdict(stable=15, bound=4)
+    assert result["stable"] is False
+    assert sum(unit.slept) == 4
+    assert (result["ExecMainStatus"], result["UpSeconds"]) == ("203", None)
+
+
+def test_a_unit_up_for_less_than_the_threshold_when_the_bound_passes_is_not_stable():
+    unit = Unit(lambda clock, reads: running(entered=BOOTED))
+    result = unit.verdict(stable=15, bound=2)
+    assert result["stable"] is False
+    assert result["UpSeconds"] == 2
+
+
+def test_a_unit_with_no_invocation_or_entry_time_is_not_stable():
+    for state in (running(invocation=""), running(entered=0), {**running(), "ActiveEnterTimestampMonotonic": ""}):
+        unit = Unit(lambda clock, reads, state=state: state)
+        assert unit.verdict(stable=1, bound=1)["stable"] is False

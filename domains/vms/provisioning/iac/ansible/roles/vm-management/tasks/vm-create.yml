@@ -1725,12 +1725,14 @@
       delegate_to: "{{ target_host }}"
   when: vm_action == "create"
 
+# Every task of the family roles that carries a relay secret is no_log itself.
+# An applied no_log would also censor the client check's refusal, which names
+# what differs on the host and the host preparation that resolves it.
 - name: Add this VM's buyer proxy through the family role
   include_role:
     name: relay-proxy
     apply:
       delegate_to: "{{ target_host }}"
-      no_log: true
   vars:
     relay_proxy_action: add
     relay_proxy_name: "vm-{{ vm_name }}"

@@ -75,6 +75,8 @@ class VmManagementContractTests(unittest.TestCase):
         (proxy,) = [task for task in tasks if task.get("vars", {}).get("relay_proxy_action") == "add"]
         self.assertEqual(proxy["include_role"]["name"], "relay-proxy")
         self.assertEqual(proxy["include_role"]["apply"]["delegate_to"], "{{ target_host }}")
+        # An applied no_log censors the client check's refusal in the job's output.
+        self.assertNotIn("no_log", proxy["include_role"]["apply"])
         self.assertIs(proxy["no_log"], True)
         self.assertEqual(proxy["vars"], {
             "relay_proxy_action": "add", "relay_proxy_name": "vm-{{ vm_name }}",

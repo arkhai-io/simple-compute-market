@@ -1,0 +1,37 @@
+---
+# The bounded stability read of one frp unit, for the buyer-facing client and
+# for frps: frp_unit_name is the unit, frp_unit_log its frp log, and
+# frp_unit_outcome an optional closing sentence for a failure. It registers
+# frp_unit_state and fails unless the unit has stayed up for
+# relay_client_stable_seconds within relay_client_stable_bound, with its
+# invocation and restart count unchanged across the read.
+#
+# It runs only `systemctl show` and reads the clock, so a failure leaves the
+# unit, its journal and its log as they were, for the operator to read; a
+# healthy unit is never changed. The script runs from the role's own copy, so
+# a host prepared by an earlier release is read without installing anything.
+- name: Read {{ frp_unit_name }} until it has stayed up or the bound passes
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'unit_stability.py') }}"
+      - "{{ frp_unit_name }}"
+      - "{{ relay_client_stable_seconds | int }}"
+      - "{{ relay_client_stable_bound | int }}"
+  register: frp_unit_state
+  changed_when: false
+  check_mode: false
+
+# Exit status 203 is systemd's EXEC: the unit's binary could not be executed,
+# as an AMD64 binary on an ARM64 host cannot.
+- name: Require {{ frp_unit_name }} to have stayed running
+  ansible.builtin.assert:
+    that:
+      - (frp_unit_state.stdout | from_json).stable
+    fail_msg: >-
+      {% set unit = frp_unit_state.stdout | from_json %}{{ frp_unit_name }} {{ 'restarted while it was read: InvocationID ' ~ unit.FirstInvocationID ~ ' became ' ~ unit.InvocationID ~ ' and NRestarts ' ~ unit.FirstNRestarts ~ ' became ' ~ unit.NRestarts ~ '.' if unit.FirstInvocationID != unit.InvocationID or unit.FirstNRestarts != unit.NRestarts else 'did not stay running:' }}
+      ActiveState={{ unit.ActiveState }} SubState={{ unit.SubState }}
+      NRestarts={{ unit.NRestarts }} Result={{ unit.Result }} ExecMainStatus={{ unit.ExecMainStatus }}{{ ' (systemd could not execute ' ~ frp_binary_path ~ ')' if unit.ExecMainStatus == '203' else '' }}{{ ', up ' ~ unit.UpSeconds ~ ' s of the ' ~ relay_client_stable_seconds ~ ' s required' if unit.UpSeconds is not none else '' }}.
+      See journalctl -u {{ frp_unit_name }} and {{ frp_unit_log }} on the host.
+      {{ frp_unit_outcome | default('') }}

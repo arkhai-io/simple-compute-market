@@ -18,6 +18,12 @@
     - ansible.builtin.import_role:
         name: relay-client
     - ansible.builtin.import_role:
+        name: relay-client
+        tasks_from: check
+    - ansible.builtin.import_role:
+        name: relay-client
+        tasks_from: stability
+    - ansible.builtin.import_role:
         name: relay-server
     - ansible.builtin.import_role:
         name: relay-proxy

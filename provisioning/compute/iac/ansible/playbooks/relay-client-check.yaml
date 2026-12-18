@@ -1,0 +1,37 @@
+---
+# Runs the per-lease check of the buyer-facing client against every host of the
+# inventory group named by relay_client_check_group, and changes nothing. Each
+# host must carry the relay inputs a grant gives it (frp_server_addr,
+# frp_server_port, frp_auth_token). A host whose client a grant would refuse —
+# never prepared, its frpc not matching its pin, its baseline naming another
+# relay, its unit differing from its template, or the client not running stably —
+# is reported with the reason and fails, and the run checks every other host.
+- name: Check each relay-backed host's buyer-facing client
+  hosts: "{{ relay_client_check_group }}"
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Run the per-lease check, which changes nothing
+      block:
+        - name: Check the buyer-facing client as a grant would
+          ansible.builtin.include_role:
+            name: relay-client
+            tasks_from: check
+        - name: Record that a grant would find this host ready
+          ansible.builtin.set_fact:
+            relay_client_check_verdict: ready
+      rescue:
+        - name: Record why a grant would refuse this host
+          ansible.builtin.set_fact:
+            relay_client_check_verdict: "{{ ansible_failed_result.msg | default('the check failed') }}"
+
+    - name: Report this host's verdict
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ relay_client_check_verdict }}"
+
+    - name: Fail a host a grant would refuse
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} is not ready for a grant: run host preparation
+          for it before upgrading the provisioning service.
+      when: relay_client_check_verdict != 'ready'
