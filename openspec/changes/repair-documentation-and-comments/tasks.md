@@ -483,7 +483,7 @@ and the test modules they name — and whatever the searches add at `HEAD`.
 Delivers D4. Touches the `pyproject.toml` of each package the rule picks, and the
 `uv.lock` of every project naming one.
 
-- [ ] 6.1 Fetch the release tags (`git fetch --tags`), take the latest `marketplace-v*` tag
+- [x] 6.1 Fetch the release tags (`git fetch --tags`), take the latest `marketplace-v*` tag
   with `git log --tags --no-walk --decorate`, and read its
   `manifests/release-bom.cdx.json` (`git show <tag>:manifests/release-bom.cdx.json`).
   For each package whose wheel contents sections 1 and 5 changed — its source,
@@ -496,16 +496,45 @@ Delivers D4. Touches the `pyproject.toml` of each package the rule picks, and th
   stays at 0.7.4; if a later release recorded 0.7.4, it takes 0.7.5, and the exact pins
   on it in `kit/negotiation-runtime` and on that kit in the three storefronts move with
   their own bumps. Record the tag read and each package's verdict in the task note.
-- [ ] 6.2 Relock every project whose lock names a bumped package (`make lock
+  Done: after `git fetch --tags`, `git log --tags --no-walk --decorate` names
+  `marketplace-v0.5.0` (`9f5eb034f`) the latest release, and its
+  `manifests/release-bom.cdx.json` was read. Of the fourteen packages whose source
+  sections 1 and 5 changed (5.3's note), four carry on this branch the version that
+  record holds and take one patch bump: `arkhai-kit-alkahest` 0.14.2 → 0.14.3 and
+  `arkhai-vms-provisioning-operator-client` 0.13.0 → 0.13.1, as planned, and, beyond the
+  plan, `arkhai-kit-site` 0.15.0 → 0.15.1 (its `ledger.py` docstring) and
+  `arkhai-compute-provisioning` 0.31.1 → 0.31.2 (its relay `allocator.py` docstring).
+  The other ten are already past the record and take none: `arkhai-kit-policy` 0.7.4
+  (recorded 0.7.3), `arkhai-kit-config` 0.6.5 (0.6.4), `arkhai-apicredits-service` 0.9.2
+  (0.9.1), `arkhai-apicredits-storefront` 0.25.0 (0.24.3), `arkhai-bare-metal-storefront`
+  0.34.0 (0.33.0), `arkhai-vms-buyer` 0.15.1 (0.15.0), `arkhai-vms-storefront` 0.33.0
+  (0.32.1), `arkhai-compute-provisioning-client` 0.14.1 (0.14.0),
+  `arkhai-compute-provisioning-contracts` 0.19.1 (0.19.0) and
+  `arkhai-compute-provisioning-service` 0.31.0 (0.30.1). Every dependent bounds the
+  four bumped packages from below (`git grep` over `pyproject.toml`), so no pin moves.
+- [x] 6.2 Relock every project whose lock names a bumped package (`make lock
   PROJECTS="<projects>"`, uv 0.12.22 or newer; `docs/guidance/repository/locks.md`); with
   the two bumps above, the projects whose `uv.lock` names `arkhai-kit-alkahest` or
   `arkhai-vms-provisioning-operator-client` (`git grep -l` over `*uv.lock`). Relocking
   `domains/vms/buyer` and `domains/vms/storefront` needs the PyTorch CPU index.
-- [ ] 6.3 Verification point. `make check-version-bumps`, `make check-locks` and `make
+  Done with uv 0.12.22: `make lock PROJECTS=…` over the 21 projects whose `uv.lock`
+  names any of the four — `core/buyer/market-binary`, `domains/apicredits` and its
+  `buyer`, `service` and `storefront`, `domains/bare_metal/buyer`,
+  `domains/bare_metal/provisioning/adapter`, `domains/bare_metal/storefront`,
+  `domains/compute/delivery`, `domains/vms/buyer`, `domains/vms/provisioning/adapter`
+  and `client`, `domains/vms/storefront`, `e2e-tests`, `kit/alkahest`,
+  `kit/fulfillment`, `kit/site`, `kit/storefront`, `provisioning/compute` and its
+  `ansible` and `service` — exit 0, the PyTorch index reachable.
+- [x] 6.3 Verification point. `make check-version-bumps`, `make check-locks` and `make
   check-packaging` pass; `git diff` of each lock moves only the bumped packages' versions
   and wheel names. `change-workflow run pre-commit repair-documentation-and-comments`
   passes. End-to-end: none is owed; every validation's pipeline and Helm runs build from
   these locks.
+  Done: `make check-version-bumps` and `make check-locks` pass, and `make
+  check-packaging` passes within `change-workflow run pre-commit`, which passes. The 21
+  locks' diffs move only versions and wheel paths of the four bumped packages: 34
+  `version` lines (13 alkahest, 12 site, 5 compute provisioning, 4 operator client) and
+  30 wheel paths, nothing else. End-to-end: none, as planned.
 
 ## 7. Closeout
 
