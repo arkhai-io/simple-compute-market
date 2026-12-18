@@ -20,20 +20,27 @@ existing deals serviced.
 - **In operator mode an approval binds exact terms.** A new listing, or a change to a
   published listing's terms of sale, is published only once an operator has approved
   its derivation key at a digest of the identity and term fields the domain's own
-  listing comparison names. A stale approval is refused; a reopen with unchanged terms,
-  a disclosure-only refresh and a principal rotation need none (D2).
+  listing comparison names, a versioned document in RFC 8785 canonical JSON. A stale
+  approval is refused; a reopen with unchanged terms, a disclosure-only refresh and a
+  principal rotation need none. A paused or seller-closed pre-shape VM listing's
+  carried successor keeps its predecessor's approved terms and publishes at them only
+  on its seller's resume or reopen (D2).
 - **Approvals are durable and separate from listings.** An approval is a row keyed by
   derivation key and terms digest, recording who approved and when; a stored listing
-  is its own approved baseline, so the migration adds a table and backfills nothing
-  (D3). A repeated approval or a lost publication response publishes nothing twice,
+  is its own approved baseline, because every way a row comes to be stored approves its
+  terms, so the migration adds a table and backfills nothing (D3). A repeated approval or a lost publication response publishes nothing twice,
   through the existing local-record-first rule and registry convergence (D9).
 - **Approved listings keep serving.** While changed terms await approval, a listing
-  keeps its approved terms and reopens at them on availability; withdrawals and
-  seller closes need no approval, and deal servicing is untouched (D4, D8).
+  keeps its approved terms and reopens at them on availability. A settlement option
+  the storefront's configuration or a mechanism's readiness rules out is withdrawn
+  without approval, as withdrawals and seller closes are, while adding an option needs
+  approval; deal servicing is untouched (D4, D8).
 - **The operator previews, then approves.** The preview reports each candidate
   awaiting approval with its identity, terms and digest; `publish approve
   <derivation-key> --terms <digest>`, signed with the operator's existing
-  administrator credential, records the approval and wakes the publication loop;
+  administrator credential, records the approval and wakes the publication loop, and
+  refuses an unknown key, an underivable candidate, a malformed digest and a stale one
+  each with its own code;
   system status reports the mode and every candidate awaiting approval (D10, D11).
 - **The gate is the publication kit's.** `kit/capacity-publication` owns the store,
   the gate, the routes and the status entries; each domain supplies only its
@@ -72,14 +79,19 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   deliberate withdrawal.
 - An upgrade keeps previously published listings, compared by captured identity and
   signed terms; a storefront in automatic mode publishes as before.
+- A VM storefront's carried paused and seller-closed pre-shape successors publish at
+  their carried terms only on their seller's resume or reopen, and a changed term of
+  either awaits approval.
+- A settlement option the configuration rules out is withdrawn without approval while
+  the listing's other pending change still waits.
 
 ## Non-Goals
 
 - Approval by marketplace staff, a seller application, new hosts, inventory, rate
   editing or billing policy.
 - Any live registry publication, real rental or provider action.
-- API-credit publication (D13), a per-pool approval mode, and carrying an approval to a
-  pre-shape carry-over successor (design, Open Questions).
+- API-credit publication (D13), a per-pool approval mode, and carrying an approval to
+  the successor of an open, unpaused pre-shape listing (design, Open Questions).
 - Seller guide improvements other than the approval recipe, and the account and
   credential connection, which remain their own work.
 
@@ -90,7 +102,9 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   the storefronts this change touches; the gate sits in `kit/capacity-publication` so
   it carries through both (D6).
 - The quickstart round follows the documentation-only pull request #427 onto the
-  landing branch (D5).
+  landing branch (D5). #427 is a pull request, not a change, and gates nothing: if it
+  has not landed when that round starts, the owner chooses then between waiting and
+  editing the guides as they stand.
 
 ## Permanent documentation impact
 

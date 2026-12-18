@@ -98,6 +98,19 @@ as recommended by the owner's word relayed by the coordinator; D3, D4, D5, D8's
 restatement and D14 were the owner's answers, supplied by the coordinator acting as
 the owner's delegate.
 
+The design review `09-design` was triaged against the settled design, and its findings
+amended it; each amendment names its finding.
+- 09 F1 settles pre-shape successors (D2) and the baseline (D3). It was settled by the
+  owner's answer, supplied by the coordinator acting as the owner's delegate.
+- 09 F3 settles the terms document and the routes' outcomes (D2, D10).
+- 09 F4 settles the withdrawal of ruled-out settlement options (D4).
+- 09 F5 settles #427's role (D5).
+- 09 F2 brings the delta's existing requirements into line with the mode.
+
+09 F2 to F5 were settled as recommended, on the owner's word relayed by the
+coordinator, which applies the owner's rule for routine reviewer recommendations
+(workflow log seq 22–35).
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -146,7 +159,7 @@ Alternatives rejected:
 A publication approval names a candidate's derivation key and a terms digest: a
 SHA-256 digest over the canonical JSON of the identity and term fields the domain's
 own listing comparison names. A material change is exactly what that comparison
-reports:
+reports, with one exception, D4's withdrawal of a ruled-out settlement option:
 
 | Change | Comparison | Approval |
 |---|---|---|
@@ -165,11 +178,43 @@ Each domain supplies the identity-and-terms document and its digest through a ho
 kit calls, so the kit stays schema-opaque and one definition of a term of sale serves
 both refresh and approval.
 
-A successor VM's pre-shape carry-over binds is a new derivation key, so in operator
-mode it awaits approval like any other. Automatic mode, the released default, behaves
-as before; only a storefront switched to operator mode before its first upgraded cycle
-sees those successors wait. The setting's configuration notes say so, and no machinery
-carries an approval to a successor (Open Questions, Q2).
+**The terms document and its digest (09 F3).**
+- The document is a JSON object holding `"terms_document": 1` beside the domain's
+  identity and term fields.
+- It is encoded as RFC 8785 canonical JSON through `market_identity`'s
+  `canonical_json` (`kit/identity/src/market_identity/canonical.py`), the repository's
+  one RFC 8785 implementation.
+- The digest is written `sha256:` followed by 64 lowercase hexadecimal digits.
+
+A change to the fields a domain's comparison names, or to their encoding, raises the
+document's version. An approval recorded under an earlier version then matches
+nothing. Its candidate is reported awaiting approval at its new digest, and status
+says the document's version changed. The operator recovers by the ordinary preview
+and a fresh approval, so no translation of old digests is built. Published listings
+are unaffected, because their baseline is the stored listing (D3), not an approval
+row.
+
+**Pre-shape successors (09 F1).** VM's shape-bearing keys give a pre-shape listing two
+kinds of successor:
+
+- *An open, unpaused pre-shape listing.* It closes as stale, and its equivalent
+  default shape derives under a new derivation key that no listing holds. In operator
+  mode that successor awaits approval like any other new candidate. Automatic mode,
+  the released default, behaves as before: only a storefront switched to operator mode
+  before its first upgraded cycle sees those successors wait. The setting's
+  configuration notes say so, and no machinery carries an approval to them (Open
+  Questions, Q2).
+- *A paused or seller-closed pre-shape listing.* The carry-over
+  (`domains/vms/storefront/src/market_storefront/services/listing_identity_carryover.py`)
+  binds a successor before any loop runs: paused and withheld from registries, or
+  closed by its seller and unpublished. It copies its predecessor's published terms
+  exactly, and those are its approved terms (D3).
+  - It is published at those terms only on its seller's explicit resume or reopen,
+    and never by a cycle.
+  - A term of its source that differs from them is a `terms_differ` change like any
+    other: in operator mode it awaits a fresh approval of its own (D4).
+  - Tests cover both carried states, before and after the seller's resume or reopen,
+    and a carried successor whose source's terms changed.
 
 Rationale. The comparison already separates identity from terms and leaves out fields
 that move without a seller's decision; binding to it means approval and refresh cannot
@@ -209,9 +254,17 @@ and the cycle's own check at publish, refresh and reopen is the guard, so an app
 that races a terms change still publishes nothing stale. A failed publication consumes
 no approval. The row remains the record of who approved which terms and when.
 
-A stored listing is its own approved baseline: its terms are those last published,
-approved by an operator or by automatic mode. A never-approved candidate is one with no
-listing under its key. The migration adds the table only, with no backfill, and
+A stored listing is its own approved baseline, because of how a row comes to be stored
+(09 F1). A listing is stored only in these ways, and each approves its stored terms:
+
+- a publication automatic mode admitted;
+- a publication an operator's approval admitted;
+- a refresh to approved terms, or D4's withdrawal of a ruled-out option;
+- a seller's own create (D8);
+- VM's pre-shape carry-over, which copies a published predecessor's terms exactly (D2).
+
+A never-approved candidate is therefore one with no listing under its key. The
+migration adds the table only, with no backfill, and
 switching a storefront from `automatic` to `operator` needs none either. Which
 migration chain carries the table — core's, or each storefront's until
 `unify-vm-and-bare-metal-storefronts` merges them — is planning's.
@@ -243,10 +296,29 @@ listing keeps its stored, approved terms: it stays open and negotiates on them, 
 listing reconciliation closed reopens at them when its source supports it. Once an
 approval for the new digest exists, the next cycle refreshes the listing in place as
 it does today. Status reports the listing, its approved and pending digests, the
-fields that differ and the pending terms. Withdrawals still close (D8), and settlement
-still rechecks the storefront's configuration, so a mechanism configuration removed is
-refused at settlement while the listing still advertises it. New terms are never
-approved automatically.
+fields that differ and the pending terms. Withdrawals still close (D8). New terms are
+never approved automatically.
+
+**A ruled-out settlement option is withdrawn without approval (09 F4).** Some
+settlement options of a listing's approved terms may be ruled out: by the storefront's
+configuration, or by a mechanism's readiness, as the classification `RefusedCandidates`
+makes per mechanism. The cycle withdraws those options without approval, as D8
+withdraws a source.
+
+- The listing is refreshed in place to its approved terms less those options. It keeps
+  every other approved term and every other option, and any other pending change still
+  waits for its own approval.
+- When no option remains, the listing closes as `no_settlement_option`, as today.
+- Adding an option is a new term and needs approval. That includes re-adding one whose
+  mechanism became ready again.
+- A mechanism that is only unknown, because its chain or service could not be reached,
+  rules nothing out: the listing is held at its last terms, as today.
+- Accepted deals and their obligations are serviced under the terms they were accepted
+  on.
+
+Each domain's hook therefore also builds "the approved terms less the ruled-out
+options", and its terms document and digest, so the kit stays schema-opaque. The
+refreshed listing is its own baseline (D3).
 
 ```json
 {"action": "awaiting_approval", "site_id": "california-1", "pool_id": "gpu-west",
@@ -258,16 +330,23 @@ approved automatically.
 
 Rationale. The storefront's rule for holding or closing holds a listing whose
 last-published terms are still ones the storefront made; the last approved terms are.
-It keeps previously approved listings maintained and served, keeps D2's single
-definition of a change, and the settlement recheck already refuses the one unsafe
-case.
+It keeps previously approved listings maintained and served, and keeps D2's single
+definition of a change. The same rule closes a listing that advertises what the
+storefront's policy now excludes. Automatic mode drops a ruled-out option on its next
+cycle, so operator mode withdraws it too, rather than advertising an option the
+storefront refuses at acceptance or settlement (09 F4).
 
 Alternatives rejected:
 
 - *Close the listing until the new terms are approved.* Every price edit would delist
   the listing until confirmed.
-- *Apply a change that only removes settlement options without approval.* It needs a
-  second rule beside D2's definition of a change.
+- *Apply any change that only removes settlement options without approval.* It needs a
+  second rule beside D2's definition of a change, and lets a seller's narrowing of an
+  offer bypass approval. Only options the storefront can no longer settle are
+  withdrawn.
+- *Keep advertising a ruled-out option until approval (D4 as first settled).* The
+  settlement recheck keeps settlement state safe, but buyers would meet refusals for
+  an option automatic mode would already have withdrawn. Replaced on 09 F4.
 - *Refresh changed terms without approval.* D2 requires approval for `terms_differ`.
 
 ### D5 — The seller quickstarts change in the last round, after #427
@@ -280,7 +359,9 @@ preview and approve, with the commands as implemented. It does so in its last
 implementation round, after merging the landing branch once #427 has landed there. If
 #427 has not landed when that round starts, the round stops and asks the owner whether
 to wait or to edit the guides as they stand. #427 stays documentation only, and the
-rest of the implementation does not wait for it.
+rest of the implementation does not wait for it. #427 is a pull request, not a change,
+and gates nothing. It orders only the last round's guide edits, and whether to wait
+for it is the owner's choice when that round starts (09 F5).
 
 Rationale. D1 puts the quickstarts in scope; editing #427's sections once, after it
 lands, avoids reworking a 1,327-line rewrite in two places.
@@ -314,7 +395,8 @@ Approval is a record of its own (D3), so neither pause carries it.
 
 ### D8 — Closes need no approval; a seller's own create approves its terms
 
-A close never needs approval: a withdrawn source, no settlement option the
+A close never needs approval, and neither does the withdrawal of a settlement option
+the storefront rules out (D4): a withdrawn source, no settlement option the
 configuration admits, an identity or backing change, reconciliation's availability
 close, the `retire_unheld` sweep, and a seller's close all happen as they do today. A
 seller's own listing create approves the terms it states, because the seller submits
@@ -346,6 +428,20 @@ candidates and finds approvals in the database.
   awaiting one. Each storefront's CLI gains `publish approve <derivation-key> --terms
   <digest>`, signed with the operator's existing administrator credential and
   profile, as the storefront's other administrator commands are.
+- **The approve route's outcomes (09 F3).** The route derives the candidate's current
+  terms before it answers. Each refusal carries a stable code:
+
+  | Request | Outcome |
+  |---|---|
+  | The candidate's current digest | Recorded, or already recorded; both succeed, and repeating changes nothing |
+  | A derivation key no candidate derives and no listing holds | Refused, `candidate_unknown` |
+  | A key whose candidate cannot be derived now: its site's projection not held, its declaration unreadable, or its payload unbuildable | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded against terms the route could not check |
+  | A digest not of the form `sha256:` and 64 lowercase hexadecimal digits | Refused, `terms_digest_malformed` |
+  | A well-formed digest that is not the current one, including one under an earlier document version | Refused, `terms_digest_stale`, naming the current digest |
+
+- **The list route's outcomes.** It reports, per site, the approvals and the candidates
+  awaiting one. A site whose derivation failed is reported as failed, with its reason,
+  never as an empty list.
 - Recording an approval wakes the publication loop, as a projection change does; while
   the lifecycle loops are held, the approval waits for a stepped cycle or a resume.
 
@@ -387,8 +483,12 @@ Two rounds:
   restart; changed terms refuse the stale approval; a second, approved pool stays
   current; withdrawal and existing deal servicing continue while an approval is
   pending; a repeated approval and a lost publication response publish no duplicate; an
-  unavailable or unbuildable candidate is held, not withdrawn; and an upgrade keeps
-  captured listings and signed terms.
+  unavailable or unbuildable candidate is held, not withdrawn; an upgrade keeps
+  captured listings and signed terms; a carried paused successor and a carried
+  seller-closed successor publish at their carried terms only on their seller's resume
+  or reopen, and a changed term of either awaits approval (09 F1); a ruled-out
+  settlement option is withdrawn without approval while another pending change waits
+  (09 F4); and the approve route returns each of its refusal codes (09 F3).
 - **Round 2, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
@@ -404,10 +504,13 @@ The mode is storefront-wide. Revisit when one storefront must publish one pool
 autonomously and another only on approval, for example a storefront publishing both a
 seller's own pool and a partner site's.
 
-### Q2 — Carrying an approval to a carry-over successor
+### Q2 — Carrying an approval to an open pre-shape listing's successor
 
-Revisit if a storefront bound before listing shapes needs operator mode before its
-first upgraded cycle.
+An open, unpaused pre-shape listing's successor derives under a key no listing holds,
+so in operator mode it awaits approval (D2). The paused and seller-closed successors
+the carry-over binds already carry their predecessor's approved terms (09 F1). Revisit
+if a storefront bound before listing shapes needs operator mode before its first
+upgraded cycle.
 
 ## Principles to promote
 
