@@ -152,6 +152,10 @@ class Acceptance:
     policy_state: Any = None
     binding: Any = None
     accepted_at: datetime | None = None
+    # What the domain's acceptance preparation step supplied for this
+    # acceptance, read by its accepted-artifact builder; ``None`` where the
+    # domain prepares nothing.
+    prepared: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +262,9 @@ ProposalFromAmountHook = Callable[
 ]
 AgreementHook = Callable[[Any, Mapping[str, Any], NegotiationTerms], AgreementTerms]
 BuildArtifactsHook = Callable[[Acceptance, bool], Mapping[str, Any]]
+#: ``(repository, acceptance)``: the acceptance with its time fixed, returned
+#: carrying in ``prepared`` what its accepted artifacts are built from.
+PrepareAcceptanceHook = Callable[[Any, Acceptance], Awaitable[Acceptance]]
 PersistOpeningHook = Callable[[Any, OpeningRecord], Awaitable[None]]
 PlaceHoldHook = Callable[[Any, Acceptance], Awaitable[None]]
 PersistArtifactsHook = Callable[[Any, Acceptance, Mapping[str, Any]], Awaitable[None]]
@@ -302,6 +309,14 @@ class NegotiationDomainHooks:
     # Resolve domain bounds against the fixed acceptance clock before artifacts
     # or durable writes, including a buyer accepting a previous seller counter.
     resolve_acceptance: Callable[[Acceptance], Acceptance] | None = None
+    # Prepares what accepted artifacts need from an awaited call, once the
+    # acceptance time is fixed and before any accepted artifact is built or any
+    # write made, on every acceptance path. A refusal it raises records
+    # nothing: an accepting opening records no thread, and a continued thread
+    # stays open; a later acceptance fixes a new time and prepares again. An
+    # opening preview never runs it, because it may call another service and
+    # write what it prepared.
+    prepare_acceptance: PrepareAcceptanceHook | None = None
 
 
 #: Refusals an opening raises before or at seller policy; a preview reports them.
@@ -468,11 +483,17 @@ class NegotiationRuntime:
         """Report what ``start`` would decide for this opening, writing nothing.
 
         Runs the same resolution, decoding, opening validation, pause and
-        liveness checks, round-zero evaluation, agreement, and artifact
-        construction as ``start`` and stops before the first write. A refusal
-        any of those steps would raise is reported, not raised. Unlike ``start``,
-        the caller is an administrator previewing on the buyer's behalf, so no
-        actor is checked.
+        liveness checks, round-zero evaluation and agreement as ``start``, and
+        stops before the first write. A refusal any of those steps would raise
+        is reported, not raised. Unlike ``start``, the caller is an
+        administrator previewing on the buyer's behalf, so no actor is checked.
+
+        The preview never runs the domain's acceptance preparation step, which
+        may call another service and write what it prepared. It builds artifacts
+        as ``start`` does, except that on an accepting decision of a domain that
+        supplies a preparation step it builds no accepted artifact, since those
+        are built from what the step prepares; it reports the decision as it
+        does for any other.
         """
 
         try:
@@ -484,6 +505,7 @@ class NegotiationRuntime:
                 proposal=proposal,
                 terms=terms,
                 negotiation_id="preview",
+                preview=True,
             )
         except _OPENING_REFUSALS as exc:
             return OpeningPreview(
@@ -516,8 +538,13 @@ class NegotiationRuntime:
         proposal: Mapping[str, Any] | None,
         terms: Any,
         negotiation_id: str,
+        preview: bool = False,
     ) -> _OpeningPlan:
-        """Every step of an opening that precedes its first durable write."""
+        """Every step of an opening that precedes its first durable write.
+
+        A ``preview`` plan runs no acceptance preparation step and, where the
+        domain supplies one, builds no accepted artifact.
+        """
 
         buyer = buyer_principal
         seller = Identity.model_validate(seller_principal)
@@ -626,7 +653,14 @@ class NegotiationRuntime:
             # The Agreement records the acceptance instant and the resolved
             # start, so both are fixed before accepted artifacts are built.
             acceptance = self._fix_acceptance_time(acceptance, hooks)
-            artifacts = self._accepted_artifacts(hooks, acceptance)
+            if not preview:
+                acceptance, artifacts = await self._accepted_artifacts(
+                    repository, hooks, acceptance
+                )
+            elif hooks.prepare_acceptance is None:
+                artifacts = dict(hooks.build_artifacts(acceptance, True))
+            else:
+                artifacts = {}
         else:
             artifacts = dict(hooks.build_artifacts(acceptance, False))
         return _OpeningPlan(
@@ -685,7 +719,9 @@ class NegotiationRuntime:
             binding=resumed.resolved.binding,
         )
         acceptance = self._fix_acceptance_time(acceptance, hooks)
-        artifacts = self._accepted_artifacts(hooks, acceptance)
+        acceptance, artifacts = await self._accepted_artifacts(
+            repository, hooks, acceptance
+        )
         await self._append_message(
             repository,
             negotiation_id=negotiation_id,
@@ -897,7 +933,9 @@ class NegotiationRuntime:
                 binding=resolved.binding,
             )
             acceptance = self._fix_acceptance_time(acceptance, hooks)
-            artifacts = self._accepted_artifacts(hooks, acceptance)
+            acceptance, artifacts = await self._accepted_artifacts(
+                repository, hooks, acceptance
+            )
             await self._append_message(
                 repository,
                 negotiation_id=negotiation_id,
@@ -1030,7 +1068,9 @@ class NegotiationRuntime:
         accepted = decision.action == "accept"
         if accepted:
             acceptance = self._fix_acceptance_time(acceptance, hooks)
-            artifacts = self._accepted_artifacts(hooks, acceptance)
+            acceptance, artifacts = await self._accepted_artifacts(
+                repository, hooks, acceptance
+            )
         elif decision.action == "counter":
             artifacts = dict(hooks.build_artifacts(acceptance, False))
         else:
@@ -1137,12 +1177,20 @@ class NegotiationRuntime:
         )
         return hooks.resolve_acceptance(fixed) if hooks.resolve_acceptance else fixed
 
-    def _accepted_artifacts(
-        self,
+    @staticmethod
+    async def _accepted_artifacts(
+        repository: Any,
         hooks: NegotiationDomainHooks,
         acceptance: Acceptance,
-    ) -> dict[str, Any]:
-        return dict(hooks.build_artifacts(acceptance, True))
+    ) -> tuple[Acceptance, dict[str, Any]]:
+        """Prepare an acceptance whose time is fixed, then build its artifacts.
+
+        Every acceptance path calls this before its first write, so a refusal
+        the preparation step or the builder raises records nothing.
+        """
+        if hooks.prepare_acceptance is not None:
+            acceptance = await hooks.prepare_acceptance(repository, acceptance)
+        return acceptance, dict(hooks.build_artifacts(acceptance, True))
 
     async def _commit_acceptance(
         self,

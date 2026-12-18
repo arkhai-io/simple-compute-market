@@ -197,7 +197,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.0"
+version = "0.35.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -241,7 +241,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.34.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -742,7 +742,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-negotiation-runtime"
-version = "0.6.4"
+version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -750,7 +750,7 @@ dependencies = [
     { name = "arkhai-kit-policy" },
 ]
 wheels = [
-    { path = "arkhai_kit_negotiation_runtime-0.6.4-py3-none-any.whl" },
+    { path = "arkhai_kit_negotiation_runtime-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1002,7 +1002,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.33.0"
+version = "0.34.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -1099,7 +1099,7 @@ dev = [
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
     { name = "arkhai-bare-metal", specifier = ">=0.10.0" },
-    { name = "arkhai-bare-metal-storefront", specifier = "==0.34.0" },
+    { name = "arkhai-bare-metal-storefront", specifier = "==0.35.0" },
     { name = "arkhai-compute", specifier = ">=0.5.0" },
     { name = "arkhai-compute-delivery", specifier = ">=0.3.0" },
     { name = "arkhai-compute-provisioning-client", specifier = ">=0.13.0" },
@@ -1126,7 +1126,7 @@ requires-dist = [
     { name = "arkhai-kit-delivery-apprise", specifier = "==0.2.2" },
     { name = "arkhai-kit-fulfillment", specifier = ">=0.9.1" },
     { name = "arkhai-kit-identity", specifier = "==0.9.0" },
-    { name = "arkhai-kit-negotiation-runtime", specifier = "==0.6.4" },
+    { name = "arkhai-kit-negotiation-runtime", specifier = "==0.7.0" },
     { name = "arkhai-kit-policy", specifier = ">=0.6.0" },
     { name = "arkhai-kit-pool-overrides", specifier = "==0.4.2" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.7.0" },
@@ -3562,7 +3562,7 @@ name = "terminado"
 version = "0.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "os_name != 'nt'" },
+    { name = "ptyprocess" },
     { name = "tornado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8a/11/965c6fd8e5cc254f1fe142d547387da17a8ebfd75a3455f637c663fb38a0/terminado-0.18.1.tar.gz", hash = "sha256:de09f2c4b85de4765f7714688fff57d3e75bad1f909b589fde880460c753fd2e", size = 32701, upload-time = "2024-03-12T14:34:39.026Z" }

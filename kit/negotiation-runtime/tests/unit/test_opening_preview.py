@@ -3,7 +3,15 @@ from __future__ import annotations
 import pytest
 from market_policy.negotiation_middleware import NegotiationDecision
 
-from test_runtime import _BUYER, _SELLER, HookHarness, RecordingRepository, runtime_for
+from test_runtime import (
+    _BUYER,
+    _SELLER,
+    HookHarness,
+    OrderedRepository,
+    PreparationStep,
+    RecordingRepository,
+    runtime_for,
+)
 
 
 async def _preview(repository, harness, **overrides):
@@ -50,6 +58,29 @@ async def test_preview_of_an_accepting_opening_places_no_hold() -> None:
     assert preview.decision == "accept"
     assert repository.effects == []
     assert repository.agreements == []
+
+
+@pytest.mark.asyncio
+async def test_preview_of_an_accepting_opening_never_runs_the_preparation_step() -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    harness.prepare_acceptance = step
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 10})
+
+    preview = await _preview(repository, harness)
+
+    assert preview.refused is False
+    assert preview.decision == "accept"
+    assert preview.decision_amount == 10
+    assert preview.our_amount == 15
+    assert preview.strategy == "domain-policy"
+    assert step.calls == []
+    assert [accepted for _, accepted in harness.built] == []
+    assert repository.log == []
+    assert repository.threads == {}
+    assert repository.agreements == []
+    assert harness.events == []
 
 
 @pytest.mark.asyncio

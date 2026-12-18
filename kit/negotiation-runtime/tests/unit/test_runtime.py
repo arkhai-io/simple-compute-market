@@ -1,7 +1,8 @@
 from __future__ import annotations
 import base64
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,6 +15,7 @@ from market_negotiation_runtime import (
     NegotiationRuntime,
     NegotiationStateError,
     NegotiationTerms,
+    NegotiationUnavailableError,
     ResolvedNegotiation,
     RoundEvaluation,
     RoundRequest,
@@ -96,6 +98,8 @@ class HookHarness:
         self.events: list[tuple[str, str, dict[str, Any]]] = []
         self.reference_calls: list[dict[str, Any] | None] = []
         self.revision_decoder = None
+        self.prepare_acceptance = None
+        self.built: list[tuple[Acceptance, bool]] = []
         self.next_decision = NegotiationDecision(
             action="counter",
             proposal={proposal_key: 12},
@@ -146,6 +150,7 @@ class HookHarness:
         acceptance: Acceptance,
         accepted: bool,
     ) -> Mapping[str, Any]:
+        self.built.append((acceptance, accepted))
         if not accepted:
             return {"accepted_offer": dict(acceptance.pinned_proposal or {})}
         return {
@@ -156,6 +161,7 @@ class HookHarness:
             },
             "agreement_bytes": base64.b64encode(b'{"accepted":true}').decode("ascii"),
             "settlement_data": {"transaction_id": "a" * 64},
+            "prepared": acceptance.prepared,
         }
 
     def event(self, component: str, event: str, **fields: Any) -> None:
@@ -225,12 +231,14 @@ class HookHarness:
             persist_opening=persist_opening,
             place_hold=place_hold,
             persist_artifacts=persist_artifacts,
+            prepare_acceptance=self.prepare_acceptance,
         )
 
 
 def runtime_for(
     repository: RecordingRepository,
     harness: HookHarness,
+    now: Callable[[], datetime] = lambda: datetime(2026, 8, 15, tzinfo=UTC),
 ) -> NegotiationRuntime:
     hooks = harness.hooks()
 
@@ -257,7 +265,7 @@ def runtime_for(
         resolve_opening=resolve_opening,
         resolve_continuation=resolve_continuation,
         id_factory=lambda: "neg-fixed",
-        now=lambda: datetime(2026, 8, 15, tzinfo=UTC),
+        now=now,
     )
 
 
@@ -780,3 +788,166 @@ async def test_a_buyer_may_exit_an_interrupted_thread(interrupt) -> None:
 
     assert response["action"] == "exit"
     assert repository.threads["neg-fixed"]["terminal_state"] == "failure"
+
+
+class PreparationStep:
+    """An acceptance preparation step recording when it ran and what it saw."""
+
+    def __init__(self, repository: OrderedRepository) -> None:
+        self._repository = repository
+        self.calls: list[tuple[Acceptance, list[str]]] = []
+        self.refusal: Exception | None = None
+
+    async def __call__(self, repository: Any, acceptance: Acceptance) -> Acceptance:
+        assert repository is self._repository
+        self.calls.append((acceptance, list(self._repository.log)))
+        if self.refusal is not None:
+            raise self.refusal
+        return replace(acceptance, prepared={"prepared_at": acceptance.accepted_at})
+
+
+async def _accept_by(path: str, runtime: NegotiationRuntime, repository) -> dict[str, Any]:
+    if path == "buyer":
+        return await _continue(runtime, repository, "accept")
+    if path == "seller":
+        return await _continue(runtime, repository, "counter", {"price": 14})
+    return await runtime.accept_administratively(
+        repository=repository,
+        listing_id="listing-1",
+        negotiation_id="neg-fixed",
+        amount=13,
+        actor_principal=_OTHER_BUYER,
+    )
+
+
+_CONTINUATION_PATHS = ["buyer", "seller", "admin"]
+
+
+@pytest.mark.asyncio
+async def test_an_accepting_opening_awaits_the_preparation_step_before_any_write() -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    harness.prepare_acceptance = step
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 15})
+
+    response = await _open(runtime_for(repository, harness), repository)
+
+    assert len(step.calls) == 1
+    acceptance, writes_before = step.calls[0]
+    assert acceptance.accepted_at == datetime(2026, 8, 15, tzinfo=UTC)
+    assert writes_before == []
+    built_accepted = [built for built, accepted in harness.built if accepted]
+    assert [built.prepared for built in built_accepted] == [
+        {"prepared_at": datetime(2026, 8, 15, tzinfo=UTC)}
+    ]
+    assert response["prepared"] == {"prepared_at": datetime(2026, 8, 15, tzinfo=UTC)}
+    assert repository.log[-4:] == _ACCEPTANCE_ORDER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _CONTINUATION_PATHS)
+async def test_each_continued_acceptance_awaits_the_preparation_step_before_any_write(
+    path,
+) -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    harness.prepare_acceptance = step
+    runtime = runtime_for(repository, harness)
+    await _open(runtime, repository)
+    assert step.calls == []
+    writes_before_acceptance = list(repository.log)
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 14})
+
+    response = await _accept_by(path, runtime, repository)
+
+    assert len(step.calls) == 1
+    acceptance, writes_at_step = step.calls[0]
+    assert acceptance.accepted_at == datetime(2026, 8, 15, tzinfo=UTC)
+    assert acceptance.prepared is None
+    assert writes_at_step == writes_before_acceptance
+    built_accepted = [built for built, accepted in harness.built if accepted]
+    assert [built.prepared for built in built_accepted] == [
+        {"prepared_at": datetime(2026, 8, 15, tzinfo=UTC)}
+    ]
+    assert response["prepared"] == {"prepared_at": datetime(2026, 8, 15, tzinfo=UTC)}
+    assert repository.log[-4:] == _ACCEPTANCE_ORDER
+
+
+@pytest.mark.asyncio
+async def test_a_refused_opening_preparation_records_nothing() -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    step.refusal = NegotiationUnavailableError("preparation_unavailable")
+    harness.prepare_acceptance = step
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 15})
+
+    with pytest.raises(NegotiationUnavailableError, match="preparation_unavailable"):
+        await _open(runtime_for(repository, harness), repository)
+
+    assert len(step.calls) == 1
+    assert repository.log == []
+    assert repository.threads == {}
+    assert repository.agreements == []
+    assert harness.events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _CONTINUATION_PATHS)
+async def test_a_refused_preparation_leaves_the_thread_open_and_a_retry_fixes_a_new_time(
+    path,
+) -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    harness.prepare_acceptance = step
+    clock = [datetime(2026, 8, 15, tzinfo=UTC)]
+    runtime = runtime_for(repository, harness, now=lambda: clock[0])
+    await _open(runtime, repository)
+    messages_before = list(repository.messages["neg-fixed"])
+    effects_before = list(repository.effects)
+    events_before = list(harness.events)
+    step.refusal = NegotiationUnavailableError("preparation_unavailable")
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 14})
+
+    with pytest.raises(NegotiationUnavailableError, match="preparation_unavailable"):
+        await _accept_by(path, runtime, repository)
+
+    assert repository.messages["neg-fixed"] == messages_before
+    assert repository.effects == effects_before
+    assert repository.agreements == []
+    assert repository.threads["neg-fixed"]["terminal_state"] is None
+    assert harness.events == events_before
+
+    step.refusal = None
+    clock[0] = datetime(2026, 8, 15, 0, 5, tzinfo=UTC)
+    await _accept_by(path, runtime, repository)
+
+    assert [call[0].accepted_at for call in step.calls] == [
+        datetime(2026, 8, 15, tzinfo=UTC),
+        datetime(2026, 8, 15, 0, 5, tzinfo=UTC),
+    ]
+    assert len(repository.agreements) == 1
+    assert repository.agreements[0]["accepted_at"] == "2026-08-15T00:05:00Z"
+    assert repository.threads["neg-fixed"]["terminal_state"] == "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _CONTINUATION_PATHS)
+async def test_a_domain_with_no_preparation_step_builds_its_artifacts_unprepared(
+    path,
+) -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    runtime = runtime_for(repository, harness)
+    await _open(runtime, repository)
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 14})
+
+    response = await _accept_by(path, runtime, repository)
+
+    built_accepted = [built for built, accepted in harness.built if accepted]
+    assert [built.prepared for built in built_accepted] == [None]
+    assert response["prepared"] is None
+    assert repository.log[-4:] == _ACCEPTANCE_ORDER

@@ -308,7 +308,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-negotiation-runtime"
-version = "0.6.4"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -316,7 +316,7 @@ dependencies = [
     { name = "arkhai-kit-policy" },
 ]
 wheels = [
-    { path = "arkhai_kit_negotiation_runtime-0.6.4-py3-none-any.whl" },
+    { path = "arkhai_kit_negotiation_runtime-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]

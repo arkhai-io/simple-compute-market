@@ -20,7 +20,7 @@ obtains the fee quote at acceptance and fails closed" in its ordering and its re
 nothing. Touches `kit/negotiation-runtime` only: `src/market_negotiation_runtime/runtime.py`,
 `pyproject.toml`, `tests/unit/test_runtime.py`, `tests/unit/test_opening_preview.py`.
 
-- [ ] 1.1 In `runtime.py`, add an optional awaited hook to `NegotiationDomainHooks`, the
+- [x] 1.1 In `runtime.py`, add an optional awaited hook to `NegotiationDomainHooks`, the
   acceptance preparation step, taking the repository and the `Acceptance` with its acceptance time
   fixed and returning the `Acceptance` carrying what it prepared, which `build_artifacts` then
   reads. Make `_accepted_artifacts` asynchronous and run the hook in it, so all four acceptance
@@ -29,13 +29,27 @@ nothing. Touches `kit/negotiation-runtime` only: `src/market_negotiation_runtime
   `continue_negotiation`, and `accept_administratively`. A domain supplying no hook builds its
   artifacts as today. A refusal the hook raises propagates before the first write, so the thread
   stays open. (D1.)
-- [ ] 1.2 Have `preview_opening` plan without the preparation step: on an accepting decision it
+
+  Done: `NegotiationDomainHooks.prepare_acceptance` (type `PrepareAcceptanceHook`, exported) takes
+  `(repository, acceptance)` and returns the `Acceptance`, whose new `prepared` field carries what it
+  prepared (`None` where a domain prepares nothing). `_accepted_artifacts` is an async static method
+  returning `(acceptance, artifacts)`, and every caller continues with the returned acceptance, so
+  `_commit_acceptance`, `place_hold` and `persist_artifacts` see the prepared one. On an accepting
+  opening the step runs inside `_plan_opening`, before `create_negotiation_thread`; on the seller's
+  accepting decision it runs before the buyer's counter message is appended, so a refusal leaves the
+  transcript as it was.
+- [x] 1.2 Have `preview_opening` plan without the preparation step: on an accepting decision it
   neither awaits the hook nor builds the accepted artifacts that need what the hook prepares, and
   reports its decision, amounts and strategy as today. Its docstring says the preview never runs
   the preparation step. (D1, "The opening preview runs no preparation step";
   `market-composition`'s "Kit-owned synchronous negotiation runtime", scenario "An opening is
   previewed".)
-- [ ] 1.3 Extend `tests/unit/test_runtime.py`, a unit test over the runtime with fake hooks and
+
+  Done: `_plan_opening(..., preview=True)` still fixes the acceptance time (so a bad `start_utc` or a
+  `resolve_acceptance` refusal is still reported), never awaits the step, and on an accepting
+  decision builds no accepted artifact when the domain supplies a step; a domain with no step
+  previews exactly as before, accepted artifacts included.
+- [x] 1.3 Extend `tests/unit/test_runtime.py`, a unit test over the runtime with fake hooks and
   repository:
   - on each of the four acceptance paths, the hook is awaited once after the acceptance time is
     fixed, and `build_artifacts` receives what it prepared;
@@ -45,9 +59,35 @@ nothing. Touches `kit/negotiation-runtime` only: `src/market_negotiation_runtime
 
   Extend `tests/unit/test_opening_preview.py`: a preview of an accepting opening never awaits the
   hook and records nothing. (D1.)
-- [ ] 1.4 Bump `arkhai-kit-negotiation-runtime`'s version
+
+  Done (unit, 74 passed): `PreparationStep` records each call with the writes made before it;
+  `test_an_accepting_opening_awaits_the_preparation_step_before_any_write` and
+  `test_each_continued_acceptance_awaits_the_preparation_step_before_any_write[buyer|seller|admin]`
+  show one await after `accepted_at` is fixed and before any write, and the builder receiving
+  `prepared`; `test_a_refused_opening_preparation_records_nothing` and
+  `test_a_refused_preparation_leaves_the_thread_open_and_a_retry_fixes_a_new_time[...]` show a
+  refusal recording no thread, message, agreed terms, hold, artifact, event or terminal state, and
+  a later acceptance getting a new `accepted_at`;
+  `test_a_domain_with_no_preparation_step_builds_its_artifacts_unprepared[...]` the hook-less path.
+  `test_preview_of_an_accepting_opening_never_runs_the_preparation_step` shows the preview awaiting
+  nothing, building no accepted artifact and recording nothing. The refusal the tests raise is a
+  neutral `NegotiationUnavailableError("preparation_unavailable")`: the runtime knows no mechanism.
+  `change-workflow run test-before` against the round's base: every test of `test_runtime.py`
+  fails, as collected — the harness passes `prepare_acceptance`, which the base's
+  `NegotiationDomainHooks` does not have — which shows less than a behavioural failure.
+- [x] 1.4 Bump `arkhai-kit-negotiation-runtime`'s version
   ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
-- [ ] 1.5 Verify:
+
+  Done: 0.6.4 → 0.7.0 (new public API). Outside the plan's file list, because the three storefronts
+  pin the runtime exactly: their pins move to `==0.7.0`, so each storefront's contents change and
+  it is bumped here, once for the branch, by a minor (the later sections change them
+  incompatibly): VM 0.33.0 → 0.34.0, bare metal 0.34.0 → 0.35.0, API credits 0.25.0 → 0.26.0. The
+  VM storefront pins the bare-metal storefront exactly, so that pin moves to `==0.35.0`. Task 4.4
+  leaves these versions as they are. The relock rewrote the storefronts' locks; open pull request
+  #387 (base `dev`, still open and unmerged, and claiming `arkhai-kit-arkhai-payments` 0.10.0
+  against a `dev` that already carries 0.10.3) also edits those locks, so whichever lands second
+  relocks — a lock is regenerated, never merged by hand.
+- [x] 1.5 Verify:
   - `kit/negotiation-runtime`'s unit suite passes, `test_runtime.py` and `test_opening_preview.py`
     among them (unit);
   - the three storefronts' negotiation suites pass unchanged, with no composition supplying the
@@ -61,6 +101,51 @@ nothing. Touches `kit/negotiation-runtime` only: `src/market_negotiation_runtime
   supplied, among them `e2e_vm_payment_purchase`, `e2e_bare_metal_payment_deal` and
   `e2e_credits_payment_deal`, and must pass unchanged. No scenario exercises the hook, since no
   composition supplies it until section 10, and none is owed here.
+
+  Done: `make -C kit/negotiation-runtime test` passed (unit, 74 passed). Application integration
+  through the typed client, each storefront's environment holding runtime 0.7.0: VM
+  `test_payment_settlement.py` 25 passed, API credits `test_payment_settlement.py` 12 passed, bare
+  metal `test_http_negotiation.py` 55 passed. The end-to-end paragraph above is confirmed: the three
+  storefronts compose no step, so every paid scenario accepts through the hook-less path, and none
+  is owed.
+
+  `change-workflow run pre-commit` (with `--base feat/improve-seller-quickstarts`): the lock hook,
+  `check-packaging`, the change's index, task, skill, specification-index, decision, comment and
+  guidance checks and its strict OpenSpec validation pass. `make test` ran three times:
+  - first, it failed on `test_a_refund_recorded_before_issuance_start_stops_issuance`, fixed below;
+  - second, it failed on `test_exact_retries.py::test_a_close_retried_after_a_later_write_changes_nothing`
+    (API-credit storefront), a defect outside this change recorded in the handoff; the test passes
+    on its own;
+  - third, every suite passed until `test-deployment-packaging` stopped for want of a `helm`
+    binary in this environment.
+
+  With Helm v4.3.0, as `.helm-version` pins it, `make -k` over the targets the third run never
+  reached passed them all: `test-deployment-packaging` (Helm render tests included),
+  `test-frp-grant-admission`, `test-injected-time`, `test-keyset-aead`, `test-request-replay`,
+  `test-eventing` and the four lane-double targets. `make check-repository`'s citation check fails
+  inside the hook only because it runs `scripts/check_citations.py` under `/bin/sh`: the Makefile
+  reads the interpreter from the shebang of this environment's `change-workflow` wrapper, a shell
+  script. Run with the workflow's Python, it passes ("every citation the check reads resolves").
+
+  Outside the plan: `test_a_refund_recorded_before_issuance_start_stops_issuance` in
+  `domains/apicredits/storefront/tests/integration/test_payment_settlement.py` waited a fixed 50 ms
+  for the settlement to reach its issuance claim before recording the refund, and failed under the
+  whole suite's load. It now waits on an event the gated claim sets (12 passed, three runs).
+
+  Handoff:
+  - **Promotion destination D1's list lacks.** The fresh-context check found that the runtime's
+    preparation step, and the preview's exception for it, belong in
+    `openspec/specs/market-composition/architecture.md`, "Negotiation runtime composition", beside
+    the hooks it lists. D1's promotion list does not name that companion; closeout should add it.
+  - **Defect outside this change.** The API-credit storefront's re-run `close_listing` on a closed
+    listing rewrites its `updated_at`. An exact retry that lands in a later second than the close
+    changes the state, and the double-dispatch harness then fails. The fix belongs in the
+    publication runtime's close (a shared kit and its pins), which is not small beside this change.
+    The close route of the API-credit storefront is `kit-owned-storefront-shell`'s to rebuild; the
+    triage places the defect.
+  - **Environment.** A full `make test` here needs `cargo` (the API-credit middleware suites), `bunx`
+    (the OpenSpec validation) and `helm` on `PATH`. It takes about 80 minutes, so each section's
+    pre-commit is costly; the next session should start it in the background early.
 
 ## 2. Keep verified fee quotes in a kit-owned table under a configured retention
 

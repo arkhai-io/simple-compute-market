@@ -287,16 +287,19 @@ async def test_an_accepted_deal_issues_and_refunds_after_payments_is_disabled(ha
 async def test_a_refund_recorded_before_issuance_start_stops_issuance(harness):
     h = await harness()
     gate = asyncio.Event()
+    claiming = asyncio.Event()
     claim = h.db.claim_credit_delivery_start
 
     async def gated_claim(**kwargs):
+        claiming.set()
         await gate.wait()
         return await claim(**kwargs)
 
     h.db.claim_credit_delivery_start = gated_claim
     h.serve()
     settling = asyncio.create_task(h.buyer.settle_agreement(NEGOTIATION))
-    await asyncio.sleep(0.05)
+    # The refund lands while the settlement is held at its issuance claim.
+    await asyncio.wait_for(claiming.wait(), timeout=5)
     assert (await h.seller.refund_settlement(NEGOTIATION)).status == "refunded"
     gate.set()
     assert (await settling).status == "refunded"

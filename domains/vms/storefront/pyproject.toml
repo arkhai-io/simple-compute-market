@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-storefront"
-version = "0.33.0"
+version = "0.34.0"
 license = "MIT"
 description = "Provider-side storefront server: hosts /orders, /negotiate, /settle, /alerts/resource endpoints. The provider-side counterpart to arkhai-vms-buyer."
 authors = [
@@ -33,7 +33,7 @@ dependencies = [
     "arkhai-kit-settlement-runtime>=0.9.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-storefront==0.13.2",
-    "arkhai-kit-negotiation-runtime==0.6.4",
+    "arkhai-kit-negotiation-runtime==0.7.0",
     "arkhai-kit-contact-exchange==0.6.3",
     "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-kit-delivery==0.3.2",
@@ -43,7 +43,7 @@ dependencies = [
     "arkhai-kit-site>=0.15.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
-    "arkhai-bare-metal-storefront==0.34.0",
+    "arkhai-bare-metal-storefront==0.35.0",
     "arkhai-vms>=0.9.0",
     "arkhai-vms-listings[overrides]>=0.11.0",
     "arkhai-vms-negotiation>=0.7.0",
