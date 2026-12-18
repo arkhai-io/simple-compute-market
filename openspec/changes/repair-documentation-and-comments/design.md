@@ -7,8 +7,8 @@ An audit of the tree at `2abb13c69` against
 [`comments.md`](../../../docs/guidance/engineering/comments.md) found, among other
 categories this pass leaves to a later one:
 
-- **An obsolete guide in a wheel.** `kit/policy/src/market_policy/policy-making.md`
-  documents a policy-callable registry (`CALLABLE_REGISTRY`, `@policy_callable`,
+- **An obsolete guide in a wheel.** The policy kit's authoring guide, `policy-making.md`
+  in `kit/policy/src/market_policy/`, documents a policy-callable registry (`CALLABLE_REGISTRY`, `@policy_callable`,
   `PolicyStore`, `PolicyManager`, a `policy_composites` table and a seeding callback)
   and cites five modules of a core agent policy package, none of which exists. It ships
   in the `arkhai-kit-policy` wheel, and its five citations fail `make check-citations`.
@@ -110,7 +110,7 @@ editorial sweep, which is the later pass the owner deferred.
 
 ### D2 — The guide retires; its one valid detail and the claims beside it are corrected
 
-`kit/policy/src/market_policy/policy-making.md` is removed. Compared with the code,
+The kit's `policy-making.md`, in `kit/policy/src/market_policy/`, is removed. Compared with the code,
 `negotiation-protocol`'s companion and the domain authoring guide, one detail of it is
 current and held nowhere else: that a policy shipped in an installed package is found by
 name. Its current form, the `market_policy.negotiation_middlewares` entry-point group,
@@ -128,7 +128,11 @@ In the same section and the buyer section, the page's two wrong claims are corre
 place: file discovery under `$XDG_CONFIG_HOME/arkhai/policies/` and `[negotiation]
 extra_policy_paths` is stated as the VM storefront's, and the buyer's custom policies are
 registered by the decorator or the entry-point group, with no negotiation policy
-directory. The page's placement is the later pass's.
+directory. The file-discovery description also names the callable a policy file exposes
+as `factory(cfg) -> NegotiationMiddleware`, in "Custom policies" and in the seller
+configuration's comment on `extra_policy_paths`, where the VM storefront registers the
+file's callable named `middleware` (`storefront_round._register_file_policy`); it is
+corrected with them, as part of the same claim. The page's placement is the later pass's.
 
 In the kit, `pyproject.toml`'s description names what the kit holds — the negotiation
 middleware chain and its registry, the scalar and buyer policies, the listing-source
@@ -187,7 +191,9 @@ repairs proceed either way.
 
 ### D6 — Closeout closes the two rows this change resolves and records the later pass
 
-Closeout removes the unowned `policy-making.md` row and the "Some 39 sentences" row, and
+The unowned `policy-making.md` row is removed with the guide, in the same commit, since
+the row's citation of the guide stops resolving then and every pre-commit would refuse
+it; closeout removes the "Some 39 sentences" row, and
 adds one unowned row for what the later pass owns
 ([`AGENTS.md`, "Deferred work"](../../../AGENTS.md#deferred-work)): the testing
 description's offline review-wheelhouse procedure; the root README's Development
@@ -220,3 +226,17 @@ None.
 - `docs/configuration.md`, the guide's detail's destination, misdescribes the buyer's
   and the non-VM storefronts' file discovery (D2).
 - Strict validation refused the change, which had no delta and no `skip_specs` (D3).
+
+## Design promotion record
+
+Kept during implementation and completed at closeout.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — The work covers the inventory and every further instance its searches find | the documents and comments sections 2–5 of `tasks.md` change |
+| D2 — The guide retires; its one valid detail and the claims beside it are corrected | `docs/configuration.md`, "Custom policies" and "Buyer: negotiation policy"; `kit/policy/pyproject.toml` |
+| D3 — The change carries no delta | none: the change's own OpenSpec configuration |
+| D4 — A package is bumped only where a release recorded its version | none: the versions and locks the change moves |
+| D5 — The archive fixture is run again and recorded | none: the change's records, and an unowned row only if the fixture finds a defect |
+| D6 — Closeout closes the two rows this change resolves and records the later pass | `openspec/changes/README.md`, its unowned rows |
+| D7 — Implementation cadence | none: this change's plan |
