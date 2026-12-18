@@ -56,7 +56,7 @@ from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
 from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
 from core_registry.custody import open_registry_custody
-from core_registry.db.database import get_db
+from core_registry.db.database import close_issuance_database, get_db, open_issuance_database
 from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app
 
@@ -380,6 +380,18 @@ def serve_requests_from_the_test_database(db_sessions):
     api.dependency_overrides[get_db] = override_get_db
     yield
     api.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture(autouse=True)
+def serve_issuances_from_the_test_database(registry_database: str):
+    """Open the key issuance routes' own engine over the test's database, as
+    startup opens it over the registry's, so those routes run on the served
+    wiring: on SQLite a connection of each session's own to the database file,
+    never the per-session connections the suite gives the other routes. Yields
+    the engine opened."""
+
+    yield open_issuance_database(registry_database)
+    close_issuance_database()
 
 
 @pytest.fixture(autouse=True)

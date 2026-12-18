@@ -19,10 +19,7 @@ rather than deleting the row, preserving audit history.
 """
 from __future__ import annotations
 
-import hashlib
-import logging
 import secrets
-from typing import Literal
 
 import injected_time
 from fastapi import Depends, HTTPException, Request
@@ -31,14 +28,8 @@ from sqlalchemy.orm import Session
 from core_registry.config import settings
 from core_registry.db.database import get_db
 from core_registry.db.models import ApiKey
-
-logger = logging.getLogger(__name__)
-
-Scope = Literal["read", "write"]
-
-
-def _hash_key(raw: str) -> str:
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+from core_registry.key_records import Scope, key_secret, logger
+from core_registry.key_records import hash_key as _hash_key
 
 
 def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str, ApiKey]:
@@ -49,10 +40,10 @@ def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str,
     ``scope`` defaults to ``read`` (least privilege); pass ``write`` for
     seller credentials that publish/update/delete listings.
     """
-    raw = secrets.token_urlsafe(32)  # ~256 bits of entropy
+    raw, digest = key_secret()
     row = ApiKey(
         name=name,
-        key_hash=_hash_key(raw),
+        key_hash=digest,
         scope=scope,
         created_at=injected_time.now_datetime(),
     )
