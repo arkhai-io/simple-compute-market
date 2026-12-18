@@ -23,7 +23,10 @@ a guard is code no test defends.
 Use an existing open-source library or tool wherever one meets the requirements, and
 build your own only when none does. Before building something to get a property from
 a tool the system already uses, such as reproducible output, check whether that
-tool's current version provides it.
+tool's current version provides it. Where a tool the system uses falls short, look
+first for an established solution at that tool's own level, such as one of its
+features, a plugin, or a companion tool of its ecosystem, before building a mechanism
+beside it: a limit one project meets, others have usually met and solved.
 
 ## Generic infrastructure is a standalone component
 
