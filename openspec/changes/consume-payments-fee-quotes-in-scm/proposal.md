@@ -16,12 +16,15 @@ for each new paid checkout and honours it until the original approval deadline.
   derivation of the Agreement, and approves naming it; against an older storefront it approves
   quote-less only while Payments' legacy admission admits it. No consumer trusts a configured fee.
 - Every approval carries one operation key derived from its transaction id, and the buyer records
-  the exact approval request before its first send, so a retry or resume re-sends that request
-  and recovers the original operation, never renewing a quote or charging twice.
+  the exact approval request, with the Payments authority it is prepared for, before its first
+  send, sending it through one kit operation for a prepared request, so a retry or resume re-sends
+  that request to that authority and recovers the original operation, never renewing a quote or
+  charging twice; a resume whose configured authority differs is refused before any send.
 - Both parties retain the signed quote: the buyer in its run log, the storefront in a kit-owned
   table added to each payments storefront's migration chain, under a configured retention whose
   default keeps it.
-- `fee_bps` is ignored and reported, then retired; it leaves examples, charts and defaults.
+- `fee_bps` is ignored and reported, a compatibility path retiring on its release-handbook row's
+  schedule; it leaves examples, charts and defaults.
   Accepted deals keep their stored fee. SCM's wire does not change.
 
 ## Capabilities
@@ -74,13 +77,14 @@ production promotion, live rental or credential action follows from this change.
 ## Impact
 
 - Code: `kit/negotiation-runtime` (the awaited preparation step); `kit/arkhai-payments` (the quote
-  port and client methods, the verifier, the seller stage, `PaymentApproval`, the settings, the
-  fixture authority, the retention table and its migration segment, the vendored contract); the
+  port and client methods, the prepared approval request and its one sending operation, the
+  verifier, the seller stage, `PaymentApproval`, the settings, the fixture authority, the retention table and its migration segment, the vendored contract); the
   VM, bare-metal and API-credit storefronts' and buyers' payments stages, migration chains and
   resume paths; `tools/payments-lane-double`.
 - Wire: none of SCM's own; consumes the Payments quote contract.
 - Persistence: one kit-owned table in each payments storefront's database, by forward migration.
-- Configuration: `fee_bps` ignored and reported, then retired; examples, charts and e2e settings
+- Configuration: `fee_bps` ignored and reported, retiring on its release-handbook row's schedule
+  by a later unit of work; examples, charts and e2e settings
   lose it. A storefront gains `fee_quote_retention_seconds`, default `indefinite`.
 - Coordination: open pull request #387 touches `kit/arkhai-payments` and the lock files.
 

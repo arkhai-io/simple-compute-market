@@ -169,22 +169,48 @@ Every approval, quoted or quote-less, carries `Idempotency-Key: approve-<transac
 following the client's `reverse-<transaction_id>` precedent (`client.py`), so no crash can mint a
 second key. The key alone does not fix the request: the approval's body — the mandate, the quote
 reference and, by the buyer's `attach_agreement` policy at the time, the Agreement — is what
-Payments binds to the key. So before its first send the buyer records the exact approval request,
-the body as it will be sent, in D5's run-log event; recording it marks that a send may have
-happened.
+Payments binds to the key. Nor does the key identify where it was sent: a key is known only to the
+Payments service that received it. So before its first send the buyer records the exact approval
+request, the body as it will be sent, with the authority it is prepared for — the configured
+service origin, service identity and mode — in D5's run-log event; recording it marks that a send
+may have happened.
+
+**One prepared request, one sending path.** `kit/arkhai-payments`' client gains two operations.
+`prepare(mandate, agreement)` checks the Agreement's hash against the mandate, as approving does
+today, and returns an immutable prepared request: the operation key, the exact encoded body, and
+the authority. `send_prepared(prepared)` sends exactly that body under its key, and refuses before
+sending when the client's authority is not the prepared request's. `PaymentApproval` prepares,
+logs the prepared request, then sends it; a retry and a resume send the recorded prepared request
+through `send_prepared`, never rebuilding it. The logged bytes are the sent bytes because there is
+no other path that sends an approval.
 
 - **A retry** within the run re-sends that recorded request under the same key.
 - **A resume** that finds a recorded request re-sends exactly those bytes under the same key,
-  whatever the configuration now says and without D3's status gate: Payments reconciles it with
-  the original operation, as its contract provides — its receipt, pending state or terminal
-  outcome, even after the quote expired — or, if no send ever reached it, judges it afresh, an
-  expired quote then refused by Payments and never renewed. The buyer never answers an uncertain
-  outcome by starting another operation.
+  whatever the configuration now says of the request and without D3's status gate, to the
+  recorded authority only: Payments reconciles it with the original operation, as its contract
+  provides — its receipt, pending state or terminal outcome, even after the quote expired — or, if
+  no send ever reached it, judges it afresh, an expired quote then refused by Payments and never
+  renewed. The buyer never answers an uncertain outcome by starting another operation.
+- **A resume whose configured authority differs** from the recorded one — another service origin,
+  service identity or mode — is refused before any send, naming the recorded authority and the
+  run: a key the configured service never received would start a second operation there. The
+  operator restores the configuration naming the recorded authority and resumes, which recovers
+  the original operation. Moving to another origin of the same service is not inferred, since SCM
+  has no proof before sending that two origins are one authority.
 - **A run with no recorded request** has sent nothing, and approves as a new approval through
   D3's checks.
 
 A refusal of the recorded request as a reused key, which no recorded request should meet, is
 reported naming the conflict and never re-sent under another key.
+
+The authority binding and the refusal before sending were decided by the owner on design review 14
+F1, and the prepared request with its one sending path on design review 14 F2. Rejected: replaying
+to whatever service the configuration now names (a changed origin or identity starts a second
+operation at a service that never saw the key); admitting a moved origin once its equivalence is
+proven (no contract operation proves it before sending; a signed transaction read proves a found
+operation, but a missing one cannot tell a service that never received the request from another
+service); a replay-only operation taking a recorded body beside today's `approve` (first send and
+replay keep separate construction paths, so the logged bytes may not be the sent ones).
 
 Amended by the owner's decision on design review 05 F1. Rejected: a random key persisted before the
 request (a crash before it is persisted makes a new key, which Payments refuses while the deal is
@@ -197,8 +223,8 @@ reconcile, against the owner's decision that a retry reconciles with the origina
 ### D5 — Each party retains the signed quote
 
 - **Buyer.** Before its first approval send, the buyer appends a run-log event holding the signed
-  quote as read, its status, the terms hash, the operation key and the exact approval request
-  (D4), or the finding that no quote exists for the terms, beside the `settlement_data` the run log
+  quote as read, its status, the terms hash, and the prepared approval request — the operation
+  key, the exact body and the authority it is prepared for (D4) — or the finding that no quote exists for the terms, beside the `settlement_data` the run log
   already holds; `load_deal_context` reads it back on resume.
 - **Storefront.** A kit-owned table holds the signed quote, keyed by negotiation id and terms hash,
   with its transaction id, its deadline and when it was recorded. It is written in D1's
@@ -234,11 +260,18 @@ into a unified evidence store.
 - The storefront stops reading `fee_bps`, and publication readiness drops its
   `fee_policy_missing` blocker.
 - A seller's or buyer's profile still stating `fee_bps` is accepted and ignored, and readiness and
-  status report it as ignored. This is a compatibility path, with a row in the release handbook's
-  "Compatibility to retire": it retires at the second release after the first release carrying it;
-  afterwards the setting is refused naming its removal, as `dispute_authority` is refused today.
-  Refusing it at once would stop an upgraded storefront, its servicing included, until its
-  deployment's values were edited.
+  status report it as ignored. This is a compatibility path, and this change ships only it.
+  Its retirement is the row this change adds at closeout to the release handbook's "Compatibility
+  to retire": it retires at the second release after the first release carrying it, and what
+  retiring removes is the accepting and reporting path; a deployment still stating the setting
+  then meets a refusal naming its removal and that the fee comes from Payments' quote, as
+  `dispute_authority` is refused today. That refusal is the work of the unit of work that retires
+  the row, before that release's candidate, as the release handbook says; this change's
+  specification states only the behaviour it ships. Refusing it at once would stop an upgraded
+  storefront, its servicing included, until its deployment's values were edited. Settled by the
+  owner on design review 14 F3; rejected: a version-aware cutoff implemented now (couples
+  configuration parsing to a release number not yet set, and leaves a timer where retirement
+  deletes the path).
 - `fee_bps` and its defaults leave the quickstart, the examples, the chart values and the e2e
   settings. The payments-lane double keeps its own fee setting: it stands in for Payments' policy.
 - Payments with quotes deploys before upgraded storefronts; an upgraded storefront facing a Payments
@@ -302,9 +335,11 @@ the lanes' doubles serve quotes.
     proven with in-process doubles of the port at unit and library-integration level, and is not
     wired into the deployed compositions. D5's table, its store, its retention setting and sweep,
     and its segment in the VM, bare-metal and API-credit migration chains.
-  - *The buyer session.* D4's operation key on every approval. The run-log event that records the
-    exact approval request before its first send (D5). Re-sending the recorded request on a retry
-    and a resume (D4). This is all wired into the VM, bare-metal and API-credit buyers. Today's
+  - *The buyer session.* D4's operation key on every approval, and the client's `prepare` and
+    `send_prepared` over the immutable prepared request with its authority. The run-log event that
+    records the prepared request before its first send (D5). Re-sending the recorded request
+    through `send_prepared` on a retry and a resume, and refusing a resume whose configured
+    authority differs before any send (D4). This is all wired into the VM, bare-metal and API-credit buyers. Today's
     Payments and the lanes' double ignore the key, so approvals behave as they do now. Approving
     still checks the configured fee. The quote read and D3 wait for round 2.
 - **Round 2, after Payments publishes its contract, three sessions.** It integrates the published
@@ -371,8 +406,8 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   today (the matrix below).
 3. Payments' decision to require quotes pauses new paid bookings at storefronts not yet upgraded
    and refuses older buyers' approvals.
-4. The `fee_bps` compatibility path retires at its release, after which a profile stating it is
-  refused naming its removal.
+4. The `fee_bps` compatibility path retires at its release, by the later unit of work that retires
+  its release-handbook row, after which a profile stating it is refused naming its removal.
 
 Which combinations work, an older party being a released one carrying its own `fee_bps`; only an
 upgraded storefront with an upgraded buyer has the change's guarantee across a rate step:

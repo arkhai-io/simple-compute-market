@@ -2,7 +2,7 @@
 
 ### Requirement: Payments configuration separates accounts and credentials
 
-Arkhai payments registration, typed configuration and owner-scoped client provision MUST live in `kit/arkhai-payments`'s `settlement_config.py`. `[Settlement.arkhai_payments]` MUST hold the trusted service origin, Ed25519 receipt identity, an optional CA bundle path, and the API key either as `api_key`, a secret setting a service states in its secret overlay, or as `api_key_env`, the environment variable a buyer's provider reads; the two MUST be mutually exclusive, and each with `development_auth`. One key resolution MUST serve client construction, readiness and the payments check. When `ca_bundle_path` is set, the payments client MUST verify the service against that bundle alone, without changing the process's trust store. The credential MUST NOT appear in public options, Agreement bytes, run logs, status, or a chart's public configuration. A `dispute_authority` setting MUST be rejected naming `[[Dispute]]`. It MUST hold no fee policy: the service fee is Payments' decision, taken from its signed quote, and no consumer falls back to a configured rate. Until the `fee_bps` compatibility path retires — at the second release after the first release carrying it, by its row in the release handbook's "Compatibility to retire" — a `fee_bps` a seller or buyer still states MUST be accepted, ignored, and reported by readiness and status as ignored; after it retires, a stated `fee_bps` MUST be refused naming its removal. Publication readiness MUST NOT require a fee policy. A storefront's `fee_quote_retention_seconds` MUST configure how long its retained fee quotes are kept after each quote's deadline, as a positive number of seconds or `indefinite`, with `indefinite` the default, and its sweep interval MUST be configurable; it governs only the storefront's evidence, never the fee.
+Arkhai payments registration, typed configuration and owner-scoped client provision MUST live in `kit/arkhai-payments`'s `settlement_config.py`. `[Settlement.arkhai_payments]` MUST hold the trusted service origin, Ed25519 receipt identity, an optional CA bundle path, and the API key either as `api_key`, a secret setting a service states in its secret overlay, or as `api_key_env`, the environment variable a buyer's provider reads; the two MUST be mutually exclusive, and each with `development_auth`. One key resolution MUST serve client construction, readiness and the payments check. When `ca_bundle_path` is set, the payments client MUST verify the service against that bundle alone, without changing the process's trust store. The credential MUST NOT appear in public options, Agreement bytes, run logs, status, or a chart's public configuration. A `dispute_authority` setting MUST be rejected naming `[[Dispute]]`. It MUST hold no fee policy: the service fee is Payments' decision, taken from its signed quote, and no consumer falls back to a configured rate. A `fee_bps` a seller or buyer still states MUST be accepted, ignored, and reported by readiness and status as ignored; this is a compatibility path, retiring as its row of the release handbook's "Compatibility to retire" states. Publication readiness MUST NOT require a fee policy. A storefront's `fee_quote_retention_seconds` MUST configure how long its retained fee quotes are kept after each quote's deadline, as a positive number of seconds or `indefinite`, with `indefinite` the default, and its sweep interval MUST be configurable; it governs only the storefront's evidence, never the fee.
 
 #### Scenario: The retired dispute authority key is set
 
@@ -36,13 +36,8 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 
 #### Scenario: A profile still states the fee
 
-- **WHEN** a storefront's or buyer's `[Settlement.arkhai_payments]` states `fee_bps` before its compatibility path retires
+- **WHEN** a storefront's or buyer's `[Settlement.arkhai_payments]` states `fee_bps`
 - **THEN** the role starts and publishes, no mandate is derived or checked with that value, and readiness and status report the setting as ignored
-
-#### Scenario: The fee setting has retired
-
-- **WHEN** a role's payments configuration states `fee_bps` after its compatibility path retired
-- **THEN** validation fails with a diagnostic naming the setting's removal and that the fee comes from Payments' quote
 
 #### Scenario: Fee quote retention is configured
 
