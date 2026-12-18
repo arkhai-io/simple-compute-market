@@ -16,7 +16,8 @@ a secret through a browser, ticket or prompt.
   code to compare at the signed-in approval page, and redeems the approval.
 - The issued credentials are installed into the storefront's existing protected secret
   overlay, `storefront.secrets.toml`, merging only the connection's values, with a
-  private backup per operation, first creation, and resumable recovery (D1, D8); a
+  private backup per operation, first creation, and resumable recovery that rolls back
+  only an unchanged overlay (D1, D8); a
   manually owned value is never overwritten silently (D12). A chart seller loads the
   written file into their existing Secret.
 - The acknowledgement is two-phase: `installed` within the provider's window, and
@@ -28,8 +29,10 @@ a secret through a browser, ticket or prompt.
   seller-services document names (D5).
 - `check` probes readiness through the existing checks without writing, and sends the
   result to the connection service as the storefront's claim, its one write (D9). A
-  connected paid storefront holds its paid options on payout readiness, and accepts no
-  paid deal without a current `ready` payout status; contact offers and other mechanisms
+  connected paid storefront reads its payout status in a `payout-status-probe` loop,
+  holds its paid options on that status, and accepts no paid deal without a current
+  `ready` one; a signed not-ready status is a new `authority` blocker kind, which rules
+  the mechanism out as a configuration blocker does; contact offers and other mechanisms
   publish independently (D6).
 - `connect --replace` and `disconnect` replace and end only the selected connection,
   keeping the original credential until the replacement is verified (D10).
@@ -48,8 +51,12 @@ a secret through a browser, ticket or prompt.
 
 - `registry-discovery`: adds the write-key check that writes nothing.
 - `settlement-configuration`: adds the payout-readiness blocker of a connected paid
-  storefront, its kind by cause, and the refusal of a paid deal's acceptance without a
-  current `ready` payout status.
+  storefront, its kind by cause, the `payout-status-probe` loop both readiness and
+  acceptance read, and the refusal of a paid deal's acceptance without a current `ready`
+  payout status; adds the blocker kind `authority` to "Readiness blockers state their
+  kind".
+- `storefront-publication`: a mechanism reporting an `authority` blocker is ruled out, as
+  one reporting a configuration blocker is.
 
 ## Non-goals
 
@@ -96,8 +103,9 @@ proposal.
 
 - `core/storefront` (lifecycle, status field), a new thin client kit for the connection
   service with its vendored contract, both seller CLIs, `core/registry` (the write-key
-  check route), `kit/arkhai-payments` readiness and acceptance (the payout blocker and the acceptance
-  gate).
+  check route), `kit/settlement-runtime` (the `authority` kind), `kit/arkhai-payments`
+  readiness (the payout blocker, read from the probe's result), and both storefront
+  compositions (the `payout-status-probe` loop and the acceptance gate).
 - Configuration: a new public `[StorefrontConnection]` section; no secret setting
   changes shape.
 - Wire: the provider's routes as a client; one new registry route.
@@ -125,7 +133,10 @@ Provisional destinations, for planning and review to confirm:
 - D5: installing the Payments and Mediation key only against signed origins, to the
   `seller-connection` specification.
 - D6: the payout-readiness blocker, its kind by cause and the acceptance gate, to the
-  `settlement-configuration` specification and its `configuration.md`.
+  `settlement-configuration` specification and its `configuration.md`; the `authority`
+  kind and the `payout-status-probe` loop beside the chain probe, to its architecture's
+  "Readiness, publication, and selection"; ruling out on an `authority` blocker, to the
+  `storefront-publication` specification and its architecture's reconciliation.
 - D7: the `[StorefrontConnection]` section and its pinned discovery, to the
   `seller-connection` specification and a `configuration.md` beside it.
 - D8: local custody of the client key and the state record, to the `seller-connection`

@@ -76,7 +76,11 @@ Whenever it rolls an operation back — a failed verification, a failed replacem
 lapse past the provider's window — the CLI MUST first compare the overlay with the digest
 of the bytes the operation wrote, which its state record keeps with whether the operation
 created the file. When they match, it MUST restore the operation's backup through the same
-atomic replacement, or remove the file the operation created. When they differ, it MUST NOT
+atomic replacement, or remove the file the operation created through a guarded removal: it
+MUST move the file atomically to a private name in the same directory, compare the moved
+bytes with the digest again, delete them only when they match, and otherwise put them back
+at the overlay's path without replacing any file there, keeping the private copy when the
+path is taken, and report the conflict as below. When they differ, it MUST NOT
 roll anything back: it MUST keep the backup, report a conflict naming the overlay, the
 backup and the connection's values, exit non-zero, and leave the operation in its phase.
 
@@ -109,6 +113,11 @@ backup and the connection's values, exit non-zero, and leave the operation in it
 
 - **WHEN** the verification of a connection whose installation created the overlay fails, and the overlay is as the CLI wrote it
 - **THEN** the CLI removes the overlay and keeps no backup
+
+#### Scenario: The seller edits a created overlay while its rollback removes it
+
+- **WHEN** the seller's edit lands in a created overlay after the CLI compared it with the written digest and before the CLI removed it
+- **THEN** the CLI deletes nothing the seller wrote: the edited file is back at the overlay's path, or kept beside it under its private name when a new file has taken the path, and the CLI reports a conflict and leaves the operation in its phase
 
 ### Requirement: A manually owned value is never overwritten silently
 

@@ -150,9 +150,16 @@ naming it, and refuses to overwrite a value it did not install (D12). It writes 
   reports a conflict naming the overlay, the backup and the connection's marked values,
   exits non-zero, and leaves the operation in its phase, so the seller resolves it by hand
   and runs the command again.
+- **A created overlay is removed through a guarded removal.** A new `market_config`
+  operation beside the atomic replacement renames the file to a private name in the same
+  directory, compares the renamed bytes with the written digest, and deletes them only when
+  they match. When they differ, it links the file back to the overlay's path without
+  replacing anything there, keeps the private copy when a new file has taken the path, and
+  reports the conflict as above. An edit either lands in the renamed file, where the
+  comparison finds it, or makes a new file at the path, which the removal never touches.
 
-The recurring lifecycle is built on the helper's atomic replacement and staleness check;
-it does not reuse the migration's one-time backup lifecycle.
+The recurring lifecycle is built on the helper's atomic replacement and staleness check
+and on the guarded removal; it does not reuse the migration's one-time backup lifecycle.
 
 A chart seller runs the CLI with a local file as `--secrets-file` and loads it into the
 existing Secret, a documented step. The running storefront uses the new values after its
@@ -176,7 +183,9 @@ and recovery follow the coordinator's evidence that the migration helper refuses
 replacement while its backup exists. The guarded rollback was settled in the triage of
 review 10 (F2), by the owner's word, relayed by the coordinator; reverting only the
 connection's own values was rejected for the per-value conflict rules it needs, on a path
-that runs only on failure.
+that runs only on failure. The guarded removal of a created overlay was settled in the
+triage of review 16 (F3), by the owner's word, relayed by the coordinator; an exclusive lock
+across rollback and edits was rejected, since a seller's editor takes no lock.
 
 ### D2 — Acknowledgement in two phases: installed in the window, verified once the storefront runs on the keys
 
@@ -271,22 +280,45 @@ Decided by the owner, relayed by the coordinator.
 ### D6 — A connected paid storefront holds paid publication on payout readiness
 
 A storefront whose configuration names an installed connection with `case = "paid"` (D1)
-gets an Arkhai payments readiness blocker, `payout_not_ready`. At preflight it resolves the
-connection service's origin and principals from the seller-services document its public
-`[StorefrontConnection]` section pins (D7), through the same verifier as the CLI, keeping the
-verified document until its validity ends; it then asks the service for payout status,
-signed by its principal, and verifies the answer under those principals. It trusts a `ready`
-answer until its `valid_until`; without one, Arkhai payments is unready. Contact options and
-every other mechanism keep publishing. This change owns the hold; approving an offer before
-publication stays `retain-compute-publication-approval`'s (D13).
+gets an Arkhai payments readiness blocker, `payout_not_ready`, unless it holds a signed
+`ready` payout status within its `valid_until`. Contact options and every other mechanism
+keep publishing. This change owns the hold; approving an offer before publication stays
+`retain-compute-publication-approval`'s (D13).
+
+**One status source: the `payout-status-probe` loop.** Readiness is evaluated per
+publication candidate, per status read and at startup, so, as Alkahest's chain probe does,
+the status is read apart from readiness. The client kit (D11) supplies the probe, and each
+storefront composition registers it as its `payout-status-probe` lifecycle loop only when its
+marker says `case = "paid"`, with the pause and explicit step every storefront loop has. A
+step resolves the connection service's origin and principals from the seller-services
+document the public `[StorefrontConnection]` section pins (D7), through the same verifier as
+the CLI, keeping a verified document until its validity ends; asks the service for payout
+status, signed by the storefront's principal, every call bounded by a timeout; verifies the
+answer under those principals; and keeps the result with the time it was taken, by an
+injected clock. The loop's timer steps once per configured probe interval, 30 seconds by
+default, and also when a held `ready` reaches its `valid_until`, so a valid `ready` is renewed
+before it lapses. The probe's last result is the one answer two readers judge:
+
+- **Readiness.** Arkhai payments' preflight reads the last result through the readiness
+  resources the compositions already pass, and calls nothing, so payments readiness still
+  contacts nothing during readiness.
+- **Acceptance.** Each composition's acceptance hook reads the same result synchronously.
+
+A `ready` is trusted only until its `valid_until`, whether or not the loops are held; an
+expired one is never trusted.
 
 The blocker states its kind from its cause, as "Readiness blockers state their kind"
-requires, and publication treats it as it treats any mechanism's blocker:
+requires; this change adds the kind `authority` there, for a blocker an authority the
+mechanism depends on states, under its signature, after it was reached, and which the seller
+clears at that authority rather than in the storefront's configuration. Publication rules a
+mechanism out on an `authority` blocker as on a `configuration` one, and otherwise treats the
+blocker as it treats any mechanism's:
 
 | Cause | Kind | An open listing left with no other option |
 |---|---|---|
-| A signed `pending`, `incomplete` or `error` answer; no `[StorefrontConnection]` section; a document that fails its signature or names another environment | `configuration` | Closes as `no_settlement_option`, reopening under the same identity on the first cycle after a `ready` |
-| No answer; a `ready` past its `valid_until` with no fresh one; a document that cannot be fetched or is served past its validity; no status read yet since start | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
+| A signed `pending`, `incomplete` or `error` answer | `authority` | Closes as `no_settlement_option`, reopening under the same identity on the first cycle after a `ready` |
+| No `[StorefrontConnection]` section; a document that fails its signature or names another environment | `configuration` | Closes as `no_settlement_option`, reopening under the same identity once the configuration is corrected and a `ready` read |
+| No answer; a `ready` past its `valid_until` with no fresh one; a document that cannot be fetched or is served past its validity; no probe yet since start | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
 
 So a known not-ready status withdraws the paid option, and an unknown one publishes no new
 paid option and holds an open listing as any outage does. A listing that also carries another
@@ -294,9 +326,10 @@ option drops its paid option on refresh either way.
 
 **Acceptance is gated.** A held listing still negotiates, so the hold alone would let a buyer
 book a paid deal while payout status is unknown. A storefront with a `paid` connection
-accepts no deal settling through Arkhai payments unless it holds a signed `ready` within its
-`valid_until`; without one it refuses with `payout_not_ready`, which the buyer may retry. Every
-other mechanism's acceptance, and every storefront without a `paid` connection, is unchanged.
+accepts no deal settling through Arkhai payments unless the probe's last result is a signed
+`ready` within its `valid_until`; without one it refuses with `payout_not_ready`, which the
+buyer may retry. Every other mechanism's acceptance, and every storefront without a `paid`
+connection, is unchanged.
 
 - **No marker, or `case = "introductions"`:** no status is read and Arkhai payments
   readiness is judged as before, so every manually configured storefront is unchanged.
@@ -316,6 +349,18 @@ Rejected:
   unknown status from taking a paid booking.
 - Labelling every `payout_not_ready` `configuration`, which closes the listing on an outage
   but tells the operator to fix a configuration that is not at fault.
+- Labelling a signed known not-ready status `configuration`, its cause being the service's
+  state of the seller's payouts, which no configuration edit clears; or widening
+  `configuration`'s definition to cover it, which makes that misnomer official.
+- Keeping two kinds and closing a paid-only listing on a signed known not-ready status by a
+  payout-specific publication rule, which puts one mechanism's detail into a classification
+  that otherwise reads only kinds.
+- Asking the service from inside the preflight, which calls it once per candidate per
+  cycle while payouts are not ready, and leaves the synchronous acceptance hook to block on
+  the network or judge another answer than publication did.
+- A coalesced, time-bounded read on demand shared by both readers: it needs its own
+  concurrency control and retry budget, its refresh follows whatever else asks, and a
+  stalled service shows as slow negotiation rather than as a blocker.
 - Revising the general reachability hold, which changes every mechanism's outage behaviour.
 - A runtime descriptor the CLI copies into the overlay — the service origin and trusted
   principals beside the marker: a second copy of the document's trust material, stale
@@ -325,7 +370,9 @@ Rejected:
 Decided by the owner, relayed by the coordinator. The marker's case and the storefront's
 resolution of the service were settled in the triage of review 04 (F1), by the owner's
 answer; the blocker's kind by cause and the acceptance gate in the triage of review 10 (F1),
-by the owner's word, relayed by the coordinator.
+by the owner's word, relayed by the coordinator; the `authority` kind in the triage of
+review 16 (F1), and the probe loop as the one source both readers judge in its F2, each by
+the owner's word, relayed by the coordinator.
 
 ### D7 — The connection service is found from a configured, pinned document
 
@@ -435,7 +482,11 @@ mechanism (its scope is empty), and both seller CLIs register thin commands, as
 `administrator` does. The lifecycle calls the client kit and the registry client, both
 scoped to nothing, directly; it reaches the Payments and Mediation access checks and the
 settlement preflight only through the checks port (D9), whose adapters each CLI's
-composition supplies over the calls it already makes. `make check-architecture` holds the
+composition supplies over the calls it already makes. The client kit also supplies the
+`payout-status-probe` (D6); each storefront composition registers it as a lifecycle loop,
+hands its last result to Arkhai payments' readiness as a readiness resource, so
+`kit/arkhai-payments` gains no dependency on the client kit, and reads it in its own
+acceptance hook. `make check-architecture` holds the
 import half of this placement; that the adapters live in the compositions is review's to
 hold.
 
@@ -474,8 +525,10 @@ option's return was settled in the triage of review 10 (F1).
 ### D14 — Compatibility
 
 The commands, the `[StorefrontConnection]` section, the status field, the readiness
-blocker and the registry route are all new against `marketplace-v0.5.0`, so no migration or
-compatibility path is needed. A storefront configured without a connection reads its
+blocker, the blocker kind `authority`, the `payout-status-probe` loop and the registry route
+are all new against `marketplace-v0.5.0`, so no migration or compatibility path is needed;
+only a storefront with a `paid` connection reports an `authority` blocker, and publication's
+classification already rules a mechanism out on any blocker that is not `reachability`. A storefront configured without a connection reads its
 configuration as before. A registry older than D3's route leaves registry keys `installed`
 (D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
 so it reports no connection, which keeps `connect verify` from acknowledging `verified`, and
@@ -491,16 +544,20 @@ Provisional, for planning and review to confirm:
 
 - **Unit:** the overlay merge and its refusals, the guarded rollback (an unchanged overlay
   restored, a created file removed, an edited overlay refused with its backup kept), the
-  state record and its write-ahead phases, the check vocabulary and `not_run` for a check
-  not supplied, the installed marker's validation, and the payout blocker's kind for each
-  cause.
+  guarded removal (an edit landing before the rename, and a new file at the path after it,
+  each refused with a conflict and nothing lost), the state record and its write-ahead
+  phases, the check vocabulary and `not_run` for a check not supplied, the installed
+  marker's validation, the payout blocker's kind for each cause, and an `authority` blocker
+  ruling its mechanism out.
 - **Integration:** the registry route on SQLite and PostgreSQL, in both write-key modes,
   for a write-scoped, unknown, read-scoped and revoked key and a missing bearer; the payout
-  blocker in the storefront's preflight, for a `paid` marker, an `introductions` marker, no
-  marker, and an unresolvable service document; a published paid-only listing that closes
-  when its status turns `pending` and is held when the service stops answering; and, during
-  that hold, a paid acceptance refused with `payout_not_ready` and accepted after a fresh
-  `ready`.
+  blocker read from the `payout-status-probe` loop, for a `paid` marker, an `introductions`
+  marker, no marker, and an unresolvable service document; with an injected clock and
+  explicit steps, the transitions pending to ready, ready to expired (read as
+  `reachability`, the loops held or not), and an outage to recovery, the preflight calling
+  nothing; a published paid-only listing that closes when its status turns `pending` and is
+  held when the service stops answering; and, during that hold, a paid acceptance refused
+  with `payout_not_ready` and accepted after a step reads a fresh `ready`.
 - **Application integration:** both CLIs against a double of the connection service whose
   every message comes from the vendored vectors (D4), with VM and bare-metal fixtures, through
   missing, expired and denied approval, an interrupted start, a lost redeem reply, an
@@ -522,8 +579,8 @@ Two rounds, each reviewed before the next:
    resume machinery (D1, D8, D12) and `check` (D9).
 2. **Round 2, two sessions, once the provider's reviewed fixture is published (D4).**
    First, the client kit, discovery, and `connect`, `verify`, replace and disconnect in both
-   CLIs (D2, D5, D7, D10, D11). Second, the payout hold (D6), the check report, and the
-   documents.
+   CLIs (D2, D5, D7, D10, D11). Second, the payout hold (D6) — the `authority` kind, the
+   `payout-status-probe` loop and both its readers — the check report, and the documents.
 
 Decided by the owner, relayed by the coordinator.
 
@@ -534,7 +591,7 @@ Decided by the owner, relayed by the coordinator.
 | Whether the storefront connects | The seller, approving in the signed-in web app | The CLI shows the code to compare | Denial or expiry installs nothing |
 | Which keys are valid | Their issuer: the registry, the payments service | The overlay holds a copy | A key that fails its check is never acknowledged `verified` |
 | Where a key may be used | The signed seller-services document | The local configuration names an origin | A configured origin other than the signed one is refused (D5) |
-| Payout readiness | The payments service, through the connection service's signed answer | The storefront's blocker | A known not-ready status withdraws the paid option; an unknown or expired one publishes no new paid option and holds an open listing as any outage does; either way no paid deal is accepted (D6) |
+| Payout readiness | The payments service, through the connection service's signed answer | The storefront's `payout-status-probe` result, read by its blocker and its acceptance gate | A known not-ready status withdraws the paid option; an unknown or expired one publishes no new paid option and holds an open listing as any outage does; either way no paid deal is accepted (D6) |
 | What the storefront runs on | The running storefront's signed status | The CLI's state record | No `verified` acknowledgement until status names the connection (D2) |
 
 ## Risks / Trade-offs
