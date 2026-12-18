@@ -123,7 +123,7 @@ the binding at creation and governed by the backing requirements.
 
 #### Scenario: A term of sale changes
 
-- **WHEN** the price or settlement options behind an open listing change
+- **WHEN** the price or settlement options behind an open listing change, and the storefront's publication approval is `automatic`
 - **THEN** the listing is updated in place at the storefront and every registry, and retains its listing identity and derivation key
 
 #### Scenario: An identity field outside derivation identity changes
@@ -227,7 +227,7 @@ identity.
 
 #### Scenario: Supply moves from unbacked to backed
 
-- **WHEN** the supply behind an unbacked listing is moved to a pool declaring capacity backing
+- **WHEN** the supply behind an unbacked listing is moved to a pool declaring capacity backing, and the storefront's publication approval is `automatic`
 - **THEN** the unbacked listing closes and a new listing binds with a distinct durable identity and a capacity-backed discriminator
 - **AND** the original binding row is unmodified
 
@@ -273,13 +273,17 @@ The carry-over MUST be idempotent. A successor it binds MUST hold its predecesso
 published terms exactly, and those are its approved terms: where the storefront's
 publication approval is `operator`, it MUST be published at them only on its seller's
 explicit resume or reopen, never by a publication cycle, and a term of its source that
-differs from them MUST await a publication approval of its own. An open, unpaused
+differs from them MUST await a publication approval of its own. In either mode, a
+publication cycle that refreshes a paused VM listing no registry holds MUST write the
+listing's refreshed terms locally and MUST NOT publish it; its seller's resume MUST
+publish its stored terms. An open, unpaused
 listing bound before shapes has no carried successor: its equivalent shape derives under
 a key no listing holds and, in `operator` mode, awaits approval like any new candidate.
 
 #### Scenario: A shape is edited
 
-- **WHEN** a pool's only listed shape changes its memory from 64 to 96 GiB
+- **WHEN** a pool's only listed shape changes its memory from 64 to 96 GiB, and the
+  storefront's publication approval is `automatic`
 - **THEN** the listing for the 64 GiB shape closes and a listing with a distinct derivation
   key is published for the 96 GiB shape, leaving the original binding row unmodified
 
@@ -325,6 +329,12 @@ a key no listing holds and, in `operator` mode, awaits approval like any new can
 
 - **WHEN** a carried successor's source now derives a different asking rate in `operator` mode and its seller resumes or reopens it
 - **THEN** it is published at its carried terms, and the new rate is reported awaiting approval until an operator approves its digest
+
+#### Scenario: A paused successor's terms are refreshed before its resume
+
+- **GIVEN** a carried paused successor that no registry holds
+- **WHEN** an operator approves its changed terms, or the storefront's configuration rules out one of its options, and publication cycles run before its seller resumes it, in either mode
+- **THEN** each cycle refreshes the listing locally and publishes it to no registry, and on the seller's resume it is published at its refreshed terms
 
 ### Requirement: Storefront pool overrides are written against the site's live projection
 
@@ -418,14 +428,14 @@ candidate, and MUST close through source reconciliation. It MUST NOT be reopened
 #### Scenario: A declared dimension is corrected
 
 - **WHEN** a Physical Resource behind an open listing changes its declared memory from
-  1024 to 2048
+  1024 to 2048, and the storefront's publication approval is `automatic`
 - **THEN** that listing closes and a listing with a distinct derivation key publishes for
   the new shape
 
 #### Scenario: A storefront upgrades
 
 - **WHEN** a bare-metal storefront whose listings were bound without a shape digest runs
-  publication
+  publication, and its publication approval is `automatic`
 - **THEN** each such open listing closes as a withdrawn source and a listing for the same
   Physical Resource publishes under a shape-bearing derivation key in the same run
 
@@ -453,19 +463,21 @@ A rate change MUST NOT close a listing and publish it under a new identity.
 
 #### Scenario: A seller changes a declared rate
 
-- **WHEN** the rate declared for a published shape changes
+- **WHEN** the rate declared for a published shape changes, and the storefront's
+  publication approval is `automatic`
 - **THEN** the listing is refreshed carrying the new rate under its existing identity
 
 #### Scenario: A seller removes a declared rate
 
-- **WHEN** the entry pricing a published shape is removed
+- **WHEN** the entry pricing a published shape is removed, and the storefront's
+  publication approval is `automatic`
 - **THEN** the listing is refreshed without an asking rate
 - **AND** it remains discoverable while absent from rate-bounded queries
 
 #### Scenario: The storefront overrides a declared rate
 
 - **WHEN** an override starts stating a different rate for a shape the pool already
-  prices
+  prices, and the storefront's publication approval is `automatic`
 - **THEN** the listing is refreshed carrying the override's rate under its existing
   identity
 
@@ -497,6 +509,12 @@ listing, until a publication approval of its exact terms exists, except the with
 of a settlement option the storefront rules out, which the requirement that an approved
 listing keeps its approved terms while a change awaits approval governs. System status MUST
 report the mode in force. The API-credit storefront has no such setting.
+
+The VM and bare-metal storefronts MUST each read
+`[capacity].publication_approval_retention_seconds`, a positive whole number of seconds
+bounding how long an approval no longer authorizing publication is kept, and MUST treat
+an absent key as no limit. A storefront whose value is not a positive whole number MUST
+refuse to start, naming the key.
 
 A seller's own listing create MUST be published as it is today in either mode, its
 request approving the terms it states.
@@ -540,8 +558,9 @@ approval; a listing closed for having no settlement option MUST NOT reopen witho
 approval.
 
 Each derivation key MUST have a withdrawal epoch, which each withdrawal of a ruled-out
-settlement option in `operator` mode MUST raise in the transaction that writes the
-listing. An approval MUST record the epoch it was made in, and only an approval of the
+settlement option in `operator` mode MUST raise before the listing write that withdraws
+it commits, or in the same transaction, so that no listing is narrowed under an epoch
+an earlier approval still names. An approval MUST record the epoch it was made in, and only an approval of the
 key's current epoch MUST authorize publication.
 
 An approval whose digest is not the candidate's current digest MUST be refused, naming
@@ -583,8 +602,8 @@ derivation key, terms digest and withdrawal epoch, with the administrator subjec
 approved it and when, before the request is answered. Recording an approval MUST NOT
 publish anything; the publication cycle publishes. Repeating an approval within an
 epoch MUST change nothing; an approval of the same digest in a later epoch MUST be
-recorded as a new approval, and an earlier epoch's approvals MUST be kept as the record
-of who approved what. A publication that fails MUST leave its approval in place. A storefront MUST NOT store
+recorded as a new approval, and an earlier epoch's approvals MUST be kept, within their
+retention, as the record of who approved what. A publication that fails MUST leave its approval in place. A storefront MUST NOT store
 pending candidates: each cycle derives them. A listing stored by the storefront MUST be
 its own approved baseline: a listing is stored only by a publication its mode admitted,
 a refresh to approved terms or a withdrawal of a ruled-out settlement option, a seller's
@@ -592,6 +611,18 @@ own create, or the carry-over of a published pre-shape listing's terms, and each
 approves the terms it stores. A storefront switching to `operator` mode, or upgrading
 with published listings, MUST therefore keep those listings published at their stored
 terms with no approval recorded for them.
+
+Approvals MUST be retained by time as `[capacity].publication_approval_retention_seconds`
+configures: with a limit, the publication cycle MUST prune only approvals older than it
+whose epoch is earlier than their key's current one, and MUST NOT prune an approval of
+the key's current epoch; absent, every approval MUST be kept. A key's withdrawal epoch
+and its no-option close mark MUST NOT be pruned.
+
+#### Scenario: Approvals past their retention
+
+- **GIVEN** a storefront in `operator` mode with a retention limit, holding for one key an approval of an earlier epoch and an approval of its current epoch, both older than the limit
+- **WHEN** a publication cycle runs
+- **THEN** the earlier epoch's approval is pruned, the current epoch's approval is kept, and the key's withdrawal epoch is unchanged
 
 #### Scenario: An approval is repeated
 
@@ -627,14 +658,25 @@ an approval of the key's current epoch, even of a digest approved before the wit
 A listing reconciliation closed for availability MUST reopen at unchanged terms without
 approval.
 
-Each domain's publication hook MUST classify the mechanism of every option of a
-listing's stored approved terms on its own: ruled out when the storefront does not
-compose, configure or enable it, or when it is unready with any blocker other than a
-reachability blocker; unknown when it is unready with reachability blockers only; kept
-when it is ready. A ruled-out mechanism's option MUST be withdrawn; an unknown
-mechanism rules nothing out and its option MUST be kept, so a listing with no option
-ruled out MUST be held at its last terms. Accepted deals MUST be serviced under the
-terms they were accepted on.
+Each domain's publication hook MUST classify every option of a listing's stored
+approved terms on its own, its mechanism first: the mechanism is ruled out when the
+storefront does not compose, configure or enable it, or when it is unready with any
+blocker other than a reachability blocker; unknown when it is unready with reachability
+blockers only; kept when it is ready. An option whose mechanism is ruled out is ruled
+out. An option whose mechanism is kept or unknown is ruled out when a per-option check
+the publication door applies from the storefront's configuration refuses it, such as
+the rate servicing declaration no longer servicing a treatment it names; otherwise it
+is kept. A ruled-out option MUST be withdrawn; an unknown mechanism rules nothing out
+and its option MUST be kept, so a listing with no option ruled out MUST be held at its
+last terms. Accepted deals MUST be serviced under the terms they were accepted on.
+
+While any option of a published listing's approved terms has an unknown mechanism, the
+listing MUST be held at its approved terms less any ruled-out options: no changed term
+MUST be reported awaiting approval or applied, and its site's derivation MUST report
+the hold as `settlement_mechanism_unknown`. A candidate under a key no listing holds
+any of whose admissible mechanisms is unknown MUST be held and reported the same way,
+and MUST NOT be reported awaiting approval, so that no terms digest offered for approval
+depends on whether a dependency could be reached.
 
 A close MUST NOT need approval: a withdrawn source, a candidate whose
 configuration admits no settlement option, an identity or backing change,
@@ -692,6 +734,23 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 
 - **WHEN** a listing's settlement mechanism cannot be reached in `operator` mode
 - **THEN** the listing is held at its last terms and no option is withdrawn
+
+#### Scenario: A change waits out an unknown mechanism
+
+- **GIVEN** an approved listing in `operator` mode with one ready and one unknown mechanism, whose asking rate has changed
+- **WHEN** publication cycles run while the unknown mechanism stays unreachable, and then it answers
+- **THEN** each cycle reports the listing held as `settlement_mechanism_unknown`, with no entry awaiting approval and both options kept, and once the mechanism answers the rate change is reported awaiting approval at a digest carrying both options
+
+#### Scenario: A new candidate has an unknown mechanism
+
+- **WHEN** a new candidate in `operator` mode has one ready and one unknown admissible mechanism
+- **THEN** it is held and reported as `settlement_mechanism_unknown`, not as awaiting approval, until the unknown mechanism answers
+
+#### Scenario: A rate treatment is withdrawn from the servicing declaration
+
+- **GIVEN** an approved listing in `operator` mode offering a rate option whose treatment is `returned` and a once option, through a ready mechanism, with an asking-rate change awaiting approval
+- **WHEN** the storefront's rate servicing declaration stops servicing `returned`
+- **THEN** the next cycle refreshes the listing to its approved terms without the rate option, keeping the once option and its approved rate, and the rate change is still reported awaiting approval
 
 #### Scenario: One mechanism is unknown and another is ruled out
 

@@ -23,22 +23,28 @@ existing deals serviced.
   listing comparison names, a versioned document in RFC 8785 canonical JSON. A stale
   approval is refused; a reopen with unchanged terms, a disclosure-only refresh and a
   principal rotation need none. A paused or seller-closed pre-shape VM listing's
-  carried successor keeps its predecessor's approved terms and publishes at them only
-  on its seller's resume or reopen (D2).
+  carried successor keeps its predecessor's approved terms and publishes only on its
+  seller's resume or reopen; a cycle refreshes a paused listing no registry holds
+  without publishing it, in either mode, which also corrects a cycle publishing it in
+  automatic mode today (D2, D7).
 - **Approvals are durable and separate from listings.** An approval is a row keyed by
   derivation key and terms digest, recording who approved and when; a stored listing
   is its own approved baseline, because every way a row comes to be stored approves its
   terms, so the migration adds tables and backfills nothing. Approvals are scoped to a
   key's withdrawal epoch, so a withdrawn settlement option, or a listing closed for
-  having none, returns only on a fresh approval (D3). A repeated approval or a lost publication response publishes nothing twice,
+  having none, returns only on a fresh approval; an approval of an earlier epoch is
+  retained as `[capacity].publication_approval_retention_seconds` configures, with no
+  limit by default (D3). A repeated approval or a lost publication response publishes nothing twice,
   through the existing local-record-first rule and registry convergence (D9).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
   without approval, as withdrawals and seller closes are, while adding an option needs
-  approval; each domain classifies every approved option's mechanism on its own, so an
-  unreachable one is kept while a ruled-out one is withdrawn; deal servicing is
-  untouched (D4, D8).
+  approval; each domain classifies every approved option on its own, by its mechanism
+  and by the configuration's per-option checks such as the rate servicing declaration,
+  so an unreachable mechanism's option is kept while a ruled-out one is withdrawn; while
+  a mechanism is unknown a change or a new candidate is held rather than offered for
+  approval; deal servicing is untouched (D4, D8).
 - **The operator previews, then approves.** The preview reports each candidate
   awaiting approval with its identity, terms and digest; `publish approve
   <derivation-key> --terms <digest>`, signed with the operator's existing
@@ -48,8 +54,10 @@ existing deals serviced.
   fails;
   system status reports the mode and every candidate awaiting approval (D10, D11).
 - **The gate is the publication kit's.** `kit/capacity-publication` owns the store,
-  the gate, the routes and the status entries; each domain supplies only its
-  identity-and-terms digest (D6). The lifecycle pause and the listing pause are
+  the gate's decision, the routes and the status entries; each domain's publish,
+  reconcile and refusal paths call the gate, and each domain supplies its
+  identity-and-terms hook, a write of narrowed terms and a reopen at stored terms
+  (D6). The lifecycle pause and the listing pause are
   unchanged (D7).
 - **The seller quickstarts replace their pause recipe** with preview and approve, in
   the last implementation round, after the documentation-only #427 lands (D5).
@@ -93,6 +101,10 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
 - A withdrawn option whose mechanism returns, and a listing closed for having no option,
   publish again only on a fresh approval, while an availability close reopens without
   one.
+- A treatment withdrawn from the rate servicing declaration withdraws its options
+  without approval; a change, or a new candidate, waits out an unreachable mechanism
+  without being offered for approval; a carried paused successor is refreshed locally
+  and published only on its seller's resume.
 
 ## Non-Goals
 
@@ -140,7 +152,8 @@ production examples, and the engineering guidance's `configuration.md`.
   of sale to its companion, "Listing identity".
 - D3: the durable approval record and the stored listing as its approved baseline, to
   `openspec/specs/storefront-publication/spec.md` and its companion, a new section
-  "Publication approval".
+  "Publication approval"; the approval record's retention setting to the
+  storefront-publication `configuration.md`'s "Publication approval".
 - D4: approved terms kept while a change waits, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Holding or
   closing a listing the storefront cannot fully derive".

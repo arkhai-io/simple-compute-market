@@ -123,6 +123,18 @@ by the coordinator under the same rule (workflow log seq 41–51):
 - 18 F3 brings the delta's general gate clauses and rate removal into line with D4's
   withdrawal (D1).
 
+The design review `26-design` was triaged against the amended design, and its findings
+amended it again, each settled as recommended on the owner's word relayed by the
+coordinator under the same rule (workflow log seq 60–79):
+- 26 F1 names the gate's call sites in each domain, the domain operations it needs and
+  the epoch's ordering against the listing write (D3, D6).
+- 26 F3 classifies each approved option, not only its mechanism (D4).
+- 26 F2 holds a listing or candidate while a mechanism is unknown, so no approval
+  depends on reachability (D2, D4).
+- 26 F4 keeps a cycle from publishing a paused listing no registry holds (D2, D7).
+- 26 F5 configures the approval record's retention (D3).
+- 26 F6 qualifies the delta's unchanged scenarios by mode.
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -144,6 +156,7 @@ across a restart.
 [capacity]
 publication_interval_seconds = 60
 publication_approval = "operator"   # "automatic" (default) | "operator"
+# publication_approval_retention_seconds = 31536000   # absent: no limit (D3; 26 F5)
 ```
 
 Rationale. Autonomous publication is deliberate: one storefront may publish for
@@ -225,16 +238,25 @@ kinds of successor:
   binds a successor before any loop runs: paused and withheld from registries, or
   closed by its seller and unpublished. It copies its predecessor's published terms
   exactly, and those are its approved terms (D3).
-  - It is published at those terms only on its seller's explicit resume or reopen,
-    and never by a cycle.
+  - It is published only on its seller's explicit resume or reopen, and never by a
+    cycle. A cycle that refreshes a paused listing no registry holds, to approved terms
+    or by D4's withdrawal, writes the listing locally and publishes nothing; the
+    seller's resume publishes its stored terms (26 F4). That holds in either mode: a
+    cycle in automatic mode publishing such a listing breaks the released requirement
+    that it stays withheld until its seller resumes it, a defect predating this change
+    that the same check corrects, outside its stated scope.
   - A term of its source that differs from them is a `terms_differ` change like any
     other: in operator mode it awaits a fresh approval of its own (D4).
   - Tests cover both carried states, before and after the seller's resume or reopen,
     and a carried successor whose source's terms changed.
 
-Rationale. The comparison already separates identity from terms and leaves out fields
-that move without a seller's decision; binding to it means approval and refresh cannot
-disagree about what a change is.
+Rationale. The comparison already separates identity from terms; binding to it means
+approval and refresh cannot disagree about what a change is. One compared field moves
+without a seller's decision: `settlement_options` carries only what each mechanism's
+readiness admits at the cycle, and, where `use_registry_dispute_authorities` is on, the
+authorities a registry recommends. D4 therefore holds a listing or candidate while any
+of its mechanisms is unknown, so no digest an operator is asked to approve depends on
+whether a dependency answered (26 F2).
 
 Alternatives rejected:
 
@@ -273,9 +295,15 @@ CREATE TABLE publication_withdrawals (
 **Approvals are scoped to a withdrawal epoch (18 F2).** Each derivation key has a
 withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
 - In operator mode, each withdrawal of a ruled-out settlement option (D4) raises the
-  key's epoch, in the transaction that writes the listing: a refresh to the approved
-  terms less the ruled-out options, and a close as `no_settlement_option`, which also
-  sets `closed`.
+  key's epoch: a refresh to the approved terms less the ruled-out options, and a close
+  as `no_settlement_option`, which also sets `closed`. The raise, and the mark, are
+  committed before the listing write they accompany, or in the same transaction where
+  the kit's store and the domain's listing write share one; planning chooses (26 F1).
+  A crash between the two leaves the epoch raised and the listing unwritten, which
+  fails closed: the next cycle withdraws again, and only a current-epoch approval of a
+  still-pending change must be given again. The reverse order is refused, since a
+  listing narrowed under an unraised epoch would let an earlier approval re-add the
+  option.
 - An approval records the epoch it was made in, and the gate honours only approvals of
   the key's current epoch. Earlier rows stay as the record of who approved what.
 - So a withdrawn option that returns, whose digest is one approved before the
@@ -293,6 +321,21 @@ approve route refuses a digest that differs from the candidate's latest derivati
 and the cycle's own check at publish, refresh and reopen is the guard, so an approval
 that races a terms change still publishes nothing stale. A failed publication consumes
 no approval. The row remains the record of who approved which terms and when.
+
+**The approval record is retained by time (26 F5).** An approval row of an earlier
+epoch than its key's current one authorizes nothing and is kept only as the record of
+who approved what, so `publication_approvals` is retained as `persistence.md`, "State
+kept for notification or audit is retained by time", requires:
+`[capacity].publication_approval_retention_seconds`, a positive whole number of
+seconds, absent meaning no limit.
+- With a limit, the publication cycle prunes only rows older than it whose epoch is
+  earlier than their key's current one. A current-epoch approval is never pruned, since
+  it may authorize a candidate still waiting to publish.
+- `publication_withdrawals` is not retained by time: it is operational state, and
+  pruning a row would return its key to epoch 0, letting an approval made before a
+  withdrawal authorize publication again.
+- Absent is the default because a storefront records a handful of approvals, and the
+  record is the evidence of who approved what a listing advertised.
 
 A stored listing is its own approved baseline, because of how a row comes to be stored
 (09 F1). A listing is stored only in these ways, and each approves its stored terms:
@@ -367,12 +410,24 @@ approval, as D8 withdraws a source.
 - Accepted deals and their obligations are serviced under the terms they were accepted
   on.
 
-**The domain hook classifies each approved option (18 F4).** A fresh derivation cannot
-tell a ruled-out option from an unknown one: the payload builder drops both whenever a
-peer is ready (`publication_artifacts` compiles only ready mechanisms), and
+**An unknown mechanism holds the change (26 F2).** A fresh derivation drops an unknown
+mechanism's option whenever a peer is ready, so its digest moves with reachability, and
+an operator approving it would drop an option no one chose to drop. While any option of
+a published listing's approved terms has an unknown mechanism, the listing is held at
+its last terms less any ruled-out options: no change is reported awaiting approval, no
+approval of a pending change is applied, and its site's derivation reports the hold as
+`settlement_mechanism_unknown`, as the storefront reports a held payload today. A new
+candidate one of whose admissible mechanisms is unknown is held and reported the same
+way, never offered for approval. Once every mechanism answers, the change is reported
+awaiting approval at a digest no outage shaped.
+
+**The domain hook classifies each approved option (18 F4; 26 F3).** A fresh derivation
+cannot tell a ruled-out option from an unknown one: the payload builder drops both
+whenever a peer is ready (`publication_artifacts` compiles only ready mechanisms), and
 `RefusedCandidates` sees a candidate only once no option remains. So each domain's hook
 takes the listing's stored approved terms with the current configuration and each
-mechanism's `MechanismReadiness`, and classifies the mechanism of every approved option:
+mechanism's `MechanismReadiness`, and classifies every approved option on its own. Its
+mechanism comes first:
 
 - **ruled out** — not composed, not configured or not enabled, or unready with any
   blocker other than a reachability one: a configuration or authority blocker rules a
@@ -380,10 +435,18 @@ mechanism's `MechanismReadiness`, and classifies the mechanism of every approved
 - **unknown** — unready with only reachability blockers (`MechanismReadiness.unknown`);
 - **kept** — ready.
 
-Each mechanism is judged on its own: an unknown one keeps its option while a separately
-ruled-out one is withdrawn. The hook returns the approved terms less the ruled-out
-options, as a terms document with its digest, so the kit stays schema-opaque. The
-refreshed listing is its own baseline (D3).
+An option whose mechanism is kept or unknown is then ruled out when a per-option check
+the publication door applies from the storefront's configuration refuses it: today the
+composition's rate servicing declaration (`RateServicing.require_option`), which drops
+an option naming a treatment the declaration no longer services while its mechanism
+stays ready (`kit/settlement-runtime/src/market_settlement_runtime/rate_publication.py`).
+Configuration does not change when a dependency answers, so such an option is withdrawn
+even beside an unknown mechanism. Every other option is kept.
+
+Each option is judged on its own: an unknown mechanism's option is kept while a
+separately ruled-out one is withdrawn. The hook returns the approved terms less the
+ruled-out options, as a terms document with its digest, so the kit stays schema-opaque.
+The refreshed listing is its own baseline (D3).
 
 ```json
 {"action": "awaiting_approval", "site_id": "california-1", "pool_id": "gpu-west",
@@ -416,6 +479,15 @@ Alternatives rejected:
 - *Classify the mechanisms in the payload builder's result (18 F4).* It reuses one
   derivation, but widens the runner's result every cycle reads, and must still be
   matched against the stored approved options the narrowing applies to.
+- *Classify whole mechanisms only (26 F3).* A simpler hook, but a treatment withdrawn
+  from the rate servicing declaration would stay advertised and refused at acceptance
+  and materialization until an approval, the outcome 09 F4 excluded.
+- *Report the pending change during an outage, at the fresh derivation's digest
+  (26 F2).* It needs no rule, but leaves an approval able to drop an option nobody
+  chose to drop, and makes each reachability change stale any approval in flight.
+- *Report it at the fresh derivation plus the unknown mechanisms' approved options
+  (26 F2).* Precise, but it digests terms no derivation produced, a second definition
+  of a change beside the comparison.
 
 ### D5 — The seller quickstarts change in the last round, after #427
 
@@ -445,21 +517,59 @@ Alternatives rejected:
 
 ### D6 — The gate lives in the publication kit
 
-The approval store, the gate at publish, refresh and reopen, the routes, and the
-status entries are `kit/capacity-publication`'s. Each domain contributes only the hook
-returning a candidate's identity-and-terms document and digest from its own
-comparison. Both compute cycles call the gate through the kit.
+The approval store and its withdrawal epochs, the gate's decision, the routes, and the
+status entries are `kit/capacity-publication`'s. What a cycle derives, writes, closes
+and reopens stays the domain's, as "Kit-owned capacity and publication lifecycle"
+leaves candidate reconciliation policy with it, so the gate is a kit operation the
+domain's own paths call (26 F1):
+
+- **Where the domain calls the gate.** Its new-listing path, before it persists a
+  candidate no listing holds (VM's `_publish_listing`, bare metal's equivalent); its
+  reconcile path, `_reconcile_existing`, after the comparison and before it writes
+  fresh terms, refreshes or reopens; and its refusal path, the kit's
+  `RefusedCandidates`, which the domain's payload builder already hands every refused
+  candidate, so a listing left with no derivable option can still be narrowed or
+  closed. `core_storefront`'s runner is unchanged unless planning finds that refusal
+  path short.
+- **What the gate answers.** *Apply* the fresh terms (automatic mode, or an approval of
+  the current epoch names their digest); *hold* at the approved terms, reporting the
+  change awaiting approval or the hold's reason; or *narrow*, handing back the approved
+  terms less the ruled-out options as the hook built them (D4).
+- **What the domain contributes.** The hook building a candidate's identity-and-terms
+  document and digest from its own comparison, and the narrowed document from the
+  stored approved terms with each option classified (D4); a write of the narrowed
+  terms; and a reopen at the stored terms, which no path makes today, since every
+  reopen writes the fresh derivation first.
+- **The epoch's seam.** The kit's store raises a key's epoch, and marks a no-option
+  close, before the domain's listing write commits, or in the same transaction (D3).
+
+No domain keeps an approval record, an epoch, a gate decision or a route of its own.
+Both compute cycles call the same kit gate.
 
 Rationale. A consequence of `market-composition`'s "Kit-owned capacity and publication
 lifecycle" and "An extracted concern leaves no domain-local implementation"; a gate in
 the kit also survives `unify-vm-and-bare-metal-storefronts`' merging of the two
 storefronts and its choice of one publication loop or one per registration.
 
+Alternatives rejected (26 F1):
+
+- *Move the comparison and the listing write into the kit behind domain codecs.* One
+  gate with no domain-side calls, but a large refactor that overlaps
+  `unify-vm-and-bare-metal-storefronts`.
+- *Wrap the runtime's publish and reopen in the kit.* No domain edit for the decision,
+  but the narrowed write and the reopen at stored terms still need domain operations,
+  and the decision would come after the domain had already written fresh terms.
+- *A domain contributes only the digest hook (D6 as first settled).* No implementation
+  can meet it, since every write the gate governs is the domain's.
+
 ### D7 — The lifecycle pause and the listing pause stay as they are
 
 The lifecycle pause stays process-local and holds every loop; the listing `paused`
 flag keeps its meaning. `market-composition`'s loop requirements are unchanged.
-Approval is a record of its own (D3), so neither pause carries it.
+Approval is a record of its own (D3), so neither pause carries it. The one new read of
+the flag is VM's reconcile path, which refreshes a paused listing no registry holds
+locally without publishing it, so the flag's existing meaning, withheld until its
+seller resumes it, holds on that path too (D2; 26 F4).
 
 ### D8 — Closes need no approval; a seller's own create approves its terms
 
@@ -576,9 +686,20 @@ Two rounds:
   mechanism returns, each publish only on a fresh approval, even of a digest approved
   before the withdrawal, while an availability close reopens at unchanged terms without
   one (18 F2); a listing with one unknown mechanism and one ruled-out mechanism keeps
-  the first option and loses the second (18 F4); and a seller's removal of a declared
+  the first option and loses the second (18 F4); a seller's removal of a declared
   rate or option awaits approval while the configuration's ruling out of the same
-  option withdraws it (18 F3).
+  option withdraws it (18 F3); a treatment withdrawn from the rate servicing
+  declaration withdraws its rate options without approval and keeps the listing's
+  other options while a pending change still waits (26 F3); a listing with one ready
+  and one unknown mechanism and a rate change pending reports the hold and no awaiting
+  entry until the unknown mechanism answers, and a new candidate with an unknown
+  admissible mechanism is held, not offered for approval (26 F2); a carried paused
+  successor whose changed terms are approved, or whose option is withdrawn, is
+  refreshed locally and published only on its seller's resume, at the refreshed terms,
+  in either mode (26 F4); the epoch raised before a withdrawal's listing write leaves,
+  after a crash between them, no earlier approval able to re-add the option (26 F1);
+  and with a retention limit set, an earlier epoch's approval past it is pruned while a
+  current-epoch one is kept (26 F5).
 - **Round 2, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
