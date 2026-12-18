@@ -109,14 +109,18 @@ recorded, and every archived link written for an active change's depth names its
 target again. Touches the archived records under `openspec/changes/archive/` that the
 scan names, eleven changes' proposals, designs and task lists at `9cd8154b4`.
 
-- [ ] 2.1 Run the archive fixture (`archive-link-fixture.py`) (D5). It builds a disposable
+- [x] 2.1 Run the archive fixture (`archive-link-fixture.py`) (D5). It builds a disposable
   repository outside the tree, archives a change holding links to a repository guide, a
   permanent specification and an archived sibling, each with a fragment, through
   `change-workflow openspec archive`, and asserts each keeps its target and fragment.
   Record in this section's task note the `change-workflow --version` it printed and its
   result. If any link is not kept, also record the failing link, and closeout adds the
   unowned row D5 names; the repairs below proceed either way.
-- [ ] 2.2 Run the depth scan (`scm-audit-links.py`) at `HEAD` (D1, search 2) and repair
+  Done: `change-workflow --version` printed `0.2.0+g55487d1`; the fixture archived its
+  change as `2026-12-18-rebase-fixture` and printed "Verified all three links kept their
+  intended target and fragment." The archive command keeps every link, so the depth
+  links below are existing debt and no workflow-defect row is owed at closeout.
+- [x] 2.2 Run the depth scan (`scm-audit-links.py`) at `HEAD` (D1, search 2) and repair
   every `archive depth candidate` it lists, each link's label, target and fragment kept
   and only its `../` depth corrected; `scm-archive-repairs.patch` holds the 138 found at
   `9cd8154b4`, and a candidate a later archive added is repaired the same way. Change
@@ -125,10 +129,35 @@ scan names, eleven changes' proposals, designs and task lists at `9cd8154b4`.
   scan rerun lists no `archive depth candidate`; every repaired link's fragment is a
   heading of its target, read with `change_workflow.markdown`'s anchors as the
   fixture's verification reads them; the count repaired is recorded in the task note.
-- [ ] 2.3 Verification point. No suite covers archived records; the evidence is 2.1's
+  Done: the scan, run on `785b900fb`'s tree with section 1's edits uncommitted (they
+  touch no archived record), listed the same 138 candidates in 17 files as at
+  `9cd8154b4`, no later archive having added one, and `scm-archive-repairs.patch`
+  applied as drafted. Four of its repairs, in `2026-09-13-repair-e2e-fixture-drift`
+  (proposal and tasks) and `2026-11-16-spot-deals-through-arkhai-payments` (proposal
+  and design), wrote `../archive/<sibling>/` in the normalized form `../<sibling>/`;
+  they are written instead as `../../archive/<sibling>/`, one more `../` and nothing
+  else, as this task asks. Rerun at the section's end, the scan lists no `archive depth
+  candidate`. Two throwaway scripts, run under the workflow's interpreter and not kept,
+  compared each archived file with `HEAD`'s: 138 links changed in 17 files, each
+  gaining exactly one `../` with its fragment kept, each target existing from the file
+  holding it and each fragment one of its target's `change_workflow.markdown` anchors;
+  the link and line counts of every file are unchanged, and no changed line differs
+  outside its link targets.
+  Left for closeout's later-pass row (7.6), outside this search: two archived delta
+  specs link the engineering guidance's `adversarial-design.md` at their
+  permanent spec's depth, missing it from where they sit by three levels —
+  `openspec/changes/archive/2026-12-02-add-buyer-account-login/specs/marketplace-identity/spec.md:200`
+  and
+  `openspec/changes/archive/2026-12-11-default-no-pre-settlement-capacity-hold/specs/negotiation-protocol/spec.md:5`.
+  The section's fresh-context check found those, the four normalized links, and two
+  overstatements in this note, corrected here.
+- [x] 2.3 Verification point. No suite covers archived records; the evidence is 2.1's
   fixture result and 2.2's rerun scan and anchor check, recorded in the task notes.
   `change-workflow run pre-commit repair-documentation-and-comments` passes.
   End-to-end: none; nothing deployed reads an archived record, and none is owed.
+  Done: the evidence is 2.1's and 2.2's notes; `change-workflow run pre-commit` passes,
+  the archived records being inert paths, so it runs `pre-commit` alone. End-to-end:
+  none, as planned.
 
 ## 3. Correct the current-state passages
 

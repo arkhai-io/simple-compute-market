@@ -1,7 +1,7 @@
 # Tasks
 
 Each section bumps the version of every package it changes, once per change, as
-[`package-versions.md`, "A version changes when its contents change"](../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)
+[`package-versions.md`, "A version changes when its contents change"](../../../../docs/guidance/repository/package-versions.md#a-version-changes-when-its-contents-change)
 asks; `make check-version-bumps`, which `change-workflow run pre-commit` runs, holds it.
 
 ## 1. The servicing pass and the unanswered-filing code
@@ -785,7 +785,7 @@ with no timer; penalty reversals are not refunds when netting.
 - [x] 5e.1 Vendor the dispute authority's mediation publication that carries R4 — its
   `automatic_rulings` value for mechanical revisions and its trace of a payee revision
   ruled against an earlier mechanical ruling — as
-  [`kit/arkhai-mediation/schema/SOURCE.md`](../../../kit/arkhai-mediation/schema/SOURCE.md)
+  [`kit/arkhai-mediation/schema/SOURCE.md`](../../../../kit/arkhai-mediation/schema/SOURCE.md)
   says, recording its content hashes, and bump `kit/arkhai-mediation` (D6, D14). Verify
   with the kit's suite: the revision trace replays through the adapter, and
   `describe()` returns a description advertising mechanical revisions. While the
@@ -1252,7 +1252,7 @@ coordinator writes.
   `docs/attachments/converge-ongoing-compute-leases/live-verification.md`: a sanitized,
   free-form summary naming no host, project or path, the commit it ran, and the
   revision observation made, failed or unproven, as
-  [`system-tests.md`](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)
+  [`system-tests.md`](../../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)
   asks (D14). This section's session runs no live scenario: it takes the summary in
   good faith, confirms it is present, public-safe and names the observation's outcome,
   and commits it if the coordinator left it uncommitted. Without the summary the
