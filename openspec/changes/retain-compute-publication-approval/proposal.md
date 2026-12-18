@@ -1,0 +1,145 @@
+## Why
+
+New compute sellers need to approve the exact terms of a listing before their
+storefront publishes it, including through a restart. Today the only way to keep a
+publication candidate private is the lifecycle pause, which is process-local, holds
+every loop — deal servicing and site-projection loads among them — and clears on
+restart. The preview (`publish --dry-run`) is a read: it records nothing and shows a
+new listing's derivation key, not its terms. An eligible new or changed candidate
+therefore enters automatic publication as soon as the loops run, before any operator
+has confirmed its terms. Listings already approved must still be maintained, and
+existing deals serviced.
+
+## What Changes
+
+- **Publication approval is a storefront setting.** Each VM and bare-metal storefront
+  reads `[capacity].publication_approval`, `automatic` (the default, as released
+  storefronts publish) or `operator`. New self-service storefronts — the seller
+  quickstarts and the charts' seller production examples — set `operator` (design
+  D1).
+- **In operator mode an approval binds exact terms.** A new listing, or a change to a
+  published listing's terms of sale, is published only once an operator has approved
+  its derivation key at a digest of the identity and term fields the domain's own
+  listing comparison names. A stale approval is refused; a reopen with unchanged terms,
+  a disclosure-only refresh and a principal rotation need none (D2).
+- **Approvals are durable and separate from listings.** An approval is a row keyed by
+  derivation key and terms digest, recording who approved and when; a stored listing
+  is its own approved baseline, so the migration adds a table and backfills nothing
+  (D3). A repeated approval or a lost publication response publishes nothing twice,
+  through the existing local-record-first rule and registry convergence (D9).
+- **Approved listings keep serving.** While changed terms await approval, a listing
+  keeps its approved terms and reopens at them on availability; withdrawals and
+  seller closes need no approval, and deal servicing is untouched (D4, D8).
+- **The operator previews, then approves.** The preview reports each candidate
+  awaiting approval with its identity, terms and digest; `publish approve
+  <derivation-key> --terms <digest>`, signed with the operator's existing
+  administrator credential, records the approval and wakes the publication loop;
+  system status reports the mode and every candidate awaiting approval (D10, D11).
+- **The gate is the publication kit's.** `kit/capacity-publication` owns the store,
+  the gate, the routes and the status entries; each domain supplies only its
+  identity-and-terms digest (D6). The lifecycle pause and the listing pause are
+  unchanged (D7).
+- **The seller quickstarts replace their pause recipe** with preview and approve, in
+  the last implementation round, after the documentation-only #427 lands (D5).
+
+## Capabilities
+
+### Modified Capabilities
+
+- `storefront-publication`: the publication approval mode, what an approval binds, its
+  durable record, approved listings while a change waits, the preview and status
+  entries; the publication loop's requirement qualified by the mode.
+- `market-composition`: the kit owns publication approval beside the capacity and
+  publication lifecycle.
+
+### New Capabilities
+
+None.
+
+## Acceptance
+
+All against disposable local registries and synthetic provisioning fixtures, through
+the normal CLI path, for both VM and bare-metal storefronts in operator mode:
+
+- New eligible inventory is previewed and the storefront restarted before approval:
+  nothing reaches a registry. Approving the exact preview publishes one listing, read
+  back with the buyer's normal client after another restart.
+- Terms changed after the preview refuse the stale approval; a second, already
+  approved pool stays current; a withdrawal and existing deal servicing continue while
+  an approval is pending.
+- A repeated approval, a lost publication response, and an interruption publish no
+  duplicate; an unavailable or unbuildable candidate is held, distinct from a
+  deliberate withdrawal.
+- An upgrade keeps previously published listings, compared by captured identity and
+  signed terms; a storefront in automatic mode publishes as before.
+
+## Non-Goals
+
+- Approval by marketplace staff, a seller application, new hosts, inventory, rate
+  editing or billing policy.
+- Any live registry publication, real rental or provider action.
+- API-credit publication (D13), a per-pool approval mode, and carrying an approval to a
+  pre-shape carry-over successor (design, Open Questions).
+- Seller guide improvements other than the approval recipe, and the account and
+  credential connection, which remain their own work.
+
+## Dependencies and Related Changes
+
+- No change gates this one.
+- `unify-vm-and-bare-metal-storefronts` and `kit-owned-storefront-shell` move and merge
+  the storefronts this change touches; the gate sits in `kit/capacity-publication` so
+  it carries through both (D6).
+- The quickstart round follows the documentation-only pull request #427 onto the
+  landing branch (D5).
+
+## Permanent documentation impact
+
+- [ ] The repository's architecture document
+- [x] Existing subsystem specification: `storefront-publication` (spec, companion and
+  `configuration.md`) and `market-composition` (spec and companion).
+- [ ] New subsystem specification
+- [ ] No permanent documentation change
+
+Beside them: the operator handbook, both seller quickstarts, the charts' seller
+production examples, and the engineering guidance's `configuration.md`.
+
+### Knowledge to promote
+
+- D1: the setting, its default and its startup refusal, to
+  `openspec/specs/storefront-publication/spec.md` and its `configuration.md`, a new
+  section "Publication approval"; why the default stays automatic (the hosted
+  topology) to `openspec/specs/storefront-publication/architecture.md`, "Autonomous
+  publication"; the operator mode to the charts' seller production examples and both
+  seller quickstarts; the principle that a new configuration key defaults to the
+  behaviour of the last release to `docs/guidance/engineering/configuration.md`.
+- D2: what an approval binds and what a material change is, to
+  `openspec/specs/storefront-publication/spec.md`, and the shared definition of a term
+  of sale to its companion, "Listing identity".
+- D3: the durable approval record and the stored listing as its approved baseline, to
+  `openspec/specs/storefront-publication/spec.md` and its companion, a new section
+  "Publication approval".
+- D4: approved terms kept while a change waits, to
+  `openspec/specs/storefront-publication/spec.md` and the companion's "Holding or
+  closing a listing the storefront cannot fully derive".
+- D5: the approval recipe, to `docs/seller-quickstart.md` and
+  `docs/bare-metal-seller-quickstart.md`.
+- D6: the kit's ownership, to `openspec/specs/market-composition/spec.md` and
+  `openspec/specs/market-composition/architecture.md`, "Storefront composition kit".
+- D7: no permanent destination — both pauses keep their recorded requirements
+  unchanged.
+- D8: closes needing no approval, and what a seller's create and reopen approve, to
+  `openspec/specs/storefront-publication/spec.md` and the companion's "Durable seller
+  close".
+- D9: no permanent destination — recovery is the existing "Registries converge on each
+  listing's local status", which a scenario of the delta exercises.
+- D10: the preview and approve commands and routes, to
+  `openspec/specs/storefront-publication/spec.md` and `docs/operator-handbook.md`,
+  "Administering a storefront from an operator's machine".
+- D11: the `awaiting_approval` entries, to
+  `openspec/specs/storefront-publication/spec.md` and the companion's "Autonomous
+  publication".
+- D12: "publication approval" named in the storefront-publication companion's new
+  section; no shared-vocabulary row, since the term is one capability's.
+- D13: no permanent destination — the requirements name the VM and bare-metal
+  storefronts only.
+- D14: no permanent destination — the implementation cadence is this change's.
