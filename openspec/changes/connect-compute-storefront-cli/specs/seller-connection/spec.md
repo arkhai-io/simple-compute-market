@@ -60,23 +60,33 @@ MUST frame or sign a connection-service message other than through those vectors
 
 ### Requirement: Issued credentials are installed into the existing secret overlay only
 
-`connect` MUST install the redeemed credentials only into the secret overlay
-`--secrets-file` names, merging only the values the connection owns — each registry's
-`[registry.auth]` entry, `[Settlement.arkhai_payments].api_key`, the matching
-`[[DisputeCredential]]`'s `api_key`, and `[StorefrontConnection.installed]`'s `connection`
-and `case`, which hold no secret and no service origin or principal —
-preserving every other value and comment, writing at mode 0600 through an atomic
-replacement that refuses a changed original. It MUST create a missing overlay
-exclusively, MUST keep each operation's exact backup as `<overlay>.<connection>.bak` at mode
-0600 until the operation ends, and MUST refuse a new operation while another connection's
-backup exists, naming it. It MUST refuse a target it cannot write. No secret value MUST
-appear in its output, its state record or a log.
+The seller CLI MUST work on the storefront's public configuration, its secret overlay and
+its credential at the paths `--config`, `--secrets-file`, and the configuration's
+`[Identity] credential_file` or `--credential-file` name, the operator's own files rather
+than a running container's read-only mounts. Before it starts a connection, it MUST refuse a
+public configuration it cannot read, and an overlay or a directory beside it it cannot
+write, naming each.
 
-Whenever it rolls an operation back — a failed verification, a failed replacement, or a
-lapse past the provider's window — the CLI MUST first compare the overlay with the digest
-of the bytes the operation wrote, which its state record keeps with whether the operation
-created the file. When they match, it MUST restore the operation's backup through the same
-atomic replacement, or remove the file the operation created through a guarded removal: it
+`connect` MUST install the redeemed credentials only into that secret overlay, merging only
+the values the connection owns — each registry's `[registry.auth]` entry,
+`[Settlement.arkhai_payments].api_key`, the matching `[[DisputeCredential]]`'s `api_key`,
+and `[StorefrontConnection.installed]`'s `connection`, `case` and `owns`, which hold no
+secret and no service origin or principal — preserving every other value and comment,
+writing at mode 0600 through an atomic replacement that refuses a changed original.
+`owns` MUST list each setting the connection installed, by its path, with the SHA-256 of
+the value installed there; a value is the connection's only while its setting is listed and
+its digest matches. It MUST create a missing overlay exclusively, MUST keep each
+operation's exact backup as `<overlay>.<connection>.bak` at mode 0600 until the operation
+ends, and MUST refuse a new operation while another connection's backup exists, naming it.
+No secret value MUST appear in its output, its state record or a log.
+
+Whenever it rolls an operation back — a lapse past the provider's window before the
+`installed` acknowledgement was sent, a check failing before that acknowledgement, or a
+definitive verification failure after it — the CLI MUST first compare the overlay with the
+digest of the bytes the operation wrote, which its state record keeps with whether the
+operation created the file. When they match, it MUST restore the operation's backup through
+the same atomic replacement, writing no other backup, or remove the file the operation
+created through a guarded removal: it
 MUST move the file atomically to a private name in the same directory, compare the moved
 bytes with the digest again, delete them only when they match, and otherwise put them back
 at the overlay's path without replacing any file there, keeping the private copy when the
@@ -96,8 +106,18 @@ backup and the connection's values, exit non-zero, and leave the operation in it
 
 #### Scenario: A read-only target
 
-- **WHEN** `--secrets-file` names a file the CLI cannot write
-- **THEN** the CLI refuses before redeeming, naming the file, and nothing is issued
+- **WHEN** `--secrets-file` names a file the CLI cannot write, such as a container's read-only mount
+- **THEN** the CLI refuses before starting the connection, naming the file, and nothing is started or issued
+
+#### Scenario: An unreadable configuration
+
+- **WHEN** the public configuration `--config` names cannot be read
+- **THEN** the CLI refuses before starting the connection, naming the file
+
+#### Scenario: A restore leaves no other backup
+
+- **WHEN** the CLI restores an unchanged overlay from the operation's backup
+- **THEN** the overlay holds the backup's bytes and no other backup of it is written
 
 #### Scenario: Another operation's backup remains
 
@@ -121,15 +141,31 @@ backup and the connection's values, exit non-zero, and leave the operation in it
 
 ### Requirement: A manually owned value is never overwritten silently
 
-`connect` MUST refuse to overwrite a credential the overlay holds that no connection
-installed, naming the setting and never its value, unless the seller passes
-`--replace-manual`, when the old value MUST be kept in the operation's backup. A storefront
-configured without a connection MUST work as before.
+Before it starts a connection, `connect` MUST resolve the storefront's configuration
+through the storefront's own loader over the public configuration, the candidate overlay
+and its environment, and MUST refuse, naming the setting, its layer and its form and never
+its value, when the resolved configuration fails validation, when a credential the
+connection would install is already stated in another layer or form, or when the overlay's
+list would drop a lower layer's entries. It MUST refuse to overwrite a credential the
+overlay holds that the connection's ownership mark does not list with a matching digest,
+unless the seller passes `--replace-manual`, when the old value MUST be kept in the
+operation's backup; `--replace-manual` MUST NOT reach a value in another layer. A
+storefront configured without a connection MUST work as before.
 
 #### Scenario: A manually installed registry key
 
 - **WHEN** the overlay holds a registry key the seller set by hand and a connection issues one for the same registry
 - **THEN** the CLI refuses without `--replace-manual`, naming `[registry.auth]` and the registry, and the overlay is unchanged
+
+#### Scenario: A Payments key given by environment variable
+
+- **WHEN** the public configuration states `[Settlement.arkhai_payments].api_key_env` and a `paid` connection would install `api_key`
+- **THEN** the CLI refuses before starting, naming the setting, its layer and its form
+
+#### Scenario: A public dispute credential for the same authority
+
+- **WHEN** the public configuration holds a `[[DisputeCredential]]` for the authority a `paid` connection would install one for
+- **THEN** the CLI refuses before starting, naming the setting and its layer, and nothing is lost from either layer
 
 ### Requirement: The Payments and Mediation credential is installed only against signed origins
 
@@ -157,7 +193,12 @@ acknowledge each one `installed`, signed by the principal and proven by the clie
 within the provider's redemption window, and MUST NOT acknowledge `verified` then.
 `connect verify` MUST acknowledge `verified` only when the running storefront's signed
 system status reports the connection it loaded as this connection and every credential's
-check passes. The storefront's signed system status MUST report the connection id from
+check passes. It MUST read that status through the administrator client, signed as
+`[Administrator.credential]` where the configuration names one, otherwise as the storefront
+where it is one of `[Identity.administrators]`; with neither, it MUST refuse before
+contacting anything, naming the missing administrator identity, and acknowledge nothing.
+A check that got no answer MUST change nothing and leave the operation `verifying`. The
+storefront's signed system status MUST report the connection id from
 `[StorefrontConnection.installed]`, which is no secret.
 
 #### Scenario: Installation is acknowledged
@@ -175,6 +216,16 @@ check passes. The storefront's signed system status MUST report the connection i
 - **WHEN** the running storefront's status reports this connection and every check passes
 - **THEN** the CLI acknowledges every credential `verified`
 
+#### Scenario: No administrator identity
+
+- **WHEN** a seller runs `connect verify` with no `[Administrator.credential]` and a storefront principal not among `[Identity.administrators]`
+- **THEN** the CLI refuses before contacting anything, naming the missing administrator identity, and acknowledges nothing
+
+#### Scenario: A check gets no answer at verification
+
+- **WHEN** a credential's authority does not answer its check during `connect verify`
+- **THEN** the CLI acknowledges nothing, rolls nothing back, and leaves the operation `verifying`
+
 ### Requirement: An interrupted connection resumes from its state record
 
 Each operation MUST keep an owner-only state record beside the overlay holding the
@@ -184,10 +235,16 @@ MUST write the operation, its request id and its canonical body to the record at
 MUST advance the phase only once the reply is handled. `connect --resume` MUST continue the
 operation from its phase, sending a request in flight again only as an exact retry of the
 recorded request, and MUST NOT redeem a connection twice. A record left before the start was
-answered MUST resume as a new connection. Past the provider's redemption window, `--resume`
-MUST send nothing more, MUST roll the overlay back as the installation requirement allows if
-it was written, and MUST report the connection lapsed. A lapsed or uncertain operation MUST keep its original
-case. The client key and the start's device code MUST be kept owner-only until the
+answered MUST resume as a new connection. Past the provider's redemption window, an
+operation whose `installed` acknowledgement was not yet sent MUST send nothing more, MUST
+roll the overlay back as the installation requirement allows if it was written, and MUST be
+reported lapsed. An acknowledgement whose reply was lost MUST be resolved by its recorded
+exact retry, at any time, and never assumed failed: the CLI MUST act on the outcome the
+provider recorded, taking the lapse only when the provider refuses it as lapsed, and change
+nothing when it is not answered. An operation acknowledged `installed`, or `verifying`,
+MUST NOT lapse, and `--resume` MUST continue it through `connect verify`'s steps; one that
+owes a disconnect MUST send its recorded disconnect again. A lapsed or uncertain operation
+MUST keep its original case. The client key and the start's device code MUST be kept owner-only until the
 `verified` acknowledgement or the connection's end, and deleted then.
 
 #### Scenario: The redeem reply is lost
@@ -212,8 +269,23 @@ case. The client key and the start's device code MUST be kept owner-only until t
 
 #### Scenario: A resume past the window
 
-- **WHEN** a seller runs `connect --resume` for a `paid` operation after the provider's redemption window has passed
+- **WHEN** a seller runs `connect --resume` for a `paid` operation whose `installed` acknowledgement was never sent, after the provider's redemption window has passed
 - **THEN** the CLI sends no request, rolls the unchanged overlay back from the operation's backup if it was written, and reports the `paid` connection lapsed
+
+#### Scenario: A lost acknowledgement resumed past the window
+
+- **WHEN** the `installed` acknowledgement's reply was lost and the seller runs `connect --resume` after the window has passed
+- **THEN** the CLI sends the recorded acknowledgement again with the same request id and body, and, the provider having recorded it, advances to `acknowledged` and rolls nothing back
+
+#### Scenario: A lost verified acknowledgement
+
+- **WHEN** a replacement's `verified` acknowledgement's reply was lost and the seller runs `connect --resume`
+- **THEN** the CLI sends it again as its exact retry, records the provider's recorded outcome, and never restores the replaced connection's values
+
+#### Scenario: A resume while verifying
+
+- **WHEN** the seller runs `connect --resume` for an operation in `verifying` after the window has passed
+- **THEN** the CLI continues `connect verify`'s steps and does not report the connection lapsed
 
 ### Requirement: A registry write key is verified without a write
 
@@ -233,18 +305,25 @@ registry write-key check, the storefront endpoint's reachability and, for a paid
 connection, payout status, none of which writes anything at any authority, and MUST print
 one JSON document with no secret. Each check MUST report its name, `ok`,
 `failed` or `not_run`, its code and its action. A check it did not run — one that does not
-apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. For a connected storefront it MUST then send its result as
-`arkhai.storefront-connection-checks.v1` to the connection service, its one write, which
-changes nothing at the registry, Payments, Mediation or the storefront. The document MUST
-carry a `report` entry: `sent`, `failed` with its code, or `not_run` for a storefront with no
-connection. `check` MUST exit 1 on any failed check or a failed report, still printing every
+apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. Run
+without `--report`, `check` MUST write nothing anywhere. With `--report`, for a connected
+storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
+connection service, its one write, which changes nothing at the registry, Payments,
+Mediation or the storefront. The document MUST carry a `report` entry: `sent`, `failed` with
+its code, `not_run` for a storefront with no connection, or `not_requested` when
+`--report` was not given. `check` MUST exit 1 on any failed check or a failed report, still printing every
 check's result. The check names are `payments`, `mediation`,
 `settlement`, `registry_write`, `endpoint` and `payout`.
 
 #### Scenario: A contact-only storefront
 
-- **WHEN** an `introductions` storefront runs `check`
+- **WHEN** an `introductions` storefront runs `check --report`
 - **THEN** `payments`, `mediation` and `payout` are `not_run`, the others are judged, and nothing is written but the report
+
+#### Scenario: A bare check
+
+- **WHEN** a connected storefront runs `check` without `--report`
+- **THEN** every check is judged, `report` is `not_requested`, and nothing is sent to the connection service
 
 #### Scenario: A check the storefront does not supply
 
@@ -258,36 +337,74 @@ check's result. The check names are `payments`, `mediation`,
 
 #### Scenario: The report fails
 
-- **WHEN** every check passes and the connection service refuses or does not answer the report
+- **WHEN** every check of `check --report` passes and the connection service refuses or does not answer the report
 - **THEN** `check` prints every check's result with `report` `failed` and its code, and exits 1
 
 ### Requirement: A replacement keeps the original credential until it is verified
 
 `connect --replace` MUST start a connection naming the current one as the connection it
 replaces, install over the old values keeping them in the operation's backup, and
-acknowledge as the two-phase requirement says. A failed check MUST roll the overlay back as
-the installation requirement allows and acknowledge nothing, so the replacement lapses and the original keeps its credentials.
+acknowledge as the two-phase requirement says. A check failing before the `installed`
+acknowledgement MUST roll the overlay back as the installation requirement allows and
+acknowledge nothing, so the replacement lapses and the original keeps its credentials.
+
+After the `installed` acknowledgement, a credential its authority refuses during `connect
+verify` — of a replacement or a first connection — MUST roll the overlay back as the
+installation requirement allows, and then the CLI MUST write the disconnect of that
+connection ahead in its state record and send it, sending it again on `--resume` until the
+provider answers. When the rollback finds the overlay edited, the CLI MUST report the
+conflict and send nothing until the seller resolves it and runs the command again.
 
 #### Scenario: A failed replacement
 
 - **WHEN** a replacement's Payments credential fails its check
 - **THEN** the unchanged overlay is restored from the backup, nothing is acknowledged, and the original connection keeps working
 
+#### Scenario: A definitive failure after installation
+
+- **WHEN** a replacement acknowledged `installed` has a registry key refused 401 during `connect verify`
+- **THEN** the unchanged overlay is restored from the backup, the CLI then sends the signed disconnect of the replacement, and the original connection keeps working
+
+#### Scenario: The disconnect owed is not answered
+
+- **WHEN** the connection service does not answer the disconnect owed after a definitive failure
+- **THEN** the state record keeps the disconnect owed, and `connect --resume` sends it again with the same request id and body
+
 ### Requirement: Disconnect ends only the selected connection
 
-`disconnect` MUST send the signed disconnect of the selected connection first and MUST
-remove that connection's values from the overlay only once the answer says `revoking` or
-`disconnected`. When the service cannot be reached, it MUST change nothing locally.
+`disconnect` MUST require `--connection <id>` naming the connection, and MUST refuse
+without it, or with an id the overlay's installed marker does not name. Run without
+`--apply`, it MUST report the connection, the credentials the provider would revoke and the
+overlay values it would remove, and change nothing. With `--apply`, it MUST send the signed
+disconnect of that connection first and MUST remove its values from the overlay only once
+the answer says `revoking` or `disconnected`: the values its ownership mark lists whose
+digest still matches, naming and leaving any the seller has changed. When the service
+cannot be reached, it MUST change nothing locally.
 
 #### Scenario: The service cannot be reached
 
-- **WHEN** a seller runs `disconnect` and the connection service does not answer
+- **WHEN** a seller runs `disconnect --connection <id> --apply` and the connection service does not answer
 - **THEN** the overlay and the state record are unchanged and the command may be repeated
 
 #### Scenario: A disconnect is answered
 
 - **WHEN** the service answers the disconnect `disconnected`
 - **THEN** the CLI removes only that connection's values from the overlay and its state
+
+#### Scenario: A bare disconnect
+
+- **WHEN** a seller runs `disconnect` without `--connection`, or with `--connection` but without `--apply`
+- **THEN** the first is refused, the second reports what it would revoke and remove, and neither sends anything or changes the overlay
+
+#### Scenario: A mismatched connection
+
+- **WHEN** `--connection` names a connection the overlay's installed marker does not name
+- **THEN** the CLI refuses, naming both, and sends nothing
+
+#### Scenario: A value the seller changed
+
+- **WHEN** the seller has replaced an installed key by hand and the disconnect is answered `disconnected`
+- **THEN** the CLI leaves that value, names its setting, and removes only the values whose digest still matches
 
 ### Requirement: Connecting never publishes
 

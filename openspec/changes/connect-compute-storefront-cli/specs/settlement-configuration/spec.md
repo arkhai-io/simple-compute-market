@@ -5,7 +5,8 @@
 A storefront whose configuration names an installed storefront connection with the case
 `paid` (`[StorefrontConnection.installed]`, `case = "paid"`) MUST treat Arkhai payments as
 unready, with the blocker `payout_not_ready`, unless it holds a payout status the connection
-service signed whose state is `ready` and whose `valid_until` has not passed.
+service signed whose state is `ready` and which is still trusted: its `valid_until`, less the
+configured clock margin, has not passed on the storefront's clock.
 
 The storefront MUST read that status apart from readiness evaluation, in its
 `payout-status-probe` lifecycle loop, registered only for a `paid` connection, with the
@@ -13,15 +14,18 @@ pause and explicit step every storefront loop has. A step MUST resolve the servi
 and principals from the seller-services document its `[StorefrontConnection]` section pins,
 accepted as the seller CLI accepts it, request the payout status signed by the storefront's
 principal with every call bounded by a timeout, verify the answer, and keep it as the
-probe's last result. The loop's timer MUST step once per configured probe interval and when
-a held `ready` status reaches its `valid_until`. Arkhai payments readiness MUST read the
-probe's last result and MUST NOT call the connection service itself. A `ready` status past
-its `valid_until` MUST NOT be trusted, whether or not the loops are held.
+probe's last result. The loop's timer MUST step once per configured probe interval, and
+the probe's timeout plus the clock margin before a held `ready` status stops being trusted.
+The interval, the timeout and the clock margin MUST be settings of `[StorefrontConnection]`,
+the interval 30 seconds and the margin 60 seconds by default. Arkhai payments readiness MUST
+read the probe's last result and MUST NOT call the connection service itself. A `ready`
+status MUST NOT be trusted once its `valid_until` less the clock margin has passed, whether
+or not the loops are held.
 
 The blocker MUST state its kind from its cause: `authority` for a signed `pending`,
 `incomplete` or `error` status; `configuration` for a missing `[StorefrontConnection]`
 section, or a document that fails its signature or names another environment;
-`reachability` for no answer, a `ready` status past its `valid_until` with no fresh one, a
+`reachability` for no answer, a `ready` status no longer trusted with no fresh one, a
 document that cannot be fetched or is served past its validity, or no probe since start.
 Every other mechanism's readiness, contact among them, MUST be unaffected.
 A storefront configured with no connection, or with an `introductions` connection, MUST read
@@ -65,8 +69,13 @@ without a connection id or with an unknown case MUST be refused at startup.
 
 #### Scenario: A ready status expires
 
-- **WHEN** the probe's last result is a `ready` status whose `valid_until` has passed and no fresh one was read, the loops held or not
+- **WHEN** the probe's last result is a `ready` status whose `valid_until` less the clock margin has passed and no fresh one was read, the loops held or not
 - **THEN** Arkhai payments is unready with the reachability blocker `payout_not_ready`
+
+#### Scenario: A ready status is renewed before it lapses
+
+- **WHEN** a connected paid storefront holds a `ready` status and the connection service answers the probe within its timeout
+- **THEN** the probe reads a fresh `ready` status before the held one stops being trusted, and Arkhai payments stays ready throughout
 
 #### Scenario: A published paid-only listing's payouts become not ready
 
@@ -103,17 +112,25 @@ without a connection id or with an unknown case MUST be refused at startup.
 A storefront whose configuration names an installed storefront connection with the case
 `paid` MUST NOT accept a deal settling through Arkhai payments unless its payout status
 probe's last result, the one Arkhai payments readiness reads, is a payout status the
-connection service signed whose state is `ready` and whose `valid_until` has not passed. Its
-acceptance MUST read that result and MUST NOT call the connection service itself. Without one
-it MUST refuse the acceptance with `payout_not_ready`, which the buyer may retry, whether or
-not the listing is open or held. Acceptance of every other mechanism,
+connection service signed whose state is `ready` and which is still trusted. Its acceptance
+MUST read that result and MUST NOT call the connection service itself. Without one it MUST
+refuse the acceptance, whether or not the listing is open or held, with a retryable refusal
+the storefront answers 503 with `error` `payout_not_ready`, leaving the negotiation open and
+unchanged so the buyer may accept again; a signed not-ready status and an unknown one MUST be
+answered alike, telling the buyer nothing of the seller's payout state, and the storefront
+client MUST classify the refusal as retryable. Acceptance of every other mechanism,
 and acceptance at a storefront with no connection or an `introductions` connection, MUST be
 unaffected.
 
 #### Scenario: A held listing during an outage
 
 - **WHEN** a buyer accepts an Arkhai payments option of a held listing while the connection service does not answer the storefront's status request
-- **THEN** the storefront refuses the acceptance with `payout_not_ready`, and accepts no deal through Arkhai payments
+- **THEN** the storefront answers 503 `payout_not_ready`, leaves the negotiation open, and accepts no deal through Arkhai payments
+
+#### Scenario: Payouts pending at acceptance
+
+- **WHEN** a buyer accepts an Arkhai payments option while the probe's last result is a signed `pending` status
+- **THEN** the storefront answers 503 `payout_not_ready` exactly as for an unknown status, naming no payout state
 
 #### Scenario: Payout status returns
 
@@ -122,7 +139,7 @@ unaffected.
 
 #### Scenario: A ready status expires before acceptance
 
-- **WHEN** a buyer accepts an Arkhai payments option after the probe's last `ready` status has passed its `valid_until`
+- **WHEN** a buyer accepts an Arkhai payments option after the probe's last `ready` status has stopped being trusted
 - **THEN** the storefront refuses the acceptance with `payout_not_ready`
 
 #### Scenario: A storefront without a paid connection

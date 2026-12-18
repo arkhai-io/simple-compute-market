@@ -18,26 +18,34 @@ a secret through a browser, ticket or prompt.
   overlay, `storefront.secrets.toml`, merging only the connection's values, with a
   private backup per operation, first creation, and resumable recovery that rolls back
   only an unchanged overlay (D1, D8); a
-  manually owned value is never overwritten silently (D12). A chart seller loads the
-  written file into their existing Secret.
+  manually owned value, in the overlay or any other layer, is never overwritten silently
+  (D12). The CLI works on the operator's own source files — the host files Compose or a bare
+  host mounts, or the files a chart seller built their Secrets from — and refuses before
+  starting what it cannot read or write; a chart seller loads the written overlay into their
+  existing Secret (D1).
 - The acknowledgement is two-phase: `installed` within the provider's window, and
-  `verified` only once the running storefront's signed status reports the connection it
-  loaded and every credential checks (D2).
+  `verified` only once the running storefront's signed status, read through the existing
+  administrator signing, reports the connection it loaded and every credential checks (D2).
+  An acknowledgement whose reply was lost is resolved by its exact retry, never assumed
+  failed (D8).
 - The registry gains a write-key check that writes nothing, so a registry write key is verified
   without writing (D3).
 - The Payments and Mediation credential is installed only against origins the signed
   seller-services document names (D5).
-- `check` probes readiness through the existing checks without writing, and sends the
-  result to the connection service as the storefront's claim, its one write (D9). A
+- `check` probes readiness through the existing checks without writing, and with
+  `--report` sends the result to the connection service as the storefront's claim, its one
+  write (D9). A
   connected paid storefront reads its payout status in a `payout-status-probe` loop,
   holds its paid options on that status, and accepts no paid deal without a current
-  `ready` one; a signed not-ready status is a new `authority` blocker kind, which rules
+  `ready` one, refusing it with a retryable 503 `payout_not_ready`; a signed not-ready status is a new `authority` blocker kind, which rules
   the mechanism out as a configuration blocker does; contact offers and other mechanisms
   publish independently (D6).
-- `connect --replace` and `disconnect` replace and end only the selected connection,
-  keeping the original credential until the replacement is verified (D10).
-- Connecting never publishes; the first publication of an offer stays the seller's,
-  through the separate publication-approval change (D13).
+- `connect --replace` and `disconnect --connection <id>` replace and end only the named
+  connection, keeping the original credential until the replacement is verified;
+  `disconnect` previews and acts only with `--apply`, and a definitive verification failure
+  after `installed` rolls back and then disconnects that connection (D10).
+- Connecting never publishes; approving an offer before its first publication is an
+  unowned gap the change index records (D13).
 
 ## Capabilities
 
@@ -63,8 +71,8 @@ a secret through a browser, ticket or prompt.
 - The connection service, its approval page and its issuers, which are the marketplace
   Webapp's; registry key issuance (`recover-registry-key-issuance`); binding a write key
   to its signer (`bind-registry-write-keys-to-principals`).
-- Approving an offer before its first publication (`retain-compute-publication-approval`)
-  and the fee quote (`consume-payments-fee-quotes-in-scm`).
+- Approving an offer before its first publication, and consuming the Payments fee quote in
+  SCM: each an unowned gap in the change index's "Unowned work with no campaign".
 - Writing a Kubernetes Secret from the CLI.
 - Any staff gate, and any live credential, account, provider or registry operation.
 
@@ -78,7 +86,7 @@ a secret through a browser, ticket or prompt.
   installation resumed, a duplicate acknowledgement and a failed replacement; keep the
   original valid credential until the replacement is verified. Disconnect only the
   selected connection.
-- Confirm readiness for contact and paid setup without a write but the check report, a registry write key verified
+- Confirm readiness for contact and paid setup without a write but the `check --report` report, a registry write key verified
   without a write, and that no charge or publication follows from connecting.
 - Preserve manual setup and every manually owned value.
 
@@ -91,10 +99,10 @@ a secret through a browser, ticket or prompt.
   `Depends on`.
 - A live connection needs a registry the connection service issues for, which waits on
   `recover-registry-key-issuance`; this change calls no issuance route.
-- Coordinated with `retain-compute-publication-approval` and
-  `consume-payments-fee-quotes-in-scm`. Where operator approval governs restoring a
-  withdrawn option, it governs the return of a paid option the payout hold withdrew, which
-  `retain-compute-publication-approval` is to cover (D13).
+- Coordinated with the two unowned gaps above. Where an operator's approval comes to
+  govern restoring a withdrawn option, it governs the return of a paid option the payout
+  hold withdrew, which the publication-approval gap's row names as part of what it must
+  cover (D13).
 
 No live credential, account, provider or registry operations are authorized by this
 proposal.
@@ -104,11 +112,15 @@ proposal.
 - `core/storefront` (lifecycle, status field), a new thin client kit for the connection
   service with its vendored contract, both seller CLIs, `core/registry` (the write-key
   check route), `kit/settlement-runtime` (the `authority` kind), `kit/arkhai-payments`
-  readiness (the payout blocker, read from the probe's result), and both storefront
-  compositions (the `payout-status-probe` loop and the acceptance gate).
-- Configuration: a new public `[StorefrontConnection]` section; no secret setting
-  changes shape.
-- Wire: the provider's routes as a client; one new registry route.
+  readiness (the payout blocker, read from the probe's result), `kit/negotiation-runtime`
+  (the retryable `payout_not_ready` refusal), the storefront client (its classification),
+  `kit/config`'s `market_config` (the atomic replacement's backup path and mode with no
+  backup, and the guarded removal), and both storefront compositions (the
+  `payout-status-probe` loop, the acceptance gate, and the refusal's answer).
+- Configuration: a new public `[StorefrontConnection]` section, with the payout probe's
+  interval, timeout and clock margin; no secret setting changes shape.
+- Wire: the provider's routes as a client; one new registry route; a new buyer-facing
+  refusal, 503 `payout_not_ready`.
 - No migration: everything is new against `marketplace-v0.5.0` (D14).
 
 ## Permanent documentation impact
