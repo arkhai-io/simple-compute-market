@@ -60,8 +60,12 @@ make load AR_PROJECT= AR_LOCATION= AR_PREFIX= [INVENTORY_BUCKET=]
 
   A load replaces only its own revision's wheels and binary, never another build's.
 - After the pushes, it runs `make inventory` and stores the inventory in `INVENTORY_BUCKET`.
-- It prints one line on stdout, `OK: marketplace inventory sha256:<digest>`, where the digest
-  is the inventory document's SHA-256.
+- The inventory is stored as `inventories/simple-compute-market/sha256-<hex>.cdx.json`, where
+  `<hex>` is the SHA-256 of the exact bytes written. The write is made only if no object of
+  that name exists; a reload of identical bytes succeeds once the object read back hashes to
+  its name. An inventory is never amended.
+- It prints one line on stdout, `OK: simple-compute-market inventory sha256:<hex>`, with the
+  same digest.
 - There is no `load-candidate` alias, no text receipt and no other upload. The generic
   `wheelhouse` and `chart` packages and `AR_GENERIC` go.
 - A load writes over what the environment holds. It makes no check against any other
@@ -197,7 +201,9 @@ A record differs from this example only by the subject's `"version": "<semver>"`
     each recording its chart in its bill of materials. So whether a chart has changed since
     the last release is decided from the repository alone, with no access to any environment.
   - No rule here depends on what an environment holds, or on where a build has been loaded.
-  - `versioning.md`'s "One bump per unit of work" stands.
+  - `versioning.md`'s "One bump per unit of work" stands. A version moves again only on a
+    deployer's report that a store holds it with other bytes, the one outside input that
+    rule admits.
 
 ### R6. A pod-labels value on every chart
 
@@ -218,7 +224,7 @@ store are rewritten against them. This change's wording reconciles with the engi
 sections that define the convention: `releasing.md` (the inventory, uncommitted builds, one
 build per deployment, the load, promotion, where what runs is recorded, identity by digest),
 `deployment.md`'s check against the inventory, `packaging.md`'s deterministic packing and
-member-path checks, `versioning.md`'s bump forced by promotion, and `operational-commands.md`'s
+member-path checks, `versioning.md`'s bump on a deployer's reported refusal, and `operational-commands.md`'s
 commands for consumers.
 
 Two kinds of text tie a release to deployed state:
@@ -279,8 +285,7 @@ Listed neutrally for the design session:
 - **The engineering and repository guidance for inventories,** being written in parallel. It
   places the layout in this repository's guidance and changes `published-packages.md`'s
   ownership paragraph to make the layout this repository's. This change's design reconciles R3
-  and R5 with its wording. Text in the engineering guidance that ties a release to deployed
-  pins (`releasing.md:18`) is the guidance's to change.
+  and R5 with its wording.
 - **`publish-wheels-through-a-gate`** (archived): the declaration and the wheel set the load
   reads.
 - **The change index's "Unowned: the candidate store is named for the binary"**, which R1
