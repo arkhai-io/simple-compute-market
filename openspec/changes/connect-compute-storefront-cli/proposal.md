@@ -19,10 +19,12 @@ a secret through a browser, ticket or prompt.
   private backup per operation, first creation, and resumable recovery that rolls back
   only an unchanged overlay (D1, D8); a
   manually owned value, in the overlay or any other layer, is never overwritten silently
-  (D12). The CLI works on the operator's own source files — the host files Compose or a bare
-  host mounts, or the files a chart seller built their Secrets from — and refuses before
-  starting what it cannot read or write; a chart seller loads the written overlay into their
-  existing Secret (D1).
+  (D12). The CLI works on the operator's own source files — the host files a Compose stack
+  mounts, the VM stack gaining its secret overlay's mount, or, for a chart seller, the files
+  their Secrets were built from and the rendered `storefront.json` — run in a one-off
+  container of the storefront's image where every configured path resolves as deployed. It
+  refuses before starting what it cannot read or write, an unresolvable path setting
+  included; a chart seller loads the written overlay into their existing Secret (D1).
 - The acknowledgement is two-phase: `installed` within the provider's window, and
   `verified` only once the running storefront's signed status, read through the existing
   administrator signing, reports the connection it loaded and every credential checks (D2).
@@ -42,10 +44,11 @@ a secret through a browser, ticket or prompt.
   publish independently (D6).
 - `connect --replace` and `disconnect --connection <id>` replace and end only the named
   connection, keeping the original credential until the replacement is verified;
-  `disconnect` previews and acts only with `--apply`, and a definitive verification failure
-  after `installed` rolls back and then disconnects that connection (D10).
-- Connecting never publishes; approving an offer before its first publication is an
-  unowned gap the change index records (D13).
+  `disconnect` previews and acts only with `--apply`. After `installed`, a definitive
+  verification failure — a refusal its authority attributes to the credential, never an
+  outage or a misconfiguration — rolls back and then disconnects that connection (D10).
+- Connecting never publishes; approving an offer before its first publication is
+  `retain-compute-publication-approval`'s (D13).
 
 ## Capabilities
 
@@ -71,8 +74,8 @@ a secret through a browser, ticket or prompt.
 - The connection service, its approval page and its issuers, which are the marketplace
   Webapp's; registry key issuance (`recover-registry-key-issuance`); binding a write key
   to its signer (`bind-registry-write-keys-to-principals`).
-- Approving an offer before its first publication, and consuming the Payments fee quote in
-  SCM: each an unowned gap in the change index's "Unowned work with no campaign".
+- Approving an offer before its first publication, `retain-compute-publication-approval`'s,
+  and consuming the Payments fee quote in SCM, `consume-payments-fee-quotes-in-scm`'s.
 - Writing a Kubernetes Secret from the CLI.
 - Any staff gate, and any live credential, account, provider or registry operation.
 
@@ -99,10 +102,17 @@ a secret through a browser, ticket or prompt.
   `Depends on`.
 - A live connection needs a registry the connection service issues for, which waits on
   `recover-registry-key-issuance`; this change calls no issuance route.
-- Coordinated with the two unowned gaps above. Where an operator's approval comes to
-  govern restoring a withdrawn option, it governs the return of a paid option the payout
-  hold withdrew, which the publication-approval gap's row names as part of what it must
-  cover (D13).
+- Coordinated with two changes held on their own branches and not yet on this change's
+  base, neither a dependency that gates it:
+  - **`retain-compute-publication-approval`** (planned). Its operator mode rules a mechanism
+    out on an `authority` blocker, the kind this change adds, and publishes a withdrawn
+    option again only on a fresh approval. So it governs the return of a paid option the
+    payout hold withdrew (D13).
+  - **`consume-payments-fee-quotes-in-scm`** (in implementation). It refuses a paid
+    acceptance retryably without a valid fee quote, in the same acceptance path as this
+    change's `payout_not_ready` refusal.
+
+  Whichever of each pair lands second reverifies where the two meet.
 
 No live credential, account, provider or registry operations are authorized by this
 proposal.
@@ -115,8 +125,12 @@ proposal.
   readiness (the payout blocker, read from the probe's result), `kit/negotiation-runtime`
   (the retryable `payout_not_ready` refusal), the storefront client (its classification),
   `kit/config`'s `market_config` (the atomic replacement's backup path and mode with no
-  backup, and the guarded removal), and both storefront compositions (the
-  `payout-status-probe` loop, the acceptance gate, and the refusal's answer).
+  backup, the guarded removal, and the explicit-layers resolution both storefronts'
+  settings sources accept), and both storefront compositions (the `payout-status-probe`
+  loop, the acceptance gate, and the refusal's answer).
+- Deployment: the VM Compose stack, `compose/seller.yml`, gains a read-only secret overlay
+  mount for its storefront from a gitignored copy of a committed `.example`, which an
+  operator updating the stack creates and names (D1, D14).
 - Configuration: a new public `[StorefrontConnection]` section, with the payout probe's
   interval, timeout and clock margin; no secret setting changes shape.
 - Wire: the provider's routes as a client; one new registry route; a new buyer-facing

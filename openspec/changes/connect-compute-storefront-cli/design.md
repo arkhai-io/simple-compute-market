@@ -24,11 +24,20 @@ Facts the design rests on, read on this branch:
   (`core_storefront.administrator_signing`). Only a seller command, `publish --abort-all`,
   signs as the storefront alone, from `[Identity] credential_file`, and so runs in the
   storefront's pod (`arkhai_bare_metal_storefront/admin_cli.py`).
-- **Where the deployments keep the storefront's files.** In Compose and on a bare host the
-  storefront's credential and its secret overlay are the operator's own files on the host
-  (`SELLER_IDENTITY_CREDENTIAL_FILE` in `compose/seller.yml`, `/run/operator/` in the
-  bare-metal quickstart), mounted read-only into the container; the chart mounts both from
-  Secrets, read-only.
+- **Where the deployments keep the storefront's files.** On the bare-metal Compose stack the
+  storefront's credential and its secret overlay are the operator's own files on the host,
+  under `/run/operator/` in the bare-metal quickstart, mounted read-only into the container.
+  The VM Compose stack, `compose/seller.yml`, mounts the public configuration and the
+  credential (`SELLER_IDENTITY_CREDENTIAL_FILE`) read-only, and no secret overlay at all,
+  though the VM quickstart tells the seller to supply secrets through one. The chart renders
+  its public configuration as `storefront.json` into a ConfigMap and mounts the overlay and
+  the credential from Secrets, all read-only. A path-valued setting, such as a
+  `ca_bundle_path`, names a path inside the container.
+- **The storefronts' loaders read fixed files.** Both storefronts build their settings over
+  `storefront.toml`, `storefront.json` and `storefront.secrets.toml` under the XDG
+  configuration directory, then the environment (`market_config.config_loader`, the bare-metal
+  storefront's `settings_source`); `set_user_config_path` replaces the first file only, and
+  nothing takes an overlay path or an overlay held in memory.
 - **Where the storefront reads its keys.** A registry write key is `[registry.auth]."<url>"`,
   the Payments key `[Settlement.arkhai_payments].api_key`, and the Mediation key the
   `api_key` of a `[[DisputeCredential]]`, bound to an authority's `(interface, origin,
@@ -89,7 +98,9 @@ key per connection, vouched for in the signed start, whose proof travels in
 request id and the body digest. An acknowledgement states each issued credential
 `installed` or `verified`: an `installed` one must arrive within 10 minutes of issue or the
 connection's keys are revoked; a later all-`verified` one moves the connection to
-`verified` and, for a replacement, retires the connection it replaces. Discovery is a
+`verified` and, for a replacement, retires the connection it replaces. A payout status
+answer carries its own `valid_until`; how long a `ready` one is valid is the provider's, read
+from its published fixture (D4), and nothing here assumes a minimum (D6). Discovery is a
 signed `arkhai.seller-services.v1` document at `/.well-known/arkhai/seller-services.json`
 on the web app, signed with the registry directory's authority key, whose
 `storefront-connection` entry names the environment, the service origin, the verification
@@ -114,9 +125,10 @@ Non-goals:
 - The connection service, its approval page and its issuers, which are the Webapp's.
 - Registry key issuance, which is `recover-registry-key-issuance`'s, and binding a write key
   to its signer, which is `bind-registry-write-keys-to-principals`'s.
-- Approving an offer before its first publication, and consuming the Payments fee quote in
-  SCM: no change of this repository owns either, so each is an unowned gap in the change
-  index's "Unowned work with no campaign", naming what it must cover (D13).
+- Approving an offer before its first publication, which is
+  `retain-compute-publication-approval`'s (D13), and consuming the Payments fee quote in SCM,
+  which is `consume-payments-fee-quotes-in-scm`'s. Each is held on its own branch and is not
+  yet on this change's base.
 - Writing a Kubernetes Secret from the CLI.
 - Any staff gate, and any live credential, account, provider or registry operation while
   proving the change.
@@ -167,18 +179,35 @@ inside the running container, whose mounts are read-only. `connect`, `connect ve
 overlay (`--secrets-file`) and its credential (the configuration's `[Identity]
 credential_file`, or `--credential-file`) as explicit paths:
 
-- **Compose and a bare host:** the host files the stack mounts read-only, through a
-  documented one-off `docker compose run --rm` that mounts them writable or a CLI installed
-  on the host. Nothing is copied: they are the files the deployment reads.
-- **The chart:** the local files the seller built the storefront's Secrets from. A seller who
-  no longer holds them exports the Secrets' current overlay and credential first, and loads
-  the written overlay back into its Secret, a documented step; the export is the cost of
-  having no Secret writer (Open Questions).
+- **Compose, VM and bare metal alike:** the host files the stack mounts read-only, through a
+  documented one-off `docker compose run --rm` of the storefront's service that mounts the
+  overlay writable. Nothing is copied: they are the files the deployment reads. The VM
+  stack, `compose/seller.yml`, gains the secret overlay's read-only mount for its storefront,
+  from a gitignored copy of a committed `storefront.secrets.toml.example` beside the stack's
+  configuration, as `configuration.md`, "A stack's configuration lives in committed files",
+  gives a stack a person runs; the `.example` names every field and holds no secret. The
+  mount names a variable that must be set, as the credential's does, and a missing file
+  fails the stack's start clearly, naming it, never mounting the empty directory Docker
+  would create at a missing source; how it fails is planning's to settle. That file is the
+  VM Compose seller's `--secrets-file`.
+- **The chart:** the local files the seller built the storefront's Secrets from, and, as
+  `--config`, the release's rendered `storefront.json`, exported from its ConfigMap or
+  rendered by `helm template` from the release's values. A seller who no longer holds the
+  Secrets' files exports their current overlay and credential first, and loads the written
+  overlay back into its Secret, a documented step; the export is the cost of having no
+  Secret writer (Open Questions). The documented run is a one-off `docker run` of the
+  release's storefront image with those files mounted at the chart's paths.
+
+In each documented run, every path the configuration names resolves as it does for the
+storefront. A CLI installed on the host remains possible where the configuration's paths are
+host paths.
 
 The client key, the device code and the state record are kept beside the overlay (D8).
-Before it starts a connection, the CLI refuses a public configuration it cannot read, and an
-overlay, or a directory beside it, it cannot write, naming each, so no approval is asked for
-what cannot be installed. It refuses to overwrite a value it did not install (D12). It writes
+Before it starts a connection, the CLI refuses, naming each, a public configuration it
+cannot read, an overlay, or a directory beside it, it cannot write, and any path-valued
+setting the run reads — a `ca_bundle_path` among them — that does not name a readable file
+where the CLI runs, so no approval is asked for what cannot be installed or checked. It
+refuses to overwrite a value it did not install (D12). It writes
 through `market_config`'s atomic replacement with `tomlkit`, at 0600, which this change
 gives a caller-chosen backup path and a mode with no backup, the migration's own calls
 keeping `<file>.bak` as their default:
@@ -238,6 +267,12 @@ Rejected:
 - **A storefront route that signs the connection's requests as the storefront**, so the CLI
   runs wherever an administrator credential lives: a new signing interface on the storefront,
   with its own admission and abuse surface, for a step a seller runs rarely.
+- **A path map, `--root`, translating the container's paths to the host's**, so a CLI on the
+  host reads every path-valued setting: a second, hand-written copy of the deployment's
+  mounts, which drifts from the stack, and a wrong prefix fails as silently as the gap it
+  closes.
+- **Leaving the VM Compose stack without an overlay and documenting a mount the seller
+  adds**: the documented VM path would not work out of the box.
 - **Trailing comments as the ownership mark**: no loader reads them, and an edit can detach
   one from its value or copy it onto another.
 - **A second replace-if-unchanged operation beside the migration's helper**, instead of
@@ -254,7 +289,11 @@ triage of review 16 (F3), by the owner's word, relayed by the coordinator; an ex
 across rollback and edits was rejected, since a seller's editor takes no lock. Where the CLI
 runs, its explicit inputs and its refusal before the start (F2), the atomic replacement's
 backup path and mode with no backup (F4), and the ownership mark (F6) were settled in the
-triage of review 23, each by the owner's word, relayed by the coordinator.
+triage of review 23, each by the owner's word, relayed by the coordinator. The VM Compose
+stack's overlay mount and its `.example` (F1), and the chart's rendered configuration as
+`--config`, the documented one-off containers and the refusal of an unresolvable path
+setting before the start in place of a path map (F3), were settled in the triage of review
+36, each by the owner's word, relayed by the coordinator.
 
 ### D2 — Acknowledgement in two phases: installed in the window, verified once the storefront runs on the keys
 
@@ -266,10 +305,21 @@ triage of review 23, each by the owner's word, relayed by the coordinator.
 5. The seller restarts the storefront (or reloads the Secret).
 6. **`connect verify`** acknowledges `verified` only when the running storefront's signed
    status reports the connection it loaded, `[StorefrontConnection.installed] connection`,
-   and every credential's check passes again. A check refused by its authority is a
-   definitive failure, which ends the connection (D10); a check that got no answer, or a
-   storefront whose status still names another connection, changes nothing, and `verify` is
-   run again.
+   and every credential's check passes again. A definitive failure, which ends the
+   connection (D10), is only a refusal its authority attributes to the credential itself:
+
+   | Check | Definitive |
+   |---|---|
+   | `registry_write` | the write-key check's 401 (an unknown or revoked key) or 403 (a key without write scope) |
+   | `payments`, `mediation` | the service's authentication refusal: a 401, or the code its vendored contract gives a rejected credential |
+
+   Every other failed check — a 5xx, a 429, a refusal of the operation such as a 403 for a
+   payee account that is not the credential's, a transport or a configuration failure — is
+   unknown, like a check that got no answer: it changes nothing, is reported with its code
+   and action, and the operation stays `verifying` for `verify` to be run again. A definitive
+   failure takes precedence over status, being the issuer's word about the key whatever the
+   storefront has loaded; a storefront whose status names another connection, or none, only
+   withholds `verified`.
 
 `verify` reads the status through the administrator client the CLIs already use, signed as
 `[Administrator.credential]` where the configuration names one, otherwise as the storefront
@@ -293,7 +343,11 @@ Rejected:
 
 Decided by the owner, relayed by the coordinator. The administrator signing of `verify`'s
 status read (F8), and a definitive failure told from an unknown one (F3), were settled in
-the triage of review 23, by the owner's word, relayed by the coordinator.
+the triage of review 23, by the owner's word, relayed by the coordinator. A definitive
+failure narrowed to a refusal attributed to the credential, per check, with its precedence
+over status (F2), was settled in the triage of review 36, by the owner's word, relayed by the
+coordinator; revoking only when a refusal repeats on a second `verify` was rejected, since it
+still revokes a working connection on a persistent misconfiguration.
 
 ### D3 — A registry write key is checked without writing, through a new registry route
 
@@ -369,8 +423,8 @@ Decided by the owner, relayed by the coordinator.
 A storefront whose configuration names an installed connection with `case = "paid"` (D1)
 gets an Arkhai payments readiness blocker, `payout_not_ready`, unless it holds a signed
 `ready` payout status within its `valid_until`. Contact options and every other mechanism
-keep publishing. This change owns the hold; approving an offer before publication stays
-`retain-compute-publication-approval`'s (D13).
+keep publishing. This change owns the hold; approving an offer before publication is
+`retain-compute-publication-approval`'s, a planned change on its own branch (D13).
 
 **One status source: the `payout-status-probe` loop.** Readiness is evaluated per
 publication candidate, per status read and at startup, so, as Alkahest's chain probe does,
@@ -385,8 +439,10 @@ answer under those principals; and keeps the result with the time it was taken, 
 injected clock. The loop's timer steps once per configured probe interval, 30 seconds by
 default, and also a probe timeout plus a clock margin before a held `ready` stops being
 trusted, so a service answering within its timeout renews a valid `ready` before it lapses.
-The probe's interval, timeout and clock margin are settings of `[StorefrontConnection]`
-(D7). The probe's last result is the one answer two readers judge:
+It never steps sooner than one interval after its last step, whatever that instant
+computes, so a `ready` valid for less than the timeout and twice the margin brings no loop
+against the service. The probe's interval, timeout and clock margin are settings of
+`[StorefrontConnection]` (D7). The probe's last result is the one answer two readers judge:
 
 - **Readiness.** Arkhai payments' preflight reads the last result through the readiness
   resources the compositions already pass, and calls nothing, so payments readiness still
@@ -399,7 +455,10 @@ loops are held; past that it is expired, and an expired one is never trusted. Th
 the storefront is the party whose safety rests on it — it accepts no paid deal without
 current readiness — so it covers the difference between the two clocks with the stated
 margin, 60 seconds by default (`adversarial-design.md`, "Where two clocks must agree, the
-party that depends on it covers the difference").
+party that depends on it covers the difference"). A `ready` that arrives already past its
+`valid_until` less the margin is not trusted either: its blocker is `reachability` with its
+own code, saying the service's validity is shorter than the margin, so the operator sees the
+cause and can lower `payout_clock_margin_seconds`, and the listing is held as in an outage.
 
 The blocker states its kind from its cause, as "Readiness blockers state their kind"
 requires; this change adds the kind `authority` there, for a blocker an authority the
@@ -412,7 +471,7 @@ blocker as it treats any mechanism's:
 |---|---|---|
 | A signed `pending`, `incomplete` or `error` answer | `authority` | Closes as `no_settlement_option`, reopening under the same identity on the first cycle after a `ready` |
 | No `[StorefrontConnection]` section; a document that fails its signature or names another environment | `configuration` | Closes as `no_settlement_option`, reopening under the same identity once the configuration is corrected and a `ready` read |
-| No answer; a `ready` past its `valid_until` with no fresh one; a document that cannot be fetched or is served past its validity; no probe yet since start | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
+| No answer; a `ready` past its `valid_until` with no fresh one; a `ready` that arrives already untrusted, under its own code; a document that cannot be fetched or is served past its validity; no probe yet since start | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
 
 So a known not-ready status withdraws the paid option, and an unknown one publishes no new
 paid option and holds an open listing as any outage does. A listing that also carries another
@@ -430,7 +489,10 @@ The refusal is a typed one. The negotiation runtime gains a retryable refusal be
 controllers answer it 503 with `error` `payout_not_ready`, the deal's mechanism and a hint
 that the seller's payouts are not currently confirmed; the negotiation is left open and
 unchanged, so the buyer may accept again; and the storefront client classifies it as a
-retryable refusal. A signed `pending` and an unknown status are answered alike: the buyer
+retryable refusal. The accept route records its outcome for exact retry, so an exact retry,
+the same request id and body, is answered with the same 503: a retry of a `payout_not_ready`
+acceptance is a new acceptance request with a new request id, which is judged afresh, and
+the client's classification says so. A signed `pending` and an unknown status are answered alike: the buyer
 learns only that paid settlement is not available now, never the seller's payout state.
 
 - **No marker, or `case = "introductions"`:** no status is read and Arkhai payments
@@ -475,6 +537,12 @@ Rejected:
 - Refusing a paid acceptance through the existing `NegotiationUnavailableError`: the buyer
   is told `listing_source_unavailable`, the wrong cause, and cannot tell it from a listing
   to abandon.
+- Refusing at startup a clock margin that cannot fit a stated minimum validity: the
+  storefront cannot know the service's validity at startup, so it would refuse a working
+  configuration or let the case through anyway.
+- Declaring the accept route's 503 outcomes unrecorded, so an exact retry is judged again:
+  it weakens, for one refusal, the recorded outcome every recorded route relies on so that a
+  lost reply never takes a deal twice.
 
 Decided by the owner, relayed by the coordinator. The marker's case and the storefront's
 resolution of the service were settled in the triage of review 04 (F1), by the owner's
@@ -483,7 +551,9 @@ by the owner's word, relayed by the coordinator; the `authority` kind in the tri
 review 16 (F1), and the probe loop as the one source both readers judge in its F2, each by
 the owner's word, relayed by the coordinator. The refusal's wire form (F9) and the probe's
 clock margin and settings (F10) were settled in the triage of review 23, by the owner's
-word, relayed by the coordinator.
+word, relayed by the coordinator. The probe's floor of one interval and the short-validity
+`reachability` code (F4), and a retry being a new acceptance request (F7), were settled in
+the triage of review 36, by the owner's word, relayed by the coordinator.
 
 ### D7 — The connection service is found from a configured, pinned document
 
@@ -534,9 +604,13 @@ overlay back (D10), `disconnecting`, which owes the provider that connection's d
 
 - **An interrupted start.** The provider refuses a repeated start, so a record left in
   `starting` resumes as a new connection; the orphaned approval expires.
+- **An approval awaited.** A record left in `started` keeps polling on `--resume`, however
+  long ago it started: nothing has been issued, so no window has run. The provider's answer
+  to the poll ends it — an approval expired or denied is reported as that, never as a lapse —
+  and the CLI keeps no expiry of its own.
 - **Past the window, before the `installed` acknowledgement.** The provider's 10-minute
-  window governs only the arrival of the `installed` acknowledgement. Once it has passed,
-  an operation in `starting`, `started`, `redeeming`, or `installed` with its acknowledgement
+  window runs from issue and governs only the arrival of the `installed` acknowledgement.
+  Once it has passed, an operation in `redeeming`, or in `installed` with its acknowledgement
   not yet sent, sends nothing more on `--resume`: the provider has revoked what it issued,
   so the CLI reports the connection lapsed, rolls the overlay back if it was written, as
   D1's guarded rollback allows, and tells the seller to connect again.
@@ -571,7 +645,11 @@ coordinator. The write-ahead request, the device code's custody, the phases and 
 case were settled in the triage of review 04 (F2), by the owner's answer; the lapse scoped
 to the phases before the `installed` acknowledgement and the exact retry of an
 acknowledgement in flight (F1), and the `disconnecting` phase (F3), in the triage of review
-23, by the owner's word, relayed by the coordinator.
+23, by the owner's word, relayed by the coordinator. The window scoped to the phases after
+issue, with `started` ended by the provider's answer to the poll (F5), was settled in the
+triage of review 36, by the owner's word, relayed by the coordinator; recording the
+approval's expiry and judging it on the local clock was rejected, since the poll's answer
+already says it.
 
 ### D9 — `check` probes without writing, and reports its result as the storefront's claim on `--report`
 
@@ -618,14 +696,16 @@ report on every run.
   D1's guarded rollback allows and acknowledges nothing, so the replacement lapses, the
   provider revokes its keys, and the replaced connection keeps its own.
 - **A definitive failure after `installed`.** Once `installed` is acknowledged, nothing
-  lapses. When `connect verify` finds a credential refused by its authority — a first
-  connection or a replacement — the CLI rolls the overlay back as D1's guarded rollback
-  allows, restoring a replacement's predecessor, whose keys are still live, first; then
-  writes the `disconnecting` phase and the disconnect of this connection ahead (D8), and
-  sends it, repeating it on `--resume` until the provider answers. When the rollback finds
-  the overlay edited, it reports the conflict and sends nothing until the seller resolves it
-  and runs the command again. A check that got no answer is no failure: nothing changes, and
-  the operation stays `verifying` (D2).
+  lapses. When `connect verify` finds a credential refused definitively, as D2's table
+  defines it — a first connection or a replacement — the CLI rolls the overlay back as D1's
+  guarded rollback allows, restoring a replacement's predecessor, whose keys are still live,
+  first; then writes the `disconnecting` phase and the disconnect of this connection ahead
+  (D8), and sends it, repeating it on `--resume` until the provider answers. Where the
+  storefront's status had named this connection, the CLI's report tells the seller to
+  restart the storefront onto the restored values, since it is serving on keys the
+  disconnect revokes. When the rollback finds the overlay edited, it reports the conflict
+  and sends nothing until the seller resolves it and runs the command again. Any other failed
+  check is unknown: nothing changes, and the operation stays `verifying` (D2).
 - **Disconnect.** `disconnect --connection <id>` names its target, and is refused without
   it, or with an id the overlay's marker does not name. Run without `--apply`, it reports
   what it would do — the connection, the credentials the provider would revoke, and the
@@ -648,7 +728,9 @@ Rejected:
 
 Decided by the owner, relayed by the coordinator. The definitive failure after `installed`
 (F3) and `disconnect`'s named target and preview (F6) were settled in the triage of review
-23, by the owner's word, relayed by the coordinator.
+23, by the owner's word, relayed by the coordinator. The definitive failure narrowed per
+check, with the restart told in the report (F2), was settled in the triage of review 36, by
+the owner's word, relayed by the coordinator.
 
 ### D11 — Package placement
 
@@ -666,7 +748,10 @@ hands its last result to Arkhai payments' readiness as a readiness resource, so
 acceptance hook. The retryable `payout_not_ready` refusal (D6) is a type of
 `kit/negotiation-runtime`, beside its other refusals, which both storefronts' controllers
 map and the storefront client classifies. The atomic replacement's backup path and mode
-with no backup, and the guarded removal (D1), are `market_config`'s. `make
+with no backup, and the guarded removal (D1), are `market_config`'s, and so is the
+explicit-layers resolution D12 uses: the storefront's layer files named as paths, with the
+secret overlay as one of them or held in memory, and the environment, which both
+storefronts' settings sources accept beside their fixed XDG files. `make
 check-architecture` holds the
 import half of this placement; that the adapters live in the compositions is review's to
 hold.
@@ -677,7 +762,9 @@ beyond thin wrappers, a shared adapter in a compute-family package, with the lif
 staying in core.
 
 Decided by the owner, relayed by the coordinator. The checks port and the adapters'
-placement were settled in the triage of review 04 (F4), by the owner's answer.
+placement were settled in the triage of review 04 (F4), by the owner's answer; the
+explicit-layers resolution's placement (F3) in the triage of review 36, by the owner's word,
+relayed by the coordinator.
 
 ### D12 — Manual setup and manually owned values are kept
 
@@ -685,7 +772,8 @@ A manually configured storefront works as before, and no staff path changes. The
 overwrites a value it did not install, and judges that against the configuration the
 storefront will read, not the overlay file alone. Before the start, it builds the candidate
 overlay in memory and resolves the storefront's configuration through the storefront's own
-loader — the public file, the candidate overlay, and the environment the CLI runs in — and
+loader, over `market_config`'s explicit-layers resolution (D11) — the public file, the
+candidate overlay, and the environment the CLI runs in — and
 refuses, naming the setting, its layer and its form and never its value, when:
 
 - the resolved configuration fails validation, such as an `api_key` the connection would
@@ -716,18 +804,24 @@ the coordinator.
 ### D13 — Connecting never publishes
 
 No step of `connect`, `verify`, `check`, replace or disconnect writes a listing. Approving
-an offer before its first publication is not this change's: it is an unowned gap in the
-change index's "Unowned work with no campaign", whose suggested owner is a change named
-`retain-compute-publication-approval`.
+an offer before its first publication is not this change's: it is
+`retain-compute-publication-approval`'s, planned on its own branch and not yet on this
+change's base. Its operator mode publishes a new listing only once an operator approves its
+exact terms.
 
 A paid option D6's hold withdraws returns as any mechanism's option returns, on the first
 publication cycle after its mechanism is ready again; this change adds no path of its own
-for its return. Where an operator's approval comes to govern restoring a withdrawn option,
-it governs this return too; that gap's row names this return as part of what it must cover.
+for its return. That change governs the return: it rules a mechanism out on a configuration
+or an `authority` blocker, so the option is withdrawn without approval. In operator mode, a
+withdrawn option whose mechanism returns publishes again only on a fresh approval, of its
+key's current withdrawal epoch. The two meet at the `authority` kind this change adds,
+which that design already names, and whichever lands second reverifies.
 
 Decided by the owner, relayed by the coordinator. The coordination of the withdrawn paid
 option's return was settled in the triage of review 10 (F1); recording it as an unowned gap
 rather than with a change this repository does not hold (F7), in the triage of review 23,
+by the owner's word, relayed by the coordinator. Once that change existed, the triage of
+review 36 (F6) checked it against the gap and cited it as its owner, removing the gap's row,
 by the owner's word, relayed by the coordinator.
 
 ### D14 — Compatibility
@@ -739,7 +833,11 @@ new against `marketplace-v0.5.0`, so no migration or compatibility path is neede
 only a storefront with a `paid` connection reports an `authority` blocker, and publication's
 classification already rules a mechanism out on any blocker that is not `reachability`.
 The atomic replacement's backup path and mode with no backup are new parameters whose
-defaults keep the settlement migration's calls as they are. A storefront configured without
+defaults keep the settlement migration's calls as they are. The VM Compose stack's new
+secret overlay mount names a variable that must be set, so an operator of that stack who
+updates it creates the overlay from its `.example` — empty of values where they have none —
+and names it, or the stack refuses to start, naming the variable; the seller quickstart
+says so, and nothing in a running storefront changes. A storefront configured without
 a connection reads its configuration as before. A registry older than D3's route leaves registry keys `installed`
 (D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
 so it reports no connection, which keeps `connect verify` from acknowledging `verified`, and
@@ -763,31 +861,45 @@ Provisional, for planning and review to confirm:
   mark (a listed value whose digest matches, one the seller changed, one not listed), the
   judgement of manual values over the resolved configuration (`api_key_env` in the public
   file, a public `[[DisputeCredential]]` for the same authority, a lower layer's list the
-  overlay would drop), the payout blocker's kind for each cause, and an `authority` blocker
-  ruling its mechanism out.
+  overlay would drop), the explicit-layers resolution over named files and an overlay held
+  in memory, matching what the storefront's own loader reads from its fixed files, the
+  definitive-failure table (a registry 401 and 403 definitive; a Payments 500, 429 and
+  wrong-account 403 unknown), the payout blocker's kind for each cause, and an `authority`
+  blocker ruling its mechanism out.
 - **Integration:** the registry route on SQLite and PostgreSQL, in both write-key modes,
   for a write-scoped, unknown, read-scoped and revoked key and a missing bearer; the payout
   blocker read from the `payout-status-probe` loop, for a `paid` marker, an `introductions`
   marker, no marker, and an unresolvable service document; with an injected clock and
   explicit steps, the transitions pending to ready, ready to expired (read as
   `reachability`, the loops held or not), a `ready` read as expired by the clock margin,
-  a renewal completing before trust ends, and an outage to recovery, the preflight calling
+  a renewal completing before trust ends, a `ready` whose validity is shorter than the
+  timeout and twice the margin (no step sooner than one interval after the last, and the
+  short-validity `reachability` code), and an outage to recovery, the preflight calling
   nothing; a published paid-only listing that closes when its status turns `pending` and is
   held when the service stops answering; and, during that hold, a paid acceptance refused
-  with `payout_not_ready` and accepted after a step reads a fresh `ready`; both storefronts'
-  controllers answering that refusal 503 `payout_not_ready` with the negotiation left open,
-  for a signed `pending` and an unknown status alike, and the storefront client
-  classifying it as retryable.
+  with `payout_not_ready` and, after a step reads a fresh `ready`, an exact retry of that
+  acceptance answered the same recorded 503 while a new acceptance request is accepted;
+  both storefronts' controllers answering that refusal 503 `payout_not_ready` with the
+  negotiation left open, for a signed `pending` and an unknown status alike, and the
+  storefront client classifying it as retryable by a new request; and the VM Compose stack's
+  storefront, with its secret overlay mounted, reporting the installed connection in its
+  status.
 - **Application integration:** both CLIs against a double of the connection service whose
   every message comes from the vendored vectors (D4), with VM and bare-metal fixtures, through
-  missing, expired and denied approval, an interrupted start, a lost redeem reply, an
+  missing, expired and denied approval, a `started` operation resumed more than ten minutes
+  later that keeps polling and reports the provider's expiry, not a lapse, an interrupted
+  start, a lost redeem reply, an
   interrupted install, a lost acknowledgement, a resume past the window before the
   `installed` acknowledgement, a lost `installed` reply resumed past the window, a lost
   `verified` reply, a resume in `verifying` past the window, a definitive verification
-  failure after `installed` (rolled back, then disconnected), an unknown check result at
-  `verify` that changes nothing, a disconnect resumed after the provider did not answer, a
+  failure after `installed` (rolled back, then disconnected, the report telling the seller
+  to restart where status named the connection), an unknown check result at `verify` that
+  changes nothing, a Payments 500 and a wrong-account 403 at `verify` that each change
+  nothing, a disconnect resumed after the provider did not answer, a
   rollback after the seller edited the overlay, a duplicate acknowledgement, a failed
-  replacement, an unreadable configuration or unwritable overlay refused before the start,
+  replacement, an unreadable configuration, an unwritable overlay, and a host run whose
+  configuration's `ca_bundle_path` names an unresolvable container path, each refused before
+  the start, a chart seller's rendered `storefront.json` given as `--config`,
   `verify` with no administrator identity refused and an unlisted storefront principal
   answered 403, a bare `check` that sends nothing, a bare `disconnect` and one with a
   mismatched `--connection` that change nothing, a `check --report` whose report fails,
@@ -805,18 +917,22 @@ Two rounds, each reviewed before the next:
 1. **Round 1, two sessions, coupled to nothing of the provider's.** First, the registry
    write-key check route (D3) and the status field (D2). Second, the install, backup and
    resume machinery (D1, D8, D12) — the atomic replacement's backup path and mode with no
-   backup, the guarded removal, the ownership mark, the CLI's explicit inputs and its
-   refusals before the start, and the judgement of manual values over the resolved
-   configuration — and `check` (D9), read-only when run bare.
+   backup, the guarded removal, the explicit-layers resolution in `market_config` and both
+   storefronts' settings sources, the ownership mark, the CLI's explicit inputs and its
+   refusals before the start, an unresolvable path setting among them, and the judgement of
+   manual values over the resolved configuration — the VM Compose stack's secret overlay
+   mount with its `.example`, and `check` (D9), read-only when run bare.
 2. **Round 2, two sessions, once the provider's reviewed fixture is published (D4).**
    First, the client kit, discovery, and `connect`, `verify` with its administrator-signed
-   status read, replace, the definitive failure after `installed`, and `disconnect` with its
+   status read, replace, the definitive failure after `installed` as D2's table defines
+   it, and `disconnect` with its
    named target and preview, in both CLIs (D2, D5, D7, D10, D11). Second, the payout hold
    (D6) — the `authority` kind, the `payout-status-probe` loop with its settings and clock
    margin, both its readers, and the typed `payout_not_ready` refusal in the runtime, both
    controllers and the storefront client — the `check --report` report, and the documents,
-   among them where the CLI runs in each deployment and `check --report` as the seller's
-   reporting step.
+   among them where the CLI runs in each deployment — the one-off container for Compose
+   and for the chart, and the chart's rendered `storefront.json` as `--config` — and
+   `check --report` as the seller's reporting step.
 
 Decided by the owner, relayed by the coordinator.
 
@@ -833,8 +949,11 @@ Decided by the owner, relayed by the coordinator.
 ## Risks / Trade-offs
 
 - A chart seller who no longer holds the files their Secrets were built from exports the
-  storefront's overlay and credential to run the CLI (D1), until a Secret writer exists.
-- A definitive verification failure after `installed` revokes the connection; one the seller
+  storefront's overlay and credential to run the CLI (D1), until a Secret writer exists, and
+  runs it in a one-off container of the storefront's image, so needs Docker where they run
+  it; a host-installed CLI works only where the configuration's paths are host paths.
+- A definitive verification failure after `installed` — only a refusal its authority
+  attributes to the credential (D2) — revokes the connection; one the seller
   edited the overlay around waits, its keys live, until the conflict is resolved (D10).
 - A secret overlay edited by hand and by the CLI can be changed between reads; the stale
   original is refused and the operation repeated. An overlay edited after installation

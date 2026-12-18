@@ -64,8 +64,9 @@ The seller CLI MUST work on the storefront's public configuration, its secret ov
 its credential at the paths `--config`, `--secrets-file`, and the configuration's
 `[Identity] credential_file` or `--credential-file` name, the operator's own files rather
 than a running container's read-only mounts. Before it starts a connection, it MUST refuse a
-public configuration it cannot read, and an overlay or a directory beside it it cannot
-write, naming each.
+public configuration it cannot read, an overlay or a directory beside it it cannot write,
+and any path-valued setting the run reads, such as a `ca_bundle_path`, that does not name a
+readable file where the CLI runs, naming each.
 
 `connect` MUST install the redeemed credentials only into that secret overlay, merging only
 the values the connection owns — each registry's `[registry.auth]` entry,
@@ -113,6 +114,11 @@ backup and the connection's values, exit non-zero, and leave the operation in it
 
 - **WHEN** the public configuration `--config` names cannot be read
 - **THEN** the CLI refuses before starting the connection, naming the file
+
+#### Scenario: A path setting that names a container path
+
+- **WHEN** the CLI runs on the host and the configuration's `[Settlement.arkhai_payments].ca_bundle_path` names a path that exists only inside the storefront's container
+- **THEN** the CLI refuses before starting the connection, naming the setting and the path, and nothing is started or issued
 
 #### Scenario: A restore leaves no other backup
 
@@ -197,9 +203,16 @@ check passes. It MUST read that status through the administrator client, signed 
 `[Administrator.credential]` where the configuration names one, otherwise as the storefront
 where it is one of `[Identity.administrators]`; with neither, it MUST refuse before
 contacting anything, naming the missing administrator identity, and acknowledge nothing.
-A check that got no answer MUST change nothing and leave the operation `verifying`. The
-storefront's signed system status MUST report the connection id from
-`[StorefrontConnection.installed]`, which is no secret.
+A check's failure MUST be definitive only when its authority attributes the refusal to the
+credential itself: the registry write-key check's 401 or 403, or the Payments or Mediation
+service's authentication refusal, a 401 or the code its vendored contract gives a rejected
+credential. Every other failed check — a server error, throttling, a refusal of the
+operation such as a payee account that is not the credential's, a transport or a
+configuration failure — and a check that got no answer MUST change nothing, MUST be reported
+with its code and action, and MUST leave the operation `verifying`. A definitive failure
+MUST take precedence over the status: a status naming another connection, or none, only
+withholds `verified`. The storefront's signed system status MUST report the connection id
+from `[StorefrontConnection.installed]`, which is no secret.
 
 #### Scenario: Installation is acknowledged
 
@@ -226,6 +239,16 @@ storefront's signed system status MUST report the connection id from
 - **WHEN** a credential's authority does not answer its check during `connect verify`
 - **THEN** the CLI acknowledges nothing, rolls nothing back, and leaves the operation `verifying`
 
+#### Scenario: The Payments service fails at verification
+
+- **WHEN** the Payments service answers a credential's check with a 500 during `connect verify`
+- **THEN** the CLI reports the check failed with its code, acknowledges nothing, rolls nothing back, sends no disconnect, and leaves the operation `verifying`
+
+#### Scenario: A payee account that is not the credential's
+
+- **WHEN** the Payments service refuses a credential's check with a 403 because the configured payee account is not the credential's
+- **THEN** the CLI reports the check failed with its code and action, rolls nothing back, sends no disconnect, and leaves the operation `verifying`
+
 ### Requirement: An interrupted connection resumes from its state record
 
 Each operation MUST keep an owner-only state record beside the overlay holding the
@@ -235,10 +258,13 @@ MUST write the operation, its request id and its canonical body to the record at
 MUST advance the phase only once the reply is handled. `connect --resume` MUST continue the
 operation from its phase, sending a request in flight again only as an exact retry of the
 recorded request, and MUST NOT redeem a connection twice. A record left before the start was
-answered MUST resume as a new connection. Past the provider's redemption window, an
-operation whose `installed` acknowledgement was not yet sent MUST send nothing more, MUST
-roll the overlay back as the installation requirement allows if it was written, and MUST be
-reported lapsed. An acknowledgement whose reply was lost MUST be resolved by its recorded
+answered MUST resume as a new connection. An operation awaiting approval, before anything
+is issued, MUST keep polling on `--resume` however long ago it started, and MUST end only on
+the provider's answer, reporting an expired or denied approval as that and never as a lapse.
+Past the provider's redemption window, which runs from issue, an operation that has
+redeemed, or begun to, and whose `installed` acknowledgement was not yet sent MUST send
+nothing more, MUST roll the overlay back as the installation requirement allows if it was
+written, and MUST be reported lapsed. An acknowledgement whose reply was lost MUST be resolved by its recorded
 exact retry, at any time, and never assumed failed: the CLI MUST act on the outcome the
 provider recorded, taking the lapse only when the provider refuses it as lapsed, and change
 nothing when it is not answered. An operation acknowledged `installed`, or `verifying`,
@@ -266,6 +292,11 @@ MUST keep its original case. The client key and the start's device code MUST be 
 
 - **WHEN** the CLI stops after recording a start and before its answer
 - **THEN** `connect --resume` starts a new connection, and the earlier approval is left to expire
+
+#### Scenario: A slow approval
+
+- **WHEN** the CLI stopped while the seller's approval was pending, and the seller runs `connect --resume` more than ten minutes after the start
+- **THEN** the CLI polls the provider again and does not report the connection lapsed; when the provider answers that the approval expired, the CLI reports the approval expired
 
 #### Scenario: A resume past the window
 
@@ -348,11 +379,13 @@ acknowledge as the two-phase requirement says. A check failing before the `insta
 acknowledgement MUST roll the overlay back as the installation requirement allows and
 acknowledge nothing, so the replacement lapses and the original keeps its credentials.
 
-After the `installed` acknowledgement, a credential its authority refuses during `connect
-verify` — of a replacement or a first connection — MUST roll the overlay back as the
-installation requirement allows, and then the CLI MUST write the disconnect of that
-connection ahead in its state record and send it, sending it again on `--resume` until the
-provider answers. When the rollback finds the overlay edited, the CLI MUST report the
+After the `installed` acknowledgement, a definitive failure during `connect verify`, as the
+acknowledgement requirement defines it — of a replacement or a first connection — MUST roll
+the overlay back as the installation requirement allows, and then the CLI MUST write the
+disconnect of that connection ahead in its state record and send it, sending it again on
+`--resume` until the provider answers. Where the storefront's status had named that
+connection, the CLI's report MUST tell the seller to restart the storefront onto the
+restored values. When the rollback finds the overlay edited, the CLI MUST report the
 conflict and send nothing until the seller resolves it and runs the command again.
 
 #### Scenario: A failed replacement
@@ -364,6 +397,11 @@ conflict and send nothing until the seller resolves it and runs the command agai
 
 - **WHEN** a replacement acknowledged `installed` has a registry key refused 401 during `connect verify`
 - **THEN** the unchanged overlay is restored from the backup, the CLI then sends the signed disconnect of the replacement, and the original connection keeps working
+
+#### Scenario: A definitive failure after the storefront loaded the connection
+
+- **WHEN** a first connection's registry key is refused 401 during `connect verify` while the storefront's status names that connection
+- **THEN** the CLI rolls the unchanged overlay back, sends the disconnect, and its report tells the seller to restart the storefront
 
 #### Scenario: The disconnect owed is not answered
 

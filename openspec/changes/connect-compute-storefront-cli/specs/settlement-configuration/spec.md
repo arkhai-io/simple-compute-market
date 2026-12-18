@@ -15,8 +15,9 @@ and principals from the seller-services document its `[StorefrontConnection]` se
 accepted as the seller CLI accepts it, request the payout status signed by the storefront's
 principal with every call bounded by a timeout, verify the answer, and keep it as the
 probe's last result. The loop's timer MUST step once per configured probe interval, and
-the probe's timeout plus the clock margin before a held `ready` status stops being trusted.
-The interval, the timeout and the clock margin MUST be settings of `[StorefrontConnection]`,
+the probe's timeout plus the clock margin before a held `ready` status stops being trusted,
+and MUST NOT step sooner than one interval after its last step, whatever that instant
+computes. The interval, the timeout and the clock margin MUST be settings of `[StorefrontConnection]`,
 the interval 30 seconds and the margin 60 seconds by default. Arkhai payments readiness MUST
 read the probe's last result and MUST NOT call the connection service itself. A `ready`
 status MUST NOT be trusted once its `valid_until` less the clock margin has passed, whether
@@ -26,7 +27,9 @@ The blocker MUST state its kind from its cause: `authority` for a signed `pendin
 `incomplete` or `error` status; `configuration` for a missing `[StorefrontConnection]`
 section, or a document that fails its signature or names another environment;
 `reachability` for no answer, a `ready` status no longer trusted with no fresh one, a
-document that cannot be fetched or is served past its validity, or no probe since start.
+`ready` status already untrusted when it arrives, under a code of its own saying the
+service's validity is shorter than the clock margin, a document that cannot be fetched or
+is served past its validity, or no probe since start.
 Every other mechanism's readiness, contact among them, MUST be unaffected.
 A storefront configured with no connection, or with an `introductions` connection, MUST read
 no payout status and MUST judge Arkhai payments readiness as before. An installed marker
@@ -77,6 +80,11 @@ without a connection id or with an unknown case MUST be refused at startup.
 - **WHEN** a connected paid storefront holds a `ready` status and the connection service answers the probe within its timeout
 - **THEN** the probe reads a fresh `ready` status before the held one stops being trusted, and Arkhai payments stays ready throughout
 
+#### Scenario: A ready status shorter than the margin
+
+- **WHEN** the connection service answers every probe with a `ready` status whose `valid_until` less the clock margin has already passed when it arrives
+- **THEN** Arkhai payments is unready with a reachability blocker whose code says the service's validity is shorter than the margin, and the probe steps no sooner than one interval after its last step
+
 #### Scenario: A published paid-only listing's payouts become not ready
 
 - **WHEN** an open listing whose only option is Arkhai payments loses its `ready` status to a signed `pending` one
@@ -118,7 +126,9 @@ refuse the acceptance, whether or not the listing is open or held, with a retrya
 the storefront answers 503 with `error` `payout_not_ready`, leaving the negotiation open and
 unchanged so the buyer may accept again; a signed not-ready status and an unknown one MUST be
 answered alike, telling the buyer nothing of the seller's payout state, and the storefront
-client MUST classify the refusal as retryable. Acceptance of every other mechanism,
+client MUST classify the refusal as retryable by a new acceptance request, with a new
+request id. An exact retry of the refused request MUST be answered with its recorded 503,
+as the accept route answers every exact retry. Acceptance of every other mechanism,
 and acceptance at a storefront with no connection or an `introductions` connection, MUST be
 unaffected.
 
@@ -134,8 +144,13 @@ unaffected.
 
 #### Scenario: Payout status returns
 
-- **WHEN** the buyer accepts again after a step of the payout status probe has read a fresh signed `ready` status
+- **WHEN** the buyer accepts again, by a new acceptance request, after a step of the payout status probe has read a fresh signed `ready` status
 - **THEN** the deal is accepted
+
+#### Scenario: An exact retry of a refused acceptance
+
+- **WHEN** the buyer resends the refused acceptance with the same request id and body after a step has read a fresh signed `ready` status
+- **THEN** the storefront answers the recorded 503 `payout_not_ready` again, and accepts no deal on that request
 
 #### Scenario: A ready status expires before acceptance
 
