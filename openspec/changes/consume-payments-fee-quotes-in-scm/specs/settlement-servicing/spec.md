@@ -24,7 +24,7 @@ The mandate's `deal` MUST be `sha256(JCS(agreement))` and its transaction ID `sh
 
 ### Requirement: The storefront obtains the fee quote at acceptance and fails closed
 
-When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, and MUST verify its signature against the configured receipt identities at its issue time, its terms hash, and its attested acceptance and deadline against their own derivation. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a valid quote the storefront MUST refuse the acceptance with the retryable refusal `payments_fee_quote_unavailable`, record nothing, and leave the negotiation open. The storefront MUST NOT fall back to a configured fee. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
+When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a valid quote — the service unreachable, a refusal, an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify — the storefront MUST refuse the acceptance with the retryable refusal `payments_fee_quote_unavailable`, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. The storefront MUST NOT fall back to a configured fee. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
 
 #### Scenario: A quote governs a new paid checkout
 
@@ -43,8 +43,13 @@ When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, ba
 
 #### Scenario: A quote fails verification
 
-- **WHEN** the quote's signature, terms hash, or attested acceptance or deadline does not verify
+- **WHEN** the quote's signature, issuer, mode, terms hash, fee, transaction ID, or attested acceptance or deadline does not verify
 - **THEN** the acceptance is refused, nothing is recorded, and the storefront reports a payments integration fault
+
+#### Scenario: The payments service answers with no usable quote
+
+- **WHEN** the quote request is answered with an empty or malformed body, an unknown status, or a signed statement of another kind
+- **THEN** the acceptance is refused `payments_fee_quote_unavailable`, nothing is recorded, and the storefront reports a payments integration fault
 
 #### Scenario: A rate change reaches the same storefront
 
@@ -53,7 +58,7 @@ When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, ba
 
 ### Requirement: The buyer adopts only the verified quote it reads from the payments service
 
-The buyer MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify its signature against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, and its attested acceptance instant, approval term and deadline against the accepted Agreement; the mandate's fee MUST equal the quote's. It MUST then approve naming that quote. When no quote exists for the terms, the buyer MAY approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout. The buyer MUST NOT trust a configured fee.
+The buyer MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify it through the payments kit's one fee-quote verifier: its signature and issuer against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, its fee as the mandate's, its attested acceptance instant, approval term and deadline against the accepted Agreement, and that the buyer's account is its payer. It MUST then approve naming that quote. Only when the payments service answers that no quote exists for the terms, its `quote_not_found`, MAY the buyer approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any new approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout, and any other answer — an error, an empty or malformed body, an unknown status, or a statement of another kind — reporting it as a payments integration fault and never approving without a quote on it. The buyer MUST NOT trust a configured fee.
 
 #### Scenario: A verified quote is adopted
 
@@ -80,9 +85,14 @@ The buyer MUST compute the terms hash of the mandate it derives without its fee,
 - **WHEN** no quote exists for the mandate's terms
 - **THEN** the buyer approves without a quote, admitted only while the payments service's legacy admission admits it, and reports the storefront as needing an upgrade once it does not
 
+#### Scenario: The quote read answers with no usable quote
+
+- **WHEN** the quote read fails, or answers with an empty or malformed body, an unknown status, or a statement of another kind
+- **THEN** the buyer approves nothing, with or without a quote, and reports a payments integration fault
+
 ### Requirement: A payment approval keeps one operation identity
 
-Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the operation key `approve-<transaction_id>`, and every retry and resume MUST re-send the identical approval under it. A retry whose request changed MUST be reported as refused naming the change, never re-sent under another key.
+Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the operation key `approve-<transaction_id>`. The buyer MUST record the exact approval request, as it will be sent, before its first send, and every retry and resume of a recorded request MUST re-send exactly that request under the same key, whatever the configuration now states and without re-checking the quote's status, so the payments service reconciles it with the original operation. A buyer MUST NOT answer an uncertain outcome by starting another operation. A run with no recorded request has sent none and approves as a new approval. A refusal of a recorded request as a reused key MUST be reported naming the conflict, never re-sent under another key.
 
 #### Scenario: A retry recovers the original operation
 
@@ -91,17 +101,32 @@ Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the
 
 #### Scenario: The attachment policy changed between attempts
 
-- **WHEN** a buyer's `attach_agreement` policy changed after the first attempt and the payments service refuses the retry as a reused key
-- **THEN** the buyer reports the refusal naming the changed request and sends no approval under another key
+- **WHEN** a buyer's `attach_agreement` policy changed after the first attempt and the run is resumed
+- **THEN** it re-sends the recorded request, unchanged, under the same key, and the payments service answers from the original operation
+
+#### Scenario: A resume finds the quote expired
+
+- **WHEN** a run whose approval request was recorded is resumed after the quote's deadline
+- **THEN** it re-sends the recorded request under the same key without refusing it locally, and reports the original operation's outcome, or the payments service's refusal of an approval that never reached it, with no new quote and no second operation
 
 ### Requirement: The storefront retains the signed fee quote
 
-The storefront MUST record the signed quote that governs an acceptance, keyed by negotiation ID and terms hash with its transaction ID, before the acceptance is recorded, in a table `kit/arkhai-payments` contributes to each payments storefront's migration chain. It MUST NOT change the stored or returned `settlement_data`, which remains the mandate and its transaction ID.
+The storefront MUST record the signed quote that governs an acceptance, keyed by negotiation ID and terms hash with its transaction ID and deadline, only once the quote has verified and before the acceptance is recorded, in a table `kit/arkhai-payments` contributes to each payments storefront's migration chain. An acceptance that fails after the row is written records no acceptance, and such a row MUST NOT be treated as establishing an accepted checkout: a checkout's quote is the row matching an acceptance the negotiation recorded. The table MUST be pruned by its configured retention, counted from each quote's deadline, `indefinite` by default, keeping every row when it is; rows of acceptances that were not recorded follow the same retention. It MUST NOT change the stored or returned `settlement_data`, which remains the mandate and its transaction ID.
 
 #### Scenario: An accepted checkout has its quote
 
 - **WHEN** a paid checkout's acceptance is recorded
 - **THEN** the storefront holds the signed quote whose fee its mandate carries, and its `settlement_data` is unchanged in shape
+
+#### Scenario: An acceptance fails after its quote was recorded
+
+- **WHEN** a paid acceptance's quote verified and was recorded, and the acceptance then fails to be recorded
+- **THEN** the negotiation records no acceptance, and the quote's row establishes no accepted checkout
+
+#### Scenario: Quote evidence is kept by default
+
+- **WHEN** a storefront's quote retention is not configured
+- **THEN** every recorded quote is kept, and a configured finite retention prunes only rows whose deadline is older than it
 
 ### Requirement: Accepted deals keep the fee they were accepted at
 

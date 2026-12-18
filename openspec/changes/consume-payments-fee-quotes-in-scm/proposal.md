@@ -15,10 +15,12 @@ for each new paid checkout and honours it until the original approval deadline.
 - The buyer reads the same quote from Payments by its terms hash, verifies it against its own
   derivation of the Agreement, and approves naming it; against an older storefront it approves
   quote-less only while Payments' legacy admission admits it. No consumer trusts a configured fee.
-- Every approval carries one operation key derived from its transaction id, so a retry or resume
-  recovers the original operation and never renews a quote or charges twice.
+- Every approval carries one operation key derived from its transaction id, and the buyer records
+  the exact approval request before its first send, so a retry or resume re-sends that request
+  and recovers the original operation, never renewing a quote or charging twice.
 - Both parties retain the signed quote: the buyer in its run log, the storefront in a kit-owned
-  table added to each payments storefront's migration chain.
+  table added to each payments storefront's migration chain, under a configured retention whose
+  default keeps it.
 - `fee_bps` is ignored and reported, then retired; it leaves examples, charts and defaults.
   Accepted deals keep their stored fee. SCM's wire does not change.
 
@@ -57,7 +59,9 @@ for each new paid checkout and honours it until the original approval deadline.
   retry-driven renewal.
 - The same upgraded storefront, with unchanged seller price and listing, quotes the new rate for
   new checkouts; accepted deals keep their fee; an unavailable quote pauses only new paid bookings.
-- Upgraded and older storefronts and buyers side by side; released packages keep working.
+- Upgraded and older storefronts and buyers side by side, as the design's compatibility matrix
+  states: released packages keep working while the rate is unchanged, and across a rate step
+  behave as today, each refused combination with its stated refusal.
 - Public tests, examples, documents and logs use generic synthetic rates only.
 
 ## Dependencies
@@ -77,7 +81,7 @@ production promotion, live rental or credential action follows from this change.
 - Wire: none of SCM's own; consumes the Payments quote contract.
 - Persistence: one kit-owned table in each payments storefront's database, by forward migration.
 - Configuration: `fee_bps` ignored and reported, then retired; examples, charts and e2e settings
-  lose it.
+  lose it. A storefront gains `fee_quote_retention_seconds`, default `indefinite`.
 - Coordination: open pull request #387 touches `kit/arkhai-payments` and the lock files.
 
 ## Permanent documentation impact
@@ -98,7 +102,9 @@ production promotion, live rental or credential action follows from this change.
 - D4: `openspec/specs/settlement-servicing/spec.md` and `openspec/specs/buyer-orchestration/spec.md`
   (the operation key and resume).
 - D5: `openspec/specs/settlement-servicing/spec.md`, `openspec/specs/buyer-orchestration/spec.md`
-  (retention); `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup").
+  (retention); `openspec/specs/settlement-configuration/spec.md` and
+  `openspec/specs/settlement-configuration/configuration.md` (the retention setting);
+  `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup").
 - D6: `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/settlement-configuration/configuration.md`,
   `openspec/specs/deployment-state/spec.md`; the release handbook's "Compatibility to retire" row;
   the operator handbook (upgrade steps); `docs/seller-quickstart.md`.

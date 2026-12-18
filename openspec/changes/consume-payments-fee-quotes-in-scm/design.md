@@ -83,15 +83,21 @@ The runtime awaits a mechanism preparation step after `_fix_acceptance_time` and
 1. derives the pre-fee terms from the accepted Agreement;
 2. creates the quote as the payee, repeating the identical request on an unknown outcome within a
    stated bound — an identical request returns the stored quote, so the repeat is the same request;
-3. verifies it: the signature against the receipt trust pins at its `issuedAt`, the terms hash,
-   and the attested `at`, `termSeconds` and `expires` against its own derivation;
-4. derives the mandate with the quote's fee, and hands the result to `build_artifacts`.
+3. derives the mandate with the quote's fee and verifies the quote through D8's one verifier: the
+   signature and issuer against the receipt trust pins at its `issuedAt`, its `livemode` against
+   the configured mode, its terms hash, its fee as the mandate's, its signed `transaction` as the
+   derived mandate's transaction ID, and its attested `at`, `termSeconds` and `expires` against its
+   own derivation, the storefront checking that it is the terms' payee;
+4. records the verified quote (D5), and hands the fully bound quote and mandate to
+   `build_artifacts`.
 
 The call to Payments runs off the event loop. Without a valid quote — Payments unreachable, a
 refusal, a `503` while Payments reconciles, a Payments image without quotes after a rollback —
 acceptance is refused with one retryable refusal, `payments_fee_quote_unavailable`, in all three
-storefronts, nothing is recorded and the thread stays open. A quote that fails verification is
-refused the same way and reported as a payments integration fault. A later attempt has a new
+storefronts, nothing is recorded and the thread stays open. A quote that fails verification, and
+an empty, malformed, unknown-status or wrong-kind answer, is refused the same way and reported as a
+payments integration fault; no answer other than a verified quote yields an acceptance. A later
+attempt has a new
 `accepted_at` and so a new deal and quote; a quote left by a failed attempt is never adopted and
 expires. Servicing, other mechanisms and contact-only listings are untouched.
 
@@ -124,47 +130,89 @@ in the core storefront's models, and the buyer would still learn nothing of the 
 
 ### D3 — The buyer trusts the verified quote, or Payments' own legacy admission, never a local rate
 
-- **An `active` quote** is adopted only when it verifies: signature at `issuedAt` against the
-  receipt trust pins, `livemode`, the terms hash and `transaction` against the buyer's own
-  derivation, and the attested `at`, `termSeconds` and `expires` against the Agreement. The
-  mandate's fee must equal the quote's. The buyer then approves naming the quote.
-- **`quote_not_found`** means the seller's storefront issued none: an older storefront. The buyer
-  approves without a quote, and Payments decides at its own current rate, only while Payments'
-  legacy admission admits it; once it refuses `fee_quote_required`, the buyer reports that the
-  seller's storefront must upgrade.
-- **An `expired` quote**, or one that is altered or unrelated, is refused locally before any
+- **An `active` quote** is adopted only when it verifies through D8's one verifier: signature and
+  issuer at `issuedAt` against the receipt trust pins, `livemode`, the terms hash and
+  `transaction` against the buyer's own derivation, the fee as the mandate's, and the attested
+  `at`, `termSeconds` and `expires` against the Agreement, the buyer checking that it is the
+  terms' payer. The buyer then approves naming the quote.
+- **An exact `404 quote_not_found`** means the seller's storefront issued none: an older
+  storefront. The buyer approves without a quote, and Payments decides at its own current rate,
+  only while Payments' legacy admission admits it; once it refuses `fee_quote_required`, the buyer
+  reports that the seller's storefront must upgrade. This is the only quote-less path.
+- **An `expired` quote**, or one that is altered or unrelated, is refused locally before any new
   approval; an expired one is reported as needing a new checkout, which is a new acceptance and a
-  new quote under Payments' current policy, never a renewal.
+  new quote under Payments' current policy, never a renewal. A resume of a recorded approval
+  request is not a new approval (D4).
+- **Any other answer** — an error, an empty or malformed body, an unknown status, a quote of
+  another kind — is refused before any approval and reported as a payments integration fault; it
+  never opens the quote-less path.
 
-The buyer no longer trusts any configured fee. Rejected: requiring a quote always (refuses older
+The buyer no longer trusts any configured fee. Older buyers and storefronts keep today's
+behaviour, so the combinations the change admits across a rate step are those of the Migration
+Plan's matrix. Rejected: requiring a quote always (refuses older
 storefronts before Payments requires quotes, defeating the side-by-side transition); keeping the
 buyer's `fee_bps` for quote-less approvals (a local rate).
 
 ### D4 — An approval's operation identity is derived from its transaction id
 
 Every approval, quoted or quote-less, carries `Idempotency-Key: approve-<transaction_id>`,
-following the client's `reverse-<transaction_id>` precedent (`client.py`). The VM and API-credit
-resume paths re-send the identical approval under the same key; Payments answers it from the
-original operation, its receipt, pending state or terminal outcome, even after the quote expires.
-Nothing has to be persisted for recovery, and no crash can mint a second key. A retry whose body
-changed — the buyer's `attach_agreement` policy changed between attempts — is refused
-`request_id_reused` by Payments and reported naming the change.
+following the client's `reverse-<transaction_id>` precedent (`client.py`), so no crash can mint a
+second key. The key alone does not fix the request: the approval's body — the mandate, the quote
+reference and, by the buyer's `attach_agreement` policy at the time, the Agreement — is what
+Payments binds to the key. So before its first send the buyer records the exact approval request,
+the body as it will be sent, in D5's run-log event; recording it marks that a send may have
+happened.
 
-Rejected: a random key persisted before the request (a crash before it is persisted makes a new
-key, which Payments refuses while the deal is held).
+- **A retry** within the run re-sends that recorded request under the same key.
+- **A resume** that finds a recorded request re-sends exactly those bytes under the same key,
+  whatever the configuration now says and without D3's status gate: Payments reconciles it with
+  the original operation, as its contract provides — its receipt, pending state or terminal
+  outcome, even after the quote expired — or, if no send ever reached it, judges it afresh, an
+  expired quote then refused by Payments and never renewed. The buyer never answers an uncertain
+  outcome by starting another operation.
+- **A run with no recorded request** has sent nothing, and approves as a new approval through
+  D3's checks.
+
+A refusal of the recorded request as a reused key, which no recorded request should meet, is
+reported naming the conflict and never re-sent under another key.
+
+Amended by the owner's decision on design review 05 F1. Rejected: a random key persisted before the
+request (a crash before it is persisted makes a new key, which Payments refuses while the deal is
+held); rebuilding the request from the current configuration on resume (a changed
+`attach_agreement` changes the body, which Payments refuses as a reused key, and D3's expiry
+refusal would stop a resume after the deadline from ever learning the original outcome); narrowing
+recovery to unchanged settings and live quotes (leaves a buyer who may have been charged unable to
+reconcile, against the owner's decision that a retry reconciles with the original operation).
 
 ### D5 — Each party retains the signed quote
 
-- **Buyer.** Before approving, the buyer appends a run-log event holding the signed quote as read,
-  its status, the terms hash and the operation key, beside the `settlement_data` the run log
+- **Buyer.** Before its first approval send, the buyer appends a run-log event holding the signed
+  quote as read, its status, the terms hash, the operation key and the exact approval request
+  (D4), or the finding that no quote exists for the terms, beside the `settlement_data` the run log
   already holds; `load_deal_context` reads it back on resume.
 - **Storefront.** A kit-owned table holds the signed quote, keyed by negotiation id and terms hash,
-  with its transaction id and when it was recorded. It is written in D1's preparation step before
-  the acceptance commits, so a committed acceptance always has its quote; a row from a failed
-  attempt is harmless. `kit/arkhai-payments` contributes it as its own segment of the VM, bare-metal
-  and API-credit storefronts' migration chains, as `kit/contact-exchange` does. Rolling a
-  storefront back across it restores the backup taken before the upgrade, as every storefront
-  migration does.
+  with its transaction id, its deadline and when it was recorded. It is written in D1's
+  preparation step only once the quote has verified, before the acceptance commits, so a committed
+  acceptance always has its quote. An acceptance that fails after the row is written — a hold lost
+  to another buyer, a failed commit; acceptance is several commits — leaves a row that records no
+  acceptance: an orphan row never establishes an accepted checkout, and no reader treats it as one.
+  A checkout's quote is the row matching an acceptance the runtime recorded, whose record and
+  lifecycle are the runtime's, unchanged. `kit/arkhai-payments` contributes the table as its own
+  segment of the VM, bare-metal and API-credit storefronts' migration chains, as
+  `kit/contact-exchange` does. Rolling a storefront back across it restores the backup taken before
+  the upgrade, as every storefront migration does.
+- **The storefront table's retention** is configured, as `persistence.md`'s "State kept for
+  notification or audit is retained by time" requires: `[Settlement.arkhai_payments]
+  fee_quote_retention_seconds`, a number of seconds or `indefinite`, counted from the quote's
+  deadline, with a sweep interval, following `kit/contact-exchange`'s `retention_seconds`. Its
+  default is `indefinite`: the signed quote is the seller's evidence of the fee Payments promised,
+  which a dispute or refund on a long rental may need long after acceptance. A seller's finite
+  setting prunes rows past it, orphan rows under the same setting. No retained row refers to a
+  quote row — `settlement_data` does not — so pruning leaves no reference dangling. The fee itself
+  stays Payments' decision; the setting governs only how long the storefront keeps its evidence.
+  Decided by the owner on design review 05 F5; rejected: a finite default (loses a long or disputed
+  deal's evidence unless the seller raised it), and indefinite retention fixed in code (a retention
+  no seller could bound).
 
 Rejected: no storefront retention (a seller that cannot reach Payments would hold nothing of what
 Payments promised); the quote inside the stored `settlement_data` (an older image servicing the row
@@ -186,7 +234,11 @@ into a unified evidence store.
 - Payments with quotes deploys before upgraded storefronts; an upgraded storefront facing a Payments
   without quotes pauses new paid bookings (D1). The `check payments` command reports whether the
   configured service answers the quote read, so an operator learns this before taking bookings.
-  The operator handbook states the upgrade steps sellers are shown.
+  The operator handbook states the upgrade steps sellers are shown, and the Migration Plan's
+  matrix: across a rate step an older storefront's and an older buyer's new checkouts are refused
+  until they are upgraded or their `fee_bps` moves to the new rate, and older buyers are refused
+  once Payments' legacy admission is off. Stepping a rate, and when, stays Payments' operators'
+  decision under its own approval gates; this change activates none.
 
 ### D7 — API credits is in scope
 
@@ -200,7 +252,11 @@ a configured fee that Payments refuses after a rate change.
 Once Payments publishes the contract, its schema and vectors are vendored under
 `kit/arkhai-payments/schema/SOURCE.md`'s pin and the wire models regenerated, as today's contract
 is. A Python `verify_fee_quote` mirrors the published verifier — signature and bindings only, no
-clock — and is tested against the published vectors. The kit's fixture authority and the
+clock — and is tested against the published vectors. It is the one verifier both parties use
+(D1, D3): it checks the signature and issuer, the mode, the terms, the fee, the transaction against
+the derived mandate and the attested acceptance, and returns a typed, fully bound quote that its
+caller acts on, or a stated failure; each caller adds only its own role's account check. Before
+the contract is published, round 1's provisional port returns the same typed result. The kit's fixture authority and the
 payments-lane double gain quote creation, the quote read and keyed quoted approval, and
 `check-generated` and `check-vectors` cover them. Every rate in SCM's public tests, examples,
 documents and logs is a generic synthetic rate, unrelated to any deployment's rate or activation
@@ -224,14 +280,16 @@ metal. The approval request carries the quote reference and key (D3, D4).
 Two rounds, each reviewed before the next:
 
 - **Round 1, wire-independent, two sessions.** First the storefront: D1's preparation seam
-  against a provisional in-kit quote port with test doubles, D5's table and migrations, D6's
-  configuration retirement, readiness, examples and charts. Then the buyer: D4's key, D5's
-  run-log event, D3's quote-less path and the resume paths, behind the same port.
+  against a provisional in-kit quote port with test doubles, D5's table, its retention and
+  migrations, D6's configuration retirement, readiness, examples and charts. Then the buyer: D4's
+  key and recorded approval request, D5's run-log event, D3's quote-less path and refusals, and the
+  resume paths, behind the same port.
 - **Round 2, after Payments publishes its contract, two sessions.** First D8's vendoring, the
   client's quote methods and the verifier; then the doubles and the lanes: a step between two
   synthetic rates with an earlier quote just before and at its deadline, recovery from a lost
-  response, an altered, unrelated and expired quote, and an upgraded and an older storefront side
-  by side, each with exactly one approval.
+  response before and after the deadline, an altered, unrelated and expired quote, and the
+  Migration Plan's matrix — each admitted combination with exactly one approval, and each refused
+  one with its stated refusal.
 
 The Payments contract is recorded as a gate in the change's index notes, not as a dependency, since
 it lives in another repository. Lane runs are scheduled so they do not run concurrently with other
@@ -253,7 +311,9 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 - The provider's contract is unsettled: its approval recovery and rollback are under review, and
   its names are held. Round 2 waits on its publication; a change to the approval semantics returns
   this design to design.
-- An older storefront's paid bookings work only while Payments' legacy admission is on.
+- An older storefront's or older buyer's paid bookings work only while Payments' legacy admission
+  is on, and across a rate step only once its `fee_bps` moves to the new rate (the Migration Plan's
+  matrix).
 - `kit/arkhai-payments` and the lock files are also touched by open pull request #387; the
   version bump and lock are coordinated with it before implementation edits them.
 
@@ -261,12 +321,27 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 
 1. Payments with quotes deploys, legacy admission on; nothing in SCM changes.
 2. Upgraded storefronts and buyers deploy. Each storefront's migration adds D5's table; a profile
-  still stating `fee_bps` is ignored and reported. Older and upgraded storefronts and buyers work
-  side by side.
-3. Payments' decision to require quotes pauses only new paid bookings at storefronts not yet
-  upgraded.
+  still stating `fee_bps` is ignored and reported. While Payments' rate is unchanged, older and
+  upgraded storefronts and buyers work side by side; across a rate step, older ones behave as
+  today (the matrix below).
+3. Payments' decision to require quotes pauses new paid bookings at storefronts not yet upgraded
+   and refuses older buyers' approvals.
 4. The `fee_bps` compatibility path retires at its release, after which a profile stating it is
   refused naming its removal.
+
+Which combinations work, an older party being a released one carrying its own `fee_bps`; only an
+upgraded storefront with an upgraded buyer has the change's guarantee across a rate step:
+
+| Storefront | Buyer | Rate unchanged, legacy on | After a step from rate r1 to r2, legacy on | Legacy admission off |
+|---|---|---|---|---|
+| upgraded | upgraded | quoted | new checkouts quoted at r2; a checkout quoted at r1 approved at r1 until its deadline | quoted |
+| upgraded | older | its matching `fee_bps` passes its check; approved quote-less, admitted by legacy as the deal's one approval | refused: the buyer's check refuses a mandate at r2 until its `fee_bps` moves to r2; a checkout quoted at r1 is refused `fee_mismatch` by legacy at r2 | refused `fee_quote_required` |
+| older | upgraded | `quote_not_found`; approved quote-less, admitted by legacy | refused `fee_mismatch` until the seller's `fee_bps` moves to r2 | refused `fee_quote_required`; reported as the storefront needing an upgrade |
+| older | older | as today | as today: both settings must move to r2 | refused `fee_quote_required` |
+
+The table follows from the released code (`buyer.py`'s check, `agreement.py`'s derivation) and the
+provider's stated admission; round 2's lane exercises each cell (D11), and the operator handbook
+states its limits (D6). Settled by the owner on design review 05 F2.
 
 Rolling a storefront back restores its pre-upgrade backup; outstanding valid quotes remain at
 Payments and are honoured until their deadlines.
