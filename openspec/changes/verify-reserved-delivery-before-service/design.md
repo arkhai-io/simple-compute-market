@@ -124,8 +124,8 @@ evidence (D9), never the start. Activation, or a disclosure delayed after it, is
 - **The deadline.** `available` must be durable by the commitment instant plus
   `readiness_seconds`, or non-delivery is established and admission refuses it.
 - **The envelope.** It runs from the Agreement start to the once part's end plus `b`, the
-  clock bound the operator handbook states: `ceil(approval expiry + readiness + duration) +
-  b`, the same bound Payments holds. The site admits it at reserve (D18). The seller stops `b`
+  clock bound that is a key of `compute-delivery`'s configuration (D2): `ceil(approval expiry +
+  readiness + duration) + b`, the same bound Payments holds. The site admits it at reserve (D18). The seller stops `b`
   short of the once part's end, so the term always fits the mandate.
 - **One start everywhere.** The storefront's record, the site's lease end and D5's read carry
   or derive from the one journaled `available_at`; the site needs no start field of its own,
@@ -202,7 +202,11 @@ a missed delivery is cancelled with a full return.
 - **Held where not established.** Scheduled activation stays held in each domain behind D17's
   gate until the host's connection to the storefront (D24) is qualified on a real DEV host of
   that domain; for bare metal that is also the real-host qualification it still lacks (ROADMAP,
-  Goal 8). While it is held, the domain's storefront refuses a requested start on a paid-term
+  Goal 8). The hold is `scheduled_activation_enabled`, a boolean key of `compute-delivery`'s
+  configuration that each domain's storefront reads at acceptance, off by default; the operator
+  handbook's "Turning the paid-term rule on and off" sets it in a domain only after that
+  domain's real-host qualification, and nothing in this change sets it (design review 48 F1).
+  While it is held, the domain's storefront refuses a requested start on a paid-term
   option at acceptance, before any approval, naming the held activation, as D21 refuses an
   unpreparable start; a buyer asking for no start takes the immediate rule, and one wanting a
   future start takes the seller's existing-rule option. The immediate rule therefore does not
@@ -518,13 +522,16 @@ configuration (design review 35 F8).
   storefront requires both statements valid and positive, signed by the pinned identities,
   naming the revision its configuration selects, with `valid_until` at or after the approval
   expiry plus `b`; for a scheduled acceptance, the site's signed projection stating support
-  for preparation windows (D18); and its provisioning service's health read stating, in an
-  additive support field, `compute.endpoint-identity` version 1 for every paid-term
-  acceptance and the gated fulfillment (D24) for a scheduled one — read from its own
-  provisioning service over its existing authenticated client, a service that predates the
-  field stating no support. Anything absent, unsigned, under another identity, of another
-  revision, expired or unreadable refuses the acceptance with a named reason. An immediate
-  acceptance needs no preparation window and asks for none (design review 35 F9).
+  for preparation windows (D18); and its provisioning service's signed status read stating,
+  in an additive support field beside the contract version and majors it already reports,
+  `compute.endpoint-identity` version 1 for every paid-term acceptance and the gated
+  fulfillment (D24) for a scheduled one — read from its own provisioning service over its
+  existing authenticated client, a service that predates the field, or a response not naming
+  the support, stating no support. Anything absent, unsigned, under another identity, of
+  another revision, expired or unreadable refuses the acceptance with a named reason. An immediate
+  acceptance needs no preparation window and asks for none (design review 35 F9). The field
+  sits on the status read, not the health read: it is a fact about the build, and the health
+  model also answers the unauthenticated liveness probe (design review 48 F3).
 - **The buyer's recheck immediately before approval.** Both buyers fetch the two external
   statements again and apply the same rules on their own clock, approving only while both stay
   valid through the approval expiry.
@@ -600,7 +607,7 @@ reservations (the immediate envelope would rest on the storefront's check alone)
 | Codec and core `Agreement` | this repository | D3's group and field |
 | Payments kit mandate rule | this repository | A new-rule immediate deal's once part ends at `ceil(approval expiry + readiness + duration)`, its hold after that end; a scheduled one's at `ceil(start + duration)`; buyers re-derive it exactly |
 | Site | this repository | D18 |
-| Compute provisioning | this repository | D24's gate install and gate key, in a request form an older service refuses; D25's record, its sources and the gate key's public half; the health read's support field (D17) |
+| Compute provisioning | this repository | D24's gate install and gate key, in a request form an older service refuses; D25's record, its sources and the gate key's public half; the status read's support field (D17) |
 | Both compute storefronts | this repository | D1, D2, D4, D5, D9, D11, D15, D17, D18, D21–D24 |
 | Buyers and the buyer kit | this repository | Decode, re-derive, recheck D17's statements before approval, show the terms, read D5 |
 | Registry | this repository | Project `readiness_seconds` |
@@ -614,9 +621,9 @@ both upgrade orders; the payments contract publishes and the payments service se
 revision and statement; the dispute authority advertises and publishes its traces; this
 repository's lanes adopt them in the doubles as DEV evidence for both storefronts; external
 integrated DEV acceptance passes, covering both modes (D20); a seller may then turn the rule
-on, behind D17's gate, with each domain's scheduled activation held and its requested starts
-refused (D2) until that domain's host connection qualifies on a real DEV host. Hosted TEST
-qualification is a later, separately authorized run. Nothing here authorizes switching on.
+on, behind D17's gate, with each domain's scheduled activation held — its
+`scheduled_activation_enabled` off — and its requested starts refused (D2) until that domain's
+host connection qualifies on a real DEV host. Hosted TEST qualification is a later, separately authorized run. Nothing here authorizes switching on.
 
 ### D20 — Cross-repository DEV integration is owned separately
 
@@ -784,7 +791,13 @@ already say).
 
 The change's implementation cadence: four rounds, each reviewed before the next.
 
-1. **Verification and evidence under the existing rule** (two sessions): (a) the probe tool,
+1. **Verification and evidence under the existing rule** (two sessions): (a) first, a
+   repository correction outside the change's scope: `scripts/check_doc_citations.py` admits,
+   in an unarchived change's own documents only, a path at or beneath one that change's
+   proposal declares under `## New paths`, as `scripts/check_citations.py` already does,
+   permanent and archived documents staying strict, with tests of a declared path admitted, the
+   same path cited from a permanent document refused, and an undeclared path refused (design
+   review 48, coordinator's point C2); then the probe tool,
    the library's verification port, the evidence record and D16's diagnostic;
    `compute.endpoint-identity` in the provisioning contracts and both codecs, the VM create
    role's guest host key, bare metal's pin copy, the evidence bodies' digests and the
@@ -796,9 +809,9 @@ The change's implementation cadence: four rounds, each reviewed before the next.
    and recheck, the support-statement models and the doubles (D3, D8, D17, D19's
    in-repository rows); (b) the site's admission, commit check, prepared activation and
    deadlines, the storefront's envelope, truncation and recovery, the preflight with
-   provisioning's health support field, the earliest scheduled start, and the refusal of a
-   requested start while scheduled activation is held (D1, D2, D12, D15, D17, D18, D21,
-   D23).
+   provisioning's status support field, the earliest scheduled start, and the refusal of a
+   requested start while `scheduled_activation_enabled` is off (D1, D2, D12, D15, D17, D18,
+   D21, D23).
 3. **Scheduled delivery, off** (two sessions): (a) the gate route, the per-deal gate key and
    its public half in the endpoint-identity record, the request forms older services refuse,
    and the gate's install in both domains' roles (D24, D25); (b) the arming and opening
@@ -838,5 +851,6 @@ is coordinated with them before shared code is edited, and none of their drafts 
 
 - **Switching the new rule on** after external qualification is an unowned row of the change
   index, revisited when D19's external consumers have published and D20's acceptance has
-  passed; each domain's scheduled activation stays held, its requested starts refused, until
-  its host connection has qualified on a real DEV host (D2).
+  passed; each domain's scheduled activation stays held, its `scheduled_activation_enabled` off
+  and its requested starts refused, until its host connection has qualified on a real DEV host
+  (D2).

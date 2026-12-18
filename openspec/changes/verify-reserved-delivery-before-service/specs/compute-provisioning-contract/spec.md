@@ -24,14 +24,19 @@ The compute provisioning contract MUST offer a read of an active job-backed fulf
 - **WHEN** a storefront reads the endpoint identity of a scheduled deal's gated VM fulfillment
 - **THEN** the answer carries the guest's host key and the public half of the deal's gate key, and no private key
 
-### Requirement: Provisioning's health read states the contracts it serves
+### Requirement: Provisioning's status read states the contracts it serves
 
-The provisioning service's health read MUST carry an additive field naming the contracts it supports: `compute.endpoint-identity` schema version 1 and the gated fulfillment, each only where the service serves it. A storefront MUST read a support it requires from that field, and MUST treat a field that is absent, or that does not name the support, as no support. A reader that predates the field MAY ignore it.
+The provisioning service's signed status read, beside the contract version and the majors it admits, MUST carry an additive field naming the contracts it supports: `compute.endpoint-identity` schema version 1 and the gated fulfillment, each only where the service serves it. A storefront MUST read a support it requires from that field, and MUST treat a field that is absent, or that does not name the support, as no support. A degraded status MUST carry the field as a healthy one does. The unauthenticated local liveness probe MUST NOT carry it. A reader that predates the field MAY ignore it.
 
 #### Scenario: An older service is read
 
-- **WHEN** a storefront reads the health of a provisioning service that predates the field
+- **WHEN** a storefront reads the status of a provisioning service that predates the field
 - **THEN** it finds no support for the endpoint-identity record or the gated fulfillment
+
+#### Scenario: A degraded service still states its support
+
+- **WHEN** a storefront reads the signed status of a provisioning service that answers 503 as degraded and serves the endpoint-identity record
+- **THEN** the body names `compute.endpoint-identity` schema version 1, and the unauthenticated liveness probe's body names no support
 
 ### Requirement: A lease view shows a preparation start
 

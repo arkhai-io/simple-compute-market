@@ -92,7 +92,7 @@ Non-delivery MUST be established when `available` is not durably recorded by the
 
 ### Requirement: Receipts embed reusable signed claims
 
-For selected buyer surrender, end_delivery MUST embed SignedDeliveryEndClaim(cause=payer, delivered) at durable receipt time, its `delivered` stated from the deal's retained `available_at`, `false` where none was recorded, signed by Agreement.seller through its dispute adapter. An earlier selected end MUST suppress the claim and automatic payer filing. Same-key retry MUST preserve claim/proof while surrender stays selected. The buyer MUST verify/retain it and MAY later file Filing.concurrence. It MUST NOT claim the receipt attests earlier time ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
+For selected buyer surrender, end_delivery MUST embed SignedDeliveryEndClaim(cause=payer, delivered) at durable receipt time, its `delivered` stated from the deal's retained `available_at`, `false` where none was recorded, signed by Agreement.seller through its dispute adapter. An earlier selected end MUST suppress the claim and automatic payer filing. Same-key retry MUST preserve claim/proof while surrender stays selected. The buyer MUST verify/retain it and MAY later file Filing.concurrence. It MUST NOT claim the receipt attests earlier time ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 
 #### Scenario: Payments is unreachable
 
@@ -136,7 +136,7 @@ A compute option offering the paid-term rule MUST carry `lifecycle.delivery` wit
 
 ### Requirement: The paid-term rule is offered only on signed support valid through approval
 
-A storefront MUST offer the paid-term rule only when its configuration selects a qualified payments contract revision. At each acceptance of a paid-term option, before the mandate is returned for approval, it MUST require a support statement from the payments service and one from the option's dispute authority, each signed by the pinned identity, naming the selected revision and `paid_term.v1`, with `issued_at` not after its own clock and `valid_until` at or after the approval expiry plus the clock bound the operator handbook states; for a scheduled acceptance, the site's signed projection stating support for preparation windows; and its provisioning service's health read stating support for `compute.endpoint-identity` schema version 1, and, for a scheduled acceptance, for the gated fulfillment. Anything absent, unsigned, under another identity, of another revision, expired or unreadable MUST refuse the acceptance with a named reason. Each buyer MUST fetch both external statements again immediately before approving and approve only while both meet the same rules on its own clock. Both checkpoints MUST keep the statement bytes they relied on as evidence items. A legacy option and an existing Agreement MUST trigger none of these reads. The rule MUST be off by default, and a fixture's statement MUST NOT enable it in any hosted environment.
+A storefront MUST offer the paid-term rule only when its configuration selects a qualified payments contract revision. At each acceptance of a paid-term option, before the mandate is returned for approval, it MUST require a support statement from the payments service and one from the option's dispute authority, each signed by the pinned identity, naming the selected revision and `paid_term.v1`, with `issued_at` not after its own clock and `valid_until` at or after the approval expiry plus the clock bound `b`, a key of `compute-delivery`'s configuration; for a scheduled acceptance, the site's signed projection stating support for preparation windows; and its provisioning service's signed status read stating support for `compute.endpoint-identity` schema version 1, and, for a scheduled acceptance, for the gated fulfillment. Anything absent, unsigned, under another identity, of another revision, expired or unreadable MUST refuse the acceptance with a named reason. Each buyer MUST fetch both external statements again immediately before approving and approve only while both meet the same rules on its own clock. Both checkpoints MUST keep the statement bytes they relied on as evidence items. A legacy option and an existing Agreement MUST trigger none of these reads. The rule MUST be off by default, and a fixture's statement MUST NOT enable it in any hosted environment.
 
 #### Scenario: The dispute authority's statement lapses before approval
 
@@ -155,7 +155,7 @@ A storefront MUST offer the paid-term rule only when its configuration selects a
 
 #### Scenario: Provisioning predates the gate
 
-- **WHEN** a buyer accepts a scheduled paid-term option and the seller's provisioning service's health read states no support for the gated fulfillment
+- **WHEN** a buyer accepts a scheduled paid-term option and the seller's provisioning service's signed status read states no support for the gated fulfillment
 - **THEN** the storefront refuses the acceptance naming provisioning's support, before any mandate is returned
 
 #### Scenario: An immediate acceptance on a site without preparation windows

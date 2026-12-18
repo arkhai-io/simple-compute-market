@@ -78,7 +78,7 @@ None.
 - `settlement-servicing`: the new rule's once-part end, and the mandate timing and derivation
   requirements it modifies.
 - `compute-provisioning-contract`: the endpoint-identity record, with a gated fulfillment's
-  gate key; the health read's support field; the lease view's preparation start.
+  gate key; the signed status read's support field; the lease view's preparation start.
 - `physical-provisioning`: a VM guest's host key generated at create; bare metal's pin copied
   at grant; the scheduled access gate's install, its host-generated gate key, and the request
   forms an older service refuses.
@@ -101,8 +101,8 @@ None.
   contracts, service and both domains' codecs and Ansible roles, the registry's lifecycle
   projection, both compute buyers, and a new SSH probe tool.
 - Wire: a lifecycle group, an `Agreement` field, a reserve field, a new signed read, a
-  provisioning read, a support field in provisioning's health read, a storefront gate route
-  answering questions signed with a host-generated gate key, a gated VM requirements field and
+  provisioning read, a support field in provisioning's signed status read, a storefront gate
+  route answering questions signed with a host-generated gate key, a gated VM requirements field and
   bare-metal materialization kind that older provisioning services refuse, and two external
   support statements; deployed
   `marketplace-v0.4.0` and `marketplace-v0.5.0` clients refuse only the new option, before
@@ -132,8 +132,9 @@ Scoped to the capabilities the change modifies, the change index and the roadmap
   companion, "The delivery order", and `deal-lifecycle`'s spec, "Non-delivery is established
   at the delivery deadline".
 - D2: scheduled arming, opening and reconciliation to `compute-delivery`'s spec and
-  companion, and the clock bound `b` to a new `compute-delivery` `configuration.md`; the owner's principle that a scheduled deal opens on the deciding authority's
-  clock, with no access before its start, no grace, and a full return on a missed opening, to
+  companion, and the clock bound `b` and the per-domain hold `scheduled_activation_enabled`
+  to a new `compute-delivery` `configuration.md`; the owner's principle that a scheduled deal
+  opens on the deciding authority's clock, with no access before its start, no grace, and a full return on a missed opening, to
   `compute-delivery`'s companion.
 - D3: the versioned delivery term and `paid_term_start` to `deal-lifecycle`'s spec and
   companion, "Parts and terms", and `negotiation-protocol`'s spec.
@@ -161,8 +162,9 @@ Scoped to the capabilities the change modifies, the change index and the roadmap
 - D17: the gate, the signed statements and the recheck to `deal-lifecycle`'s spec and
   companion; the switch, the selected payments revision and the pinned signer identities to
   `settlement-configuration`'s `configuration.md`, beside "Dispute authority preferences";
-  turning the rule on, and the drain before a downgrade, to a new operator handbook section,
-  "Turning the paid-term rule on and off"; provisioning's health support field to
+  turning the rule on, enabling a domain's scheduled activation after its real-host
+  qualification, and the drain before a downgrade, to a new operator handbook section,
+  "Turning the paid-term rule on and off"; provisioning's status support field to
   `compute-provisioning-contract`'s spec.
 - D18: reserve-time admission of the occupied interval to `site-capacity`'s spec and
   companion, "Reservation lifecycle".
