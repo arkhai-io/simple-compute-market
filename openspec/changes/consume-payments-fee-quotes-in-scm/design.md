@@ -351,3 +351,47 @@ Payments and are honoured until their deadlines.
 - The provider's route, field, header and refusal names, and the approval recovery semantics its
   review is settling. Revisit when Payments publishes its contract, before round 2 is planned in
   detail; a semantic change returns this change to design.
+- **Round 1 cannot pass its validation as D11 cuts it (found in planning).** A round advances only
+  on a passing validation, and validation gathers the `pipeline` kind, which is `always` required,
+  on every commit. Once round 1 lands, the storefronts refuse every new paid acceptance that has no
+  verified quote, with no fallback (D1), and the buyers refuse every quote read other than a
+  verified quote or an exact `quote_not_found` (D3). The lanes' Payments stand-in,
+  `tools/payments-lane-double`, serves no quote route until round 2 (D8, D11), so every paid
+  scenario in the pipeline fails after round 1: among them `e2e_vm_payment_purchase`,
+  `e2e_vm_payment_deal`, `e2e_vm_recurring_purchase`, `e2e_vm_rate_servicing`,
+  `e2e_vm_rate_dispute`, `e2e_vm_rate_watchdog`, `e2e_vm_activation_lapse` and
+  `e2e_credits_payment_deal`. The `helm` kind is not affected: its served scenarios,
+  `HELM_SCENARIOS` in `scripts/validate_slice.py`, include no paid deal, and round 1 leaves
+  `check-payments` as it is. So round 1 depends on round 2's doubles, and the design must choose
+  one of these:
+  - **A. Move the provisional quote routes into round 1.** The payments-lane double and the kit's
+    fixture authority gain quote creation, the quote read and keyed approval under the names the
+    provider's design states, so round 1 validates end to end. Round 2 then re-pins them to the
+    published contract and adds the rate-step and matrix lanes. Cost: round 1 does wire-coupled work
+    before publication, which D11 held back, and any name the contract changes is reworked.
+  - **B. Hold the switch until round 2.** Round 1 lands the runtime seam, the port, the table and
+    its retention, and the buyer's key, recording and resume, but the deployed compositions keep
+    today's fee derivation until round 2 wires D1 and D3 into them and retires `fee_bps` (D6).
+    Cost: round 2 grows, and round 1's behaviour is shown only below the running lanes.
+  - **C. Keep D11's cut, and the owner waives the `pipeline` kind for round 1's validation.** The
+    validation records the waiver in the change's log, and round 1 is validated by the `local` and
+    `helm` kinds, with in-process doubles of the provisional port (D11's "test doubles") standing in
+    at application integration. Round 2's validations gather every kind. Cost: between the rounds the
+    branch cannot take a paid booking in a lane, and an unrelated regression round 1 brings to the
+    paid lanes is seen only in round 2. Nothing lands before round 2, since the change is merged
+    whole.
+
+  Planning's recommendation is C: it keeps the owner's decision to hold wire-coupled work until the
+  contract is published, and it costs no rework. The waiver is the owner's to give, so the design
+  records whichever the owner chooses in D11.
+- **The opening preview runs no preparation step (found in planning; for the design to confirm).**
+  `NegotiationRuntime.preview_opening` (`kit/negotiation-runtime`, `runtime.py`) shares
+  `_plan_opening` with `start`, so on an accepting decision it fixes the acceptance time and builds
+  the accepted artifacts. `market-composition`'s "Kit-owned synchronous negotiation runtime"
+  requires a side-effect-free preview that records no artifact, and "Storefront deal controls are
+  kit-owned route services" requires evaluate-negotiate to make no durable write. D1's preparation
+  step creates a quote at Payments and writes D5's row, so the preview must not run it. Without a
+  quote it has no mandate to build, so the preview builds no accepted payments artifact and reports
+  its decision as it does today. It never reports `payments_fee_quote_unavailable`, because it never
+  asks Payments. Planning reads this as following from those requirements, not as a new decision.
+  It is recorded here so the design review that follows the return sees it.
