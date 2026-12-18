@@ -137,6 +137,18 @@ proposal.
   refusal, 503 `payout_not_ready`.
 - No migration: everything is new against `marketplace-v0.5.0` (D14).
 
+## New paths
+
+The paths this change creates:
+
+- `core/storefront/src/core_storefront/connection_config.py` — the
+  `[StorefrontConnection]` section's typed model (D7)
+- `core/storefront/src/core_storefront/connection/` — the connection lifecycle, its
+  checks port, installation and state record (D1, D8, D9, D11, D12)
+- `kit/storefront-connection-client` — the thin client kit for the connection service,
+  its vendored contract under `src/market_storefront_connection_client/contract_data/`
+  (D4, D11)
+
 ## Permanent documentation impact
 
 - [x] Existing seller configuration, CLI and storefront publication docs

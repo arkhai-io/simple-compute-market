@@ -1,0 +1,466 @@
+# Tasks
+
+Sections 1–6 depend on nothing of the provider's. Sections 7–12 implement the provider's
+wire and start only once the marketplace connection service has published its reviewed
+schema and test vectors, vendored in 7.1 (design D4, D16). No section performs a live
+provider, account, registry or credential operation, and no section runs the full VM lane
+while the integrated Webapp validation uses the VM (D15).
+
+## 1. The registry's write-key check
+
+Delivers `POST /api/v1/write-access/check`, which judges a presented write key in both
+write-key modes and writes nothing (D3; `registry-discovery`, "A write key is checked
+without a write"). Touches `core/registry` only.
+
+- [ ] 1.1 Extract the write rule's judgement of a presented key into one helper in
+  `core/registry/src/core_registry/api/admission.py`: unknown or revoked → 401, read-scoped
+  → 403, write-scoped → granted with its key, attributed in the `[WRITE]` log line as every
+  judged write is, never logging the secret or hash. `admit_write` calls it after its
+  open-mode shortcut, exactly as today (D3). Verify: the existing write-admission and
+  attribution suites under `core/registry/tests/` pass unchanged (library integration).
+- [ ] 1.2 Add the route `POST /api/v1/write-access/check` (a new module beside
+  `core/registry/src/core_registry/api/validate_routes.py`, registered in
+  `core_registry.main`): admitted as a signed request, it calls 1.1's helper
+  unconditionally, refuses a missing bearer 401, and answers
+  `{"granted": true, "scope": "write", "key_id": …, "write_key_required": …}`, writing no
+  row. Verify with new library integration cases on SQLite and PostgreSQL (the latter
+  through `make test-registry-postgres`), in both write-key modes, for a write-scoped,
+  unknown, read-scoped and revoked key and a missing bearer, each asserting the answer, the
+  attribution line and that no row changed; and a case showing an ordinary open-mode write
+  with a revoked bearer still admitted as before.
+- [ ] 1.3 Verify the section: 1.1–1.2's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none exercises the check; `registry` and `multi_registry` exercise the
+  registry's unchanged write admission. None is owed: the CLI's use of the check is proven
+  at application integration in section 8 (D15).
+
+## 2. The installed marker and the storefront's status
+
+Delivers the public `[StorefrontConnection]` section with its `installed` marker, read and
+validated by both storefronts, and the connection id the storefront loaded in its signed
+system status (D2, D7, D14; `seller-connection`, "The acknowledgement is installed in the
+window and verified once the storefront runs on the keys"; `settlement-configuration`'s
+"A malformed marker" scenario). Touches `core/storefront`, `core/storefront-client`, and
+both storefronts' status.
+
+- [ ] 2.1 Add the section's typed model, `core/storefront/src/core_storefront/connection_config.py`:
+  `service_document`, `environment`, `directory_principals`,
+  `payout_probe_interval_seconds` (default 30), `payout_probe_timeout_seconds` (default 10)
+  and `payout_clock_margin_seconds` (default 60), with no default for the first three
+  (D7); and `installed` holding `connection`, `case` (`paid` or `introductions`) and `owns`,
+  a list of `{setting, sha256}` (D1). A marker with no connection id or an unknown case is
+  refused naming the setting, never a value. Verify with unit tests of every field, each
+  default, and each refusal.
+- [ ] 2.2 Make both storefronts refuse to start on a malformed marker, naming the setting:
+  the VM storefront's settings validation (`domains/vms/storefront/src/market_storefront/utils/config.py`)
+  and the bare-metal storefront's (`arkhai_bare_metal_storefront/config.py`). A storefront
+  with no `[StorefrontConnection]` section starts as before. Verify with each storefront's
+  startup-validation tests (unit).
+- [ ] 2.3 Report the loaded connection id, or none, in the signed system status: the VM
+  storefront's `models/system_status_models.py` and `services/system_service.py`, the
+  bare-metal storefront's status in `arkhai_bare_metal_storefront/api.py`, the shared model
+  `core_storefront/models/system_models.py`, and the client's
+  `storefront_client/models.py` and `fixtures/system_status.py`; `status` prints it
+  through `core_storefront/administrator_output.py`. Verify with application integration
+  cases in both storefronts, through the typed storefront client signed as an
+  administrator, for a configuration with an installed marker and one without; and that
+  the storefront's principal alone, admitted as `seller`, is still refused the status.
+- [ ] 2.4 Verify the section: 2.1–2.3's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: `storefront` reads the status of storefronts with no connection, unchanged;
+  none exercises a marker, and none is owed (D15).
+
+## 3. `market_config`'s backup path, guarded removal and explicit layers
+
+Delivers the configuration library's parts of the install machinery: the atomic
+replacement's caller-chosen backup path and its mode with no backup, the guarded removal,
+and the explicit-layers resolution both storefronts' settings sources accept (D1, D11, D12,
+D14). Touches `kit/config` and both storefronts' settings sources.
+
+- [ ] 3.1 Give `atomic_write_with_backup`
+  (`kit/config/src/market_config/settlement_migration.py`) a caller-chosen backup path and
+  a mode that writes no backup, keeping its stale-original checks; the migration's calls
+  keep `<file>.bak` as their default. Verify with unit tests: a per-connection backup
+  written exclusively at 0600, no backup in the no-backup mode, a changed original refused
+  in both, and the migration's existing tests unchanged.
+- [ ] 3.2 Add the guarded removal beside it: rename to a private name in the same
+  directory, compare with the written digest, delete only on a match, otherwise link back
+  to the overlay's path without replacing a file there, keeping the private copy when the
+  path is taken, and report the conflict (D1). Verify with unit tests: an unchanged file
+  removed; an edit landing before the rename refused with the file back in place; a new
+  file at the path after the rename left untouched with the private copy kept.
+- [ ] 3.3 Add the explicit-layers resolution to `market_config` (`config_loader.py` or a
+  new module beside it): the storefront's layer files named as paths, the secret overlay
+  as one of them or held in memory, and the environment, with the layers' precedence and a
+  higher list replacing a lower one whole (`market_config.resolution`). Make the VM
+  storefront's settings (`market_storefront/utils/config.py`) and the bare-metal
+  storefront's `settings_source` accept it beside their fixed XDG files. Verify with unit
+  tests: for each storefront, resolving named files and an in-memory overlay gives the
+  same settings as its own loader reads from the fixed files holding the same bytes.
+- [ ] 3.4 Verify the section: 3.1–3.3's suites pass, `make check-architecture` passes,
+  and `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; the storefronts' loading from their fixed files is exercised by every
+  lane, unchanged.
+
+## 4. The install machinery and its custody
+
+Delivers, in `core/storefront`, the provider-neutral lifecycle of an installation: the
+explicit inputs and their refusals before the start, the overlay merge with the ownership
+mark, the per-operation backup, the guarded rollback, the write-ahead state record with its
+phases and lapse rules, the client key and device code custody, and the judgement of manual
+values over the resolved configuration (D1, D8, D12; `seller-connection`, "Issued
+credentials are installed into the existing secret overlay only", "A manually owned value
+is never overwritten silently", "An interrupted connection resumes from its state record").
+Touches `core/storefront` only: new modules under `core/storefront/src/core_storefront/connection/`.
+
+- [ ] 4.1 Explicit inputs and refusals before the start (D1): `--config`,
+  `--secrets-file` and the credential (`[Identity] credential_file` or
+  `--credential-file`); refuse, naming each, an unreadable configuration, an overlay or a
+  directory beside it the CLI cannot write, and any path-valued setting the run reads, such
+  as a `ca_bundle_path`, that names no readable file where the CLI runs. Verify with unit
+  tests of each refusal, each changing nothing.
+- [ ] 4.2 The overlay merge (D1): with `tomlkit`, write only the connection's values —
+  `[registry.auth]` entries, `[Settlement.arkhai_payments].api_key`, the matching
+  `[[DisputeCredential]]`'s `api_key`, and `[StorefrontConnection.installed]` with its
+  `owns` digests — keeping every other value and comment; create a missing overlay
+  exclusively at 0600 with no backup; otherwise write `<overlay>.<connection>.bak` through
+  3.1; refuse a new operation while another connection's backup exists, naming it. Verify
+  with unit tests: first installation, an existing overlay with a wallet key and comments
+  kept byte-for-byte, another operation's backup refusing, and no secret in any output.
+- [ ] 4.3 The ownership mark and the judgement of manual values (D12): build the candidate
+  overlay in memory, resolve it through 3.3 with the public file and the environment, and
+  refuse, naming the setting, its layer and its form, never its value: a failed validation
+  (an `api_key` beside a public `api_key_env`); a credential already stated in another
+  layer or form (a public `[[DisputeCredential]]` for the same authority); a list the
+  overlay would drop from a lower layer; and an overlay value with no matching `owns` entry
+  unless `--replace-manual`, whose old value goes to the backup. Verify with unit tests of
+  each refusal and of a listed value whose digest matches, one the seller changed, and one
+  not listed.
+- [ ] 4.4 The guarded rollback (D1): compare the overlay with the digest the state record
+  keeps; on a match restore the backup through 3.1's no-backup mode, or remove a created
+  file through 3.2; on a difference roll nothing back, keep the backup, report the conflict
+  naming the overlay, the backup and the connection's values, exit non-zero and leave the
+  phase. Verify with unit tests: an unchanged overlay restored with no other backup, a
+  created file removed, an edited overlay refused with its backup kept.
+- [ ] 4.5 The write-ahead state record and custody (D8): an owner-only JSON record beside
+  the overlay with the connection id, service origin, environment, case, registries,
+  `replaces`, phase (`starting`, `started`, `redeeming`, `installed`, `acknowledging`,
+  `acknowledged`, `verifying`, `verified`, `disconnecting`), the request in flight (its
+  request id and canonical body, written atomically before it is sent), the written digest
+  and whether the file was created; the client key generated exclusively as an owner-only
+  `secret_file.v1` credential and the device code in its own owner-only file, both deleted
+  at `verified` or the connection's end. The resume rules are a pure function of the record
+  and the provider's answer: `starting` resumes as a new connection; `started` keeps
+  polling and ends only on the provider's answer; past the window, `redeeming` or
+  `installed` with no acknowledgement sent lapses and rolls back; an acknowledgement in
+  flight is re-sent as its exact retry; `acknowledged` and `verifying` never lapse;
+  `disconnecting` re-sends its disconnect; the case is kept. Verify with unit tests of the
+  record's atomic writes and modes and of every resume rule, with an injected clock.
+- [ ] 4.6 Verify the section: 4.1–4.5's suites pass, `make check-architecture` passes,
+  and `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; the lifecycle runs only through the CLI, proven at application
+  integration in section 8 (D15).
+
+## 5. `check`, read-only when run bare
+
+Delivers `check` in both seller CLIs through a checks port, read-only when run bare, with
+the check vocabulary and `not_run` for a check not supplied (D9, D11; `seller-connection`,
+"Readiness is checked without writing and reported as the storefront's claim", its bare
+cases; "A registry write key is verified without a write"). The `--report` write is
+section 11's. Touches `core/storefront`, `core/registry-client`, and both seller CLIs.
+
+- [ ] 5.1 The checks port in `core_storefront/connection/checks.py`: each check name
+  (`payments`, `mediation`, `settlement`, `registry_write`, `endpoint`, `payout`) maps to an
+  operation returning its name, `ok`, `failed` or `not_run`, its code and action, and no
+  secret; a check not supplied, or not applicable, is `not_run`. The JSON document carries
+  every check and a `report` entry, `not_requested` when run bare; exit 1 on any failed
+  check. Verify with unit tests of the document, the vocabulary and `not_run`.
+- [ ] 5.2 The `registry_write` check: a typed call of section 1's route in
+  `core/registry-client`, its 401 and 403 told apart from an unknown route (reported
+  `installed`, naming the registry) and from any other failure (D2's table, D3). Verify
+  with library integration cases against the composed registry in both write-key modes.
+- [ ] 5.3 Register `check` in `market-storefront`
+  (`domains/vms/storefront/src/market_storefront/cli.py`) and `bare-metal-storefront`
+  (`arkhai_bare_metal_storefront/cli.py`), each composition supplying the adapters over
+  the calls its CLI already makes — the Payments and Mediation access checks, the
+  settlement preflight, the endpoint's reachability — and payout status as `not_run` until
+  section 9. Verify with application integration cases in both CLIs: an `introductions`
+  storefront's `payments`, `mediation` and `payout` `not_run`; a refused Payments check
+  exiting 1 with no credential printed; a composition supplying no Mediation check
+  reporting it `not_run`; and nothing written anywhere.
+- [ ] 5.4 Verify the section: 5.1–5.3's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; the existing `check-payments` and `check-mediation` commands are
+  unchanged.
+
+## 6. The VM Compose stack's secret overlay
+
+Delivers the secret overlay's read-only mount for the VM Compose seller's storefront, from
+a gitignored copy of a committed `.example` (D1, D14). Touches `compose/seller.yml`, the
+stack's configuration directory and `.gitignore`.
+
+- [ ] 6.1 Commit `storefront.secrets.toml.example` beside the stack's configuration,
+  naming every field the overlay may hold, with no value; gitignore its copy; mount the
+  copy read-only at `/etc/arkhai/storefront.secrets.toml` in `compose/seller.yml` through a
+  long-form bind with `create_host_path: false`, its source a variable that must be set
+  (`${SELLER_SECRETS_FILE:?…}`, as `SELLER_IDENTITY_CREDENTIAL_FILE` is), so a missing
+  variable or file refuses the stack's start naming it and never mounts an empty
+  directory. Verify with a static configuration test rendering `docker compose config`:
+  the mount is read-only, a missing variable is refused naming it, and the `.example`
+  holds no value.
+- [ ] 6.2 Verify the stack's storefront reads the mounted overlay: an integration case
+  starting the stack's storefront service alone, with a synthetic overlay holding an
+  installed marker and the stack's other services absent or doubled, reads its status
+  through the administrator client and finds the connection id. It starts no VM.
+- [ ] 6.3 Verify the section: 6.1–6.2's tests pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; the pipeline's lanes do not run `compose/seller.yml`.
+
+## 7. The connection service's client kit
+
+Delivers `kit/storefront-connection-client` (distribution
+`arkhai-kit-storefront-connection-client`, import `market_storefront_connection_client`):
+the vendored contract, the seller-services verifier, and the connection service's client
+(D4, D7, D11; `seller-connection`, "The connection service is found from a configured,
+signed document", "The provider's wire is held to its published fixture"). Waits for the
+provider's reviewed publication.
+
+- [ ] 7.1 Identify the provider's reviewed publication — its version and the revision it
+  was reviewed at — and vendor its schema and vectors under
+  `kit/storefront-connection-client/src/market_storefront_connection_client/contract_data/`,
+  with its publication record, as `kit/arkhai-payments` vendors Payments'. Where it differs
+  from the contract `design.md`'s Context states on a route, a field, a retry rule or the
+  window, stop: it is a design question. Verify a contract test holds the vendored files to
+  their recorded digests.
+- [ ] 7.2 Create the package, its `pyproject.toml`, its entry in
+  `docs/development/ARCHITECTURE.toml` as a thin client kit scoped to nothing, and its
+  place in the workspace and locks (`make lock`). Verify `make check-architecture` and
+  `make check-packaging` pass.
+- [ ] 7.3 The seller-services verifier: accept the document only when its signature
+  verifies under a configured directory principal, it is within its validity, and its
+  environment is the configured one; take the `storefront-connection` entry's origin,
+  verification URI and principals and the `payments` entry when present; ignore unknown
+  services. Verify with unit tests from the vendored vectors: a valid document, another
+  environment, another signer, an expired document, an unknown service ignored.
+- [ ] 7.4 The client: each route signed through `kit/identity`'s version 3 request profile
+  as `Market-Role: seller` with the service principal as audience, the
+  `Storefront-Client-Proof` header on redeem and acknowledge, every answer verified under
+  the version 3 response profile and refused past its `validUntil`, each refusal typed.
+  Verify with contract tests replaying every vendored vector — signed requests, responses,
+  client proofs and refusals — and no test framing or signing a provider message itself.
+- [ ] 7.5 Verify the section: 7.1–7.4's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; no lane runs the connection service, and none is owed (D15).
+
+## 8. `connect`, `verify`, replace and `disconnect`
+
+Delivers the connection lifecycle in both CLIs over sections 4 and 7: start, poll and
+redeem, install, the `installed` acknowledgement, `verify` with its administrator-signed
+status read and the definitive-failure table, replace, and `disconnect` with its named
+target and preview (D2, D5, D8, D10, D12, D13; `seller-connection`, every requirement but
+the `--report` write). Touches `core/storefront` and both seller CLIs, and adds the
+connection service's double under `core/storefront/tests/`.
+
+- [ ] 8.1 Build the connection service's double from the vendored vectors only (D4, D15),
+  answering each route as the provider's table in `design.md` says, with controls for
+  approval, denial, expiry, a lost reply, the window, and an unanswered request.
+- [ ] 8.2 `connect`: discovery (7.3), the refusals before the start (4.1, 4.3), the `paid`
+  refusal without the signed `payments` entry and of a configured origin other than the
+  signed one (D5), the start with a fresh client key, the user code and verification URI
+  printed and nothing secret, polling, redeem, install (4.2), the checks (5), and the
+  `installed` acknowledgement, every request written ahead (4.5). `connect --resume`
+  continues by 4.5's rules.
+- [ ] 8.3 `connect verify`: the status read through the administrator client, refused
+  before contacting anything without an administrator identity; `verified` only when the
+  status names this connection and every check passes; a definitive failure as D2's table
+  defines it rolls back (4.4), restoring a replacement's predecessor first, then writes and
+  sends the disconnect (`disconnecting`), its report telling the seller to restart where
+  status named the connection; every other failure changes nothing and leaves `verifying`.
+- [ ] 8.4 `connect --replace` (D10): `replaces` the current connection, installs over its
+  values with the operation's backup, and rolls back on a check failing before `installed`.
+- [ ] 8.5 `disconnect --connection <id>` (D10): refused without `--connection` or with an
+  id the marker does not name; a preview without `--apply`; with `--apply` the signed
+  disconnect first, then removal of only the values whose `owns` digest still matches,
+  naming any the seller changed; nothing local changes when the service is unreachable.
+- [ ] 8.6 Register `connect` (with `verify`) and `disconnect` in both CLIs.
+- [ ] 8.7 Verify 8.1–8.6 with application integration cases in both CLIs against the
+  double, with VM and bare-metal fixtures, as D15 lists them: missing, expired and denied
+  approval; a `started` operation resumed after more than ten minutes that keeps polling
+  and reports the provider's expiry; an interrupted start; a lost redeem reply; an
+  interrupted install; a lost acknowledgement; a resume past the window before `installed`;
+  a lost `installed` reply resumed past the window; a lost `verified` reply; a resume in
+  `verifying` past the window; a definitive failure after `installed` rolled back then
+  disconnected, telling the seller to restart; an unknown check result, a Payments 500 and
+  a wrong-account 403 at `verify` each changing nothing; a disconnect resumed after no
+  answer; a rollback after the seller edited the overlay; a duplicate acknowledgement; a
+  failed replacement; an unreadable configuration, an unwritable overlay and an
+  unresolvable `ca_bundle_path`, each refused before the start; a chart seller's rendered
+  `storefront.json` as `--config`; `verify` with no administrator identity refused and an
+  unlisted storefront principal answered 403; a bare `disconnect` and a mismatched
+  `--connection` changing nothing; `disconnect --connection <id> --apply`; a `paid`
+  connect refused without the signed `payments` entry; and, after every case, no listing
+  written to any registry (D13).
+- [ ] 8.8 Verify the section: 8.7's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none; no lane runs the connection service, and none is owed (D15).
+
+## 9. The payout hold
+
+Delivers the `authority` blocker kind, publication ruling a mechanism out on it, the
+`payout-status-probe` loop supplied by the client kit and registered by both compositions
+for a `paid` marker, and Arkhai payments' readiness reading its last result (D6, D7, D14;
+`settlement-configuration`, "A connected paid storefront holds Arkhai payments on payout
+readiness" and the modified "Readiness blockers state their kind"; `storefront-publication`,
+the modified "A compute candidate with no settlement option yields no listing").
+
+- [ ] 9.1 Add the kind `authority` to the settlement runtime's blocker kinds
+  (`kit/settlement-runtime/src/market_settlement_runtime/`), reported by status; and rule a
+  mechanism out on it in publication's classification, as a configuration blocker is
+  (the compute storefronts' no-settlement-option classification in `kit/capacity-publication`
+  or `core/storefront`, wherever it reads blocker kinds). Verify with unit tests: an
+  `authority` blocker rules its mechanism out; a `reachability` one still holds.
+- [ ] 9.2 The probe in the client kit: each step resolves the service through 7.3 (keeping
+  a verified document until its validity ends), requests payout status signed by the
+  storefront's principal with every call bounded by `payout_probe_timeout_seconds`,
+  verifies the answer, and keeps it with the instant taken from an injected clock; the
+  timer steps once per `payout_probe_interval_seconds` and a timeout plus
+  `payout_clock_margin_seconds` before a held `ready` stops being trusted, never sooner
+  than one interval after the last step. Verify with unit tests on an injected clock: the
+  schedule, the floor, and every result kind.
+- [ ] 9.3 Arkhai payments readiness reads the probe's last result through the readiness
+  resources (`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`), calls
+  nothing, and states `payout_not_ready`'s kind by cause as D6's table gives it, with the
+  short-validity `reachability` code; no marker or `introductions` reads nothing.
+- [ ] 9.4 Register `payout-status-probe` in both compositions only for a `paid` marker
+  (`market_storefront/lifecycle_steps.py`, `arkhai_bare_metal_storefront/lifecycle_steps.py`),
+  with the pause and explicit step every storefront loop has, and hand its last result to
+  readiness.
+- [ ] 9.5 Verify 9.2–9.4 with integration cases in both storefronts, with an injected
+  clock and explicit steps, as D15 lists them: pending to ready; ready to expired, read as
+  `reachability` with the loops held or not; a `ready` expired by the margin; a renewal
+  completing before trust ends; a `ready` shorter than the timeout and twice the margin
+  (no step sooner than one interval, the short-validity code); an outage to recovery with
+  the preflight calling nothing; a `paid` marker, an `introductions` marker, no marker and
+  an unresolvable document; a published paid-only listing closing on `pending` and held
+  when the service stops answering, contact options still publishing.
+- [ ] 9.6 Verify the section: 9.1–9.5's suites pass, `make check-architecture` passes, and
+  `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
+  End-to-end: `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase` and
+  `e2e_credits_payment_deal` exercise Arkhai payments readiness for storefronts with no
+  connection, which must be unchanged; none exercises the hold, and none is owed (D15).
+
+## 10. The acceptance gate
+
+Delivers the refusal of an Arkhai payments acceptance without a current `ready` status, as
+a typed retryable refusal answered 503 `payout_not_ready` (D6; `settlement-configuration`,
+"A connected paid storefront accepts no Arkhai payments deal without current payout
+readiness").
+
+- [ ] 10.1 Add the retryable refusal beside `NegotiationUnavailableError` in
+  `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`; answer it 503 with
+  `error` `payout_not_ready`, the deal's mechanism and the hint, the negotiation left open,
+  in the VM `controllers/negotiate_controller.py` and the bare-metal `api.py`; classify it
+  in `core/storefront-client` as retryable by a new acceptance request.
+- [ ] 10.2 Each composition's acceptance hook reads the probe's last result synchronously
+  and raises the refusal for an Arkhai payments deal without a trusted `ready`, a signed
+  `pending` and an unknown status alike; every other mechanism and every storefront without
+  a `paid` marker unchanged.
+- [ ] 10.3 Verify with integration cases in both storefronts: a held listing's paid
+  acceptance refused during an outage; `pending` answered exactly as unknown; after a step
+  reads a fresh `ready`, an exact retry answered the same recorded 503 while a new request
+  is accepted; an expired `ready` refused; a storefront with no connection unchanged; and
+  the storefront client's classification.
+- [ ] 10.4 Verify the section: 10.3's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: `e2e_vm_payment_purchase`, `e2e_buy` and `e2e_bare_metal_deal` exercise
+  acceptance at storefronts with no connection, unchanged; none exercises the refusal, and
+  none is owed (D15).
+
+## 11. `check --report`
+
+Delivers the report of `check`'s result as the storefront's claim, its one write, and the
+payout check through the probe (D9; `seller-connection`, "Readiness is checked without
+writing and reported as the storefront's claim").
+
+- [ ] 11.1 With `--report`, for a connected storefront, send the result as
+  `arkhai.storefront-connection-checks.v1` through 7.4's client; `report` is `sent`,
+  `failed` with its code, or `not_run` with no connection; exit 1 on a failed report,
+  printing every check. Supply the `payout` check from 9.2's probe run once. Verify with
+  application integration cases in both CLIs against 8.1's double: an `introductions`
+  storefront's report sent with `payments`, `mediation` and `payout` `not_run`; a bare
+  `check` sending nothing; a report refused or unanswered with every check printed.
+- [ ] 11.2 Verify the section: 11.1's suites pass, and `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none, and none is owed (D15).
+
+## 12. The seller documents
+
+Delivers the seller's procedures for connecting (D1, D9, D10, D14), written once the
+behaviour is proven.
+
+- [ ] 12.1 `docs/seller-quickstart.md`, "2. Configure", and
+  `docs/bare-metal-seller-quickstart.md`, "Prepare service credentials": the
+  `[StorefrontConnection]` section; where the CLI runs in each deployment — the one-off
+  `docker compose run --rm` mounting the overlay writable, and for the chart the export of
+  the Secrets' files, the release's rendered `storefront.json` as `--config`, the one-off
+  `docker run` of the release's image and loading the written overlay back into its Secret;
+  `connect`, the restart, `connect verify`, `check --report` as the seller's reporting
+  step, replace and `disconnect --connection <id> --apply`; and, for the VM Compose stack,
+  creating the overlay from its `.example` and setting `SELLER_SECRETS_FILE`, which an
+  operator updating the stack must do. Verify every command they give against 8.7's and
+  11.1's cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
+- [ ] 12.2 Verify the section: `change-workflow run pre-commit
+  connect-compute-storefront-cli` reports no failure.
+  End-to-end: none.
+
+## 13. Closeout
+
+- [ ] 13.1 Comment hygiene: run `make check-comment-hygiene` over the change's diff and
+  remove any comment that narrates the change or names a task, section or decision.
+- [ ] 13.2 Import placement: confirm every import the change added is at module level, or
+  name the reason for each that is not.
+- [ ] 13.3 Documentation compliance: re-check D1–D16 against `openspec/README.md`'s
+  "Documentation placement" and each destination below.
+- [ ] 13.4 Narrative compression: shorten the completed tasks' notes to final behaviour.
+- [ ] 13.5 Roadmap currency: no goal or gap row of `docs/development/ROADMAP.md` names this
+  change; confirm none should, or record what it closes.
+- [ ] 13.6 Campaign index currency: update this change's row in
+  `openspec/changes/README.md` (no campaign) to the closeout's state, and run `make
+  check-change-index`.
+- [ ] 13.7 Packaging (`openspec/README.md`, "Packaging"): run `make check-packaging` and
+  resolve every failure, then `make check-architecture-change
+  CHANGE=connect-compute-storefront-cli`, which must find no exception row this change
+  owns.
+- [ ] 13.8 End-to-end pipeline (`openspec/README.md`, "End-to-end pipeline"): record the
+  pipeline run the latest passing validation gathered, its result, and the scenarios named
+  on the sections' `End-to-end:` lines.
+- [ ] 13.9 Promotion: write the design-promotion record and promote each decision to its
+  destination, then run `make check-spec-index CHANGE=connect-compute-storefront-cli`:
+  - D1, D2, D5, D8, D9, D10, D12, D13: `openspec/specs/seller-connection/spec.md`, written by
+    the archive from the delta.
+  - D1, D2, D4, D8, D11: the capability's new companion, an `architecture.md` beside that
+    `spec.md` — sections on the overlay installation and its rollback, the two-phase
+    acknowledgement, the vendored fixture, the state record, and the placement;
+    `openspec/specs/README.md` gains the capability's row, naming its spec and companion.
+  - D7: a new `configuration.md` beside that `spec.md`, the `[StorefrontConnection]` section
+    with every key and default.
+  - D3: `openspec/specs/registry-discovery/spec.md` (the archive) and its
+    `architecture.md`, "Write admission".
+  - D6: `openspec/specs/settlement-configuration/spec.md` (the archive), its
+    `configuration.md` (the probe's settings and `payout_not_ready`), and its
+    `architecture.md`, "Readiness, publication, and selection" (the `authority` kind and the
+    probe beside the chain probe); `openspec/specs/storefront-publication/spec.md` (the
+    archive) and its `architecture.md`, "Holding or closing a listing the storefront cannot
+    fully derive".
+  - D11: `docs/development/ARCHITECTURE.md`, "Kit areas", the client kit among the thin
+    client kits.
+  - D15: `docs/development/TESTING.md`, "Private Service Dependencies", the connection
+    service's double.
+  - D9, D10 and D1's procedures are already in the seller quickstarts (12.1).
+  - D14, D16: no permanent destination.
+- [ ] 13.10 Guidance placement: the change adds no guidance; run `make check-guidance`.
+- [ ] 13.11 Documentation citations: run `make check-doc-citations
+  CHANGE=connect-compute-storefront-cli` and resolve every citation it reports.
+- [ ] 13.12 Archival: `change-workflow openspec archive connect-compute-storefront-cli`,
+  merging the `seller-connection`, `registry-discovery`, `settlement-configuration` and
+  `storefront-publication` deltas, and confirm strict validation passes.
