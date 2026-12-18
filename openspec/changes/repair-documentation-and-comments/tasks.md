@@ -275,7 +275,7 @@ seven D1 adds (`deployment-state` two, `negotiation-protocol`, `registry-discove
 `site-capacity`, `storefront-publication` and `test-compatibility` companions). No draft
 patch exists for this section.
 
-- [ ] 4.1 Run D1's search 1 at `HEAD`: `git grep -n -i -e 'was rejected' -e 'were rejected'
+- [x] 4.1 Run D1's search 1 at `HEAD`: `git grep -n -i -e 'was rejected' -e 'were rejected'
   -e 'was considered' -e 'we chose' -e 'stay rejected' -- openspec/specs docs
   AGENTS.md`. Restate each history hit as a fact about the system as it stands, keeping
   the constraint, invariant or compatibility behaviour it carried and naming an option
@@ -285,11 +285,58 @@ patch exists for this section.
   `resource-pool-management/spec.md`'s "an unupgraded producer whose alias were
   rejected", which describes behaviour, and `documentation.md`'s statement of the rule.
   The settlement-servicing passage is 3.4's.
-- [ ] 4.2 Verification point. The search rerun lists only the two hits 4.1 leaves; `git
+  Done: at `af84efcc3` the search listed 47 lines, 45 of them history in 15 files
+  (`buyer-orchestration` 4, `compute-delivery` 1, `deployment-state` 3, `eventing` 10
+  lines in 8 passages, `frp-grant-admission` 1, `introduction-delivery` 1,
+  `market-change-workflow`'s README 3, `marketplace-identity` 3, `negotiation-protocol`
+  3, `physical-provisioning` 4, `registry-discovery` 2, `resource-pool-management` 2,
+  `site-capacity` 5 lines in 4 passages, `storefront-publication` 2,
+  `test-compatibility` 1). Restated, besides, are the same phrases where a line break
+  splits them, which the line-wise grep cannot see: `eventing`'s "No routing at all
+  was / rejected", `physical-provisioning`'s "Seeding only an empty registry was /
+  rejected", `resource-pool-management`'s "A provider-default service setting was /
+  rejected" and `site-capacity`'s "an eligibility column … was / rejected" (a
+  multi-line search of the same phrases finds no other but `documentation.md`'s).
+  Each states the option the system does not take with the reason it carried, as the
+  owner directed ("A resume does not derive against the listing as the registry serves
+  it at the resume: that would add a registry read…"); none was removed. A subagent
+  drafted the restatements in this session; each was read against its paragraph here,
+  and two reworded (`marketplace-identity`'s clock-advance exemption,
+  `market-change-workflow`'s `--locked` sentence). The section's fresh-context check
+  then found three restatements that changed meaning, all corrected:
+  `buyer-orchestration`'s waivers (the `--allow-unprotected-terms` shorthand does set
+  all four, so the passage says each refusal is waived on its own rather than only by
+  one blanket waiver), `introduction-delivery`'s reason, which had been reversed, and
+  the clock-advance exemption, narrowed to a signed administrator surface since the
+  registry and the doubles advance through bearer routes; and `eventing`'s hook-row
+  expiry, restated as a hook row's expiry never taking a delivery with it. It also
+  found negated "which would" clauses reading backwards (`eventing`, `site-capacity`,
+  `test-compatibility`, `storefront-publication`, `marketplace-identity`) and four
+  ambiguous sentences (`eventing`'s routes, `negotiation-protocol`'s inventory,
+  `physical-provisioning`'s startup document, `market-change-workflow`'s metrics
+  source), all reworded.
+  Left for closeout's later-pass row (7.6), found only by judgement and outside D1's
+  phrases: `site-capacity/architecture.md`'s "Two simpler designs were considered and
+  rejected" and "The alternatives each left capacity with more than one authority";
+  `deployment-state/architecture.md`'s "A last-ID check, which this replaces";
+  `market-change-workflow/README.md`'s account of agents' uv releases rewriting each
+  other's locks; `site-capacity`'s "already close", "no longer enabled" and "the
+  ledger already mixes the two"; `storefront-publication`'s "an override cannot yet
+  name the hint listing"; `eventing`'s "a current limitation"; `registry-discovery`'s
+  "earlier locations" and "temporary logic"; `deployment-state`'s "the unversioned
+  bootstrap the storefronts once ran"; and `negotiation-protocol`'s pointer to "a known
+  gap tabled in the campaign index".
+- [x] 4.2 Verification point. The search rerun lists only the two hits 4.1 leaves; `git
   diff --stat` touches only companions, guidance and description documents; `make
   check-doc-citations`, `make check-guidance` and `change-workflow run pre-commit
   repair-documentation-and-comments` pass. No suite covers this prose. End-to-end: none;
   none is owed.
+  Done: the rerun lists only `docs/guidance/engineering/documentation.md:54` and
+  `openspec/specs/resource-pool-management/spec.md:180`; `git diff --stat` touches 14
+  architecture companions and `market-change-workflow`'s README, all capability
+  guidance under `openspec/specs/`, and no description document; `make
+  check-doc-citations`, `make check-guidance` and `change-workflow run pre-commit`
+  pass. End-to-end: none, as planned.
 
 ## 5. Rewrite history comments and pointer-only docstrings
 

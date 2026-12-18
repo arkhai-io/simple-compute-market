@@ -73,11 +73,11 @@ only `host_id`s, which declarations already carry, and no connection information
 This is the shape the release guard and the host pool-change hooks already have: a
 narrow interface a lower layer defines without naming the upper one. A composition
 can supply it only where hosts share the ledger's database, which holds for every
-host-delivering provider, since all run inside the compute provisioning service. A
-site-side copy, such as an eligibility column a host hook keeps current, was
-rejected: it is a second copy of a host fact that drifts wherever a write path misses
-the hook. So was reading the set before the decision and passing it in, which lets a
-disable commit between the read and the decision. A composition that supplies a host
+host-delivering provider, since all run inside the compute provisioning service. The
+site keeps no copy of its own, such as an eligibility column a host hook would keep current:
+it would be a second copy of a host fact that drifts wherever a write path misses the
+hook. Nor is the set read before the decision and passed in, which would let a disable
+commit between the read and the decision. A composition that supplies a host
 requirement but no report treats every named host as usable; one that supplies no
 requirement, as API credits does, applies no host rule.
 
@@ -117,11 +117,12 @@ host-agnostic, and only a pool stating a number resolves a deadline
 ([resource-pool management, "Ownership boundary"](../resource-pool-management/architecture.md#ownership-boundary)).
 `kit/site` imports and declares neither pool distribution, which its boundary test,
 `kit/site/tests/unit/test_import_boundaries.py`, holds, since the layer and scope rules
-cannot see an edge between two kits of empty scope. Sanctioning the edge by amending
-the kit-area order was rejected: it would retire the rule that authorities build on
-the foundation alone, and leave each new fact half a row read and half an injected
-value. A port method per fact was rejected because it moves the site's admission rules
-into the reader, and a raw row view because it keeps the site interpreting pool tags.
+cannot see an edge between two kits of empty scope. The kit-area order does not
+sanction the edge, since amending it to do so would retire the rule that authorities
+build on the foundation alone, and leave each new fact half a row read and half an
+injected value. Nor does the port have a method per fact, which would move the site's
+admission rules into the reader, or a raw row view, which would keep the site
+interpreting pool tags.
 
 Projected `enabled` follows admission. A storefront mirrors admission's constraints
 from its projections only to avoid committing to what admission will refuse, so
@@ -129,10 +130,10 @@ the projection states what admission enforces: a declaration's projected `enable
 is its own `enabled` and a usable host. Storefronts already close a disabled
 source's listings and reopen them under their original identities when it returns,
 and their inventory guard refuses a listing whose declaration is no longer enabled,
-so no storefront, wire shape, or event changes for it. An additive per-member field
-such as `host_enabled` was rejected, since no consumer needs the distinction and
-every consumer would have to learn it; so was omitting such a declaration from the
-projections, which would hide it from consumers for no gain. The operator's own
+so no storefront, wire shape, or event changes for it. No additive per-member field
+such as `host_enabled` carries the host's part, since no consumer needs the
+distinction and every consumer would have to learn it; nor do the projections omit
+such a declaration, since omitting it would hide it from consumers for no gain. The operator's own
 listing keeps each declaration's stored `enabled`, so an operator sees what they
 declared.
 
@@ -151,8 +152,8 @@ them, is judged to deliver, so wherever it needs a host the host rule applies ra
 than being skipped: its declarations are offered enabled only with a usable host.
 Admission refuses them whatever their host, since such a pool delivers no mode it can
 read, so the offered read can show enabled a declaration that admission refuses.
-Applying the rule in each projection builder instead was rejected: it calls the rule
-from two places and reads hosts in a session apart from the declarations. This makes
+The ledger applies the rule rather than each projection builder, which would call the
+rule from two places and read hosts in a session apart from the declarations. This makes
 the ledger hold projection logic beside its records; a ledger would better be closer
 to a raw data structure, with projection logic kept apart from it, but the ledger
 already mixes the two, and separating them is a change of its own.
@@ -315,7 +316,7 @@ Capacity events are anonymous availability changes. Broadcasting deal context wo
 
 Revisions make missed events detectable. A consumer that sees a gap refreshes a complete snapshot rather than attempting to infer unknown intermediate deltas. Reconciliation reacts to every capacity change, not only changes caused by the local storefront.
 
-A change of a host's state — enabling, disabling, or registering it — changes what the site offers without recording a capacity event or advancing the capacity version, as enabling or disabling a pool does. Projection revisions and digests are computed when a projection is read, so a projection whose contents the change alters advances its revision and digest at its next read, and a storefront sees it at its next projection poll; registering a host no declaration names alters neither projection. Source-publication reconciliation then closes or reopens the listings. Admission refuses at once, so the residual is one poll interval in which a listing is advertised that fails reservation in the ordinary capacity class. A hook having the ledger emit a delta from inside each host write was rejected: a hook on every host write path for a gain of one poll interval.
+A change of a host's state — enabling, disabling, or registering it — changes what the site offers without recording a capacity event or advancing the capacity version, as enabling or disabling a pool does. Projection revisions and digests are computed when a projection is read, so a projection whose contents the change alters advances its revision and digest at its next read, and a storefront sees it at its next projection poll; registering a host no declaration names alters neither projection. Source-publication reconciliation then closes or reopens the listings. Admission refuses at once, so the residual is one poll interval in which a listing is advertised that fails reservation in the ordinary capacity class. The ledger emits no delta from inside each host write: that would need a hook on every host write path for a gain of one poll interval.
 
 ## Routing identity
 

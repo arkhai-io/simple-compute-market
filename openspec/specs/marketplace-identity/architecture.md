@@ -179,9 +179,10 @@ sets, its origin as far ahead as its `created`. Everything else about that reque
 verified as for every request, its request-ID reservation included; under frozen,
 forward-only time an exact retry runs again under the route's `RERUN` declaration and
 changes nothing once its instant is reached, and a setting naming an instant earlier
-than the source's is refused. Signing at one instant and verifying at another with a
-per-call clock in the caller, advancing in steps within the skew, and a bearer control
-token on a signed administrator surface were rejected.
+than the source's is refused. On a signed administrator surface, an advance across the
+skew goes through this exemption alone: no caller signs at one instant and verifies at another with a per-call clock of
+its own, no harness advances in steps within the skew, and no signed administrator
+surface takes a bearer control token.
 
 Version 2 — `arkhai.market-request-signature.v2` and its response profile, a
 domain-separated, length-delimited canonical byte sequence over a canonical JSON body
@@ -943,11 +944,11 @@ and work needing no account does not wait on that service. A refused write's out
 is recorded under its request ID, so a replacement goes under a new one. Leaving the
 certificate out costs only the sender, but for one case: a banned account could
 present as its bare principal, and since each account holds exactly one key, a deny of
-the account denies that principal too. Failing every request when no certificate can
-be had, failing only the operations a client marks as granted to accounts, and
-attaching only on such operations were rejected: the first stops reads with the
-account service, and the others put a copy of each authority's route policy in the
-client or make authenticating who signed route-specific.
+the account denies that principal too. The client neither fails every request when
+no certificate can be had, nor fails only the operations it marks as granted to
+accounts, nor attaches a certificate only on such operations: the first would stop
+reads with the account service, and the others would put a copy of each authority's
+route policy in the client or make authenticating who signed route-specific.
 
 ## Protocol ownership
 
@@ -961,9 +962,9 @@ Three surfaces are the market's own: the writeback exchange, `Market-Account` an
 covered position, and the refusal codes `account_certificate_refused` and the
 registry's `admission_required`. Every standard part runs on an existing library —
 Authlib for the OAuth client, `joserfc` for EdDSA, JWK thumbprints and the JWS — and
-nothing is a cryptographic construction of the market's own; an issuance protocol of
-the account service's own was rejected as one the double and the hosted service would
-share as the market's invention.
+nothing is a cryptographic construction of the market's own; the account service has
+no issuance protocol of its own, since the double and the hosted service would share
+one as the market's invention.
 
 ## Related contracts
 
