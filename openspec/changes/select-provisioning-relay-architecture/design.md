@@ -239,6 +239,22 @@ absent host or relay, a malformed response, an unmappable baseline, unknown leas
 evidence, or an older service lacking a read refuses. A host on which nothing of the
 client is installed is initialization, which restarts nothing and needs no window.
 
+**Relay preparation reads its own relay.** `relay-server` has no host and no client
+baseline: it makes D14's relay read for the relay id its operator names, bound to the
+frps it prepares. It acts only when the returned id is the one it asked, the relay's
+`relay_port` equals its `frp_server_port`, and that relay and every other recorded
+relay sharing its `relay_addr` and `relay_port` read `drained: true` — a drained
+record cannot vouch for a server another record still allocates on. It reads again as
+the last task before frps is placed or restarted, refusing when the drain no longer
+holds, and once after the effect, reporting a drain lifted or a lease taken during
+it. An absent relay, a malformed response, an unavailable service, or an older
+service lacking `drained` refuses. A relay host on which nothing of frps is installed
+— prepared before or after its registration — is initialization, which restarts
+nothing and needs no window or read. The window is held as the host's is: for the
+whole of preparation its custodian enables no relay record sharing the endpoint. A
+relay registered with several operators' services needs every operator's drain, as
+`docs/seller-frp-setup.md` already says; one service cannot read another's.
+
 There is no exception for a unit that appears unhealthy: a crash-looping client's own
 admin API cannot answer, so the read is the service's. The read is made again as the
 last task before the binary is placed or the unit restarted; if it cannot prove the
@@ -537,24 +553,45 @@ Real qualification stays separate from this change's evidence.
 Preparation follows "An operational command changes nothing when run bare": when it
 finds a restart-causing change, run without `relay_maintenance_window=<host or relay
 id>` it reports what it would restart and why, and refuses. Given the input, it makes
-D3's read for that exact host or relay and acts only when the read proves the window.
-Initialization of a host with nothing of the client on it restarts nothing and needs
-no input.
+D3's read for that exact host or relay — host preparation the `host` read, relay
+preparation the `relay` read (D14) — and acts only when the read proves the window.
+Initialization of a host with nothing of the client on it, or of a relay host with
+nothing of frps on it, restarts nothing and needs no input.
 
 ### D14 — The maintenance read is a console command of the provisioning client distribution
 
-`arkhai-compute-provisioning-client` gains a read-only console command — for example
-`compute-provisioning-maintenance-read --host <id> --relay <id> --installed-relay-addr <addr> --installed-relay-port <port> --credential-file <path>`,
-its name and flags for planning — built on the typed client's host read, relay list
-and relay lease reads, and signed with the operator's own administrator key through
-a credential reference, as administrator commands run from an operator's machine
-since #454. It prints only a JSON verdict carrying the host id, the installed and the
-run's relay ids, and counts per relay (D3). Preparation runs it with `delegate_to: localhost` and
-`no_log`; `relay-server` runs it for the drained read.
+`arkhai-compute-provisioning-client` gains a read-only console command with two
+subcommands, one per authority, each with its own required arguments and its own
+verdict, so no invalid combination can be expressed — for example:
+
+```text
+compute-provisioning-maintenance-read host --host <id> --relay <id> --installed-relay-addr <addr> --installed-relay-port <port> --credential-file <path>
+compute-provisioning-maintenance-read relay --relay <id> --credential-file <path>
+```
+
+its name and flags for planning. Both are built on the typed client's host read,
+relay list and relay lease reads, and signed with the operator's own administrator
+key through a credential reference, as administrator commands run from an operator's
+machine since #454. Each prints only a JSON verdict. `host`'s carries the host id,
+the installed and the run's relay ids, and counts per relay; host preparation runs it.
+`relay`'s carries the relay id, its `relay_addr`, `relay_port`, `enabled`,
+`active_lease_count` and `drained`, and the ids and `drained` of every other recorded
+relay with the same address and port; `relay-server` runs it and checks it as D3
+says. Both run with `delegate_to: localhost` and `no_log`, and refuse on an absent
+host or relay, a malformed response, an unavailable service, or an older service
+lacking a field the verdict needs.
 
 Rejected: the `market` CLI (`core/buyer` would depend on the family's client, against
 the package layers); an unpackaged script under `iac/scripts` (no locked environment
 and no typed contract).
+
+Settled in the second design review's triage (21 F1, alternative A): the relay
+subcommand, its binding to the frps being prepared by id, bind port and shared
+endpoint, its reads before and after the effect, and initialization of a relay host
+with no frps. Rejected there: one command with optional host and baseline inputs
+under an explicit mode (every flag optional, mode-specific validation refusing the
+nonsensical combinations, and a union verdict preparation must check by mode, for
+the same guarantees).
 
 ### D15 — The stability read uses the host diagnostics' vocabulary
 

@@ -78,7 +78,9 @@ fixture and a cleanup procedure.
   gains an ARM64 real-frp gate job.
 - `provisioning/compute/src/compute_provisioning/relays/variables.py` reserves the new
   names; both domains' codec tests.
-- `arkhai-compute-provisioning-client` gains a read-only maintenance read command.
+- `arkhai-compute-provisioning-client` gains a read-only maintenance read command,
+  with a host-scoped subcommand for host preparation and a relay-scoped one for relay
+  preparation.
 - Released behaviour that changes: a grant no longer prepares a never-prepared host,
   and no longer rewrites a changed relay baseline or restarts the client; a
   mismatching override is refused.

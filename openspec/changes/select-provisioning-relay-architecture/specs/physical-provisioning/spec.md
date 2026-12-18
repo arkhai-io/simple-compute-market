@@ -133,7 +133,7 @@ A grant or VM create MUST check the host's buyer-facing client before writing it
 
 ### Requirement: Host preparation restarts a relay service only inside a checked maintenance window
 
-Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. The window is held by that operator for the whole of preparation, with the host's state reconciled before it opens; the service's reads check it and do not hold it. Given the window, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target, bound to the relay the host's client dials now: preparation MUST read the installed baseline's relay address and port on the target, without its token, and the read MUST resolve them to exactly one relay, refusing when none or several match. Preparation MUST act only when the read proves the window: for the buyer-facing client, that the host is disabled, that no active relay lease on any relay names the host, and that every active lease on the installed relay records its host; otherwise, and for every frps restart, that the installed relay, or for frps the relay itself, reports drained. An absent host or relay, a malformed response, an unmappable baseline, or a service lacking a read the check needs MUST refuse. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window; it MUST be made again after the effect, and a window that closed during the effect MUST be reported, naming what changed. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict, the host and relay identities it read, and counts per relay; preparation MUST refuse a result whose identities differ from those it asked about. Initializing a host on which nothing of the client exists restarts nothing and needs no window.
+Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. The window is held by that operator for the whole of preparation, with the host's state reconciled before it opens; the service's reads check it and do not hold it. Given the window, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target. For the buyer-facing client the read is host-scoped and bound to the relay the host's client dials now: preparation MUST read the installed baseline's relay address and port on the target, without its token, and the read MUST resolve them to exactly one relay, refusing when none or several match; preparation MUST act only when the read proves that the host is disabled, that no active relay lease on any relay names the host, and that every active lease on the installed relay records its host, or otherwise that the installed relay reports drained. For frps the read is relay-scoped and needs no host or client baseline: it reads the relay the operator names, and relay preparation MUST act only when the returned relay is the one it asked about, its recorded relay port equals the bind port of the frps being prepared, and that relay and every other recorded relay with the same address and port report drained. An absent host or relay, a malformed response, an unavailable service, an unmappable baseline, or a service lacking a read the check needs MUST refuse. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window; it MUST be made again after the effect, and a window that closed during the effect MUST be reported, naming what changed. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict, the host and relay identities it read, and counts or drain state per relay; preparation MUST refuse a result whose identities differ from those it asked about. Initializing a host on which nothing of the client exists, or a relay host on which nothing of frps exists, restarts nothing and needs no window.
 
 #### Scenario: A recovery is attempted without a window
 
@@ -174,6 +174,26 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 
 - **WHEN** the host is enabled again after the first read and before the binary is placed
 - **THEN** the repeated read refuses, and the binary is neither placed nor the client restarted
+
+#### Scenario: Relay preparation names a drained relay that is not the one it prepares
+
+- **WHEN** relay preparation would restart frps bound to port 7000, and the operator names a drained relay whose recorded relay port is 7001
+- **THEN** it refuses naming the relay and both ports, and frps is neither replaced nor restarted
+
+#### Scenario: Another relay record shares the endpoint
+
+- **WHEN** relay preparation would restart frps, the named relay reads drained, and another recorded relay with the same address and port is not drained
+- **THEN** it refuses naming the other relay, and frps is neither replaced nor restarted
+
+#### Scenario: The relay drain is lifted during the effect
+
+- **WHEN** the relay is enabled again after the read made immediately before frps is restarted and before relay preparation finishes
+- **THEN** relay preparation's read after the effect reports the relay no longer drained, naming the window as closed during the effect
+
+#### Scenario: A relay host with no frps is prepared
+
+- **WHEN** relay preparation runs on a relay host where nothing of frps is installed, before or after the relay is registered
+- **THEN** it installs and starts frps without a maintenance window or a read
 
 #### Scenario: The run's output is inspected
 
