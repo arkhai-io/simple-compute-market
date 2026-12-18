@@ -1,6 +1,7 @@
 """Static role contracts supplement execution tests; they prove asset structure."""
 
 from pathlib import Path
+import re
 import tomllib
 
 import yaml
@@ -27,14 +28,33 @@ def test_roles_have_named_parseable_tasks():
                 assert isinstance(task, dict) and task.get("name"), path
 
 
-def test_pin_is_official_and_platform_map_can_be_overridden():
+def test_the_role_pins_and_the_admission_plugin_pins_agree():
+    pins = yaml.safe_load((ROLES / "frp-binary/files/frp-pins.yml").read_text())
+    tool = ROOT.parents[2] / "tools/frp-grant-admission"
+    plugin = tomllib.loads((tool / "frp-pins.toml").read_text())
+    assert pins["version"] == plugin["version"] == "0.61.1"
+    assert set(pins["archives"]) == set(plugin["archives"]) == {"linux_amd64", "linux_arm64"}
+    for platform, archive in pins["archives"].items():
+        assert set(archive) == {"url", "sha256", "binaries"}, platform
+        assert {key: archive[key] for key in ("url", "sha256")} == plugin["archives"][platform]
+        assert archive["url"] == (
+            f"https://github.com/fatedier/frp/releases/download/v{pins['version']}/"
+            f"frp_{pins['version']}_{platform}.tar.gz"
+        )
+        assert set(archive["binaries"]) == {"frpc", "frps"}, platform
+        for digest in (archive["sha256"], *archive["binaries"].values()):
+            assert re.fullmatch("[0-9a-f]{64}", digest), platform
+    # The tool's README shows the whole pins file as its example.
+    readme = (tool / "README.md").read_text()
+    section = readme.split("## The frp it is tested against", 1)[1]
+    example = section.split("```toml\n", 1)[1].split("```", 1)[0]
+    assert tomllib.loads(example) == plugin
+
+
+def test_the_role_takes_no_pin_from_a_variable():
     defaults = yaml.safe_load((ROLES / "frp-binary/defaults/main.yml").read_text())
-    assert defaults["frp_version"] == "0.61.1"
-    assert defaults["frp_platform"] == "linux_amd64"
-    assert defaults["frp_install_root"] == "/usr/local/lib/frp"
-    plugin = tomllib.loads((ROOT.parents[2] / "tools/frp-grant-admission/frp-pins.toml").read_text())
-    assert defaults["frp_version"] == plugin["version"]
-    assert defaults["frp_archives"]["linux_amd64"] == plugin["archives"]["linux_amd64"]
+    assert defaults == {"frp_install_root": "/usr/local/lib/frp"}
+    assert not (ROLES / "frp-binary/vars").exists()
 
 
 def test_secret_bearing_tasks_are_suppressed():

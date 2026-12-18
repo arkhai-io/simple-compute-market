@@ -428,6 +428,10 @@ version = "0.61.1"
 [archives.linux_amd64]
 url = "https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux_amd64.tar.gz"
 sha256 = "bff260b68ca7b1461182a46c4f34e9709ba32764eed30a15dd94ac97f50a2c40"
+
+[archives.linux_arm64]
+url = "https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux_arm64.tar.gz"
+sha256 = "af6366f2b43920ebfe6235dba6060770399ed1fb18601e5818552bd46a7621f8"
 ```
 
 - `version` is the frp release, for `frps` and `frpc` both.

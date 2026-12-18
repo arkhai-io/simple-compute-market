@@ -1,0 +1,176 @@
+---
+# Detection and preflight, shared by the install entry (main.yml) and the
+# read-only check entry (check.yml). Everything here reads; nothing downloads,
+# writes, starts or restarts, so every refusal leaves the host as it was.
+#
+# Every name these tasks set is frp-binary's own. An operator's -e, and a role or
+# include parameter, outrank set_fact and register, so a value under one of these
+# names from outside the role would silently replace the role's own reading — its
+# pins, the platform it selected, the digest it read. Such a value is refused:
+# any definition at the role's first entry in a play, and, on a later entry, any
+# value that a set_fact cannot replace. frp_binary_entered marks that an entry has
+# completed preflight, since a later entry finds the earlier entry's facts defined.
+# An inventory that defines frp_binary_entered passes the first refusal. Inventory
+# values rank below set_fact, so the clearing task replaces each before the role
+# reads it, and the second refusal catches the command line and role parameters
+# as on any entry.
+- name: Refuse frp-binary's own names defined from outside it
+  ansible.builtin.assert:
+    that:
+      - >-
+        frp_binary_entered is defined or
+        query('ansible.builtin.varnames', '^(frp_binary_entered|frp_pinned_archives|frp_pinned_version|frp_selected_platform|frp_target_uname|frp_binary_digest|frp_binary_verdict|frp_binary_path|frp_workspace|frp_extracted_binary)$')
+        | length == 0
+    fail_msg: >-
+      frp-binary sets
+      {{ query('ansible.builtin.varnames', '^(frp_binary_entered|frp_pinned_archives|frp_pinned_version|frp_selected_platform|frp_target_uname|frp_binary_digest|frp_binary_verdict|frp_binary_path|frp_workspace|frp_extracted_binary)$') | sort | join(', ') }}
+      itself, but they are defined from outside it. frp-binary now selects the
+      official pin for the host's own platform from the pins packaged with it:
+      remove these names, and frp_version, frp_platform and frp_archives, from the
+      inventory or command line, then rerun. Nothing was downloaded, installed,
+      started or restarted.
+
+- name: Clear frp-binary's own names before this entry sets them
+  ansible.builtin.set_fact:
+    frp_binary_entered: frp-binary-unset
+    frp_pinned_archives: frp-binary-unset
+    frp_pinned_version: frp-binary-unset
+    frp_selected_platform: frp-binary-unset
+    frp_target_uname: frp-binary-unset
+    frp_binary_digest: frp-binary-unset
+    frp_binary_verdict: frp-binary-unset
+    frp_binary_path: frp-binary-unset
+    frp_workspace: frp-binary-unset
+    frp_extracted_binary: frp-binary-unset
+
+- name: Refuse frp-binary's own names that the role cannot set
+  ansible.builtin.assert:
+    that:
+      - >-
+        query('ansible.builtin.vars', 'frp_binary_entered', 'frp_pinned_archives', 'frp_pinned_version', 'frp_selected_platform', 'frp_target_uname', 'frp_binary_digest', 'frp_binary_verdict', 'frp_binary_path', 'frp_workspace', 'frp_extracted_binary')
+        | reject('equalto', 'frp-binary-unset') | list | length == 0
+    fail_msg: >-
+      frp-binary sets
+      {{ ['frp_binary_entered', 'frp_pinned_archives', 'frp_pinned_version', 'frp_selected_platform', 'frp_target_uname', 'frp_binary_digest', 'frp_binary_verdict', 'frp_binary_path', 'frp_workspace', 'frp_extracted_binary']
+      | zip(query('ansible.builtin.vars', 'frp_binary_entered', 'frp_pinned_archives', 'frp_pinned_version', 'frp_selected_platform', 'frp_target_uname', 'frp_binary_digest', 'frp_binary_verdict', 'frp_binary_path', 'frp_workspace', 'frp_extracted_binary'))
+      | rejectattr('1', 'equalto', 'frp-binary-unset') | map(attribute='0') | join(', ') }}
+      itself, but they are supplied from outside it, by the command line or a role
+      parameter. frp-binary now selects the official pin for the host's own
+      platform from the pins packaged with it: remove these names, and
+      frp_version, frp_platform and frp_archives, from the inventory or command
+      line, then rerun. Nothing was downloaded, installed, started or restarted.
+
+- name: Require the binary the caller asks for
+  ansible.builtin.assert:
+    that:
+      - frp_binary_name is defined and frp_binary_name in ['frpc', 'frps']
+    fail_msg: frp-binary installs frpc or frps, named by frp_binary_name
+
+# The pins are data packaged in the role, read here and never from a variable,
+# so no inventory or command-line value can replace the reference an override is
+# compared with.
+- name: Read the packaged frp pins
+  ansible.builtin.set_fact:
+    frp_pinned_version: "{{ (lookup('ansible.builtin.file', 'frp-pins.yml') | from_yaml).version | string }}"
+    frp_pinned_archives: "{{ (lookup('ansible.builtin.file', 'frp-pins.yml') | from_yaml).archives }}"
+
+# uname runs where the task runs: on the target under include_role's
+# delegate_to, where ansible_facts, when gathered at all, describe the inventory
+# host rather than the target.
+- name: Read the target's kernel and machine
+  ansible.builtin.command: uname -s -m
+  register: frp_target_uname
+  changed_when: false
+  check_mode: false
+
+- name: Select the frp platform of the target
+  ansible.builtin.set_fact:
+    frp_selected_platform: >-
+      {{ {'Linux x86_64': 'linux_amd64', 'Linux amd64': 'linux_amd64',
+          'Linux aarch64': 'linux_arm64', 'Linux arm64': 'linux_arm64'}.get(frp_target_uname.stdout | trim, '') }}
+
+- name: Refuse a target with no pinned frp platform
+  ansible.builtin.assert:
+    that:
+      - frp_selected_platform in frp_pinned_archives
+    fail_msg: >-
+      frp-binary installs frp on Linux x86_64 and aarch64 only, and this host
+      reports uname '{{ frp_target_uname.stdout | trim }}'. Nothing was
+      downloaded, installed, started or restarted.
+
+- name: Refuse an frp version other than the pinned one
+  ansible.builtin.assert:
+    that:
+      - frp_version is not defined or frp_version | string == frp_pinned_version
+    fail_msg: >-
+      frp_version is {{ frp_version | default('') }} but frp-binary pins frp
+      {{ frp_pinned_version }}. frp-binary now selects the official pin for the
+      host's own platform: remove frp_version, frp_platform and frp_archives from
+      the inventory or command line, then rerun. Nothing was downloaded,
+      installed, started or restarted.
+
+- name: Refuse an frp platform other than the target's own
+  ansible.builtin.assert:
+    that:
+      - frp_platform is not defined or frp_platform == frp_selected_platform
+    fail_msg: >-
+      frp_platform is {{ frp_platform | default('') }} but this host is
+      {{ frp_selected_platform }} (uname: {{ frp_target_uname.stdout | trim }}).
+      frp-binary now selects the official pin for the host's own platform: remove
+      frp_platform and frp_archives from the inventory or command line, then
+      rerun. Nothing was downloaded, installed, started or restarted.
+
+- name: Refuse frp_archives that is not a mapping of platforms
+  ansible.builtin.assert:
+    that:
+      - frp_archives is not defined or frp_archives is mapping
+    fail_msg: >-
+      frp_archives is not a mapping of platforms. frp-binary now selects the
+      official pin for the host's own platform: remove frp_platform and
+      frp_archives from the inventory or command line, then rerun. Nothing was
+      downloaded, installed, started or restarted.
+
+# An entry repeating the official pin of its platform changes nothing, whichever
+# platform the host is, so group vars reaching hosts of both platforms may hold
+# it. It gives the pin's url and sha256, and may give any of its binaries' pins.
+- name: Refuse frp_archives entries other than an official pin
+  ansible.builtin.assert:
+    that:
+      - frp_archives_entry.key in frp_pinned_archives
+      - frp_archives_entry.value is mapping
+      - frp_archives_entry.value.keys() | difference(['url', 'sha256', 'binaries']) | length == 0
+      - frp_archives_entry.value.url | default(none) == frp_pinned_archives[frp_archives_entry.key].url
+      - frp_archives_entry.value.sha256 | default(none) == frp_pinned_archives[frp_archives_entry.key].sha256
+      - >-
+        frp_archives_entry.value.binaries is not defined or
+        (frp_archives_entry.value.binaries is mapping and
+         frp_pinned_archives[frp_archives_entry.key].binaries | combine(frp_archives_entry.value.binaries)
+         == frp_pinned_archives[frp_archives_entry.key].binaries)
+    fail_msg: >-
+      frp_archives names {{ frp_archives_entry.key }}, which
+      {{ 'differs from its official pin' if frp_archives_entry.key in frp_pinned_archives else 'has no official pin' }}.
+      frp-binary now selects the official pin for the host's own platform: remove
+      frp_platform and frp_archives from the inventory or command line, then
+      rerun. Nothing was downloaded, installed, started or restarted.
+  loop: "{{ frp_archives | default({}) | dict2items }}"
+  loop_control:
+    loop_var: frp_archives_entry
+    label: "{{ frp_archives_entry.key }}"
+
+- name: Return the versioned binary path
+  ansible.builtin.set_fact:
+    frp_binary_path: "{{ frp_install_root }}/{{ frp_pinned_version }}/{{ frp_binary_name }}"
+
+# A link at the versioned path is not followed: a file at another path is never
+# read, replaced or run.
+- name: Read the digest of the binary at the versioned path
+  ansible.builtin.stat:
+    path: "{{ frp_binary_path }}"
+    follow: false
+    get_checksum: true
+    checksum_algorithm: sha256
+  register: frp_binary_digest
+
+- name: Mark this entry's preflight complete
+  ansible.builtin.set_fact:
+    frp_binary_entered: true

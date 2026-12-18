@@ -1,25 +1,25 @@
 ---
-- name: Require a pinned frp version and platform
-  ansible.builtin.assert:
-    that:
-      - frp_binary_name in ['frpc', 'frps']
-      - frp_platform in frp_archives
-      - frp_archives[frp_platform].sha256 is match('^[a-f0-9]{64}$')
-      - ('/v' ~ frp_version ~ '/') in frp_archives[frp_platform].url
-      - ('frp_' ~ frp_version ~ '_' ~ frp_platform ~ '.tar.gz') in frp_archives[frp_platform].url
-    fail_msg: "No pinned archive for frp {{ frp_version }} platform {{ frp_platform }}"
+# Installs frp_binary_name for the target's platform at the versioned path and
+# returns frp_binary_path, frp_selected_platform and frp_binary_verdict:
+# `reused` when the binary there matched its pin, `installed` when none was
+# there, `replaced` when another file was. Restarting a service is the caller's
+# decision, made from the verdict.
+- name: Detect the target and check the operator's overrides
+  ansible.builtin.import_tasks: preflight.yml
 
-- name: Return the versioned binary path
+# Only the binary's own SHA-256 proves it is what the verified archive held for
+# this platform: a wrong architecture, a wrong version, truncation or alteration
+# all leave a file at the path, and a binfmt emulator can run the wrong one.
+- name: Reuse the versioned binary only when it matches its pin
   ansible.builtin.set_fact:
-    frp_binary_path: "{{ frp_install_root }}/{{ frp_version }}/{{ frp_binary_name }}"
+    frp_binary_verdict: >-
+      {{ 'installed' if not frp_binary_digest.stat.exists
+         else 'reused' if frp_binary_digest.stat.checksum | default('')
+           == frp_pinned_archives[frp_selected_platform].binaries[frp_binary_name]
+         else 'replaced' }}
 
-- name: Check the exact versioned binary
-  ansible.builtin.stat:
-    path: "{{ frp_binary_path }}"
-  register: frp_installed
-
-- name: Install a verified frp archive
-  when: not frp_installed.stat.exists
+- name: Install the verified binary
+  when: frp_binary_verdict != 'reused'
   block:
     - name: Create a private archive workspace
       ansible.builtin.tempfile:
@@ -29,8 +29,8 @@
 
     - name: Download and verify the pinned archive before extraction
       ansible.builtin.get_url:
-        url: "{{ frp_archives[frp_platform].url }}"
-        checksum: "sha256:{{ frp_archives[frp_platform].sha256 }}"
+        url: "{{ frp_pinned_archives[frp_selected_platform].url }}"
+        checksum: "sha256:{{ frp_pinned_archives[frp_selected_platform].sha256 }}"
         dest: "{{ frp_workspace.path }}/frp.tar.gz"
         mode: '0600'
 
@@ -40,17 +40,35 @@
         dest: "{{ frp_workspace.path }}"
         remote_src: true
 
+    - name: Read the digest of the extracted binary
+      ansible.builtin.stat:
+        path: "{{ frp_workspace.path }}/frp_{{ frp_pinned_version }}_{{ frp_selected_platform }}/{{ frp_binary_name }}"
+        follow: false
+        get_checksum: true
+        checksum_algorithm: sha256
+      register: frp_extracted_binary
+
+    - name: Require the extracted binary to match its own pin
+      ansible.builtin.assert:
+        that:
+          - frp_extracted_binary.stat.exists
+          - frp_extracted_binary.stat.checksum | default('') == frp_pinned_archives[frp_selected_platform].binaries[frp_binary_name]
+        fail_msg: >-
+          The {{ frp_binary_name }} in the verified {{ frp_selected_platform }}
+          archive does not match its pin. Nothing was installed.
+
     - name: Create the versioned install directory
       ansible.builtin.file:
-        path: "{{ frp_install_root }}/{{ frp_version }}"
+        path: "{{ frp_binary_path | dirname }}"
         state: directory
         mode: '0755'
 
     - name: Install the selected binary
       ansible.builtin.copy:
-        src: "{{ frp_workspace.path }}/frp_{{ frp_version }}_{{ frp_platform }}/{{ frp_binary_name }}"
+        src: "{{ frp_extracted_binary.stat.path }}"
         dest: "{{ frp_binary_path }}"
         remote_src: true
+        follow: false
         mode: '0755'
   always:
     - name: Remove the archive workspace

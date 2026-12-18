@@ -10,6 +10,12 @@
     - ansible.builtin.import_role:
         name: frp-binary
     - ansible.builtin.import_role:
+        name: frp-binary
+        tasks_from: preflight
+    - ansible.builtin.import_role:
+        name: frp-binary
+        tasks_from: check
+    - ansible.builtin.import_role:
         name: relay-client
     - ansible.builtin.import_role:
         name: relay-server

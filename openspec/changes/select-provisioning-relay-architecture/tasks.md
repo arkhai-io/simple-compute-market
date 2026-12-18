@@ -22,7 +22,7 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
 `roles/frp-binary/`, `tools/frp-grant-admission/frp-pins.toml` and its README, and
 `iac/tests/`.
 
-- [ ] 1.1 Add `roles/frp-binary/files/frp-pins.yml` holding `version`, and for
+- [x] 1.1 Add `roles/frp-binary/files/frp-pins.yml` holding `version`, and for
   `linux_amd64` and `linux_arm64` each archive's `url`, `sha256` and `binaries`
   (`frpc`, `frps`), with exactly the values of `design.md`'s pin table and D1's
   example; remove `frp_version`, `frp_platform` and `frp_archives` from
@@ -30,7 +30,14 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
   the file itself (a `lookup('file', …) | from_yaml` into `frp_pinned_archives` and
   the version), never through an inventory or extra variable. Verify by the static
   test of 1.6. (D1, D2, D8.)
-- [ ] 1.2 Make the role's first tasks detection and preflight, before any download,
+  Done: the pins file holds the design's table, its values compared by reading; the
+  role reads it with
+  `lookup('ansible.builtin.file', 'frp-pins.yml') | from_yaml` into
+  `frp_pinned_archives` and a further name, `frp_pinned_version`; `defaults/main.yml`
+  holds only `frp_install_root`. Evidence: 1.6's static tests, which hold the file's
+  `url` and `sha256` to `frp-pins.toml` and every digest's form, not the per-binary
+  values themselves.
+- [x] 1.2 Make the role's first tasks detection and preflight, before any download,
   write, start or restart: `ansible.builtin.command: uname -s -m`, `changed_when:
   false`, registered as `frp_target_uname`, mapping `Linux x86_64`/`Linux amd64` to
   `linux_amd64` and `Linux aarch64`/`Linux arm64` to `linux_arm64` into
@@ -43,7 +50,26 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
   `frp_target_uname`, `frp_binary_digest`, `frp_binary_verdict`) already defined
   when the role starts; accept an exact repeat as a no-op. Verify by 1.5's native
   cases. (D2, D7; the requirement's override, `-e` and unsupported-target scenarios.)
-- [ ] 1.3 Replace "path exists" reuse in `roles/frp-binary/tasks/main.yml` with the
+  Done in `roles/frp-binary/tasks/preflight.yml`. The role-set names it refuses are
+  those listed plus `frp_pinned_version`, `frp_binary_path`, `frp_workspace`,
+  `frp_extracted_binary` and a marker, `frp_binary_entered`. Differs from the plan,
+  so the role can be entered more than once in one play (section 2's preparation
+  may run the check entry and then the install entry): a first entry refuses any
+  definition of those names (`query('ansible.builtin.varnames', …)`); every entry
+  then sets each to a placeholder and refuses any that kept another value, which
+  only a source outranking `set_fact` — `-e`, a role or include parameter — can
+  cause; the marker is set at preflight's end. An inventory defining the marker
+  passes the first refusal, but its values under these names rank below `set_fact`
+  and are replaced unread (stated beside the tasks; read from the code, no test
+  defines the marker). This leaves the requirement's refusal of an inventory value
+  unmet in that one case, for the review and the owner to weigh. `uname` runs with
+  `check_mode: false`. An `frp_archives` entry is accepted when it gives the pin's
+  `url` and `sha256` and, optionally, any of its `binaries` with their pinned
+  digests; anything else, a non-mapping `frp_archives` included, is refused. Every
+  refusal of a role-set name, the target or an override ends "Nothing was
+  downloaded, installed, started or restarted."; a caller's missing
+  `frp_binary_name` is refused with its own message. Evidence: 1.5.
+- [x] 1.3 Replace "path exists" reuse in `roles/frp-binary/tasks/main.yml` with the
   digest rule: `stat` with `checksum_algorithm: sha256` of the versioned path into
   `frp_binary_digest`; reuse when it equals the selected platform's pin, fetching
   nothing; otherwise download into a private workspace with the archive's pinned
@@ -53,14 +79,23 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
   for the caller to decide any restart. A file at another path is never read,
   replaced or run. Verify by 1.5. (D1; the "healthy matching binary", "ARM64 host"
   and "downloaded archive" scenarios.)
-- [ ] 1.4 Add `roles/frp-binary/tasks/check.yml`, reachable as `tasks_from: check`:
+  Done in `tasks/main.yml`: `stat` with `follow: false`, so a link at the versioned
+  path is replaced by a file and its target neither read nor written; the extracted
+  binary's digest is read into `frp_extracted_binary` and asserted before `copy`
+  (`follow: false`). The role restarts nothing; until section 2, a per-lease run
+  still reaches this entry through `relay-client`, so a grant can replace a
+  mismatched binary, though it restarts nothing. Evidence: 1.5.
+- [x] 1.4 Add `roles/frp-binary/tasks/check.yml`, reachable as `tasks_from: check`:
   the same detection and preflight (1.2) and the digest comparison (1.3), returning
   `frp_selected_platform`, `frp_binary_path` and `frp_binary_verdict` (`match`,
   `mismatch`, `absent`) and never fetching or writing. Factor the shared tasks into
   a task file both entries include, and add it and `check.yml` to
   `iac/ansible/playbooks/relay-task-files.yaml`. Verify by 1.5 and the syntax check.
   (D3, the per-lease check's binary part.)
-- [ ] 1.5 Extend `iac/tests/test_frp_binary.py` (native, in the gate's list in
+  Done: both entries `import_tasks: preflight.yml`, so the syntax check parses it;
+  `preflight` and `check` are imported in `relay-task-files.yaml`. Evidence: 1.5 and
+  the family gate's syntax checks of `relay-server.yaml` and `relay-task-files.yaml`.
+- [x] 1.5 Extend `iac/tests/test_frp_binary.py` (native, in the gate's list in
   `iac/scripts/native_ansible_gate.sh`): the local HTTP archive server serves
   synthetic archives for both platforms, the role reads a fixture pins file through
   a test-only role path, and a faked `uname` on `PATH` stands in for the target.
@@ -77,7 +112,36 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
   write; a binary at the unversioned path left untouched. Verify: `make
   test-provisioning-iac-native` passes with these cases run, none skipped. (D1, D2,
   D7, D11.)
-- [ ] 1.6 Add the `[archives.linux_arm64]` table of D8 to
+  Done: 15 native tests, library and external-process integration (the shipped role
+  through real `ansible-playbook` against a loopback HTTP peer and a faked `uname`).
+  The role is copied into a temporary role path whose `files/frp-pins.yml` names the
+  synthetic archives. The target is an inventory host on the local connection whose
+  `ansible_python_interpreter` is a wrapper putting its own faked `uname` first on
+  `PATH`; the controller's faked `uname` reports `Linux riscv64`, so the delegated
+  case (play on the controller, `include_role` `apply: delegate_to: target`) passes
+  only by reading the target, and counts one call there and none on the controller.
+  Beyond the plan's cases: a link at the versioned path (`check` says `mismatch`,
+  install replaces the link, its target untouched); a partial `binaries` entry
+  accepted; a non-mapping `frp_archives`, an entry missing its `sha256` and one
+  naming an unpinned binary refused; a later entry in one play succeeding, and one
+  given a role parameter under a role-set name refused. The unsupported-target and
+  conflicting-override cases run both entries and assert no request and an empty
+  install root; the command-line pins case runs the install entry with the same
+  assertions; the later-entry refusal asserts only the refusal and that the refused
+  entry returned nothing. Output is fixed by an
+  empty `ANSIBLE_CONFIG` and the default callback. Result: the three steps of `make
+  test-provisioning-iac-native` passed — the VM gate, the family gate (31 run, 0
+  failed, 0 skipped; all 15 here) and the image syntax gate — run not in a freshly
+  built image but in an existing provisioning image from another checkout's build
+  with this tree's three IaC directories mounted read-only over the packaged ones,
+  since `make build-provisioning` cannot run in this session: its Dockerfile needs
+  BuildKit and the environment has no `buildx` plugin. That image's Ansible is
+  ansible-core 2.19.15, within the Dockerfile's `>=2.17,<2.20`. This exercises the
+  shipped roles under that Ansible, not this tree's image or its packaging of them;
+  the run in this tree's built image is the end-to-end pipeline's
+  `native-ansible-gate` job, which builds the image and runs this gate for the
+  commit validation gathers.
+- [x] 1.6 Add the `[archives.linux_arm64]` table of D8 to
   `tools/frp-grant-admission/frp-pins.toml`, and its example to
   `tools/frp-grant-admission/README.md`, "The frp it is tested against"; rewrite
   `iac/tests/test_relay_assets.py`'s pin test to read `roles/frp-binary/files/frp-pins.yml`
@@ -87,12 +151,69 @@ override no-op and refusals, and `frp-binary`'s check entry (D1, D2, D7, D8;
   `roles/frp-binary/defaults/main.yml` defines no `frp_version`, `frp_platform` or
   `frp_archives`. Verify: `make test-provisioning-iac` and `make -C
   tools/frp-grant-admission test` pass. (D8; "The two pins files agree".)
-- [ ] 1.7 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
+  Done: `test_the_role_pins_and_the_admission_plugin_pins_agree` (static
+  configuration: both files, each URL's release form, 64-hex digests, the README's
+  TOML example parsed and equal to `frp-pins.toml`) and
+  `test_the_role_takes_no_pin_from_a_variable` (defaults hold only
+  `frp_install_root`; no `vars/`). `make test-provisioning-iac`: 36 passed, 31
+  skipped (the native modules, without Ansible). `make -C tools/frp-grant-admission
+  test`: 203 passed, 15 skipped (the real-frp tests, without binaries).
+  `change-workflow run test-before` could not show the static test failing at the
+  round's base: the sandbox refuses the worktree it creates under the main
+  checkout's `.git`. At the base the role has no `files/frp-pins.yml` and its
+  defaults name `frp_version`, so both tests fail there.
+- [x] 1.7 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
   then `make test-provisioning-iac-native` (no skip), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. Library and
   external-process integration (the native role tests), with the static asset test.
   End-to-end: none in the pipeline's lanes; the pipeline's `native-ansible-gate` job
   runs these native tests. None is owed.
+  Confirmed: no lane scenario exercises frp selection; the `native-ansible-gate` job
+  runs `test_frp_binary.py` and the syntax checks. Nothing is owed by validation.
+  `make test-provisioning-iac` passed (36 passed, 31 skipped); the native gate's
+  three steps passed with the substitution 1.5 records, not after `make
+  build-provisioning`, which cannot run here (no `buildx`). `change-workflow run
+  pre-commit select-provisioning-relay-architecture --base dev`: `make lock` changed
+  nothing; `make validate-local`'s `check-packaging` passed and its `make test`
+  stopped at `test-domains`, whose API-credits target needs a Cargo and rustc
+  toolchain this environment lacks; every workflow check passed, OpenSpec strict
+  validation included; `make check-repository` passed 7 of 8, its citation check
+  failing only because the `change-workflow` trampoline is `/bin/sh` and the target
+  runs the script with it — the same target run with
+  `CHANGE_WORKFLOW_PYTHON` set to the engine's interpreter passes. The suites `make
+  test` did not reach that bear on this section, run with `make -k`, passed:
+  `domains-test-provisioning-adapter`, `domains-test-provisioning-iac`,
+  `test-compute-provisioning`, `test-compute-provisioning-ansible`,
+  `test-provisioning-iac`, `test-e2e-unit` and `test-frp-grant-admission`;
+  `test-deployment-packaging` could not start (no `helm`). The remaining `make test`
+  targets did not run in this session.
+
+Section 1 handoff:
+
+- `frp-binary` now has three task files: `preflight.yml` (shared, read-only),
+  `main.yml` (install, verdict `reused`/`installed`/`replaced`) and `check.yml`
+  (verdict `match`/`mismatch`/`absent`). Both entries may run in one play, in any
+  order, for either binary; each returns `frp_binary_path`,
+  `frp_selected_platform` and `frp_binary_verdict` as facts on the inventory host.
+- Section 4 must reserve, beyond 4.1's list, `frp_pinned_version`,
+  `frp_binary_entered` and `frp_extracted_binary` (with `frp_binary_path` and
+  `frp_workspace`, already reserved). `frp_installed` is no longer registered but
+  stays reserved. The `frp_archives` check's loop variable, `frp_archives_entry`, is
+  injected per item and outranks `-e`, so it needs no reservation.
+- A caller passing a role-set name as an `include_role` parameter is refused, so
+  section 2's callers pass only `frp_binary_name`.
+- `ansible-playbook` runs take about 10 s each in the image; the frp-binary module
+  runs 15 tests in parallel processes, about 3 minutes in the gate. YAML folded
+  scalars (`>-`) keep a newline before a more-indented line, which split a refusal
+  message once: keep a Jinja expression inside a message on one line or at the
+  scalar's indentation.
+- This session could not build the provisioning image (no `buildx`), and
+  `change-workflow run test-before` could not create its worktree (the sandbox
+  refuses writes under the main checkout's `.git`). The native runs used an
+  existing provisioning image with the IaC trees mounted read-only over
+  `/opt/provisioning/compute/iac` and both domains' `iac` directories.
+- `provisioning/compute/iac/README.md` and runbook §28 still describe the
+  `linux_amd64` default and the operator override; section 8 rewrites them.
 
 ## 2. Split the buyer-facing client into preparation and a read-only check
 

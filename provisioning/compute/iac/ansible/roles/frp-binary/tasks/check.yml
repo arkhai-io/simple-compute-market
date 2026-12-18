@@ -1,0 +1,15 @@
+---
+# Checks frp_binary_name for the target's platform at the versioned path, and
+# never fetches or writes. Returns frp_binary_path, frp_selected_platform and
+# frp_binary_verdict: `match` when the binary there matches its pin, `mismatch`
+# when another file is there, `absent` when none is.
+- name: Detect the target and check the operator's overrides
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Compare the versioned binary with its pin
+  ansible.builtin.set_fact:
+    frp_binary_verdict: >-
+      {{ 'absent' if not frp_binary_digest.stat.exists
+         else 'match' if frp_binary_digest.stat.checksum | default('')
+           == frp_pinned_archives[frp_selected_platform].binaries[frp_binary_name]
+         else 'mismatch' }}

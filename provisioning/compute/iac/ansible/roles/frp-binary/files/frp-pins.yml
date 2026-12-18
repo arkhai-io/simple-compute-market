@@ -1,0 +1,23 @@
+# The frp release every host and relay runs, read by frp-binary itself and never
+# through an Ansible variable, so no inventory or command-line value can replace
+# the reference an operator's override is compared with.
+#
+# Each archive's sha256 equals the one the release publishes in
+# frp_sha256_checksums.txt, and each binary's is the SHA-256 of that file inside
+# the verified archive. A binary is reused only when its SHA-256 equals its pin
+# here. The version and each archive's url and sha256 equal
+# tools/frp-grant-admission/frp-pins.toml's, which a static test holds.
+version: "0.61.1"
+archives:
+  linux_amd64:
+    url: https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux_amd64.tar.gz
+    sha256: bff260b68ca7b1461182a46c4f34e9709ba32764eed30a15dd94ac97f50a2c40
+    binaries:
+      frpc: 0bb98b7a69ce8ee23bc60fec1664f22040a2d44032296e03c8b6573a5d28dd0b
+      frps: 62c2177b6add2f48d01f73578fe130ecbfafd0ed6571ddeba8ef917434ecb607
+  linux_arm64:
+    url: https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux_arm64.tar.gz
+    sha256: af6366f2b43920ebfe6235dba6060770399ed1fb18601e5818552bd46a7621f8
+    binaries:
+      frpc: 252587be8d586ee6c9ad6349d5046898fa89b6642497deec6d6e138494bdc902
+      frps: 030bb74aeacf83abd061e99dc100fd670cf03ae6b27a5130dd4b212f124d5328
