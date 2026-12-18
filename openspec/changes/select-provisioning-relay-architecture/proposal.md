@@ -67,6 +67,23 @@ fixture and a cleanup procedure.
 - Changing the client's or relay's unit template or the client's baseline fields.
 - A retirement schedule for the override no-op.
 
+## New paths
+
+The paths this change creates:
+
+- `provisioning/compute/iac/ansible/roles/frp-binary/files/frp-pins.yml`
+- `provisioning/compute/iac/ansible/roles/frp-binary/tasks/check.yml`
+- `provisioning/compute/iac/ansible/roles/relay-client/tasks/check.yml`
+- `provisioning/compute/iac/ansible/roles/relay-client/tasks/stability.yml`
+- `provisioning/compute/iac/ansible/roles/relay-client/tasks/maintenance_read.yml`
+- `provisioning/compute/iac/ansible/playbooks/relay-client-check.yaml`
+- `provisioning/compute/iac/tests/test_relay_client_check.py`
+- `provisioning/compute/iac/tests/test_relay_server_preflight.py`
+- `provisioning/compute/iac/tests/test_maintenance_window.py`
+- `provisioning/compute/iac/tests/real/`
+- `provisioning/compute/client/src/compute_provisioning_client/maintenance_read.py`
+- `provisioning/compute/service/tests/integration/test_maintenance_read_api.py`
+
 ## Impact
 
 - `provisioning/compute/iac/ansible/roles/`: `frp-binary` (pins in a packaged data file, detection,
@@ -85,8 +102,8 @@ fixture and a cleanup procedure.
   and no longer rewrites a changed relay baseline or restarts the client; a
   mismatching override is refused.
 - Documentation: both seller quickstarts, `docs/seller-frp-setup.md`,
-  `VALIDATION_RUNBOOK.md` §28, the operator and release handbooks' upgrade steps, the
-  family IaC README and `tools/README.md`.
+  `VALIDATION_RUNBOOK.md` §28, the operator handbook's "Upgrading from marketplace
+  0.5.0", the family IaC README and `tools/README.md`.
 
 ## Permanent documentation impact
 
@@ -107,7 +124,7 @@ fixture and a cleanup procedure.
   to the specification (modified and added requirements),
   `physical-provisioning/architecture.md`, `docs/development/ARCHITECTURE.md`
   (principle 1), both quickstarts, `docs/seller-frp-setup.md`, runbook §28, and the
-  operator and release handbooks' upgrade steps; the host-custody query and the
+  operator handbook's "Upgrading from marketplace 0.5.0"; the host-custody query and the
   service-held maintenance fence to the change index's unowned work.
 - D4: the stability read, what preparation proves and never enabling a host, to the
   specification, `physical-provisioning/architecture.md`, both quickstarts,
