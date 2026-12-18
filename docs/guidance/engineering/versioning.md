@@ -87,7 +87,10 @@ it has, such as an incompatible edit to a package bumped only for a fix, and exa
 on it move only with that bump. Bumping an unreleased version again changes nothing a
 release sees and moves every exact pin on it for nothing.
 
-Promotion can force another bump. Once a promotion has carried an unreleased version
-into a store, a later change to the artifact bumps its version again, because
-promotion refuses other bytes under a version the store already holds
-([Releasing, "Only a load overwrites"](releasing.md#only-a-load-overwrites)).
+A repository decides whether a version must move from its own record of releases,
+never from what an environment's stores hold, which only whoever deploys knows. A
+store that already holds an unreleased version refuses other bytes under it
+([Releasing, "Only a load overwrites"](releasing.md#only-a-load-overwrites)), so a
+deployer can report such a refusal, naming the artifact and its version, and the
+artifact's version is then bumped again: the report is the one input from outside the
+repository that moves a version.

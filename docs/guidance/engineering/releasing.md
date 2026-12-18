@@ -22,7 +22,7 @@ another's.
 A registry or artifact repository is named for the kind of artifact it stores, such
 as images, charts, or Python distributions, never for a stage of qualification such
 as candidate or released. Whether an artifact is qualified is a fact about one
-version, recorded by its tags, the pins that name it, or a release record. It is
+version, recorded by its tags or a release record. It is
 never shown by copying the artifact into a differently named store, which gives one
 artifact two addresses.
 
