@@ -21,8 +21,9 @@ buyers' sessions.
   released override that exactly repeats the official pin as a documented no-op.
 - Reuse an installed binary only when its SHA-256 matches its per-binary pin.
   Recover a wrong or unusable binary through explicit host preparation, inside a
-  maintenance window the provisioning service's authenticated reads prove, never
-  disturbing a healthy client or relay.
+  maintenance window its operator holds and the provisioning service's authenticated
+  reads check before and after the effect, bound to the relay the client dials now,
+  never disturbing a healthy client or relay.
 - Make the per-lease path (grant and VM create) a read-only readiness check that
   never installs, rewrites, starts or restarts the client. A first grant waits for
   explicit host preparation, staged and verified before any seller upgrades.
@@ -60,15 +61,15 @@ fixture and a cleanup procedure.
 - Relay protocols, access policy, listing publication, or any production host or
   route.
 - An exclusive host claim, a host-scoped obligations query, a new allocator or a
-  probe grant in the provisioning service; the host-custody query is tracked as
-  unowned work in the change index.
+  probe grant in the provisioning service; the host-custody query and a service-held
+  maintenance fence are tracked as unowned work in the change index.
 - A probe proxy in routine host preparation.
 - Changing the client's or relay's unit template or the client's baseline fields.
 - A retirement schedule for the override no-op.
 
 ## Impact
 
-- `provisioning/compute/iac/ansible/roles/`: `frp-binary` (pins in `vars/`, detection,
+- `provisioning/compute/iac/ansible/roles/`: `frp-binary` (pins in a packaged data file, detection,
   digest reuse, a check entry), `relay-client` (preparation and a read-only
   `check.yml`, `client_config.py check`), `relay-proxy` add, `relay-server` (ARM64
   refusal until proven, loopback check, drained-relay gate), a new
@@ -104,8 +105,8 @@ fixture and a cleanup procedure.
   to the specification (modified and added requirements),
   `physical-provisioning/architecture.md`, `docs/development/ARCHITECTURE.md`
   (principle 1), both quickstarts, `docs/seller-frp-setup.md`, runbook §28, and the
-  operator and release handbooks' upgrade steps; the host-custody query to the change
-  index's unowned work.
+  operator and release handbooks' upgrade steps; the host-custody query and the
+  service-held maintenance fence to the change index's unowned work.
 - D4: the stability read, what preparation proves and never enabling a host, to the
   specification, `physical-provisioning/architecture.md`, both quickstarts,
   `docs/seller-frp-setup.md` and runbook §28, and the operator handbook (principle 6).

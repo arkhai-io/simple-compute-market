@@ -21,7 +21,7 @@ Host preparation for a VM host and for a bare-metal host MUST install the buyer-
 
 ### Requirement: Hosts and relays run frp from one verified pin
 
-The buyer-facing tunnel client and a relay's frps MUST be installed from one pinned frp version, the version the admission plugin is tested against, from the official release archive for the target's own platform, whose SHA-256 is pinned beside the version and checked before anything is extracted. The platform MUST be read on the host the installation targets, never on the controller and never from facts gathered for another host, and only Linux on AMD64 (`linux_amd64`) and ARM64 (`linux_arm64`) MUST be selected; any other target MUST be refused, naming what it reported, before anything is downloaded, installed, started or restarted. Each binary inside each pinned archive MUST have its own SHA-256 pinned beside the archive's. Each binary MUST be installed at a path naming its version, and an installed binary MUST be reused only when its SHA-256 equals its pin for the selected platform, which fetches and restarts nothing; any other file at that path MUST be replaced, by explicit host preparation only, with the binary extracted from the verified archive after that binary is checked against its own pin. A binary placed elsewhere, such as a management client's, MUST never be run in its place or replaced. An operator-supplied `frp_platform` or `frp_archives` that exactly repeats the selected platform or an official pin MUST be accepted and change nothing; one naming another platform, differing from an official pin in any field, or naming a platform with no official pin MUST be refused in preflight with an upgrade instruction, before anything is downloaded, installed, started or restarted. The pin's version and each archive's URL and digest MUST equal those the admission plugin's pins file records, for every platform.
+The buyer-facing tunnel client and a relay's frps MUST be installed from one pinned frp version, the version the admission plugin is tested against, from the official release archive for the target's own platform, whose SHA-256 is pinned beside the version and checked before anything is extracted. The platform MUST be read on the host the installation targets, never on the controller and never from facts gathered for another host, and only Linux on AMD64 (`linux_amd64`) and ARM64 (`linux_arm64`) MUST be selected; any other target MUST be refused, naming what it reported, before anything is downloaded, installed, started or restarted. Each binary inside each pinned archive MUST have its own SHA-256 pinned beside the archive's. Each binary MUST be installed at a path naming its version, and an installed binary MUST be reused only when its SHA-256 equals its pin for the selected platform, which fetches and restarts nothing; any other file at that path MUST be replaced, by explicit host preparation only, with the binary extracted from the verified archive after that binary is checked against its own pin. A binary placed elsewhere, such as a management client's, MUST never be run in its place or replaced. The pins MUST be read from data packaged with the role, never from an Ansible variable an operator can supply. An operator-supplied `frp_version`, `frp_platform` or `frp_archives` that exactly repeats the pinned version, the selected platform or an official pin MUST be accepted and change nothing; one naming another version or platform, differing from an official pin in any field, or naming a platform with no official pin MUST be refused in preflight with an upgrade instruction, before anything is downloaded, installed, started or restarted, and so MUST any name the role sets for itself — its pins, selected platform, digests or verdicts — already defined from outside it, from the command line included. The pin's version and each archive's URL and digest MUST equal those the admission plugin's pins file records, for every platform.
 
 #### Scenario: A host already holds an frp client binary
 
@@ -67,6 +67,11 @@ The buyer-facing tunnel client and a relay's frps MUST be installed from one pin
 
 - **WHEN** an operator's inventory sets `frp_platform` to `linux_amd64` on an ARM64 host, or an `frp_archives` entry with another URL or digest
 - **THEN** the run fails in preflight with an instruction to remove the override, and nothing is downloaded, installed, started or restarted
+
+#### Scenario: The command line supplies its own pins
+
+- **WHEN** an operator runs preparation with `-e` values for the role's pins and for `frp_version` that agree with each other but not with the packaged pins
+- **THEN** the run fails in preflight naming the values supplied from outside, and nothing is downloaded, installed, started or restarted
 
 #### Scenario: The two pins files agree
 
@@ -126,9 +131,9 @@ A grant or VM create MUST check the host's buyer-facing client before writing it
 - **WHEN** the check playbook runs against an inventory holding one prepared host and one never prepared
 - **THEN** it reports the never-prepared host and changes neither
 
-### Requirement: Host preparation restarts a relay service only inside a verified maintenance window
+### Requirement: Host preparation restarts a relay service only inside a checked maintenance window
 
-Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. Given it, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target, and act only when it proves the window: for the buyer-facing client, that the host is disabled, that no active relay lease on its relay names the host, and that every active lease on that relay records its host; otherwise, and for every frps restart, that the relay reports drained. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict and counts. Initializing a host on which nothing of the client exists restarts nothing and needs no window.
+Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. The window is held by that operator for the whole of preparation, with the host's state reconciled before it opens; the service's reads check it and do not hold it. Given the window, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target, bound to the relay the host's client dials now: preparation MUST read the installed baseline's relay address and port on the target, without its token, and the read MUST resolve them to exactly one relay, refusing when none or several match. Preparation MUST act only when the read proves the window: for the buyer-facing client, that the host is disabled, that no active relay lease on any relay names the host, and that every active lease on the installed relay records its host; otherwise, and for every frps restart, that the installed relay, or for frps the relay itself, reports drained. An absent host or relay, a malformed response, an unmappable baseline, or a service lacking a read the check needs MUST refuse. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window; it MUST be made again after the effect, and a window that closed during the effect MUST be reported, naming what changed. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict, the host and relay identities it read, and counts per relay; preparation MUST refuse a result whose identities differ from those it asked about. Initializing a host on which nothing of the client exists restarts nothing and needs no window.
 
 #### Scenario: A recovery is attempted without a window
 
@@ -145,6 +150,21 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 - **WHEN** the host is disabled and no lease names it, but an active lease on its relay records no host, and the relay is not drained
 - **THEN** preparation refuses, naming the unattributed lease and the relay drain that would prove the window
 
+#### Scenario: The run names a relay the client does not dial
+
+- **WHEN** host preparation changes a client's baseline from relay R1 to relay R2, the host is disabled, R2 holds no lease, and an active lease on R1 names the host
+- **THEN** preparation refuses naming the lease on R1, and nothing on the host changes
+
+#### Scenario: The installed baseline maps to no relay
+
+- **WHEN** the installed baseline's relay address and port match no relay the provisioning service records
+- **THEN** preparation refuses naming the address, and nothing on the host changes
+
+#### Scenario: The window closes during the effect
+
+- **WHEN** the host is enabled after the read made immediately before the effect and before preparation finishes
+- **THEN** preparation's read after the effect reports the host enabled, naming the window as closed during the effect
+
 #### Scenario: A crash-looping client is recovered
 
 - **WHEN** the client is crash-looping on a wrong-architecture binary, and the read proves the host disabled with no lease naming it and none unattributed
@@ -158,7 +178,7 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 #### Scenario: The run's output is inspected
 
 - **WHEN** a preparation that made the read has finished
-- **THEN** its output and the target host carry no administrator credential
+- **THEN** its output and the target host carry no administrator credential, and its verdict names the host and relays it read
 
 ### Requirement: A relay service is reported running only after a bounded systemd read
 

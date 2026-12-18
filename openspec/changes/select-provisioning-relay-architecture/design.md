@@ -75,9 +75,9 @@ pin before extraction, and the extracted binary is checked against its own pin
 before it is placed.
 
 ```yaml
-# roles/frp-binary/vars/main.yml
-frp_version: "0.61.1"
-frp_pinned_archives:
+# roles/frp-binary/files/frp-pins.yml — data the role reads, never an Ansible variable
+version: "0.61.1"
+archives:
   linux_amd64:
     url: https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linux_amd64.tar.gz
     sha256: bff260b68ca7b1461182a46c4f34e9709ba32764eed30a15dd94ac97f50a2c40
@@ -108,18 +108,26 @@ exists" (the reported host stays broken).
 ### D2 — The released override is accepted only as an exact repeat of the official pin
 
 Detection (D7) is authoritative, and host preparation and every per-lease run resolve
-the same pins, so the two paths cannot disagree. The pins move to the role's `vars/`
-under `frp_pinned_archives`, above operator inventory, and `frp_platform` and
-`frp_archives` have no default, so a value under either name was supplied by an
-operator.
+the same pins, so the two paths cannot disagree. The pins, version included, live in
+a data file packaged in the role, `files/frp-pins.yml`, which the role reads itself:
+no Ansible variable carries them in, so neither inventory nor `-e` can replace the
+reference an override is compared with. `frp_version`, `frp_platform` and
+`frp_archives` have no default, so a value under any of them was supplied by an
+operator, and every name the role sets for itself — the pins it read
+(`frp_pinned_archives`), the selected platform, the digests and the verdicts (D10) —
+is refused in preflight when it is already defined, since only an outside source can
+have defined it.
 
+- `frp_version` equal to the pinned version, the 0.5.0 default written out, is
+  accepted as a documented no-op; any other value is refused.
 - `frp_platform` equal to the detected platform is accepted as a documented no-op.
 - Each entry of an operator's `frp_archives` equal to the official pin of the same
   name, in `url` and `sha256` and in `binaries` where the entry gives them, is
   accepted as a documented no-op. That includes an entry for another platform, such
   as the 0.5.0 default written out in group vars that also reach an ARM64 host.
-- A `frp_platform` naming another platform, an entry differing in any field, and an
-  entry under a name with no official pin fail in preflight, before any download,
+- A `frp_platform` naming another platform, an entry differing in any field, an
+  entry under a name with no official pin, and any role-set name defined from outside
+  fail in preflight, before any download,
   install, start or restart, with an upgrade instruction:
 
 ```text
@@ -130,7 +138,9 @@ Nothing was downloaded, installed, started or restarted.
 ```
 
 The role selects into a name of its own, `frp_selected_platform`, because an
-operator's `-e` outranks `set_fact`. The exact-repeat no-op carries no retirement:
+operator's `-e` outranks `set_fact` and role `vars/` alike. A native test supplies
+conflicting `-e frp_pinned_archives` and `-e frp_version` and shows the refusal before
+any fetch or host effect. The exact-repeat no-op carries no retirement:
 whether any seller still uses the override has not been verified, and no removal is
 scheduled until it is (Open Questions, Q1). It is current behaviour, documented in the
 family IaC README and runbook §28. No deployment configuration the repository holds
@@ -146,6 +156,14 @@ as authoritative (reproduces SCM #458 by configuration).
 
 Decided by the owner against the recommendation to refuse every operator
 `frp_archives`, and to schedule the no-op's retirement.
+
+Settled in the design review's triage (13 F1, alternative A): the pins moved from
+role `vars/` — which `-e` outranks — to the role's data file, `frp_version` joined the
+exact-repeat rule, and role-set names defined from outside are refused, all before any
+installation or host effect. Rejected there: independent packaged constants compared
+with the variables (a second copy inside the role to keep equal, for the same
+guarantee); keeping `-e` as Ansible's own authority and narrowing the guarantee (the
+specification would promise one verified pin with a documented hole).
 
 ### D3 — Only explicit host preparation changes the buyer-facing client, inside a verified maintenance window
 
@@ -183,31 +201,67 @@ target or physical host, no non-terminal settlement record by its resource host,
 active relay port lease naming it or unattributed on its relay, and no queued,
 running or failed job targeting it. This change builds no allocator, claim or query.
 
-**Preparation restarts only inside a verified maintenance window.** Before any
-restart-causing action — a binary replaced, a baseline or unit changed — preparation
-makes a fresh authenticated read from the trusted control plane or operator runner
-(D14), never on the target, and proves the window:
+**Preparation restarts only inside an operator-held maintenance window it checks.**
+The window is held by its operator, an explicit custodian for the whole of
+preparation, not by the service: a read checks the window, it does not hold it. The
+host can be re-enabled through the API, by a host-definitions import, or by the
+startup reconciliation of a changed host definitions document (whose `enabled`
+defaults to true), so the operator procedure opens the window only with the host
+state reconciled — the host disabled and, where a host definitions document is
+configured, the document stating it `enabled: false` — and, for the whole of
+preparation, the custodian enables no host, lifts no drain and makes no provisioning
+release that applies host definitions. A live operation does not proceed without
+the exclusive authorized window and reconciled host state. The service-held fence
+that would make enablement, reconciliation and allocation respect a hold is deferred
+control-plane work, an unowned row in the change index beside the host-custody query
+(Q2).
+
+Before any restart-causing action — a binary replaced, a baseline or unit changed —
+preparation makes a fresh authenticated read from the trusted control plane or
+operator runner (D14), never on the target, and checks the window against the relay
+the client dials now, not only the run's relay. Preparation reads the installed
+baseline's relay address and port on the target — non-secret fields; the token is
+never read out — and passes them with the host id and the run's relay id. The read
+resolves the installed relay from the relay list by address and port, and refuses
+when none matches or several do. Then:
 
 - For `frpc-buyers`, a host-scoped window where the provisioning authority proves the
   exact host disabled, its host-scoped obligations complete, and no unknown host
-  mapping: the host record reads `enabled: false`, and the relay's active leases
-  include none naming the host and none with no `host_id` recorded.
-- Otherwise, and for every `frps` restart, a verified relay drain: the relay reads
-  `drained: true`.
+  mapping: the host record reads `enabled: false`, no active lease on any relay names
+  the host, and the installed relay's active leases include none with no `host_id`
+  recorded.
+- Otherwise, and for every `frps` restart, a verified relay drain: the installed
+  relay (for frps, the relay itself) reads `drained: true`.
+
+The verdict names the host id, the installed and the run's relay ids, and counts per
+relay; preparation refuses a verdict whose identities differ from what it asked. An
+absent host or relay, a malformed response, an unmappable baseline, unknown lease
+evidence, or an older service lacking a read refuses. A host on which nothing of the
+client is installed is initialization, which restarts nothing and needs no window.
 
 There is no exception for a unit that appears unhealthy: a crash-looping client's own
-admin API cannot answer, so the read is the service's. The fence is read again as the
-last task before the binary is placed or the unit restarted; if the reads cannot prove
-it then, preparation requires a verified relay drain or refuses. The administrator
-credential is read by the command on the controller; it is never an Ansible
-variable's value, a task argument shown in output, or a file on the target, the task
-is `no_log`, and the result carries only the verdict and counts.
+admin API cannot answer, so the read is the service's. The read is made again as the
+last task before the binary is placed or the unit restarted; if it cannot prove the
+window then, preparation requires a verified relay drain or refuses. It is made once
+more right after the effect: a window that closed during the effect — the host
+enabled, a new lease naming it, a drain lifted — is reported naming what changed, so
+the custodian can check what was admitted then; that read reports, it cannot undo. A
+cut session needs a lease allocated after the last read and a buyer connected before
+the restart that follows it within seconds, which a delivery's path (placement,
+lease, dispatch, SSH, the per-lease check with its stability read, the proxy write)
+does not fit; a delivery admitted during or after the restart fails its check and
+writes no proxy. The administrator credential is read by the command on the
+controller; it is never an Ansible variable's value, a task argument shown in output,
+or a file on the target, the task is `no_log`, and the result carries only the
+verdict, the identities and the counts.
 
 ```text
-Maintenance window not verified for host gx10-01 on relay example-buyer-relay:
-host is enabled; 1 active lease names this host (port 6107); 2 leases record no
-host. Disable the host, wait for its leases to end or drain the relay, then
-rerun host preparation. Nothing on the host was changed.
+Maintenance window not verified for host gx10-01: its client dials relay
+example-buyer-relay (installed baseline), the run names relay example-relay-2.
+host is enabled; 1 active lease names this host (example-buyer-relay, port 6107);
+2 leases on example-buyer-relay record no host. Disable the host, wait for its
+leases to end or drain example-buyer-relay, then rerun host preparation. Nothing on
+the host was changed.
 ```
 
 **Teardown and exact return stay independent.** `relay-proxy` remove and its helper
@@ -232,6 +286,20 @@ Decided by the owner against the recommendations to keep first-grant initializat
 of an empty host as released, to exempt a unit not running stably from the
 maintenance read, and to refuse rather than fall back to a relay drain on an
 unattributed lease.
+
+Settled in the design review's triage. 13 F3, alternative A, with the owner's
+conditions: the window is operator-held with an explicit custodian across
+preparation, checked before and after the effect, opened only with reconciled host
+state, and the service-held fence is deferred control-plane work. Rejected there: a
+service-held maintenance hold built here (new service state, a migration and every
+enabling and allocating write path, the control-plane work D3 defers); quiescing
+provisioning for the whole operation (broad downtime for one host's repair, and
+in-flight jobs still to account for). 13 F2, alternative A: the read is bound to the
+installed baseline's relay through existing reads, host-scoped across every relay,
+and fails closed on an unknown mapping or lease evidence; no live repair or wider
+outage is authorized by it. Rejected there: a typed host-scoped read in the service
+(new API, best built beside the deferred fence); draining both the installed and the
+run's relay (takes down every host on both to repair one).
 
 ### D4 — A service is reported running only after a bounded systemd read, and preparation claims no more than it proves
 
@@ -308,6 +376,20 @@ is externally blocked, the AMD64 relay and ARM64 client work advance without it,
 the ARM64 relay stays explicitly open in the change index with its acceptance
 requirement unchanged.
 
+The proof route (settled in the design review's triage, 13 F4, alternative A). The
+refusal and its tests stand from round 1 through L1 and L2. L3's section opens with
+one commit that lifts the refusal, turns its tests into admission tests on the pinned
+`frps`, and carries the plugin's locked install; L3 runs against exactly that commit
+on the isolated fixture, and its record names it. If L3 fails or the fixture is
+externally blocked, a following commit restores the refusal and its tests before
+closeout. Nothing deploys from the change's branch before its pre-closeout review and
+merge, so the lift admits no relay anywhere before L3's evidence is reviewed, and an
+unqualified configuration stays refused until the exact reviewed qualification
+succeeds, and then only within its reviewed scope. Rejected there: a temporary proof
+mode (an escape hatch in shipped code, which a forgotten removal would leave admitting
+unproven relays); obtaining L3 before adding the refusal (runs the ARM64 relay path
+unrefused while L1 and L2 are owed, inverting D12 for no gain).
+
 Rejected: claiming ARM64 relays on component evidence alone (admits an unproven
 configuration); refusing ARM64 relays and deferring their proof to a later change
 (leaves the canonical verification intent half met); selecting frpc only and keeping
@@ -340,8 +422,9 @@ with a cleanup procedure, never production, in three sections:
 - **L3 — ARM64 relay admission.** On the disposable T2A fixture: architecture and
   current provenance verified, the plugin installed from the locked export, the
   ARM64 real-frp gate passing, relay preparation, the refused-proxy control, and a
-  client on it; then the fixture torn down and the teardown verified. The
-  `relay-server` refusal is lifted only in the commit recording L3.
+  client on it; then the fixture torn down and the teardown verified. L3 runs
+  against the commit that lifts the `relay-server` refusal, and its record names that
+  commit; if L3 does not pass, the refusal is restored before closeout (D5).
 
 Each section's record is a sanitized summary in the change's `reviews/` — commit,
 fixture class, architecture, verdicts, cleanup — naming no host, address or
@@ -371,7 +454,7 @@ role is not given).
 
 ### D8 — The pins live in the role and in the admission plugin's pins file
 
-`frp_pinned_archives` lives in the role's `vars/main.yml` (D1). The plugin's
+The role's pins live in its data file, `files/frp-pins.yml` (D1, D2). The plugin's
 `frp-pins.toml` gains one table and changes shape in no other way:
 
 ```toml
@@ -380,8 +463,8 @@ url = "https://github.com/fatedier/frp/releases/download/v0.61.1/frp_0.61.1_linu
 sha256 = "af6366f2b43920ebfe6235dba6060770399ed1fb18601e5818552bd46a7621f8"
 ```
 
-The per-binary digests live only in the role, since the published format has no
-place for them. A static test holds that both files pin the same platforms with equal
+The per-binary digests live only in the role's data file, since the published format
+has no place for them. A static test reading the role's data file holds that both files pin the same platforms with equal
 `url` and `sha256`, and that the tool README's example matches. `frp_fetch.py` picks
 up the new table by itself.
 
@@ -432,7 +515,7 @@ Provisional, for planning and review to confirm:
 Three rounds, each reviewed before the next:
 
 - **Round 1 — the roles**, component evidence only, in two sessions. Session 1: the
-  pins in `vars/` and `frp-pins.toml`, detection, the override no-op and refusals,
+  pins in the role's data file and `frp-pins.toml`, detection, the override no-op and refusals,
   `frp-binary`'s install and check entries, and their native tests. Session 2: the
   `relay-client` split into preparation and `check.yml`, `client_config.py check`,
   the stability read, `relay-proxy` add using the check, `relay-server`'s ARM64
@@ -444,7 +527,8 @@ Three rounds, each reviewed before the next:
   and every document (both quickstarts, `seller-frp-setup.md`, runbook §28, the
   operator and release handbooks' upgrade steps, the family IaC and tools READMEs).
 - **Round 3 — live evidence**, operator-run against round 2's procedures: L1, then
-  L2, each its own section and record; L3 last and separable.
+  L2, each its own section and record; L3 last and separable, opening with the
+  commit that lifts the ARM64 relay refusal (D5).
 
 Real qualification stays separate from this change's evidence.
 
@@ -460,11 +544,12 @@ no input.
 ### D14 — The maintenance read is a console command of the provisioning client distribution
 
 `arkhai-compute-provisioning-client` gains a read-only console command — for example
-`compute-provisioning-maintenance-read --host <id> --relay <id> --credential-file <path>`,
-its name for planning — built on the typed client's host and relay reads and signed
-with the operator's own administrator key through a credential reference, as
-administrator commands run from an operator's machine since #454. It prints only a
-JSON verdict and counts. Preparation runs it with `delegate_to: localhost` and
+`compute-provisioning-maintenance-read --host <id> --relay <id> --installed-relay-addr <addr> --installed-relay-port <port> --credential-file <path>`,
+its name and flags for planning — built on the typed client's host read, relay list
+and relay lease reads, and signed with the operator's own administrator key through
+a credential reference, as administrator commands run from an operator's machine
+since #454. It prints only a JSON verdict carrying the host id, the installed and the
+run's relay ids, and counts per relay (D3). Preparation runs it with `delegate_to: localhost` and
 `no_log`; `relay-server` runs it for the drained read.
 
 Rejected: the `market` CLI (`core/buyer` would depend on the family's client, against
@@ -489,7 +574,8 @@ To promote at closeout (proposal, "Knowledge to promote"):
    reads prove it, with a verified relay drain where they cannot.
 3. An administrator credential stays on the control plane, never on a target host or
    in automation output.
-4. A fence is re-verified immediately before the effect it guards.
+4. A fence is re-verified immediately before the effect it guards; a read checks a
+   window an operator holds, and does not hold it.
 5. Each claim is contingent on its own reviewed evidence; component and host evidence
    stay separate, and an externally blocked claim stays open with its acceptance kept.
 6. Preparation proves less than a buyer journey and says exactly what; a host is
@@ -508,4 +594,6 @@ handbook's "Compatibility to retire"; if some does, it stays current behaviour.
 
 D3 withdraws first-grant initialization. Revisit when the unowned host-custody work
 the change index records is taken up: the exclusive host claim and the host-scoped
-obligations query would let a grant initialize a proven-empty host again.
+obligations query would let a grant initialize a proven-empty host again, and the
+service-held maintenance fence (13 F3) would let the service, not only its operator,
+hold a preparation's window.
