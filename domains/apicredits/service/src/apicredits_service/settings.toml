@@ -19,12 +19,15 @@ log_level = "info"
 # Defaults to SQLite so a fresh checkout works without any setup.
 database_url = "sqlite:///apicredits.db"
 
-# Shared secret, presented as X-Admin-Key, gating every route but health and
-# version while the service has no site signing credential or trusted
-# principals; empty leaves those routes open. With identities provisioned the
-# service authenticates marketplace signatures per caller role and never reads
-# it. Production deployments select storefront_admin_key_file; an inline value
-# remains an explicit local-process option and cannot be combined with the file.
+# The service uses fallback authentication when it lacks a site signing
+# credential or has no trusted principals. When this shared secret is set,
+# clients send it as X-Admin-Key. The fallback exempts /health and the OpenAPI
+# documentation routes. It requires the key on versioned health and version
+# routes. An empty key disables the fallback gate.
+#
+# The signed path authenticates callers by role and uses its own exemptions.
+# Production deployments select storefront_admin_key_file. Local processes
+# may configure an inline value instead. The two settings are mutually exclusive.
 storefront_admin_key = ""
 storefront_admin_key_file = ""
 

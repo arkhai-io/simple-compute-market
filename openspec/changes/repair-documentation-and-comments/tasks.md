@@ -382,10 +382,10 @@ and the test modules they name — and whatever the searches add at `HEAD`.
   `positive_lease_bound` docstring, which said a pool with no positive bound "publishes
   nothing" (section 3's check found it; it publishes with no relative maximum).
   The section's fresh-context check found errors in these rewrites, all corrected:
-  `settings.toml`'s first rewrite was false — the key gates every route but health and
-  version through `X-Admin-Key` while the service has no signing credential or trusted
-  principals (`apicredits_service/main.py`), empty leaving them open, and is never read
-  with identities — and its unchanged first line was plan wording, both restated;
+  `settings.toml` describes the fallback installed when the site lacks a signing
+  credential or trusted principals. With a configured `X-Admin-Key`, the fallback
+  exempts the basic health path and OpenAPI docs routes and gates the versioned
+  health and version routes. The signed path uses its own exemptions;
   `test_reconciler.py`'s docstring now says what the test proves (reported availability
   wins, a row with none falls back); the patch's `test_ledger.py` comment names the
   single-quantity claim on the mirror dimension and that secondary dimensions are
