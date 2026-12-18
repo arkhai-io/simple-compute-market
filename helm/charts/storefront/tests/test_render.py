@@ -466,8 +466,8 @@ def test_an_operators_administrator_credential_is_refused_in_any_spelling() -> N
 
 
 def test_retired_inventory_settings_are_refused_in_any_spelling() -> None:
-    """Inventory is declared at provisioning; the storefront's CSV seeding,
-    escrow templates, and local-table listing switch no longer exist."""
+    """Inventory is declared at provisioning; the storefront has no CSV
+    seeding, escrow templates, or local-table listing switch."""
     for key in ("Resources_CSV_Path", "RESOURCES_CSV_INLINE", "Escrow_Templates"):
         _refused(_render(agent=_with_config(**{key: {}})), key)
     flag = "Use_Site_Projection_For_Listings"

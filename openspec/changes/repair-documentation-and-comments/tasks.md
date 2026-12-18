@@ -352,21 +352,93 @@ draft — among them `kit/alkahest/src/market_alkahest/alkahest.py`,
 `Makefile`, `domains/vms/provisioning/iac/Makefile`, `scripts/check_doc_citations.py`,
 and the test modules they name — and whatever the searches add at `HEAD`.
 
-- [ ] 5.1 Run the history-comment screen (`scm-audit-scan.py`, D1 search 3) at `HEAD`, and
+- [x] 5.1 Run the history-comment screen (`scm-audit-scan.py`, D1 search 3) at `HEAD`, and
   rewrite each history comment or docstring it finds, the audit's twenty included, to
   state the current invariant, constraint or compatibility behaviour, or remove it where
   nothing current remains (`docs/guidance/engineering/comments.md`, "Comments describe
   the current system"). Leave a live state transition, a compatibility contract and an
   application tombstone, which describe the system. A docstring of a test describes what
   the test proves now.
-- [ ] 5.2 Give each pointer-only docstring (D1 search 4: a docstring whose whole text is
+  Done: at `f1d14049a` the screen listed 214 hits; `scm-comment-history.patch` applied
+  as drafted, its twenty rewrites read against their code, and the screen rerun listed
+  197. Read one by one, 17 more, in 16 files, were history and are rewritten: `kit/config`'s
+  `config_loader.py` (per-chain identity "after the pluggable-identity refactor") and
+  `test_config_loader.py` ("previously wrote to buyer.toml"), `kit/identity`'s
+  `test_identity.py` ("used to be refused"), `kit/policy`'s `scalar_policies.py`
+  ("Callers used to hand these in as floats", "still spell"), `kit/site`'s `ledger.py`
+  ("Generalizes the old single-dimension"), `provisioning/compute/service`'s
+  `db/database.py` ("rare under the old request rates"), `test_vms_api.py` and
+  `test_jobs_models.py`, `provisioning/compute`'s relay `allocator.py`, `core/registry`'s
+  `test_settled_listing_vocabulary.py` and `test_validate_publish.py`,
+  `domains/vms/storefront`'s `test_reconciler.py`, `test_startup_refusal.py` and
+  `test_token_integration.py`, the storefront chart's `test_render.py`, and
+  `e2e-tests/tests/smoke/test_storefront_smoke.py`. The screen reads Python alone; D1's
+  phrases searched over other comment-bearing files found four more, rewritten:
+  `domains/apicredits/service`'s packaged `settings.toml` ("No longer the gate …
+  Retained only so a deployment that has not yet provisioned"), the VM role's
+  `prerequisites.yml` ("TODO … disable for now"), `rescue-boot-entry.yml` ("no longer
+  survives"), and `kit/alkahest`'s `oracle_cli.py` ("is the production follow-up"). Also
+  rewritten, outside the searches: `domains/bare_metal/storefront`'s `pool_overrides.py`
+  `positive_lease_bound` docstring, which said a pool with no positive bound "publishes
+  nothing" (section 3's check found it; it publishes with no relative maximum).
+  The section's fresh-context check found errors in these rewrites, all corrected:
+  `settings.toml`'s first rewrite was false — the key gates every route but health and
+  version through `X-Admin-Key` while the service has no signing credential or trusted
+  principals (`apicredits_service/main.py`), empty leaving them open, and is never read
+  with identities — and its unchanged first line was plan wording, both restated;
+  `test_reconciler.py`'s docstring now says what the test proves (reported availability
+  wins, a row with none falls back); the patch's `test_ledger.py` comment names the
+  single-quantity claim on the mirror dimension and that secondary dimensions are
+  neither checked nor held; `negotiate_cli.py` keeps "an HTTP client of the seller" and
+  its resume by run-id; `prerequisites.yml`'s cause is put the right way round;
+  `test_full_deal_buyer_cli.py` says sharing "would let". It also found history left in
+  the blocks edited — `test_full_deal.py`'s "the timing dependence the lifecycle
+  controls removed" and "The claims engine became settlement servicing …", the VM
+  storefront's integration `conftest.py` "at this time" — rewritten, and restored what
+  the drafts dropped: the `Makefile` and `check_doc_citations.py` again name
+  `scripts/tombstones.py` and the consequence of disagreeing with the prune, and
+  `alkahest.py` says it keeps no copy of the addresses.
+  Left, with its reason: the VM storefront's `capacity_admin_models.py` `seller_amount`
+  field description ("For now this is recorded … does not submit … yet") is a runtime
+  string the API schema publishes, not a comment, so editing it changes a code token;
+  it is for closeout's later-pass row (7.6).
+  The 180 hits the screen still lists describe the system and stay: state transitions
+  ("a listing its source no longer supports", "a lease no longer held", "can no longer
+  begin"), the retired-settings contracts and their refusals (`retired_settings.py`,
+  `startup_refusal.py`, `values_schema.py`, the service's `config.py`, "the old name is
+  not read"), key and principal rotation ("retire the old principal", "the old key holds
+  no contact"), the ledger's resize ("the old hold", "the old reservation"), "replaced
+  by" naming a substitution or a double, "used to" meaning "employed to", "previously"
+  ordering a test's states, and the core buyer's `profile_service.py` "the store this
+  replaces", the store a write replaces.
+- [x] 5.2 Give each pointer-only docstring (D1 search 4: a docstring whose whole text is
   "See …") a local summary of what the method does, returns and raises — for the
   synchronous compute provisioning client, its outcome and its timeout behaviour where
   it has one — read from the method's body and its asynchronous counterpart; and name
   the compute provisioning contract's "Explicit contract incompatibility" heading
   (`openspec/specs/compute-provisioning-contract/spec.md`) beside
   `COMPUTE_PROVISIONING_CONTRACT_VERSION` in place of the bare specification path.
-- [ ] 5.3 Verification point. The two screens rerun at `HEAD` find nothing 5.1 and 5.2 did
+  Done: `scm-comment-pointers.patch` applied as drafted, and a search of every tracked
+  Python file's docstrings for one whose text or summary line is "See …" then found
+  none. The draft's one-line summaries were completed by a subagent in this session and
+  read here: each says what the method does, returns and raises, read from its body and
+  its counterpart, and keeps its "See …" line last — 17 on
+  `SyncComputeProvisioningClient`, `SyncVmOperatorClient.diagnose_host` and two on
+  `SyncApiCreditListingClient`. It corrected draft claims: the pause methods'
+  `at_gate` (no timer cycle still running, not whether the timer is held, which
+  `paused` says), `capture_host_key` (pins the key the endpoint presents, only when it
+  matches the verified fingerprint), `export_hosts` (the registry rendered as a
+  document), `poll_until_complete` (`ComputeProvisioningJobError` on `failed` or
+  `cancelled`, `ComputeProvisioningTimeoutError` on a read at or past the deadline that
+  finds it unfinished, a success past it still returned) and `set_time` (a wall-time
+  service answers 404). The section's fresh-context check found two docstrings still
+  short of their code, corrected: `capture_host_key` also raises 409 with no `code` when
+  the connection changes during the capture and 422 for a connection kind with no
+  host-key probe, and its `host_key_pinned` also covers a concurrent pin; and
+  `rotate_relay_token`'s 409 is "while the relay holds active port leases"
+  (`check_relay_token_rotation`). The contract's comment names the "Explicit contract
+  incompatibility" heading beside the specification's path.
+- [x] 5.3 Verification point. The two screens rerun at `HEAD` find nothing 5.1 and 5.2 did
   not settle, each hit left saying why in the task note; `git diff` changes comments and
   docstrings only (`git diff --word-diff` shows no code token changed);
   `make check-history-wording`, `make check-comment-hygiene` and `make check-citations`
@@ -382,6 +454,29 @@ and the test modules they name — and whatever the searches add at `HEAD`.
   `e2e-tests/tests/e2e/roles/scenarios/vms/test_full_deal.py`,
   `test_full_deal_buyer_cli.py` and their `conftest.py`, whose comments change, run in
   every validation's pipeline; nothing else is owed.
+  Done. The screens rerun: the history screen lists 180 hits, each of the kinds 5.1's
+  note gives, and the pointer search finds none. A comparison of each of the 38 changed
+  Python files' syntax trees with `HEAD`'s, docstrings blanked, finds no difference; the
+  `Makefile`, `iac/Makefile`, `settings.toml` and two role files change comment lines
+  only. `make check-history-wording`, `make check-comment-hygiene` and `make
+  check-citations CHANGE=repair-documentation-and-comments` pass. Unit and integration:
+  the plan's per-package list grew with the edits, to `kit/config`, `kit/identity`,
+  `kit/policy`, `kit/site`, `domains/bare_metal/storefront`, `provisioning/compute` and
+  the storefront chart's render tests besides; rather than each `make -C <project>
+  test`, the evidence is `change-workflow run pre-commit`'s `make validate-local`, which
+  runs every suite of the repository on this tree, all passing. `python3 -m py_compile`
+  passes on `domains/vms/provisioning/client`'s `client.py` and the edited e2e modules
+  (`test_full_deal.py`, `test_full_deal_buyer_cli.py`, the VM scenarios' `conftest.py`,
+  `tests/smoke/test_storefront_smoke.py`). End-to-end: as planned, the VM lane's
+  scenarios in `test_full_deal.py` and `test_full_deal_buyer_cli.py` run in every
+  validation's pipeline; their docstring and comment edits change nothing they run.
+  For section 6: the source of fourteen packages changed — `domains/apicredits/service`
+  (its packaged `settings.toml`), `domains/apicredits/storefront`,
+  `domains/bare_metal/storefront`, `domains/vms/buyer`, `domains/vms/provisioning/client`,
+  `domains/vms/storefront`, `kit/alkahest`, `kit/config`, `kit/policy`, `kit/site`,
+  `provisioning/compute`, `provisioning/compute/client`,
+  `provisioning/compute/contracts` and `provisioning/compute/service` — more than D4
+  named; 6.1 judges each against the release record.
 
 ## 6. Bump the packages whose released bytes changed, and relock
 

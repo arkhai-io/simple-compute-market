@@ -713,9 +713,8 @@ def deal_driver(
 def ensure_storefront_resumed(storefront_admin_client):
     """Yield to let the module run; then unconditionally clear global pause if set.
 
-    Safety net in case an unexpected error leaves the storefront paused between
-    runs. Admin pause/resume is no longer tested in this module (moved to the
-    smoke suite), so this fixture should rarely need to act.
+    Clear an unexpected global pause so a failing module cannot leave the
+    storefront paused for the next run.
     """
     yield
     try:

@@ -19,14 +19,12 @@ log_level = "info"
 # Defaults to SQLite so a fresh checkout works without any setup.
 database_url = "sqlite:///apicredits.db"
 
-# Shared secret gating the routes that have not yet moved to marketplace
-# signatures. Production deployments select storefront_admin_key_file; an
-# inline value remains an explicit local-process option and cannot be
-# combined with the file.
-#
-# No longer the gate for issuance, keys, consume/verify or capacity: those
-# authenticate marketplace signatures per caller role. Retained only so a
-# deployment that has not yet provisioned identities can still start.
+# Shared secret, presented as X-Admin-Key, gating every route but health and
+# version while the service has no site signing credential or trusted
+# principals; empty leaves those routes open. With identities provisioned the
+# service authenticates marketplace signatures per caller role and never reads
+# it. Production deployments select storefront_admin_key_file; an inline value
+# remains an explicit local-process option and cannot be combined with the file.
 storefront_admin_key = ""
 storefront_admin_key_file = ""
 

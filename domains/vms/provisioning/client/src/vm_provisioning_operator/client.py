@@ -336,7 +336,15 @@ class SyncVmOperatorClient:
         *,
         request_id: Optional[str] = None,
     ) -> JobSubmitResponse:
-        """See ``VmOperatorClient.diagnose_host``."""
+        """Submit a diagnostics job for the host and return the submitted job.
+
+        The client does not wait on the job; ``HostDiagnostics.from_job_result``
+        reads the succeeded job's result. ``management_unit`` names one more
+        systemd service to report. Raises ``pydantic.ValidationError`` before
+        sending for a ``management_unit`` that is not a systemd service unit name.
+
+        See ``VmOperatorClient.diagnose_host``.
+        """
         return self._run(_diagnose_host(host_id, management_unit), request_id)
 
 

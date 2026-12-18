@@ -190,7 +190,6 @@ class SystemService:
 
     # ------------------------------------------------------------------
     # Health / connectivity checks
-    # Moved from SystemController._health_impl / _registry_check etc.
     # ------------------------------------------------------------------
 
     async def get_health(self, *, include_registry: bool = False) -> dict:
