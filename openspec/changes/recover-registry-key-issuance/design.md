@@ -431,13 +431,31 @@ replays, each a request and either its expected answer or `"response": "lost"`:
   {"name": "lost_response",
    "steps": [
     {"request": {"method": "PUT", "path": "/admin/api-keys/issuances/case-lost-01",
+                 "headers": {"Authorization": "Bearer $admin_key",
+                             "Expected-Registry-Authority": "$registry_authority"},
                  "body": {"name": "storefront-a", "scope": "write"}},
      "response": "lost"},
     {"request": {"method": "PUT", "path": "/admin/api-keys/issuances/case-lost-01",
+                 "headers": {"Authorization": "Bearer $admin_key",
+                             "Expected-Registry-Authority": "$registry_authority"},
                  "body": {"name": "storefront-a", "scope": "write"}},
      "expect": {"status": 200, "schema": "ApiKeyIssuanceReceipt",
                 "same_key_as_step": 0, "absent": ["key"]}}]}]}
 ```
+
+Each step's request states its headers, as every request the operation requires
+them on carries them (25 F1). A value the replayer supplies is a named binding, never
+recorded: `$admin_key`, the administrator key of the registry under test, from the
+replayer's own configuration; `$registry_authority`, that registry's authority
+principal, which the replayer binds from its verified descriptor as R5's caller does;
+and `$other_registry_authority`, the second registry's, in the cross-registry case.
+An unauthorized case states a wrong or absent `Authorization`, and the case without
+the authority header omits `Expected-Registry-Authority`. The registry's tests thus
+replay the cases against any signer, and a consumer against its double with whatever
+principal it gives it. A literal synthetic principal, replayed under a fixed synthetic
+test signer, was rejected: it ties every replay to that one signer, the cross-registry
+case to a second, and still needs a binding for the administrator key, which no case
+may record.
 
 The artifact covers the Webapp's recovery operations and nothing else (09 F2): the
 issuance `PUT`, the withdrawal `DELETE`, and the exact-key conditional revoke,
