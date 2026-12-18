@@ -63,7 +63,8 @@ MUST frame or sign a connection-service message other than through those vectors
 `connect` MUST install the redeemed credentials only into the secret overlay
 `--secrets-file` names, merging only the values the connection owns — each registry's
 `[registry.auth]` entry, `[Settlement.arkhai_payments].api_key`, the matching
-`[[DisputeCredential]]`'s `api_key`, and `[StorefrontConnection.installed] connection` —
+`[[DisputeCredential]]`'s `api_key`, and `[StorefrontConnection.installed]`'s `connection`
+and `case`, which hold no secret and no service origin or principal —
 preserving every other value and comment, writing at mode 0600 through an atomic
 replacement that refuses a changed original. It MUST create a missing overlay
 exclusively, MUST keep each operation's exact backup as `<overlay>.<connection>.bak` at mode
@@ -150,20 +151,42 @@ check passes. The storefront's signed system status MUST report the connection i
 ### Requirement: An interrupted connection resumes from its state record
 
 Each operation MUST keep an owner-only state record beside the overlay holding the
-connection's id, service origin, environment, case, registries, any replaced connection and
-its phase, and no secret. `connect --resume` MUST continue the operation from its phase,
-repeating a lost redeem or acknowledgement as an exact retry. The client key MUST be kept
-until the `verified` acknowledgement or the connection's end, and deleted then.
+connection's id, service origin, environment, case, registries, any replaced connection, its
+phase, and the request in flight, and no issued secret. Before it sends any request, the CLI
+MUST write the operation, its request id and its canonical body to the record atomically, and
+MUST advance the phase only once the reply is handled. `connect --resume` MUST continue the
+operation from its phase, sending a request in flight again only as an exact retry of the
+recorded request, and MUST NOT redeem a connection twice. A record left before the start was
+answered MUST resume as a new connection. Past the provider's redemption window, `--resume`
+MUST send nothing more, MUST restore the operation's backup if the overlay was written, and
+MUST report the connection lapsed. A lapsed or uncertain operation MUST keep its original
+case. The client key and the start's device code MUST be kept owner-only until the
+`verified` acknowledgement or the connection's end, and deleted then.
 
 #### Scenario: The redeem reply is lost
 
 - **WHEN** the redeem's reply is lost and the seller runs `connect --resume` within the window
-- **THEN** the CLI repeats the redeem, receives the same credentials, and installs them once
+- **THEN** the CLI sends the recorded redeem again with the same request id and body, receives the same credentials, and installs them once
+
+#### Scenario: The acknowledgement reply is lost
+
+- **WHEN** the `installed` acknowledgement's reply is lost and the seller runs `connect --resume` within the window
+- **THEN** the CLI sends the recorded acknowledgement again with the same request id and body, and records the provider's recorded outcome
 
 #### Scenario: The CLI stops after writing the overlay
 
 - **WHEN** the CLI stops after installing and before acknowledging
 - **THEN** `connect --resume` checks the installed values and acknowledges them `installed`
+
+#### Scenario: The CLI stops before the start is answered
+
+- **WHEN** the CLI stops after recording a start and before its answer
+- **THEN** `connect --resume` starts a new connection, and the earlier approval is left to expire
+
+#### Scenario: A resume past the window
+
+- **WHEN** a seller runs `connect --resume` for a `paid` operation after the provider's redemption window has passed
+- **THEN** the CLI sends no request, restores the overlay from the operation's backup if it was written, and reports the `paid` connection lapsed
 
 ### Requirement: A registry write key is verified without a write
 
@@ -181,8 +204,9 @@ credential MUST be reported `installed`, not `verified`, naming the registry.
 `check` MUST run the Payments and Mediation access checks, the settlement preflight, the
 registry write-key check, the storefront endpoint's reachability and, for a paid
 connection, payout status, changing nothing at any authority, and MUST print one JSON
-document with no secret, exiting 1 on any failure. A check it did not run MUST be reported
-`not_run`. For a connected storefront it MUST send the report as
+document with no secret, exiting 1 on any failure. Each check MUST report its name, `ok`,
+`failed` or `not_run`, its code and its action. A check it did not run — one that does not
+apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. For a connected storefront it MUST send the report as
 `arkhai.storefront-connection-checks.v1`. The check names are `payments`, `mediation`,
 `settlement`, `registry_write`, `endpoint` and `payout`.
 
@@ -190,6 +214,11 @@ document with no secret, exiting 1 on any failure. A check it did not run MUST b
 
 - **WHEN** an `introductions` storefront runs `check`
 - **THEN** `payments`, `mediation` and `payout` are `not_run`, the others are judged, and no authority changes
+
+#### Scenario: A check the storefront does not supply
+
+- **WHEN** a storefront's composition supplies no Mediation check
+- **THEN** `check` reports `mediation` as `not_run`, never `ok`
 
 #### Scenario: A failed check
 

@@ -121,7 +121,12 @@ api_key    = "sk_…"                          # installed by connection sc_01JF
 
 [StorefrontConnection.installed]
 connection = "sc_01JF8Q2W7K…"                # public; the running storefront reports it (D2)
+case       = "paid"                          # public; `paid` or `introductions` (D6)
 ```
+
+The installed marker holds only the connection id and its case, neither a secret; the
+service's origin and principals are never copied into it, so a rotation at the service
+leaves nothing stale here (D6).
 
 The CLI refuses a target it cannot write, such as the read-only mount inside a container,
 naming it, and refuses to overwrite a value it did not install (D12). It writes through
@@ -132,8 +137,9 @@ naming it, and refuses to overwrite a value it did not install (D12). It writes 
   backup, `<overlay>.<connection>.bak`, at 0600, and removes it only when that operation
   ends: verified, rolled back, or disconnected. A backup left by another connection's
   operation refuses a new one and is named, so two operations never overlap.
-- **Recovery.** Each operation has a state record (D8); `connect --resume` continues it,
-  and a failed verification restores its backup.
+- **Recovery.** Each operation has a write-ahead state record (D8); `connect --resume`
+  continues it, and a failed verification, or an operation that lapsed past the provider's
+  window, restores its backup.
 
 The recurring lifecycle is built on the helper's atomic replacement and staleness check;
 it does not reuse the migration's one-time backup lifecycle.
@@ -182,15 +188,21 @@ Decided by the owner, relayed by the coordinator.
 
 ### D3 — A registry write key is checked without writing, through a new registry route
 
-The registry serves `POST /api/v1/write-access/check`, admitted as a signed request under
-the registry's write rule with the key as its bearer, writing nothing and attributed in the
-registry's logs as every judged write is:
+The registry serves `POST /api/v1/write-access/check`, a signed request with the key as its
+bearer, writing nothing. The write rule's judgement of a presented key — unknown or revoked
+refused 401, read-scoped refused 403, write-scoped granted with its key — is one helper:
+`admit_write` calls it after its open-mode shortcut, as today, and the check route calls it
+unconditionally, so the check judges the presented key whether or not the registry requires
+write keys, and both are attributed in the registry's logs by the same code. A check with no
+bearer is refused 401. Ordinary writes keep their open-mode behaviour unchanged.
 
 ```json
-{"granted": true, "scope": "write", "key_id": "key_7f3a…"}
+{"granted": true, "scope": "write", "key_id": "key_7f3a…", "write_key_required": false}
 ```
 
-A key that does not grant a write is refused as a write would be. `check` and
+`write_key_required` reports the registry's mode, so `check` can tell the seller a key is
+not currently needed for writes; nothing decides on it. A key that does not grant a write is
+refused as a write in the key-required mode would be. `check` and
 `connect verify` use it to verify a `registry-write` credential. Against a registry that does
 not serve the route, the credential is reported `installed`, not `verified`, naming the
 registry: a replacement then waits, and the replaced connection's keys keep working.
@@ -202,9 +214,14 @@ Rejected:
 - A read probe, which proves no write scope.
 - Leaving registry keys `installed` forever, under which no replacement would retire its
   predecessor.
+- Admitting the check through `admit_write` as it stands: with write keys not required it
+  admits before reading the bearer, so any key would check as granted.
+- Judging an explicit bearer in every write even in open mode: it changes what every
+  existing open-mode writer sees, outside this change.
 
 The provider leaves checking a registry key without writing to SCM, so the route is this
-change's, not split into its own. Decided by the owner, relayed by the coordinator.
+change's, not split into its own. Decided by the owner, relayed by the coordinator. The
+admission in both modes was settled in the triage of review 04 (F3), by the owner's answer.
 
 ### D4 — The provider's wire is consumed through its published fixture
 
@@ -240,18 +257,37 @@ Decided by the owner, relayed by the coordinator.
 
 ### D6 — A connected paid storefront holds paid publication on payout readiness
 
-A storefront whose configuration names an installed `paid` connection gets an Arkhai
-payments readiness blocker, `payout_not_ready`. At preflight it asks the connection service
-for payout status, signed by its principal; it trusts a `ready` answer until its
-`valid_until`, and fails closed on `pending`, `incomplete`, `error`, an expired answer or no
-answer. Contact options and every other mechanism keep publishing. A storefront with no
-connection is unchanged. This change owns the hold; approving an offer before publication
-stays `retain-compute-publication-approval`'s (D13).
+A storefront whose configuration names an installed connection with `case = "paid"` (D1)
+gets an Arkhai payments readiness blocker, `payout_not_ready`. At preflight it resolves the
+connection service's origin and principals from the seller-services document its public
+`[StorefrontConnection]` section pins (D7), through the same verifier as the CLI, keeping the
+verified document until its validity ends; it then asks the service for payout status,
+signed by its principal, and verifies the answer under those principals. It trusts a `ready`
+answer until its `valid_until`, and fails closed on `pending`, `incomplete`, `error`, an
+expired answer or no answer. Contact options and every other mechanism keep publishing.
+This change owns the hold; approving an offer before publication stays
+`retain-compute-publication-approval`'s (D13).
 
-Rejected: a hold applied to every storefront, which would stop every manually configured
-paid seller, who has no connection to ask.
+- **No marker, or `case = "introductions"`:** no status is read and Arkhai payments
+  readiness is judged as before, so every manually configured storefront is unchanged.
+- **A malformed marker** — a missing connection id or an unknown case: the storefront refuses
+  to start, as for any invalid configuration.
+- **A `paid` marker whose service cannot be resolved** — no `[StorefrontConnection]`
+  section, or a document that does not verify, has expired or names another environment:
+  Arkhai payments is unready with `payout_not_ready`.
 
-Decided by the owner, relayed by the coordinator.
+Rejected:
+
+- A hold applied to every storefront, which would stop every manually configured paid
+  seller, who has no connection to ask.
+- A runtime descriptor the CLI copies into the overlay — the service origin and trusted
+  principals beside the marker: a second copy of the document's trust material, stale
+  without warning when the service rotates its principals or moves, curable only by running
+  `connect` again.
+
+Decided by the owner, relayed by the coordinator. The marker's case and the storefront's
+resolution of the service were settled in the triage of review 04 (F1), by the owner's
+answer.
 
 ### D7 — The connection service is found from a configured, pinned document
 
@@ -268,7 +304,9 @@ directory_principals = [{ scheme = "ed25519", identifier = "3aYk…Lp0" }]
 The CLI accepts the document only when its signature verifies under a configured directory
 principal, it is within its validity, and its environment is the configured one; it takes
 the service origin, verification URI and service principals from it, and ignores services
-it does not know. Nothing is taken from a registry.
+it does not know. Nothing is taken from a registry. The running storefront reads the same
+section and resolves the service the same way for a `paid` connection's payout status (D6);
+the verifier is the client kit's (D11).
 
 Follows the buyer's `[Account] issuer`. Decided by the owner, relayed by the coordinator.
 
@@ -276,12 +314,36 @@ Follows the buyer's `[Account] issuer`. Decided by the owner, relayed by the coo
 
 The client key is generated exclusively as an owner-only `secret_file.v1` credential beside
 the overlay and deleted after the `verified` acknowledgement, or when its connection ends.
-Each operation keeps an owner-only JSON state record beside it — the connection id, service
-origin, environment, case, registries, `replaces`, and phase — from which `--resume`
-continues. Neither holds an issued secret, which lives only in the overlay.
+The start's polling credential, the device code, is kept the same way, in its own
+owner-only file beside the client key, and deleted with it; redeeming also needs the client
+key's proof.
+
+Each operation keeps an owner-only JSON state record beside them — the connection id,
+service origin, environment, case, registries, `replaces`, its phase, and the request in
+flight — from which `--resume` continues. The record is written ahead: before any request is
+sent, the operation, its request id and its canonical body are written atomically, and the
+phase advances only once the reply is handled, so `--resume` re-signs and sends exactly that
+request, never a new one, and nothing is redeemed twice. The phases are `starting`,
+`started`, `redeeming`, `installed`, `acknowledging`, `acknowledged` (installed),
+`verifying` and `verified`.
+
+- **An interrupted start.** The provider refuses a repeated start, so a record left in
+  `starting` resumes as a new connection; the orphaned approval expires.
+- **Past the window, or an uncertain outcome.** Once the provider's 10-minute window has
+  passed, `--resume` sends nothing more: it reports the connection lapsed, restores the
+  operation's backup if the overlay was written, and tells the seller to connect again.
+  A lapsed or uncertain operation keeps its original case: a `paid` one is reported and
+  reconnected as `paid`, never as `introductions`, and a `paid` storefront's payout hold
+  (D6) stays closed.
+
+Neither file nor the record holds an issued secret, which lives only in the overlay.
+
+Rejected: a provider retry operation derivable from the stored state, a change to the
+provider's wire, which SCM consumes as published (D4).
 
 Follows `market-storefront administrator create-key`. Decided by the owner, relayed by the
-coordinator.
+coordinator. The write-ahead request, the device code's custody, the phases and the lapsed
+case were settled in the triage of review 04 (F2), by the owner's answer.
 
 ### D9 — `check` is read-only and composes the existing checks
 
@@ -292,6 +354,11 @@ on any failure. For a connected storefront it also sends the report as
 `arkhai.storefront-connection-checks.v1`, which the provider keeps as the storefront's
 claim. The vocabulary of check names, codes and actions is SCM's, stated in the
 `seller-connection` specification; a check not run is `not_run`, never `ok`.
+
+The lifecycle runs the checks it is given (D11): a port mapping each check name to an
+operation returning a typed result — its name, `ok`, `failed` or `not_run`, its code and
+action, and no secret. A check the composition does not supply, or that does not apply, is
+`not_run`.
 
 Decided by the owner, relayed by the coordinator.
 
@@ -312,11 +379,22 @@ Decided by the owner, relayed by the coordinator.
 
 A thin client kit holds the vendored contract (D4), the seller-services verifier (D7) and
 the connection service's client, as `kit/arkhai-payments` holds Payments'. The lifecycle —
-install, state, verification and readiness — goes in `core/storefront`, and both seller CLIs
-register thin commands, as `administrator` does. `make check-architecture` confirms the
-placement.
+install, state, verification and readiness — goes in `core/storefront`, which knows no
+mechanism (its scope is empty), and both seller CLIs register thin commands, as
+`administrator` does. The lifecycle calls the client kit and the registry client, both
+scoped to nothing, directly; it reaches the Payments and Mediation access checks and the
+settlement preflight only through the checks port (D9), whose adapters each CLI's
+composition supplies over the calls it already makes. `make check-architecture` holds the
+import half of this placement; that the adapters live in the compositions is review's to
+hold.
 
-Decided by the owner, relayed by the coordinator.
+Rejected: the concrete lifecycle in a compute-family specialization, which would give
+neutral logic a scope it does not need; should the two compositions' adapters grow alike
+beyond thin wrappers, a shared adapter in a compute-family package, with the lifecycle
+staying in core.
+
+Decided by the owner, relayed by the coordinator. The checks port and the adapters'
+placement were settled in the triage of review 04 (F4), by the owner's answer.
 
 ### D12 — Manual setup and manually owned values are kept
 
@@ -342,7 +420,11 @@ The commands, the `[StorefrontConnection]` section, the status field, the readin
 blocker and the registry route are all new against `marketplace-v0.5.0`, so no migration or
 compatibility path is needed. A storefront configured without a connection reads its
 configuration as before. A registry older than D3's route leaves registry keys `installed`
-(D3).
+(D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
+so it reports no connection, which keeps `connect verify` from acknowledging `verified`, and
+holds no paid publication on payout readiness: a seller who connects `paid` on it publishes
+paid options without the hold until the storefront is upgraded. That is accepted, since the
+hold is new and the older storefront behaves as it does for a manual configuration.
 
 Decided by the owner, relayed by the coordinator.
 
@@ -350,13 +432,18 @@ Decided by the owner, relayed by the coordinator.
 
 Provisional, for planning and review to confirm:
 
-- **Unit:** the overlay merge and its refusals, the state record, the check vocabulary.
-- **Integration:** the registry route on SQLite and PostgreSQL; the payout blocker in the
-  storefront's preflight.
+- **Unit:** the overlay merge and its refusals, the state record and its write-ahead
+  phases, the check vocabulary and `not_run` for a check not supplied, the installed
+  marker's validation.
+- **Integration:** the registry route on SQLite and PostgreSQL, in both write-key modes,
+  for a write-scoped, unknown, read-scoped and revoked key and a missing bearer; the payout
+  blocker in the storefront's preflight, for a `paid` marker, an `introductions` marker, no
+  marker, and an unresolvable service document.
 - **Application integration:** both CLIs against a double of the connection service whose
   every message comes from the vendored vectors (D4), with VM and bare-metal fixtures, through
-  missing, expired and denied approval, a lost redeem reply, an interrupted install, a
-  duplicate acknowledgement, a failed replacement and disconnect.
+  missing, expired and denied approval, an interrupted start, a lost redeem reply, an
+  interrupted install, a lost acknowledgement, a resume past the window, a duplicate
+  acknowledgement, a failed replacement and disconnect.
 
 No live provider, account, registry or credential operation, and no full VM run while the
 integrated Webapp validation uses the VM.
