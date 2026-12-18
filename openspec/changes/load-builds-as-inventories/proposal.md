@@ -211,6 +211,15 @@ A record differs from this example only by the subject's `"version": "<semver>"`
 `docs/release-handbook.md` ("The release", "Loading a release candidate", "The deployment's
 part") describes `make load`, its inventory and its stores, naming the deployer generically. So
 do `docs/development/ARCHITECTURE.md`'s terms and `published-packages.md`'s bill of materials.
+`ARCHITECTURE.md`'s Terms gains rows for *build*, *inventory*, *load*, *promotion* and
+*environment*, each giving this repository's form and citing the definitions in
+`docs/guidance/engineering/releasing.md`, and the rows for release candidate and candidate
+store are rewritten against them. This change's wording reconciles with the engineering
+sections that define the convention: `releasing.md` (the inventory, uncommitted builds, one
+build per deployment, the load, promotion, where what runs is recorded, identity by digest),
+`deployment.md`'s check against the inventory, `packaging.md`'s deterministic packing and
+member-path checks, `versioning.md`'s bump forced by promotion, and `operational-commands.md`'s
+commands for consumers.
 
 Two kinds of text tie a release to deployed state:
 - definitions that make a release what a deployment promoted (`docs/development/ARCHITECTURE.md:332`
@@ -301,7 +310,8 @@ Designed against `dev` at `2abb13c6987d`.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md` (terms: release candidate, candidate store)
+- [x] `docs/development/ARCHITECTURE.md` (terms: build, inventory, load, promotion, environment;
+  release candidate, candidate store)
 - [x] Existing capability specification (`deployment-state`, the charts')
 - [ ] New capability specification
 - [x] Repository guidance (`published-packages.md`, `package-versions.md`,
