@@ -168,20 +168,41 @@ states the system as it stands. Touches `docs/development/DEPLOYMENT_AND_CONFIG.
 `docs/operator-handbook.md` only where 3.3 finds an upgrade step missing.
 `current-state.patch` drafts the first four.
 
-- [ ] 3.1 `DEPLOYMENT_AND_CONFIG.md`, "Bare-metal role configuration": publication no longer
+- [x] 3.1 `DEPLOYMENT_AND_CONFIG.md`, "Bare-metal role configuration": publication no longer
   requires a maximum lease duration per pool, so the sentence states that a reserved
   option publishes with no relative maximum, a deal bounded by the duration its buyer
   names and the pool's `available_until_utc`. Verify against
   `domains/bare_metal/storefront/tests/test_http_publication_rates.py`
   (`test_a_reserved_option_publishes_with_no_relative_maximum`) and the operator
   handbook's "Bare-metal lease bounds" item.
-- [ ] 3.2 `ARCHITECTURE.md`, "Operators": state that one business deploys, operates and
+  Done: the publication sentence drops the per-pool maximum, and the next says a pool
+  resolving no positive maximum (override, `capacity_bounds.bare_metal` hint, or
+  `[pricing].default_max_duration_seconds`, the tiers the handbook item names, linked
+  to `storefront-publication`'s configuration, which holds their resolution) is not
+  held, its reserved option publishing with no relative maximum and each deal bounded
+  by its buyer's duration and `available_until_utc`. The test asserts no hold, an open
+  listing, `max_duration_seconds is None` and accepted escrows published. The draft's
+  wording was not taken. The handbook item, an upgrade note for operators of a recorded
+  release, stays as it is.
+- [x] 3.2 `ARCHITECTURE.md`, "Operators": state that one business deploys, operates and
   upgrades sites and storefronts together, and what follows for an operation a site does
   not offer, with no promise to revisit at a release; keep the link to
   `docs/guidance/repository/package-versions.md`'s "Before 1.0.0" and to "Compatibility
   is owed to what a release has shipped". Verify the section's links resolve (`make
   check-doc-citations`).
-- [ ] 3.3 `storefront-publication/architecture.md`, the override's states: remove the account
+  Done: "currently", "not yet" and the promise to revisit at the first major release
+  are gone; the passage keeps that a storefront calling an operation its site does not
+  offer is unsupported with no compatibility path, states that no upgrade order is kept
+  between a site and a storefront release since one business upgrades both, keeps the
+  independent-party authority boundaries, and keeps both `package-versions.md` links,
+  "Before 1.0.0" introduced as how packages are versioned before 1.0.0 while one
+  business upgrades both — the pre-1.0 rule retained, as the owner directed. The old
+  "Designs record where such ordering would matter" is kept as a property: where a
+  site's write would outrun its storefront release's reader, the capability's documents
+  state the effect, as `storefront-publication`'s pool constraints do, linked. The draft,
+  which dropped the unsupported-operation sentence, was not taken. `make
+  check-doc-citations CHANGE=repair-documentation-and-comments` passes.
+- [x] 3.3 `storefront-publication/architecture.md`, the override's states: remove the account
   of the retired import record and how operators found values to re-enter, keeping that
   the override is the storefront's only per-pool tier. Check the operator handbook's
   upgrade sections ("Upgrading a deployment" and "Upgrading from marketplace 0.5.0") for
@@ -189,14 +210,37 @@ states the system as it stands. Touches `docs/development/DEPLOYMENT_AND_CONFIG.
   record's values are not carried over), and add it there only if a release
   `git log --tags --no-walk` lists carried the import record and the handbook lacks it,
   saying which in the task note.
-- [ ] 3.4 `settlement-servicing/architecture.md`, awaiting delivery: describe the mark as a
+  Done: the sentence on the retired pool-keyed import record is removed; the override
+  stays the storefront's only per-pool tier. No handbook step is added. The record was
+  retired by `c22453bc6`, an ancestor of `marketplace-v0.3.0`, `v0.4.0` and `v0.5.0`
+  and of none of the `v0.2.*` tags (`git fetch --tags`, then `git log --tags --no-walk
+  --decorate` and `git merge-base --is-ancestor`), so at most the `v0.2.*` releases
+  carried it. The task's literal condition holds — a tagged release carried it and the
+  handbook has no re-entry step — and the judgement made against it is that none is
+  owed: the handbook's "Supported databases" upgrades a pre-v0.3.0 database through
+  marketplace 0.3.0 first, whose storefront reads none of the record's values (its
+  tables were frozen there and are dropped from v0.4.0 by
+  `20261109_002_vm_frozen_inventory_dropped`), so no upgrade from a release this
+  handbook supports meets the record.
+- [x] 3.4 `settlement-servicing/architecture.md`, awaiting delivery: describe the mark as a
   flag on a `pending` operation in `settlement_operations`, with the rollback rationale
   (an older release reads an ordinary pending operation and backs it off), and the
   rejected typed outcome restated as the property it explains, with no "added by
   migration" or "was rejected". Verify against `SettlementRuntime.defer_fulfillment`
   (`kit/settlement-runtime/src/market_settlement_runtime/runtime.py`) and the worker's
   post-step read.
-- [ ] 3.5 Verification point. These passages describe behaviour existing tests already
+  Done: the mark is "a flag on the `pending` operation, a column of
+  `settlement_operations`, and not a state of its own"; the rollback rationale stays,
+  "a release that predates it … as it always did" restated as a release that does not
+  know the flag giving it the error backoff, the spec's own wording; the rejected typed outcome becomes
+  the property it explains — the ready step signals the wait through
+  `defer_fulfillment`'s journal write alone and returns no typed outcome, which would be
+  a second signal that must agree with the released lease. Read against
+  `SettlementRuntime.defer_fulfillment` (one `mark_fulfillment_awaiting_delivery`
+  write) and the worker's post-step read in `servicing.py` (a pending `fulfill` with
+  `awaiting_delivery` keeps its due time). This was the section's search hit at
+  `settlement-servicing/architecture.md:21`, so section 4 leaves it.
+- [x] 3.5 Verification point. These passages describe behaviour existing tests already
   prove; run the bare-metal publication test module
   (`domains/bare_metal/storefront/tests/test_http_publication_rates.py`, application
   integration through the storefront's admin client) and the settlement-runtime kit's
@@ -205,6 +249,22 @@ states the system as it stands. Touches `docs/development/DEPLOYMENT_AND_CONFIG.
   check-doc-citations` and `change-workflow run pre-commit
   repair-documentation-and-comments` pass. End-to-end: none is needed; no behaviour
   changes.
+  Done. Application integration: `make -C domains/bare_metal/storefront test`, 807
+  passed, `test_a_reserved_option_publishes_with_no_relative_maximum` among them.
+  The section's fresh-context check found the dropped "designs record" property, the
+  "positive" maximum, "predates the flag", and the overstatements in 3.3's and this
+  note, all corrected; it also found
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/pool_overrides.py`'s
+  `positive_lease_bound` docstring saying a pool with no positive bound "publishes
+  nothing", which contradicts 3.1's corrected text and which no search of D1 finds —
+  left to section 5, which edits comments, and recorded there.
+  Library integration: `make -C kit/settlement-runtime test`, 320 passed, among them
+  `test_servicing.py`'s awaiting-delivery tests, including
+  `test_a_worker_without_the_mark_backs_off_an_awaiting_operation`, which simulates
+  a reader that does not know the mark (a repository wrapper stripping
+  `awaiting_delivery` from the read) for the rollback the passage states; it runs no
+  older release. Both suites ran unchanged. `make check-doc-citations` and
+  `change-workflow run pre-commit` pass. End-to-end: none, as planned.
 
 ## 4. Restate the decision history as current rationale
 

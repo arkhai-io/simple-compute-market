@@ -528,17 +528,19 @@ Each market domain has its own Compose stack over one shared development chain, 
 
 ### Operators
 
-Sites and storefronts are currently deployed and operated by one business, which
-upgrades them together. Accordingly, a storefront calling an operation its site
-does not yet offer is not a supported deployment, and no compatibility path is
-kept for it: a caller that cannot complete the operation has not completed it, and
-nothing treats the outcome as if it had. Authority boundaries are still drawn as if the two were
-independent parties, because that is what decides where each rule belongs. What a
-single operator does not yet need is upgrade-order guidance between independently
-operated sites and storefronts — for example, a site writing a declaration that a
-storefront release cannot yet read. Designs record where such ordering would matter,
-to be revisited once operators are no longer all known, at the first major release.
-How packages are versioned until then is
+Sites and storefronts are deployed and operated by one business, which upgrades
+them together. A storefront calling an operation its site does not offer is
+therefore not a supported deployment, and no compatibility path is kept for it: a
+caller that cannot complete the operation has not completed it, and nothing treats
+the outcome as if it had. For the same reason no upgrade order is kept between a
+site and a storefront release — a site writing a declaration its storefront's
+release cannot read is upgraded with that storefront. Where such a write would
+outrun its storefront release's reader, the capability's documents state the effect,
+as `storefront-publication`'s pool constraints do
+([`storefront-publication`'s configuration, "Storefront listing shapes and pool overrides"](../../openspec/specs/storefront-publication/configuration.md#storefront-listing-shapes-and-pool-overrides)).
+Authority boundaries are drawn
+as if the two were independent parties, because that is what decides where each rule
+belongs. How packages are versioned before 1.0.0, while one business upgrades both, is
 [`package-versions.md`](../guidance/repository/package-versions.md#before-100), and
 migration and backwards compatibility are engineered only for what has been deployed
 ([`package-versions.md`, "Compatibility is owed to what a release has shipped"](../guidance/repository/package-versions.md#compatibility-is-owed-to-what-a-release-has-shipped)).
