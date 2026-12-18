@@ -311,6 +311,9 @@ withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
   as `no_settlement_option`, which also sets `closed`. The raise, and the mark, are
   committed before the listing write they accompany, or in the same transaction where
   the kit's store and the domain's listing write share one; planning chooses (26 F1).
+  Planning chose the first: the kit's store commits the raise, and the mark, in its own
+  transaction before the domain's listing write begins, since the domain writes listings
+  through core storefront's repository and shares no transaction with the kit's store.
   A crash between the two leaves the epoch raised and the listing unwritten, which
   fails closed: the next cycle withdraws again, and only a current-epoch approval of a
   still-pending change must be given again. The reverse order is refused, since a
@@ -370,7 +373,11 @@ returns only on a fresh approval, as the withdrawal epoch above requires. The
 migration adds the two tables only, with no backfill, and
 switching a storefront from `automatic` to `operator` needs none either. Which
 migration chain carries the table — core's, or each storefront's until
-`unify-vm-and-bare-metal-storefronts` merges them — is planning's.
+`unify-vm-and-bare-metal-storefronts` merges them — is planning's. Planning chose a
+migration the publication kit owns (`market_capacity_publication.migrations`), appended
+to the VM and bare-metal storefronts' chains, as the pool-override and contact-exchange
+kits' tables are composed; core's chain, which the API-credit storefront also runs,
+carries nothing, since API-credit publication is out of scope (D13).
 
 Rationale. An approval is a decision about terms, separate from a listing's
 publication state, so the released listing schema and every reader of `listings` stay
@@ -572,7 +579,10 @@ domain's own paths call (26 F1):
   `RefusedCandidates`, which the domain's payload builder already hands every refused
   candidate, so a listing left with no derivable option can still be narrowed or
   closed. `core_storefront`'s runner is unchanged unless planning finds that refusal
-  path short.
+  path short. Planning found it sufficient: both domains' payload builders hand every
+  refused candidate to `RefusedCandidates.refuse`, an unknown mechanism's included,
+  before the runner sees the refusal, so the kit reaches every candidate left with no
+  derivable option and the runner stays as it is.
 - **What the gate answers.** *Apply* the fresh terms (automatic mode, or an approval of
   the current epoch names their digest); *hold* at the approved terms, reporting the
   change awaiting approval or the hold's reason; or *narrow*, handing back the approved

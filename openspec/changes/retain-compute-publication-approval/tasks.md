@@ -1,0 +1,490 @@
+# Tasks
+
+The decisions (`D<n>`) are `design.md`'s; the requirements are the change's deltas,
+`specs/storefront-publication/spec.md` and `specs/market-composition/spec.md`. Every
+section bumps each package it changes once, measured against its version on the landing
+branch (`docs/guidance/repository/package-versions.md`), and relocks with `make lock`
+before its commit, which `change-workflow run pre-commit` checks.
+
+## 1. The publication kit's approval store, gate and routes
+
+Delivers the kit side of publication approval: the terms digest, the durable approval
+record and withdrawal epochs with their retention, the gate's decision, the refusal
+path's narrowing and close, the awaiting entries, and the approve and list route
+service with its contract and typed client (D2, D3, D4, D6, D9, D10, D11; "Publication
+approval is kit-owned", "A publication approval binds a candidate's identity and terms
+of sale", "Publication approvals are durable and idempotent", "An operator previews and
+approves publication"). Touches `kit/capacity-publication` and, for the per-option
+classification both domains' hooks share, `kit/settlement-runtime`.
+
+- [ ] 1.1 Add the terms document's version and digest to the kit
+  (`kit/capacity-publication/src/market_capacity_publication/approvals.py`):
+  `TERMS_DOCUMENT_VERSION = 1`, a function adding `"terms_document": 1` to a domain's
+  identity-and-terms mapping and digesting its RFC 8785 canonical JSON through
+  `market_identity`'s `canonical_json` (`kit/identity/src/market_identity/canonical.py`)
+  as `sha256:` and 64 lowercase hexadecimal digits, and the digest-form check the approve
+  route applies. The kit reads no field of the document (D2, D6). Add
+  `arkhai-kit-identity` to the kit's dependencies. Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_publication_gate.py`: key order and number
+  encoding do not change a digest, a changed term does, and a digest of any other form
+  fails the check.
+- [ ] 1.2 Add the kit's migration (`kit/capacity-publication/src/market_capacity_publication/migrations.py`),
+  one `Migration` creating `publication_approvals` and `publication_withdrawals` as D3
+  shows them, for the VM and bare-metal chains to append (D3, as planning settled it);
+  add `arkhai-kit-schema-migrations` to the kit's dependencies, as `kit/pool-overrides`
+  has it. Verify with a library-integration test in
+  `kit/capacity-publication/tests/integration/test_approval_store.py` that applies the
+  migration to a fresh SQLite database and reads both tables' columns and keys; add
+  `tests/integration` to the kit's `testpaths` in `kit/capacity-publication/pyproject.toml`.
+- [ ] 1.3 Implement the approval store in `approvals.py` over the storefront's SQLite
+  database: a key's current epoch (0 with no withdrawal row) and `closed` mark; raising
+  the epoch, with or without the mark, committed in its own transaction before the
+  caller's listing write (D3, as planning settled it); clearing the mark on reopen;
+  recording an approval in the current epoch with its administrator subject, idempotent
+  within the epoch and a new row in a later one; whether an approval of the current epoch
+  names a digest; and pruning, with a retention limit, only rows of an earlier epoch whose
+  key's latest `withdrawn_at` is older than the limit, never a current-epoch row and
+  never a withdrawal row (D3; 26 F5, 36 F3). Verify with library-integration tests in
+  `test_approval_store.py`: a repeated approval leaves one row; the same digest after a
+  raise is a new row and only it authorizes; a raise committed with no listing write
+  after it leaves no earlier approval authorizing (26 F1); prune removes an earlier
+  epoch's row behind an old withdrawal, keeps one behind a recent withdrawal however old
+  its `approved_at`, and keeps every current-epoch row and every withdrawal row; with no
+  limit nothing is pruned.
+- [ ] 1.4 Implement the gate in `approvals.py`: the mode (`automatic`, `operator`), the
+  domain hook protocol D6 names — the identity-and-terms document of a candidate and of a
+  listing's approved terms less its ruled-out options, with each approved option's
+  classification and whether a mechanism is unknown or a registry whose authorities the
+  options carry is unread; the narrowed write; the reopen at stored terms — and the
+  decision for a new candidate, a reconciled listing and a refused candidate: *apply*
+  (automatic mode, or a current-epoch approval of the fresh digest), *hold* at the
+  approved terms with an `awaiting_approval` entry or a hold reason
+  (`settlement_mechanism_unknown`, `dispute_authorities_unread`), or *narrow* to the
+  approved terms less the ruled-out options, raising the epoch first, and closing as
+  `no_settlement_option` with the `closed` mark when none remains; a key marked `closed`
+  is reopened only on a current-epoch approval; an availability close reopens at
+  unchanged terms without one (D2, D3, D4, D6, D8). Automatic mode never raises an epoch.
+  Verify with unit tests in `test_publication_gate.py` over a fake hook and an in-memory
+  store, one per row of D2's table and per D4 case: the ruled-out option beside an
+  unknown one, a returning option needing a fresh approval at a digest approved before,
+  the held change reporting no awaiting entry, and the decisions automatic mode makes.
+- [ ] 1.5 Route refused candidates through the gate in `RefusedCandidates`
+  (`kit/capacity-publication/src/market_capacity_publication/cycle.py`): in operator
+  mode a refused candidate whose listing's approved terms keep an option is narrowed, one
+  with none left closes with the epoch raised and marked, and one with an unknown
+  mechanism or an unread registry is held; `core_storefront`'s runner
+  (`core/storefront/src/core_storefront/publication_runner.py`) is unchanged (D6, as
+  planning found). Extend `SiteDerivationLog` with an `awaiting_approval` list beside
+  `holds`, `refusals` and `reports` (D11), recorded only by a cycle that ran, as the
+  others are. Verify with unit tests in `kit/capacity-publication/tests/unit/test_cycle.py`:
+  each refusal outcome in each mode, a preview recording no write and no epoch, and an
+  awaiting entry appearing in and clearing from a site's derivation.
+- [ ] 1.6 Add the approve and list route service, its contract and its typed client, on
+  the pool-override kit's pattern (`kit/pool-overrides/src/market_pool_overrides/`):
+  `approval_contract.py` (paths, signed operations, resources),
+  `approval_routes.py` (framework-free, over a derivation hook returning, per configured
+  site, the derived candidates, the listings, the holds and a failed derivation's reason)
+  and `approval_client.py` (async and sync, over a storefront client's
+  `authenticated_request`), all under `kit/capacity-publication/src/market_capacity_publication/`.
+  The approve route answers each outcome of D10's table with its code — recorded or
+  already recorded, `candidate_unknown`, the retryable `candidate_unavailable` for an
+  underivable candidate, a held one (naming its hold, no digest named as current) and an
+  unmatched key while any site's derivation failed (naming every failed site),
+  `terms_digest_malformed`, and `terms_digest_stale` naming the current digest — judges a
+  key a listing holds against that listing's site alone, and calls a wake hook once it
+  records; the list route reports approvals, awaiting candidates and held ones per site
+  and a failed site as failed (D10; 09 F3, 18 F1, 36 F2). Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_approval_routes.py`, one per outcome, each
+  refusal recording nothing, and the client's requests checked against the contract.
+- [ ] 1.7 Add the per-option classification both domains' hooks share to
+  `kit/settlement-runtime/src/market_settlement_runtime/option_classification.py`: an
+  approved option's mechanism is ruled out when not composed, configured or enabled, or
+  unready with any blocker but a reachability one; unknown when unready with
+  reachability blockers only (`MechanismReadiness.unknown`); kept when ready; an option
+  whose mechanism is kept or unknown is ruled out when a per-option check refuses it, the
+  rate servicing declaration's `RateServicing.require_option`
+  (`kit/settlement-runtime/src/market_settlement_runtime/rate_servicing.py`) among them
+  (D4; 18 F4, 26 F3). Verify with unit tests in
+  `kit/settlement-runtime/tests/unit/test_option_classification.py`: each mechanism state,
+  a configuration blocker beside a reachability one, and a rate option whose treatment
+  the declaration no longer services ruled out while its mechanism is ready or unknown.
+- [ ] 1.8 Verification point: `make -C kit/capacity-publication test` and
+  `make -C kit/settlement-runtime test` pass (unit, and library integration for the
+  store and migration), and `change-workflow run pre-commit` reports no failure,
+  `make check-packaging` and `make check-architecture` among its functional checks.
+  End-to-end: none exercises the kit alone; the end-to-end lanes run the default
+  `automatic` mode, whose behaviour sections 2 and 4 keep, and none is owed for this
+  section.
+
+## 2. The VM storefront's configuration, persistence and gated cycle
+
+Delivers operator mode in the VM storefront's publication cycle: the configuration and
+its startup refusal, the migration, the terms hook from VM's listing comparison, the
+gate at the publish, reconcile and refusal paths, the narrowed write and the reopen at
+stored terms, the local refresh of a paused listing no registry holds in either mode, a
+seller's reopen at stored terms, and pruning (D1, D2, D3, D4, D6, D7, D8; "A compute
+storefront's publication approval is configured", "A publication approval binds a
+candidate's identity and terms of sale", "Publication approvals are durable and
+idempotent", "An approved listing keeps its approved terms while a change awaits
+approval", "A cycle never publishes a paused VM listing no registry holds", and the
+operator-mode scenarios of the modified requirements). Touches
+`domains/vms/listings` and `domains/vms/storefront`.
+
+- [ ] 2.1 Read `[capacity].publication_approval` (absent: `automatic`) and
+  `[capacity].publication_approval_retention_seconds` (absent: no limit) beside
+  `publication_interval_seconds` in
+  `domains/vms/storefront/src/market_storefront/services/publication_loop.py`, and refuse
+  startup, naming the key, for a mode other than the two or a retention that is not a
+  positive whole number, in `publication_startup_problems`
+  (`domains/vms/storefront/src/market_storefront/startup_refusal.py`); report the mode in
+  system status (`services/system_service.py`, `models/system_status_models.py`) (D1).
+  Verify with integration tests in
+  `domains/vms/storefront/tests/integration/test_publishable_startup.py` and
+  `test_lifecycle_status.py`: no key reports `automatic`, `"manual"` and a retention of
+  zero each refuse startup naming the key.
+- [ ] 2.2 Append the kit's migration to the VM chain
+  (`domains/vms/storefront/src/market_storefront/utils/migrations.py`) (D3). Verify with
+  `domains/vms/storefront/tests/integration/test_migration_chain.py`: a fresh database
+  and the floor database `domains/vms/storefront/tests/floor_database.py` builds both
+  reach the head with both tables, and a database's published listings are untouched.
+- [ ] 2.3 Build VM's identity-and-terms document in
+  `domains/vms/listings/src/arkhai_vms_listings/listing_comparison.py` from its
+  `IDENTITY_FIELDS`, `TERM_RESOURCE_FIELDS` and `TERM_LISTING_FIELDS`, so the comparison
+  and the document name one set of fields (D2), and the VM hook in
+  `domains/vms/storefront/src/market_storefront/services/publication_approval.py`: the
+  document and digest of a candidate and of a stored listing's approved terms; each
+  approved option classified through the settlement runtime's classification (1.7) with
+  the composition's readiness and rate servicing declaration; whether a registry whose
+  recommended dispute authorities the options carry is unread while
+  `use_registry_dispute_authorities` is on
+  (`kit/storefront/src/market_storefront_kit/dispute_configuration.py`;
+  `dispute_authorities_unread`, `kit/alkahest/src/market_alkahest/settlement_config.py`)
+  (D4; 36 F1); the narrowed write; and the reopen at stored terms (D6). Verify with unit
+  tests in `domains/vms/storefront/tests/unit/test_listing_comparison.py` (the document
+  holds exactly the comparison's fields, `rate_structure` among them, and a principal
+  rotation leaves its digest unchanged) and in
+  `domains/vms/storefront/tests/unit/test_publication_approval_hook.py` (classification
+  with one unknown and one ruled-out mechanism, a withdrawn rate treatment, an unread
+  registry).
+- [ ] 2.4 Call the gate from VM's cycle (`services/publication_loop.py`):
+  `_publish_listing` before `_persist_new` persists a candidate no listing holds;
+  `_reconcile_existing` after `compare_listing` and before it writes fresh terms,
+  refreshes or reopens; and the refusal path, by giving `RefusedCandidates` the hook
+  (1.5). A held change or candidate is reported as awaiting approval or held, a narrowed
+  listing is written to its narrowed terms and republished, and a listing marked
+  `closed` stays closed until approved (D4, D6, D8). Prune approvals at the end of each
+  cycle that is not a preview (D3). Verify with library-integration tests over the cycle
+  tests' world (`domains/vms/storefront/tests/integration/test_publication_loop.py`'s
+  fixtures) in `domains/vms/storefront/tests/integration/test_publication_approval.py`,
+  one per operator-mode scenario of the delta for VM: a new candidate awaits approval and
+  publishes once on it; a stale approval and an approval racing a terms change publish
+  nothing; a price change keeps the approved price and negotiates at it; an override
+  change and a shape change (`A term of sale changes in operator mode`, `An override is
+  accepted in operator mode`, `A shape is edited`) behave as the delta says; a backed
+  listing reopens at unchanged terms without approval; a withdrawn source and a backing
+  change close without approval; a ruled-out option is withdrawn while a rate change
+  waits, and returns only on a fresh approval; a listing closed for having no option
+  reopens only on one; one unknown mechanism holds the change with no awaiting entry and
+  no option withdrawn; an unread registry holds it as `dispute_authorities_unread`; a new
+  candidate with an unknown mechanism is held; an unbuildable candidate is held and no
+  approval is consumed; automatic mode publishes as before; and prune follows the
+  retention rule at a cycle's end.
+- [ ] 2.5 Refresh a paused VM listing no registry holds locally in `_reconcile_existing`,
+  in either mode, whether its seller created it paused
+  (`services/listing_service.py`) or the carry-over bound it
+  (`services/listing_identity_carryover.py`): its refreshed or narrowed terms are written
+  and no registry is told; the seller's resume publishes its stored terms (D2, D7; 26 F4,
+  36 F4). Verify with library-integration tests in `test_publication_approval.py` and
+  `domains/vms/storefront/tests/integration/test_listing_identity_carryover.py`: "A
+  listing created paused is refreshed before its resume" and "A paused successor's terms
+  are refreshed before its resume" in both modes, and the carried paused and seller-closed
+  successors published at their carried terms only on the seller's resume or reopen, a
+  changed term of either awaiting approval.
+- [ ] 2.6 Make a seller's reopen of a listing they closed reopen it at its stored,
+  approved terms in operator mode (`reopen_order` in `services/publication_service.py`,
+  `resume_listing` in `controllers/listings_controller.py`), leaving a pending change to
+  the next cycle's report; a seller's create publishes as today in either mode (D8).
+  Verify with application-integration tests through the storefront client in
+  `domains/vms/storefront/tests/integration/test_listings_api.py`: "A seller reopens a
+  listing whose terms changed", and a seller's create in operator mode publishing at once.
+- [ ] 2.7 Verification point: `make -C domains/vms/storefront test` and the VM listings
+  package's tests pass (unit, library integration over the cycle, application
+  integration for the seller's routes), and `change-workflow run pre-commit` reports no
+  failure.
+  End-to-end: `e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry` and
+  `storefront` exercise VM publication in the default `automatic` mode, which this
+  section keeps, a paused listing's local refresh aside; no end-to-end scenario runs
+  operator mode, and none is owed, since D14 proves it at application integration with
+  the in-process registry and site doubles.
+
+## 3. The VM storefront's operator surface
+
+Delivers what a VM operator uses: the preview's entries, the approve and list routes,
+the wake, the status entries, and the `publish approve` and `publish approvals`
+commands (D10, D11, D12; "An operator previews and approves publication", "Publication
+runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefront`.
+
+- [ ] 3.1 Report each candidate awaiting approval in VM's cycle report with its site, pool,
+  derivation key, identity, terms and digest, and each published listing with a pending
+  change with its listing ID, approved and pending digests and differing fields, through
+  `services/publication_loop.py`; a preview reports them and records nothing (D10, D11).
+  Verify with library-integration tests in `test_publication_approval.py`: "An operator
+  previews a candidate awaiting approval" and two repeated previews reporting the same
+  entries with no approval, epoch or listing changed.
+- [ ] 3.2 Bind the kit's approve and list routes in
+  `domains/vms/storefront/src/market_storefront/controllers/admin_controller.py`, as the
+  pool-override routes are bound there, with a derivation hook running a preview of the
+  publication cycle and a wake hook calling `wake_publication_loop`; system status reports
+  `awaiting_approval` in each site's `publication_derivation` (D10, D11). Verify with
+  application-integration tests through the kit's typed client in
+  `domains/vms/storefront/tests/integration/test_publication_approval_routes.py`: every
+  outcome of D10's table, an unmatched key while a site's projection is not held, a held
+  candidate refused and listed as held, a failed site listed as failed, an approval while
+  the loops run publishing without waiting for the interval, and one while they are held
+  publishing nothing until a step or a resume.
+- [ ] 3.3 Add `market-storefront publish approve <derivation-key> --terms <digest>` and
+  `market-storefront publish approvals` to
+  `domains/vms/storefront/src/market_storefront/cli_publish.py`, signed with the
+  operator's administrator credential and profile as the other administrator commands
+  are, opening no database, and print the preview's awaiting entries in `_print_cycle`
+  (D10). Verify with unit tests in
+  `domains/vms/storefront/tests/unit/cli/test_publish_command.py`: each refusal code
+  printed with its exit status, the stale digest's current digest shown, and the request
+  signed by the configured operator.
+- [ ] 3.4 Verification point: `make -C domains/vms/storefront test` passes (unit,
+  library integration, and application integration through the typed client), and
+  `change-workflow run pre-commit` reports no failure.
+  End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+
+## 4. The bare-metal storefront's configuration, persistence and gated cycle
+
+Delivers operator mode in the bare-metal storefront's publication cycle, as section 2
+does for VM (D1, D2, D3, D4, D6, D8; the same requirements, for bare metal, and "A
+bare-metal listing's derivation identity includes its shape", "An asking-rate change
+refreshes the listing in place" in operator mode). Touches `domains/bare_metal` and
+`domains/bare_metal/storefront`.
+
+- [ ] 4.1 Add `publication_approval` (`"automatic"` or `"operator"`, default
+  `"automatic"`) and `publication_approval_retention_seconds` (a positive whole number,
+  or absent) to `CapacitySettings`
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/config.py`), refuse an
+  invalid value at startup naming the key (`startup_refusal.py`), report the mode in
+  system status (`runtime.py`, `models.py`), and regenerate the chart's values schema with
+  `make helm-values-schema` (D1). Verify with
+  `domains/bare_metal/storefront/tests/test_config_loader.py`,
+  `test_values_schema.py` and `test_http_system.py`: no key reports `automatic`, invalid
+  values refuse startup naming the key, and the regenerated schema accepts both keys.
+- [ ] 4.2 Append the kit's migration to the bare-metal chain
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/migrations.py`) (D3).
+  Verify with `domains/bare_metal/storefront/tests/integration/test_migration_chain.py`,
+  as 2.2 does for VM.
+- [ ] 4.3 Build bare metal's identity-and-terms document beside
+  `compare_bare_metal_listing` in
+  `domains/bare_metal/src/arkhai_bare_metal/storefront_publication.py`, from its
+  `IDENTITY_FIELDS`, `TERM_RESOURCE_FIELDS` and `TERM_LISTING_FIELDS`, and the bare-metal
+  hook in `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_approval.py`,
+  as 2.3 builds VM's: classification through 1.7, the unread-registry check, the narrowed
+  write and the reopen at stored terms (D2, D4, D6). Verify with unit tests in
+  `domains/bare_metal/tests/test_storefront_publication.py` and
+  `domains/bare_metal/storefront/tests/test_publication_approval_hook.py`.
+- [ ] 4.4 Call the gate from bare metal's cycle
+  (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication.py`):
+  `_publish_listing` before `_publish_new`, `_reconcile_existing` after
+  `compare_bare_metal_listing` and before it writes, refreshes or reopens, and the refusal
+  path through `RefusedCandidates`; prune at the end of each cycle that is not a preview;
+  and make the seller's resume reopen at stored terms in operator mode
+  (`listing_controls.py`, `bare_metal_publication_candidate` in `publication_service.py`)
+  (D3, D4, D6, D8). Verify with library-integration tests over the cycle tests' fixtures
+  in `domains/bare_metal/storefront/tests/test_publication_approval.py`, one per
+  operator-mode scenario of the delta for bare metal, as 2.4 lists them for VM, with "A
+  declared dimension is corrected in operator mode", "A seller changes a declared rate in
+  operator mode" and "A seller removes a declared rate in operator mode", and a seller's
+  resume in `test_listing_controls.py`.
+- [ ] 4.5 Verification point: `make -C domains/bare_metal/storefront test` and the
+  bare-metal domain package's tests pass, and `change-workflow run pre-commit` reports no
+  failure.
+  End-to-end: `e2e_bare_metal_deal` exercises bare-metal publication in the default
+  `automatic` mode, which this section keeps; none runs operator mode, and none is owed
+  (D14).
+
+## 5. The bare-metal storefront's operator surface
+
+Delivers the bare-metal operator's preview entries, routes, wake, status entries and
+commands, as section 3 does for VM (D10, D11; "An operator previews and approves
+publication"). Touches `domains/bare_metal/storefront`.
+
+- [ ] 5.1 Report awaiting entries in bare metal's cycle report (`publication.py`) as 3.1
+  does for VM. Verify with library-integration tests in `test_publication_approval.py`.
+- [ ] 5.2 Bind the kit's approve and list routes in
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`, as the
+  pool-override routes are bound there, with a derivation hook running a preview of the
+  cycle and a wake hook renewing `runtime.publication_wake`; system status reports the
+  awaiting entries (D10, D11). Verify with application-integration tests through the
+  kit's typed client in
+  `domains/bare_metal/storefront/tests/test_http_publication_approval.py`, the outcomes
+  3.2 lists.
+- [ ] 5.3 Add `bare-metal-storefront publish approve <derivation-key> --terms <digest>`
+  and `bare-metal-storefront publish approvals` (`cli.py`, `publication_cli.py`), signed
+  with the operator's administrator credential, and print the preview's awaiting entries
+  (D10). Verify with `domains/bare_metal/storefront/tests/test_publication_cli.py`.
+- [ ] 5.4 Verification point: `make -C domains/bare_metal/storefront test` passes, and
+  `change-workflow run pre-commit` reports no failure.
+  End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+
+## 6. Acceptance across both storefronts
+
+Proves the change's acceptance journeys end to end within each storefront, through the
+operator's commands and the buyer's client, against the in-process registry and site
+doubles (D1, D3, D9, D14; the proposal's Acceptance; "A storefront requiring approval
+restarts before approval", "A publication response is lost", "A storefront upgrades with
+published listings", "An approval is repeated", "Another pool's approved listing is
+unaffected"). Touches only tests.
+
+- [ ] 6.1 Add the VM journeys to
+  `domains/vms/storefront/tests/integration/test_publication_approval_journeys.py` and the
+  bare-metal journeys to
+  `domains/bare_metal/storefront/tests/test_publication_approval_journeys.py`, each in
+  operator mode through the real application, its database and the `publish` commands,
+  reading back with the buyer's client: new inventory previewed, the storefront restarted
+  before approval, nothing at any registry; the exact preview approved, one listing
+  published, the storefront restarted, the same listing read back; terms changed after
+  the preview refusing the stale approval; a second, already approved pool staying
+  current while the first awaits approval; a withdrawal and an existing deal's servicing
+  continuing while an approval is pending (the restart-recovery and servicing fixtures,
+  `domains/bare_metal/storefront/tests/test_restart_recovery.py` and the VM world's deal
+  fixtures); the approval repeated before and after publication, and a registry's
+  response lost, publishing no duplicate; an interruption between the epoch's raise and
+  the narrowed write re-adding no option (26 F1); and the same inventory in automatic
+  mode publishing without any command.
+- [ ] 6.2 Add the upgrade journey to both files: a database at the chain's floor (each
+  storefront's `tests/floor_database.py`), brought to the head of the chain this change
+  starts from and holding listings published there, its listings' IDs and signed terms
+  captured, migrated, and started in operator mode; every
+  listing stays published with its captured ID and terms and none awaits approval; an
+  approval recorded under a terms document of an earlier version matches nothing and its
+  candidate awaits approval at the current digest ("An approval predates a
+  terms-document version").
+- [ ] 6.3 Verification point: both storefronts' suites pass with the journeys
+  (application integration), and `change-workflow run pre-commit` reports no failure.
+  End-to-end: no end-to-end scenario runs operator mode; the acceptance is proven here,
+  at application integration with the in-process doubles, as D14 settles, and the
+  automatic-mode scenarios named in sections 2 and 4 cover the default.
+
+## 7. The charts' seller examples and the operator handbook
+
+Configures operator mode for new self-service storefronts in the charts' seller
+production examples and documents the commands for operators (D1, D10). Touches
+`helm/charts` and `docs/operator-handbook.md`.
+
+- [ ] 7.1 Set `publication_approval = "operator"` in the `capacity` section of
+  `helm/charts/storefront/examples/production-values.yaml` and
+  `helm/charts/bare-metal-storefront/examples/production-values.yaml`, with a comment
+  saying a hosted storefront publishing for sellers who hold no credential leaves it
+  `automatic` (D1). Verify with assertions in
+  `helm/charts/storefront/tests/test_render.py` and
+  `helm/charts/bare-metal-storefront/tests/test_render.py` that each example renders the
+  key into the storefront's configuration and passes the values schema, and with
+  `make -C helm test-render`.
+- [ ] 7.2 Document previewing and approving publication in `docs/operator-handbook.md`,
+  "Administering a storefront from an operator's machine": the mode and its default, the
+  preview's awaiting entries, `publish approve` and `publish approvals` for both
+  storefronts, each refusal code and what to do about it, that an approval waits for a
+  stepped cycle or a resume while the loops are held, that a held candidate cannot be
+  approved until its mechanism or registry answers, and that the lifecycle pause is no
+  longer how a new listing is kept private (D10). Verify that every command and flag it
+  names matches `--help` of the commands as implemented, and with
+  `make check-doc-citations CHANGE=retain-compute-publication-approval`.
+- [ ] 7.3 Verification point: the chart render tests pass (`make -C helm test-render`),
+  and `change-workflow run pre-commit` reports no failure.
+  End-to-end: the `helm` evidence kind renders and deploys the default charts, which keep
+  `automatic`; no scenario renders the production examples' operator mode, and none is
+  owed.
+
+## 8. The seller quickstarts
+
+Replaces both quickstarts' pause-based recipe with preview and approve, after #427 lands
+(D5). Touches `docs/seller-quickstart.md` and `docs/bare-metal-seller-quickstart.md`.
+
+- [ ] 8.1 Before editing, fetch the landing branch and check whether #427 has landed on
+  it. If it has, merge the landing branch into this branch. If it has not, stop and ask
+  the owner whether to wait for it or to edit the guides as they stand on this branch
+  (D5; 09 F5).
+- [ ] 8.2 In both quickstarts, set `publication_approval = "operator"` in the storefront
+  configuration they write, and replace the recipe that keeps a first or changed listing
+  private through the lifecycle pause — pausing every loop, stepping the site-projection
+  loop, the dry run, resuming, and pausing again after a restart — with the preview's
+  awaiting entries and `publish approve`, including the restart and recovery section,
+  which no longer needs the pause; the lifecycle pause stays described only where it
+  holds the loops for another reason (D5, D7). Verify that every command and flag the
+  guides name matches `--help` of the commands as implemented, and with
+  `make check-doc-citations CHANGE=retain-compute-publication-approval`, which resolves
+  their relative links and anchors.
+- [ ] 8.3 Verification point: `change-workflow run pre-commit` reports no failure.
+  End-to-end: none; the guides are documentation.
+
+## 9. Closeout
+
+- [ ] 9.1 Comment hygiene: run `change-workflow check change-names
+  retain-compute-publication-approval`, `change-workflow check task-references
+  retain-compute-publication-approval` and `make check-comment-hygiene`; any finding, or
+  a comment the change added that describes history rather than the current system,
+  returns the change to implementation.
+- [ ] 9.2 Import placement: confirm the imports the change added in `kit/capacity-publication`,
+  `kit/settlement-runtime`, `domains/vms` and `domains/bare_metal` sit at module level; one
+  that should move returns the change to implementation.
+- [ ] 9.3 Documentation compliance: re-check D1–D14 against `openspec/README.md`,
+  "Documentation placement", and `AGENTS.md`, "Documentation placement", and confirm the
+  operator handbook, the quickstarts and every document promotion writes describe the
+  current state with no wording relative to the change.
+- [ ] 9.4 Narrative compression: shorten completed-task notes in this file to final
+  behaviour, material validation evidence, deferred work and destinations, moving any
+  rationale not yet in `design.md` there first.
+- [ ] 9.5 Roadmap currency: no goal or gap row in `docs/development/ROADMAP.md` names
+  this change or the approval of compute publication; record that disposition in the
+  design-promotion record.
+- [ ] 9.6 Campaign index currency: update this change's row in
+  `openspec/changes/README.md` ("Changes with no campaign") to its closeout status and
+  notes, run `make check-change-index`, and record the update in the design-promotion
+  record.
+- [ ] 9.7 Packaging: run `make check-packaging`, then
+  `make check-architecture-change CHANGE=retain-compute-publication-approval`, resolving
+  every failure; the change touches no `.agents/`, `.claude/` or `.codex/` path, so
+  `make check-agent-skills` is not owed.
+- [ ] 9.8 End-to-end pipeline: record the pipeline run the latest passing validation
+  gathered, its result, and the scenarios that exercise the change's default-mode
+  publication (`e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry`,
+  `storefront`, `e2e_bare_metal_deal`), noting that operator mode is proven at
+  application integration (sections 2–6).
+- [ ] 9.9 Promotion: write, and record in a design-promotion record in `design.md`:
+  - `openspec/specs/storefront-publication/configuration.md`, a new section
+    "Publication approval": both keys, their defaults and refusals, why `automatic` stays
+    the default, and the pre-shape successors an operator-mode switch leaves waiting
+    (D1, D2, D3);
+  - `openspec/specs/storefront-publication/architecture.md`: a new section "Publication
+    approval" (D3, D12: the approval record, epochs, the stored listing as its baseline,
+    the name); "Autonomous publication" (D1's hosted topology, D7's paused-listing
+    refresh, D11's awaiting entries); "Listing identity" (D2's shared definition of a
+    term of sale); "Holding or closing a listing the storefront cannot fully derive" (D4);
+    "Durable seller close" (D8);
+  - `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"
+    (D6);
+  - `docs/guidance/engineering/configuration.md`, a new section stating that a new key
+    defaults to the behaviour the last release shipped (D1's principle);
+  - the operator handbook (section 7) and the quickstarts (section 8) as written;
+  - `openspec/specs/storefront-publication/spec.md` and
+    `openspec/specs/market-composition/spec.md` by the archive's merge of the deltas
+    (D1–D4, D6–D8, D10, D11). Neither capability has an `index.md`, and no capability or
+    companion is added, so `openspec/specs/README.md` is unchanged; run
+    `make check-spec-index CHANGE=retain-compute-publication-approval`.
+- [ ] 9.10 Guidance placement: read the section added to
+  `docs/guidance/engineering/configuration.md` against the layer test — a rule holding
+  without the workflow, with a neutral example — and run `make check-guidance`.
+- [ ] 9.11 Documentation citations: run
+  `make check-doc-citations CHANGE=retain-compute-publication-approval` and resolve every
+  match, then `change-workflow openspec validate retain-compute-publication-approval
+  --strict`.
+- [ ] 9.12 Archival: run `change-workflow openspec archive
+  retain-compute-publication-approval -y`, merging both deltas; correct any link it
+  reports; then read `openspec/specs/storefront-publication/spec.md` and
+  `openspec/specs/market-composition/spec.md` against the shipped code and fix there any
+  text that says less than, or other than, it.

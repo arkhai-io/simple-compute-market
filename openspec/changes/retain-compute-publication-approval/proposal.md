@@ -118,6 +118,32 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
 - Seller guide improvements other than the approval recipe, and the account and
   credential connection, which remain their own work.
 
+## New paths
+
+The paths this change creates, as its plan names them:
+
+- `kit/capacity-publication/src/market_capacity_publication/approvals.py`
+- `kit/capacity-publication/src/market_capacity_publication/migrations.py`
+- `kit/capacity-publication/src/market_capacity_publication/approval_contract.py`
+- `kit/capacity-publication/src/market_capacity_publication/approval_routes.py`
+- `kit/capacity-publication/src/market_capacity_publication/approval_client.py`
+- `kit/capacity-publication/tests/unit/test_publication_gate.py`
+- `kit/capacity-publication/tests/unit/test_approval_routes.py`
+- `kit/capacity-publication/tests/integration`
+- `kit/capacity-publication/tests/integration/test_approval_store.py`
+- `kit/settlement-runtime/src/market_settlement_runtime/option_classification.py`
+- `kit/settlement-runtime/tests/unit/test_option_classification.py`
+- `domains/vms/storefront/src/market_storefront/services/publication_approval.py`
+- `domains/vms/storefront/tests/unit/test_publication_approval_hook.py`
+- `domains/vms/storefront/tests/integration/test_publication_approval.py`
+- `domains/vms/storefront/tests/integration/test_publication_approval_routes.py`
+- `domains/vms/storefront/tests/integration/test_publication_approval_journeys.py`
+- `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_approval.py`
+- `domains/bare_metal/storefront/tests/test_publication_approval_hook.py`
+- `domains/bare_metal/storefront/tests/test_publication_approval.py`
+- `domains/bare_metal/storefront/tests/test_http_publication_approval.py`
+- `domains/bare_metal/storefront/tests/test_publication_approval_journeys.py`
+
 ## Dependencies and Related Changes
 
 - No change gates this one.
