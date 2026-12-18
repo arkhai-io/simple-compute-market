@@ -72,6 +72,14 @@ exclusively, MUST keep each operation's exact backup as `<overlay>.<connection>.
 backup exists, naming it. It MUST refuse a target it cannot write. No secret value MUST
 appear in its output, its state record or a log.
 
+Whenever it rolls an operation back — a failed verification, a failed replacement, or a
+lapse past the provider's window — the CLI MUST first compare the overlay with the digest
+of the bytes the operation wrote, which its state record keeps with whether the operation
+created the file. When they match, it MUST restore the operation's backup through the same
+atomic replacement, or remove the file the operation created. When they differ, it MUST NOT
+roll anything back: it MUST keep the backup, report a conflict naming the overlay, the
+backup and the connection's values, exit non-zero, and leave the operation in its phase.
+
 #### Scenario: The first installation
 
 - **WHEN** a seller redeems a connection and the named overlay does not exist
@@ -91,6 +99,16 @@ appear in its output, its state record or a log.
 
 - **WHEN** a backup left by another connection's operation exists beside the overlay
 - **THEN** the CLI refuses the new operation, naming that backup, and changes nothing
+
+#### Scenario: A rollback after the seller edited the overlay
+
+- **WHEN** a connection's verification fails after the seller has edited the overlay since the CLI installed into it
+- **THEN** the CLI leaves the overlay as the seller left it, keeps the operation's backup, and reports a conflict naming both files
+
+#### Scenario: A rollback of a first installation
+
+- **WHEN** the verification of a connection whose installation created the overlay fails, and the overlay is as the CLI wrote it
+- **THEN** the CLI removes the overlay and keeps no backup
 
 ### Requirement: A manually owned value is never overwritten silently
 
@@ -158,8 +176,8 @@ MUST advance the phase only once the reply is handled. `connect --resume` MUST c
 operation from its phase, sending a request in flight again only as an exact retry of the
 recorded request, and MUST NOT redeem a connection twice. A record left before the start was
 answered MUST resume as a new connection. Past the provider's redemption window, `--resume`
-MUST send nothing more, MUST restore the operation's backup if the overlay was written, and
-MUST report the connection lapsed. A lapsed or uncertain operation MUST keep its original
+MUST send nothing more, MUST roll the overlay back as the installation requirement allows if
+it was written, and MUST report the connection lapsed. A lapsed or uncertain operation MUST keep its original
 case. The client key and the start's device code MUST be kept owner-only until the
 `verified` acknowledgement or the connection's end, and deleted then.
 
@@ -186,7 +204,7 @@ case. The client key and the start's device code MUST be kept owner-only until t
 #### Scenario: A resume past the window
 
 - **WHEN** a seller runs `connect --resume` for a `paid` operation after the provider's redemption window has passed
-- **THEN** the CLI sends no request, restores the overlay from the operation's backup if it was written, and reports the `paid` connection lapsed
+- **THEN** the CLI sends no request, rolls the unchanged overlay back from the operation's backup if it was written, and reports the `paid` connection lapsed
 
 ### Requirement: A registry write key is verified without a write
 
@@ -199,21 +217,25 @@ credential MUST be reported `installed`, not `verified`, naming the registry.
 - **WHEN** a connection's registry answers the write-key check as an unknown route
 - **THEN** the CLI reports that registry's key `installed`, names the registry, and acknowledges nothing `verified`
 
-### Requirement: Readiness is checked read-only and reported as the storefront's claim
+### Requirement: Readiness is checked without writing and reported as the storefront's claim
 
 `check` MUST run the Payments and Mediation access checks, the settlement preflight, the
 registry write-key check, the storefront endpoint's reachability and, for a paid
-connection, payout status, changing nothing at any authority, and MUST print one JSON
-document with no secret, exiting 1 on any failure. Each check MUST report its name, `ok`,
+connection, payout status, none of which writes anything at any authority, and MUST print
+one JSON document with no secret. Each check MUST report its name, `ok`,
 `failed` or `not_run`, its code and its action. A check it did not run — one that does not
-apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. For a connected storefront it MUST send the report as
-`arkhai.storefront-connection-checks.v1`. The check names are `payments`, `mediation`,
+apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. For a connected storefront it MUST then send its result as
+`arkhai.storefront-connection-checks.v1` to the connection service, its one write, which
+changes nothing at the registry, Payments, Mediation or the storefront. The document MUST
+carry a `report` entry: `sent`, `failed` with its code, or `not_run` for a storefront with no
+connection. `check` MUST exit 1 on any failed check or a failed report, still printing every
+check's result. The check names are `payments`, `mediation`,
 `settlement`, `registry_write`, `endpoint` and `payout`.
 
 #### Scenario: A contact-only storefront
 
 - **WHEN** an `introductions` storefront runs `check`
-- **THEN** `payments`, `mediation` and `payout` are `not_run`, the others are judged, and no authority changes
+- **THEN** `payments`, `mediation` and `payout` are `not_run`, the others are judged, and nothing is written but the report
 
 #### Scenario: A check the storefront does not supply
 
@@ -225,17 +247,22 @@ apply, or one its storefront does not supply — MUST be reported `not_run`, nev
 - **WHEN** the Payments check is refused
 - **THEN** `check` reports `payments` failed with its code, exits 1, and prints no credential
 
+#### Scenario: The report fails
+
+- **WHEN** every check passes and the connection service refuses or does not answer the report
+- **THEN** `check` prints every check's result with `report` `failed` and its code, and exits 1
+
 ### Requirement: A replacement keeps the original credential until it is verified
 
 `connect --replace` MUST start a connection naming the current one as the connection it
 replaces, install over the old values keeping them in the operation's backup, and
-acknowledge as the two-phase requirement says. A failed check MUST restore the backup and
-acknowledge nothing, so the replacement lapses and the original keeps its credentials.
+acknowledge as the two-phase requirement says. A failed check MUST roll the overlay back as
+the installation requirement allows and acknowledge nothing, so the replacement lapses and the original keeps its credentials.
 
 #### Scenario: A failed replacement
 
 - **WHEN** a replacement's Payments credential fails its check
-- **THEN** the overlay is restored from the backup, nothing is acknowledged, and the original connection keeps working
+- **THEN** the unchanged overlay is restored from the backup, nothing is acknowledged, and the original connection keeps working
 
 ### Requirement: Disconnect ends only the selected connection
 

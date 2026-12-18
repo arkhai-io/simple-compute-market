@@ -82,7 +82,8 @@ here is new against it.
 
 Goals: from either seller CLI, connect a storefront through the signed-in approval,
 install exactly the issued credentials into the storefront's protected secret overlay,
-verify them, and acknowledge; check readiness read-only; replace and disconnect a
+verify them, and acknowledge; check readiness without writing, and report it as the
+storefront's claim; replace and disconnect a
 connection; hold paid publication on payout readiness for a connected paid storefront; and
 keep manual setup and every manually owned value working.
 
@@ -138,8 +139,17 @@ naming it, and refuses to overwrite a value it did not install (D12). It writes 
   ends: verified, rolled back, or disconnected. A backup left by another connection's
   operation refuses a new one and is named, so two operations never overlap.
 - **Recovery.** Each operation has a write-ahead state record (D8); `connect --resume`
-  continues it, and a failed verification, or an operation that lapsed past the provider's
-  window, restores its backup.
+  continues it, and a failed verification, a failed replacement, or an operation that lapsed
+  past the provider's window, rolls the overlay back.
+- **A rollback restores only an unchanged overlay.** The state record keeps the SHA-256 of
+  the exact bytes the operation wrote, and whether it created the file. Before any rollback
+  the CLI compares the overlay with that digest. When it matches, the CLI restores the
+  backup through the helper's atomic replacement, whose stale-original check covers a change
+  between the comparison and the write, or removes the file it created. When it differs —
+  the seller has edited the overlay since — the CLI rolls nothing back: it keeps the backup,
+  reports a conflict naming the overlay, the backup and the connection's marked values,
+  exits non-zero, and leaves the operation in its phase, so the seller resolves it by hand
+  and runs the command again.
 
 The recurring lifecycle is built on the helper's atomic replacement and staleness check;
 it does not reuse the migration's one-time backup lifecycle.
@@ -163,7 +173,10 @@ Rejected:
 
 Decided by the owner, relayed by the coordinator. The backup per operation, first creation
 and recovery follow the coordinator's evidence that the migration helper refuses a second
-replacement while its backup exists.
+replacement while its backup exists. The guarded rollback was settled in the triage of
+review 10 (F2), by the owner's word, relayed by the coordinator; reverting only the
+connection's own values was rejected for the per-value conflict rules it needs, on a path
+that runs only on failure.
 
 ### D2 — Acknowledgement in two phases: installed in the window, verified once the storefront runs on the keys
 
@@ -263,23 +276,47 @@ connection service's origin and principals from the seller-services document its
 `[StorefrontConnection]` section pins (D7), through the same verifier as the CLI, keeping the
 verified document until its validity ends; it then asks the service for payout status,
 signed by its principal, and verifies the answer under those principals. It trusts a `ready`
-answer until its `valid_until`, and fails closed on `pending`, `incomplete`, `error`, an
-expired answer or no answer. Contact options and every other mechanism keep publishing.
-This change owns the hold; approving an offer before publication stays
-`retain-compute-publication-approval`'s (D13).
+answer until its `valid_until`; without one, Arkhai payments is unready. Contact options and
+every other mechanism keep publishing. This change owns the hold; approving an offer before
+publication stays `retain-compute-publication-approval`'s (D13).
+
+The blocker states its kind from its cause, as "Readiness blockers state their kind"
+requires, and publication treats it as it treats any mechanism's blocker:
+
+| Cause | Kind | An open listing left with no other option |
+|---|---|---|
+| A signed `pending`, `incomplete` or `error` answer; no `[StorefrontConnection]` section; a document that fails its signature or names another environment | `configuration` | Closes as `no_settlement_option`, reopening under the same identity on the first cycle after a `ready` |
+| No answer; a `ready` past its `valid_until` with no fresh one; a document that cannot be fetched or is served past its validity; no status read yet since start | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
+
+So a known not-ready status withdraws the paid option, and an unknown one publishes no new
+paid option and holds an open listing as any outage does. A listing that also carries another
+option drops its paid option on refresh either way.
+
+**Acceptance is gated.** A held listing still negotiates, so the hold alone would let a buyer
+book a paid deal while payout status is unknown. A storefront with a `paid` connection
+accepts no deal settling through Arkhai payments unless it holds a signed `ready` within its
+`valid_until`; without one it refuses with `payout_not_ready`, which the buyer may retry. Every
+other mechanism's acceptance, and every storefront without a `paid` connection, is unchanged.
 
 - **No marker, or `case = "introductions"`:** no status is read and Arkhai payments
   readiness is judged as before, so every manually configured storefront is unchanged.
 - **A malformed marker** — a missing connection id or an unknown case: the storefront refuses
   to start, as for any invalid configuration.
-- **A `paid` marker whose service cannot be resolved** — no `[StorefrontConnection]`
-  section, or a document that does not verify, has expired or names another environment:
-  Arkhai payments is unready with `payout_not_ready`.
+- **A `paid` marker whose service cannot be resolved:** Arkhai payments is unready with
+  `payout_not_ready`, of the kind the table gives its cause.
 
 Rejected:
 
 - A hold applied to every storefront, which would stop every manually configured paid
   seller, who has no connection to ask.
+- A payout-specific publication branch that closes a paid-only listing on any
+  `payout_not_ready`, an outage included: it adds a reconciliation branch to
+  `storefront-publication`, treats a connection-service outage unlike a Payments outage, and
+  closes and reopens the listing around every outage; the acceptance gate already keeps an
+  unknown status from taking a paid booking.
+- Labelling every `payout_not_ready` `configuration`, which closes the listing on an outage
+  but tells the operator to fix a configuration that is not at fault.
+- Revising the general reachability hold, which changes every mechanism's outage behaviour.
 - A runtime descriptor the CLI copies into the overlay — the service origin and trusted
   principals beside the marker: a second copy of the document's trust material, stale
   without warning when the service rotates its principals or moves, curable only by running
@@ -287,7 +324,8 @@ Rejected:
 
 Decided by the owner, relayed by the coordinator. The marker's case and the storefront's
 resolution of the service were settled in the triage of review 04 (F1), by the owner's
-answer.
+answer; the blocker's kind by cause and the acceptance gate in the triage of review 10 (F1),
+by the owner's word, relayed by the coordinator.
 
 ### D7 — The connection service is found from a configured, pinned document
 
@@ -319,8 +357,9 @@ owner-only file beside the client key, and deleted with it; redeeming also needs
 key's proof.
 
 Each operation keeps an owner-only JSON state record beside them — the connection id,
-service origin, environment, case, registries, `replaces`, its phase, and the request in
-flight — from which `--resume` continues. The record is written ahead: before any request is
+service origin, environment, case, registries, `replaces`, its phase, the request in
+flight, and, once the overlay is written, the digest of the bytes it wrote and whether it
+created the file (D1) — from which `--resume` continues. The record is written ahead: before any request is
 sent, the operation, its request id and its canonical body are written atomically, and the
 phase advances only once the reply is handled, so `--resume` re-signs and sends exactly that
 request, never a new one, and nothing is redeemed twice. The phases are `starting`,
@@ -330,8 +369,9 @@ request, never a new one, and nothing is redeemed twice. The phases are `startin
 - **An interrupted start.** The provider refuses a repeated start, so a record left in
   `starting` resumes as a new connection; the orphaned approval expires.
 - **Past the window, or an uncertain outcome.** Once the provider's 10-minute window has
-  passed, `--resume` sends nothing more: it reports the connection lapsed, restores the
-  operation's backup if the overlay was written, and tells the seller to connect again.
+  passed, `--resume` sends nothing more: it reports the connection lapsed, rolls the
+  overlay back if it was written, as D1's guarded rollback allows, and tells the seller to
+  connect again.
   A lapsed or uncertain operation keeps its original case: a `paid` one is reported and
   reconnected as `paid`, never as `introductions`, and a `paid` storefront's payout hold
   (D6) stays closed.
@@ -345,14 +385,18 @@ Follows `market-storefront administrator create-key`. Decided by the owner, rela
 coordinator. The write-ahead request, the device code's custody, the phases and the lapsed
 case were settled in the triage of review 04 (F2), by the owner's answer.
 
-### D9 — `check` is read-only and composes the existing checks
+### D9 — `check` probes without writing, and reports its result as the storefront's claim
 
 `check` runs the existing Payments and Mediation access checks, the settlement preflight,
 the registry write-key check (D3), the storefront endpoint's reachability and, for a paid
-connection, payout status. It prints one JSON document that carries no secret, and exits 1
-on any failure. For a connected storefront it also sends the report as
+connection, payout status. These probes are observational: none writes anything at any
+authority. For a connected storefront, `check` then sends its result as
 `arkhai.storefront-connection-checks.v1`, which the provider keeps as the storefront's
-claim. The vocabulary of check names, codes and actions is SCM's, stated in the
+claim; that report is its one write, and it changes nothing at the registry, Payments,
+Mediation or the storefront. It prints one JSON document that carries no secret: every
+check's result and a `report` entry, `sent`, `failed` with its code, or `not_run` for a
+storefront with no connection. It exits 1 on any failed check or a failed report, still
+printing every check's result. The vocabulary of check names, codes and actions is SCM's, stated in the
 `seller-connection` specification; a check not run is `not_run`, never `ok`.
 
 The lifecycle runs the checks it is given (D11): a port mapping each check name to an
@@ -360,14 +404,21 @@ operation returning a typed result — its name, `ok`, `failed` or `not_run`, it
 action, and no secret. A check the composition does not supply, or that does not apply, is
 `not_run`.
 
-Decided by the owner, relayed by the coordinator.
+Rejected: reporting through a separate command, which keeps `check` strictly read-only but
+adds a step for the seller and leaves the provider's claim stale for a seller who runs only
+`check`.
+
+Decided by the owner, relayed by the coordinator. The probes' and the report's separation,
+and the report's outcome and exit status, were settled in the triage of review 10 (F3), by
+the owner's word, relayed by the coordinator.
 
 ### D10 — Replace and disconnect
 
 - **Replace.** `connect --replace` starts a connection naming the current one as
   `replaces`, installs over the old values with its own backup (D1), and acknowledges as D2
-  says. A failed check restores the backup and lets the replacement lapse, so the provider
-  revokes its keys and the replaced connection keeps its own.
+  says. A failed check rolls the overlay back as D1's guarded rollback allows and lets the
+  replacement lapse, so the provider revokes its keys and the replaced connection keeps its
+  own.
 - **Disconnect.** `disconnect` sends the signed disconnect first, and removes the
   connection's values from the overlay only once it answers `revoking` or `disconnected`.
   A connection service that cannot be reached changes nothing locally, and the command is
@@ -412,7 +463,13 @@ No step of `connect`, `verify`, `check`, replace or disconnect writes a listing.
 publication of an offer stays the seller's, through `retain-compute-publication-approval`'s
 approval.
 
-Decided by the owner, relayed by the coordinator.
+A paid option D6's hold withdraws returns as any mechanism's option returns, on the first
+publication cycle after its mechanism is ready again; this change adds no path of its own
+for its return. Where `retain-compute-publication-approval`'s operator approval governs
+restoring a withdrawn option, it governs this return too, which that change is to cover.
+
+Decided by the owner, relayed by the coordinator. The coordination of the withdrawn paid
+option's return was settled in the triage of review 10 (F1).
 
 ### D14 — Compatibility
 
@@ -432,18 +489,24 @@ Decided by the owner, relayed by the coordinator.
 
 Provisional, for planning and review to confirm:
 
-- **Unit:** the overlay merge and its refusals, the state record and its write-ahead
-  phases, the check vocabulary and `not_run` for a check not supplied, the installed
-  marker's validation.
+- **Unit:** the overlay merge and its refusals, the guarded rollback (an unchanged overlay
+  restored, a created file removed, an edited overlay refused with its backup kept), the
+  state record and its write-ahead phases, the check vocabulary and `not_run` for a check
+  not supplied, the installed marker's validation, and the payout blocker's kind for each
+  cause.
 - **Integration:** the registry route on SQLite and PostgreSQL, in both write-key modes,
   for a write-scoped, unknown, read-scoped and revoked key and a missing bearer; the payout
   blocker in the storefront's preflight, for a `paid` marker, an `introductions` marker, no
-  marker, and an unresolvable service document.
+  marker, and an unresolvable service document; a published paid-only listing that closes
+  when its status turns `pending` and is held when the service stops answering; and, during
+  that hold, a paid acceptance refused with `payout_not_ready` and accepted after a fresh
+  `ready`.
 - **Application integration:** both CLIs against a double of the connection service whose
   every message comes from the vendored vectors (D4), with VM and bare-metal fixtures, through
   missing, expired and denied approval, an interrupted start, a lost redeem reply, an
-  interrupted install, a lost acknowledgement, a resume past the window, a duplicate
-  acknowledgement, a failed replacement and disconnect.
+  interrupted install, a lost acknowledgement, a resume past the window, a rollback after
+  the seller edited the overlay, a duplicate acknowledgement, a failed replacement, a
+  `check` whose report fails, and disconnect.
 
 No live provider, account, registry or credential operation, and no full VM run while the
 integrated Webapp validation uses the VM.
@@ -471,13 +534,17 @@ Decided by the owner, relayed by the coordinator.
 | Whether the storefront connects | The seller, approving in the signed-in web app | The CLI shows the code to compare | Denial or expiry installs nothing |
 | Which keys are valid | Their issuer: the registry, the payments service | The overlay holds a copy | A key that fails its check is never acknowledged `verified` |
 | Where a key may be used | The signed seller-services document | The local configuration names an origin | A configured origin other than the signed one is refused (D5) |
-| Payout readiness | The payments service, through the connection service's signed answer | The storefront's blocker | Unknown or expired fails paid publication closed (D6) |
+| Payout readiness | The payments service, through the connection service's signed answer | The storefront's blocker | A known not-ready status withdraws the paid option; an unknown or expired one publishes no new paid option and holds an open listing as any outage does; either way no paid deal is accepted (D6) |
 | What the storefront runs on | The running storefront's signed status | The CLI's state record | No `verified` acknowledgement until status names the connection (D2) |
 
 ## Risks / Trade-offs
 
 - A secret overlay edited by hand and by the CLI can be changed between reads; the stale
-  original is refused and the operation repeated.
+  original is refused and the operation repeated. An overlay edited after installation
+  blocks an automatic rollback, which the seller then resolves by hand from the kept backup
+  (D1).
+- During a connection-service outage a paid-only listing stays advertised but takes no paid
+  booking (D6).
 - A seller who never runs `connect verify` stays `installed`; a replacement then never
   retires its predecessor, whose keys keep working.
 - A dedicated write key can be used by any signer that holds it until

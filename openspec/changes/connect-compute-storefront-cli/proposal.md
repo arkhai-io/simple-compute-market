@@ -22,14 +22,15 @@ a secret through a browser, ticket or prompt.
 - The acknowledgement is two-phase: `installed` within the provider's window, and
   `verified` only once the running storefront's signed status reports the connection it
   loaded and every credential checks (D2).
-- The registry gains a read-only write-key check, so a registry write key is verified
+- The registry gains a write-key check that writes nothing, so a registry write key is verified
   without writing (D3).
 - The Payments and Mediation credential is installed only against origins the signed
   seller-services document names (D5).
-- `check` reports read-only readiness from the existing checks and reports it to the
-  connection service as the storefront's claim (D9). A connected paid storefront holds
-  its paid options on payout readiness; contact offers and other mechanisms publish
-  independently (D6).
+- `check` probes readiness through the existing checks without writing, and sends the
+  result to the connection service as the storefront's claim, its one write (D9). A
+  connected paid storefront holds its paid options on payout readiness, and accepts no
+  paid deal without a current `ready` payout status; contact offers and other mechanisms
+  publish independently (D6).
 - `connect --replace` and `disconnect` replace and end only the selected connection,
   keeping the original credential until the replacement is verified (D10).
 - Connecting never publishes; the first publication of an offer stays the seller's,
@@ -45,9 +46,10 @@ a secret through a browser, ticket or prompt.
 
 ### Modified Capabilities
 
-- `registry-discovery`: adds the read-only write-key check.
+- `registry-discovery`: adds the write-key check that writes nothing.
 - `settlement-configuration`: adds the payout-readiness blocker of a connected paid
-  storefront.
+  storefront, its kind by cause, and the refusal of a paid deal's acceptance without a
+  current `ready` payout status.
 
 ## Non-goals
 
@@ -69,7 +71,7 @@ a secret through a browser, ticket or prompt.
   installation resumed, a duplicate acknowledgement and a failed replacement; keep the
   original valid credential until the replacement is verified. Disconnect only the
   selected connection.
-- Confirm read-only readiness for contact and paid setup, a registry write key verified
+- Confirm readiness for contact and paid setup without a write but the check report, a registry write key verified
   without a write, and that no charge or publication follows from connecting.
 - Preserve manual setup and every manually owned value.
 
@@ -83,7 +85,9 @@ a secret through a browser, ticket or prompt.
 - A live connection needs a registry the connection service issues for, which waits on
   `recover-registry-key-issuance`; this change calls no issuance route.
 - Coordinated with `retain-compute-publication-approval` and
-  `consume-payments-fee-quotes-in-scm`.
+  `consume-payments-fee-quotes-in-scm`. Where operator approval governs restoring a
+  withdrawn option, it governs the return of a paid option the payout hold withdrew, which
+  `retain-compute-publication-approval` is to cover (D13).
 
 No live credential, account, provider or registry operations are authorized by this
 proposal.
@@ -92,7 +96,8 @@ proposal.
 
 - `core/storefront` (lifecycle, status field), a new thin client kit for the connection
   service with its vendored contract, both seller CLIs, `core/registry` (the write-key
-  check route), `kit/arkhai-payments` readiness (the payout blocker).
+  check route), `kit/arkhai-payments` readiness and acceptance (the payout blocker and the acceptance
+  gate).
 - Configuration: a new public `[StorefrontConnection]` section; no secret setting
   changes shape.
 - Wire: the provider's routes as a client; one new registry route.
@@ -113,14 +118,14 @@ Provisional destinations, for planning and review to confirm:
   the seller quickstarts' credential sections.
 - D2: the two-phase acknowledgement and the status field, to the `seller-connection`
   specification and companion.
-- D3: the read-only write-key check, to the `registry-discovery` specification and its
+- D3: the write-key check that writes nothing, to the `registry-discovery` specification and its
   architecture's "Write admission".
 - D4: consuming the provider through its vendored fixture, to the `seller-connection`
   companion.
 - D5: installing the Payments and Mediation key only against signed origins, to the
   `seller-connection` specification.
-- D6: the payout-readiness blocker, to the `settlement-configuration` specification and
-  its `configuration.md`.
+- D6: the payout-readiness blocker, its kind by cause and the acceptance gate, to the
+  `settlement-configuration` specification and its `configuration.md`.
 - D7: the `[StorefrontConnection]` section and its pinned discovery, to the
   `seller-connection` specification and a `configuration.md` beside it.
 - D8: local custody of the client key and the state record, to the `seller-connection`
