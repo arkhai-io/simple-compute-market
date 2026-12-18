@@ -57,6 +57,10 @@ Facts the design rests on:
 - Every registry serves a signed descriptor naming its authority principal, and
   startup refuses to run without one (`core_registry.main`); its administrator
   routes answer unsigned.
+- Publisher rotation compares the authority its request states with the registry's
+  own configured authority before it applies or recovers a rotation
+  (`core_registry.api.publisher_routes`): the registry already refuses a write meant
+  for another authority at the point of effect.
 
 One limit stands whatever the design: while only the hash is stored and the secret is
 handed over once, a secret whose reply was lost is gone. Recovery gives the caller the
@@ -70,10 +74,12 @@ longer complete an issuance closes it decisively without minting; the registry's
 key routes are specified, the existing ones as they are; the contract is recorded in
 versioned artifacts an external HTTP consumer pins.
 
-**Non-goals.** No change to the manual `POST /admin/api-keys`, the list, the revoke
-route's answers (its write becomes conditional, D11), scopes, hashing, the bootstrap
-seed, write admission or its attribution; no change to the served SQLite engine the
-other routes share (an unowned gap in the change index); no signer binding
+**Non-goals.** No change to the manual `POST /admin/api-keys`, the list, scopes,
+hashing, the bootstrap seed, write admission or its attribution; no change to the
+revoke route's answers to a request that states no expected authority but the busy
+answer of its bounded lock wait (its write becomes conditional on the issuance's
+SQLite pool, D11); no change to the served SQLite engine the other routes share (an
+unowned gap in the change index); no signer binding
 (`bind-registry-write-keys-to-principals`); no new authorization on the
 administrator routes; no registry-client call; no deployment and no live issuance.
 
@@ -116,15 +122,43 @@ The caller's rules the registry's behaviour is built for:
 - **R5.** A caller binds each issuance to one registry. Before its first `PUT` under
   an issuance id it reads and verifies the registry's signed descriptor, and
   persists with the issuance id the authority principal the descriptor names, the
-  registry's canonical origin, and the credential context it uses. Every later `PUT`,
-  withdrawal and exact-key revoke for that issuance goes only through that bound
-  origin and credential context, once the descriptor is verified again to name the
-  same principal; a redirect, or a changed authority, is refused before any request
-  takes effect. It verifies a typed answer, and that its `registry_authority` (D2)
-  equals the bound principal, before using any key it returns, and it revokes only a
-  key id taken from such an answer, over that bound connection. A registry's issuance
-  ids and key ids mean nothing in another: two registries may both hold key 42
-  (09 F3).
+  registry's canonical origin, and the credential context it uses — an
+  administrator key that registry alone accepts, since no two registries share one.
+  Every `PUT`, withdrawal and exact-key revoke for that issuance goes only through
+  that bound origin and credential context, follows no redirect, and states the bound
+  principal in `Expected-Registry-Authority`, so a registry of another authority
+  refuses it before it takes effect. It verifies a typed answer, and that its
+  `registry_authority` (D2) equals the bound principal, before using any key it
+  returns, and it revokes only a key id taken from such an answer. A registry's
+  issuance ids and key ids mean nothing in another: two registries may both hold key
+  42 (09 F3).
+
+A recovery request states the registry authority it is meant for, and the registry
+refuses it before effect when it is another's (18 F2). The issuance `PUT` and the
+withdrawal require the header `Expected-Registry-Authority: <scheme>:<identifier>`; a
+request without it is not admitted (422). The exact-key `DELETE /admin/api-keys/{key_id}`
+accepts it, R5 requiring the recovery caller to send it, and answers a request without
+it as it does today, so the manual tools using the route are unchanged. After the
+administrator key is checked and the request admitted, and before any database work,
+the registry compares the header with its own authority principal, the one its signed
+descriptor names and `registry_authority` answers (D2); a mismatch is refused
+`412 {"code": "authority_mismatch", "detail": …, "registry_authority": "<its own>"}`,
+reading and writing nothing. The check fails closed: no form of the header but an
+exact match proceeds. Publisher rotation's authority check is the precedent; its
+field and encoding are not reused.
+
+The descriptor check alone was rejected as the guard: it and the mutation are
+separate requests, so a routing change at the bound origin between them sends the
+mutation to another registry, and an answer's `registry_authority` reveals that only
+after the effect — the revoke's bodyless 204 not at all. Pinning preflight and
+mutation to one transport connection was rejected: an L7 proxy or HTTP/2 routes each
+request on its own, and the registry cannot prove it. Narrowing R5 to drift detection
+guarded only by distinct administrator keys was rejected as a guarantee the registry
+cannot enforce; it is kept as R5's credential rule beside the precondition. One limit
+stays: a registry built before this change ignores the header, so a `DELETE` misrouted
+to such a registry that accepts the same administrator key would revoke there. It
+serves no issuance routes, so the `PUT` and the withdrawal are refused there before
+any handler runs; R5's credential rule is the exact-key revoke's only guard against it.
 
 The registry cannot see a caller's approval or its configuration; it states the
 behaviour that makes R1 to R5 sufficient, and the rules are stated for callers where
@@ -152,12 +186,20 @@ The status says whether the caller holds the only copy of the secret; the receip
 names the exact key to revoke and whether it has been revoked. R3 holds by the type,
 not by a value.
 
-Every issuance answer — the 201, the receipt and the withdrawal's answer (D13) —
-carries `registry_authority`, the authority principal the registry's signed
-descriptor names, derived from the same configured signer the descriptor is built
-from, never configured apart from it. The administrator routes answer unsigned, so the
-field exposes a request that reached the wrong registry, and the signed descriptor is
-the proof the caller binds to (R5). Leaving the binding to the caller alone was
+`registry_authority`, the authority principal the registry's signed descriptor
+names, derived from the same configured signer the descriptor is built from, never
+configured apart from it, is carried by exactly four answers: the 201, the receipt,
+the withdrawal's 200 (D13) and the `412 authority_mismatch` refusal (D1). Every other
+answer keeps its shape: the 409 and 503 refusals their `{"code", "detail", …}`
+bodies, and the 401 and 422, emitted before any handler runs, the shapes the
+administrator dependency and the framework give them (18 F3). The field lets a caller
+verify, before using a key id an answer returns, that the answer came from its bound
+registry; a refusal returns no key, and the precondition, not the field, refuses a
+request meant for another registry before effect (R5). Carrying it on every status
+was rejected: it needs handlers of the 401 and 422 that the manual routes share, for
+answers that name no key. The administrator routes answer unsigned, so the field
+exposes a request that reached the wrong registry, and the signed descriptor is the
+proof the caller binds to (R5). Leaving the binding to the caller alone was
 rejected: a receipt would then name a key id that means something only inside a
 registry nothing in it identifies. A revoke bound to the issuance was rejected as a
 second path to revocation (D11) (09 F3). One model with `key` null on a repeat was rejected: a nullable secret
@@ -206,8 +248,8 @@ withdrawal serializes the same way. Each engine serializes with the lock it supp
 - **PostgreSQL.** The second writer blocks on the issuance row's primary key until the
   first commits, and on its unique violation rolls back only its own transaction,
   rereads the committed record and answers from it.
-- **SQLite.** The issuance and withdrawal run on a pool of their own over the
-  registry's same database file — never a new in-memory database, and never the
+- **SQLite.** The issuance and withdrawal, and the exact-key revoke (D11), run on a
+  pool of their own over the registry's same database file — never a new in-memory database, and never the
   application's shared `StaticPool` connection — each session holding its own
   connection, and open their transaction with a bounded `BEGIN IMMEDIATE` before
   reading the id, as publisher rotation does. The second writer waits for the
@@ -294,7 +336,8 @@ bringing a Python consumer adds them without changing the contract.
 ### D11 — A lost secret is retired by its exact key, and replaced under a new issuance id
 
 A caller holding a receipt for a key whose secret it lost revokes it through the
-existing `DELETE /admin/api-keys/{id}`, and treats it as retired only on that route's
+existing `DELETE /admin/api-keys/{id}`, stating its bound registry's principal in
+`Expected-Registry-Authority` (D1), and treats it as retired only on that route's
 204 or a later receipt showing `revoked_at`. Before revoking it checks its bound
 registry (R5) and the authoritative key row: a key id taken from a verified receipt or
 withdrawal answer of that registry. A replacement is a new issuance under a new id,
@@ -307,12 +350,35 @@ The revocation time a caller reads back is definitive: once set, it never change
 request whose update changed the row logs the revocation, and one whose update
 changed none answers 204 when the key exists and 404 when it does not. The function
 keeps its signature, so its existing callers are unchanged, and the route keeps its
-minimal answers, a bodyless 204 or a 404. Proven on both engines with independent
-sessions, the first paused after its update and before its commit: two overlapping
+minimal answers, a bodyless 204 or a 404, beside the precondition's 412 (D1) and the
+busy answer below.
+
+The conditional write holds only in a transaction of its own (18 F1). On SQLite the
+route's session would otherwise share the served engine's one `StaticPool`
+connection, where a second revocation sees the first's uncommitted time, answers 204
+having changed nothing, and its session's close rolls back the first's write: both
+answered 204, one revocation logged, and the key still usable. On SQLite the
+exact-key revoke therefore runs on the issuance's own pool over the registry's
+database file (D5), its transaction opened with the same bounded `BEGIN IMMEDIATE`
+before its update; on PostgreSQL each session already holds its own connection, and a
+second update waits on the first's row lock. A lock wait that exceeds its bound rolls
+back only its own transaction and is answered
+`503 {"code": "revocation_busy", "detail": …, "key_id": …}` with `Retry-After`, an
+uncertain outcome the caller resolves by repeating the same revoke, which the
+conditional write makes safe. Leaving a lock wait that expires to an undocumented 500
+was rejected: a consumer cannot branch on it. Changing the served SQLite engine for
+every key route was rejected here as the registry-wide change the unowned gap owns.
+
+Proven on both engines, the first paused after its update and before its commit, on
+SQLite through the served application's own engine and session wiring over HTTP,
+never the integration suite's per-session connections alone: two overlapping
 revocations, and a revocation whose answer was lost and which is repeated, each
 answering 204, the first time read back by every later receipt and list, and one
-revocation line logged. Narrowing the requirement to revocations made one after
-another was rejected: D11 would then rest on a time a concurrent retry can move.
+revocation line logged; a first revocation that rolls back, after which the waiting
+one sets the time and logs the line; and a lock wait that expires, answered
+`503 revocation_busy` and changing no row, after which a repeat answers 204.
+Narrowing the requirement to revocations made one after another was rejected: D11
+would then rest on a time a concurrent retry can move.
 
 ### D12 — Signer binding stays its own change
 
@@ -376,23 +442,31 @@ replays, each a request and either its expected answer or `"response": "lost"`:
 The artifact covers the Webapp's recovery operations and nothing else (09 F2): the
 issuance `PUT`, the withdrawal `DELETE`, and the exact-key conditional revoke,
 `DELETE /admin/api-keys/{key_id}` (D11); the manual mint and the list stay out of it.
-Its OpenAPI states each operation's bearer security and every answer with its schema:
-the 201 `IssuedApiKey` and 200 `ApiKeyIssuanceReceipt`, both carrying
-`registry_authority`; the withdrawal's 200; the revoke's bodyless 204 and its 404;
-the 409 `{"code": "issuance_conflict" | "issuance_withdrawn", "detail", "issuance_id"}`;
-the 503 `issuance_busy`, documented as an uncertain outcome to repeat under the same
-id (D5); and the 401 and 422 in the shapes the routes emit. A consumer branches on the
-status and `code`, never on `detail`.
+Its OpenAPI states each operation's bearer security, its `Expected-Registry-Authority`
+header — required on the issuance and the withdrawal, optional on the revoke (D1) —
+and every answer with its schema: the 201 `IssuedApiKey`, the 200
+`ApiKeyIssuanceReceipt` and the withdrawal's 200, each carrying `registry_authority`;
+the revoke's bodyless 204 and its 404; the 412
+`{"code": "authority_mismatch", "detail", "registry_authority"}` on all three; the 409
+`{"code": "issuance_conflict" | "issuance_withdrawn", "detail", "issuance_id"}`; the
+503 `issuance_busy`, documented as an uncertain outcome to repeat under the same id
+(D5), and the revoke's 503 `revocation_busy`, an uncertain outcome to repeat as the
+same revoke (D11); and the 401 and 422 in the shapes the routes emit, without
+`registry_authority` (D2). A consumer branches on the status and `code`, never on
+`detail`.
 
 The cases are first issue, exact replay, conflict, withdrawn absence, minted then
 withdrawn, lost response, an unauthorized request on each operation, a malformed
 issuance id, a missing scope under an id that minted (422 judged before the
 conflict), the withdrawn 409's body, a revoke answering 204 and its repeat after a lost
 answer, both read back by a receipt showing the same first `revoked_at`, a revoke of
-an unknown key answering 404, and a cross-registry collision: two registries of
-distinct authorities each holding key 42, whose answers name different
-`registry_authority`, so a caller bound to one refuses, before sending, a revoke on
-the other (R5). Every value in them is synthetic: the secret is checked by pattern and
+an unknown key answering 404, a request on each operation without the authority
+header, refused 422 on the issuance and the withdrawal and answered as today on the
+revoke, and a cross-registry collision: two registries of distinct authorities each
+holding key 42, whose answers name different `registry_authority`, and to which an
+issuance, a withdrawal and a revoke of key 42 stating the other's authority are each
+refused `412 authority_mismatch` naming the answering registry's own, minting,
+withdrawing and revoking nothing (R5, 18 F2). Every value in them is synthetic: the secret is checked by pattern and
 never recorded, and no host, environment or real identifier appears. A registry
 integration test, on both dialects, fails when the served application's OpenAPI for
 these operations differs from the committed document, and replays every case over
@@ -400,9 +474,10 @@ HTTP against the served registry, checking generated values by type and pattern,
 never equality
 ([`contract-fixtures.md`](../../../docs/guidance/engineering/contract-fixtures.md)).
 Tests on the real wire hold that no repeat answer carries a secret field, and cover
-the unauthorized statuses, the cross-registry refusal, and the malformed and busy
-answers; the busy answer, which no sequential step produces, is D5's paused-writer
-test over HTTP.
+the unauthorized statuses, the authority precondition's order — 401, then 422, then
+412, before any database work — and its cross-registry refusal on all three
+operations, and the malformed and busy answers; the busy answers, which no sequential
+step produces, are D5's and D11's paused-writer tests over HTTP.
 
 The package declares the exact contract version it serves, and the schema of each
 required recovery operation, beside the files (09 F4); today that is v1 alone. The
@@ -432,10 +507,13 @@ The change's implementation cadence is two rounds, one session each, then closeo
 
 - **Round 1 — the issuance semantics.** The revision and model, the issuance and
   withdrawal routes on one mint function, their SQLite pool and bounded
-  `BEGIN IMMEDIATE`, the busy answer, `registry_authority` in their answers, their
-  unauthenticated-route entries, the logging, the conditional revoke, the integration
-  tests on both dialects, and D5's and D11's race tests on both engines, PostgreSQL's
-  in the checked target.
+  `BEGIN IMMEDIATE`, the busy answers, `registry_authority` in their answers, the
+  `Expected-Registry-Authority` precondition and its 412 on the issuance, the
+  withdrawal and the exact-key revoke, their unauthenticated-route entries, the
+  logging, the conditional revoke on the issuance's SQLite pool, the integration
+  tests on both dialects, the cross-registry refusal on two registries, and D5's and
+  D11's race tests on both engines, D11's on SQLite through the served wiring over
+  HTTP, PostgreSQL's in the checked target.
 - **Round 2 — the frozen contract.** The `contract_data` OpenAPI document and cases
   of the recovery operations, the served-version declaration, the drift and replay
   test and the wire tests, and the documentation: registry discovery's architecture,
@@ -457,11 +535,15 @@ recommended single round of two sessions.
 - A caller that ignores R1 or R4 can still mint a second key through the manual
   route; the registry cannot see a caller's approval, so these rules are the
   caller's.
-- The exact-key revoke's bodyless 204 cannot name its registry; R5's bound origin and
-  descriptor check before it are its only protection against revoking another
-  registry's key 42.
-- Every route but the issuance routes still shares the served SQLite engine's one
-  connection; that is an unowned gap in the change index, not this change's.
+- The exact-key revoke's bodyless 204 cannot name its registry; the
+  `Expected-Registry-Authority` precondition refuses it before effect at any registry
+  this change built (D1). A registry built before this change ignores the header, so
+  a revoke misrouted to one that accepts the same administrator key would revoke its
+  key 42; R5's rule that no two registries share an administrator key is the only
+  guard against that, and the operator handbook states it.
+- Every route but the issuance routes and the exact-key revoke still shares the
+  served SQLite engine's one connection; that is an unowned gap in the change index,
+  not this change's.
 
 ## Migration Plan
 

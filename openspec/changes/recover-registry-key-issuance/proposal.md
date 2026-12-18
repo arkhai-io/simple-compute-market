@@ -25,16 +25,22 @@ names are not unique. Minting again may leave a second usable write key.
   engine's own lock, on SQLite a bounded `BEGIN IMMEDIATE` on connections of the
   routes' own over the same database file; a lock wait that expires is answered
   `503 issuance_busy`, an uncertain outcome repeated under the same id (D5).
-- Every issuance answer names the registry's authority principal, which a caller
-  binds to its issuance with the registry's origin and its credential context, so a
-  repeat, a withdrawal or a revoke never reaches another registry (D1's R5, D2).
+- A caller binds its issuance to the registry's authority principal, its origin and
+  its credential context, and every recovery request — issuance, withdrawal and
+  exact-key revoke — states that principal in `Expected-Registry-Authority`; a
+  registry of another authority refuses it `412 authority_mismatch` before any
+  database work. The answers that name a key, and that refusal, carry the
+  registry's authority principal (D1's R5, D2).
 - `DELETE /admin/api-keys/issuances/{issuance_id}` withdraws an issuance id without
   minting or revoking: it reports the key an earlier mint made, or closes the id so
   no later request mints under it (D13).
 - A key whose secret was lost is retired through the existing exact-key
   `DELETE /admin/api-keys/{id}`, and replaced under a new issuance id. That route
-  sets a key's revocation time through one conditional write, so the time a caller
-  reads back never changes, keeping its answers (D11).
+  sets a key's revocation time through one conditional write in a transaction of its
+  own — on SQLite on the issuance routes' connections — so the time a caller reads
+  back never changes; a lock wait that expires is answered `503 revocation_busy`, and
+  an optional `Expected-Registry-Authority` refuses a revoke meant for another
+  registry (D11).
 - The registry's key routes are specified: the manual route, listing, hash-only
   storage and the one-time secret as they are, and revocation with its first time
   kept, beside the issuance routes.
@@ -58,10 +64,11 @@ None.
 
 ## Non-Goals
 
-- Do not change the manual `POST /admin/api-keys`, the list, the revoke route's
-  answers, scopes, hashing, the bootstrap seed, write admission or its attribution;
-  tools using the manual route stay as they are. Only the revoke's write changes,
-  becoming conditional (D11).
+- Do not change the manual `POST /admin/api-keys`, the list, scopes, hashing, the
+  bootstrap seed, write admission or its attribution; tools using the manual route
+  stay as they are. The revoke route answers a request without the authority header
+  as it does today, but for the busy answer of its bounded lock wait; its write
+  becomes conditional, on its own SQLite connection (D11).
 - Do not change the served SQLite engine the other routes share; that is an unowned
   gap in the change index.
 - Do not bind keys to signers; that is `bind-registry-write-keys-to-principals`'s.
@@ -82,7 +89,8 @@ what it set up; rules R1 to R5 (design D1) are what it relies on the registry fo
 
 - `core/registry`: an Alembic revision and the `api_key_issuances` model, the
   issuance and withdrawal routes, the mint function they share and their SQLite
-  pool, the conditional write of `revoke_api_key`, their entries in
+  pool, the authority precondition, the conditional write of `revoke_api_key` on
+  that pool, their entries in
   the admission core's unauthenticated mark (`core_registry.main`), the key lines'
   logging, `core_registry/contract_data/`, and integration tests on SQLite and
   PostgreSQL, the race tests on both, PostgreSQL's in `make test-registry-postgres`.
@@ -105,9 +113,11 @@ what it set up; rules R1 to R5 (design D1) are what it relies on the registry fo
   `openspec/specs/registry-discovery/spec.md` (the delta's added requirements),
   `openspec/specs/registry-discovery/architecture.md`, a new section "Recovering a key
   issuance", and `docs/operator-handbook.md`, a new section "Issuing a registry key by
-  its issuance id".
-- D2: the typed 201 and the secret-free 200 receipt, `registry_authority` in every
-  issuance answer, and no read route, to registry
+  its issuance id"; the `Expected-Registry-Authority` precondition, its
+  `412 authority_mismatch`, and its limit at a registry built before this change, to
+  the same three.
+- D2: the typed 201 and the secret-free 200 receipt, `registry_authority` on the
+  answers that name a key and on the authority refusal, and no read route, to registry
   discovery's specification and "Recovering a key issuance".
 - D3: the minimal issuance record, compared against the key row, and the strict
   request model, to registry discovery's specification and "Recovering a key
@@ -127,7 +137,8 @@ what it set up; rules R1 to R5 (design D1) are what it relies on the registry fo
   of D14 are the interface.
 - D11: retiring a lost secret by its exact key and replacing it under a new id, to the
   operator handbook's section and "Recovering a key issuance"; the conditional
-  revoke keeping the first revocation time, to registry discovery's specification.
+  revoke keeping the first revocation time on its own SQLite connection, and its
+  `503 revocation_busy`, to registry discovery's specification.
 - D12: no permanent destination — the relation to `bind-registry-write-keys-to-principals`
   is recorded in that change's index row and is its design's to apply.
 - D13: withdrawal, to registry discovery's specification, "Recovering a key issuance"
