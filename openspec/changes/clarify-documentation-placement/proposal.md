@@ -37,6 +37,11 @@ a clear place to update it.
   vocabulary, and cross-capability flows. The testing description keeps a map of
   levels, lanes, and evidence.
 
+SCM declares a narrow exception for its tagged capability configuration references.
+They may state the setting details a reader needs to prepare valid configuration,
+with the normative behavior retained in the specification and procedures in the
+handbook.
+
 ## Pilot boundaries
 
 | Pilot | Owning document | Cross-system description |

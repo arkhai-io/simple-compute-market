@@ -232,6 +232,16 @@ What each copy keeps:
   placement table for the rest.
 - `openspec/specs/README.md`'s introduction links "What a capability is".
 
+The capability's tagged `configuration.md` is a narrow repository exception to
+the engineering rule's separation of work rules from descriptions. SCM declares it
+in `AGENTS.md`'s cross-capability exceptions table and links it from the placement
+table. A reference can state the keys, types, defaults, precedence, and refusals a
+reader needs to prepare valid configuration, citing the owning specification for
+the observable behavior. Keep the exception to setting reference material. The
+specification owns the normative guarantee and acceptance cases, and the handbook
+owns the whole procedure. The exception keeps the exact settings together at the
+point a reader prepares configuration, using existing document locations.
+
 A detail only one copy holds moves into the placement table rather than being dropped.
 The term "capability" is defined in `openspec/README.md`, beside its test, as a term of
 documentation placement rather than of the market's vocabulary in `ARCHITECTURE.md`.
