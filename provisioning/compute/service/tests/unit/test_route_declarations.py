@@ -97,6 +97,7 @@ EXPECTED: dict[str, tuple[ExactRetry, bool]] = {
     "provisioning_job_credentials_admin": (_RERUN, True),
     "provisioning_fulfillment_result": (_RERUN, True),
     # Reads.
+    "provisioning_fulfillment_endpoint_identity": (_RERUN, True),
     "provisioning_system_health": (_RERUN, False),
     "provisioning_system_status": (_RERUN, False),
     "provisioning_system_version": (_RERUN, False),

@@ -28,6 +28,7 @@ from typing import Any, Protocol, Union
 
 from compute_provisioning_contracts import (
     CredentialEnvelope,
+    EndpointIdentityReport,
     ProvisioningErrorEnvelope,
     ResultEnvelope,
 )
@@ -80,6 +81,9 @@ class JobSuccess:
     result: ResultEnvelope | None
     credentials: tuple[CredentialEnvelope, ...] = ()
     logs: str = ""
+    #: The host keys a successful create's endpoints present, as the executor
+    #: read them from what it ran; ``None`` when the run reported none.
+    endpoint_identity: EndpointIdentityReport | None = None
 
 
 @dataclass(frozen=True)

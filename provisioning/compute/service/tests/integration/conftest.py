@@ -69,6 +69,7 @@ from vm_provisioning_adapter.services.vm_operations_service import VmOperationsS
 from compute_provisioning.executor_leases import ExecutorLeaseService
 from compute_provisioning.jobs.submission import JobSubmissionService
 from compute_provisioning.job_fulfillment import JobFulfillmentProvider
+from compute_provisioning.endpoint_identity import EndpointIdentityRouteService
 from compute_provisioning.leases import LeaseRouteService
 from compute_provisioning.release import (
     FulfillmentReleaseExecutor,
@@ -1109,6 +1110,9 @@ async def client_and_queue(
     _container_module.resolved_executor_lease_service = executor_lease_service
     _container_module.resolved_lease_route_service = LeaseRouteService(
         executor_lease_service, lease_lifecycle_service, reports=lease_end_reports.read
+    )
+    _container_module.resolved_endpoint_identity_route_service = EndpointIdentityRouteService(
+        fulfillments=fulfillment_service, reservations=site_authority, identities=job_engine
     )
     _container_module.resolved_host_operations_service = api.container.host_operations_service()
 

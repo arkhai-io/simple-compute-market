@@ -11,7 +11,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from compute_provisioning import JobExecutorTable
-from compute_provisioning_contracts import CredentialEnvelope, ResultEnvelope
+from compute_provisioning_contracts import (
+    CredentialEnvelope,
+    EndpointIdentityReport,
+    IdentifiedEndpoint,
+    ResultEnvelope,
+)
 from compute_provisioning.hosts import ConnectionEnvelope, ExecutionHost
 from compute_provisioning.jobs import (
     ConfigurationRefusedError,
@@ -23,6 +28,7 @@ from compute_provisioning.jobs import (
 )
 from compute_provisioning.jobs.db import JobCredential, JobRecord
 from compute_provisioning.jobs.migrations import BASELINE as JOBS_BASELINE
+from compute_provisioning.jobs.migrations import ENDPOINT_IDENTITY, EXECUTION_INSTANTS, FAILURE
 from compute_provisioning.jobs.migrations import MIGRATIONS as JOBS_MIGRATIONS
 from compute_provisioning.jobs.engine import JobEngine, JobIdentityConflictError
 
@@ -306,22 +312,114 @@ def test_a_job_recorded_before_failures_were_kept_reads_none() -> None:
     database = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
-    *earlier, failure = JOBS_MIGRATIONS
     with database.begin() as connection:
-        for migration in (JOBS_BASELINE, *earlier):
+        for migration in (JOBS_BASELINE, EXECUTION_INSTANTS):
             migration.apply(connection)
         connection.exec_driver_sql(
             "INSERT INTO ansible_jobs (id, status, params, retry_count, max_retries, error) "
             "VALUES ('j-old', 'failed', '{}', 3, 3, 'Job failed (max retries exceeded): "
             "Playbook failed')"
         )
-        failure.apply(connection)
+        FAILURE.apply(connection)
+        ENDPOINT_IDENTITY.apply(connection)
     engine, _ = _engine(_Executor(), database=database, migrate=False)
 
     old = engine.get_job("j-old")
 
     assert old.failure is None
     assert old.error == "Job failed (max retries exceeded): Playbook failed"
+
+
+_GUEST_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+)
+_IDENTITY = EndpointIdentityReport(endpoints=(IdentifiedEndpoint(
+    protocol="ssh", host="relay.example.net", port=42017, user="tenant",
+    host_keys=(_GUEST_KEY,), source="guest_generated_at_create",
+),))
+
+
+def _identity_is_sql_null(factory, job_id: str) -> bool:
+    """Whether the stored identity is SQL NULL, read in SQL: the ORM reads SQL NULL
+    and a JSON ``null`` alike as ``None``."""
+    with factory() as db:
+        return db.connection().exec_driver_sql(
+            "SELECT endpoint_identity IS NULL FROM ansible_jobs WHERE id = ?", (job_id,)
+        ).scalar_one() == 1
+
+
+def _contract(action_kind: str) -> JobActionRequest:
+    return JobActionRequest(
+        capacity_reservation_id="r-1",
+        offering_mode="fake",
+        action_kind=action_kind,
+        idempotency_key=f"r-1:{action_kind}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_successful_create_records_the_identity_it_reported() -> None:
+    engine, _ = _engine(_Executor(JobSuccess(result=None, endpoint_identity=_IDENTITY)))
+    job = await _submit(engine, _Queue(), contract=_contract("create"))
+
+    assert engine.recorded_endpoint_identity(job.job_id) is None
+    await engine.process_job(job.job_id)
+
+    recorded = engine.recorded_endpoint_identity(job.job_id)
+    assert recorded == (_IDENTITY, engine.bound_jobs("r-1", "create")[0].finished_at)
+    assert recorded[1] is not None
+
+
+@pytest.mark.asyncio
+async def test_only_a_create_records_an_identity() -> None:
+    engine, factory = _engine(_Executor(JobSuccess(result=None, endpoint_identity=_IDENTITY)))
+    job = await _submit(engine, _Queue(), contract=_contract("teardown"))
+
+    await engine.process_job(job.job_id)
+
+    assert engine.recorded_endpoint_identity(job.job_id) is None
+    assert _identity_is_sql_null(factory, job.job_id)
+
+
+@pytest.mark.asyncio
+async def test_a_create_reporting_no_identity_records_none() -> None:
+    engine, factory = _engine(_Executor(JobSuccess(result=None)))
+    job = await _submit(engine, _Queue(), contract=_contract("create"))
+
+    await engine.process_job(job.job_id)
+
+    assert engine.get_job(job.job_id).status == "succeeded"
+    assert engine.recorded_endpoint_identity(job.job_id) is None
+    assert _identity_is_sql_null(factory, job.job_id)
+
+
+@pytest.mark.asyncio
+async def test_no_identity_is_read_for_an_unknown_job() -> None:
+    engine, _ = _engine(_Executor(JobSuccess(result=None, endpoint_identity=_IDENTITY)))
+    job = await _submit(engine, _Queue(), contract=_contract("create"))
+    await engine.process_job(job.job_id)
+
+    assert engine.recorded_endpoint_identity("j-unknown") is None
+
+
+def test_a_create_that_succeeded_before_identities_were_kept_has_none() -> None:
+    """The migration adds the column and backfills nothing."""
+    database = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    with database.begin() as connection:
+        for migration in (JOBS_BASELINE, EXECUTION_INSTANTS, FAILURE):
+            migration.apply(connection)
+        connection.exec_driver_sql(
+            "INSERT INTO ansible_jobs (id, status, params, retry_count, max_retries, "
+            "capacity_reservation_id, action_kind, finished_at) "
+            "VALUES ('j-old', 'succeeded', '{}', 0, 3, 'r-1', 'create', '2026-12-01 10:00:00')"
+        )
+        ENDPOINT_IDENTITY.apply(connection)
+    engine, _ = _engine(_Executor(), database=database, migrate=False)
+
+    assert engine.get_job("j-old").status == "succeeded"
+    assert engine.recorded_endpoint_identity("j-old") is None
 
 
 def _naive_utc(instant: int) -> datetime:

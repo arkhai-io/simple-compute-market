@@ -87,6 +87,15 @@ def _add_failure(connection: Connection) -> None:
     connection.exec_driver_sql("ALTER TABLE ansible_jobs ADD COLUMN failure JSON")
 
 
+def _add_endpoint_identity(connection: Connection) -> None:
+    """Add ``ansible_jobs.endpoint_identity``, a successful create's reported identity.
+
+    Nothing is backfilled: no stored job kept the host keys its run presented, so
+    every existing row reads null, and its fulfillment has no endpoint identity.
+    """
+    connection.exec_driver_sql("ALTER TABLE ansible_jobs ADD COLUMN endpoint_identity JSON")
+
+
 BASELINE: Migration[Connection] = Migration(
     "v0_3_0_baseline_compute_provisioning_jobs", _create_baseline
 )
@@ -98,5 +107,9 @@ EXECUTION_INSTANTS: Migration[Connection] = Migration(
 
 FAILURE: Migration[Connection] = Migration("20261126_001_ansible_jobs_failure", _add_failure)
 
-MIGRATIONS: tuple[Migration[Connection], ...] = (EXECUTION_INSTANTS, FAILURE)
+ENDPOINT_IDENTITY: Migration[Connection] = Migration(
+    "20261219_001_ansible_jobs_endpoint_identity", _add_endpoint_identity
+)
+
+MIGRATIONS: tuple[Migration[Connection], ...] = (EXECUTION_INSTANTS, FAILURE, ENDPOINT_IDENTITY)
 """Every migration after :data:`BASELINE`, in the order a chain applies them."""

@@ -33,6 +33,16 @@ from .contracts import (
 from .lease_ends import (
     LEASE_ENDED_CALLBACK, LeaseEndedEvent, SignedLeaseEndedReport, sign_lease_end, verify_lease_end,
 )
+from .endpoint_identity import (
+    ENDPOINT_IDENTITY_KIND,
+    ENDPOINT_IDENTITY_SCHEMA_VERSION,
+    OPENSSH_PUBLIC_KEY_TYPES,
+    EndpointIdentity,
+    EndpointIdentityReport,
+    EndpointIdentitySource,
+    IdentifiedEndpoint,
+    openssh_public_key,
+)
 from .delivery import (
     ACCESS_DELIVERY_KIND,
     ACCESS_DELIVERY_SCHEMA_VERSION,
@@ -153,6 +163,14 @@ __all__ = [
     "ACCESS_DELIVERY_KIND",
     "ACCESS_DELIVERY_SCHEMA_VERSION",
     "AccessDelivery",
+    "ENDPOINT_IDENTITY_KIND",
+    "ENDPOINT_IDENTITY_SCHEMA_VERSION",
+    "EndpointIdentity",
+    "EndpointIdentityReport",
+    "EndpointIdentitySource",
+    "IdentifiedEndpoint",
+    "OPENSSH_PUBLIC_KEY_TYPES",
+    "openssh_public_key",
     "AccessEndpoint",
     "CREATE_JOB_RESULT_KIND",
     "CreateJobResult",

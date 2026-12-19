@@ -35,7 +35,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning"
-version = "0.31.1"
+version = "0.32.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -64,7 +64,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
+    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.20.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-eventing", specifier = ">=0.1.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
@@ -90,7 +90,7 @@ dev = [
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.19.1"
+version = "0.20.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -98,7 +98,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.19.1-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.20.0-py3-none-any.whl" },
 ]
 
 [[package]]

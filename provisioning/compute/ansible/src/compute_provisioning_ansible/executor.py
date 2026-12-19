@@ -184,6 +184,7 @@ class AnsibleJobExecutor:
             return JobSuccess(
                 result=interpretation.result,
                 credentials=interpretation.credentials,
+                endpoint_identity=interpretation.endpoint_identity,
                 logs=self.redact(_joined(output.stdout, output.stderr)),
             )
         finally:

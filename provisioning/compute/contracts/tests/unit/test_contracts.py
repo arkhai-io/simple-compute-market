@@ -122,6 +122,7 @@ def test_family_routes_name_their_roles():
     for operation in (
         "provisioning_fulfillment_status",
         "provisioning_fulfillment_result",
+        "provisioning_fulfillment_endpoint_identity",
         "provisioning_fulfillment_begin",
     ):
         assert routes[operation].allowed_roles == ("seller", "admin")

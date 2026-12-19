@@ -29,6 +29,7 @@ from compute_provisioning_ansible import (
 )
 from compute_provisioning_ansible.probes import describe_host_pins, scan_host_key
 from compute_provisioning_ansible.runner import AnsibleRunner
+from compute_provisioning.endpoint_identity import EndpointIdentityRouteService
 from compute_provisioning.leases import LeaseRouteService
 from compute_provisioning.relays import (
     DEFAULT_GRANT_EXPIRY_GRACE,
@@ -880,6 +881,13 @@ class Container(containers.DeclarativeContainer):
         reports=lease_end_reports.provided.read,
     )
 
+    endpoint_identity_route_service = providers.Singleton(
+        EndpointIdentityRouteService,
+        fulfillments=fulfillment_service,
+        reservations=site_authority,
+        identities=job_engine,
+    )
+
     lease_watchdog = providers.Singleton(
         LeaseWatchdog,
         lease_lifecycle_service=lease_lifecycle_service,
@@ -954,6 +962,7 @@ resolved_resource_pool_service: "ResourcePoolService | None" = None
 resolved_relay_service: Any | None = None
 resolved_physical_settlement_scheduler: "PhysicalSettlementScheduler | None" = None
 resolved_fulfillment_service: "FulfillmentOrchestrator | None" = None
+resolved_endpoint_identity_route_service: "EndpointIdentityRouteService | None" = None
 resolved_capacity_reservation_watchdog: "CapacityReservationWatchdog | None" = None
 resolved_event_delivery_worker: "EventDeliveryWorker | None" = None
 resolved_event_service: "EventService | None" = None

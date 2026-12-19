@@ -103,7 +103,7 @@ service (`provisioning/compute/service/src/compute_provisioning_service/`). This
 section and section 17 edit the same service as the provisioning callback-retry pull
 request (#426); keep its retry contract.
 
-- [ ] 2.1 Add the `compute.endpoint-identity` envelope models to the provisioning
+- [x] 2.1 Add the `compute.endpoint-identity` envelope models to the provisioning
       contracts: the fulfillment, its capacity reservation, the endpoints (protocol,
       host, port, user, non-empty OpenSSH `host_keys`, and `source`, either
       `guest_generated_at_create` or `host_connection_pin`), `recorded_at`, and an
@@ -113,7 +113,27 @@ request (#426); keep its retry contract.
       Verify with unit tests in the contracts' tests: the envelope round-trips;
       empty `host_keys` and an unknown source are refused; and the access delivery's
       JSON schema is byte-identical to before.
-- [ ] 2.2 Add the route and the service's read of an active job-backed fulfillment's
+      Done in a module of its own,
+      `provisioning/compute/contracts/src/compute_provisioning_contracts/endpoint_identity.py`:
+      `IdentifiedEndpoint` (the `AccessEndpoint` fields, non-empty `host_keys`,
+      `source`), `EndpointIdentityReport` (what a codec reports: endpoints and an
+      optional gate key) and `EndpointIdentity` (the envelope's payload: the
+      fulfillment, its reservation, the endpoints, `recorded_at`, the gate key), each
+      `extra="forbid"` and frozen. A host or gate key must be one OpenSSH public key
+      line, `<type> <base64>` with no comment, whose blob decodes into exactly the
+      length-prefixed fields its type holds, the first naming its line's type
+      (`openssh_public_key`), so a fingerprint, a private key or a truncated key is
+      refused. `delivery.py` is untouched. Unit,
+      `provisioning/compute/contracts/tests/unit/test_endpoint_identity.py`, 218 passed in
+      the contracts' suite: the round trip, the gate key, empty `host_keys`, an unknown
+      source, a fingerprint, a comment, a mismatched type, private-key text and fields,
+      a key cut after its type or inside its key, trailing bytes and an RSA key short
+      of its modulus refused; RSA and ECDSA keys with their fields admitted; and the
+      access delivery's JSON schema, serialized with sorted keys, equal by its SHA-256
+      to `47fd5512`'s under the locked pydantic (an equivalence of the schema, not of
+      bytes as written). `test-before`: fails at collection there (`ENDPOINT_IDENTITY_KIND`
+      absent), which shows only that the module is new.
+- [x] 2.2 Add the route and the service's read of an active job-backed fulfillment's
       endpoint identity. It is assembled from the identity facts the service records
       for the fulfillment, and the service answers 404 where none are recorded, never
       an empty or inferred key. Add the matching typed-client method. Persist the
@@ -123,10 +143,113 @@ request (#426); keep its retry contract.
       - a fulfillment created before identities were recorded is answered 404;
       - the access-delivery read answers schema version 1 unchanged ("A deployed
         storefront reads the delivery").
-- [ ] 2.3 Verification point: the contracts' unit tests, the service's
+      Done. The identity is kept on the create's job row, a nullable
+      `endpoint_identity` JSON column
+      (`ansible_jobs`, migration `20261219_001_ansible_jobs_endpoint_identity` in
+      `compute_provisioning.jobs.migrations`), written only in the create's
+      transition to `succeeded` from `JobSuccess.endpoint_identity`, which the Ansible
+      executor copies from `AnsibleJobInterpretation.endpoint_identity`; its
+      `finished_at` is `recorded_at`. `CreateJobResult` is unchanged, so an older
+      service reading a newer create's result still parses it. The read,
+      `GET /api/v1/fulfillment/{fulfillment_id}/endpoint-identity`
+      (`provisioning_fulfillment_endpoint_identity`, rerun, seller and admin), is
+      the route service `compute_provisioning.endpoint_identity.EndpointIdentityRouteService`,
+      bound in `FulfillmentController.endpoint_identity` through `routed` and composed
+      in the container over the fulfillment orchestrator (its state), the site
+      authority (the reservation's `create_job_id`) and
+      `JobEngine.recorded_endpoint_identity(job_id)`. It reads the create the
+      fulfillment's dispatch attached to its reservation, the same job its access
+      delivery is read from (`JobFulfillmentProvider.fetch_credentials` reads the
+      `create_job_id` that `attach_executor_job` copies onto the reservation), never a
+      reservation's jobs searched by kind. It answers 404 `fulfillment_not_found`, or
+      404 `endpoint_identity_not_recorded` for a fulfillment not active or whose
+      create recorded none. Both typed clients gain
+      `get_fulfillment_endpoint_identity`. Versions: contracts 0.20.0, the family kit
+      0.32.0, its Ansible package 0.11.0, the client 0.15.0, the service 0.32.0, each
+      lower bound raised where it reads the new names.
+      Evidence:
+      - library integration, `provisioning/compute/tests/integration/test_job_authority.py`
+        (the family suite, 648 passed): a create's reported identity recorded with its
+        finish and read by its job id; a teardown's, and a create's that
+        reported none, stored as SQL NULL, read in SQL; an unknown job reads none; a
+        create that succeeded before the column existed reads none.
+        `test-before` fails at collection (`ENDPOINT_IDENTITY` absent);
+      - the service's migration chain, `test_migration_chain.py`'s
+        `test_a_released_create_records_no_endpoint_identity`: a create row written
+        under the released schema has no identity once migrated;
+      - application integration through the typed client, `test_fulfillment_api.py`'s
+        `TestEndpointIdentityQuery`: an unknown fulfillment, and one not yet active,
+        answered 404; an active one whose create's run reported none answered 404
+        `endpoint_identity_not_recorded` while its access delivery is served as
+        `compute.access-delivery` version 1; and an active one whose create's row
+        holds an identity — written as service-internal state setup, since no
+        codec reports one before section 3 — answered as recorded, in a
+        `compute.endpoint-identity` version 1 envelope parsed by the typed client,
+        with the fulfillment and its reservation, the stored endpoint, host key,
+        source and null gate key, and the create's finish as `recorded_at`. The test
+        stores the delivery's own endpoint, so it shows the read serves the record of
+        the delivery's create job, not that a codec repeats the delivery's endpoint;
+        that is section 3's, end to end through a fake run.
+        `test-before` was not run for this file: it imports `EndpointIdentity`, so it
+        would fail at collection at the base, which shows only that the names are new.
+      The planned case "a fulfillment created before identities were recorded is
+      answered 404" is shown by three tests together: the migration-chain test (the
+      migration leaves an older create's identity unset), the job-authority test (a
+      create with none reads none), and the 404 for an active fulfillment whose create
+      recorded none. The access delivery's version 1 schema is shown unchanged by the
+      contracts' digest test (2.1); `test_result_on_an_active_fulfillment_includes_live_credentials`
+      shows its served fields carry no host keys.
+      Two existing migration tests were corrected for the new column:
+      `test_migration_chain.py`'s 0.4.0 chain leaves it out as merged after that
+      release, and `test_ssh_connection_version_migration.py` expects it null; and
+      `test_job_authority.py`'s older-row test now names its migrations rather than
+      taking the chain's last by position.
+- [x] 2.3 Verification point: the contracts' unit tests, the service's
       application-integration tests of the new read, and its migration-chain test
       pass. The functional checks pass.
       End-to-end: none reads the record until section 21; none owed here.
+      End-to-end: confirmed, none reads the record yet; none owed. Suites, each
+      through its project's `make test`: contracts 218 passed; the family kit 648
+      passed; its Ansible package 255 passed; the client 100 passed; the service's
+      unit 758 and integration 726 passed.
+      `change-workflow run pre-commit --base dev` on the tree `ecbed66f`:
+      `after-functional-change` (the relock) passed; `validate-local`'s
+      `check-packaging` passed, and its `make test` ran every suite before
+      `test-deployment-packaging` with none failing (the scripts suite 1544 passed, 5
+      skipped), then stopped there because `helm` is not installed here, as in
+      section 1, so the chart render tests did not run. The suites after it, run with
+      `make -k` (`test-frp-grant-admission`, `test-injected-time`, `test-keyset-aead`,
+      `test-request-replay`, `test-eventing`, `test-lane-double-controls` and the
+      three lane doubles), all passed. Every engine default check passed, and the
+      strict OpenSpec validation; `make check-repository` failed only on
+      `check-citations`, the Makefile's interpreter defect recorded in section 1, and
+      passed 8 of 8 with `CHANGE_WORKFLOW_PYTHON` set to the engine's interpreter.
+      Fresh-context checks: the first found ten points, all taken. The read was moved
+      into a route service in the family kit, and the identity is read by the
+      delivery's create job rather than by a search of the reservation's jobs. A 200
+      case was added. The notes' overstatements were corrected, the promotion
+      destinations for the column, read and migration were added to 23.9 and the D25
+      row, and the comments were reworded. The second check found five points, all
+      taken: the key check now refuses a truncated blob, the identity read keeps only
+      reachable guards, and a note and two comments were reworded.
+      Handoff to section 3:
+      - The codecs report through `AnsibleJobInterpretation.endpoint_identity`, an
+        `EndpointIdentityReport`. The Ansible executor copies it into
+        `JobSuccess.endpoint_identity`, and the engine stores it only on a create's
+        success.
+      - The service conftest's `fake_create_stdout` renders the VM create fact
+        without a host key. Section 3 extends it, and keeps a variant without one
+        for `test_an_active_fulfillment_whose_create_recorded_none_is_404`.
+      - `test_an_active_fulfillment_serves_the_identity_its_create_recorded` writes
+        the row itself. Once the VM codec reports a key, a case through a fake run
+        shows the delivery's endpoint repeated exactly.
+      - For 3.2, the bare-metal codec already holds the verified connection's pins,
+        `InventoryTarget.host_keys`. Copying them there, rather than passing them
+        through the grant role into its fact as 3.2 words it, keeps the pin off the
+        playbook. Whichever way 3.2 goes, its notes record the choice.
+      - The service's suite installs the kit from `.dist`. Rebuild with `make
+        dist-compute-provisioning dist-compute-provisioning-ansible` before its `make
+        test`, or its collection fails on the new names.
 
 ## 3. Each domain records its buyer-facing host keys
 
@@ -1210,7 +1333,12 @@ paths; any part that would change code returns the change to implementation.
       - `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment
         settlement": D11.
       - `openspec/specs/physical-provisioning/architecture.md`, "Buyer access to
-        provisioned hosts": D25's sources and D24's installed gate.
+        provisioned hosts": D25's sources and D24's installed gate; and, beside the
+        job's structured failure, D25's record kept on the create's job row,
+        `ansible_jobs.endpoint_identity`, and its read and 404 codes.
+      - `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup": the
+        migration `20261219_001_ansible_jobs_endpoint_identity`, nullable and not
+        backfilled, beside `20261126_001_ansible_jobs_failure`.
       - `openspec/specs/settlement-configuration/configuration.md`, beside "Dispute
         authority preferences": D17's switch, selected revision and pinned signer
         identities.
@@ -1268,5 +1396,5 @@ paths; any part that would change code returns the change to implementation.
 | D22 retrieval check | `compute-delivery` spec (archive) |
 | D23 immediate commit deadline | `compute-delivery` and `site-capacity` specs (archive) |
 | D24 the storefront-decided gate | `compute-delivery` spec (archive), companion and `configuration.md`; `physical-provisioning` spec (archive); its general rule proposed to the engineering guidance's intake |
-| D25 the endpoint-identity record | `compute-provisioning-contract` spec (archive); `physical-provisioning` spec (archive) and companion |
+| D25 the endpoint-identity record | `compute-provisioning-contract` spec (archive); `physical-provisioning` spec (archive) and companion, including the record kept on the create's job row and its read; `DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup", for its migration |
 | Roadmap and index currency | filled at closeout (23.5, 23.6) |

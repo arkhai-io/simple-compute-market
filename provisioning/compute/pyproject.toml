@@ -1,12 +1,12 @@
 [project]
 name = "arkhai-compute-provisioning"
-version = "0.31.1"
+version = "0.32.0"
 license = "MIT"
 description = "Shared helpers for cross-domain compute provisioning services"
 requires-python = ">=3.12"
 dependencies = [
-    # The job view carrying its structured failure, and ProvisioningErrorEnvelope.
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    # The endpoint identity a create reports and a fulfillment's identity read.
+    "arkhai-compute-provisioning-contracts>=0.20.0",
     "arkhai-core>=0.4.0",
     # The operator event kinds the lease lifecycle and the job engine record.
     "arkhai-eventing>=0.1.0",

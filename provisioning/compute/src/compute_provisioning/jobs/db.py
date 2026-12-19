@@ -5,10 +5,11 @@ holds its identity, state, route key (``offering_mode`` and ``executor_action``)
 ``host_id``, its opaque parameters, retry bookkeeping, the contract identity it
 was submitted under if any, the opaque cancellation handle its executor
 reported, when its execution started and when it finished, its logs, its
-result as a ``ResultEnvelope``, and its latest failed attempt's classified
-failure as a ``ProvisioningErrorEnvelope``. A credential row
+result as a ``ResultEnvelope``, its latest failed attempt's classified
+failure as a ``ProvisioningErrorEnvelope``, and a successful create's endpoint
+identity as an ``EndpointIdentityReport``. A credential row
 holds one ``CredentialEnvelope``. Nothing here interprets a parameter, a
-handle, a result, or a credential.
+handle, a result, an identity, or a credential.
 """
 
 from __future__ import annotations
@@ -63,6 +64,11 @@ class JobRecord(Base):
     # a cancellation leaves it, so a job cancelled after a failed attempt keeps
     # that attempt's failure.
     failure = Column(JSON, nullable=True)
+    # The endpoint identity a successful create reported, an
+    # ``EndpointIdentityReport``, written in the transition to ``succeeded`` and
+    # never after; null on every other job and on a create whose run reported
+    # none, the migration adding the column leaving every existing row null.
+    endpoint_identity = Column(JSON, nullable=True)
     # The opaque cancellation handle the executor reported, returned to it as is.
     execution_handle = Column(JSON, nullable=True)
     # When an executor first reported that the job's execution was starting,

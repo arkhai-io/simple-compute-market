@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from compute_provisioning_contracts import CredentialEnvelope, ResultEnvelope
+from compute_provisioning_contracts import CredentialEnvelope, EndpointIdentityReport, ResultEnvelope
 from compute_provisioning.jobs import ConfigurationRefusedError, JobRun
 from compute_provisioning.relays.variables import RELAY_JOB_RESERVED_VARIABLES
 
@@ -71,6 +71,9 @@ class AnsibleJobInterpretation:
 
     result: ResultEnvelope | None
     credentials: tuple[CredentialEnvelope, ...] = ()
+    #: The host keys a successful create's endpoints present, as the domain's codec
+    #: reports them; ``None`` when it reports none.
+    endpoint_identity: EndpointIdentityReport | None = None
 
 
 class AnsibleJobCodec(Protocol):

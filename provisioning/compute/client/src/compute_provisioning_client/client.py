@@ -21,6 +21,7 @@ import httpx
 from compute_provisioning_contracts import (
     ConnectivityResult,
     ConvergenceCycleResponse,
+    EndpointIdentity,
     EventDeliveriesResponse,
     EventDeliveryCycleResponse,
     EventDestinationResumeResponse,
@@ -139,6 +140,14 @@ def _result(fulfillment_id: str) -> _Call:
         "GET",
         f"/api/v1/fulfillment/{fulfillment_id}/result",
         parse=VersionedEnvelope[dict[str, Any]].model_validate,
+    )
+
+
+def _endpoint_identity(fulfillment_id: str) -> _Call:
+    return _Call(
+        "GET",
+        f"/api/v1/fulfillment/{fulfillment_id}/endpoint-identity",
+        parse=VersionedEnvelope[EndpointIdentity].model_validate,
     )
 
 
@@ -517,6 +526,9 @@ class ComputeProvisioningClientProtocol(Protocol):
     async def get_fulfillment_result(
         self, fulfillment_id: str, *, request_id: str | None = None
     ) -> VersionedEnvelope[dict[str, Any]]: ...
+    async def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, request_id: str | None = None
+    ) -> VersionedEnvelope[EndpointIdentity]: ...
 
 
 class ComputeProvisioningClient(SigningBase):
@@ -631,6 +643,17 @@ class ComputeProvisioningClient(SigningBase):
         self, fulfillment_id: str, *, request_id: str | None = None
     ) -> VersionedEnvelope[dict[str, Any]]:
         return await self._run(_result(fulfillment_id), request_id)
+
+    async def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, request_id: str | None = None
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        """The host keys each endpoint of an active fulfillment presents, as a
+        ``compute.endpoint-identity`` envelope.
+
+        Refused with status 404 for a fulfillment that is unknown, not active, or
+        recorded no identity: a caller requiring the record fails closed on it.
+        """
+        return await self._run(_endpoint_identity(fulfillment_id), request_id)
 
     # Leases.
 
@@ -1056,6 +1079,11 @@ class SyncComputeProvisioningClient(SigningBase):
         self, fulfillment_id: str, *, request_id: str | None = None
     ) -> VersionedEnvelope[dict[str, Any]]:
         return self._run(_result(fulfillment_id), request_id)
+
+    def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, request_id: str | None = None
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        return self._run(_endpoint_identity(fulfillment_id), request_id)
 
     # Leases.
 

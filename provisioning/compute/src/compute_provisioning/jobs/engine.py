@@ -5,8 +5,9 @@ submissions by contract identity or request operation, persisting the job,
 the pre-execution host lookup, dispatch to the executor its offering mode and
 action resolve to, retries (how many and when, from a ``JobRetryPolicy``; the
 executor says whether a failure is retryable), cancellation through the
-executor's opaque handle, and storing the logs, result, and credentials the
-executor reports. It never reads a job's parameters: they are the executor's.
+executor's opaque handle, and storing the logs, result, credentials, and a
+create's endpoint identity the executor reports. It never reads a job's
+parameters: they are the executor's.
 
 A failed attempt's classified failure, a ``ProvisioningErrorEnvelope``, is
 kept on the job as ``failure`` beside ``error``, whose text carries the
@@ -58,7 +59,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from compute_provisioning.adapters import JobExecutorResolver, UnsupportedExecutorActionError
-from compute_provisioning_contracts import CredentialEnvelope
+from compute_provisioning_contracts import CredentialEnvelope, EndpointIdentityReport
 from compute_provisioning.jobs.action_request import JobActionRequest
 from compute_provisioning.hosts.execution import ExecutionHost
 from compute_provisioning.operator_events import (
@@ -387,6 +388,25 @@ class JobEngine:
                 for job in jobs
             )
 
+    def recorded_endpoint_identity(
+        self, job_id: str
+    ) -> tuple[EndpointIdentityReport, datetime] | None:
+        """The endpoint identity a create job recorded, and when.
+
+        The identity is written only in a create's transition to ``succeeded``,
+        the same write that stamps its ``finished_at``, so a recorded identity is a
+        succeeded create's and that instant is when it was recorded. No such job, or
+        a job holding none, answers ``None``.
+        """
+        with self._session_factory() as db:
+            job = db.get(JobRecord, job_id)
+            if job is None or not job.endpoint_identity:
+                return None
+            return (
+                EndpointIdentityReport.model_validate(job.endpoint_identity),
+                _utc(job.finished_at),
+            )
+
     def get_job(self, job_id: str) -> JobStatusResponse:
         """A job's status. Raises ``LookupError`` when there is no such job."""
         with self._session_factory() as db:
@@ -624,6 +644,15 @@ class JobEngine:
                     failure=None,
                     logs=outcome.logs,
                     credentials=outcome.credentials,
+                    # Only a create records an identity, and a create reporting
+                    # none leaves the column SQL null: the JSON type would write a
+                    # Python ``None`` as JSON ``null``.
+                    endpoint_identity=(
+                        outcome.endpoint_identity.model_dump(mode="json")
+                        if outcome.endpoint_identity is not None
+                        and job.action_kind == "create"
+                        else _UNSET
+                    ),
                 )
                 if stored:
                     logger.info("Job %s succeeded", job_id)
@@ -714,6 +743,7 @@ class JobEngine:
         execution_started_at: object = _UNSET,
         retry_count: object = _UNSET,
         next_retry_at: object = _UNSET,
+        endpoint_identity: object = _UNSET,
         credentials: tuple[CredentialEnvelope, ...] = (),
     ) -> bool:
         """Apply a change only if the job is still in one of ``expected``.
@@ -739,6 +769,7 @@ class JobEngine:
             ("execution_started_at", execution_started_at),
             ("retry_count", retry_count),
             ("next_retry_at", next_retry_at),
+            ("endpoint_identity", endpoint_identity),
         ):
             if value is not _UNSET:
                 values[name] = value

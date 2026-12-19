@@ -51,6 +51,7 @@ from compute_provisioning_client import (
     ComputeProvisioningError,
 )
 from compute_provisioning_contracts import (
+    EndpointIdentity,
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
     FulfillmentScheduleResponse,
@@ -157,6 +158,9 @@ class FulfillmentApi:
 
     async def result(self, fulfillment_id: str) -> VersionedEnvelope[dict[str, Any]]:
         return await self._client.get_fulfillment_result(fulfillment_id)
+
+    async def endpoint_identity(self, fulfillment_id: str) -> VersionedEnvelope[EndpointIdentity]:
+        return await self._client.get_fulfillment_endpoint_identity(fulfillment_id)
 
     async def schedule(
         self, capacity_reservation_id: str, market: str
@@ -825,8 +829,14 @@ class TestStatusAndResultQueries:
             "provisioned-vm-result-2"
         ]
         domain_result = payload["domain_result"]
-        assert domain_result["kind"] == "compute.access-delivery"
+        # The version 1 delivery a deployed storefront reads: its endpoints carry
+        # no host keys, which only the endpoint identity read serves.
+        assert (domain_result["kind"], domain_result["schema_version"]) == (
+            "compute.access-delivery", 1)
         delivery = domain_result["payload"]
+        assert set(delivery) == {"endpoints", "credentials", "ready_at"}
+        assert all(set(endpoint) == {"protocol", "host", "port", "user"}
+                   for endpoint in delivery["endpoints"])
         roles = {c["role"] for c in delivery["credentials"]}
         assert roles == {"root", "tenant"}
         # Only the allowlisted credential fields cross: no key path on the
@@ -842,6 +852,115 @@ class TestStatusAndResultQueries:
         # The guest's name and internal address stay in the job's own result.
         assert "vm_ip_internal" not in str(delivery)
         assert "vm_name" not in str(delivery)
+
+
+class TestEndpointIdentityQuery:
+    """The read of an active fulfillment's endpoint identity, through the typed
+    client: answered only from what its create recorded, and 404 otherwise."""
+
+    async def test_an_unknown_fulfillment_is_404(self, fulfillment: FulfillmentApi):
+        with pytest.raises(ComputeProvisioningError) as refused:
+            await fulfillment.endpoint_identity("no-such-fulfillment")
+        assert refused.value.status_code == 404
+        assert "fulfillment_not_found" in str(refused.value)
+
+    async def test_a_fulfillment_not_yet_active_has_none(self, fulfillment: FulfillmentApi):
+        capacity_reservation_id = await _scheduled_reservation(
+            pool_id="pool-endpoint-identity-pending"
+        )
+        begun = await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
+
+        with pytest.raises(ComputeProvisioningError) as refused:
+            await fulfillment.endpoint_identity(begun["fulfillment_id"])
+        assert refused.value.status_code == 404
+        assert "endpoint_identity_not_recorded" in str(refused.value)
+
+    async def test_an_active_fulfillment_whose_create_recorded_none_is_404(
+        self, fulfillment: FulfillmentApi, client_and_queue, fake_ansible
+    ):
+        """A create whose run reported no identity: the access delivery is served,
+        and the identity is not found, never answered empty."""
+        fulfillment_id, _ = await _active_vm_fulfillment(
+            fulfillment, client_and_queue, fake_ansible, "pool-endpoint-identity-none"
+        )
+
+        delivery = (await fulfillment.result(fulfillment_id)).payload["domain_result"]
+        assert (delivery["kind"], delivery["schema_version"]) == ("compute.access-delivery", 1)
+        with pytest.raises(ComputeProvisioningError) as refused:
+            await fulfillment.endpoint_identity(fulfillment_id)
+        assert refused.value.status_code == 404
+        assert "endpoint_identity_not_recorded" in str(refused.value)
+
+    async def test_an_active_fulfillment_serves_the_identity_its_create_recorded(
+        self, fulfillment: FulfillmentApi, client_and_queue, fake_ansible
+    ):
+        """The identity is the one the create recorded, bound to the endpoint its
+        access delivery names, with the instant the create succeeded."""
+        fulfillment_id, capacity_reservation_id = await _active_vm_fulfillment(
+            fulfillment, client_and_queue, fake_ansible, "pool-endpoint-identity-recorded"
+        )
+        delivery = (await fulfillment.result(fulfillment_id)).payload["domain_result"]
+        (endpoint,) = delivery["payload"]["endpoints"]
+        # Service-internal state setup: no fake run reports an identity, so the
+        # create's row is given the one its run would have reported.
+        with _container_module.resolved_session_factory() as db:
+            (create,) = (
+                db.query(JobRecord)
+                .filter_by(capacity_reservation_id=capacity_reservation_id, action_kind="create")
+                .all()
+            )
+            create.endpoint_identity = {
+                "endpoints": [
+                    {**endpoint, "host_keys": [_GUEST_HOST_KEY], "source": "guest_generated_at_create"}
+                ],
+                "gate_public_key": None,
+            }
+            finished_at = create.finished_at
+            db.commit()
+
+        identity = await fulfillment.endpoint_identity(fulfillment_id)
+
+        assert (identity.kind, identity.schema_version) == ("compute.endpoint-identity", 1)
+        assert identity.payload.fulfillment_id == fulfillment_id
+        assert identity.payload.capacity_reservation_id == capacity_reservation_id
+        (identified,) = identity.payload.endpoints
+        assert identified.model_dump(include={"protocol", "host", "port", "user"}) == endpoint
+        assert identified.host_keys == (_GUEST_HOST_KEY,)
+        assert identified.source == "guest_generated_at_create"
+        assert identity.payload.gate_public_key is None
+        assert identity.payload.recorded_at.replace(tzinfo=None) == finished_at
+
+
+_GUEST_HOST_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+)
+
+
+async def _active_vm_fulfillment(
+    fulfillment: FulfillmentApi, client_and_queue, fake_ansible, pool_id: str
+) -> tuple[str, str]:
+    """A VM fulfillment whose create succeeded, made active: its id and its
+    reservation's."""
+    await client_and_queue[0].family.register_host(HostCreate(
+        host_id="kvm-fulfillment-1",
+        connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="root", key_path="/tmp/test-key"),
+    ))
+    capacity_reservation_id = await _scheduled_reservation(pool_id=pool_id)
+    fake_ansible.wait_for_playbook.return_value = AnsibleResult(
+        stdout=fake_create_stdout(fulfillment_guest_name(capacity_reservation_id)),
+        stderr="",
+        process_id=99999,
+    )
+    begun = await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
+    with _container_module.resolved_session_factory() as db:
+        SettlementRepository().add_provisioned_resource(
+            db,
+            capacity_reservation_id=capacity_reservation_id,
+            provisioned_resource_id=f"provisioned-{pool_id}",
+        )
+        SettlementRepository().transition(db, capacity_reservation_id, "active")
+        db.commit()
+    return begun["fulfillment_id"], capacity_reservation_id
 
 
 class TestScheduleEndpoint:

@@ -5,7 +5,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi_utils.cbv import cbv
 
+from compute_provisioning.endpoint_identity import EndpointIdentityRouteService
 from compute_provisioning_contracts import (
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
@@ -14,6 +16,7 @@ from compute_provisioning_contracts import (
     FulfillmentValidationResponse,
 )
 from compute_provisioning_service import container as _container_module
+from compute_provisioning_service.controllers.route_errors import routed
 from market_fulfillment import (
     CapacityReservationExpiredError,
     CredentialFetchFailedError,
@@ -42,9 +45,13 @@ class FulfillmentController:
         scheduler: PhysicalSettlementScheduler = Depends(
             lambda: _container_module.resolved_physical_settlement_scheduler
         ),
+        endpoint_identities: EndpointIdentityRouteService = Depends(
+            lambda: _container_module.resolved_endpoint_identity_route_service
+        ),
     ) -> None:
         self._service = service
         self._scheduler = scheduler
+        self._endpoint_identities = endpoint_identities
 
     @router.post("/schedule", response_model=FulfillmentScheduleResponse)
     def schedule(self, body: FulfillmentScheduleRequest) -> FulfillmentScheduleResponse:
@@ -204,6 +211,14 @@ class FulfillmentController:
                 },
             ) from exc
         return envelope
+
+    @router.get(
+        "/{fulfillment_id}/endpoint-identity",
+        response_model=VersionedEnvelope[EndpointIdentity],
+    )
+    def endpoint_identity(self, fulfillment_id: str) -> VersionedEnvelope[EndpointIdentity]:
+        """The host keys each endpoint of an active fulfillment presents."""
+        return routed(lambda: self._endpoint_identities.get(fulfillment_id))
 
     @classmethod
     def make_router(cls) -> APIRouter:

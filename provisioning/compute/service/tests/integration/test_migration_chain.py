@@ -40,6 +40,7 @@ from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConne
 from compute_provisioning.hosts.db import Base as HostsBase
 from compute_provisioning.jobs.db import Base as JobsBase
 from compute_provisioning.relays.db import Base as RelaysBase
+from compute_provisioning.jobs.migrations import ENDPOINT_IDENTITY as JOB_ENDPOINT_IDENTITY
 from compute_provisioning.jobs.migrations import FAILURE as JOB_FAILURE
 from compute_provisioning_service import config as config_module
 from compute_provisioning_service.config import settings
@@ -238,6 +239,31 @@ def test_a_released_job_keeps_its_error_and_reads_no_structured_failure(tmp_path
         ]
 
 
+def test_a_released_create_records_no_endpoint_identity(tmp_path):
+    """Nothing is backfilled: a create the release recorded as succeeded reads
+    ``endpoint_identity`` null, so its fulfillment has no endpoint identity, and a
+    fresh database builds the column."""
+    path = create_floor_database(tmp_path / "provisioning.db")
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO ansible_jobs (id, status, params, retry_count, max_retries, "
+            "capacity_reservation_id, action_kind) "
+            "VALUES ('j-created', 'succeeded', '{}', 0, 3, 'r-1', 'create')"
+        ))
+
+    migrate_database(engine)
+
+    with engine.connect() as connection:
+        assert connection.execute(text(
+            "SELECT id, status, endpoint_identity FROM ansible_jobs"
+        )).all() == [("j-created", "succeeded", None)]
+    fresh = create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
+    migrate_database(fresh)
+    columns = {column["name"] for column in inspect(fresh).get_columns("ansible_jobs")}
+    assert "endpoint_identity" in columns
+
+
 def test_the_chain_builds_the_event_store_fresh_and_on_a_released_database(tmp_path):
     """A fresh database and one the release built and the chain brought forward
     both hold every table of the eventing component, its sequence counter at
@@ -285,13 +311,13 @@ def test_every_mapped_table_and_column_is_one_the_chain_creates(tmp_path):
 
 
 # The migrations the marketplace 0.4.0 release's chain held: every one through
-# the SSH connections' version 3, but the job failure migration merged after
-# that release among the job authority's, and the reservation activation
-# deadline merged after it among the site ledger's.
+# the SSH connections' version 3, but the job failure and endpoint identity
+# migrations merged after that release among the job authority's, and the
+# reservation activation deadline merged after it among the site ledger's.
 _THROUGH_0_4_0 = tuple(
     m
     for m in CHAIN.migrations[: CHAIN.migrations.index(SSH_CONNECTIONS_VERSION_3) + 1]
-    if m not in (JOB_FAILURE, RESERVATION_ACTIVATION_DEADLINE)
+    if m not in (JOB_FAILURE, JOB_ENDPOINT_IDENTITY, RESERVATION_ACTIVATION_DEADLINE)
 )
 _AFTER_0_4_0 = tuple(m.id for m in CHAIN.migrations if m not in _THROUGH_0_4_0)
 _DROP = "20261129_001_drop_provisioning_replay_reservations"

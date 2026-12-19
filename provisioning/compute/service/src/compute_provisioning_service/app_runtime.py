@@ -109,6 +109,9 @@ def resolve_request_path_services() -> None:
     )
     _container_module.resolved_executor_lease_service = container.executor_lease_service()
     _container_module.resolved_lease_route_service = container.lease_route_service()
+    _container_module.resolved_endpoint_identity_route_service = (
+        container.endpoint_identity_route_service()
+    )
     _container_module.resolved_resource_pool_service = container.resource_pool_service()
     _container_module.resolved_relay_service = container.relay_service()
     _container_module.resolved_physical_settlement_scheduler = (

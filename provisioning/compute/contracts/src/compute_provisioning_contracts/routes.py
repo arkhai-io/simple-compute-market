@@ -360,6 +360,13 @@ PROVISIONING_ROUTE_CONTRACTS = (
         path_resource="fulfillment_id",
         exact_retry=_RERUN,
     ),
+    ProvisioningRouteContract(
+        "GET",
+        re.compile(r"/api/v1/fulfillment/(?P<fulfillment_id>[^/]+)/endpoint-identity"),
+        "provisioning_fulfillment_endpoint_identity",
+        path_resource="fulfillment_id",
+        exact_retry=_RERUN,
+    ),
     # System and job administration.
     ProvisioningRouteContract(
         "POST",
