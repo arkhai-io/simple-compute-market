@@ -11,8 +11,13 @@ is recovered by a repeat answering a receipt with no secret field, whatever has
 happened to the key since, a restart included; other input is a conflict and a
 malformed request is refused before a repeat is recognised; a request meant for
 another registry is refused before any database work; a withdrawal closes an id
-with no key, or reports the key it minted, leaving it usable. The concurrent
-cases are ``test_api_key_issuance_races.py``'s.
+with no key, or reports the key it minted, leaving it usable. Two registries of
+distinct authorities, each holding a key of one id, answer naming their own, as
+each one's signed descriptor names it, and refuse an issuance, a withdrawal and
+a revocation stating the other's before any effect; the one application serves
+each in turn, rebinding its signer and its issuance engine as each one's startup
+binds them. The concurrent cases are
+``test_api_key_issuance_races.py``'s.
 """
 
 from __future__ import annotations
@@ -20,6 +25,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import httpx
@@ -27,13 +34,18 @@ import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
-from market_identity import principal_text
+from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
+from market_core import RegistryDescriptor
+from market_identity import Ed25519Signer, principal_text
+from registry_client import RegistryClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
+from core_registry.api import admission
 from core_registry.api.api_key_auth import verify_api_key
 from core_registry.config import settings
-from core_registry.db.database import get_issuance_db
+from core_registry.db.database import get_issuance_db, open_issuance_database
+from core_registry.db.migrations import migrate_database
 from core_registry.main import api, app, lifespan
 from tests.integration.conftest import configure_startup
 
@@ -329,15 +341,20 @@ def no_database_work():
     refusing.dispose()
 
 
-@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+@pytest.mark.parametrize("operation", ["issue", "withdraw", "revoke"])
 async def test_the_administrator_key_then_the_form_then_the_authority_each_before_any_database_work(
-    client, authority, no_database_work, method
+    client, authority, no_database_work, operation
 ):
-    malformed_id = _issuance("-case-order-01")
+    """The issuance, the withdrawal, and the revoke stating an authority."""
     wrong = "ed25519:" + "A" * 43
+    malformed_path, path = {
+        "issue": (_issuance("-case-order-01"), _issuance("case-order-01")),
+        "withdraw": (_issuance("-case-order-01"), _issuance("case-order-01")),
+        "revoke": ("/admin/api-keys/not-a-key-id", "/admin/api-keys/42"),
+    }[operation]
 
     def send(path: str, headers: dict[str, str], body=None):
-        if method == "PUT":
+        if operation == "issue":
             return client.put(
                 path,
                 json=body if body is not None else {"name": "storefront-a"},
@@ -345,10 +362,10 @@ async def test_the_administrator_key_then_the_form_then_the_authority_each_befor
             )
         return client.delete(path, headers=headers)
 
-    unauthorized = await send(malformed_id, _headers(wrong, admin=None))
-    wrong_key = await send(malformed_id, _headers(wrong, admin="not-the-admin-key"))
-    malformed = await send(malformed_id, _headers(wrong))
-    mismatched = await send(_issuance("case-order-01"), _headers(wrong), WRITE)
+    unauthorized = await send(malformed_path, _headers(wrong, admin=None))
+    wrong_key = await send(malformed_path, _headers(wrong, admin="not-the-admin-key"))
+    malformed = await send(malformed_path, _headers(wrong))
+    mismatched = await send(path, _headers(wrong), WRITE)
 
     assert (unauthorized.status_code, wrong_key.status_code) == (401, 401)
     assert malformed.status_code == 422
@@ -557,3 +574,156 @@ async def test_each_issuance_line_is_logged_with_no_secret_or_hash(
     ]
     stored_hash = db_session.execute(text("SELECT key_hash FROM api_keys")).scalar_one()
     assert not any(minted["key"] in line or stored_hash in line for line in lines)
+
+
+class Registry:
+    """One served registry: its signer, which its descriptor names, and its
+    database."""
+
+    def __init__(self, signer: Ed25519Signer, database: str) -> None:
+        self.signer = signer
+        self.database = database
+        self.authority = principal_text(signer.identity)
+
+    def rows(self) -> dict[str, list[tuple]]:
+        engine = create_engine(self.database)
+        try:
+            with engine.connect() as connection:
+                return {
+                    table: [
+                        tuple(row)
+                        for row in connection.execute(
+                            text(f"SELECT * FROM {table} ORDER BY 1")
+                        )
+                    ]
+                    for table in ("api_keys", "api_key_issuances")
+                }
+        finally:
+            engine.dispose()
+
+
+@pytest.fixture
+def other_database(dialect: str, tmp_path, request) -> Iterator[str]:
+    """A second registry's database, built by the chain."""
+    if dialect == "sqlite":
+        url = f"sqlite:///{tmp_path / 'other-registry.db'}"
+        migrate_database(url)
+        yield url
+        return
+    with request.getfixturevalue("postgres_server").database(migrated=True) as url:
+        yield url
+
+
+@pytest_asyncio.fixture
+async def two_registries(client, registry_authority, registry_database, other_database):
+    """The suite's registry and a second of another authority, the application
+    serving each in turn: its signer bound and its issuance engine opened over
+    its own database, as its startup binds them, and its descriptor naming its
+    principal. Each mints its first key under the issuance id
+    ``case-collision-01``, so both hold a key of the same id."""
+    registries = (
+        Registry(registry_authority, registry_database),
+        Registry(Ed25519Signer(bytes(range(2, 34))), other_database),
+    )
+    descriptor = api.state.registry_descriptor
+    stores = []
+
+    @contextmanager
+    def serving(registry: Registry):
+        store_engine = create_engine(registry.database)
+        stores.append(store_engine)
+        admission.bind(
+            signer=registry.signer,
+            store=sqlalchemy_replay_store(store_engine),
+            account_issuers=(),
+        )
+        open_issuance_database(registry.database)
+        api.state.registry_descriptor = RegistryDescriptor.model_validate(
+            descriptor.to_wire()
+            | {
+                "authority": {
+                    "name": "test-registry",
+                    "principals": [registry.signer.identity.model_dump(mode="json")],
+                }
+            }
+        )
+        yield
+
+    key_ids = []
+    for registry in registries:
+        with serving(registry):
+            minted = await client.put(
+                _issuance("case-collision-01"),
+                json=WRITE,
+                headers=_headers(registry.authority),
+            )
+            assert minted.status_code == 201, minted.text
+            key_ids.append(minted.json()["id"])
+    assert key_ids[0] == key_ids[1]
+    yield registries, serving, key_ids[0]
+    # The suite's registry is served again for the fixtures' own teardown.
+    with serving(registries[0]):
+        pass
+    for store_engine in stores:
+        store_engine.dispose()
+
+
+async def _signed_descriptor_principal() -> str:
+    """The authority principal the served registry's descriptor names, read
+    and verified as a caller reads it: signed by a key the descriptor names."""
+    descriptor = await RegistryClient.bootstrap_registry_descriptor(
+        "http://test", allow_insecure_http=True, transport=httpx.ASGITransport(app=app)
+    )
+    (principal,) = descriptor.authority.principals
+    named = principal.model_dump(mode="json")
+    return f"{named['scheme']}:{named['identifier']}"
+
+
+async def test_two_registries_answer_one_key_id_naming_their_own_authority(
+    client, two_registries
+):
+    registries, serving, key_id = two_registries
+
+    answers = []
+    for registry in registries:
+        with serving(registry):
+            answer = await client.put(
+                _issuance("case-collision-01"),
+                json=WRITE,
+                headers=_headers(registry.authority),
+            )
+            assert answer.status_code == 200, answer.text
+            assert (
+                answer.json()["registry_authority"]
+                == await _signed_descriptor_principal()
+                == registry.authority
+            )
+            answers.append(answer.json())
+
+    assert [answer["id"] for answer in answers] == [key_id, key_id]
+    assert answers[0]["registry_authority"] != answers[1]["registry_authority"]
+
+
+@pytest.mark.parametrize("answering", [0, 1])
+async def test_a_request_stating_the_other_registrys_authority_is_refused_before_effect(
+    client, two_registries, answering
+):
+    registries, serving, key_id = two_registries
+    registry, other = registries[answering], registries[1 - answering]
+    before = [each.rows() for each in registries]
+
+    with serving(registry):
+        stated = _headers(other.authority)
+        refused = [
+            await client.put(
+                _issuance("case-collision-02"), json=WRITE, headers=stated
+            ),
+            await client.delete(_issuance("case-collision-01"), headers=stated),
+            await client.delete(f"/admin/api-keys/{key_id}", headers=stated),
+        ]
+
+    for answer in refused:
+        assert answer.status_code == 412, answer.text
+        assert answer.json()["code"] == "authority_mismatch"
+        assert answer.json()["registry_authority"] == registry.authority
+    assert [each.rows() for each in registries] == before

@@ -13,21 +13,26 @@ value if the operator loses it. Lost key → revoke + mint a fresh one.
 """
 from __future__ import annotations
 
-from typing import Any, List, Literal, Optional
+from typing import Annotated, Any, List, Literal, Optional
 
 import injected_time
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from injected_time import TimeRouteError, TimeRouteService
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from core_registry.api.api_key_auth import (
-    mint_api_key, revoke_api_key, require_admin_api_key,
+from core_registry.api.api_key_auth import mint_api_key, require_admin_api_key
+from core_registry.api.key_issuance_routes import (
+    AUTHORITY_HEADER,
+    AuthorityMismatch,
+    key_issuance,
+    refusal,
 )
 from core_registry.custody import LoopNotFound, RegistryCustody
 from core_registry.db.database import get_db
 from core_registry.db.models import ApiKey
+from core_registry.key_issuance import KeyIssuance, KeyIssuanceRefused
 from core_registry.rfq_administration import RfqAdministration
 from core_registry.rfqs import RfqRefused
 
@@ -92,12 +97,58 @@ def list_api_keys(db: Session = Depends(get_db)) -> List[ApiKeyListItem]:
     ]
 
 
-@router.delete("/{key_id}", status_code=204, response_model=None)
-def revoke(key_id: int, db: Session = Depends(get_db)) -> None:
-    """Mark a key revoked. Idempotent on already-revoked keys; 404
-    when the id is unknown."""
-    if not revoke_api_key(db, key_id=key_id):
+class RevocationBusy(BaseModel):
+    """``revocation_busy``: the revocation waited too long for another's lock
+    and changed nothing, an uncertain outcome its caller resolves by repeating
+    the same revocation."""
+
+    code: Literal["revocation_busy"]
+    detail: str
+    key_id: int
+
+
+@router.delete(
+    "/{key_id}",
+    status_code=204,
+    response_model=None,
+    responses={
+        404: {"description": "No key has this id"},
+        412: {"model": AuthorityMismatch, "description": "Meant for another registry; nothing was revoked"},
+        503: {
+            "model": RevocationBusy,
+            "description": "`revocation_busy`: an uncertain outcome, repeated as the same revocation",
+            "headers": {"Retry-After": {"schema": {"type": "integer"}, "description": "Seconds to wait"}},
+        },
+    },
+)
+def revoke(
+    key_id: int,
+    expected_authority: Annotated[
+        Optional[str],
+        Header(
+            alias=AUTHORITY_HEADER,
+            description=(
+                "Optional: the authority principal, `<scheme>:<identifier>`, of the registry the "
+                "revocation is meant for; another registry's is refused 412 before any effect."
+            ),
+        ),
+    ] = None,
+    issuance: KeyIssuance = Depends(key_issuance),
+) -> Response:
+    """Revoke exactly this key, keeping its first revocation time: 204 for a
+    key that exists, revoked now or before; 404 for an unknown id.
+
+    The revocation commits alone, on the issuance engine's connections: on the
+    application's shared SQLite connection a second revocation could read the
+    first's uncommitted time, answer 204 having written nothing, and its
+    session's close roll the first's write back, leaving the key usable."""
+    try:
+        exists = issuance.revoke(key_id, expected_authority=expected_authority)
+    except KeyIssuanceRefused as refused:
+        return refusal(refused)
+    if not exists:
         raise HTTPException(status_code=404, detail=f"API key {key_id} not found")
+    return Response(status_code=204)
 
 
 class AdminStatusResponse(BaseModel):

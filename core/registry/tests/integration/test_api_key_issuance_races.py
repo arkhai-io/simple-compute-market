@@ -1,15 +1,17 @@
-"""Concurrent key issuances and withdrawals under one issuance id.
+"""Concurrent key issuances and withdrawals under one issuance id, and
+concurrent revocations of one key.
 
 Library and application integration on SQLite and on PostgreSQL. Each case
 holds a first writer inside its transaction, after its write and before its
 commit, through a subclass of the issuance service pausing its narrow
-persistence step, and shows a second request under the same id held at the
-first's lock; then it releases the first and reads what each answered and what
+persistence step, and shows a second request under the same id, or for the same
+key, held at the first's lock; then it releases the first and reads what each answered and what
 the database holds. Requests reach the served application, whose issuance
 engine -- on SQLite a connection of each session's own over the test's database
-file, never the application's shared one -- is the one startup opens; one case
-drives the service directly on two sessions of that engine instead, to read how
-often the second ran its transaction.
+file, never the application's shared one -- is the one startup opens. Two
+cases drive the first writer through the service directly on a session of that
+engine instead: one to read how often the second ran its transaction, one whose
+first revocation rolls back.
 
 The second request is seen arriving at the lock, and unanswered there: on
 SQLite as it takes its connection from the engine's pool, which it does only to
@@ -27,12 +29,15 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Coroutine, Iterator
+from datetime import UTC, datetime
 
 import httpx
+import injected_time
 import pytest
 import pytest_asyncio
 from fastapi import Depends
+from injected_time import InjectedTime
 from market_identity import principal_text
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
@@ -116,6 +121,11 @@ class PausingIssuance(KeyIssuance):
     def _record_withdrawal(self, issuance_id, withdrawn_at) -> None:
         super()._record_withdrawal(issuance_id, withdrawn_at)
         self._pause.hold()
+
+    def _revoke(self, key_id):
+        written = super()._revoke(key_id)
+        self._pause.hold()
+        return written
 
 
 def _pausing(pause: Pause):
@@ -410,4 +420,196 @@ def test_a_second_writer_resolves_to_the_committed_record_rolling_back_only_its_
     assert (
         db_session.execute(text("SELECT key_id FROM api_key_issuances")).scalar_one()
         == answers["first"].key.id
+    )
+
+
+@pytest.fixture
+def clock() -> Iterator[InjectedTime]:
+    """The process time source, injected and moved by the test, so each
+    revocation would write a time of its own."""
+    before = injected_time.installed()
+    installed = InjectedTime(start=1_797_000_000)
+    injected_time.install(installed)
+    yield installed
+    injected_time.install(before)
+
+
+def _issued_key(engine: Engine, authority: str, issuance_id: str) -> int:
+    """A key minted under ``issuance_id`` through the service, on a session of
+    the issuance engine apart from the served routes' paused one."""
+    with Session(engine) as session:
+        issued = KeyIssuance(session, registry_authority=authority).issue(
+            issuance_id,
+            name="storefront-a",
+            scope="write",
+            expected_authority=authority,
+        )
+    return issued.key.id
+
+
+async def _revocation_times(
+    client, headers, issuance_id: str
+) -> tuple[datetime, datetime]:
+    """The key's revocation time as a later receipt and the list read it back."""
+    receipt = (await client.put(_path(issuance_id), json=WRITE, headers=headers)).json()
+    listed = (await client.get("/admin/api-keys", headers=headers)).json()
+    return _utc(receipt["revoked_at"]), _utc(listed[0]["revoked_at"])
+
+
+def _at(instant: int) -> datetime:
+    return datetime.fromtimestamp(instant, UTC)
+
+
+def _utc(value: str) -> datetime:
+    """An answer's or the list's time as an aware UTC instant: the list states
+    no zone, its times being UTC."""
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+
+
+def _revocation_lines(caplog) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("[API_KEY] revoked")
+    ]
+
+
+async def test_overlapping_and_repeated_revocations_keep_the_first_time(
+    client,
+    headers,
+    authority,
+    pause,
+    clock,
+    caplog,
+    dialect,
+    registry_database,
+    serve_issuances_from_the_test_database,
+):
+    caplog.set_level(logging.INFO, logger="core_registry.api.api_key_auth")
+    key_id = _issued_key(
+        serve_issuances_from_the_test_database, authority, "race-revoke-01"
+    )
+    first_time = clock.now()
+    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    await _held_after_its_write(pause, first)
+    clock.set(first_time + 60)
+    second = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    await _held_at_the_lock(pause, second, dialect, registry_database)
+
+    pause.release.set()
+    answers = await asyncio.wait_for(asyncio.gather(first, second), BOUND)
+    clock.set(first_time + 120)
+    # The first's answer is lost to its caller, who repeats the revocation.
+    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+
+    assert [answer.status_code for answer in (*answers, repeat)] == [204, 204, 204]
+    assert (
+        await _revocation_times(client, headers, "race-revoke-01")
+        == (_at(first_time),) * 2
+    )
+    assert _revocation_lines(caplog) == [
+        f"[API_KEY] revoked key id={key_id} name=storefront-a"
+    ]
+
+
+class RollingBack(PausingIssuance):
+    """The revocation service, failing once released after its write, so its
+    transaction rolls back."""
+
+    def _revoke(self, key_id):
+        super()._revoke(key_id)
+        raise RuntimeError("the first revocation fails after its write")
+
+
+async def test_a_revocation_waiting_on_one_that_rolls_back_sets_the_time(
+    client,
+    headers,
+    authority,
+    pause,
+    clock,
+    caplog,
+    dialect,
+    registry_database,
+    serve_issuances_from_the_test_database,
+):
+    caplog.set_level(logging.INFO, logger="core_registry.api.api_key_auth")
+    engine = serve_issuances_from_the_test_database
+    key_id = _issued_key(engine, authority, "race-revoke-02")
+    failed: list[BaseException] = []
+
+    def first_revocation() -> None:
+        with Session(engine) as session:
+            try:
+                RollingBack(session, pause, registry_authority=authority).revoke(key_id)
+            except RuntimeError as error:
+                failed.append(error)
+
+    first = threading.Thread(target=first_revocation)
+    first.start()
+    try:
+        assert await asyncio.to_thread(pause.written.wait, BOUND)
+        clock.set(clock.now() + 60)
+        waiting = pause.start(
+            client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+        )
+        await _held_at_the_lock(pause, waiting, dialect, registry_database)
+        pause.release.set()
+        answer = await asyncio.wait_for(waiting, BOUND)
+    finally:
+        pause.release.set()
+        await asyncio.to_thread(first.join, BOUND)
+
+    assert not first.is_alive() and len(failed) == 1
+    assert answer.status_code == 204
+    assert (
+        await _revocation_times(client, headers, "race-revoke-02")
+        == (_at(clock.now()),) * 2
+    )
+    assert _revocation_lines(caplog) == [
+        f"[API_KEY] revoked key id={key_id} name=storefront-a"
+    ]
+
+
+async def test_a_revocations_lock_wait_that_expires_is_answered_busy_changing_nothing(
+    client,
+    headers,
+    authority,
+    pause,
+    clock,
+    db_session,
+    registry_database,
+    serve_issuances_from_the_test_database,
+):
+    key_id = _issued_key(
+        serve_issuances_from_the_test_database, authority, "race-revoke-03"
+    )
+    open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
+    first_time = clock.now()
+    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    await _held_after_its_write(pause, first)
+    clock.set(first_time + 60)
+
+    busy = await asyncio.wait_for(
+        client.delete(f"/admin/api-keys/{key_id}", headers=headers), BOUND
+    )
+
+    assert busy.status_code == 503, busy.text
+    assert busy.json() == {
+        "code": "revocation_busy",
+        "detail": busy.json()["detail"],
+        "key_id": key_id,
+    }
+    assert busy.headers["Retry-After"] == "1"
+    assert not first.done()
+    revoked_at = text("SELECT revoked_at FROM api_keys WHERE id = :id")
+    assert db_session.execute(revoked_at, {"id": key_id}).scalar_one() is None
+    db_session.rollback()
+    pause.release.set()
+    committed = await asyncio.wait_for(first, BOUND)
+    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+    assert committed.status_code == 204 and repeat.status_code == 204
+    assert (
+        await _revocation_times(client, headers, "race-revoke-03")
+        == (_at(first_time),) * 2
     )

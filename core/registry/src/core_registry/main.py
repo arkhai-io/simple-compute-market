@@ -144,9 +144,9 @@ async def lifespan(app: FastAPI):
     )
     app.state.registry_custody = registry_custody
     logger.info("[STARTUP] Introduction custody loops: %s", ", ".join(registry_custody.loop_names))
-    # The key issuance routes' own engine on the registry's database: each of
-    # their transactions holds the database's lock and commits alone, so none
-    # may share the application's SQLite connection.
+    # The engine of the key issuance routes and the exact-key revoke on the
+    # registry's database: each of their transactions holds the database's lock
+    # and commits alone, so none may share the application's SQLite connection.
     open_issuance_database(settings.database_url)
 
     try:

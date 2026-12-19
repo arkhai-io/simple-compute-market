@@ -384,11 +384,11 @@ def serve_requests_from_the_test_database(db_sessions):
 
 @pytest.fixture(autouse=True)
 def serve_issuances_from_the_test_database(registry_database: str):
-    """Open the key issuance routes' own engine over the test's database, as
-    startup opens it over the registry's, so those routes run on the served
-    wiring: on SQLite a connection of each session's own to the database file,
-    never the per-session connections the suite gives the other routes. Yields
-    the engine opened."""
+    """Open the engine of the key issuance routes and the exact-key revoke over
+    the test's database, as startup opens it over the registry's, so those
+    routes run on the served wiring: on SQLite a connection of each session's
+    own to the database file, never the per-session connections the suite gives
+    the other routes. Yields the engine opened."""
 
     yield open_issuance_database(registry_database)
     close_issuance_database()

@@ -15,7 +15,7 @@ single shared secret distinct from the api_keys table).
 Storage model: only ``sha256(raw_key)`` is persisted; the raw key is
 returned to the operator exactly once at mint time. A DB leak
 exposes hashes, not live credentials. Revocation sets ``revoked_at``
-rather than deleting the row, preserving audit history.
+once, rather than deleting the row, preserving audit history.
 """
 from __future__ import annotations
 
@@ -28,7 +28,13 @@ from sqlalchemy.orm import Session
 from core_registry.config import settings
 from core_registry.db.database import get_db
 from core_registry.db.models import ApiKey
-from core_registry.key_records import Scope, key_secret, logger
+from core_registry.key_records import (
+    Scope,
+    key_secret,
+    log_revocation,
+    logger,
+    set_revocation_time,
+)
 from core_registry.key_records import hash_key as _hash_key
 
 
@@ -55,16 +61,15 @@ def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str,
 
 
 def revoke_api_key(db: Session, *, key_id: int) -> bool:
-    """Mark a key revoked. Idempotent — already-revoked keys are
-    left unchanged. Returns True iff the key existed."""
-    row = db.query(ApiKey).filter(ApiKey.id == key_id).one_or_none()
-    if row is None:
-        return False
-    if row.revoked_at is None:
-        row.revoked_at = injected_time.now_datetime()
-        db.commit()
-        logger.info("[API_KEY] revoked key id=%s name=%s", row.id, row.name)
-    return True
+    """Revoke the key, keeping its first revocation time, and commit. Returns
+    True iff the key exists, revoked now or before. The first time holds
+    against a concurrent revocation only on a session whose connection no other
+    shares (:func:`core_registry.key_records.set_revocation_time`); the route's
+    revocation runs on the issuance engine's for that reason."""
+    revocation = set_revocation_time(db, key_id=key_id)
+    db.commit()
+    log_revocation(revocation)
+    return revocation.exists
 
 
 def seed_bootstrap_key(db: Session, raw: str) -> None:

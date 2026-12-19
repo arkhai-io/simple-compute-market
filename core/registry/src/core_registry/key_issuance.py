@@ -1,5 +1,5 @@
-"""Key issuance by issuance id, serialized on the issuance's record by the
-database's own lock.
+"""Key issuance by issuance id, and the exact-key revoke, each serialized by
+the database's own lock.
 
 A caller names an issuance with an issuance id. The first request under an id
 mints one key and records the id beside it in one transaction; every later
@@ -8,11 +8,14 @@ input equals the key row's own name and scope, a conflict when it differs, and a
 refusal for an id withdrawn before it minted. A withdrawal closes an id without
 minting: it reports the key the id minted, or records the id withdrawn with no
 key, so that nothing mints under it later. An id stays bound to what it
-recorded, and only the minting answer carries a secret.
+recorded, and only the minting answer carries a secret. A revocation retires
+exactly one key, setting its revocation time once
+(:func:`core_registry.key_records.set_revocation_time`).
 
-Every request states the registry authority it is meant for, and one meant for
-another registry is refused before any database work: issuance ids and key ids
-mean nothing outside the registry that recorded them.
+Every issuance or withdrawal states the registry authority it is meant for, and
+a revocation may; one meant for another registry is refused before any database
+work: issuance ids and key ids mean nothing outside the registry that recorded
+them.
 
 Each operation runs in one transaction of a session of the issuance engine
 (:func:`core_registry.db.database.issuance_engine`), which holds the lock that
@@ -21,11 +24,13 @@ record is read, so a second writer of the id waits and then reads the committed
 record. On PostgreSQL it is the issuance row's key: a second writer that read no
 record waits on the first's uncommitted insert, and, once that commits, finds the
 key taken, rolls back its own transaction alone, and answers from the record the
-first committed. A wait beyond the engine's bound rolls back only the waiting
-transaction and is refused busy, an outcome its caller resolves by repeating the
-same request.
+first committed. A revocation holds the lock its write needs: SQLite's database write lock, taken
+by ``BEGIN IMMEDIATE``, or PostgreSQL's lock on the key row its conditional
+update writes, so a concurrent one waits and then finds the time set. A wait beyond the engine's bound rolls back
+only the waiting transaction and is refused busy, an outcome its caller resolves
+by repeating the same request.
 
-Every line is logged on the key lines' logger, naming the issuance id and the
+Every line is logged on the key lines' logger, naming the issuance id or the
 key's id, never a secret or hash.
 """
 
@@ -44,7 +49,14 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from core_registry.db.models import ApiKey, ApiKeyIssuance
-from core_registry.key_records import Scope, key_secret, logger
+from core_registry.key_records import (
+    Revocation,
+    Scope,
+    key_secret,
+    log_revocation,
+    logger,
+    set_revocation_time,
+)
 
 _Outcome = TypeVar("_Outcome")
 
@@ -165,14 +177,27 @@ def _issuance_busy(issuance_id: str) -> KeyIssuanceRefused:
     )
 
 
-class KeyIssuance:
-    """Issuance and withdrawal by issuance id, for the registry whose authority
-    principal is ``registry_authority``, over one session of the issuance
-    engine, each in a transaction of its own.
+def _revocation_busy(key_id: int) -> KeyIssuanceRefused:
+    return KeyIssuanceRefused(
+        status=503,
+        code="revocation_busy",
+        detail=(
+            "another revocation of this key held its lock too long; the outcome is "
+            "uncertain: repeat the same revocation"
+        ),
+        fields={"key_id": key_id},
+        retry_after=RETRY_AFTER_SECONDS,
+    )
 
-    Every write is one of two narrow persistence steps, :meth:`_mint` and
-    :meth:`_record_withdrawal`, each run inside the transaction holding the lock
-    and returning before it commits.
+
+class KeyIssuance:
+    """Issuance and withdrawal by issuance id, and the exact-key revoke, for the
+    registry whose authority principal is ``registry_authority``, over one
+    session of the issuance engine, each in a transaction of its own.
+
+    Every write is one of three narrow persistence steps, :meth:`_mint`,
+    :meth:`_record_withdrawal` and :meth:`_revoke`, each run inside the
+    transaction holding the lock and returning before it commits.
     """
 
     def __init__(self, session: Session, *, registry_authority: str) -> None:
@@ -245,6 +270,25 @@ class KeyIssuance:
             "none" if outcome.key is None else f"id={outcome.key.id}",
         )
         return outcome
+
+    def revoke(self, key_id: int, *, expected_authority: str | None = None) -> bool:
+        """Revoke exactly the key ``key_id``, keeping its first revocation time;
+        return whether the key exists, revoked now or before. Only the
+        revocation whose write set the time logs it.
+
+        Raises :class:`KeyIssuanceRefused`, having revoked nothing, for a
+        revocation stating another registry's authority (412) or a wait beyond
+        the bound (503).
+        """
+
+        if expected_authority is not None:
+            self.require_authority(expected_authority)
+        try:
+            revocation = self._serialized(lambda: self._revoke(key_id))
+        except LockWaitExpired:
+            raise _revocation_busy(key_id) from None
+        log_revocation(revocation)
+        return revocation.exists
 
     def require_authority(self, expected_authority: str) -> None:
         """Refuse a request meant for another registry, before any database
@@ -366,6 +410,12 @@ class KeyIssuance:
             _utc(withdrawn_at),
             None if key is None else _issued(key),
         )
+
+    def _revoke(self, key_id: int) -> Revocation:
+        """Set the key's revocation time unless it has one, in the transaction
+        holding the lock."""
+
+        return set_revocation_time(self._session, key_id=key_id)
 
     def _record_withdrawal(self, issuance_id: str, withdrawn_at: datetime) -> None:
         """Insert the record of an id withdrawn with no key, in the transaction
