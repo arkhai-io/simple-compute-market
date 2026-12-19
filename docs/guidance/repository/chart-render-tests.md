@@ -34,9 +34,19 @@ gives obtaining one).
   `helm/tests/test_release_topology.py`, live in `helm/tests/`, and
   `test-render.sh` runs them beside each chart's. Among them,
   `helm/tests/test_default_images.py` holds that the chart's default values name no
-  release — no semver-shaped or revision-suffixed image tag and no digest — and
+  release — no semver-shaped or revision-suffixed image tag and no digest —
   `helm/tests/test_subchart_pins.py` that each of the umbrella's dependency entries
-  names its subchart's own version.
+  names its subchart's own version, and `helm/tests/test_pod_labels.py` that every
+  chart takes pod labels ([`helm-charts.md`](helm-charts.md#every-chart-takes-pod-labels)):
+  the two topology releases rendered with `global.podLabels`, between them every
+  workload template, label every workload pod and no Helm test pod; the provisioning
+  and bare-metal storefront charts rendered alone take `podLabels`; a chart's own key
+  wins over a global one; a selector label's key fails the render, naming it; and the
+  default renders carry only selector labels. It also builds the stand-in parent,
+  `helm/fixtures/stand-in-parent/`, a chart other than the umbrella taking the
+  provisioning chart as a `file://` dependency and setting `global.podLabels`, in a
+  scratch copy beside a copy of that chart, and asserts the subchart's pods carry the
+  label.
 - A chart's own render tests are `helm/charts/<chart>/tests/test_render.py`. Call
   each from `test-render.sh` so that one target runs every render check; a test
   reachable only through its chart's own Makefile is easily never run.

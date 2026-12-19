@@ -35,7 +35,7 @@ Files:
 - `helm/tests/`, `helm/fixtures/` and `helm/scripts/test-render.sh`;
 - `docs/guidance/repository/helm-charts.md` and `chart-render-tests.md`.
 
-- [ ] 1.1 Each chart's helpers gain a pod-labels helper. It renders `global.podLabels`
+- [x] 1.1 Each chart's helpers gain a pod-labels helper. It renders `global.podLabels`
   merged with the chart's own `podLabels`, the chart's own winning, after the chart's
   selector labels. It reads `global.podLabels` with an empty default, and fails
   rendering, naming the key, when a key collides with a selector label (D13). The
@@ -44,7 +44,31 @@ Files:
   - Every workload pod template listed above includes the helper.
   - No Helm test pod under any `templates/tests/` does.
   - Verified by 1.4.
-- [ ] 1.2 Each chart's values and schema take the value (D13):
+
+  Done: `<chart>.podLabels` in every chart's `_helpers.tpl` and the umbrella's, called
+  with the root context and the pod's selector labels as a map. It merges the chart's
+  own `podLabels` over `global.podLabels` (`merge`, the first source winning), turns
+  each value into a string, fails naming the key when the selector map holds it, and
+  renders `toYaml` of the result, or nothing. Each workload template wraps it in
+  `with`, so a render with no pod labels adds no line. Three renders were diffed
+  against a `git archive ae39da1ca` copy of `helm/`: the umbrella's defaults, release
+  one with `api-credits-registry` and mailpit enabled, and release two. They differ
+  only in the `helm.sh/chart` labels, which carry 1.3's versions, and the checksum
+  annotations hashing those labels. The VM storefront passes its selector with the
+  per-agent `app.kubernetes.io/component`, which its selector also uses; mailpit
+  passes its own `$selector`. The `e2e-tests` and `validate-contracts` charts render
+  only Helm test pods, so nothing includes their helper.
+
+  Two corrections to the plan's premise:
+  - The umbrella's own templates render no pod at all, test pod or other. They are
+    the Helm tests' shared ConfigMap, Secret and ExternalSecret. So nothing includes
+    its helper either, and its comment says so.
+  - Outside the plan, fixed: the umbrella chart's root, outside `templates/`, held a
+    second `_helpers.tpl`. It was a copy of the first 78 lines of the base's
+    `helm/templates/_helpers.tpl`. Helm never rendered it, but it was packaged, and
+    nothing referenced it. It is removed with `git rm`. The removal falls under the
+    umbrella's bump in 1.3.
+- [x] 1.2 Each chart's values and schema take the value (D13):
   - every chart's `values.yaml` gains `podLabels: {}`;
   - every `values.schema.json` admits `podLabels` as D13's JSON gives it, and admits
     `global.podLabels` as a map of strings;
@@ -53,11 +77,35 @@ Files:
   Helm validates the values against each schema on every render, so 1.4's renders prove
   them. The charts with no schema (`dev-env`, `registry`, `validate-contracts`) take the
   value and admit any global, as Helm does.
-- [ ] 1.3 Each chart whose packaged files change takes one version bump, and the
+
+  Done: `podLabels: {}` in all nine charts' and the umbrella's `values.yaml`, with a
+  comment. `podLabels` is D13's JSON, and `global.podLabels` is
+  `{"type": "object", "additionalProperties": {"type": "string"}}` with no default.
+  Both are in every schema: the umbrella's, `bare-metal-storefront`'s,
+  `e2e-tests`', `mediation-lane-double`'s, `payments-lane-double`'s, `provisioning`'s
+  and `storefront`'s. The `provisioning`, `e2e-tests` and `storefront` schemas gain an
+  open `global` property for it. The storefront schema still matches its generator:
+  `make helm-values-schema` rewrote it unchanged. 1.4's renders validate the values.
+  `test_a_pod_label_value_that_is_not_a_string_is_refused` renders each of the six
+  subchart schemas alone with a number under its own `podLabels` and under
+  `global.podLabels`. For each, it asserts that Helm's refusal names the chart and
+  `at '/podLabels/team'` (or `'/global/podLabels/team'`) `got number, want string`. In
+  release one, it asserts that the umbrella's schema and each enabled subchart's
+  schema refuse the global.
+- [x] 1.3 Each chart whose packaged files change takes one version bump, and the
   umbrella's `helm/Chart.yaml` dependency entries follow. The umbrella takes one bump of
   its own (D13, "The charts bump once"; `package-versions.md`, "A version changes when
   its contents change"). `helm/tests/test_subchart_pins.py` passes.
-- [ ] 1.4 Render tests, in `helm/tests/test_pod_labels.py`, run from `test-render.sh`:
+
+  Done: each chart takes a minor bump, as earlier chart features did.
+  - `bare-metal-storefront` 0.7.0, `dev-env` 0.2.0, `e2e-tests` 0.3.0.
+  - `mediation-lane-double` and `payments-lane-double` 0.2.0.
+  - `provisioning` 0.4.0, `registry` 0.5.0, `storefront` 0.7.0, `validate-contracts`
+    0.2.0.
+  - The umbrella 0.10.0, its ten dependency entries following.
+
+  `test_subchart_pins.py` passes, a static configuration test.
+- [x] 1.4 Render tests, in `helm/tests/test_pod_labels.py`, run from `test-render.sh`:
   - the umbrella rendered with `global.podLabels` setting `arkhai.io/source-revision`,
     and every enabled subchart enabled, puts the label on every workload pod and on no
     Helm test pod ("The umbrella is installed with a source revision");
@@ -71,12 +119,47 @@ Files:
   - a `podLabels` key equal to a selector label's key fails rendering and names it ("A
     pod label collides with a selector label");
   - the default render carries no label beyond today's.
-- [ ] 1.5 Documentation, beside the behaviour (D13):
+
+  Done: eight static configuration tests (chart renders), run by `test-render.sh`'s
+  existing `helm/tests/test_*.py` loop. The script needed no edit. Each test that
+  renders pods reads every Deployment's selector and pod-template labels and every
+  Helm test pod's labels, and fails on any other kind that runs a pod. The collision
+  and not-a-string tests assert only Helm's refusal.
+  - The two topology releases, release one with `api-credits-registry` and mailpit
+    enabled, render all eight workload templates between them, the registry's under
+    its alias too. The test holds that set exactly. Each workload pod's labels are its
+    selector plus the label, and no test pod carries it.
+  - Rendered alone, provisioning and the bare-metal storefront (with its production
+    example) each carry their own `podLabels`.
+  - Where both set a key, `provisioning.podLabels` wins over the global for
+    provisioning's pods alone, in the umbrella and alone.
+  - The stand-in parent (`Chart.yaml` with a `>=0.0.0` `file://../../charts/provisioning`
+    dependency, and `values.yaml` setting the global) is copied with the provisioning
+    chart into a scratch directory at the same relative paths. The test runs
+    `helm dependency build` there under scratch `HELM_*_HOME`s, then renders it.
+  - Collisions fail naming the key, for `app.kubernetes.io/name` and `instance` set as a
+    chart's own key and as a global one, and for `app.kubernetes.io/component` on the VM
+    and bare-metal storefronts. A component key on provisioning, which no selector of
+    it uses, renders.
+  - The defaults and both releases render every pod with exactly its selector labels.
+
+  `change-workflow run test-before … --test helm/tests/test_pod_labels.py` at
+  `ae39da1ca`: 7 failed, 1 passed. The one passing is the default-render test, which
+  holds on the base by design. Six failures are assertion failures: labels missing, a
+  render that should be refused rendering, and the subchart's `podLabels` refused by the
+  bare-metal schema. The stand-in parent test fails on the missing fixture
+  (`FileNotFoundError`), since only the test file is carried to the base, which shows
+  less.
+- [x] 1.5 Documentation, beside the behaviour (D13):
   - `helm-charts.md` gains "Every chart takes pod labels": the two values, the merge
     order, the collision refusal, and that Helm test pods take none;
   - `chart-render-tests.md`, "Where they live and how they run", names
     `test_pod_labels.py` and the stand-in parent fixture.
-- [ ] 1.6 Verification. These are static configuration tests
+
+  Done: `helm-charts.md` has "Every chart takes pod labels". In `chart-render-tests.md`,
+  "Where they live and how they run", the `helm/tests/` bullet names `test_pod_labels.py`,
+  what it renders, and the stand-in parent fixture.
+- [x] 1.6 Verification. These are static configuration tests
   (`static-configuration-tests.md`), run where unit tests run:
   - `make -C helm test-render` passes, with `test_pod_labels.py`,
     `test_subchart_pins.py` and every chart's `tests/test_render.py`;
@@ -85,6 +168,29 @@ Files:
   End-to-end: no pipeline scenario sets pod labels, and none is owed: the lanes deploy
   no chart. The `helm` kind's release renders the charts with `podLabels` empty and
   serves `HELM_SCENARIOS`, which is regression evidence for the templates only.
+
+  Done: `make -C helm test-render` passes: 263 `ok` lines, `test_pod_labels.py`'s eight
+  among them. Its only skip is the provisioning host-definitions parser, since the
+  provisioning service's environment is not initialised in this checkout.
+  `make test-deployment-packaging` passes: 1545 passed, then the same render run. These
+  are static configuration tests, run where unit tests run. The end-to-end statement
+  above is confirmed: no pipeline scenario exercises pod labels. The `helm` kind's
+  release, rendered with `podLabels` empty, is regression evidence for the templates
+  only. Nothing is owed by validation. `change-workflow run pre-commit` passes, its
+  `make test` included.
+
+  An earlier pre-commit run failed the not-a-string test for the storefront chart
+  rendered alone. Helm lists a chart's schema refusals in no fixed order, and that
+  render also has a refusal for its empty `agents`. The test now looks for the
+  refusal anywhere in the chart's list, rather than only in its first line.
+
+  Handoff for section 2:
+  - A chart change here takes a minor bump of the chart and of the umbrella, and its
+    entry in `helm/Chart.yaml`. `test_subchart_pins.py` holds the entries.
+  - The stand-in parent's version range means a later provisioning bump needs no
+    fixture edit.
+  - `helm/tests/` scripts are plain `python3` with a `main()` runner. `test-before`
+    runs them under pytest, which collects the same `test_*` functions.
 
 ## 2. The release record's layout 2 and the offline release checks
 

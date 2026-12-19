@@ -1,0 +1,14 @@
+# A deployer's own chart taking the provisioning chart as a dependency, as a
+# chart outside this repository would: helm/tests/test_pod_labels.py builds the
+# dependency from the provisioning chart beside it and renders this chart. Its
+# version range admits any provisioning version, so a bump of that chart needs
+# no edit here.
+apiVersion: v2
+name: stand-in-parent
+description: A parent chart other than the umbrella, for the pod-labels render tests
+type: application
+version: 0.1.0
+dependencies:
+  - name: provisioning
+    version: ">=0.0.0"
+    repository: "file://../../charts/provisioning"

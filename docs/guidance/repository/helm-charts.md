@@ -53,6 +53,23 @@ The VM chart's `<agent>-mediation-check` pod is rendered this way, where the age
 Write an integer above 2^53 in a values file as a string
 ([`helm.md`](../engineering/helm.md#an-integer-above-253-is-a-string)).
 
+## Every chart takes pod labels
+
+Every chart takes `podLabels`, a map of strings defaulting to `{}`, and every chart
+reads `global.podLabels`, which no chart's values set: an umbrella install sets
+`global.podLabels`, such as the source revision a release deploys
+(`arkhai.io/source-revision`), and a chart installed alone sets its own `podLabels`.
+Each chart's `<chart>.podLabels` helper renders, after a workload pod's selector labels,
+`global.podLabels` merged with the chart's own `podLabels`, the chart's own winning on a
+key both set; every workload pod template includes it. The helper reads
+`global.podLabels` with an empty default and each subchart's values schema admits it, so
+a parent chart other than the umbrella reaches its subchart's pods the same way. A key
+naming one of the pod's selector labels — the VM storefront's per-agent
+`app.kubernetes.io/component` among them — fails the render, naming the key, since it
+would change which pods the selector matches. Helm test pods take none: they carry only
+their `<chart>.testLabels`. `helm/tests/test_pod_labels.py` renders all of it
+([`chart-render-tests.md`](chart-render-tests.md#where-they-live-and-how-they-run)).
+
 ## Helm test pods carry no workload selector label
 
 **Helm test pods carry no workload selector label**

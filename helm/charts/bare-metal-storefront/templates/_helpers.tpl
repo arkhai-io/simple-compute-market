@@ -16,6 +16,30 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: bare-metal-storefront
 {{- end -}}
 
+{{/*
+The labels a workload pod carries after its selector labels: global.podLabels
+merged with the chart's own podLabels, the chart's own winning on a key both
+set. Called with the root context as `root` and the pod's selector labels, as a
+map, as `selector`. No chart sets a default for global.podLabels and this reads
+it with an empty one, so a parent chart's reaches this chart as Helm passes any
+global. A key naming one of the pod's selector labels would change which pods
+the selector matches, so rendering refuses it, naming the key. Helm test pods
+take none: they carry only the test labels.
+*/}}
+{{- define "bare-metal-storefront.podLabels" -}}
+{{- $global := (.root.Values.global | default dict).podLabels | default dict -}}
+{{- $labels := dict -}}
+{{- range $key, $value := merge (dict) (.root.Values.podLabels | default dict) $global -}}
+{{- if hasKey $.selector $key -}}
+{{- fail (printf "podLabels: %s is a selector label of this pod; a pod label cannot set it" $key) -}}
+{{- end -}}
+{{- $_ := set $labels $key (toString $value) -}}
+{{- end -}}
+{{- if $labels -}}
+{{- toYaml $labels -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "bare-metal-storefront.labels" -}}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" }}
 {{ include "bare-metal-storefront.selectorLabels" . }}
