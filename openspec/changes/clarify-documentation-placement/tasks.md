@@ -349,7 +349,7 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
 Delivers the unowned rows D3, D4 and D8 name, separately, in `openspec/changes/README.md`,
 "Unowned work with no campaign" (D3, D4, D8).
 
-- [ ] 4.1 Add D3's row: the allocation of `test-compatibility`'s product scenario
+- [x] 4.1 Add D3's row: the allocation of `test-compatibility`'s product scenario
   requirements — account login in the lane and live, the rate-deal, dispute and
   funds-exhaustion qualifications, the buyer's watchdog, VM guest isolation, the
   real-provisioning delivery and relay scenarios, the bare-metal payment purchase — each
@@ -357,14 +357,19 @@ Delivers the unowned rows D3, D4 and D8 name, separately, in `openspec/changes/R
   states that capability's promise, a contract of the shared harness (its runner,
   stages, lane time, doubles and controls) staying with `test-compatibility`. Its origin
   names this change. Verify: the row is its own, apart from 4.2's.
-- [ ] 4.2 Add D4's row: the review-wheelhouse drift — `review-wheelhouse`,
+  Done: its own row after the second-pass row, linking "What a capability is".
+- [x] 4.2 Add D4's row: the review-wheelhouse drift — `review-wheelhouse`,
   `review-wheelhouse-scope` and `review-wheelhouse-prepare` are declared `.PHONY` in the
   `Makefile` with no rule, while [`review-artifacts`'s specification](../../specs/review-artifacts/spec.md)
   and its "Evidence", and `TESTING.md`, "Offline Review Validation", describe them as
   current; restore the entry points or retire the requirements. Its origin names this
   change. Verify: `make -n review-wheelhouse` still prints "Nothing to be done", so the
   row states the tree as it is.
-- [ ] 4.3 Trim the second-pass row (D8) only for what this change closes: "capability
+  Done: the row after 4.1's; `make -n` prints "Nothing to be done" for each target, and
+  both scripts and their tests under `scripts/tests/` exist. The row names which
+  document describes which target (none names `review-wheelhouse-prepare`, unlike
+  D4's wording) and keeps the old item's placement point.
+- [x] 4.3 Trim the second-pass row (D8) only for what this change closes: "capability
   boundaries" gives way to the test's remaining application — `TESTING.md`'s canonical
   deal, lane time and live verification, the kit-area order between `ARCHITECTURE.md`
   and `package-layers.md`, and the identity companion's list of unauthenticated routes,
@@ -372,10 +377,21 @@ Delivers the unowned rows D3, D4 and D8 name, separately, in `openspec/changes/R
   review-wheelhouse procedure" item points to 4.2's row; every other item stays as
   listed. Verify: `git diff -U0 openspec/changes/README.md` removes no item but those
   two.
-- [ ] 4.4 Verification point. `change-workflow check index` and `make check-change-index`
+  Done: the "capability boundaries" item gives way to the test's remaining application,
+  and the wheelhouse item points to 4.2's row; `git diff -U0` changes that one row
+  and adds two. Outside the plan's wording: the same item records the kit sense of
+  "capability" (section 2's handoff), found while defining the term. The row's lead,
+  "document placement, capability boundaries, and a review…", is left as the audit's
+  scope.
+
+- [x] 4.4 Verification point. `change-workflow check index` and `make check-change-index`
   pass; `make check-doc-citations CHANGE=clarify-documentation-placement` passes.
   `change-workflow run pre-commit clarify-documentation-placement` reports no failure.
   End-to-end: none — no scenario exercises the change index, and none is owed.
+  Done: `change-workflow check index`, `make check-change-index` and `make
+  check-doc-citations CHANGE=…` pass, the last reading only the change's documents, so
+  the rows' links were resolved by hand; pre-commit passed, exit 0. End-to-end
+  confirmed: none.
 
 ## 5. The fragment map and the whole change's citations
 
