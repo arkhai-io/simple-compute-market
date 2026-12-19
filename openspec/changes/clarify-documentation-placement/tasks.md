@@ -211,7 +211,7 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
 `openspec/specs/registry-discovery/configuration.md` ("Account issuers") and
 `docs/operator-handbook.md` ("Registry account issuers").
 
-- [ ] 3.1 Move 1 (D1): `ARCHITECTURE.md`, "Marketplace identity" becomes one paragraph
+- [x] 3.1 Move 1 (D1): `ARCHITECTURE.md`, "Marketplace identity" becomes one paragraph
   keeping the package-map facts — `kit/identity` a foundation kit below every role and
   domain, owning scheme-tagged principals, Ed25519 and EIP-191 signer and verifier
   dispatch, the version 3 request and response profile and the verifiers of signed
@@ -229,12 +229,54 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   boundary", `tools/request-replay/README.md`, or "Write admission"; one with no match
   moves to the companion first. Verify: the match list is in the task note, and the
   heading `#marketplace-identity` is unchanged.
-- [ ] 3.2 Move 2 (D1): remove `TESTING.md`'s `e2e_buyer_rfq` paragraph in "Private Service
+  Done. Map: `ARCHITECTURE.md#marketplace-identity`, three paragraphs and a see-also →
+  one paragraph there (heading kept). Matches, removed sentence → where it is held, in
+  the identity companion unless named otherwise; beside the sections 3.1 lists, its
+  "Identity capability layering", "The version 3 request profile", "Exact-retry
+  resolution" and "Account certificates" hold some:
+  - "core, domain, settlement and service-peer code handles only the signer interface…"
+    → companion, "Identity capability layering" ("core roles and adapters see only a
+    public principal and a signing operation"), which holds the idea without listing the
+    four kinds of code.
+  - "over the standalone replay component `tools/request-replay`" → "The admission
+    core", first paragraph, and `tools/request-replay/README.md`.
+  - "verified, dispatched, run again as an exact retry, answered with its recorded
+    outcome, or refused; every answer … signed" → "Identity capability layering" (the
+    core admits, reserves, resolves the exact retry, signs every answer), "Exact-retry
+    resolution", and "The version 3 request profile" ("Every answer to a request
+    carrying a request identity is signed").
+  - `Market-Account` covered on any request; verified against pinned issuers before any
+    route; an authority pinning none refuses every certificate → "The version 3 request
+    profile" and "The admission core" ("An authority trusting no issuer refuses every
+    certificate … the storefronts, the provisioning service and the API-credits service
+    pass none").
+  - "Grants stay in each route … no listing or publisher route does" →
+    `registry-discovery`'s "Write admission" ("The five listing and publisher write
+    routes … never do").
+  - The buyer CLI's sign-in, written-back key and best-effort certificate → "Account
+    login and the account service" (sign-in), "Local buyer profile boundary" (the
+    profile's ordinary primary key) and "Account certificates" (the source given only
+    where the descriptor lists the issuer; best effort).
+  - "Buyer core resolves one buyer identity at the command boundary … every buyer
+    plugin receives only the signer and safe profile context" → no match: added first to
+    "Local buyer profile boundary", citing `buyer-orchestration`'s "Core owns profile
+    selection and signer injection".
+  - The see-also's coverage, refusals, replay bounds and exact-retry rules → the kept
+    specification and companion links ("The version 3 request profile", "The bounds of
+    replay state", "Exact-retry resolution").
+- [x] 3.2 Move 2 (D1): remove `TESTING.md`'s `e2e_buyer_rfq` paragraph in "Private Service
   Dependencies", first matching each sentence to
   [`buyer-compute-rfqs/testing.md`, "The lane"](../../specs/buyer-compute-rfqs/testing.md#the-lane)
   or its "Account-granted writes"; what has no match is added there first. Verify: the
   match list is in the task note.
-- [ ] 3.3 Move 3 (D1, D3): add `## The lane` to
+  Done. Map: `TESTING.md#private-service-dependencies`, the `e2e_buyer_rfq` paragraph
+  → `buyer-compute-rfqs/testing.md#the-lane`. Matches: the RFQ flow, the write-scoped
+  key and the read-scoped refusal, and the Helm release → "The lane" as it stood. No
+  match, added there first: each party its own principal, programmed in turn, signing
+  in by the code grant with the key its login wrote; `registry-b` pinning the double's
+  issuer; "an account-granted write is proven in the registry's integration suite" →
+  a link from "The lane" to its "Account-granted writes".
+- [x] 3.3 Move 3 (D1, D3): add `## The lane` to
   `openspec/specs/marketplace-identity/testing.md`, holding `TESTING.md`'s
   `e2e_account_login` narrative with its links re-expressed for the file's depth, opening
   with which observations the scenario collects and citing
@@ -249,7 +291,16 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   `e2e-tests/README.md`, `lane-doubles.md` and the identity companion link; `git diff
   --name-only $(git merge-base HEAD origin/dev) -- 'openspec/specs/*/spec.md'` prints
   nothing.
-- [ ] 3.4 Move 4 (D6): in `registry-discovery/configuration.md`, "Account issuers", replace
+  Done. Map: `TESTING.md#private-service-dependencies`, the `e2e_account_login`
+  narrative → `marketplace-identity/testing.md#the-lane`, verbatim (it carries no link,
+  so none needed re-expressing), opened by the observations the cited requirement
+  states and the driver's path, and closed by the Helm sentence. `TESTING.md` keeps the
+  double's description and ends with both names, each linking its "The lane", and the
+  Helm sentence for both. The grep finds both names (`TESTING.md:1148,1150`); the heading
+  and its inbound links (`e2e-tests/README.md:157`, `lane-doubles.md:12`, the identity
+  companion `:657`, `TESTING.md:238,513,518`) resolve; no `spec.md` differs. Its mention
+  of the live verification links `TESTING.md`, "Live verification", which it sat beside.
+- [x] 3.4 Move 4 (D6): in `registry-discovery/configuration.md`, "Account issuers", replace
   the overlap procedure with the trust property — the registry trusts exactly the keys
   its configuration lists, so rotating and removing a key are edits to that list —
   linking [the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers),
@@ -263,7 +314,16 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   `max_lifetime_seconds`, 3600 when unstated". Verify: `grep -n "3600 when unstated\|helm
   rollback\|accountIssuers:" docs/operator-handbook.md` finds each; the reference names
   no handbook step.
-- [ ] 3.5 Verification point. No suite proves prose: the task notes of 3.1–3.4 hold each
+  Done. Map: `registry-discovery/configuration.md#account-issuers`, the overlap
+  procedure → `operator-handbook.md#registry-account-issuers`, steps 2 and 3 (announce,
+  list beside, sign, remove after the longest lifetime; a compromised key removed by
+  the operator's edit), the reference keeping the trust property, the requirement's
+  citation and the handbook link. The handbook's step-1 refusals (plain-HTTP issuer, a
+  non-Ed25519 key, a repeated `kid`, a bound below 2100) → the reference's startup
+  refusals, which list each; step 1 links them and says the descriptor lists the issuer.
+  The grep finds `accountIssuers:` (1496), `helm rollback` (1507) and "3600 when
+  unstated" (1512); the reference names no step.
+- [x] 3.5 Verification point. No suite proves prose: the task notes of 3.1–3.4 hold each
   move's fragment map (old location, new location) and each removed sentence's match
   (D7); `make check-doc-citations CHANGE=clarify-documentation-placement`, `make
   check-citations CHANGE=clarify-documentation-placement` and `make check-guidance`
@@ -273,6 +333,16 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   End-to-end: `e2e_account_login` and `e2e_buyer_rfq` run in the VM lane, whose
   descriptions move; the change alters neither scenario, so their result shows only that
   nothing else changed, and none is owed.
+  Done: fragment maps and matches are in 3.1–3.4; `make check-doc-citations`, `make
+  check-citations` and `make check-guidance` pass, and every relative link and anchor in
+  the seven edited files resolves (a local script); no `spec.md` differs from
+  `origin/dev`'s merge base. Pre-commit passed, exit 0. End-to-end confirmed as planned:
+  the two VM scenarios, unaltered, none owed.
+  Handoff: the identity companion's "Local buyer profile boundary" gained one clause (the
+  buyer plugin boundary), the only material a move's destination lacked beside the RFQ
+  lane's; the reference's trust property and the handbook's descriptor clause are the
+  plan's own. The ownership table's
+  configuration-reference instance is now true.
 
 ## 4. The backlog rows
 
