@@ -153,8 +153,12 @@ class SystemService:
             Callable[[], Awaitable[dict[str, Any] | None]] | None
         ) = None,
         registry_probe_transport: httpx.AsyncBaseTransport | None = None,
+        storefront_connection: str | None = None,
     ) -> None:
         self._db = sqlite_client
+        # The connection the storefront loaded at startup, which tells an
+        # administrator whose keys it serves on; a restart is what loads another.
+        self._storefront_connection = storefront_connection
         # The transport the registry health probes are sent over; the network's
         # unless a caller answers them itself.
         self._registry_probe_transport = registry_probe_transport
@@ -285,6 +289,7 @@ class SystemService:
             result["provisioning_contract_version"] = (
                 COMPUTE_PROVISIONING_CONTRACT_VERSION
             )
+            result["storefront_connection"] = self._storefront_connection
             wallet = get_evm_wallet_address().lower() if CHAINS else ""
             result["evm_mechanisms"] = {
                 name: {

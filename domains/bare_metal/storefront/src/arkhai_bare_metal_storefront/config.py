@@ -44,6 +44,7 @@ from core_storefront.administrator_signing import (
     refuse_seller_command,
     seller_signer,
 )
+from core_storefront.connection_config import StorefrontConnectionConfig
 from core_storefront.identity_config import (
     AdministratorConfigurationError,
     AdministratorTrust,
@@ -395,6 +396,11 @@ class BareMetalStorefrontSettings(_Section):
     authenticated_requests: AuthenticatedRequestsSettings = Field(
         default_factory=AuthenticatedRequestsSettings
     )
+    #: ``[StorefrontConnection]``: the connection service's pinned document, the
+    #: payout probe's settings, and the connection the secret overlay holds.
+    storefrontconnection: StorefrontConnectionConfig = Field(
+        default_factory=StorefrontConnectionConfig
+    )
     #: A CLI's client-only ``[Administrator]``: the operator's own credential,
     #: on the operator's machine. The server reads nothing from it, and the
     #: chart's values schema refuses it.
@@ -409,6 +415,11 @@ class BareMetalStorefrontSettings(_Section):
     @classmethod
     def _authenticated_requests_in_any_case(cls, value: Any) -> Any:
         return authenticated_requests_settings(value)
+
+    @field_validator("storefrontconnection", mode="before")
+    @classmethod
+    def _storefront_connection_in_any_case(cls, value: Any) -> Any:
+        return {} if value is None else _lowered(value)
 
     @field_validator("settlement", mode="before")
     @classmethod

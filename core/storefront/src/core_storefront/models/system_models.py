@@ -163,6 +163,11 @@ class SystemStatusResponse(HealthResponse):
     """
 
     identity: IdentityReportStatus
+    #: The id of the storefront connection the storefront loaded from its
+    #: ``[StorefrontConnection.installed]`` marker, ``None`` when it loaded none.
+    #: No secret: it tells an administrator which connection's keys the running
+    #: storefront serves on.
+    storefront_connection: str | None = None
 
 
 class AdminPauseResponse(BaseModel):

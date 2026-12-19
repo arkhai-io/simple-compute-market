@@ -86,6 +86,7 @@ from market_storefront.utils.config import (
     resolve_marketplace_signer,
     settings,
     settlement_config_mapping,
+    storefront_connection,
     storefront_domain_registry,
 )
 from market_storefront.utils.migrations import require_compatible_storefront_database
@@ -373,10 +374,12 @@ def _build_vm_services(
     # the release model resolves the section, which would refuse it only as
     # an unknown key. A multiplier floor above the advertised rates is refused
     # here too, rather than at the first shape-priced negotiation, and so is a
-    # default penalty multiple that is not a positive integer.
+    # default penalty multiple that is not a positive integer, and a storefront
+    # connection whose marker names no connection or an unknown case.
     admissibility_default = parse_configured_admissibility_default()
     negotiation_multiplier_floor()
     default_premature_stop_penalty_periods()
+    installed_connection = storefront_connection().connection
     refuse_retired_address_book_keys()
     require_coherent_release_model()
     seams.startup_refusal()
@@ -467,6 +470,7 @@ def _build_vm_services(
         sqlite_client=sqlite_client,
         marketplace_signer=marketplace_signer,
         site_projections=site_projections,
+        storefront_connection=installed_connection,
     )
     pool_override_service = build_pool_override_service(
         sqlite_client=sqlite_client,

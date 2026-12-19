@@ -1,10 +1,15 @@
-"""Contract fixture for the identity report a storefront's signed system status
-carries, ``identity`` in ``GET /api/v1/system/status``.
+"""Contract fixture for what a storefront's signed system status carries,
+``GET /api/v1/system/status``: its identity report, ``identity``, and the
+storefront connection it loaded, ``storefront_connection``.
 
 - ``build_inactive_configured_entry()`` and ``build_identity_report()`` construct
   the report a conforming storefront sends, for the client's tests.
 - ``validate_identity_report()`` asserts that a report a storefront serialized
   has that shape and that the client reads it, for the storefront's tests.
+- ``build_storefront_connection_status()`` constructs a status naming the
+  connection a conforming storefront loaded, or none, for consumers' tests.
+- ``validate_storefront_connection()`` asserts that a status a storefront
+  serialized reports a connection id, or ``None``, as the client reads it.
 
 Usage in a consumer test::
 
@@ -71,3 +76,23 @@ def validate_identity_report(actual: Any) -> None:
             f"{where}.cause {entry['cause']!r} is not one of {sorted(INACTIVE_CAUSES)}"
         )
     HealthResponse.from_dict({"status": "ok", "identity": actual})
+
+
+def build_storefront_connection_status(connection: str | None) -> dict[str, Any]:
+    """A signed status naming *connection*, the storefront connection the
+    storefront loaded; ``None``, a storefront that loaded none."""
+    return {"status": "ok", "identity": build_identity_report(), "storefront_connection": connection}
+
+
+def validate_storefront_connection(status: Any) -> str | None:
+    """Assert that the status document *status* reports the storefront connection
+    it loaded, a non-empty id or ``None``, and that the client reads it back;
+    return it."""
+    assert isinstance(status, dict), "status must be an object"
+    assert "storefront_connection" in status, "status must hold storefront_connection"
+    connection = status["storefront_connection"]
+    assert connection is None or (isinstance(connection, str) and connection), (
+        "storefront_connection must be a non-empty string or null"
+    )
+    assert HealthResponse.from_dict(status).storefront_connection == connection
+    return connection

@@ -87,7 +87,7 @@ window and verified once the storefront runs on the keys"; `settlement-configura
 "A malformed marker" scenario). Touches `core/storefront`, `core/storefront-client`, and
 both storefronts' status.
 
-- [ ] 2.1 Add the section's typed model, `core/storefront/src/core_storefront/connection_config.py`:
+- [x] 2.1 Add the section's typed model, `core/storefront/src/core_storefront/connection_config.py`:
   `service_document`, `environment`, `directory_principals`,
   `payout_probe_interval_seconds` (default 30), `payout_probe_timeout_seconds` (default 10)
   and `payout_clock_margin_seconds` (default 60), with no default for the first three
@@ -95,12 +95,38 @@ both storefronts' status.
   a list of `{setting, sha256}` (D1). A marker with no connection id or an unknown case is
   refused naming the setting, never a value. Verify with unit tests of every field, each
   default, and each refusal.
-- [ ] 2.2 Make both storefronts refuse to start on a malformed marker, naming the setting:
+  Done: `StorefrontConnectionConfig`, `InstalledConnection` and `OwnedSetting`, read by
+  `storefront_connection_config`, which lowercases keys at every depth and raises
+  `StorefrontConnectionConfigError` outside the `ValidationError` handler, naming
+  `StorefrontConnection.<path>`. A key the section does not read is ignored, as the
+  bare-metal settings' `_Section` ignores one, so a storefront still starts on a marker a
+  newer CLI wrote; the models' JSON Schema is closed, so each chart's values schema refuses
+  one where values are written. A section that is not a table is refused. Evidence:
+  `core/storefront/tests/unit/test_connection_config.py`, unit, 21 passed: each field in
+  any case, each default, and a refusal for every constraint, each naming its setting.
+- [x] 2.2 Make both storefronts refuse to start on a malformed marker, naming the setting:
   the VM storefront's settings validation (`domains/vms/storefront/src/market_storefront/utils/config.py`)
   and the bare-metal storefront's (`arkhai_bare_metal_storefront/config.py`). A storefront
   with no `[StorefrontConnection]` section starts as before. Verify with each storefront's
   startup-validation tests (unit).
-- [ ] 2.3 Report the loaded connection id, or none, in the signed system status: the VM
+  Done: the VM storefront's `storefront_connection()` reads the section from its settings,
+  and `server._build_vm_services` calls it among the checks before anything is built,
+  beside `negotiation_multiplier_floor()`. The bare-metal settings gain
+  `storefrontconnection`, so `load_storefront_settings` refuses a malformed marker as
+  `BareMetalConfigurationError`, naming `storefrontconnection.installed.case` in that
+  storefront's lowercase form. Outside the plan: both chart values schemas now type the
+  section (bare metal's generated from its settings, the VM's from a new
+  `values_schema.py` entry), regenerated with `make helm-values-schema`, with a schema case
+  in each storefront's `test_values_schema.py`; the storefront, bare-metal and umbrella
+  charts take 0.7.0, 0.7.0 and 0.10.0. Evidence: the VM storefront's
+  `tests/unit/test_storefront_connection_setting.py`, unit over a Dynaconf source, 2
+  passed (no section, and a marker read in any case; the refusal itself is the shared
+  model's); bare metal's `tests/test_config_loader.py`, unit over the configuration files
+  the loader reads, overlay included, 3 new cases passed. The VM storefront's startup
+  refusal is also shown through its real lifespan in
+  `tests/integration/test_storefront_connection_status.py`: an unknown case refuses
+  startup naming the setting and not the value, with no container, database or loop.
+- [x] 2.3 Report the loaded connection id, or none, in the signed system status: the VM
   storefront's `models/system_status_models.py` and `services/system_service.py`, the
   bare-metal storefront's status in `arkhai_bare_metal_storefront/api.py`, the shared model
   `core_storefront/models/system_models.py`, and the client's
@@ -109,10 +135,46 @@ both storefronts' status.
   cases in both storefronts, through the typed storefront client signed as an
   administrator, for a configuration with an installed marker and one without; and that
   the storefront's principal alone, admitted as `seller`, is still refused the status.
-- [ ] 2.4 Verify the section: 2.1–2.3's suites pass, and `change-workflow run pre-commit
+  Done: `storefront_connection` on the shared `SystemStatusResponse`, which the VM model
+  inherits, and on `BareMetalSystemStatusResponse`, which does not; neither model is on the
+  unauthenticated health routes. Each composition reads the marker once at startup and its
+  status reports what it read: the VM's `SystemService` takes it from
+  `_build_vm_services`, and bare metal's runtime from `build_runtime_from_configuration`,
+  reported in `runtime.status()`, not `api.py`, which only validates the report. The
+  client's `HealthResponse.storefront_connection`, and in `fixtures/system_status.py`
+  `build_storefront_connection_status` for consumers' tests and
+  `validate_storefront_connection` for producers'; `status_document` prints `None` for a
+  status that omits it. Evidence: application integration,
+  `tests/integration/test_storefront_connection_status.py` in each storefront (VM 4
+  passed, bare metal 3 passed): the real app and lifespan from configuration (bare metal's
+  marker in its secret overlay), status read through `StorefrontClient` signed as an
+  administrator with a marker and without, and the storefront's own principal, which no
+  administrator lists, refused 403. Unit: `core/storefront-client`'s
+  `tests/test_health_response.py`, 33 passed, and core's
+  `tests/unit/test_administrator_output.py`, 4 passed. Full suites: `core/storefront` 324,
+  `core/storefront-client` 151, bare metal 814 and the VM storefront 776 passed.
+  `change-workflow run test-before` at 8f989854: bare metal's three loader cases fail
+  there, two with an `AttributeError` on the settings' missing `storefrontconnection`
+  and the refusal with `DID NOT RAISE`; core's two output cases fail, one as an assertion
+  and one with a `KeyError` on the missing key; bare metal's two status cases fail as
+  assertions, the status omitting the field, and its 403 case passes there, as before. Versions: `arkhai-core-storefront` 0.23.0,
+  `arkhai-core-storefront-client` 0.33.0, `arkhai-vms-storefront` 0.34.0 and
+  `arkhai-bare-metal-storefront` 0.35.0, both storefronts' floors raised to them; the
+  exact pins moved with patch bumps: `arkhai-kit-capacity-publication` 0.14.2,
+  `arkhai-compute-provisioning-service` 0.31.1 and `arkhai-apicredits-storefront` 0.25.1.
+- [x] 2.4 Verify the section: 2.1–2.3's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
   End-to-end: `storefront` reads the status of storefronts with no connection, unchanged;
   none exercises a marker, and none is owed (D15).
+  Done: `change-workflow run pre-commit connect-compute-storefront-cli --base origin/dev`:
+  the relock, the packaging check and the workflow's default checks passed, and the two
+  failures were the same environmental ones as 1.3's. `make test` stopped at
+  `test-deployment-packaging` for want of a `helm` binary, every suite before it passing,
+  and the targets after it, run alone with `make -k`, all passed; `check-citations` ran
+  under `/bin/sh`, and run with the workflow's Python reports every citation resolving.
+  The charts' render tests, which read the regenerated values schemas through `helm
+  template`, are the suite this session could not run; the values-schema cases in each
+  storefront's suite pass, and the committed schemas match the generator.
 
 ## 3. `market_config`'s backup path, guarded removal and explicit layers
 

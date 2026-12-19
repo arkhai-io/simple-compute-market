@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION
+from core_storefront.connection_config import StorefrontConnectionConfig
 from market_arkhai_payments import ARKHAI_PAYMENTS_CONFIG_KEY
 from market_authenticated_requests import AuthenticatedRequestsSettings
 from market_config.values_schema import (
@@ -119,6 +120,7 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
         ),
         "registry": model_fragment(RegistryConfigDeclaration, role=role),
         "settlement": _settlement_section(role),
+        "storefrontconnection": model_fragment(StorefrontConnectionConfig, role=role),
         "time": model_fragment(TimeConfigDeclaration, role=role),
         "wallet": model_fragment(WalletConfigDeclaration, role=role),
     }

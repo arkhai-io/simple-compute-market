@@ -110,6 +110,9 @@ class BareMetalSystemStatusResponse(BareMetalHealthResponse):
     """
 
     identity: IdentityReportStatus
+    #: The id of the storefront connection the storefront loaded from its
+    #: ``[StorefrontConnection.installed]`` marker, ``None`` when it loaded none.
+    storefront_connection: str | None = None
 
 
 class BareMetalFulfillmentResponse(BaseModel):

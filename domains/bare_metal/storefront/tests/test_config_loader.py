@@ -546,3 +546,49 @@ def test_a_bad_authenticated_requests_setting_refuses_startup_naming_it(
 
     with pytest.raises(BareMetalConfigurationError, match="authenticated_requests"):
         load_storefront_settings()
+
+
+#: A development connection id; it names no connection anywhere.
+CONNECTION = "sc_01JF8Q2W7KEXAMPLE"
+
+
+def test_a_storefront_with_no_connection_section_loads_none(monkeypatch, tmp_path):
+    write_configuration(monkeypatch, tmp_path, {})
+
+    assert load_storefront_settings().storefrontconnection.connection is None
+
+
+def test_the_installed_marker_is_read_from_the_secret_overlay(monkeypatch, tmp_path):
+    write_configuration(
+        monkeypatch,
+        tmp_path,
+        {"StorefrontConnection": {"environment": "prod"}},
+        secrets=(
+            "[StorefrontConnection.Installed]\n"
+            f'connection = "{CONNECTION}"\n'
+            'CASE = "introductions"\n'
+        ),
+    )
+
+    connection = load_storefront_settings().storefrontconnection
+
+    assert connection.environment == "prod"
+    assert connection.connection == CONNECTION
+    assert connection.installed is not None and connection.installed.case == "introductions"
+
+
+def test_a_marker_naming_an_unknown_case_refuses_startup_naming_the_setting(
+    monkeypatch, tmp_path
+):
+    """Spec scenario "A malformed marker", for the bare-metal storefront."""
+    write_configuration(
+        monkeypatch,
+        tmp_path,
+        secrets=f'[StorefrontConnection.installed]\nconnection = "{CONNECTION}"\ncase = "lapsed"\n',
+    )
+
+    with pytest.raises(BareMetalConfigurationError) as refused:
+        load_storefront_settings()
+
+    assert "storefrontconnection.installed.case" in str(refused.value)
+    assert "lapsed" not in str(refused.value)

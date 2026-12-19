@@ -8,6 +8,8 @@ from market_identity import Identity
 from storefront_client.fixtures.system_status import (
     build_identity_report,
     build_inactive_configured_entry,
+    build_storefront_connection_status,
+    validate_storefront_connection,
 )
 from storefront_client.models import (
     HealthResponse,
@@ -32,6 +34,35 @@ def test_the_parked_settlement_count_is_absent_when_not_reported():
 
     assert status.settlement_manual_required is None
     assert "settlement_manual_required" not in status.extra
+
+
+def test_the_loaded_storefront_connection_is_read_and_given_back():
+    status = HealthResponse.from_dict(
+        {"status": "ok", "storefront_connection": "sc_01JF8Q2W7KEXAMPLE"}
+    )
+
+    assert status.storefront_connection == "sc_01JF8Q2W7KEXAMPLE"
+    assert "storefront_connection" not in status.extra
+    assert status.to_dict() == {"status": "ok", "storefront_connection": "sc_01JF8Q2W7KEXAMPLE"}
+
+
+def test_a_storefront_that_loaded_no_connection_or_omits_it_is_read_as_none():
+    assert HealthResponse.from_dict({"status": "ok", "storefront_connection": None}).storefront_connection is None
+    assert HealthResponse.from_dict({"status": "ok"}).storefront_connection is None
+
+
+@pytest.mark.parametrize("connection", ["sc_01JF8Q2W7KEXAMPLE", None])
+def test_the_fixture_s_status_is_one_the_client_reads_and_its_validator_accepts(connection):
+    status = build_storefront_connection_status(connection)
+
+    assert HealthResponse.from_dict(status).storefront_connection == connection
+    assert validate_storefront_connection(status) == connection
+
+
+@pytest.mark.parametrize("status", [{"status": "ok"}, {"status": "ok", "storefront_connection": ""}])
+def test_the_fixture_refuses_a_status_omitting_the_connection_or_naming_an_empty_one(status):
+    with pytest.raises(AssertionError):
+        validate_storefront_connection(status)
 
 
 def test_the_lifecycle_loops_are_read_when_reported():

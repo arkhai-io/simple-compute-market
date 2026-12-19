@@ -33,10 +33,12 @@ class SystemStatus(Protocol):
 
 def status_document(status: SystemStatus) -> dict[str, Any]:
     """The status ``status`` prints: the whole signed status, every field the
-    storefront reported, with ``identity`` ``None`` when the storefront omits
-    it."""
+    storefront reported, with ``identity`` and ``storefront_connection``
+    ``None`` when the storefront omits them, as one that reads no storefront
+    connection omits its id."""
     document = status.to_dict()
     document.setdefault("identity", None)
+    document.setdefault("storefront_connection", None)
     return document
 
 

@@ -2076,6 +2076,157 @@
             }
           }
         },
+        "^[sS][tT][oO][rR][eE][fF][rR][oO][nN][tT][cC][oO][nN][nN][eE][cC][tT][iI][oO][nN]$": {
+          "additionalProperties": false,
+          "type": [
+            "object",
+            "null"
+          ],
+          "patternProperties": {
+            "^[sS][eE][rR][vV][iI][cC][eE]_[dD][oO][cC][uU][mM][eE][nN][tT]$": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[eE][nN][vV][iI][rR][oO][nN][mM][eE][nN][tT]$": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[dD][iI][rR][eE][cC][tT][oO][rR][yY]_[pP][rR][iI][nN][cC][iI][pP][aA][lL][sS]$": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "type": "object",
+                    "patternProperties": {
+                      "^[sS][cC][hH][eE][mM][eE]$": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "eip191",
+                              "ed25519"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "^[iI][dD][eE][nN][tT][iI][fF][iI][eE][rR]$": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[pP][aA][yY][oO][uU][tT]_[pP][rR][oO][bB][eE]_[iI][nN][tT][eE][rR][vV][aA][lL]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "^[pP][aA][yY][oO][uU][tT]_[pP][rR][oO][bB][eE]_[tT][iI][mM][eE][oO][uU][tT]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "exclusiveMinimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "^[pP][aA][yY][oO][uU][tT]_[cC][lL][oO][cC][kK]_[mM][aA][rR][gG][iI][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "^[iI][nN][sS][tT][aA][lL][lL][eE][dD]$": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "type": "object",
+                  "patternProperties": {
+                    "^[cC][oO][nN][nN][eE][cC][tT][iI][oO][nN]$": {
+                      "minLength": 1,
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "^[cC][aA][sS][eE]$": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "paid",
+                            "introductions"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "^[oO][wW][nN][sS]$": {
+                      "items": {
+                        "additionalProperties": false,
+                        "type": "object",
+                        "patternProperties": {
+                          "^[sS][eE][tT][tT][iI][nN][gG]$": {
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "^[sS][hH][aA]256$": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      },
+                      "type": [
+                        "array",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
         "^[tT][iI][mM][eE]$": {
           "additionalProperties": false,
           "type": [

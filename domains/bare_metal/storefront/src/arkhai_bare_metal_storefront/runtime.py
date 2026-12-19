@@ -283,6 +283,10 @@ class BareMetalStorefrontRuntime:
     #: Whether ``[Settlement.arkhai_payments]`` declares ``livemode = true``,
     #: which startup warns of beside an injected time source.
     payments_livemode: bool = False
+    #: The storefront connection loaded from the configuration's
+    #: ``[StorefrontConnection.installed]`` marker, which status reports; None
+    #: when it holds none.
+    storefront_connection: str | None = None
     # Composes one publication cycle for the publication loop's timer and step;
     # None composes it from this runtime through ``compose_publication_cycle``.
     publication_cycle_factory: Callable[["BareMetalStorefrontRuntime"], Any] | None = (
@@ -762,6 +766,9 @@ class BareMetalStorefrontRuntime:
             else "degraded"
         )
         report["provisioning_contract_version"] = COMPUTE_PROVISIONING_CONTRACT_VERSION
+        # The connection the storefront loaded at startup, which tells an
+        # administrator whose keys it serves on; a restart is what loads another.
+        report["storefront_connection"] = self.storefront_connection
         report["lifecycle"] = {
             name: loop.to_dict() for name, loop in self.loops.snapshot().items()
         }
@@ -1093,6 +1100,7 @@ def build_runtime_from_configuration(
         default_max_duration_seconds=active.pricing.default_max_duration_seconds,
         default_available_until_utc=active.pricing.default_available_until_utc,
         payments_livemode=payments_livemode(settlement_config),
+        storefront_connection=active.storefrontconnection.connection,
         introduction_delivery=introduction_delivery,
         introduction_custody=introduction_custody,
         introduction_rekey_interval_seconds=active.introduction_custody.rekey_interval_seconds,

@@ -30,6 +30,11 @@ from core_storefront.administrator_signing import (
     refuse_seller_command,
     seller_signer,
 )
+from core_storefront.connection_config import (
+    SECTION as STOREFRONT_CONNECTION_SECTION,
+    StorefrontConnectionConfig,
+    storefront_connection_config,
+)
 from core_storefront.identity_config import IdentityConfig, resolve_storefront_signer
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from dynaconf import Dynaconf
@@ -516,6 +521,20 @@ def negotiation_multiplier_floor(source: Dynaconf | None = None) -> int:
             "[negotiation].multiplier_floor_bps must be an integer from 0 to "
             f"{BASIS_POINTS}: the advertised rates are the most a buyer is asked to pay"
         ) from None
+
+
+def storefront_connection(source: Dynaconf | None = None) -> StorefrontConnectionConfig:
+    """`[StorefrontConnection]`: the connection service's pinned document and the
+    connection the secret overlay holds, or none.
+
+    Absent, the storefront has no connection. A malformed marker is refused
+    naming the setting, never its value.
+    """
+
+    active = settings if source is None else source
+    return storefront_connection_config(
+        _plain_config_value(active.get(STOREFRONT_CONNECTION_SECTION))
+    )
 
 
 def default_premature_stop_penalty_periods(source: Dynaconf | None = None) -> int:

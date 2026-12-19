@@ -30,6 +30,7 @@ def test_a_reported_list_is_printed_entry_by_entry() -> None:
         "status": "healthy",
         "paused": True,
         "identity": {"inactive_configured": [entry]},
+        "storefront_connection": None,
     }
 
 
@@ -45,16 +46,18 @@ def test_the_whole_status_is_printed_its_diagnostics_and_domain_fields_among_it(
         "time": {"source": "injected", "now": 1794822300},
         "disclosures": {},
         "identity": build_identity_report(),
+        "storefront_connection": "sc_01JF8Q2W7KEXAMPLE",
         "sites": {"site-a": {"reachable": True}},
     }
 
     assert status_document(HealthResponse.from_dict(reported)) == reported
 
 
-def test_an_omitted_report_is_printed_as_none_not_an_empty_list() -> None:
+def test_an_omitted_report_and_connection_are_printed_as_none() -> None:
     document = status_document(HealthResponse.from_dict({"status": "healthy"}))
 
     assert document["identity"] is None
+    assert document["storefront_connection"] is None
 
 
 def test_a_created_key_is_printed_as_its_principal_and_entry() -> None:

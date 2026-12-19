@@ -231,3 +231,41 @@ def test_authenticated_requests_take_two_positive_whole_seconds() -> None:
         {"retention": 60},
     ):
         assert not validator.is_valid(refused), refused
+
+
+def test_the_storefront_connection_is_closed_to_the_settings_it_reads() -> None:
+    section = _field(values_schema.storefront_config_definition(), "StorefrontConnection")
+
+    assert section["additionalProperties"] is False
+    assert _allowed(
+        section,
+        "service_document",
+        "environment",
+        "directory_principals",
+        "payout_probe_interval_seconds",
+        "payout_probe_timeout_seconds",
+        "payout_clock_margin_seconds",
+        "installed",
+    )
+    validator = Draft7Validator(section)
+    digest = "0" * 64
+    assert validator.is_valid(
+        {
+            "service_document": "https://example.test/.well-known/arkhai/seller-services.json",
+            "Installed": {
+                "connection": "sc_01JF8Q2W7KEXAMPLE",
+                "case": "paid",
+                "owns": [{"setting": "Settlement.arkhai_payments.api_key", "sha256": digest}],
+            },
+        }
+    )
+    for refused in (
+        {"installed": {"connection": "sc_01JF8Q2W7KEXAMPLE", "case": "lapsed"}},
+        {"installed": {"connection": "", "case": "paid"}},
+        {"installed": {"connection": "sc_01JF8Q2W7KEXAMPLE", "case": "paid", "api_key": "x"}},
+        {"installed": {"connection": "sc_01JF8Q2W7KEXAMPLE", "case": "paid",
+                       "owns": [{"setting": "wallet.private_key", "sha256": "short"}]}},
+        {"payout_probe_interval_seconds": 0},
+        {"service_url": "https://example.test"},
+    ):
+        assert not validator.is_valid(refused), refused
