@@ -41,6 +41,11 @@ ledger only through the billing service's API" is a rule; "to rebuild the ledger
 after a restore, stop the billing service and run its replay command" is a
 procedure, kept in the operator's handbook.
 
+A guide or handbook carries, beside its procedures, the reference an operator needs to
+carry them out: a configuration file's fields, what each does, and how to change it.
+Changing configuration is an operator's procedure, so that description is its context
+and is kept with it; what the system is and why stays in its description.
+
 ## Provenance lives in version control
 
 The history of a change — who made it and why it was made, the alternatives

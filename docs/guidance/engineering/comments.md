@@ -24,6 +24,9 @@ Temporary migration and changelog commentary is removed from production code. Sa
 A comment on code that reads an older stored form names the form by what it holds or
 lacks — "a record with no funding sources" — not by when it was written.
 
+A migration file records one transition, so its comments may say what it changes from
+and to; they still name no change, review or tag.
+
 ## What comments are for
 
 Use comments, and documentation strings, to communicate local rationale:
