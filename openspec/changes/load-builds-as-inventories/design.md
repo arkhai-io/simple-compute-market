@@ -160,10 +160,14 @@ Decided by the owner, relayed by the coordinator ("make release-bom is optional"
 `load-build` runs `make dist`, the version check (D12) on the wheelhouse and on the chart
 it packs (D1), builds the binary and every declared image and development image from the
 wheelhouse, checks the wheelhouse label (D10), and writes the build record, gitignored
-under `.dist/` and no published interface:
+under `.dist/` and no published interface. The record holds the load's destination as
+`load-build` resolved it, defaults applied, so `load-build` takes the destination
+parameters though it writes nothing remote:
 
 ```json
 {"source-revision": "97f39de5e64198c66766d574eea6088ceea633f6", "uncommitted": false,
+ "destination": {"project": "<AR_PROJECT>", "location": "<AR_LOCATION>", "prefix": "<AR_PREFIX>",
+                 "inventory-bucket": "<INVENTORY_BUCKET>"},
  "wheelhouse": "<64 hex: wheelhouse digest>",
  "wheels": {"arkhai-kit-identity": {"file": "arkhai_kit_identity-0.8.0-py3-none-any.whl", "sha256": "<64 hex>"}},
  "chart": {"name": "arkhai-node-operator", "version": "0.9.0", "file": "arkhai-node-operator-0.9.0.tgz", "sha256": "<64 hex>"},
@@ -175,14 +179,27 @@ under `.dist/` and no published interface:
 Each stage pushes only what the record names to its one store and adds what it pushed to
 `pushed`, the images' manifest digests among it. A stage refuses, uploading nothing, when
 there is no record, when HEAD or the dirty state differs from the record, when a local
-artifact no longer has its recorded identity, or when a destination parameter is
-missing. Run again, a stage replaces only its own revision's artifacts: a generic upload
+artifact no longer has its recorded identity, when a destination parameter is missing,
+or when a destination parameter differs from the record's, naming the parameter and both
+values. Run again, a stage replaces only its own revision's artifacts: a generic upload
 cannot replace a file its version holds, so a stage deletes the revision's version of
 each package it writes before uploading, as the load does today. `make inventory`, as the
-last step or run alone, takes `INVENTORY_BUCKET` and writes the inventory from the record
-alone, refusing unless every artifact the record names has a pushed digest, so an
-inventory always describes one complete load of one build; a retry after a failed bucket
-write is a plain `make inventory`.
+last step or run alone, takes `INVENTORY_BUCKET`, refuses one differing from the
+record's, and writes the inventory from the record alone, refusing unless every artifact
+the record names has a pushed digest, so an inventory always describes one complete load
+of one build into one environment; a retry after a failed bucket write is a plain `make
+inventory`. Loading into another environment is a new `make load`, a new build: only
+promotion moves a build between environments.
+
+What a later load of the same revision leaves of an earlier build differs by kind. Its
+images and chart stay in their OCI stores, retrievable by manifest digest, though their
+tags move; a committed build's wheels are reproducible (D5), so the later load uploads
+identical bytes. Its `market` binary, which is not reproducible, and an uncommitted
+build's changed wheels and binary are replaced, so an earlier inventory of the revision
+no longer has them in the environment: a deployer's check and a promotion refuse them by
+digest (`deployment.md`, `releasing.md`'s "Only a load overwrites"). A build meant for
+promotion is promoted before its revision is loaded again, or the later build is
+validated in its place. The load keeps no earlier generic bytes.
 
 `make load` takes `AR_PROJECT`, `AR_LOCATION`, `AR_PREFIX`, `INVENTORY_BUCKET` and
 `HELM_PACK_IMAGE`; its stdout is exactly the `OK:` line, everything else — recipe echoes,
@@ -199,6 +216,15 @@ with no stage targets, the design's recommendation, which offers no step to retr
 a rebuild; the push targets kept as developer pushes, which write artifacts no inventory
 describes and, from an edited tree, a clean build's names; stage targets that refuse to run
 alone, which name steps no one can call.
+
+The destination's binding and the retention by kind settle 24 F1 and 24 F2, decided by
+the owner. Rejected for 24 F1: a pushed state per destination, which loads one build into
+several environments, a promotion this change does not offer. Rejected for 24 F2: keeping
+earlier generic bytes under names carrying their digests, which changes the names a
+deployer reads and accumulates versions with no cleanup; refusing a replacement while an
+inventory or deployment needs it, which needs deployed state this repository does not
+hold (`releasing.md`, "What runs is recorded apart from what is built and how it is
+deployed").
 
 ### D5 — Wheels are built under a declared `SOURCE_DATE_EPOCH`
 
@@ -384,16 +410,21 @@ for CI, the render tests and every command but the packing, and its test holding
 ### D17 — Every load moves the bare tags
 
 `load-images` pushes each release and development image's bare `arkhai:<name>` beside its
-revision name on every load, clean or dirty. A bare tag names the environment's latest
-load, of any build; it is no build's own name, so a dirty load moving it takes no
-committed build's name. The inventory records no bare tag: a purl's tag is the revision
-name. A load that fails after `load-images` leaves the bare tags on a build with no stored
-inventory, which is consistent with what a bare tag names; no deployment selects one. The
-charts' defaults keep naming `arkhai:<stem>`.
+revision name on every load, clean or dirty. A bare tag names the image the environment's
+most recent `load-images` pushed, of any build, whether or not that load went on to store
+its inventory: it is no build's own name, so a dirty load moving it takes no committed
+build's name, and it does not mean a completed load. The inventory records no bare tag: a
+purl's tag is the revision name. A load that fails after `load-images` leaves the bare
+tags on a build with no stored inventory, and the chart in `<prefix>-helm` may be an
+earlier load's; no deployment selects a bare tag. The charts' defaults keep naming
+`arkhai:<stem>`.
 
 Decided by the owner. Rejected: retiring the bare tags, the design's recommendation; then
 moving them only on clean loads, read from `releasing.md`'s naming rule for uncommitted
-builds, which protects a build's own names and not a pointer.
+builds, which protects a build's own names and not a pointer. For 24 F3, the owner kept
+the bare tags' timing and corrected their meaning. Rejected: moving them in a final step
+after the inventory is stored, the triage's recommendation, which would make a bare tag
+name a completed load at the cost of a seventh step.
 
 ## Layout 2
 
@@ -466,8 +497,13 @@ deployer applies it (D3).
 - **Two Helms.** `.helm-version`'s official Helm renders and tests; the packing build
   packs. A chart change that renders under one and packs differently under the other is
   caught only at validation.
-- **Bare tags move on every load**, dirty ones included (D17), so a consumer that follows
-  one may run an uncommitted build. No deployment selects one.
+- **Bare tags move on every load**, dirty ones included, and before the inventory is
+  stored (D17), so a consumer that follows one may run an uncommitted build, or one whose
+  load failed. No deployment selects one.
+- **A reload of a revision strands an earlier build's generic artifacts** (D4): the
+  `market` binary of a committed build, and an uncommitted build's changed wheels and
+  binary. The earlier inventory's images and chart stay retrievable by digest; a
+  deployer's check and promotion refuse what was replaced.
 - **A stage run alone leaves artifacts no inventory describes** until `make inventory`
   runs (D4); nothing may deploy them.
 

@@ -55,8 +55,10 @@ make load AR_PROJECT= AR_LOCATION= [AR_PREFIX=] [INVENTORY_BUCKET=] HELM_PACK_IM
 - **It is composed of stages over one recorded build (D4):** `load-build` builds
   everything once and writes a local build record; `load-wheels`, `load-images`,
   `load-charts` and `load-cli` each push what the record names to their one store;
-  `inventory` writes the inventory. A stage run alone resumes that load and refuses when the
-  record is absent or the build has moved.
+  `inventory` writes the inventory. The record holds the load's destination, and a stage
+  run alone resumes that load and refuses when the record is absent, the build has moved,
+  or its destination differs from the record's, so an inventory describes one load into
+  one environment.
 
   | Kind | Repository | Name the load writes |
   |---|---|---|
@@ -65,8 +67,12 @@ make load AR_PROJECT= AR_LOCATION= [AR_PREFIX=] [INVENTORY_BUCKET=] HELM_PACK_IM
   | Wheels | `<prefix>-wheels`, generic | package `<distribution>`, version `<rev9>[-dirty]` |
   | `market` binary | `<prefix>-cli`, generic | package `market`, version `<rev9>[-dirty]` |
 
-  A load replaces only its own revision's wheels and binary, never another build's. Every
-  load moves the bare tags, which name the environment's latest load (D17).
+  A load replaces only its own revision's wheels and binary, never another revision's. An
+  earlier build of the same revision keeps its images and chart, retrievable by digest,
+  and loses its binary and, uncommitted, its changed wheels, which a deployer's check
+  then refuses (D4). Every load moves the bare tags, which name the images the
+  environment's most recent `load-images` pushed, whether or not that load stored its
+  inventory (D17).
 - **The inventory is written once (D2)** as
   `inventories/simple-compute-market/sha256-<hex>.cdx.json` in `INVENTORY_BUCKET`, where
   `<hex>` is the SHA-256 of the exact file uploaded, with `gcloud storage cp
@@ -268,9 +274,10 @@ Designed against `dev` at `97f39de5e`.
 - D3: that the deployer derives a release's record by the record transform and checks it
   with `check-release-bom`, to `published-packages.md`, "The bill of materials", and the
   handbook's deployer section.
-- D4: the stages, the build record and `make load`'s interface, to `deployment-state` ("A
-  load stores a build and its inventory") and the release handbook, "Loading a release
-  candidate".
+- D4: the stages, the build record, its destination binding and `make load`'s interface,
+  to `deployment-state` ("A load stores a build and its inventory") and the release
+  handbook, "Loading a release candidate"; what a later load of the same revision leaves of
+  an earlier build, by kind, to the same requirement and the handbook.
 - D5: the declared `SOURCE_DATE_EPOCH` and its check, to `deployment-state` ("Wheels build
   with a pinned backend"), `python-version.md`, "Build requirements", and
   `packaging-checks.md`.
@@ -294,5 +301,5 @@ Designed against `dev` at `97f39de5e`.
 - D16: which checks need the packing build and how CI tests packing, to
   `chart-render-tests.md` and `static-configuration-tests.md`'s `HELM_REQUIRED` cases, and
   `.helm-version`'s role beside `helm-build.json` to `package-versions.md`.
-- D17: that a bare tag names an environment's latest load, of any build, and is no build's
-  own name, to `ARCHITECTURE.md`'s Terms (*bare tag*), as a candidate for `releasing.md`.
+- D17: that a bare tag names the image an environment's most recent `load-images` pushed,
+  of any build, complete or not, and is no build's own name, to `ARCHITECTURE.md`'s Terms (*bare tag*), as a candidate for `releasing.md`.

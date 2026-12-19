@@ -8,16 +8,22 @@
 `load-charts`, `load-cli` and `inventory`. `load-build` MUST build the wheelhouse once,
 run the version check, pack the chart, build the binary and every declared image and
 development image from that wheelhouse, refuse an image labelled with another wheelhouse
-digest, and write a local build record naming each artifact's identity. Each stage MUST
+digest, and write a local build record naming each artifact's identity and the load's
+destination — its project, location, prefix and inventory bucket, defaults applied. Each
+stage MUST
 push only what the record names to its one store — the wheels to `<prefix>-wheels` as
 package `<distribution>` version `<rev9>[-dirty]`, each image and development image to
 `<prefix>-docker` as `arkhai:<name>-<rev9>[-dirty]` and its bare `arkhai:<name>`, the chart
 to `<prefix>-helm` as an OCI chart at its version, the binary to `<prefix>-cli` as package
 `market` version `<rev9>[-dirty]` — replacing only its own revision's versions, and MUST
 refuse, uploading nothing, when there is no record, when HEAD or the dirty state differs
-from it, or when a local artifact no longer has its recorded identity. `make inventory`,
-run by the load or alone, MUST write the layout-2 inventory from the record, refusing
-unless every recorded artifact has been pushed, and MUST store it in `INVENTORY_BUCKET` as
+from it, when a local artifact no longer has its recorded identity, or when a destination
+parameter differs from the record's, naming the parameter. A later load of the same
+revision MUST leave an earlier build's images and chart in their stores, retrievable by
+digest, and replaces the revision's binary and wheels. `make inventory`, run by the load
+or alone, MUST refuse an `INVENTORY_BUCKET` differing from the record's, MUST write the
+layout-2 inventory from the record, refusing unless every recorded artifact has been
+pushed, and MUST store it in `INVENTORY_BUCKET` as
 `inventories/simple-compute-market/sha256-<hex>.cdx.json`, where `<hex>` is the SHA-256 of
 the exact file uploaded, only if no object of that name exists, with content type
 `application/vnd.cyclonedx+json` and metadata `arrived-by=load`, `principal` (the account
@@ -44,6 +50,19 @@ stderr, and it MUST exit non-zero when any step refuses.
 
 - **WHEN** a stage runs and an image named in the build record has been rebuilt since
 - **THEN** the stage uploads nothing and names the image
+
+#### Scenario: A stage runs against another destination
+
+- **WHEN** a stage or `make inventory` runs with a destination parameter other than the
+  one the build record holds
+- **THEN** it uploads nothing, names the parameter and both values, and exits 1
+
+#### Scenario: A clean revision is loaded twice
+
+- **WHEN** a committed revision is loaded, then loaded again into the same environment
+- **THEN** the second inventory's binary digest differs from the first's, the first
+  build's binary is no longer held, and the first build's images and chart are still held
+  by their digests and its wheels with their bytes
 
 #### Scenario: The inventory is written before every push
 
