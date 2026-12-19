@@ -16,14 +16,16 @@ The load's stores and names follow the stage, not the artifact:
   package. Only the developer target `push-charts` pushes it to `<prefix>-helm`.
 
 Its packing does not yet hold a version to its bytes:
-- **No timestamp is fixed.** The chart is packed without `SOURCE_DATE_EPOCH`, and `.helm-version`
-  is enforced only by the release checks' own packing (`scripts/release_bom.py:448-480`), not by
-  `make dist-helm`, whose output the load stores.
+- **The chart does not pack reproducibly.** Helm v4.3.0 iterates the umbrella's nine
+  subcharts in Go map order, so every packing of `helm/` has another SHA-256, even under
+  `SOURCE_DATE_EPOCH=0`; only the content digest is stable. The stored package is packed by
+  `make dist-helm`, separately from the packing the version check digests
+  (`scripts/release_bom.py:448-480`).
 - **Ignored files are found by listing the directory.** `git ls-files --others --ignored`
-  (`release_bom.py:410-418`) misses a file that was packed and then deleted.
-- **Wheels are not built under a fixed timestamp.** No `SOURCE_DATE_EPOCH` is set when they are
-  built. `check-release-versions` already refuses a wheel that differs from an earlier
-  release's at the same version, so it already assumes they are reproducible.
+  (`release_bom.py:410-418`) reads the tree, not the package's members.
+- **The wheels' timestamp is undeclared.** Hatchling fixes it to 2020-02-02 when
+  `SOURCE_DATE_EPOCH` is unset, so the wheels are reproducible today, but an ambient
+  `SOURCE_DATE_EPOCH` changes every wheel's bytes.
 
 An edited tree is loaded unmarked. The load names `HEAD` as "the operator's word"
 (`load_candidate.py:35-37`). Nothing in what it stores says the bytes came from other sources.
@@ -37,199 +39,138 @@ labels, and no chart takes a pod-labels value.
 
 ## What Changes
 
-The layout and the naming rules below are being written into this repository's guidance in
-parallel. This change implements them, and reconciles its wording with the guidance when that
-lands.
+The engineering guidance this change implements landed in #466 and #467; layout 2 and its
+naming enter this repository's guidance through this change. `design.md` records each
+decision (D1–D17) and layout 2 in full.
 
 ### R1. `make load` replaces `make load-candidate` outright
 
 ```
-make load AR_PROJECT= AR_LOCATION= AR_PREFIX= [INVENTORY_BUCKET=]
+make load AR_PROJECT= AR_LOCATION= [AR_PREFIX=] [INVENTORY_BUCKET=] HELM_PACK_IMAGE=<ref>@sha256:<digest>
 ```
 
-- `INVENTORY_BUCKET` defaults to `$(AR_PROJECT)-inventories`.
-- The load takes its destination only as these parameters. It names no environment.
-- **It pushes each artifact into the repository for its kind, per revision:**
+- `AR_PREFIX` defaults to `$(AR_PROJECT)` and `INVENTORY_BUCKET` to
+  `$(AR_PROJECT)-inventories` (D8). The load takes its destination only as these
+  parameters and names no environment.
+- **It is composed of stages over one recorded build (D4):** `load-build` builds
+  everything once and writes a local build record; `load-wheels`, `load-images`,
+  `load-charts` and `load-cli` each push what the record names to their one store;
+  `inventory` writes the inventory. A stage run alone resumes that load and refuses when the
+  record is absent or the build has moved.
 
   | Kind | Repository | Name the load writes |
   |---|---|---|
-  | Images and development images | `<prefix>-docker` | `arkhai:<name>-<rev9>[-dirty]` |
+  | Images and development images | `<prefix>-docker` | `arkhai:<name>-<rev9>[-dirty]`, and the bare `arkhai:<name>` |
   | Chart | `<prefix>-helm` (OCI) | the chart's name at its version |
   | Wheels | `<prefix>-wheels`, generic | package `<distribution>`, version `<rev9>[-dirty]` |
   | `market` binary | `<prefix>-cli`, generic | package `market`, version `<rev9>[-dirty]` |
 
-  A load replaces only its own revision's wheels and binary, never another build's.
-- After the pushes, it runs `make inventory` and stores the inventory in `INVENTORY_BUCKET`.
-- The inventory is stored as `inventories/simple-compute-market/sha256-<hex>.cdx.json`, where
-  `<hex>` is the SHA-256 of the exact bytes written. The write is made only if no object of
-  that name exists; a reload of identical bytes succeeds once the object read back hashes to
-  its name. An inventory is never amended.
-- It prints one line on stdout, `OK: simple-compute-market inventory sha256:<hex>`, with the
-  same digest.
-- There is no `load-candidate` alias, no text receipt and no other upload. The generic
-  `wheelhouse` and `chart` packages and `AR_GENERIC` go.
+  A load replaces only its own revision's wheels and binary, never another build's. Every
+  load moves the bare tags, which name the environment's latest load (D17).
+- **The inventory is written once (D2)** as
+  `inventories/simple-compute-market/sha256-<hex>.cdx.json` in `INVENTORY_BUCKET`, where
+  `<hex>` is the SHA-256 of the exact file uploaded, with `gcloud storage cp
+  --if-generation-match=0`, content type `application/vnd.cyclonedx+json`, and metadata
+  `arrived-by=load`, `principal` (the account read at run time) and `tool-revision` (the
+  full HEAD commit). A reload of identical bytes succeeds once the object read back hashes
+  to its name. An inventory is never amended.
+- Its stdout is exactly one line, `OK: simple-compute-market inventory sha256:<hex>`; all
+  else goes to stderr, and it exits non-zero when any step refuses.
+- There is no `load-candidate` alias and no text receipt. The generic `wheelhouse` and
+  `chart` packages, `AR_GENERIC`, `build-candidate` and the developer push targets
+  (`push-images`, `push-dev-images`, `push-charts`, `push-cli`, `push-runtime-artifacts`)
+  go (D4, D14).
 - A load writes over what the environment holds. It makes no check against any other
   environment.
 
-### R2. An uncommitted build is loadable and marked everywhere
+### R2. An uncommitted build is loadable and marked
 
-- A load accepts a dirty tree.
+- A load accepts a dirty tree: one for which `git status --porcelain --untracked-files=all`
+  prints anything (D9).
 - The inventory records the nearest commit and `arkhai:uncommitted` = `true`.
-- **Dirty names:**
-  - images, wheels and the binary are named `<name>-<rev9>-dirty` or `<rev9>-dirty`;
-  - the chart is packed as `<x.y.z>-dirty.g<rev9>` with `helm package --version`, so a dirty
-    load never clobbers a clean chart version. The `g` keeps the identifier alphanumeric: a
-    `<rev9>` of digits with a leading zero would otherwise be a numeric SemVer identifier,
-    which Helm refuses.
-- A later dirty load of the same commit moves those tags and replaces the chart at the dirty
-  version.
-- An uncommitted build is never released: `check-release-bom` refuses one as a record.
+- **Dirty names:** images, wheels and the binary are named `<name>-<rev9>-dirty` or
+  `<rev9>-dirty`; the chart is packed as `<x.y.z>-dirty.g<rev9>` with `--version`, so a
+  dirty load never clobbers a clean chart version. The `g` keeps the identifier
+  alphanumeric: a `<rev9>` of digits with a leading zero would otherwise be a numeric SemVer
+  identifier, which Helm refuses.
+- A later dirty load of the same commit moves those names and replaces the chart at the
+  dirty version.
+- An uncommitted build is never released: `check-release-bom` and `check-release-record`
+  refuse one as a record.
 
 ### R3. `make inventory`, in layout 2
 
-`make inventory` writes the inventory of what was just built and pushed. It is the post-build
-phase, after the pushes, so manifest digests are known. The load runs it.
+`make inventory` writes the inventory of what was just built and pushed, from the build
+record, refusing unless every recorded artifact has been pushed. It is the load's last
+step and runs alone too, taking `INVENTORY_BUCKET`.
 
-**Layout 2** is layout 1 (`published-packages.md`, "The bill of materials", and
-`release_bom.py`) with the differences listed here. Everything not listed is layout 1's, and
-the example is normative.
-
-What stays from layout 1:
-- the header: `bomFormat` `CycloneDX`, `specVersion` `1.6`, `version` `1`, no serial number,
-  timestamp or tools entry;
-- `metadata.lifecycles` `[{"phase": "post-build"}]`;
-- the subject's type, `application`. Its bom-ref and name are both the product's subject name,
-  with one `vcs` external reference to the product's own repository. This repository's values
-  are `marketplace` and `https://github.com/arkhai-io/simple-compute-market`;
-- bom-ref `<kind>/<name>`;
-- every hash value is lowercase hex, 64 characters for SHA-256 and 128 for npm's SHA-512;
-- no registry host, project or path anywhere: a purl carries no `repository_url`.
-
-Differences:
-- **The subject has no version.** Its properties are `arkhai:bom-layout` = `2`,
-  `arkhai:source-revision` (the full 40-character commit, or the nearest one for a dirty
-  tree), and `arkhai:uncommitted` = `true` or `false`, which is always present.
-- **An image's purl tag** is the name a load writes, `<name>-<rev9>`, with `-dirty` appended
-  for an uncommitted build.
-- **A wheel's purl** is layout 1's, `pkg:pypi/<name>@<version>?file_name=<its wheel file>`.
-- **A chart's identity** is its package's SHA-256, as a `hashes` entry. It replaces
-  `arkhai:content-digest`. A dirty chart's version is `<x.y.z>-dirty.g<rev9>`.
-- **Two kinds are added**, `dev-image` and `file`. An inventory may carry development images.
-  A record never does.
-
-Each kind's component:
-
-| Kind | `type` | Keys | Version | Identity |
-|---|---|---|---|---|
-| `wheel` | `library` | `type`, `bom-ref`, `name`, `version`, `hashes`, `purl` | its own | SHA-256 of the wheel file |
-| `image` | `container` | `type`, `bom-ref`, `name`, `hashes`, `purl` | none | manifest digest |
-| `dev-image` | `container` | as `image` | none | manifest digest |
-| `chart` | `application` | `type`, `bom-ref`, `name`, `version`, `hashes` | its own | SHA-256 of the package |
-| `binary` | `application` | `type`, `bom-ref`, `name`, `hashes`, `properties` (`arkhai:platform` = `linux/amd64`) | none | SHA-256 of the binary |
-| `file` | `file` | `type`, `bom-ref`, `name`, `hashes` | none | SHA-256 of the file |
-| `npm` | `library` | layout 1's | its own | layout 1's SHA-512 |
-
-An image's or development image's name is its declaration's name.
-
-**The record transform.** A release's record is the inventory that ran, with:
-- the `dev-image` components dropped;
-- the subject's `version` set to the release semver;
-- `arkhai:inventory` added to the subject's properties, as `sha256:<64 hex>`, naming the source
-  inventory's document digest.
-
-`arkhai:bom-layout` stays `2`.
-
-```json
-{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
- "metadata": {"lifecycles": [{"phase": "post-build"}],
-   "component": {"type": "application", "bom-ref": "marketplace", "name": "marketplace",
-     "externalReferences": [{"type": "vcs", "url": "https://github.com/arkhai-io/simple-compute-market"}],
-     "properties": [{"name": "arkhai:bom-layout", "value": "2"},
-                    {"name": "arkhai:source-revision", "value": "<40 hex>"},
-                    {"name": "arkhai:uncommitted", "value": "false"}]}},
- "components": [
-   {"type": "container", "bom-ref": "image/registry", "name": "registry",
-    "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
-    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=registry-<rev9>"},
-   {"type": "container", "bom-ref": "dev-image/dev-env", "name": "dev-env",
-    "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
-    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=dev-env-<rev9>"},
-   {"type": "application", "bom-ref": "chart/arkhai-node-operator", "name": "arkhai-node-operator",
-    "version": "0.8.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: package SHA-256>"}]},
-   {"type": "library", "bom-ref": "wheel/arkhai-kit-identity", "name": "arkhai-kit-identity",
-    "version": "0.7.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: wheel SHA-256>"}],
-    "purl": "pkg:pypi/arkhai-kit-identity@0.7.0?file_name=arkhai_kit_identity-0.7.0-py3-none-any.whl"},
-   {"type": "application", "bom-ref": "binary/market", "name": "market",
-    "hashes": [{"alg": "SHA-256", "content": "<64 hex: binary SHA-256>"}],
-    "properties": [{"name": "arkhai:platform", "value": "linux/amd64"}]}]}
-```
-
-A record differs from this example only by the subject's `"version": "<semver>"`, its
-`arkhai:inventory` property, and the absence of `dev-image/dev-env`.
+**Layout 2** is layout 1 with the differences `design.md` ("Layout 2") lists: the subject
+has no version and carries `arkhai:bom-layout` = `2`, `arkhai:source-revision` and
+`arkhai:uncommitted`; an image's purl tag is the name the load writes; a chart is
+identified by its package's SHA-256; `dev-image` and `file` are added (D6). A release's
+record is the inventory that ran with its `dev-image` components dropped, the subject's
+`version` set to the release semver, and `arkhai:inventory` = `sha256:<64 hex>` added. The
+deployer applies that transform; this repository offers no command for it (D3).
 
 ### R4. Commands for consumers
 
-- **`make check-release-bom BOM=`** reads layouts 1 and 2, with layout 2's record transform. It
-  holds a layout-2 record to the declaration as a layout-1 record is held, development images
-  excluded. It refuses an inventory as a record, because an inventory's subject has no
-  version.
+- **`make check-release-bom BOM=`** reads layouts 1 and 2. It holds a layout-2 record to the
+  declaration at the record's own source revision, as a layout-1 record is held,
+  development images excluded, refusing offline when the checkout lacks that commit. It
+  refuses an inventory as a record, since an inventory's subject has no version (D11).
+- **`make check-release-versions`** reads layouts 1 and 2, judging a chart against each
+  record in that record's identity; its subject is `PACKAGE=` or `TAG=`, and it never packs.
+- **`make check-release-record TAG=`** accepts a layout-2 record.
 - **`make chart-content-digest PACKAGE=`** serves layout-1 records only.
-- **The exit contract.** Each of these, and `make inventory`, exits:
-  - 0, with one `OK:` line on stdout;
-  - 1, with every refusal on stderr;
-  - 2, on a bare run.
+- **The exit contract.** Each of these, and `make inventory`, exits 0 with one `OK:` line on
+  stdout, 1 with every refusal on stderr, and 2 on a bare run.
 - Layout 1's content digest stays readable for the records already cut.
 
-### R5. Deterministic packing under a declared toolchain
+### R5. Deterministic packing under a declared build
 
-- **`helm/helm-build.json` replaces `.helm-version`.** It declares the full Helm build:
-
-  ```json
-  {"version": "v4.3.0", "commit": "<40 hex>", "tree": "clean", "go": "<go version>"}
-  ```
-
-  The load refuses any other build. CI's Helm pin follows it.
-- **The chart is packed with `helm package` under `SOURCE_DATE_EPOCH=0`**, so an unchanged
-  chart gives identical bytes on every load.
-- **Ignored files are judged by the package's own member paths.** `git check-ignore -z --stdin`
-  runs over them, replacing `git ls-files --others --ignored`.
-- **Wheels are built reproducibly**, under the declared backend with `SOURCE_DATE_EPOCH` set.
-- **A chart's version is judged against this repository's releases.**
-  - A chart whose packaged bytes differ from the chart a release recorded at the same version
-    takes a new version.
-  - The releases are what this repository holds: the `releases/<semver>` branches off `main`,
-    each recording its chart in its bill of materials. So whether a chart has changed since
-    the last release is decided from the repository alone, with no access to any environment.
-  - No rule here depends on what an environment holds, or on where a build has been loaded.
-  - `versioning.md`'s "One bump per unit of work" stands. A version moves again only on a
-    deployer's report that a store holds it with other bytes, the one outside input that
-    rule admits.
+- **The chart is packed only by `docker run` of a packing image** the deployer supplies as
+  `HELM_PACK_IMAGE`, the chart directory mounted read-only and the package emitted through
+  a mounted output directory, under `SOURCE_DATE_EPOCH=0`; nothing is installed in the
+  developer's environment (D1). `make pack-chart` runs it alone.
+- **`helm/helm-build.json` declares the packing build**, version, commit, tree and Go:
+  Helm with upstream's fix for the subchart order. The load refuses an image reporting
+  another build, and a `HELM_PACK_IMAGE` without a digest. `.helm-version` stays, pinning
+  the official Helm for CI and every other Helm command (D16).
+- **Ignored files are judged by the package's own member paths.** `git check-ignore -z
+  --stdin` runs over them, replacing `git ls-files --others --ignored`.
+- **Wheels are built under a declared `SOURCE_DATE_EPOCH`,** `1580601600`, Hatchling's own
+  default, so no wheel's bytes change (D5).
+- **A chart's version is judged against this repository's releases.** A chart whose packaged
+  bytes differ from the chart a release recorded at the same version takes a new version.
+  The releases are the `releases/<semver>` branches off `main`, each recording its chart in
+  its bill of materials, so whether a chart has changed since the last release is decided
+  from the repository alone, with no cloud state. `versioning.md`'s "One bump per unit of
+  work" stands: a version moves again only on a deployer's report that a store holds it
+  with other bytes.
 
 ### R6. A pod-labels value on every chart
 
-- Every chart, and every subchart a deployer may install as its own release, accepts a value
-  of pod labels. A deployer sets a workload's source revision through it.
-- The umbrella passes it to its subcharts.
-- A deployment that selects an image by digest sets no `pullPolicy: Always`.
+- Every chart, and every subchart a deployer may install as its own release, accepts
+  `podLabels`; an umbrella install sets `global.podLabels`, which reaches every subchart
+  under any parent and every workload pod the umbrella's own templates render (D13).
+- A key colliding with a selector label is refused at render; Helm test pods take none.
+- A deployment that selects an image by digest sets no `pullPolicy: Always`, which the
+  handbook states for a deployer's values.
 
 ### R7. The handbook describes its own load
 
 `docs/release-handbook.md` ("The release", "Loading a release candidate", "The deployment's
-part") describes `make load`, its inventory and its stores, naming the deployer generically. So
-do `docs/development/ARCHITECTURE.md`'s terms and `published-packages.md`'s bill of materials.
-`ARCHITECTURE.md`'s Terms gains rows for *build*, *inventory*, *load*, *promotion* and
-*environment*, each giving this repository's form and citing the definitions in
-`docs/guidance/engineering/releasing.md`, and the rows for release candidate and candidate
-store are rewritten against them. This change's wording reconciles with the engineering
-sections that define the convention: `releasing.md` (the inventory, uncommitted builds, one
-build per deployment, the load, promotion, where what runs is recorded, identity by digest),
-`deployment.md`'s check against the inventory, `packaging.md`'s deterministic packing and
-member-path checks, `versioning.md`'s bump on a deployer's reported refusal, and `operational-commands.md`'s
-commands for consumers.
+part") describes `make load`, its stages, its inventory and its stores, naming the deployer
+generically. So do `docs/development/ARCHITECTURE.md`'s terms and `published-packages.md`'s
+bill of materials, which states layout 2 and that this repository owns it.
+`ARCHITECTURE.md`'s Terms gains rows for *build*, *inventory*, *load*, *promotion*,
+*environment* and *bare tag*, each giving this repository's form and citing the
+definitions in `docs/guidance/engineering/releasing.md`, and the rows for release candidate
+and candidate store are rewritten against them.
 
 Two kinds of text tie a release to deployed state:
 - definitions that make a release what a deployment promoted (`docs/development/ARCHITECTURE.md:332`
-  and `:550`, `published-packages.md:17`);
+  and `:552`, `published-packages.md:17`);
 - the handbook's steps that do the same.
 
 Both state it by this repository's own record instead. A release is its `releases/<semver>`
@@ -240,15 +181,17 @@ recorded here.
 
 ### New Capabilities
 
-None expected. The design session decides.
+None.
 
 ### Modified Capabilities
 
 - `deployment-state`:
-  - "A release candidate is stored under its revision" becomes the load and its inventory;
-  - the record's layout and the version check gain layout 2;
-  - the pinned-backend requirement gains reproducible wheels and the declared Helm build.
-- The charts' capability, for the pod-labels value.
+  - "A release candidate is stored under its revision" is replaced by the load, its stages
+    and its inventory;
+  - the record's layout, the record check and the version check gain layout 2;
+  - the pinned-backend requirement gains the declared `SOURCE_DATE_EPOCH`;
+  - the chart's packing by the declared build, the release checks' exit contract, and every
+    chart's pod-labels value are added.
 
 ## Non-Goals
 
@@ -258,71 +201,98 @@ None expected. The design session decides.
 - **Making images or the binary reproducible.** A build's bytes are identified, not
   reproduced: images by manifest digest, the binary by its SHA-256.
 - **Immutable tags** or other registry-level protection.
-- **The engineering guidance's rules**, which are written in parallel.
-
-## Questions for design
-
-Listed neutrally for the design session:
-- **The bare `arkhai:<name>` tags** the load pushes beside the revision tags
-  (`publish_artifacts.py:62-69`). Does "no other uploads" retire them?
-- **`AR_PREFIX`'s default.** It is `$(AR_PROJECT)` today (`Makefile:659`). Does it become
-  required?
-- **The wheelhouse digest label.** Does `org.arkhai.wheelhouse-digest`, and the built check
-  that reads it, survive per-distribution wheel uploads?
-- **`SOURCE_DATE_EPOCH`'s value for wheels**, and how reproducibility is shown (one wheel built
-  twice and compared).
-- **How dirtiness is detected:** tracked changes only, or untracked files Git does not ignore.
-- **How the inventory is written to the bucket.** That covers its object name, and the tool and
-  credentials it uses.
-- **What `check-release-versions` and `check-release-record` read** once records may be layout
-  2.
-- **The pod-labels value's name**, and how the umbrella passes it to its subcharts.
-- **Whether the developer push targets** (`push-images`, `push-dev-images`, `push-charts`,
-  `push-cli`) stay.
+- **A command deriving a release's record from an inventory** (D3).
 
 ## Dependencies and Related Changes
 
-- **The engineering and repository guidance for inventories,** being written in parallel. It
-  places the layout in this repository's guidance and changes `published-packages.md`'s
-  ownership paragraph to make the layout this repository's. This change's design reconciles R3
-  and R5 with its wording.
+- **The engineering guidance for inventories,** landed in #466 and #467: `releasing.md`,
+  `deployment.md`, `packaging.md`, `versioning.md` and `operational-commands.md`.
 - **`publish-wheels-through-a-gate`** (archived): the declaration and the wheel set the load
   reads.
 - **The change index's "Unowned: the candidate store is named for the binary"**, which R1
   takes up. Its row leaves at closeout.
+- **External inputs, ready:** the packing image is published and supplied as
+  `HELM_PACK_IMAGE`; the wheels repository and the inventory bucket exist. A load into a
+  real environment is an external mutation and runs only under a session mode the owner
+  grants, never into pre-production or production.
 
 ## Impact
 
-- `scripts/`: `load_candidate.py` (replaced), `publish_artifacts.py`, `release_bom.py`,
-  `check_release_versions.py`, `check_release_record.py`, `check_release_components.py`, new
-  inventory and command entry points; `scripts/tests/`.
-- `Makefile`: `load`, `inventory`, `check-release-bom`, `chart-content-digest`, `dist-helm`,
-  the wheel builds' `SOURCE_DATE_EPOCH`; `AR_GENERIC` and `load-candidate` removed.
-- `helm/`: `helm-build.json` replacing `.helm-version`; values, schemas and pod templates of
-  every chart; chart version bumps.
-- `.github/workflows/tests.yml`'s Helm pin.
+- `scripts/`: `load_candidate.py` (replaced by the load and its stages),
+  `publish_artifacts.py` (its push subcommands removed), `release_bom.py` (layout 2, member
+  paths, host packing retired), `check_release_versions.py`, `check_release_record.py`,
+  `check_release_components.py`, `check_build_requirements.py`, new inventory, packing and
+  `check-release-bom` entry points; `scripts/tests/`.
+- `Makefile`: `load` and its stages, `inventory`, `pack-chart`, `check-release-bom`,
+  `chart-content-digest`, `check-release-versions PACKAGE=`; every `uv build` Makefile's
+  `SOURCE_DATE_EPOCH`; `AR_GENERIC`, `load-candidate`, `build-candidate`, `dist-helm`'s host
+  packing and the push targets removed.
+- `helm/`: `helm-build.json` beside `.helm-version`; values, schemas and pod templates of
+  every chart; one chart version bump.
+- `.github/workflows/tests.yml`: the stand-in packing image's build and end-to-end packing
+  test, with `.helm-version`'s Helm.
 - Docs: `docs/release-handbook.md`, `docs/guidance/repository/published-packages.md`,
-  `package-versions.md`, `chart-render-tests.md`, `docs/development/ARCHITECTURE.md`,
+  `package-versions.md`, `python-version.md`, `images.md`, `packaging-checks.md`,
+  `chart-render-tests.md`, `helm-charts.md`, `docs/development/ARCHITECTURE.md`,
   `openspec/specs/market-change-workflow/README.md:199`.
-- **Compatibility:**
-  - `make load-candidate`, its summary line, `AR_GENERIC` and the generic `wheelhouse` and
-    `chart` packages are removed. A deployer reads the inventory instead.
-  - Layout-1 records already cut stay readable.
-- **External mutation:** none by proposing it. Loads during implementation run under the
+- **Compatibility:** `make load-candidate`, its summary line, `AR_GENERIC`, the push targets
+  and the generic `wheelhouse` and `chart` packages are removed; a deployer reads the
+  inventory instead. Before 1.0.0 no interface owes backward compatibility; the release
+  read is `marketplace-v0.5.0`. Layout-1 records already cut stay readable.
+- **External mutation:** none by designing it. Loads during validation run under the
   session mode the owner grants.
 
-Designed against `dev` at `2abb13c6987d`.
+Designed against `dev` at `97f39de5e`.
 
 ## Permanent documentation impact
 
-- [x] `docs/development/ARCHITECTURE.md` (terms: build, inventory, load, promotion, environment;
-  release candidate, candidate store)
-- [x] Existing capability specification (`deployment-state`, the charts')
+- [x] `docs/development/ARCHITECTURE.md` (terms: build, inventory, load, promotion,
+  environment, bare tag; release candidate, candidate store; release facts from the
+  repository's own record)
+- [x] Existing capability specification (`deployment-state`)
 - [ ] New capability specification
 - [x] Repository guidance (`published-packages.md`, `package-versions.md`,
-  `chart-render-tests.md`) and `docs/release-handbook.md`
+  `python-version.md`, `images.md`, `packaging-checks.md`, `chart-render-tests.md`,
+  `helm-charts.md`) and `docs/release-handbook.md`
 - [ ] No permanent documentation change
 
 ### Knowledge to promote
 
-Settled by the design session, one bullet per decision.
+- D1: the packing by the declared build, `HELM_PACK_IMAGE` and `helm-build.json`, to
+  `deployment-state` ("The chart is packed only by the declared packing build") and
+  `package-versions.md`, "The version check"; that the packing image's digest is supplied
+  by its deployer and never committed, to `published-packages.md`; the load's use of it, to
+  the release handbook.
+- D2: the inventory's object name, write, read-back, content type and metadata, to
+  `deployment-state` ("A load stores a build and its inventory") and the release handbook.
+- D3: that the deployer derives a release's record by the record transform and checks it
+  with `check-release-bom`, to `published-packages.md`, "The bill of materials", and the
+  handbook's deployer section.
+- D4: the stages, the build record and `make load`'s interface, to `deployment-state` ("A
+  load stores a build and its inventory") and the release handbook, "Loading a release
+  candidate".
+- D5: the declared `SOURCE_DATE_EPOCH` and its check, to `deployment-state` ("Wheels build
+  with a pinned backend"), `python-version.md`, "Build requirements", and
+  `packaging-checks.md`.
+- D6: the `file` kind, to `published-packages.md`'s statement of layout 2.
+- D7: no permanent destination — it sets this change's scope and cadence.
+- D8: `AR_PREFIX`'s default, to the release handbook.
+- D9: what counts as uncommitted and its names, to `deployment-state` ("An uncommitted build
+  is loadable and marked") and `ARCHITECTURE.md`'s Terms.
+- D10: the wheelhouse label's check in the load, to `images.md`.
+- D11: the checks over layouts 1 and 2, `check-release-bom`'s declaration rule and the exit
+  contract, to `deployment-state` and `published-packages.md`, "The release record"; that
+  release facts come only from this repository and never need cloud state, to
+  `ARCHITECTURE.md`'s release description.
+- D12: the version check on every load, to `package-versions.md`, "The version check".
+- D13: `podLabels` and `global.podLabels`, to `deployment-state` ("Every chart takes a
+  pod-labels value"), `helm-charts.md` and `chart-render-tests.md`; the `pullPolicy`
+  statement to the release handbook.
+- D14: the removal of `load-candidate` and its store, to the release handbook and
+  `packaging-checks.md` (the enumeration rule); the change index's unowned row leaves.
+- D15: no permanent destination — it orders this change's implementation.
+- D16: which checks need the packing build and how CI tests packing, to
+  `chart-render-tests.md` and `static-configuration-tests.md`'s `HELM_REQUIRED` cases, and
+  `.helm-version`'s role beside `helm-build.json` to `package-versions.md`.
+- D17: that a bare tag names an environment's latest load, of any build, and is no build's
+  own name, to `ARCHITECTURE.md`'s Terms (*bare tag*), as a candidate for `releasing.md`.
