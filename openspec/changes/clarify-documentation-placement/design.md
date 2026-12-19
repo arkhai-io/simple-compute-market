@@ -185,10 +185,11 @@ Decided by the owner, relayed by the coordinator.
 
 `openspec/README.md`'s "Documentation placement" is the one home of the placement
 table and gains "What a capability is": a capability is a cohesive set of promises
-this market makes to one identified caller, operator, or consuming component, its
-boundary following the behaviour and invariants a reader must understand together; a
-service may implement several, and one may span services; a promise other
-capabilities rely on through a defined interface has a home of its own. Its ownership
+this market makes to its identified callers, operators, or consuming components.
+Its boundary follows the behavior and invariants a reader must understand together.
+One service may implement several capabilities, and one capability may span services.
+A shared invariant that several capabilities rely on through a defined interface
+can form one capability of its own. Its ownership
 rows, each with its pilot as example:
 
 | Statement | Owner |
@@ -197,7 +198,8 @@ rows, each with its pilot as example:
 | What an authenticated principal or account may do on a product's route | The capability owning the route, as the registry's write rule is `registry-discovery`'s |
 | An end-to-end scenario's description and the evidence it collects | The product capability it proves, in its `testing.md`; a scenario serving several is described once, each linking the observations proving its requirements |
 | A shared runner, lane, stage, double or control contract | `test-compatibility` |
-| A setting's type, default, precedence and refusals | The capability's `configuration.md` |
+| Observable configuration behavior, including required defaults and refusals | The capability's `spec.md` owns the requirement and its acceptance scenarios. |
+| How accepted settings are represented, with defaults, precedence and refusals applicable to those settings | The capability's `configuration.md` is the configuration reference. It cites the requirement for observable behavior and gives the exact settings a reader needs. |
 | An operator's or developer's task using a setting | The operator handbook, or the validation runbook |
 
 The reach axis of `ARCHITECTURE.md`'s two-axis table — one capability, several
@@ -223,8 +225,8 @@ What each copy keeps:
 - `ARCHITECTURE.md` keeps "What this document holds", the heading `AGENTS.md` and
   `openspec/README.md` cite, stating its own criterion — it describes, and what it
   describes spans capabilities; it says at most a sentence of one capability's material
-  and links it; an endpoint, a field list, a state table or a configuration key's
-  meaning is a capability's contract or guidance however many capabilities read it; and
+  and links it. Observable behavior stays in the owning specification. A capability's
+  configuration reference explains the settings that instantiate its contract; and
   a rule holding in any repository that decides one of this market's boundaries stays
   in the engineering guidance, the boundary it produces described here — and links the
   placement table for the rest.
@@ -236,12 +238,13 @@ documentation placement rather than of the market's vocabulary in `ARCHITECTURE.
 This follows from `terms.md`, "One home per term", and `documentation.md`'s one kind of
 material per document. Decided by the owner, relayed by the coordinator.
 
-### D6 — A procedure repeats what its reader needs to act; the reference keeps the contract
+### D6 — Procedures use settings, and configuration references explain the contract
 
 `documentation.md` states, in neutral terms: a procedure may repeat a setting's name, an
 example in the form its reader writes, and a value a step computes with, each linking
-the reference; it does not restate the reference's types, defaults, precedence or
-refusals, and the reference does not restate the procedure's steps. This repository's
+the reference. The reference gives types, defaults, precedence, and refusals for
+the settings, citing the specification that owns the observable requirement. The
+handbook owns the procedure and its steps. This repository's
 instance is move 4: the handbook keeps the chart values' YAML, "its
 `max_lifetime_seconds`, 3600 when unstated" in the rotation step, the check that the
 descriptor lists the issuer, and the `Recreate` and `helm rollback` recovery, and links
@@ -250,7 +253,8 @@ the property that makes rotation procedural — the registry trusts exactly the 
 configuration lists, so rotating and removing a key are edits to that list — and links
 the handbook's "Registry account issuers". This follows from the owner's direction that
 a document may repeat an actionable configuration example while the owning reference
-keeps defaults and validation. Decided by the owner, relayed by the coordinator.
+gives applicable defaults and validation rules by reference to the specification.
+The design review clarified which file owns the contract.
 
 ### D7 — Each move carries a fragment map, and its citations resolve
 
