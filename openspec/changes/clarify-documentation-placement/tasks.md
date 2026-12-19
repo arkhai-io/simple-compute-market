@@ -16,7 +16,7 @@ wrong, a description's two forms, and what a procedure may repeat from a
 configuration reference (D2, D6). Touches `docs/guidance/engineering/documentation.md`
 alone.
 
-- [ ] 1.1 Rewrite `documentation.md`, "A document holds one kind of material" (D2): three
+- [x] 1.1 Rewrite `documentation.md`, "A document holds one kind of material" (D2): three
   kinds, placed by what would make a statement wrong — a description of the system,
   wrong if the system were otherwise, as its contract (what a component promises a
   caller, operator or consuming component: operations, states, identifiers, errors,
@@ -37,18 +37,29 @@ alone.
   `grep -n "written once, as narrative" docs/guidance/engineering/documentation.md`
   and `grep -n "each whole, rather than cut into the rules each step touches"
   docs/guidance/engineering/documentation.md` each find the line.
-- [ ] 1.2 Add to the same section, in neutral terms, what a procedure may repeat (D6): a
+  Done: written to the plan rather than from `placement-rules.patch`, whose wording
+  drops "written once, as narrative" and "each whole…", and whose example paraphrases
+  rather than giving D2's four statements. The two greps find lines 36 and 42; the
+  section names no repository, tool or path. Heading unchanged.
+- [x] 1.2 Add to the same section, in neutral terms, what a procedure may repeat (D6): a
   setting's name, an example in the form its reader writes, and a value a step computes
   with, each linking the reference; the reference gives the settings' types, defaults,
   precedence and refusals, citing the contract that owns the observable requirement; the
   handbook owns the procedure and its steps. Verify: the paragraph names no setting,
   file or tool of this repository.
-- [ ] 1.3 Verification point. No suite proves prose: `make check-guidance` passes (the
+  Done: the section's last paragraph, which also says what a configuration reference
+  is, since the engineering layer defines it nowhere else; it names no setting, file or
+  tool.
+- [x] 1.3 Verification point. No suite proves prose: `make check-guidance` passes (the
   file's tags stay `[engineering, documentation]`, and it links only engineering
   guidance), and `make check-doc-citations CHANGE=clarify-documentation-placement`
   passes. `change-workflow run pre-commit clarify-documentation-placement` reports no
   failure.
   End-to-end: none — no scenario exercises documentation, and none is owed.
+  Done: `make check-guidance` OK (tags unchanged, no higher-layer link); `make
+  check-doc-citations CHANGE=…` OK; `change-workflow run pre-commit` passed, exit 0
+  (strict validation with no deltas, `make check-repository` included). Fresh-context
+  check: no breach. End-to-end confirmed: none.
 
 ## 2. The placement table, the capability test, and the bounded exception
 

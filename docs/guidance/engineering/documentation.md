@@ -22,24 +22,38 @@ is wrong is corrected in place.
 ## A document holds one kind of material
 
 A repository's permanent documents hold three kinds of material, and each document
-holds one:
+holds one. A statement is placed by what would make it wrong:
 
-- **A description of the system** — what it is and why: its shape, the authorities
-  over its state, its vocabulary, its flows, and its topology. Everyone who works on
-  the system reads it, so it is written once, as narrative, and the rules and
-  procedures that rest on it link it rather than repeat it.
+- **A description of the system** — wrong if the system were otherwise. It takes two
+  forms, each in documents of its own:
+  - **The contract** — what a component promises whoever relies on it, a caller, an
+    operator or a consuming component: its operations, states, identifiers, errors,
+    defaults and refusals, each with a case that shows it holds. It is normative: where
+    the system differs from it, the system is wrong.
+  - **The explanation** — what the system is and why: its shape, the authorities over
+    its state, its vocabulary, its flows, its topology, and the reasons its boundaries
+    are where they are. Everyone who works on the system reads it, so it is
+    written once, as narrative, and links the contract rather than restating it.
 - **Rules for work** — what a change must produce or satisfy, wrong if a change's
-  work product were otherwise. Each is stated once, in a document of rules, linking
-  the description it rests on.
+  code, tests or documents were otherwise. Each is stated once, in a document of
+  rules, linking the description it rests on.
 - **Procedures** — what a person does or types: deploying, releasing, recovering.
-  They are kept in handbooks, apart from the description and the rules, each whole,
-  rather than cut into the rules each step touches.
+  They are kept in handbooks, apart from the description and the rules,
+  each whole, rather than cut into the rules each step touches.
 
-For example, "the billing service owns the ledger, and other services read it
-through the billing service's API" describes the system; "a new service reads the
-ledger only through the billing service's API" is a rule; "to rebuild the ledger
-after a restore, stop the billing service and run its replay command" is a
-procedure, kept in the operator's handbook.
+The rules and procedures that rest on a description link it rather than repeat it.
+For example, "the billing service refuses a ledger write from any other service" is
+its contract; "the billing service owns the ledger, so one service orders every
+write to it" explains it; "a new service reads the ledger only through the billing
+service's API" is a rule; "to rebuild the ledger after a restore, stop the billing
+service and run its replay command" is a procedure, kept in the operator's handbook.
+
+A procedure may repeat a setting's name, an example in the form its reader writes,
+and a value one of its steps computes with, each linking the configuration reference,
+the description of the settings a component accepts. The reference gives the
+settings' types, defaults, precedence and refusals, citing the contract that owns the
+behaviour a reader observes; the handbook owns the procedure and its steps, and the
+reference links it rather than restating them.
 
 ## Provenance lives in version control
 
