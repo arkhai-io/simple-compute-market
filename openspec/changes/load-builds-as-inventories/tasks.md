@@ -8,8 +8,20 @@ exit contract `make` can deliver, and the first real load as the load section's 
 task (D11, D15). The owner also took up the refusal of a chart version spanning both
 layouts (D11).
 
+Replanned 2026-12-20 against D1–D31. Round 1's triage had returned the change to design
+(`reviews/35-implementation.triage.md` and `reviews/37-implementation-owner.triage.md`),
+and design review 60's triage advanced it (`reviews/60-design.triage.md`).
+
+- Sections 1 and 2 stand as round 1 implemented them. Correction notes mark where the
+  tool wheel moves their code.
+- Sections 3 and 4 are replanned, and 3a, 3b and 4a are added, in D30's order:
+  - 3, 3a and 3b are the wheel, and this repository onto it;
+  - 4 and 4a are the load.
+- The closeout keeps section 5 and its task numbers.
+
 - **External inputs, ready.** The packing image is published, and the deployer supplies
-  it as `HELM_PACK_IMAGE`. The wheels repository and the inventory bucket exist.
+  it as `HELM_PACK_IMAGE`. The wheels repository and the inventory bucket exist. The tool
+  wheel needs none: it is built here and distributed nowhere (D22).
 - **Gate.** A load into a real environment is an external mutation. It runs only under a
   session mode the owner grants, never into pre-production or production. Its parameters
   (the destination and `HELM_PACK_IMAGE`) are supplied in the running session's
@@ -265,6 +277,11 @@ Files:
   registry URL; malformed digests; a malformed and a missing `arkhai:inventory`; an
   inventory naming one; `arkhai:uncommitted`'s values; layout 1's header kept. The
   unknown-layout case now uses `3`.
+
+  Correction (replanned against D18, D25, D29): the layout-2 reader moves into the tool
+  wheel. Section 3 (3.2) writes it there under a profile, with D28's fixes. 3a.1
+  replaces this reader with a dispatch to the wheel's `parse`, keeps the layout-1 reader
+  here, and moves the layout-2 cases out of `scripts/tests`.
 - [x] 2.2 The checks of a chart package read its members (D16, "The chart is packed only
   by the declared packing build"):
   - `git check-ignore -z --stdin` runs over the package's member paths, mapped under
@@ -311,6 +328,11 @@ Files:
   - the content digest of a fixed package is pinned by value
     (`ed1afd50…`), shared by archives differing in order and metadata;
   - `git_ignored_members` judges by name, and is refused outside a repository.
+
+  Correction (replanned against D18, D19, D25): `read_chart_package` and
+  `git_ignored_members` move into the wheel, as `read_chart_package(path, ignored=)` and
+  `build_inventory.git.ignored_under(chart_dir)` (3.4). 3a.1 re-points their callers.
+  The content digest stays here, over the package's `members`.
 - [x] 2.3 `check_release_versions.py` takes its subject as `PACKAGE=`, the chart package,
   with the wheelhouse in `.dist`, or as `TAG=`, that tag's record. It never packs (D11).
   - It reads every other `marketplace-v*` record in layout 1 or 2.
@@ -359,6 +381,8 @@ Files:
 
   The existing cases now pass a package, at version 0.2.0 where the record's chart is
   not their subject.
+
+  Correction (D28, 35 F2): a refused run names every tag it compared as well (3a.3).
 - [x] 2.4 Until section 4 removes it, `load_candidate.py` keeps the load working on the
   check's new subject. It runs `make dist-helm` before the version check and passes that
   package as `PACKAGE=`, since every record a checkout holds today is layout 1. Its unit
@@ -371,6 +395,9 @@ Files:
   identity is the content digest, the two packings agree. Section 4 retires both. Unit
   tests in `test_load_candidate.py` assert the order and the parameter, and that the
   failing check's command is named.
+
+  Correction (D1, D14): 3b.3 makes `dist-helm` pack through the declared build. 4a.3
+  removes `load_candidate.py` with `load-candidate`.
 - [x] 2.5 `check_release_record.py` accepts a layout-2 record ("A marketplace release is
   recorded by a tagged commit on its release branch"). It refuses:
   - an inventory;
@@ -503,6 +530,9 @@ Files:
   `python-version.md` says so. A reviewer may judge whether the export should be
   scoped to the wheel targets instead. Under layout 2 the chart's package SHA-256 does
   see member times, but the packing build sets its own `SOURCE_DATE_EPOCH` (D1).
+
+  Correction (D27, 37 O1): 3a.4 moves the literal to `.source-date-epoch`. Every Makefile,
+  and `check-build-requirements`, then reads it from there.
 - [x] 2.10 A release-tooling test builds `tools/injected-time`'s wheel through its
   target, once with `SOURCE_DATE_EPOCH=0` in the outer environment and once without the
   variable, and asserts one SHA-256 ("The environment sets another timestamp", D5). It
@@ -562,6 +592,10 @@ Files:
   The new exit-contract requirement is not linked from `published-packages.md`: its
   anchor exists only once the archive merges the delta. Closeout's promotion may add
   the link.
+
+  Correction (D23, D28, D31): layout 2's full statement moves to the wheel's README
+  (3.7). `published-packages.md` keeps this repository's instance, citing the README,
+  and describes layout 1 only by its pointer to `marketplace-v0.5.0` (3a.5).
 - [x] 2.12 Verification. These are unit tests, with the static configuration tests
   among them:
   - `make test-release-tooling` passes;
@@ -617,6 +651,12 @@ Files:
   - The release checks' `RELEASE_CHECKS` block at the top of the root Makefile is where
     `inventory` and `load` join for section 4's single stdout line (4.3, 4.6).
 
+  Correction (replanned 2026-12-20): this handoff names the plan before its redesign. Its
+  targets are now:
+  - 3.2's packing, 3.3's removals and 3.4's re-aimed cases: 3b;
+  - 3.5's `load-build`: 4.1;
+  - 4.3's and 4.6's single stdout line: 4a.2 and 4a.5.
+
   Returned to design by round 1's triage (`reviews/35-implementation.triage.md`), on the
   owner's word: the layout reader, the record transform, the content digest and the
   package member checks become a tool wheel in this change, published alongside the
@@ -640,182 +680,593 @@ Files:
     a pointer to `published-packages.md` at `marketplace-v0.5.0`; the layout-1 reader kept
     in this repository, out of the wheel, for the version check.
 
-## 3. The chart packed by the declared build, and the build a load records
+  Planned on 2026-12-20:
+  - 79.1: 3.2 and 3.5, and 3a.2;
+  - 35 F1: 3.2, and 3a.1;
+  - 35 F2: 3a.3;
+  - O1: 3a.4;
+  - O3: 3.7 and 3a.5;
+  - O2: 5.10.
 
-Delivers R5's packing and R2's dirty marking. It implements:
+## 3. The tool wheel's core
 
-- D1: the packing build, `HELM_PACK_IMAGE`, `helm/helm-build.json` and the build check;
-- D4's `load-build`, and the build record with its destination;
-- D9, D10 and D12;
-- D16: the unit tests of the `docker run` contract, the real-Helm cases re-aimed, and the
-  stand-in packing image.
+Replanned against the reviewed design (D18–D31). This section's earlier plan, the chart's
+packing and `load-build`, is now sections 3b and 4.
 
-Requirements: "The chart is packed only by the declared packing build", and "An
-uncommitted build is loadable and marked" (its naming).
+Delivers R8's core. That is the standalone component `arkhai-build-inventory`, holding:
+
+- the layout-2 reader under a profile, with D28's dirty-name rule and full-string
+  matching;
+- the deterministic writer, the record transform and `Names`;
+- the chart package's member checks and the `git` helper;
+- layout 2's vectors and the README.
+
+It implements:
+
+- D18 and D19, except the packing contract, which is 3b's;
+- D20, D22, D24 and D26;
+- D23's README and vectors;
+- D28's 79.1 and 35 F1 in the wheel;
+- D29's suite and structure test.
+
+Requirements (`build-inventory`):
+
+- "The tool wheel stands alone, and its core is pure";
+- "Layout 2 is read under a repository's profile";
+- "The wheel writes an inventory and derives a record";
+- "A chart package is judged by its own members";
+- "Test vectors hold every reader to the layout", for its layout-2 documents.
 
 Files:
 
+- new `tools/build-inventory/`: `pyproject.toml`, `LICENSE`, `README.md`, `Makefile` and
+  `uv.lock`;
+- its package `tools/build-inventory/src/build_inventory/`, holding the core's modules
+  and `git.py`;
+- its vectors under `tools/build-inventory/src/build_inventory/vectors/layout-2/`:
+  `manifest.json`, `valid/` and `refused/`;
+- its tests, under `tools/build-inventory/tests/`:
+  - `unit/`, `test_structure.py` and `test_vectors.py` among them;
+  - `integration/`, for the `git` helper;
+- the root `Makefile` (`test-build-inventory`, in `make test`), and
+  `.github/workflows/tests.yml`'s matrix;
+- `tools/README.md` and `docs/guidance/repository/package-layers.md`.
+
+- [ ] 3.1 The component's frame (D20, D22, D26). It is laid out as
+  `tools/injected-time/` is.
+  - `pyproject.toml`:
+    - distribution `arkhai-build-inventory`, version `0.1.0`, license MIT;
+    - `requires-python = ">=3.10"` and `dependencies = []`;
+    - a `dev` group of `mypy` and `pytest` alone;
+    - Hatchling, with `packages = ["src/build_inventory"]`.
+  - `LICENSE`, MIT.
+  - A `Makefile`:
+    - its targets are `build` (into `DIST_DIR`, `dist/` by default), `test`, `test-unit`
+      and `typecheck` (`mypy src --strict`);
+    - it exports `UV_PYTHON`, `UV_BUILD_CONSTRAINT` and `SOURCE_DATE_EPOCH` as every
+      Makefile running `uv build` does today, and 3a.4 moves the last to
+      `.source-date-epoch`.
+  - Its lock, written by `make lock PROJECTS=tools/build-inventory`.
+  - The root `test-build-inventory`, which runs its `make test`. It joins `make test`,
+    and `tests.yml`'s matrix beside `test-injected-time`.
+  - None of these: a root `dist-` target, an entry in `make dist`, in `make
+    dist-release` or in `manifests/release-components.json`, or a target pushing it (D20,
+    D22).
+
+  `make check-packaging` passes with the new project. Its project-layout, lock and
+  build-requirements checks are among the checks it runs.
+- [ ] 3.2 The layout-2 reader, `parse(data, profile, source=)`, under `Profile(subject,
+  vcs, oci_namespace, npm_group, platforms)` (D19, "Layout 2 is read under a repository's
+  profile"), as `design.md`'s "Layout 2" states it:
+  - It returns a `Bom`: its layout, its version (none for an inventory), its source
+    revision, whether it is uncommitted, a record's inventory digest, its own digest,
+    `revision_name` and `is_inventory`.
+  - Each of its `Component`s gives its kind, name, version and identity. It also gives
+    an image's `tag` and a wheel's `file_name`, each none for the other kinds.
+  - Otherwise it raises `BomRefused`, listing every `Refusal(code, where, message)` at
+    once.
+  - It matches every field and purl whole (`fullmatch`, 35 F1).
+  - The dirty-name rule: a tag and a chart version follow `arkhai:uncommitted` exactly.
+    A committed document's chart version carrying `-dirty` at all is refused (79.1, D28).
+  - A wheel's `file_name` follows layout 2's grammar, its version the component's own.
+
+  It ports the layout-2 rules round 1 wrote in `scripts/release_bom.py` (2.1) under the
+  profile, and imports nothing from `scripts/`. Unit tests over documents the tests
+  build, every scenario of the requirement among them:
+  - a committed document naming a dirty image tag, or a dirty chart version, refused
+    with `dirty-name`;
+  - a wheel's file name naming another version;
+  - a deployer locating a wheel;
+  - a field ending in a newline, on `arkhai:inventory`, a hash and a purl;
+  - several problems, refused at once;
+  - each key a kind does not admit;
+  - a registry URL;
+  - a subject, vcs link, namespace, group or platform other than the profile's.
+- [ ] 3.3 The writer, the transform and `Names` (D19, D24, "The wheel writes an inventory
+  and derives a record"):
+  - `write_inventory(profile, source_revision=, uncommitted=, components=)`:
+    - it takes `Wheel`, `Image` (with `development=`), `Chart`, `Binary`, `File` and
+      `Npm`;
+    - it names each image's tag, and an uncommitted chart's version, through `Names`;
+    - it writes in D19's form: keys in the normative example's order, components sorted
+      by bom-ref, `indent=2`, and a final newline.
+  - `record_from_inventory(data, profile, semver=)` refuses a document that is no
+    inventory. Otherwise it drops every `dev-image`, sets the subject's version, and
+    appends `arkhai:inventory`, in the writer's form.
+  - `Names(source_revision, uncommitted)` gives `revision`, `image_tag` and
+    `chart_version`.
+
+  Unit tests:
+  - the same components in another order give the same bytes ("One build is written
+    twice");
+  - what the writer writes parses, clean and dirty;
+  - for its components, the writer writes the fields and values of `design.md`'s
+    normative inventory, its placeholders filled;
+  - a record derived from an inventory holding a `dev-image` ("A record is derived from
+    an inventory");
+  - a record offered to the transform ("A record is offered to the transform");
+  - `Names`, clean and dirty, a `<rev9>` of digits among them.
+- [ ] 3.4 The chart package's member checks, and the `git` helper (D18, D19, "A chart
+  package is judged by its own members"):
+  - `read_chart_package(path, ignored=)` returns the package's name, version, SHA-256 and
+    members, from the file alone. As 2.2's checks do, it refuses:
+    - a path stored twice;
+    - members outside one top-level directory;
+    - a `Chart.yaml` with no name or version;
+    - a file that is not a gzipped tar;
+    - a member path `ignored` names.
+  - `build_inventory.git.ignored_under(chart_dir)` returns the `ignored` callable. It
+    runs `git check-ignore -z --stdin` in the chart's directory over the member paths.
+    Exit 1 is a pass, and any other failure is refused.
+
+  Unit tests over package tarballs the tests write, through the `ignored` seam:
+  - each refusal;
+  - the members and the SHA-256, by value.
+
+  External-process integration tests with `git`, in a scratch repository:
+  - a member path Git ignores is refused and named ("A package stores a path Git
+    ignores");
+  - an ignored file the package does not store passes ("A file is ignored on disk but not
+    packaged");
+  - a tracked file an ignore rule matches passes;
+  - a chart directory outside any repository is refused.
+- [ ] 3.5 Layout 2's vectors (D18, D23, "Test vectors hold every reader to the layout").
+  They are package data under
+  `tools/build-inventory/src/build_inventory/vectors/layout-2/`:
+  - `manifest.json` states the profile, under D19's field names, and every case. Each
+    case names its file. A refused case also names its refusals by code and `where`,
+    never by message.
+  - `valid/` holds an inventory and a record, clean and dirty, with every kind.
+  - `refused/` holds a case for every refusal code the reader makes. D28's committed
+    dirty image tag, its committed dirty chart version, and the trailing newlines are
+    among them.
+
+  `test_vectors.py`, a unit test:
+  - reads the manifest through `importlib.resources.files("build_inventory") / "vectors" /
+    "layout-2"`;
+  - runs every case through `parse`;
+  - fails, naming the code, when a refusal code the reader can make has no case ("The
+    reader gains a refusal").
+
+  3b.1 adds the packing cases to the set.
+- [ ] 3.6 The structure test, `tests/unit/test_structure.py` (D29, "The tool wheel stands
+  alone, and its core is pure"). It holds:
+  - every module imports only the standard library and its own package;
+  - no core module imports `subprocess` or `build_inventory.git`, nor
+    `build_inventory.packing` once 3b.2 adds it, and a failure names the module ("The
+    core gains a subprocess call");
+  - the core imported in a fresh interpreter where importing `subprocess` fails still
+    parses a vector, so no process can start ("A document is read by a consumer with no
+    Git or Docker");
+  - the wheel `make build` writes carries every file under `build_inventory/vectors/`,
+    each manifest among them, and a missing one is named ("A vector is left out of the
+    built wheel");
+  - with that wheel alone on `sys.path`, in a fresh interpreter, `importlib.resources`
+    reads the manifest and every case it names ("The built wheel is installed with no
+    checkout").
+
+  The two built-wheel cases are external-process integration with `uv`, as
+  `scripts/tests/test_wheel_timestamp.py` is. The rest are unit tests.
+- [ ] 3.7 Documentation, beside the behaviour:
+  - The wheel's `README.md`, the component's interface (D23). It states:
+    - layout 2 whole: the document; the subject, the inventory and the record; the
+      kinds' table; the normative inventory; the dirty-name rule; a wheel's file name;
+      and the record transform;
+    - the profile, and the operations of D19 with the refusals' codes;
+    - the writer's form;
+    - the vectors, and how an adopter in another language runs them;
+    - the wheel's version, apart from the layout's number (D26).
+
+    The packing contract is 3b's.
+  - `tools/README.md`, "Standalone infrastructure components", gains a `build-inventory/`
+    entry (D20, D22, D29), saying:
+    - what the wheel holds, and that its README is its interface and `build-inventory`
+      its specification;
+    - that it is built here, by its `make build`;
+    - that it is no release component, which this repository distributes nowhere;
+    - that the tools are to move to a repository of their own, which publishes them;
+    - its tests, and `make test-build-inventory`.
+  - `package-layers.md`'s paragraph on standalone components names it with its
+    specification.
+
+  Each links `openspec/specs/build-inventory/spec.md`, the file the delta creates, which
+  the citation check resolves.
+- [ ] 3.8 Verification:
+  - `make test-build-inventory` passes. That is `mypy --strict`, the unit tests with the
+    vectors and the structure test, and the `git` helper's external-process integration
+    tests.
+  - A test that 3.2–3.6 names covers each scenario of `build-inventory`'s first four
+    requirements, and of its vectors requirement except the packing cases.
+  - `make check-packaging` passes.
+  - `make test-release-tooling` still passes, since nothing in `scripts/` uses the wheel
+    yet.
+
+  End-to-end: none exercises the wheel, and none is owed, since the pipeline's lanes write
+  no inventory.
+  Owed by validation (ci tests.yml): job `test · test-build-inventory` ran the wheel's
+  `make test` and passed.
+
+## 3a. This repository's release checks on the tool wheel
+
+Delivers this repository onto the wheel. It implements:
+
+- D11's dispatch, D21 and D25;
+- D27's `.source-date-epoch`;
+- D28's 35 F1 in the layout-1 reader, 35 F2, and 79.1 through the record checks;
+- D29's tests kept here;
+- D23's and D31's documents.
+
+Requirements (`deployment-state`):
+
+- "A release check is an offline command with one exit contract": the checks run under
+  plain `python3`, through the wheel's source;
+- "A version changes when its contents change": every tag compared, on a refusal as on a
+  pass;
+- "Wheels build with a pinned backend": `.source-date-epoch`;
+- "The release bill of materials holds content identities only": the profile and the
+  dirty names;
+- "A marketplace release is recorded by a tagged commit on its release branch".
+
+Files:
+
+- under `scripts/`: `release_bom.py`, `check_release_versions.py`,
+  `check_release_record.py`, `check_release_bom.py`, `chart_content_digest.py` and
+  `check_build_requirements.py`;
+- under `scripts/tests/`: `release_bom_fixtures.py`, `test_release_bom.py`,
+  `test_check_release_versions.py`, `test_check_release_record.py`,
+  `test_check_release_bom.py`, `test_chart_content_digest.py`,
+  `test_release_check_commands.py` and `test_check_build_requirements.py`;
+- new `.source-date-epoch`, and every Makefile that runs `uv build`,
+  `tools/build-inventory/Makefile` among them;
+- under `docs/guidance/repository/`: `published-packages.md`, `package-versions.md`,
+  `python-version.md` and `packaging-checks.md`;
+- `docs/development/ARCHITECTURE.md`.
+
+- [ ] 3a.1 `release_bom.py` reads through the wheel (D11, D21, D25):
+  - It puts `tools/build-inventory/src` on `sys.path`, beside its own directory, as the
+    scripts already reach each other.
+  - It holds this repository's `Profile`, with D19's values.
+  - `parse` dispatches on `arkhai:bom-layout`:
+    - `2` goes to the wheel's `parse`, under the profile;
+    - `1` goes to the layout-1 reader kept here;
+    - any other layout is refused.
+  - The layout-1 reader:
+    - is frozen;
+    - builds the wheel's `Bom` and `Component`;
+    - copies the field checks it needs rather than importing the wheel's private
+      helpers;
+    - now matches every field whole (35 F1).
+  - The content digest is `dirhash` over `read_chart_package(...).members`, and
+    `files_digest` stays.
+  - Removed: its layout-2 `_Reader` rules, its `read_chart_package`,
+    `git_ignored_members` and the archive helpers the wheel replaces. Their callers use
+    the wheel's `read_chart_package` with `ignored_under`.
+
+  Unit tests in `test_release_bom.py`:
+  - the layout-1 reader's cases, a trailing newline on a layout-1 field among them;
+  - the dispatch: a layout-2 document refused by the wheel's code and `where`, and layout
+    `3` refused;
+  - the content digest of the fixed package, by value, unchanged (`ed1afd50…`).
+
+  The layout-2 cases and the package-archive cases leave `scripts/tests`, since they are
+  the wheel's (D29). The real-Helm cases stay, for 3b.4.
+- [ ] 3a.2 The checks run over the dispatch (D11, D28):
+  - `check_release_versions.py`, `check_release_record.py`, `check_release_bom.py` and
+    `chart_content_digest.py` read documents through `release_bom.parse`, and packages
+    through the wheel's `read_chart_package`.
+  - The fixtures build layout-2 documents with the wheel's `write_inventory` and
+    `record_from_inventory`, in place of `release_bom_fixtures.py`'s own layout-2 builders
+    and its `record_transform`.
+  - Each refusal of the wheel's reader reaches stderr naming its `where`.
+
+  Every existing test in the four checks' suites passes. New tests, against real git in a
+  scratch repository as the suites' cases are:
+  - `check-release-record` and `check-release-bom` refuse a committed record naming a dirty
+    image tag, and one naming a dirty chart version, naming each component ("A committed
+    record names dirty artifacts", 79.1);
+  - `test_release_check_commands.py` runs each check with `PYTHONPATH` unset, so the
+    wheel is reached only through its source in the checkout.
+- [ ] 3a.3 A refused `check-release-versions` names every tag it compared, on one more
+  stderr line (D28, 35 F2). A test in `test_check_release_versions.py` covers a wheel that
+  matches one earlier record and conflicts with another ("One earlier record matches and
+  another conflicts").
+- [ ] 3a.4 The wheels' timestamp is read from `.source-date-epoch` (D27, O1):
+  - The root file `.source-date-epoch` holds `1580601600`.
+  - Every Makefile that runs `uv build` exports it with D27's line, by its own relative
+    path, in place of 2.9's literal. The wheel's Makefile is among them.
+  - `check_build_requirements.py` reads the value from the file. It refuses:
+    - a Makefile running `uv build` that does not export it from `.source-date-epoch`, a
+      literal included ("A Makefile builds a wheel without the timestamp");
+    - a file holding anything but a non-negative integer.
+
+  Unit tests in `test_check_build_requirements.py`: a literal export, a missing export,
+  and a file holding `-1`, `abc`, or nothing. `test_wheel_timestamp.py` still passes,
+  with the SHA-256 `cb110a97…`, so no wheel's bytes change.
+- [ ] 3a.5 Documentation, beside the behaviour:
+  - `published-packages.md`:
+    - Its opening: nothing in the marketplace release components reaches a public channel
+      but the bytes a deployment validated (D31).
+    - "The bill of materials":
+      - layout 2 as the wheel's README and vectors define it, cited (D23);
+      - this repository's instance: its profile's values (D19), and that it declares no
+        file (D6);
+      - layout 1 only by the plain-text pointer `git show
+        marketplace-v0.5.0:docs/guidance/repository/published-packages.md`, its full
+        description removed (D23, O3);
+      - the transform as the wheel's function, and no command here applying it (D3,
+        D24);
+      - that the layout-1 reader, the content digest and the dispatch stay here (D25).
+    - "Layout 2": reduced to this repository's use. It states the dirty-name rule the
+      reader now holds (D28).
+    - "The release record": the checks run under the host's plain `python3`, importing
+      the wheel's source, offline, with nothing built or installed first. It says why
+      `packaging.md`'s rule for consuming internal packages as built artifacts does not
+      reach `scripts/` (D21).
+  - `package-versions.md`, "The version check": a refusal names every tag compared
+    (D28), and layout 1's content digest is computed here, over the package's members
+    (D25).
+  - `python-version.md`, "Build requirements": `.source-date-epoch`, beside the backend
+    pin (D27).
+  - `packaging-checks.md`, "Checks": the `check-build-requirements` row reads the
+    timestamp from the file (D27).
+  - `ARCHITECTURE.md`, "Build, packaging, and initialization": the public-channel
+    sentence is scoped to the marketplace release components (D31).
+- [ ] 3a.6 Verification. These are unit tests, and external-process integration tests
+  with `git`, `make` and `uv`:
+  - `make test-release-tooling` passes;
+  - `make test-build-inventory` passes;
+  - `make check-packaging` passes, `check-build-requirements` among its checks;
+  - `make check-release-record` and `make check-release-versions` pass with
+    `TAG=marketplace-v0.5.0` and with `TAG=marketplace-v0.4.0`, over their layout-1
+    records;
+  - `make check-release-bom BOM=` passes over `marketplace-v0.5.0`'s record written to a
+    file.
+
+  End-to-end: none exercises the checks, and none is owed. They read records, packages
+  and git, and the pipeline runs no release check.
+
+## 3b. The packing contract
+
+Delivers R5's packing. It implements:
+
+- D1;
+- D16;
+- D18's and D19's packing contract;
+- D29's packing tests.
+
+Requirements:
+
+- `build-inventory`: "The packing contract is the wheel's", and "Test vectors hold every
+  reader to the layout" for its reports and argument lists;
+- `deployment-state`: "The chart is packed only by the declared packing build". The
+  load's use of the packing is section 4's.
+
+Files:
+
+- in the wheel: the core's packing build check, new
+  `packing.py` in `src/build_inventory/`, the packing vectors under
+  `vectors/layout-2/`, its tests, and its `README.md`;
 - new `helm/helm-build.json`, and `helm/.helmignore`;
-- new `pack_chart.py` and `load.py` (its `build` step);
-- `scripts/release_bom.py`;
-- `scripts/tests/` (new `test_pack_chart.py` and `test_load_build.py`,
-  `test_release_bom.py`, and new `helm_pack_stand_in.Dockerfile`);
-- the root `Makefile` (`pack-chart`, `load-build`, `dist-helm`);
-- `.github/workflows/tests.yml`;
-- `docs/guidance/repository/package-versions.md`, `chart-render-tests.md` and
-  `static-configuration-tests.md`.
+- in `scripts/`, new `pack_chart.py`, and `release_bom.py`;
+- under `scripts/tests/`: new `test_pack_chart.py`, new `helm_pack_stand_in.Dockerfile`,
+  and `test_release_bom.py`;
+- the root `Makefile` (`pack-chart` and `dist-helm`), and `.github/workflows/tests.yml`;
+- `tools/README.md`;
+- under `docs/guidance/repository/`: `package-versions.md`, `chart-render-tests.md`,
+  `static-configuration-tests.md` and `published-packages.md`.
 
-- [ ] 3.1 `helm/helm-build.json` holds exactly D1's four fields. `helm/.helmignore` names
-  it, so no package stores it. A unit test in `test_pack_chart.py` reads the file and
-  refuses any other key.
-- [ ] 3.2 `pack_chart.py` packs through the runner seam the load's tests use
-  (D1).
-  - Before anything is built, it refuses a `HELM_PACK_IMAGE` that is absent or carries
-    no `@sha256:<64 hex>` ("The packing image is named by a tag").
-  - It runs `docker run --rm $(HELM_PACK_IMAGE) version`. It compares the report's
-    `Version`, `GitCommit`, `GitTreeState` and `GoVersion` with `helm-build.json`,
-    ignoring `KubeClientVersion`. It refuses, naming the field, on a difference or on a
-    report it cannot parse ("The packing image reports another build").
-  - It then runs D1's `docker run` exactly: `--user` the caller's uid and gid,
-    `HOME=/tmp`, `SOURCE_DATE_EPOCH=0`, `helm/` mounted read-only at `/chart`, a fresh
-    output directory at `/out`, `package /chart -d /out`, and `--version
-    <x.y.z>-dirty.g<rev9>` for an uncommitted build.
-  - It holds the emitted package to 2.2's member checks, and prints its path and
-    SHA-256.
+- [ ] 3b.1 The packing build check, in the core (D1, D19, "The packing contract is the
+  wheel's"):
+  - `PackingBuild.parse` reads exactly `version`, `commit`, `tree` and `go`, and refuses
+    any other key or a missing one.
+  - `check_report` compares an image's `helm version` report with the build field by
+    field: `Version`, `GitCommit`, `GitTreeState` and `GoVersion`, ignoring
+    `KubeClientVersion`. It refuses each differing field, naming it, and a report it
+    cannot parse.
+  - `pack_arguments` refuses an image with no `@sha256:<64 hex>`. Otherwise it gives D1's
+    `docker run` exactly, with `--version` for an uncommitted build.
 
-  Unit tests in `test_pack_chart.py`, with no Docker:
-  - the exact argument lists, the image reference followed by no `helm`;
-  - the report string `version.BuildInfo{…}`, and one variant differing in each field;
-  - an unparsable report;
-  - each refusal.
-- [ ] 3.3 `make pack-chart HELM_PACK_IMAGE=` runs 3.2 alone, for a developer (D1).
-  `make dist-helm`'s host `helm package` is retired: the target is removed, or runs
-  `pack-chart`. `release_bom.package_chart` and `pinned_helm`'s refusal of another host
-  Helm are removed with their callers. `.helm-version` stays for every other Helm
-  command (D16). A Makefile dry-run test in `test_pack_chart.py` holds `pack-chart` to
-  the script, with no host `helm package` left in a root target.
-- [ ] 3.4 The real-Helm cases in `test_release_bom.py` (under `HELM_REQUIRED=1`, with
-  `.helm-version`'s Helm) are re-aimed at the checks of a package, none depending on
-  member order (D16):
+  The vectors gain report strings and argument lists:
+  - report strings: the declared build, one per differing field, and an unparsable one;
+  - argument lists: a clean build and a dirty one.
+
+  `test_vectors.py` runs them. Unit tests:
+  - "An image reports another commit" (`GitCommit`);
+  - "An image is named by a tag";
+  - the image reference followed by no `helm`.
+- [ ] 3b.2 `build_inventory.packing.pack`, through a runner seam (D18, D19):
+  - it runs `docker run --rm <image> version` and `check_report`;
+  - only then does it run `pack_arguments`' command into a fresh output directory;
+  - it returns the package's path.
+
+  On a refusal it packs nothing. Unit tests through the seam:
+  - the commands, in order;
+  - nothing run after a build-check refusal ("An image reports another commit": `pack`
+    packs nothing);
+  - the path returned.
+
+  The structure test now holds that no core module imports `build_inventory.packing`.
+- [ ] 3b.3 This repository's packing (D1):
+  - `helm/helm-build.json` holds D1's four fields, and `helm/.helmignore` names it.
+  - `pack_chart.py` in `scripts/`, and `make pack-chart HELM_PACK_IMAGE=`:
+    - before anything else, it refuses an absent `HELM_PACK_IMAGE`, or one with no
+      digest;
+    - it reads `helm-build.json` through `PackingBuild`;
+    - it packs through `packing.pack` into `.dist/`;
+    - it holds the package to `read_chart_package` with `ignored_under`;
+    - it prints the package's path and SHA-256.
+  - `make dist-helm`'s host `helm package` is retired: the target runs `pack-chart`, so
+    its remaining callers pack through the declared build until 4a.3 removes them.
+  - `release_bom.package_chart`, `pinned_helm`'s refusal of another host Helm, and
+    `run_helm` are removed.
+  - `.helm-version` stays for every other Helm command (D16).
+
+  Tests in `test_pack_chart.py`:
+  - the script's refusals, through the seam, as unit tests;
+  - a Makefile dry-run test, a static configuration test, holding `pack-chart` and
+    `dist-helm` to the script, with no host `helm package` left in a root target.
+- [ ] 3b.4 The real-Helm cases in `test_release_bom.py` are re-aimed (D16, D29). They run
+  under `HELM_REQUIRED=1`, with `.helm-version`'s Helm, over a test-only `helm package`
+  of this repository's chart. They check it through the wheel's `read_chart_package` with
+  `ignored_under`:
   - the ignored-file check over member paths;
   - a path stored twice;
-  - `.helmignore`'s coverage;
+  - `.helmignore`'s coverage, with `helm-build.json` not stored;
   - the content digest.
 
-  Cases that compared two host packings' bytes are removed. `.helm-version`'s test
-  against `tests.yml`'s `azure/setup-helm` stays.
-- [ ] 3.5 `load.py`'s `build` step and `make load-build` (D4, D9, D10, D12):
-  - It takes `AR_PROJECT` and `AR_LOCATION` (required), `AR_PREFIX` (default
-    `$(AR_PROJECT)`, D8), `INVENTORY_BUCKET` (default `$(AR_PROJECT)-inventories`) and
-    `HELM_PACK_IMAGE`. It refuses a missing destination parameter or packing image
-    before building.
-  - It reads the tree's dirty state from `git status --porcelain --untracked-files=all`.
-  - It runs `make dist`, then the version check over the wheelhouse and over the chart
-    it packs (3.2) as `PACKAGE=`, on clean and dirty builds alike (D12).
-  - It builds the binary and every declared image and development image from that
-    wheelhouse, naming them `<name>-<rev9>[-dirty]`.
-  - It refuses an image whose `org.arkhai.wheelhouse-digest` label is not the
-    wheelhouse's digest (D10).
-  - It writes D4's build record under `.dist/`, with the destination resolved and
-    defaults applied, and an empty `pushed`.
-
-  It reads the components only from the declaration ("One declaration of release
-  components"). Unit tests in `test_load_build.py`, through the runner seam:
-  - "An untracked file is in the tree", with each kind of dirty state D9 names;
-  - the record's exact shape, clean and dirty;
-  - the dirty chart version passed to 3.2;
-  - a wheelhouse label mismatch, named;
-  - a refused wheel version stops the build;
-  - every refusal uploads nothing, since `build` writes nothing remote.
-- [ ] 3.6 The stand-in packing image is `scripts/tests/helm_pack_stand_in.Dockerfile`
+  None depends on member order. The cases that compared two host packings' bytes are
+  removed. `.helm-version`'s test against `tests.yml`'s `azure/setup-helm` stays.
+- [ ] 3b.5 The stand-in packing image, `scripts/tests/helm_pack_stand_in.Dockerfile`
   (D16):
-  - the public Helm `.helm-version` pins, downloaded and checked against its published
-    checksum;
-  - on a base pinned by digest;
-  - `helm` as its entrypoint, and no shell;
-  - runnable as any user, writing only `/tmp` and `/out`.
+  - it holds the public Helm `.helm-version` pins, downloaded and checked against its
+    published checksum;
+  - its base is pinned by digest;
+  - `helm` is its entrypoint, and it has no shell;
+  - it runs as any user, writing only `/tmp` and `/out`.
 
-  A test in `test_pack_chart.py` builds it and pushes it to a registry container it
-  starts on the runner, so it is named `<ref>@sha256:<digest>`. It then runs 3.2's real
-  path end to end:
+  A test in `test_pack_chart.py` builds the image and pushes it to a registry container
+  it starts on the runner, so it is named `<ref>@sha256:<digest>`. It then runs
+  `packing.pack`'s real path end to end:
   - against a declared build matching the stand-in's report, the package is emitted
     through the mount, owned by the caller, under `HOME=/tmp`, and a dirty build's
     package carries `--version`'s version;
   - against one that does not match, the build check refuses.
 
   It skips without Docker, except under its own gate variable, which `tests.yml`'s
-  `test-deployment-packaging` job sets beside `HELM_REQUIRED`
-  (`static-configuration-tests.md`, "How they run"). CI builds no patched Helm and
-  checks no determinism (D16).
-- [ ] 3.7 Documentation, beside the behaviour:
-  - `package-versions.md`, "The version check": the chart packed only by the declared
-    packing build through `HELM_PACK_IMAGE`, `helm-build.json`, the build check, and
-    `.helm-version`'s role beside it (D1, D16), with the subject in a load being the
-    package the load packed (D12);
-  - `chart-render-tests.md`, "The supported Helm", and `static-configuration-tests.md`,
-    "How they run": which checks need the packing build (only the packing), how CI tests
-    the packing with the stand-in, and the new gate (D16).
-- [ ] 3.8 Verification:
-  - unit tests: `make test-release-tooling` passes, with `test_pack_chart.py`,
-    `test_load_build.py` and the re-aimed `test_release_bom.py`;
-  - library integration (real Docker): 3.6's stand-in test passes locally where Docker
-    runs;
-  - with the deployer's image, `make pack-chart HELM_PACK_IMAGE=<supplied>` run twice on
-    an unchanged tree gives one SHA-256 ("An unchanged chart is packed twice"). The
-    section's notes record the SHA-256 and the image's digest, never its reference (D1);
+  `test-deployment-packaging` job sets beside `HELM_REQUIRED`. CI builds no patched Helm
+  and checks no determinism (D16).
+- [ ] 3b.6 Documentation, beside the behaviour:
+  - The wheel's `README.md`: the packing contract (D18, D19, D23), that is:
+    - the declared build's format;
+    - the build check over the report;
+    - the digest refusal;
+    - the exact `docker run`;
+    - `pack`.
+  - `tools/README.md`'s `build-inventory/` entry: its packing tests (D29).
+  - `package-versions.md`, "The version check" (D1, D16):
+    - the chart is packed only by the declared packing build, through `HELM_PACK_IMAGE`,
+      `helm-build.json` and the build check;
+    - `.helm-version`'s role beside it.
+  - `chart-render-tests.md`, "The supported Helm" (D16, D29):
+    - only the packing needs the packing build;
+    - the real-Helm cases stay here;
+    - the stand-in tests the wheel's packing.
+  - `static-configuration-tests.md`, "How they run": the stand-in's gate (D16).
+  - `published-packages.md`, "The bill of materials": the packing image's digest is the
+    deployer's, and is never committed (D1).
+- [ ] 3b.7 Verification:
+  - Unit tests: `make test-build-inventory` passes, with the packing cases and vectors.
+    `make test-release-tooling` passes, with `test_pack_chart.py` and the re-aimed
+    `test_release_bom.py`.
+  - External-process integration, with real Docker: 3b.5's stand-in test passes locally,
+    under its gate, where Docker runs.
+  - With the deployer's packing image, `make pack-chart HELM_PACK_IMAGE=` run twice on an
+    unchanged tree gives one SHA-256 ("An unchanged chart is packed twice").
+    - The image's reference is read from the session's environment, which the coordinator
+      supplies. Without it, the session stops and says so.
+    - The notes record the SHA-256 and the image's digest, never its reference (D1).
   - `make check-packaging` passes.
 
-  End-to-end: none exercises the packing or `load-build`, and none is owed. The lanes
-  build their images by `build-dev`, not by the load. Owed by validation (ci tests.yml):
-  job `test · test-deployment-packaging` — the stand-in packing test ran under its gate
-  and passed, not skipped, and the `HELM_REQUIRED` cases of `test_release_bom.py` passed.
+  End-to-end: none exercises the packing, and none is owed: the lanes build their images
+  by `build-dev`.
+  Owed by validation (ci tests.yml): job `test · test-deployment-packaging` ran the
+  stand-in packing test under its gate, and it passed rather than skipped; the
+  `HELM_REQUIRED` cases of `test_release_bom.py` passed too.
 
-## 4. The load's stages, the inventory, and the retirement of `load-candidate`
+## 4. The load's build and its stages
 
-Delivers R1, R3, R2's naming in the stores, and R7. It implements:
+Replanned against the reviewed design (D18–D31). This section's earlier plan, the
+inventory and the retirement of `load-candidate`, is now section 4a.
 
-- D2's inventory write;
-- D4's stages and `make load`;
-- D8;
-- D14's removals;
-- D17's bare tags;
-- the handbook's and terms' text.
+Delivers R1's stages and R2's names. It implements:
 
-Requirements: "A load stores a build and its inventory", "An uncommitted build is
-loadable and marked", "One declaration of release components", and the removal of "A
-release candidate is stored under its revision".
+- D4's `load-build`, its build record and its destination binding, and the four stages
+  with their retention by kind;
+- D8, D9, D10, D12 and D17.
+
+Requirements (`deployment-state`):
+
+- "A load stores a build and its inventory": `load-build` and the stages;
+- "An uncommitted build is loadable and marked";
+- "One declaration of release components";
+- "The chart is packed only by the declared packing build": the load's packing.
 
 Files:
 
-- `load.py` (its stages and `inventory`), and `scripts/release_bom.py` (the
-  inventory's writer);
-- the removal of `scripts/load_candidate.py` and of `publish_artifacts.py`'s push
-  subcommands;
+- in `scripts/`, new `load.py`, with its `build`, `wheels`, `images`, `charts` and `cli`
+  steps;
+- the root `Makefile` (`load-build`, `load-wheels`, `load-images`, `load-charts` and
+  `load-cli`);
 - `scripts/check_release_components.py`;
-- `scripts/tests/` (new `test_load_stages.py` and `test_inventory.py`;
-  `test_load_candidate.py`, `test_publish_artifacts.py`,
-  `test_image_publication_contract.py`, `test_check_release_components.py`);
-- the root `Makefile`;
-- `docs/release-handbook.md`, `docs/development/ARCHITECTURE.md`,
-  `docs/development/VALIDATION_RUNBOOK.md`, `tools/README.md`, and
-  `openspec/specs/market-change-workflow/README.md`;
-- under `docs/guidance/repository/`: `published-packages.md`, `images.md`,
-  `packaging-checks.md` and `static-configuration-tests.md`.
+- under `scripts/tests/`: new `test_load_build.py` and `test_load_stages.py`, and
+  `test_check_release_components.py`;
+- under `docs/guidance/repository/`: `images.md` and `package-versions.md`.
 
-- [ ] 4.1 The stages `load-wheels`, `load-images`, `load-charts` and `load-cli`, each a
-  `load.py` step and a root target (D4, D17). Each pushes only what the record
-  names to its one store:
-  - each wheel to `<prefix>-wheels` as package `<distribution>`, version
+- [ ] 4.1 `load.py`'s `build` step, and `make load-build` (D4, D9, D10, D12):
+  - It takes `AR_PROJECT` and `AR_LOCATION` (both required), `AR_PREFIX` (default
+    `$(AR_PROJECT)`, D8), `INVENTORY_BUCKET` (default `$(AR_PROJECT)-inventories`) and
+    `HELM_PACK_IMAGE`.
+  - Before building, it refuses a missing destination parameter or packing image.
+  - It reads the tree's dirty state from `git status --porcelain --untracked-files=all`,
+    and names everything through the wheel's `Names`.
+  - It runs `make dist`.
+  - It packs the chart through `packing.pack`, at `Names.chart_version` when the build is
+    dirty, and holds the package to `read_chart_package` with `ignored_under`.
+  - It runs the version check over the wheelhouse, and over that package as `PACKAGE=`,
+    on clean and dirty builds alike (D12).
+  - From that wheelhouse it builds the binary and every declared image and development
+    image, named `<name>-<rev9>[-dirty]` by `Names.image_tag`.
+  - It refuses an image whose `org.arkhai.wheelhouse-digest` label is not the
+    wheelhouse's digest (D10).
+  - It writes D4's build record under `.dist/`: the destination resolved with defaults
+    applied, the package it packed, and an empty `pushed`.
+  - It reads the components only from the declaration ("One declaration of release
+    components").
+
+  Unit tests in `test_load_build.py`, through the runner seam:
+  - "An untracked file is in the tree", with each kind of dirty state D9 names;
+  - the record's exact shape, clean and dirty;
+  - the dirty chart version passed to `pack`;
+  - "The packing image is named by a tag", refused before anything builds;
+  - a build-check refusal stopping the build ("The packing image reports another
+    build");
+  - "A package stores a file Git ignores";
+  - a wheelhouse label mismatch, named;
+  - a refused wheel version stopping the build;
+  - that `build` runs no command writing anything remote.
+- [ ] 4.2 The stages `load-wheels`, `load-images`, `load-charts` and `load-cli`. Each is
+  a `load.py` step and a root target (D4, D17). Each pushes only what the record names, to
+  its one store, every `<rev9>[-dirty]` it writes being the record's, through `Names`:
+  - each wheel to `<prefix>-wheels`, as package `<distribution>`, version
     `<rev9>[-dirty]`;
-  - each image and development image to `<prefix>-docker` as
+  - each image and development image to `<prefix>-docker`, as
     `arkhai:<name>-<rev9>[-dirty]`, and its bare `arkhai:<name>` on every load;
-  - the chart to `<prefix>-helm` by `helm push` at its version, or at its dirty
-    version;
-  - the binary to `<prefix>-cli` as package `market`, version `<rev9>[-dirty]`.
+  - the chart to `<prefix>-helm`, by `helm push`, at its version or its dirty version;
+  - the binary to `<prefix>-cli`, as package `market`, version `<rev9>[-dirty]`.
 
   Before uploading, each deletes its own revision's version of each generic package it
   writes, and no other. Each adds what it pushed to `pushed`: the images' manifest
-  digests, the chart's digest, and the wheels' and binary's SHA-256s. Each refuses,
+  digests, the chart's digest, and the wheels' and the binary's SHA-256s. Each refuses,
   uploading nothing:
   - with no record;
   - when HEAD or the dirty state differs from the record;
@@ -829,224 +1280,341 @@ Files:
   - "A stage runs against another destination", exiting non-zero;
   - the bare tags moved on a dirty load;
   - "An uncommitted build of a commit whose clean build is loaded": the clean names and
-    chart version untouched;
+    chart version are untouched;
   - "A clean revision is loaded twice": only the binary, and an uncommitted build's
     changed wheels, are deleted and replaced;
-  - a stage run alone resuming a recorded load;
-  - each `<rev9>[-dirty]` the stages write taken from the build record's source revision
-    and dirty state, clean and dirty (79.1 / 80 / 81, D4).
-- [ ] 4.2 `make inventory` (D2, R3):
-  - it takes `INVENTORY_BUCKET`, and refuses one differing from the record's;
-  - it writes the layout-2 inventory from the record alone, using 2.1's writer, and
-    refuses, naming the artifact, unless every recorded artifact has a pushed digest
-    ("The inventory is written before every push");
-  - it hashes the exact file it uploads, as `inventories/simple-compute-market/sha256-<hex>.cdx.json`;
-  - it reads `principal` from `gcloud config get-value account` at run time, and writes
-    it nowhere in the repository;
-  - it refuses a metadata value holding a comma before the write;
-  - it writes with `gcloud storage cp --if-generation-match=0`, content type
-    `application/vnd.cyclonedx+json`, and the metadata `arrived-by=load`, `principal`
-    and `tool-revision` (the full HEAD commit);
-  - when the precondition fails, it reads the object back, and succeeds only when the
-    object hashes to its name ("The same bytes are loaded again"), never judging from
-    gcloud's text;
-  - it never amends an object.
+  - a stage run alone, resuming a recorded load;
+  - each `<rev9>[-dirty]`, taken from the record's source revision and dirty state.
+- [ ] 4.3 `check_release_components.py`'s enumeration rule names `load-build` and the four
+  stages beside the targets it names today (D14). 4a.4 removes the push targets and
+  `load-candidate` from it. Unit tests in `test_check_release_components.py` cover a stage
+  that lists a component itself, refused and named ("A publish target names its own
+  list").
+- [ ] 4.4 Documentation, beside the behaviour:
+  - `images.md`, "Images": the wheelhouse label's check in `load-build` (D10);
+  - `package-versions.md`, "The version check": in a load, the check's subject is the
+    package the load packed, clean or dirty (D12).
+- [ ] 4.5 Verification. These are unit tests, with the static configuration tests among
+  them:
+  - `make test-release-tooling` passes, with `test_load_build.py`, `test_load_stages.py`
+    and `test_check_release_components.py`;
+  - `make check-packaging` passes, `check-release-components` among its checks.
+
+  End-to-end: no pipeline scenario runs the load, and none can be owed, since a load is
+  an external mutation. Nothing here writes to a real store; the first real load is
+  4a.8.
+
+## 4a. The inventory, `make load`, and the retirement of `load-candidate`
+
+Delivers R1, R3 and R7. It implements:
+
+- D2's inventory write, through the wheel's writer;
+- D4's `make load`;
+- D11's exit contract for `make inventory`, and its release description;
+- D14's removals;
+- D15's first real load;
+- the handbook's and the terms' text (D3, D8, D9, D13, D17).
+
+Requirements (`deployment-state`):
+
+- "A load stores a build and its inventory";
+- "A release check is an offline command with one exit contract", for `make inventory`;
+- "One declaration of release components";
+- the removal of "A release candidate is stored under its revision".
+
+Files:
+
+- `load.py` in `scripts/`, its `inventory` step;
+- the root `Makefile`: `inventory`, `load`, the `RELEASE_CHECKS` block, and the removals;
+- the removal of `scripts/load_candidate.py`, and of `publish_artifacts.py`'s push
+  subcommands;
+- `scripts/check_release_components.py`;
+- under `scripts/tests/`:
+  - new `test_inventory.py`;
+  - `test_load_stages.py` and `test_release_check_commands.py`;
+  - `test_load_candidate.py`, which is removed;
+  - `test_publish_artifacts.py`, `test_image_publication_contract.py` and
+    `test_check_release_components.py`;
+- `docs/release-handbook.md`;
+- `docs/development/ARCHITECTURE.md` and `docs/development/VALIDATION_RUNBOOK.md`;
+- `tools/README.md`, and `openspec/specs/market-change-workflow/README.md`;
+- under `docs/guidance/repository/`: `published-packages.md`, `packaging-checks.md` and
+  `static-configuration-tests.md`.
+
+- [ ] 4a.1 `make inventory` (D2, R3):
+  - It takes `INVENTORY_BUCKET`, and refuses one differing from the record's.
+  - It writes the layout-2 inventory from the record alone, by the wheel's
+    `write_inventory` under this repository's profile.
+  - It refuses, naming the artifact, unless every recorded artifact has a pushed digest
+    ("The inventory is written before every push").
+  - It hashes the exact bytes it uploads, as
+    `inventories/simple-compute-market/sha256-<hex>.cdx.json`.
+  - It reads `principal` from `gcloud config get-value account` at run time, and writes it
+    nowhere in the repository.
+  - It refuses a metadata value holding a comma, before the write.
+  - It writes with `gcloud storage cp --if-generation-match=0`, with content type
+    `application/vnd.cyclonedx+json` and the metadata `arrived-by=load`, `principal` and
+    `tool-revision` (the full HEAD commit).
+  - When the precondition fails, it reads the object back. It succeeds only when the
+    object hashes to its name ("The same bytes are loaded again"), and never judges from
+    gcloud's text.
+  - It never amends an object.
 
   Unit tests in `test_inventory.py`:
-  - the inventory's exact bytes for a fixed record, clean and dirty
-    (`arkhai:uncommitted`, the purls' revision names, no bare tag);
+  - the inventory's exact bytes for a fixed record, clean and dirty, parsing through
+    `release_bom.parse` (`arkhai:uncommitted`, the purls' revision names, no bare tag);
   - the exact `gcloud` arguments;
   - the comma refusal;
-  - the read-back passing and failing;
-  - a re-serialization never happening between hashing and upload.
-- [ ] 4.3 `make load` runs `load-build`, `load-wheels`, `load-images`, `load-charts`,
-  `load-cli` and `inventory` in order, taking D4's parameters (D2, D4).
-  - Its stdout is exactly `OK: simple-compute-market inventory sha256:<hex>`.
-  - Every recipe echo, step name, and Docker, Helm and gcloud progress goes to stderr.
-  - It stops non-zero at the first step that refuses.
+  - the read-back, passing and failing;
+  - that nothing re-serializes the bytes between hashing and upload.
+- [ ] 4a.2 `make load` runs `load-build`, `load-wheels`, `load-images`, `load-charts`,
+  `load-cli` and `inventory`, in order, taking D4's parameters (D2, D4):
+  - its stdout is exactly `OK: simple-compute-market inventory sha256:<hex>`;
+  - every recipe echo, step name, and Docker, Helm and gcloud progress goes to stderr;
+  - it stops non-zero at the first step that refuses.
 
-  A test in `test_load_stages.py` runs the target with the steps stubbed through the
-  runner seam, and asserts stdout is one line and the steps' output is on stderr ("The
-  load's output is read by a script"). A Makefile dry-run test holds the order.
-- [ ] 4.4 The removals, with no compatibility path (D4, D14):
-  - `make load-candidate` and `scripts/load_candidate.py` with its test;
-  - `AR_GENERIC`, and `build-candidate`;
+  `inventory` and `load` join the `RELEASE_CHECKS` block, so their runs print no
+  directory line. Tests in `test_load_stages.py`:
+  - a run of the target with the steps stubbed through the runner seam, asserting that
+    stdout is one line and the steps' output is on stderr ("The load's output is read by
+    a script");
+  - a Makefile dry-run test holding the order.
+- [ ] 4a.3 The removals, with no compatibility path (D4, D14):
+  - `make load-candidate`, and `scripts/load_candidate.py` with its test;
+  - `AR_GENERIC` and `build-candidate`;
   - the generic `wheelhouse` and `chart` packages;
-  - `push-images`, `push-dev-images`, `push-charts`, `push-cli`,
+  - `push-images`, `push-dev-images`, `push-charts`, `push-cli` and
     `push-runtime-artifacts`, and `publish_artifacts.py`'s push subcommands with their
-    tests.
+    tests;
+  - `dist-helm`, once only the removed targets call it, leaving `pack-chart` as the
+    developer's packing.
 
   `test_image_publication_contract.py`'s `build-candidate` cases are re-aimed at
-  `load-build`'s builds. Then `rg -n
-  'load-candidate|build-candidate|AR_GENERIC|push-(images|dev-images|charts|cli|runtime-artifacts)'`
+  `load-build`'s builds. Afterwards, `rg -n
+  'load-candidate|build-candidate|AR_GENERIC|dist-helm|push-(images|dev-images|charts|cli|runtime-artifacts)'`
   finds none outside `openspec/changes/`.
-- [ ] 4.5 `check_release_components.py`'s enumeration rule names `load`, its stages and
-  `inventory`, where it named the push targets and `load-candidate` (D14). Its unit tests
-  in `test_check_release_components.py` cover a stage that lists a component itself,
-  which is refused and named ("A publish target names its own list").
-- [ ] 4.6 `make inventory`'s exit contract (D11): exit 0 with exactly one `OK:` line on
-  stdout, or non-zero with every refusal on stderr, a bare run refusing and changing
-  nothing. 2.8's test covers it, for success, a refusal and a bare run.
-- [ ] 4.7 Documentation, beside the behaviour (R7):
+- [ ] 4a.4 `check_release_components.py`'s enumeration rule names `load`, its stages and
+  `inventory`, where it named the push targets and `load-candidate` (D14). Its tests in
+  `test_check_release_components.py` follow.
+- [ ] 4a.5 `make inventory`'s exit contract (D11). It exits 0 with exactly one `OK:` line
+  on stdout, or non-zero with every refusal on stderr. Run bare, it refuses and changes
+  nothing. `test_release_check_commands.py` covers it for success, a refusal and a bare
+  run.
+- [ ] 4a.6 Documentation, beside the behaviour (R7):
   - `docs/release-handbook.md`, in "The release", "Loading a release candidate", "The
-    deployment's part", and "Running the lanes on a release candidate's images":
+    deployment's part" and "Running the lanes on a release candidate's images":
     - `make load`, its parameters (with `AR_PREFIX`'s default, D8), its stages, its
       build record and its stores;
-    - the inventory's name and write;
+    - the inventory's name and its write;
     - what a later load of the same revision leaves, by kind (D4);
-    - the bare tags' meaning (D17);
+    - what the bare tags mean (D17);
     - that the packing image is the deployer's parameter (D1);
-    - a deployer deriving the record by the transform and checking it with
-      `check-release-bom` (D3);
-    - a deployment selecting an image by digest setting no `pullPolicy: Always` (D13).
+    - that a deployer derives the record by the transform, with
+      `record_from_inventory` or by hand, and checks it with `check-release-bom` (D3,
+      D24);
+    - that a deployment selecting an image by digest sets no `pullPolicy: Always`
+      (D13);
+    - `check-release-bom` among the cut's steps.
 
     The deployer is named generically, and a release is stated by this repository's own
     record.
   - `docs/development/ARCHITECTURE.md`:
-    - Terms: the rows *build*, *inventory*, *load*, *promotion*, *environment* and *bare
-      tag* (D17), each citing `releasing.md`, and the *release candidate* and *candidate
-      store* rows rewritten against them (D9);
-    - "Build, packaging, and initialization": a release stated by its
-      `releases/<semver>` branch, its tag and its bill of materials; that release facts
-      come only from this repository and need no cloud state (D11).
+    - "Terms" gains the rows *build*, *inventory*, *load*, *promotion*, *environment*
+      and *bare tag* (D17), each citing `releasing.md`, and the *release candidate* and
+      *candidate store* rows are rewritten against them (D9);
+    - "Build, packaging, and initialization" states a release by its `releases/<semver>`
+      branch, its tag and its bill of materials, and says that release facts come only
+      from this repository and need no cloud state (D11).
   - `published-packages.md`:
-    - its definitions, by this repository's record;
+    - its definitions, stated by this repository's record;
     - that a deployer derives the wheels' and the binary's `<rev9>[-dirty]` store
       versions from the inventory's `arkhai:source-revision` and `arkhai:uncommitted`,
-      and holds their bytes to each component's SHA-256 (79.1 / 80 / 81, D11);
-    - that the packing image's digest is the deployer's and never committed (D1);
-    - "What a release comprises": the load in place of `build-candidate`.
-  - `images.md`: the wheelhouse label's check in `load-build` (D10).
+      and finds a wheel by its parsed `file_name`, holding the bytes to each component's
+      SHA-256 (D11, D19);
+    - "What a release comprises": the load, in place of `build-candidate`.
   - `packaging-checks.md`: the enumeration rule (D14).
-  - The commands that name the removed targets, re-pointed at the load or removed:
+  - The documents naming the removed targets, re-pointed at the load or removed:
     - `static-configuration-tests.md`'s `build-candidate` example;
     - `VALIDATION_RUNBOOK.md`'s push commands;
     - `tools/README.md`'s `push-images`;
-    - `openspec/specs/market-change-workflow/README.md`'s revision tag sentence.
-- [ ] 4.8 Verification. These are unit tests, with the static configuration tests among
+    - the revision tag sentence in `openspec/specs/market-change-workflow/README.md`.
+- [ ] 4a.7 Verification. These are unit tests, with the static configuration tests among
   them:
-  - `make test-release-tooling` passes, with `test_load_stages.py` and
-    `test_inventory.py`;
-  - `make check-packaging` passes, with `check-release-components`;
+  - `make test-release-tooling` passes, with `test_inventory.py` and
+    `test_load_stages.py`;
+  - `make check-packaging` passes, `check-release-components` among its checks;
   - `make -n load AR_PROJECT=p AR_LOCATION=l HELM_PACK_IMAGE=r@sha256:<64 hex>` prints
     the six steps in order.
 
-  End-to-end: no pipeline scenario runs `make load`, and none can be owed: a load is an
-  external mutation. The pipeline's lanes, which build through `build-dev`, are
+  End-to-end: no pipeline scenario runs `make load`, and none can be owed, since a load is
+  an external mutation. The pipeline's lanes build through `build-dev`, so they are
   regression evidence for the removals.
-- [ ] 4.9 The first real load into dev (D15), after 4.8 passes, under the gate in
+- [ ] 4a.8 The first real load into dev (D15), after 4a.7 passes, under the gate in
   "Readiness":
   - If the session has not been granted the mode, or its environment lacks the
-    parameters, it stops and says so; it never asks for the values in a file.
-  - It runs `make load` on a clean tree at the section's commit, its parameters read
+    parameters, it stops and says so. It never asks for the values in a file.
+  - It runs `make load` on a clean tree at the section's commit, reading its parameters
     from the environment alone.
   - It records in this task's notes only:
     - the `OK:` line;
-    - the inventory read back by its object name, hashing to the digest the line names;
-    - the packing image's digest beside the chart package's SHA-256 (D1).
+    - the inventory, read back by its object name and hashing to the digest the line
+      names, and parsing through `release_bom.parse` as an inventory;
+    - the packing image's digest, beside the chart package's SHA-256 (D1).
 
-  The notes name no project, location, prefix, bucket, image reference or principal.
-  The load is accepted on its own run's effects (`operational-commands.md`, "An
-  operational command is accepted on its own run's effects"), and the round's review and
-  validation read what it recorded. A failed load is diagnosed like any failure, and
-  stops the section.
+  The notes name no project, location, prefix, bucket, image reference or principal. The
+  load is accepted on its own run's effects (`operational-commands.md`, "An operational
+  command is accepted on its own run's effects"), and the round's review and validation
+  read what it recorded. A failed load is diagnosed like any failure, and stops the
+  section.
 
 ## 5. Closeout
 
 The workflow's parts, in order, with this repository's own after "Campaign index
 currency". Closeout changes documentation only. A part needing a code edit returns the
-change to implementation.
+change to implementation. The closeout's task numbers are kept from the plan of
+2026-12-19, and its parts are amended for the tool wheel.
 
 - [ ] 5.1 **Comment hygiene — confirm.**
   - Run `make check-comment-hygiene`, `change-workflow check change-names
     load-builds-as-inventories` and `change-workflow check task-references
     load-builds-as-inventories`.
-  - Read the comments and docstrings sections 1–4 added, among them `load.py`,
-    `pack_chart.py`, `check_release_bom.py`, `chart_content_digest.py`, the charts'
-    helpers and the stand-in Dockerfile, for wording that narrates the change or names
-    `load-candidate`'s retirement.
+  - Read the comments and docstrings that sections 1–4a added for wording that narrates
+    the change or names `load-candidate`'s retirement. Among them:
+    - the wheel's modules, tests and README;
+    - `release_bom.py`, `load.py`, `pack_chart.py`, `check_release_bom.py` and
+      `chart_content_digest.py`;
+    - the charts' helpers and the stand-in Dockerfile.
 
   Anything to rewrite returns the change to implementation.
-- [ ] 5.2 **Import placement — confirm.** Check the imports added in the scripts and
-  tests the sections created or edited. One that should move returns the change to
-  implementation.
+- [ ] 5.2 **Import placement — confirm.** Check the imports added in the wheel, and in the
+  scripts and tests the sections created or edited. Check also `release_bom.py`'s
+  `sys.path` entry for the wheel's source (D21), which is placed as the scripts' entry for
+  their own directory is. One that should move returns the change to implementation.
 - [ ] 5.3 **Documentation compliance.**
-  - Re-check D1–D17 against `openspec/README.md`'s placement table.
-  - Confirm that each document sections 1–4 wrote states the current system,
+  - Re-check D1–D31 against `openspec/README.md`'s placement table.
+  - Confirm that each document sections 1–4a wrote states the current system,
     declaratively.
-  - Search `docs/`, `openspec/specs/`, `AGENTS.md` and each `README.md` for
-    `load-candidate`, `build-candidate`, `AR_GENERIC`, the push targets, "candidate
-    store", and a release defined as what a deployment promoted, and resolve each.
-- [ ] 5.4 **Narrative compression.** Compress the completed notes of sections 1–4 to
-  final behaviour, material evidence (the packing image's digest and the package
-  SHA-256, the first real load's `OK:` line), deferred work, and destinations. Move any
-  rationale not yet in `design.md` there first.
+  - Search `docs/`, `openspec/specs/`, `AGENTS.md`, `tools/` and each `README.md`, and
+    resolve each match, for:
+    - `load-candidate`, `build-candidate`, `AR_GENERIC` and the push targets;
+    - "candidate store", and a release defined as what a deployment promoted;
+    - layout 1 described in full rather than by its pointer to `marketplace-v0.5.0`;
+    - a public-channel rule not scoped to the marketplace release components.
+- [ ] 5.4 **Narrative compression.** Compress the completed notes of sections 1–4a to
+  final behaviour, material evidence, deferred work, and destinations. The material
+  evidence is the packing image's digest and the package SHA-256, and the first real
+  load's `OK:` line. Move any rationale not yet in `design.md` there first.
 - [ ] 5.5 **Roadmap currency.** Expected disposition: `docs/development/ROADMAP.md` owes
   nothing. The Package and release readiness campaign is not a roadmap goal, and no
-  market behaviour changes. Record the disposition in the promotion record.
+  market behaviour changes; the tool wheel serves adopters of the release convention. Record
+  the disposition in the promotion record.
 - [ ] 5.6 **Campaign index currency.**
   - Set this change's row in `openspec/changes/README.md`.
   - Remove "Unowned: the candidate store is named for the binary", which R1 resolves
     (D14).
   - Correct the campaign's sentence that the bill of materials' format is defined with
-    the deployment outside this repository: layout 2 is this repository's.
+    the deployment outside this repository: layout 2 is this repository's, defined by
+    the tool wheel.
   - Run `make check-change-index`.
 - [ ] 5.7 **Packaging.** Run `make check-packaging` and resolve every failure. Run `make
   check-architecture-change CHANGE=load-builds-as-inventories`. `make
   check-agent-skills` is owed only if a section touched `.agents/`, `.claude/` or
   `.codex/`.
 - [ ] 5.8 **End-to-end pipeline.** Record, from the latest passing validation's record:
-  - the pipeline run, with each lane's result, as regression evidence: no scenario runs
-    the load;
+  - the pipeline run, with each lane's result, as regression evidence, since no scenario
+    runs the load;
   - the `helm` kind's release of the bumped charts;
-  - `tests.yml`'s job `test · test-deployment-packaging`, owed by section 3;
-  - 4.9's first real load: its `OK:` line, and the packing image's digest beside the
-    chart package's SHA-256.
+  - `tests.yml`'s job `test · test-build-inventory`, owed by section 3, and its job
+    `test · test-deployment-packaging`, owed by section 3b;
+  - the packing image's digest beside the chart package's SHA-256, from 3b.7;
+  - 4a.8's first real load and its `OK:` line.
 
   Or record an explicit blocker naming its cause.
-- [ ] 5.9 **Promotion.** Confirm each destination the proposal's "Knowledge to promote"
-  names is written as sections 1–4 wrote it, and write any not yet written:
-  - D1: `published-packages.md` (the digest is the deployer's); `package-versions.md`,
-    "The version check"; the release handbook, "Loading a release candidate".
+- [ ] 5.9 **Promotion.** Confirm that each destination below is written as sections 1–4a
+  wrote it, and write any not yet written. These are the proposal's "Knowledge to
+  promote" with the destinations planning settled:
+  - D1:
+    - `published-packages.md`, "The bill of materials": the digest is the deployer's;
+    - `package-versions.md`, "The version check";
+    - the release handbook, "Loading a release candidate";
+    - the wheel's README.
   - D2 and D4: the release handbook, "Loading a release candidate".
-  - D3: `published-packages.md`, "The bill of materials"; the handbook, "The
-    deployment's part".
-  - D5: `python-version.md`, "Build requirements"; `packaging-checks.md`, "Checks".
-  - D6: `published-packages.md`, "The bill of materials".
-  - D8: the handbook.
+  - D3 and D24:
+    - `published-packages.md`, "The bill of materials";
+    - the handbook, "The deployment's part";
+    - the wheel's README.
+  - D5 and D27: `python-version.md`, "Build requirements", and `packaging-checks.md`,
+    "Checks".
+  - D6: the wheel's README, and `published-packages.md`, "The bill of materials" (no file
+    declared).
+  - D8: the handbook, "Loading a release candidate".
   - D9 and D17: `ARCHITECTURE.md`, "Terms".
   - D10: `images.md`, "Images".
-  - D11: `published-packages.md`, "The release record"; `ARCHITECTURE.md`, "Build,
-    packaging, and initialization".
+  - D11:
+    - `published-packages.md`, "The release record";
+    - `ARCHITECTURE.md`, "Build, packaging, and initialization".
   - D12: `package-versions.md`, "The version check".
-  - D13: `helm-charts.md`, `chart-render-tests.md`, and the handbook's `pullPolicy`
-    statement.
-  - D14: the handbook, and `packaging-checks.md`.
-  - D16: `chart-render-tests.md`, "The supported Helm"; `static-configuration-tests.md`,
-    "How they run"; `package-versions.md`.
-  - D7 and D15 have no permanent destination.
+  - D13:
+    - `helm-charts.md` and `chart-render-tests.md`;
+    - the handbook's `pullPolicy` statement.
+  - D14: the handbook, and `packaging-checks.md`, "Checks".
+  - D16 and D29:
+    - `chart-render-tests.md`, "The supported Helm";
+    - `static-configuration-tests.md`, "How they run";
+    - `package-versions.md`, "The version check";
+    - the `build-inventory/` entry of `tools/README.md`.
+  - D18, D19, D23 and D26: the wheel's README, and `build-inventory`. This repository's
+    profile goes to `published-packages.md`, "The bill of materials".
+  - D20 and D22:
+    - `tools/README.md`, "Standalone infrastructure components";
+    - `package-layers.md`'s paragraph on standalone components.
+  - D21: `published-packages.md`, "The release record". Planning moved it from
+    `packaging-checks.md`, which describes what `make check-packaging` runs, to where the
+    checks' offline promise is stated.
+  - D25: `published-packages.md`, "The bill of materials", and `package-versions.md`,
+    "The version check".
+  - D28:
+    - `build-inventory`;
+    - `published-packages.md`'s "Layout 2";
+    - `package-versions.md`, "The version check".
+  - D31:
+    - the opening of `published-packages.md`;
+    - `ARCHITECTURE.md`, "Build, packaging, and initialization".
+  - D7, D15 and D30 have no permanent destination.
 
-  `openspec/specs/deployment-state/spec.md` is written by the archive (5.11).
-  `deployment-state` has no `index.md` and no capability is new, so
-  `openspec/specs/README.md` is unchanged. Run `make check-spec-index
-  CHANGE=load-builds-as-inventories`, and complete the design promotion record below.
-- [ ] 5.10 **Guidance placement.** Read each guidance section sections 1–4 wrote against
-  the layer test. Among them, `helm-charts.md`'s "Every chart takes pod labels": its
-  neutral rule moves to a new section of `docs/guidance/engineering/helm.md`, and the
-  repository's instance — the value names, the colliding selector key,
-  `test_pod_labels.py` — stays in `helm-charts.md`, citing it (O2 of round 1's triage).
-  Run `make check-guidance`.
+  The archive writes `openspec/specs/deployment-state/spec.md` and the new
+  `openspec/specs/build-inventory/spec.md` (5.12). The capability index,
+  `openspec/specs/README.md`, gains a row in its alphabetical place: Build inventory
+  (`build-inventory`), its normative contract `build-inventory/spec.md`, and `—` for its
+  architecture. It has no architecture companion: the wheel's README is the
+  component's description. Run `make check-spec-index CHANGE=load-builds-as-inventories`,
+  and complete the design promotion record below.
+- [ ] 5.10 **Guidance placement.**
+  - Read each guidance section that sections 1–4a wrote against the layer test.
+  - `helm-charts.md`'s "Every chart takes pod labels" is split:
+    - its neutral rule moves to a new section of `docs/guidance/engineering/helm.md`;
+    - the repository's instance, which is the value names, the colliding selector key
+      and `test_pod_labels.py`, stays in `helm-charts.md`, citing it (O2 of round 1's
+      triage).
+  - Record, in the design promotion record, the candidates for the engineering guidance
+    that this change does not write, each for a guidance review:
+    - D17's meaning of a bare tag, for `releasing.md`;
+    - D18's carefully worded suggestion to share functionality rather than duplicate it
+      where that helps;
+    - D31's principle, a rule scoped by the category it governs rather than naming
+      exceptions, for `rules.md`.
+  - Run `make check-guidance`.
 - [ ] 5.11 **Documentation citations.** Run `make check-doc-citations
   CHANGE=load-builds-as-inventories` and resolve every match. Then run `change-workflow
   openspec validate load-builds-as-inventories --strict`.
 - [ ] 5.12 **Archival.** Last, run `change-workflow openspec archive
   load-builds-as-inventories -y`, merging the deltas:
-  - five requirements added;
-  - five modified;
-  - "A release candidate is stored under its revision" removed.
+  - `deployment-state`: five requirements added, five modified, and "A release candidate
+    is stored under its revision" removed;
+  - `build-inventory`: a new specification of six requirements.
 
-  Then read `openspec/specs/deployment-state/spec.md` against the shipped code, and fix
-  any text behind it there.
+  Then read both specifications against the shipped code, and fix any text in them that
+  falls behind it.
 
 ## Design promotion record
 
