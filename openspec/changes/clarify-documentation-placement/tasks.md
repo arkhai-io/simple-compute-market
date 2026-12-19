@@ -70,7 +70,7 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
 `AGENTS.md`, `docs/development/ARCHITECTURE.md` ("What this document holds" only) and
 `openspec/specs/README.md`.
 
-- [ ] 2.1 In `openspec/README.md`, "Documentation placement" (D5): keep every row of the
+- [x] 2.1 In `openspec/README.md`, "Documentation placement" (D5): keep every row of the
   table with its detail — `AGENTS.md`'s row; "a file per subject" and "its tag table:
   where a change promotes such a rule"; a capability guidance file's exception to
   shared guidance applying to it alone; the description documents' row linking
@@ -100,7 +100,14 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   table held before the edit is present after it
   (`git diff -U0 openspec/README.md` shows no removed row without its detail kept), and
   the `#documentation-placement` heading is unchanged.
-- [ ] 2.2 Add `openspec/README.md`, "What a capability is" (D5): a capability is a
+  Done: a lead linking the engineering section, then the table unchanged, then a reach
+  table (the Describes row's contract and companion, the companion's contents with the
+  workflow's "Capability documentation pattern" citation, kept from `ARCHITECTURE.md`),
+  `ARCHITECTURE.md`'s procedure and endpoint sentence (now filing those as contract, a
+  requirement), and the ownership table, each row with an instance and the `testing.md`
+  row carrying D2's rules-for-work wording. The draft's four rows were not taken: they
+  lack D5's owners and the reach axis. `git diff -U0` removes one line, re-wrapped into the lead; heading kept.
+- [x] 2.2 Add `openspec/README.md`, "What a capability is" (D5): a capability is a
   cohesive set of promises this market makes to its identified callers, operators, or
   consuming components; its boundary follows the behaviour and invariants a reader must
   understand together; one service may implement several capabilities, and one
@@ -115,7 +122,12 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   current specification until its own change allocates it (D3). Verify: the heading's
   fragment is `#what-a-capability-is`; "capability" is defined here alone (`git grep -n
   "A capability is a" -- '*.md' ':!openspec/changes'` finds only this line).
-- [ ] 2.3 In `AGENTS.md` (D5): add one row to "Exceptions to shared guidance" — shared
+  Done: `### What a capability is` closes "Documentation placement"; the grep finds
+  `openspec/README.md:78` alone. The D3 sentence is timeless: a requirement moves only
+  by a change whose design allocates it, and until then the scenario cites it there.
+  `AGENTS.md`, "Domain docs", names this heading as the term's home (`terms.md`, "One
+  home per term"), outside the plan's wording but within D5.
+- [x] 2.3 In `AGENTS.md` (D5): add one row to "Exceptions to shared guidance" — shared
   rule [`documentation.md`, "A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material),
   kind `overrides`, here: a capability's tagged `configuration.md` may state the keys,
   types, defaults, precedence and refusals a reader needs to prepare valid
@@ -132,7 +144,11 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   table; the table still has a row for each of `ARCHITECTURE.md`, `TESTING.md`,
   `DEPLOYMENT_AND_CONFIG.md`, `ROADMAP.md`, `VALIDATION_RUNBOOK.md` and
   `ISSUE_DISCOVERY.md`.
-- [ ] 2.4 In `docs/development/ARCHITECTURE.md`, "What this document holds" (D5): keep the
+  Done: the row's "Here" also says the file is a guidance file beside `spec.md`, which
+  is what makes it an exception, and links the placement table; the `ARCHITECTURE.md`
+  row's "Held elsewhere" links both "What this document holds" and the placement table.
+  `make check-guidance` reads 7 exception rows; all six document rows remain.
+- [x] 2.4 In `docs/development/ARCHITECTURE.md`, "What this document holds" (D5): keep the
   heading, which `AGENTS.md` and `openspec/README.md` cite, and state its own criterion
   — it describes, and what it describes spans capabilities; it says at most a sentence of
   one capability's material and links it; observable behaviour stays in the owning
@@ -143,11 +159,15 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   rest. The two-axis table leaves (2.1 holds its reach). The purpose note's link to
   "What this document holds" keeps resolving. Verify: no line of `ARCHITECTURE.md`
   files a `spec.md` requirement under rules.
-- [ ] 2.5 In `openspec/specs/README.md`, the introduction links
+  Done: four paragraphs (its criterion; at most a sentence of one capability's
+  material; the engineering-rule boundary, kept; the link for the rest), and the
+  document map's row reworded to match. No line files a requirement under rules.
+- [x] 2.5 In `openspec/specs/README.md`, the introduction links
   `openspec/README.md`, "What a capability is" (`../README.md#what-a-capability-is`,
   the heading 2.2 writes) (D5); its capability table is unchanged. Verify: `make check-capability-index`
   passes.
-- [ ] 2.6 Verification point. No suite proves prose: `make check-guidance`, `make
+  Done: one clause on the first line; the table is untouched; the check passes.
+- [x] 2.6 Verification point. No suite proves prose: `make check-guidance`, `make
   check-capability-index` and `make check-doc-citations
   CHANGE=clarify-documentation-placement` pass, and every inbound link to
   `AGENTS.md#documentation-placement`, `AGENTS.md#exceptions-to-shared-guidance`,
@@ -156,6 +176,30 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   then the citation check). `change-workflow run pre-commit
   clarify-documentation-placement` reports no failure.
   End-to-end: none — no scenario exercises documentation, and none is owed.
+  Done: the three checks pass. `make check-doc-citations CHANGE=…` scans only the
+  change's own documents and checks paths, not anchors, so inbound fragments were shown
+  by `git grep -n` of each (the inbound links are `AGENTS.md:83,110`,
+  `ARCHITECTURE.md:7,30`, `DEPLOYMENT_AND_CONFIG.md:28`, `TESTING.md:18`,
+  `service-configuration.md:37`, `market-change-workflow/README.md:472` and
+  `marketplace-identity/configuration.md:12`), `make check-guidance`'s anchor check, and
+  a script resolving every relative link and anchor in the four edited files and the
+  linking ones; none failed. Pre-commit passed, exit 0. End-to-end confirmed: none.
+  Handoff:
+  - The ownership row for configuration references names `registry-discovery`'s
+    "Account issuers" as its instance, which still holds the overlap procedure until
+    move 4 (3.4) removes it; both land in this pull request.
+  - `buyer-compute-rfqs/testing.md` "The lane" cites no requirement, and no spec states
+    one for `e2e_buyer_rfq`; the row's instance is for where a description lives, and
+    3.3's identity "The lane" is the instance of citing a requirement.
+  - Found, outside the plan: "capability" also names a kit's capability in
+    `ARCHITECTURE.md`'s package layers, `family-kits.md` and `package-layers.md`, a
+    second sense of the term, predating this change. Section 4 records it as an item
+    of the second-pass row, outside 4.3's wording, where deferred work goes.
+  - Declined from the fresh-context check: that the definition misfits the process
+    capabilities (`market-change-workflow` and the like make promises to the owner, an
+    operator of the workflow; the wording is D5's, decided by the owner); that the
+    exception row cites the wrong shared rule (2.3 names it); that the identity example
+    in "What a capability is" repeats the ownership row (2.2 asks for it).
 
 ## 3. The four pilot moves
 

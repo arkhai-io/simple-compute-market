@@ -8,26 +8,19 @@ tags: [repository, architecture]
 
 ## What this document holds
 
-A statement about this system has one home, found by two questions: whether it describes the system or rules on work on it, and how far it reaches.
+This document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
 
-| | One capability | Several capabilities of this market | Any repository |
-|---|---|---|---|
-| **Describes** what the system is and why | The capability's companion: `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` | **This document** | Nothing: a description is of this system |
-| **Rules** on what a change must produce or satisfy | A requirement in the capability's `spec.md`, or a guidance file beside it | A file under [`docs/guidance/repository/`](../guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../guidance/engineering/README.md) |
-
-A procedure, what a person does or types, is a handbook's whatever it reaches, and an endpoint, a field list, a state table, or a configuration key's meaning is a requirement or a capability's guidance however many capabilities read it.
-
-So this document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
-
-A capability's companion holds what describes that capability alone: its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern"). This document says at most a sentence of that and links it.
+Of one capability's material — its contract, its explanation, its rules, or its procedures — this document says at most a sentence and links the document holding it: its specification or companion, which the [capability documentation index](../../openspec/specs/README.md) lists, a guidance file beside them, or a handbook. Observable behavior stays in the owning capability's specification, and a capability's configuration reference gives the settings that instantiate its contract.
 
 Where a rule that holds in any repository decides one of this market's boundaries, the rule stays in the engineering guidance. This document describes the boundary the rule produces here and cites it; what a change here must do to apply the rule is stated as this repository's rule, in the repository guidance.
+
+Where every other statement goes, by its kind, its reach, and the capability that owns it, is [`openspec/README.md`, "Documentation placement"](../../openspec/README.md#documentation-placement).
 
 ## Document map
 
 | Section | Purpose |
 |---|---|
-| [What this document holds](#what-this-document-holds) | Where a statement about the system belongs: here, a capability's companion, or guidance |
+| [What this document holds](#what-this-document-holds) | Which statements about the system belong here, and where the rest are placed |
 | [System overview](#system-overview) | Marketplace purpose and production shape |
 | [Composition from above and below](#composition-from-above-and-below) | Core, kit, domain, and composition-root ownership |
 | [Package and dependency layers](#package-and-dependency-layers) | The package layers, the family kits, the kit areas, and the cross-system capabilities they hold, events among them |
