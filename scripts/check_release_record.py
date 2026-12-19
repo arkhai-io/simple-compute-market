@@ -12,8 +12,10 @@ it, because a pushed tag is public and permanent. It refuses unless:
    remote-tracking branch of that name (as of the last fetch), and its one
    parent is reachable from the default branch;
 2. the commit changes exactly one path, adding the bill of materials;
-3. the bill of materials is layout 1, with only layout 1's fields and no URL but
-   the public vcs link (`scripts/release_bom.py`);
+3. the bill of materials is layout 1 or 2, with only its layout's fields and no
+   URL but the public vcs link (`scripts/release_bom.py`), and is a record: not a
+   layout-2 inventory, whose subject has no version, nor a record of an
+   uncommitted build, which is never released;
 4. its source revision is the parent commit, and its version is the tag's semver;
 5. its components, by bom-ref, are each named once and are exactly the release
    components the declaration at the parent commit declares, no development
@@ -40,7 +42,7 @@ from check_release_versions import (
     subject_of,
     violations,
 )
-from release_bom import PATH, SEMVER, BomError, parse
+from release_bom import PATH, SEMVER, Bom, BomError, parse
 from release_components import DECLARATION_PATH as DECLARATION
 from release_components import REPO_ROOT, DeclarationError, chart_field
 from release_components import parse as parse_declaration
@@ -82,39 +84,79 @@ def _show(root: Path, revision: str, path: str) -> str | None:
     return _out(root, "show", f"{revision}:{path}")
 
 
-def _declared_refs(root: Path, parent: str, problems: list[str]) -> tuple[set[str], set[str]]:
+def _declared_refs(root: Path, revision: str, at: str,
+                   problems: list[str]) -> tuple[set[str], set[str]]:
     """The bom-refs of the release components, and of the development images,
-    that the declaration at `parent` declares."""
-    text = _show(root, parent, DECLARATION)
+    that the declaration at `revision` declares; `at` names that commit in a
+    refusal. A development image is named both as a layout-1 record would have
+    named it and by layout 2's own kind."""
+    text = _show(root, revision, DECLARATION)
     if text is None:
-        problems.append(f"the parent commit has no {DECLARATION}")
+        problems.append(f"{at} has no {DECLARATION}")
         return set(), set()
     try:
-        components = parse_declaration(json.loads(text), f"{parent[:9]}:{DECLARATION}")
+        components = parse_declaration(json.loads(text), f"{revision[:9]}:{DECLARATION}")
     except (json.JSONDecodeError, DeclarationError) as error:
-        problems.append(f"the declaration at the parent commit cannot be read: {error}")
+        problems.append(f"the declaration at {at} cannot be read: {error}")
         return set(), set()
     refs = {f"wheel/{entry.dist}" for entry in components.distributions}
     refs |= {f"image/{entry.name}" for entry in components.images}
     refs |= {f"binary/{entry.name}" for entry in components.binaries}
-    chart_yaml = _show(root, parent, f"{components.chart.path}/Chart.yaml") or ""
+    chart_yaml = _show(root, revision, f"{components.chart.path}/Chart.yaml") or ""
     chart_name = chart_field(chart_yaml, "name")
     if chart_name is None:
-        problems.append(f"the parent commit's {components.chart.path}/Chart.yaml names no chart")
+        problems.append(f"{at}'s {components.chart.path}/Chart.yaml names no chart")
     else:
         refs.add(f"chart/{chart_name}")
     for entry in components.npm or ():
         try:
-            package = json.loads(_show(root, parent, f"{entry.path}/package.json") or "{}")
+            package = json.loads(_show(root, revision, f"{entry.path}/package.json") or "{}")
         except json.JSONDecodeError:
             package = {}
         name = package.get("name") if isinstance(package, dict) else None
         if not isinstance(name, str) or not name:
-            problems.append(f"the parent commit's {entry.path}/package.json cannot be read "
+            problems.append(f"{at}'s {entry.path}/package.json cannot be read "
                             "or names no package")
         else:
             refs.add(f"npm/{name.removeprefix('@arkhai/')}")
-    return refs, {f"image/{entry.name}" for entry in components.development_images}
+    development = {f"{kind}/{entry.name}" for entry in components.development_images
+                   for kind in ("image", "dev-image")}
+    return refs, development
+
+
+def not_a_release(bom: Bom) -> list[str]:
+    """What makes a well-formed document no release's record: a layout-2
+    inventory, whose subject has no version, or a record of an uncommitted build."""
+    if bom.is_inventory:
+        return ["it is an inventory, not a record: its subject has no version; a release's "
+                "record is derived from the inventory that ran by the record transform"]
+    if bom.uncommitted:
+        return ["it records an uncommitted build (arkhai:uncommitted = true), and an "
+                "uncommitted build is never released"]
+    return []
+
+
+def component_problems(bom: Bom, root: Path, revision: str, at: str,
+                       point: str) -> list[str]:
+    """Each component that is not exactly one of the release components the
+    declaration at `revision` declares, named once; `at` and `point` name that
+    commit in a refusal."""
+    problems: list[str] = []
+    declared, development = _declared_refs(root, revision, at, problems)
+    named = Counter(component.bom_ref for component in bom.components)
+    for ref, count in sorted(named.items()):
+        if count > 1:
+            problems.append(f"it names {ref} {count} times")
+        if ref in development or ref.startswith("dev-image/"):
+            problems.append(f"it names {ref}, a development image, which is not a release "
+                            "component")
+        elif declared and ref not in declared:
+            problems.append(f"it names {ref}, which the declaration at {point} does "
+                            "not declare")
+    for ref in sorted(declared - set(named)):
+        problems.append(f"it does not name {ref}, which the declaration at {point} "
+                        "declares")
+    return problems
 
 
 def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH) -> list[str]:
@@ -164,13 +206,17 @@ def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH
         problems.append(f"the release commit does not add {PATH}")
         return problems
 
-    # 3. The bill of materials is layout 1, holding content identities only. It is
-    # read as committed bytes, which are what its digest is taken of.
+    # 3. The bill of materials is a record in layout 1 or 2, holding content
+    # identities only. It is read as committed bytes, which are what its digest
+    # is taken of.
     try:
         bom = parse(committed_bom(root, commit) or b"", f"{tag}:{PATH}")
     except BomError as error:
         problems.append(str(error))
         return problems
+    refused = not_a_release(bom)
+    if refused:
+        return problems + refused
 
     # 4. It names the branch point and the tag's version.
     if bom.source_revision != parent:
@@ -180,20 +226,7 @@ def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH
         problems.append(f"its version is {bom.version}, not the tag's {semver}")
 
     # 5. Its components are exactly the declared release components, each once.
-    declared, development = _declared_refs(root, parent, problems)
-    named = Counter(component.bom_ref for component in bom.components)
-    for ref, count in sorted(named.items()):
-        if count > 1:
-            problems.append(f"it names {ref} {count} times")
-        if ref in development:
-            problems.append(f"it names {ref}, a development image, which is not a release "
-                            "component")
-        elif declared and ref not in declared:
-            problems.append(f"it names {ref}, which the declaration at the branch point does "
-                            "not declare")
-    for ref in sorted(declared - set(named)):
-        problems.append(f"it does not name {ref}, which the declaration at the branch point "
-                        "declares")
+    problems += component_problems(bom, root, parent, "the parent commit", "the branch point")
 
     # 6. No version it names was recorded by an earlier release with other contents.
     try:

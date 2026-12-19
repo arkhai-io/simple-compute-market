@@ -10,6 +10,7 @@ from check_build_requirements import main, problems
 
 EXPORT = ("export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath {path})),"
           "$(error {path} not found))\n")
+TIMESTAMP = "export SOURCE_DATE_EPOCH := 1580601600\n"
 BUILD = "build:\n\tuv build --wheel --out-dir $(DIST_DIR)\n"
 
 
@@ -23,7 +24,8 @@ def _tree(root: Path, constraints: str = "hatchling==1.33.0\n",
         encoding="utf-8")
     (root / "kit" / "site" / "Makefile").write_text(
         makefile if makefile is not None
-        else EXPORT.format(path="../../build-constraints.txt") + BUILD, encoding="utf-8")
+        else EXPORT.format(path="../../build-constraints.txt") + TIMESTAMP + BUILD,
+        encoding="utf-8")
 
 
 def test_a_pinned_backend_and_a_constrained_build_pass(tmp_path: Path) -> None:
@@ -56,7 +58,7 @@ def test_a_requirement_is_matched_by_its_normalised_name(tmp_path: Path) -> None
 
 
 def test_a_uv_build_without_the_constraint_is_refused(tmp_path: Path) -> None:
-    _tree(tmp_path, makefile=BUILD)
+    _tree(tmp_path, makefile=TIMESTAMP + BUILD)
 
     assert problems(tmp_path) == [
         "kit/site/Makefile: runs uv build without exporting UV_BUILD_CONSTRAINT from "
@@ -65,11 +67,32 @@ def test_a_uv_build_without_the_constraint_is_refused(tmp_path: Path) -> None:
 
 def test_a_constraint_path_that_does_not_reach_the_declaration_is_refused(
         tmp_path: Path) -> None:
-    _tree(tmp_path, makefile=EXPORT.format(path="../build-constraints.txt") + BUILD)
+    _tree(tmp_path, makefile=EXPORT.format(path="../build-constraints.txt") + TIMESTAMP + BUILD)
 
     assert problems(tmp_path) == [
         "kit/site/Makefile: runs uv build without exporting UV_BUILD_CONSTRAINT from "
         "build-constraints.txt"]
+
+
+def test_a_makefile_builds_a_wheel_without_the_timestamp(tmp_path: Path) -> None:
+    _tree(tmp_path, makefile=EXPORT.format(path="../../build-constraints.txt") + BUILD
+          + "# export SOURCE_DATE_EPOCH := 1580601600\n")
+
+    assert problems(tmp_path) == [
+        "kit/site/Makefile: runs uv build without exporting SOURCE_DATE_EPOCH := 1580601600"]
+
+
+@pytest.mark.parametrize("line", ["export SOURCE_DATE_EPOCH := 0\n",
+                                  "export SOURCE_DATE_EPOCH = 1580601600\n"
+                                  "export SOURCE_DATE_EPOCH := 1700000000\n",
+                                  "export SOURCE_DATE_EPOCH :=\n"])
+def test_a_makefile_exporting_another_timestamp_is_refused(tmp_path: Path, line: str) -> None:
+    _tree(tmp_path, makefile=EXPORT.format(path="../../build-constraints.txt") + line + BUILD)
+
+    (problem,) = problems(tmp_path)
+
+    assert problem.startswith("kit/site/Makefile: exports SOURCE_DATE_EPOCH as ")
+    assert problem.endswith(", not 1580601600")
 
 
 def test_a_makefile_running_no_uv_build_needs_no_constraint(tmp_path: Path) -> None:

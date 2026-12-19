@@ -1,3 +1,10 @@
+# The release checks print exactly one line on stdout. Make prints its directory
+# there under -C or a parent make, so a run of one prints none. This precedes every
+# $(shell), which would print the directory before the flag is read.
+RELEASE_CHECKS := check-release-bom check-release-versions check-release-record chart-content-digest
+ifneq ($(filter $(RELEASE_CHECKS),$(MAKECMDGOALS)),)
+MAKEFLAGS += --no-print-directory
+endif
 # PyPI intermittently serves 5xx where internal package names should
 # 404 (they resolve from .dist); back off through the flap instead of
 # failing after uv's default 3 tries.
@@ -6,6 +13,9 @@ export UV_PYTHON := $(or $(shell cat .python-version 2>/dev/null),$(error .pytho
 # Every wheel builds with the build requirements build-constraints.txt pins; a
 # subproject's Makefile exports it too, since each also runs on its own.
 export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath build-constraints.txt)),$(error build-constraints.txt not found))
+# Every wheel's member times are Hatchling's own default, 2020-02-02, whatever
+# the environment sets, so a wheel's bytes follow its sources alone.
+export SOURCE_DATE_EPOCH := 1580601600
 # The orchestrator's session starts here but runs each step in a change's own
 # clone, whose Makefile exports its own path. Handing this checkout's path on would
 # tie a clone's builds to a file a branch switch here can delete, wherever the
@@ -23,7 +33,7 @@ GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
 
-.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry push-runtime-artifacts push-images push-dev-image check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
+.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry push-runtime-artifacts push-images push-dev-image check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
 .PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
@@ -796,12 +806,26 @@ check-workflow-credentials: ## Fail if a workflow holds a credential that could 
 check-market-binary: ## Fail unless the market binary's project depends on exactly the declared buyer CLI and buyer domains
 	@python3 scripts/check_release_components.py --rule market-binary
 
-check-release-versions: ## Fail if a wheel or the chart keeps a version an earlier marketplace release recorded with other contents: the wheelhouse and the chart packaged with .helm-version's Helm, or with TAG=marketplace-v<semver> that tag's own record, with no build
-	@python3 scripts/check_release_versions.py $(if $(TAG),--tag $(TAG))
+# The release checks are commands a consumer runs
+# (docs/guidance/repository/published-packages.md, "The release record"): each
+# reads git and files alone, exits 0 with one OK: line on stdout or non-zero with
+# every refusal on stderr, and, run bare, refuses naming what it needs and changes
+# nothing. Its run prints no directory line (RELEASE_CHECKS, at the top).
+check-release-versions: ## Fail if a wheel or the chart keeps a version an earlier marketplace release recorded with other contents, in layout 1 or 2: the subject is PACKAGE=<chart package> with the wheelhouse in .dist, or TAG=marketplace-v<semver>, that tag's own record; it never packs
+	@test -n "$(PACKAGE)$(TAG)" || { echo "check-release-versions: name the subject, PACKAGE=<chart package> with the wheelhouse in .dist, or TAG=marketplace-v<semver>" >&2; exit 1; }
+	@python3 scripts/check_release_versions.py $(if $(PACKAGE),--package "$(PACKAGE)") $(if $(TAG),--tag "$(TAG)")
 
-check-release-record: ## Fail unless TAG=marketplace-v<semver> records a marketplace release in the shape the cut makes
+check-release-record: ## Fail unless TAG=marketplace-v<semver> records a marketplace release in the shape the cut makes, in layout 1 or 2
 	@test -n "$(TAG)" || { echo "check-release-record: name the tag, TAG=marketplace-v<semver>" >&2; exit 1; }
-	@python3 scripts/check_release_record.py $(TAG)
+	@python3 scripts/check_release_record.py "$(TAG)"
+
+check-release-bom: ## Fail unless BOM=<path> is a release's bill of materials, in layout 1 or 2, naming exactly the release components the declaration at its own source revision declares
+	@test -n "$(BOM)" || { echo "check-release-bom: name the record, BOM=<path to its bill of materials>" >&2; exit 1; }
+	@python3 scripts/check_release_bom.py "$(BOM)"
+
+chart-content-digest: ## Print PACKAGE=<chart package>'s layout-1 content digest on one OK: line, to compare it with a layout-1 record
+	@test -n "$(PACKAGE)" || { echo "chart-content-digest: name the package, PACKAGE=<chart package>" >&2; exit 1; }
+	@python3 scripts/chart_content_digest.py "$(PACKAGE)"
 
 check-uv-setup: ## Fail if a reinit target or image install names internal packages instead of deriving them
 	@python3 scripts/check_uv_setup.py
@@ -812,7 +836,7 @@ check-locks: ## Fail if a lock is not current with its project, the wheels in .d
 check-python-version: ## Fail if anything selects a Python version other than .python-version
 	@python3 scripts/check_python_version.py
 
-check-build-requirements: ## Fail if a project's build requirement is not pinned in build-constraints.txt, or a uv build does not apply it
+check-build-requirements: ## Fail if a project's build requirement is not pinned in build-constraints.txt, or a uv build does not apply it and SOURCE_DATE_EPOCH=1580601600
 	@python3 scripts/check_build_requirements.py
 
 check-project-layout: ## Fail if a distribution is not one package under src/ or cannot install editable

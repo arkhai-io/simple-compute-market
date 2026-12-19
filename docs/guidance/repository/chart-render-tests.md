@@ -16,11 +16,12 @@ The supported Helm is the release pinned in
 [`.github/workflows/tests.yml`](../../../.github/workflows/tests.yml).
 `helm/scripts/test-render.sh` prints `helm version --short` before its first
 render, so each render log names the Helm it ran. The script does not enforce
-the pin; a render step's result is recorded for the version it reports. The
-chart's content digest does enforce it: `.helm-version` names the Helm the digest is
-computed with, the digest refuses any other
-([`package-versions.md`, "A version changes when its contents change"](package-versions.md#a-version-changes-when-its-contents-change)),
-and a test holds `.helm-version` equal to `tests.yml`'s pin, so a Helm bump edits both.
+the pin; a render step's result is recorded for the version it reports.
+`.helm-version` names the pinned Helm, and a test holds it equal to `tests.yml`'s pin,
+so a Helm bump edits both. The version check reads a chart package and never packs one
+([`package-versions.md`, "The version check"](package-versions.md#the-version-check)),
+so it does not refuse a package another Helm packed; Helm rewrites every `Chart.yaml` it
+packages, so such a package whose rewrite differs is refused as a changed chart.
 A Helm binary taken from a redistribution, where `get.helm.sh` is unreachable, is
 kept out of the repository
 ([the validation runbook's "Optional Environment-Dependent Local Tests"](../../development/VALIDATION_RUNBOOK.md#5-optional-environment-dependent-local-tests)

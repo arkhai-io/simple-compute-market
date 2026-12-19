@@ -1,5 +1,7 @@
 export UV_PYTHON := $(or $(shell cat ../../.python-version 2>/dev/null),$(error ../../.python-version not found))
 export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath ../../build-constraints.txt)),$(error ../../build-constraints.txt not found))
+# Every wheel's member times are Hatchling's own default, whatever the environment sets.
+export SOURCE_DATE_EPOCH := 1580601600
 DIST_DIR ?= ../../.dist
 
 .PHONY: build reinit test check-contract check-generated generate-models typecheck demo

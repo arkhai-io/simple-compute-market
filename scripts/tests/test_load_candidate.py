@@ -167,9 +167,10 @@ def test_a_load_builds_checks_deletes_and_then_uploads_in_order(root: Path) -> N
     make = ["make", "--no-print-directory"]
     locals_ = [image["local"] for image in (*DECLARATION["images"],
                                             *DECLARATION["development_images"])]
-    assert processes.commands[:7] == [
+    assert processes.commands[:8] == [
         [*make, "dist", "IMAGE_SUFFIX="],
-        [*make, "check-release-versions", "IMAGE_SUFFIX="],
+        [*make, "dist-helm", "IMAGE_SUFFIX="],
+        [*make, "check-release-versions", "IMAGE_SUFFIX=", f"PACKAGE={root / CHART}"],
         *[["docker", "image", "rm", f"arkhai:{local}-{REVISION}"] for local in locals_],
         [*make, "build-candidate", "IMAGE_SUFFIX="]]
     inspects = [i for i, c in enumerate(processes.commands) if c[:3] == ["docker", "image",
@@ -353,8 +354,8 @@ def test_a_version_check_failure_stops_the_load_before_any_build(
 
     assert not processes.matching(["make", "--no-print-directory", "build-candidate"])
     assert not processes.uploaded()
-    assert "check-release-versions IMAGE_SUFFIX= failed with exit status 2" in (
-        capsys.readouterr().err)
+    assert (f"check-release-versions IMAGE_SUFFIX= PACKAGE={root / CHART} failed with exit "
+            "status 2") in capsys.readouterr().err
 
 
 def test_a_reload_deletes_the_revisions_stored_versions_before_uploading(root: Path) -> None:

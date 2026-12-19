@@ -1,21 +1,23 @@
 """The version check, against real git in a scratch repository whose releases
-carry bills of materials at their tags.
+carry bills of materials at their tags, in layouts 1 and 2.
 
 The wheelhouse is a directory of wheel files whose bytes the tests choose; the
-chart is packaged by a stub at the check's own chart seam, since its digest is the
-reader's concern (`test_release_bom.py`).
+chart package is a tarball the tests write, read by the check as it reads any
+package (`test_release_bom.py` covers that reading).
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+import tarfile
 from pathlib import Path
 
 import pytest
 
 from check_release_versions import check, main
-from release_bom import PATH, BomError, ChartPackage
+from release_bom import PATH, BomError, archive_digest
 from release_bom_fixtures import Repository, declared_components, digest, wheel
 
 
@@ -51,28 +53,41 @@ def _wheelhouse(repo: Repository, core: tuple[str, bytes],
     return dist
 
 
-def _chart(content_digest: str = digest("3"), version: str = "0.1.0"):
-    return lambda chart_dir: ChartPackage("chart", version, content_digest)
+def _package(repo: Repository, values: bytes = b"image: {}\n", version: str = "0.1.0",
+             name: str = "chart") -> Path:
+    """A package of the scratch repository's chart, written outside its tree."""
+    directory = repo.root.parent / "packages"
+    directory.mkdir(exist_ok=True)
+    package = directory / f"{name}-{version}-{_sha(values)[:8]}.tgz"
+    with tarfile.open(package, "w:gz") as tar:
+        for path, data in ((f"{name}/Chart.yaml",
+                            f"apiVersion: v2\nname: {name}\nversion: {version}\n".encode()),
+                           (f"{name}/values.yaml", values)):
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return package
 
 
 def _release(repo: Repository, semver: str, core: tuple[str, bytes],
              buyer: tuple[str, bytes] = ("0.1.0", b"buyer-1"),
-             chart: tuple[str, str] = ("0.1.0", digest("3"))) -> None:
+             chart: tuple[str, str] = ("0.1.0", digest("3")), layout: str = "1") -> None:
     point = repo.head("main")
-    repo.cut(semver, components=declared_components(
+    repo.cut(semver, layout=layout, components=declared_components(
         point, core=(core[0], _sha(core[1])), buyer=(buyer[0], _sha(buyer[1])),
-        chart_identity=chart))
+        chart_identity=chart, layout=layout))
 
 
-def _load(repo: Repository, chart=None) -> tuple[list[str], str]:
-    return check(repo.root, dist_dir=repo.root / ".dist", chart=chart or _chart())
+def _load(repo: Repository, package: Path) -> tuple[list[str], str]:
+    return check(repo.root, package=package, dist_dir=repo.root / ".dist")
 
 
 def test_an_unchanged_wheel_passes(repo: Repository) -> None:
-    _release(repo, "1.0.0", core=("0.1.0", b"core-1"))
+    package = _package(repo)
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), chart=("0.1.0", archive_digest(package)))
     _wheelhouse(repo, core=("0.1.0", b"core-1"))
 
-    problems, summary = _load(repo)
+    problems, summary = _load(repo, package)
 
     assert problems == []
     assert "match every earlier record (marketplace-v1.0.0)" in summary
@@ -82,14 +97,14 @@ def test_a_changed_wheel_with_a_bumped_version_passes(repo: Repository) -> None:
     _release(repo, "1.0.0", core=("0.1.0", b"core-1"))
     _wheelhouse(repo, core=("0.2.0", b"core-2"))
 
-    assert _load(repo)[0] == []
+    assert _load(repo, _package(repo, version="0.2.0"))[0] == []
 
 
 def test_a_changed_wheel_at_the_previous_releases_version_fails(repo: Repository) -> None:
     _release(repo, "1.0.0", core=("0.1.0", b"core-1"))
     _wheelhouse(repo, core=("0.1.0", b"core-2"))
 
-    problems, _ = _load(repo)
+    problems, _ = _load(repo, _package(repo, version="0.2.0"))
 
     assert len(problems) == 1
     assert problems[0].startswith(f"wheel/arkhai-core 0.1.0: its SHA-256 is {_sha(b'core-2')}, "
@@ -103,7 +118,7 @@ def test_a_changed_wheel_at_a_version_two_releases_old_fails_and_names_that_rele
     _release(repo, "1.1.0", core=("0.2.0", b"core-2"))
     _wheelhouse(repo, core=("0.1.0", b"core-3"))
 
-    problems, _ = _load(repo)
+    problems, _ = _load(repo, _package(repo, version="0.2.0"))
 
     assert len(problems) == 1
     assert "wheel/arkhai-core 0.1.0" in problems[0]
@@ -111,29 +126,171 @@ def test_a_changed_wheel_at_a_version_two_releases_old_fails_and_names_that_rele
 
 
 def test_a_changed_chart_digest_at_an_unchanged_chart_version_fails(repo: Repository) -> None:
-    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), chart=("0.1.0", digest("3")))
+    recorded = _package(repo)
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"),
+             chart=("0.1.0", archive_digest(recorded)))
     _wheelhouse(repo, core=("0.1.0", b"core-1"))
+    changed = _package(repo, values=b"image: {tag: other}\n")
 
-    problems, _ = _load(repo, chart=_chart(content_digest=digest("9")))
+    problems, _ = _load(repo, changed)
 
     assert len(problems) == 1
-    assert problems[0].startswith(f"chart/chart 0.1.0: its content digest is {digest('9')}, "
-                                  "but marketplace-v1.0.0 recorded that version")
+    assert problems[0].startswith(f"chart/chart 0.1.0: its content digest is "
+                                  f"{archive_digest(changed)}, but marketplace-v1.0.0 "
+                                  "recorded that version")
+
+
+def test_a_changed_chart_at_a_layout_2_records_version_fails(repo: Repository) -> None:
+    recorded = _package(repo)
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"),
+             chart=("0.1.0", _sha(recorded.read_bytes())), layout="2")
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+    changed = _package(repo, values=b"image: {tag: other}\n")
+
+    problems, _ = _load(repo, changed)
+
+    assert len(problems) == 1
+    assert problems[0].startswith(f"chart/chart 0.1.0: its package SHA-256 is "
+                                  f"{_sha(changed.read_bytes())}, but marketplace-v1.0.0 "
+                                  f"recorded that version as {_sha(recorded.read_bytes())}")
+
+
+def test_a_package_matching_a_layout_2_records_sha256_passes(repo: Repository) -> None:
+    package = _package(repo)
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"),
+             chart=("0.1.0", _sha(package.read_bytes())), layout="2")
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+
+    problems, summary = _load(repo, package)
+
+    assert problems == []
+    assert summary == ("3 versioned components of the wheelhouse and "
+                       f"{package.name} match every earlier record (marketplace-v1.0.0)")
+
+
+def test_a_package_is_held_to_each_record_in_that_records_layout(repo: Repository) -> None:
+    package = _package(repo)
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), chart=("0.1.0", archive_digest(package)))
+    repo.write({"README": "a later change\n"})
+    repo.commit("a later change")
+    _release(repo, "1.1.0", core=("0.1.0", b"core-1"),
+             chart=("0.1.0", _sha(package.read_bytes())), layout="2")
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+
+    problems, summary = _load(repo, package)
+
+    assert problems == []
+    assert summary.endswith("(marketplace-v1.0.0, marketplace-v1.1.0)")
+
+
+@pytest.mark.parametrize("layout", ["1", "2"])
+def test_each_wheel_scenario_holds_over_either_layout(repo: Repository, layout: str) -> None:
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), layout=layout)
+    repo.write({"README": "a later change\n"})
+    repo.commit("a later change")
+    _release(repo, "1.1.0", core=("0.2.0", b"core-2"), layout=layout)
+    package = _package(repo, version="0.2.0")
+
+    _wheelhouse(repo, core=("0.2.0", b"core-2"))
+    assert _load(repo, package)[0] == []
+    _wheelhouse(repo, core=("0.3.0", b"core-3"))
+    assert _load(repo, package)[0] == []
+    _wheelhouse(repo, core=("0.2.0", b"core-3"))
+    assert [problem.split(":")[0] for problem in _load(repo, package)[0]] == [
+        "wheel/arkhai-core 0.2.0"]
+    _wheelhouse(repo, core=("0.1.0", b"core-3"))
+    (problem,) = _load(repo, package)[0]
+    assert "marketplace-v1.0.0 recorded that version" in problem
+
+
+def test_a_package_of_another_chart_is_refused(repo: Repository) -> None:
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+
+    with pytest.raises(BomError, match="is a package of the chart other, not of the declared "
+                                       "chart chart"):
+        _load(repo, _package(repo, name="other"))
+
+
+def test_a_package_storing_a_file_git_ignores_is_refused(repo: Repository) -> None:
+    repo.write({".gitignore": "helm/Chart.lock\n"})
+    repo.commit("ignore the lock")
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+    package = _package(repo)
+    with tarfile.open(package, "w:gz") as tar:
+        for path in ("chart/Chart.yaml", "chart/Chart.lock"):
+            data = b"apiVersion: v2\nname: chart\nversion: 0.1.0\n"
+            info = tarfile.TarInfo(path)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+
+    with pytest.raises(BomError, match="stores 1 file\\(s\\) Git ignores .*: Chart.lock$"):
+        _load(repo, package)
+
+
+def test_a_missing_package_is_refused(repo: Repository) -> None:
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+
+    with pytest.raises(BomError, match="there is no chart package at .*absent.tgz"):
+        _load(repo, repo.root / "absent.tgz")
 
 
 def test_at_the_cut_the_tags_own_record_is_the_subject_and_never_compared_with_itself(
         repo: Repository) -> None:
     _release(repo, "1.0.0", core=("0.1.0", b"core-1"))
 
-    def no_build(chart_dir: Path) -> ChartPackage:
-        raise AssertionError("the cut builds nothing")
-
     problems, summary = check(repo.root, tag="marketplace-v1.0.0",
-                              dist_dir=repo.root / "absent", chart=no_build)
+                              dist_dir=repo.root / "absent")
 
     assert problems == []
     assert summary == ("no earlier marketplace release carries a bill of materials, so there "
                        "is nothing to compare marketplace-v1.0.0's record with")
+
+
+@pytest.mark.parametrize("earlier", ["1", "2"])
+def test_at_the_cut_a_layout_2_tag_is_compared_without_building(repo: Repository,
+                                                                earlier: str) -> None:
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), chart=("0.1.0", digest("3")),
+             layout=earlier)
+    repo.write({"README": "a later change\n"})
+    repo.commit("a later change")
+    _release(repo, "1.1.0", core=("0.1.0", b"core-1"), chart=("0.2.0", digest("4")), layout="2")
+
+    problems, summary = check(repo.root, tag="marketplace-v1.1.0",
+                              dist_dir=repo.root / "absent")
+
+    assert problems == []
+    assert summary == ("3 versioned components of marketplace-v1.1.0's record match every "
+                       "earlier record (marketplace-v1.0.0)")
+
+
+@pytest.mark.parametrize("subject, earlier", [("2", "1"), ("1", "2")])
+def test_a_chart_version_spanning_both_layouts_is_refused(repo: Repository, subject: str,
+                                                          earlier: str) -> None:
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"), chart=("0.1.0", digest("3")),
+             layout=earlier)
+    repo.write({"README": "a later change\n"})
+    repo.commit("a later change")
+    _release(repo, "1.1.0", core=("0.1.0", b"core-1"), chart=("0.1.0", digest("3")),
+             layout=subject)
+
+    problems, _ = check(repo.root, tag="marketplace-v1.1.0")
+
+    kind = "content digest" if earlier == "1" else "package SHA-256"
+    assert problems == [
+        f"chart/chart 0.1.0: marketplace-v1.0.0 records that version in layout {earlier}, "
+        f"by its {kind}, which cannot be computed offline from a record in the other "
+        "layout; bump the chart's version"]
+
+
+def test_a_bare_check_and_one_naming_both_subjects_are_refused(repo: Repository,
+                                                              capsys) -> None:
+    assert main([], root=repo.root) == 1
+    assert capsys.readouterr() == ("", "check-release-versions: name the subject: "
+                                       "PACKAGE=<the chart package>, with the wheelhouse in "
+                                       ".dist, or TAG=marketplace-v<semver>\n")
+    assert main(["--tag", "marketplace-v1.0.0", "--package", "chart.tgz"],
+                root=repo.root) == 1
+    assert "name one subject" in capsys.readouterr().err
 
 
 def test_at_the_cut_a_record_reusing_an_earlier_version_with_other_bytes_fails(
@@ -176,7 +333,7 @@ def test_a_distribution_respelled_is_still_the_project_an_earlier_record_named(
     repo.cut("1.0.0", components=components)
     _wheelhouse(repo, core=("0.1.0", b"core-2"))
 
-    problems, _ = _load(repo)
+    problems, _ = _load(repo, _package(repo, version="0.2.0"))
 
     assert len(problems) == 1
     assert problems[0].startswith("wheel/arkhai-core 0.1.0:")
@@ -195,7 +352,7 @@ def test_a_tag_a_branch_of_its_name_shadows_is_still_read(repo: Repository) -> N
     repo.git("branch", "marketplace-v1.0.0", "main")
     _wheelhouse(repo, core=("0.1.0", b"core-2"))
 
-    problems, _ = _load(repo)
+    problems, _ = _load(repo, _package(repo, version="0.2.0"))
 
     assert len(problems) == 1
     assert "marketplace-v1.0.0 recorded that version" in problems[0]
@@ -204,7 +361,7 @@ def test_a_tag_a_branch_of_its_name_shadows_is_still_read(repo: Repository) -> N
 def test_no_earlier_record_passes_and_says_so(repo: Repository) -> None:
     _wheelhouse(repo, core=("0.1.0", b"core-1"))
 
-    problems, summary = _load(repo)
+    problems, summary = _load(repo, _package(repo))
 
     assert problems == []
     assert summary.startswith("no earlier marketplace release carries a bill of materials")
@@ -214,17 +371,17 @@ def test_a_tag_without_a_record_is_not_an_earlier_record(repo: Repository) -> No
     repo.git("tag", "-a", "marketplace-v0.3.0", "-m", "released before records existed")
     _wheelhouse(repo, core=("0.1.0", b"core-1"))
 
-    assert _load(repo)[1].startswith("no earlier marketplace release carries")
+    assert _load(repo, _package(repo))[1].startswith("no earlier marketplace release carries")
 
 
 def test_an_earlier_record_in_an_unknown_layout_is_refused_not_skipped(
         repo: Repository) -> None:
     repo.cut("1.0.0", bom=b'{"metadata": {"component": {"properties": '
-                          b'[{"name": "arkhai:bom-layout", "value": "2"}]}}}\n')
+                          b'[{"name": "arkhai:bom-layout", "value": "3"}]}}}\n')
     _wheelhouse(repo, core=("0.1.0", b"core-1"))
 
-    with pytest.raises(BomError, match=f"marketplace-v1.0.0:{PATH}: arkhai:bom-layout is \"2\""):
-        _load(repo)
+    with pytest.raises(BomError, match=f"marketplace-v1.0.0:{PATH}: arkhai:bom-layout is \"3\""):
+        _load(repo, _package(repo))
 
 
 def test_a_declared_wheel_missing_from_the_wheelhouse_is_refused(repo: Repository) -> None:
@@ -233,4 +390,4 @@ def test_a_declared_wheel_missing_from_the_wheelhouse_is_refused(repo: Repositor
 
     with pytest.raises(BomError, match=r"no wheel for 1 declared distribution.*make dist.*"
                                        r"arkhai_core_buyer-0\.1\.0"):
-        _load(repo)
+        _load(repo, _package(repo))

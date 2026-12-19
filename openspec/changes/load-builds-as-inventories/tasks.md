@@ -221,7 +221,7 @@ Files:
 - `docs/guidance/repository/published-packages.md`, `package-versions.md`,
   `python-version.md` and `packaging-checks.md`.
 
-- [ ] 2.1 `release_bom.py` reads layout 2 as `design.md`'s "Layout 2" states it (D6,
+- [x] 2.1 `release_bom.py` reads layout 2 as `design.md`'s "Layout 2" states it (D6,
   D11):
   - the subject's `arkhai:bom-layout`, `arkhai:source-revision` and
     `arkhai:uncommitted`;
@@ -237,7 +237,35 @@ Files:
   - its record transform parses as a record;
   - each key a kind does not admit, a registry URL, and a malformed digest are refused,
     each named.
-- [ ] 2.2 The checks of a chart package read its members (D16, "The chart is packed only
+
+  Done: `release_bom.parse` reads both layouts through one `_Reader` whose refusals
+  name the document's layout. `Bom` gained `layout`, `uncommitted`, `inventory` and a
+  `version` that is None for an inventory (`is_inventory`). A layout-2 subject with no
+  version is read as an inventory: its properties are exactly `arkhai:bom-layout`,
+  `arkhai:source-revision` and `arkhai:uncommitted`, and an `arkhai:inventory` on it is
+  refused. A subject with a version is a record and must carry `arkhai:inventory`
+  (`sha256:<64 hex>`), so a missing or malformed one is the reader's refusal, which the
+  record checks pass on. `arkhai:uncommitted` is the string `true` or `false`. An
+  uncommitted build's image purl tag must end `-dirty`, and its chart's version must be
+  `<x.y.z>-dirty.g<rev9>`, and a committed build's chart may not carry that suffix. The
+  reader parses an uncommitted record or a `dev-image` without refusing: those are
+  release rules, held by the record checks (2.5, 2.6). Any other layout is refused
+  ("only layouts 1 and 2").
+
+  The layout-2 builders live in `release_bom_fixtures.py`: `inventory`, `chart_2`,
+  `file`, `image(kind="dev-image", uncommitted=)`, `record_transform` (the transform as
+  published, for the tests), `layout_2_record`, `normative_inventory` (`design.md`'s
+  example with its placeholders filled), and `Repository.cut(layout="2")`.
+  `test_release_bom.py` has 17 new layout-2 test functions (more cases once
+  parametrized), unit tests: an inventory the fixtures build after the example
+  `published-packages.md` gives, parsed as an inventory (the documented JSON itself, with
+  its placeholders, is not parsed); its transform as a record; a committed build's dirty
+  chart version refused; dirty names, and their absence refused;
+  `file`; each key a kind does not admit, named; a layout-1 document holding `file`; a
+  registry URL; malformed digests; a malformed and a missing `arkhai:inventory`; an
+  inventory naming one; `arkhai:uncommitted`'s values; layout 1's header kept. The
+  unknown-layout case now uses `3`.
+- [x] 2.2 The checks of a chart package read its members (D16, "The chart is packed only
   by the declared packing build"):
   - `git check-ignore -z --stdin` runs over the package's member paths, mapped under
     `helm/`, replacing `git_ignored_files`' `git ls-files --others --ignored`;
@@ -251,7 +279,39 @@ Files:
   - an ignored file on disk that the package does not store is not refused;
   - a duplicated path is refused;
   - the content digest of a fixed package is stable.
-- [ ] 2.3 `check_release_versions.py` takes its subject as `PACKAGE=`, the chart package,
+
+  Done: `release_bom.read_chart_package(package, chart_dir, ignored=)` returns
+  `ChartPackage(name, version, sha256, content_digest)` from the package file alone.
+  Name and version come from the package's own `<top>/Chart.yaml`. It refuses:
+  - a path stored twice (`archive_files`, which `archive_digest` now uses too);
+  - members outside one top-level directory;
+  - a `Chart.yaml` with no name or version;
+  - a file that is not a gzipped tar;
+  - any member path `git_ignored_members` reports.
+
+  `git_ignored_members(chart_dir, paths)` runs `git check-ignore -z --stdin` with
+  `cwd=chart_dir` over the chart-relative member paths. That is the plan's mapping under
+  `helm/`, and it also serves a chart directory outside the checkout. Exit 1 (nothing
+  ignored) is a pass, and 128 is refused. A tracked file an ignore rule matches is not
+  ignored. `git_ignored_files` is removed.
+
+  `package_chart` stays for section 3 to remove. It now ends in `read_chart_package`,
+  and its `ignored` seam takes `(chart_dir, paths)`. The real-Helm cases' stubs changed
+  to that signature. Those cases now compare `content_digest`, not the whole
+  `ChartPackage`, which carries the package SHA-256 that `.helm-version`'s Helm does
+  not reproduce. Section 3.4 re-aims them. Tests in `test_release_bom.py` over tarballs
+  the tests write, with no Helm. The cases about the archive alone are unit tests through
+  the `ignored` seam. The ignore cases ask real Git in a scratch repository, which makes
+  them external-process integration with a tool every runner has:
+  - a member path Git ignores is refused and named;
+  - an ignored file on disk that the package does not store passes;
+  - a tracked file an ignore rule matches passes;
+  - a duplicated path, a package with no `Chart.yaml` or two top directories, and a
+    file that is not a package are each refused;
+  - the content digest of a fixed package is pinned by value
+    (`ed1afd50…`), shared by archives differing in order and metadata;
+  - `git_ignored_members` judges by name, and is refused outside a repository.
+- [x] 2.3 `check_release_versions.py` takes its subject as `PACKAGE=`, the chart package,
   with the wheelhouse in `.dist`, or as `TAG=`, that tag's record. It never packs (D11).
   - It reads every other `marketplace-v*` record in layout 1 or 2.
   - It judges the chart against each record in that record's identity: layout 1's
@@ -269,11 +329,49 @@ Files:
     layout-1 record of the same chart version is refused, naming the chart, the version
     and the record, and saying to bump the chart (D11);
   - a bare run, naming no subject, is refused (2.8).
-- [ ] 2.4 Until section 4 removes it, `load_candidate.py` keeps the load working on the
+
+  Done: `check(root, tag=, package=, dist_dir=)` takes one subject. Naming neither is
+  refused, saying what it needs, and so is naming both. `Identity` carries `sha256` and
+  `content_digest`. A package subject has both. A layout-1 record's chart has the
+  content digest, and a layout-2 record's chart the package SHA-256. `violations`
+  compares in the earlier record's identity. Where the subject lacks that identity, it
+  refuses the pair, naming the chart, the version and the record, and saying to bump
+  the chart's version. Outside the plan, the refusal is symmetric: a layout-1 `TAG=`
+  subject against a layout-2 record of the same chart version is refused too, since it
+  is equally uncomputable, and otherwise it would pass unguarded. A package of another
+  chart than the declared one is refused. So is a package failing 2.2's member checks.
+  The summary names every tag compared. The Makefile target guards a bare run and
+  passes `--package`/`--tag`, and its description says so.
+
+  Tests in `test_check_release_versions.py`, against real git in a scratch repository
+  (external-process integration, as every existing case there is) and package tarballs
+  the tests write:
+  - the chart changed without a bump, layout 1 and layout 2;
+  - a layout-2 SHA-256 match passes;
+  - a package held to a layout-1 and a layout-2 record at once;
+  - each wheel scenario over either layout;
+  - a layout-2 tag at the cut, against an earlier record of either layout;
+  - "A chart version spans both layouts", both directions;
+  - a bare check and one naming both subjects;
+  - a package of another chart;
+  - a package storing a file Git ignores;
+  - a missing package.
+
+  The existing cases now pass a package, at version 0.2.0 where the record's chart is
+  not their subject.
+- [x] 2.4 Until section 4 removes it, `load_candidate.py` keeps the load working on the
   check's new subject. It runs `make dist-helm` before the version check and passes that
   package as `PACKAGE=`, since every record a checkout holds today is layout 1. Its unit
   tests in `test_load_candidate.py` assert the order and the parameter.
-- [ ] 2.5 `check_release_record.py` accepts a layout-2 record ("A marketplace release is
+
+  Done: the load runs `make dist`, then `make dist-helm`, then
+  `make check-release-versions IMAGE_SUFFIX= PACKAGE=<.dist/<chart>-<version>.tgz>`.
+  The path is `publish_artifacts.chart_package`'s. `build-candidate` still runs
+  `dist-helm` again, so the stored package is a second packing. Under layout 1, whose
+  identity is the content digest, the two packings agree. Section 4 retires both. Unit
+  tests in `test_load_candidate.py` assert the order and the parameter, and that the
+  failing check's command is named.
+- [x] 2.5 `check_release_record.py` accepts a layout-2 record ("A marketplace release is
   recorded by a tagged commit on its release branch"). It refuses:
   - an inventory;
   - `arkhai:uncommitted` = `true`, saying an uncommitted build is never released;
@@ -288,7 +386,24 @@ Files:
   - a malformed inventory digest;
   - a well-formed layout-2 record passes;
   - every existing layout-1 case still passes.
-- [ ] 2.6 `check_release_bom.py` and `make check-release-bom BOM=` (D11, R4):
+
+  Done: rule 3 accepts layout 1 or 2, then `not_a_release` refuses an inventory
+  ("it is an inventory, not a record …") or an uncommitted record ("… an uncommitted
+  build is never released"). A missing or malformed `arkhai:inventory` is the reader's
+  refusal. Rule 5 is `component_problems`, shared with 2.6. It refuses a `dev-image/`
+  bom-ref, and a declared development image under either kind. `_declared_refs` takes
+  the commit and the words naming it. Tests in `test_check_release_record.py`, against
+  real git in a scratch repository as its existing cases are, cover:
+  - a well-formed layout-2 record, whose chart moved to 0.2.0, since the spanning-pair
+    refusal holds a shared chart version;
+  - an inventory offered as a record;
+  - an uncommitted record;
+  - a `dev-image`, added after the transform, which drops one;
+  - a missing and a malformed inventory digest;
+  - a layout-2 record reusing a layout-1 wheel version and chart version.
+
+  Every layout-1 case passes unchanged.
+- [x] 2.6 `check_release_bom.py` and `make check-release-bom BOM=` (D11, R4):
   - it reads layouts 1 and 2;
   - it holds the record's components to `manifests/release-components.json` at the
     record's own `arkhai:source-revision`, read with `git show`, with development images
@@ -305,11 +420,36 @@ Files:
   - "A record's source revision is not in the checkout";
   - a record held to its own revision's declaration passes where the checkout's own
     declaration differs.
-- [ ] 2.7 `chart_content_digest.py` and `make chart-content-digest PACKAGE=`
+
+  Done: `scripts/check_release_bom.py` and `make check-release-bom BOM=`. It reads the
+  file, parses either layout, refuses `not_a_release`, and refuses a revision
+  `git cat-file -e <rev>^{commit}` lacks. The refusal names the commit and
+  `git fetch <remote> <commit>`, since no remote name is common to every checkout. Then
+  it applies `component_problems` at that revision. It runs git alone, which is how the
+  code is built; no test asserts the absence of a store read. Tests in
+  `test_check_release_bom.py`, against real git in a scratch repository:
+  - the three named scenarios;
+  - a layout-1 record held to its declaration;
+  - an undeclared component at the record's revision;
+  - an uncommitted record and a dev image;
+  - a missing and a malformed inventory digest;
+  - an unreadable file;
+  - the one `OK:` line.
+- [x] 2.7 `chart_content_digest.py` and `make chart-content-digest PACKAGE=`
   print a package's layout-1 content digest on one `OK:` line, for the layout-1 records
   already cut (D11). Unit tests in `test_chart_content_digest.py` cover a fixed package's
   digest and a refused package.
-- [ ] 2.8 The exit contract of `check-release-bom`, `check-release-versions`,
+
+  Done: `scripts/chart_content_digest.py` prints
+  `OK: <name> <version> content digest <hex>`. It judges the package by 2.2's checks
+  against the declared chart's directory. Tests in `test_chart_content_digest.py`, run
+  through `main` against a scratch repository's declaration and real git:
+  - a fixed package's digest by value (`8062bbda…`);
+  - a path stored twice;
+  - a missing package.
+
+  On `helm package helm/` of this tree it printed one `OK:` line.
+- [x] 2.8 The exit contract of `check-release-bom`, `check-release-versions`,
   `check-release-record` and `chart-content-digest` (D11). Each exits 0 with exactly one
   `OK:` line on stdout, or non-zero with every refusal on stderr. Run bare, each refuses,
   saying what it needs, and changes nothing. `make inventory`'s is section 4's. A test in
@@ -318,15 +458,65 @@ Files:
   - on a refusal, a non-zero exit, nothing on stdout, and the refusal on stderr;
   - on a bare run, a non-zero exit, stderr naming the missing parameter, and no file
     changed ("A check is run bare").
-- [ ] 2.9 Every Makefile that runs `uv build` exports `SOURCE_DATE_EPOCH=1580601600`
+
+  Done: `scripts/tests/test_release_check_commands.py`, external-process integration
+  with `make`, `python3` and `git`, which every runner has. It runs each real target from
+  this checkout's Makefile with `MAKEFLAGS`/`MAKELEVEL` stripped, as a consumer runs it at
+  the top level, and once more with `make -C` from elsewhere and under `MAKELEVEL=1`. The targets reading releases read a
+  scratch repository named to git by `GIT_DIR`/`GIT_WORK_TREE`, git's own interface.
+  `chart-content-digest` reads this checkout's `helm/`. For each target it asserts:
+  - success: exit 0 and one `OK:` stdout line;
+  - a refusal: non-zero, empty stdout, the refusal on stderr;
+  - a bare run of each, `check-release-versions` checked for both `PACKAGE=` and
+    `TAG=`: non-zero, `<target>: name the …` naming the parameter, and this checkout's
+    `git status --porcelain --untracked-files=all` and `git diff HEAD` unchanged.
+
+  Each target's bare guard is a `test -n` in its recipe. `check-release-versions`'
+  script refuses a bare run as well. Through `make`, `check-release-versions` is run with
+  `TAG=` only. Its `PACKAGE=` recipe was run by hand over `helm package helm/` of this
+  tree and the full wheelhouse: one `OK:` line naming `marketplace-v0.4.0` and
+  `marketplace-v0.5.0`.
+
+  Outside the plan: GNU make prints its directory on stdout under `-C` or a parent make,
+  which would add lines beside the `OK:` line. The root Makefile now adds
+  `--no-print-directory` when a release check is a goal. The block sits at the top of
+  the Makefile, since a `$(shell)` evaluated before it prints the directory first.
+  `published-packages.md` says so, and that a relative `BOM=`/`PACKAGE=` is read from
+  the checkout's root.
+- [x] 2.9 Every Makefile that runs `uv build` exports `SOURCE_DATE_EPOCH=1580601600`
   (D5). `check_build_requirements.py` refuses a Makefile running `uv build` without it,
   or with another value, naming the Makefile ("A Makefile builds a wheel without the
   timestamp"). Its unit tests are in `test_check_build_requirements.py`.
-- [ ] 2.10 A release-tooling test builds `tools/injected-time`'s wheel through its
+
+  Done: all 51 Makefiles the check finds running `uv build` export
+  `SOURCE_DATE_EPOCH := 1580601600` after `UV_BUILD_CONSTRAINT`, each with a one-line
+  comment. The root's comment is two lines. `check_build_requirements.py` refuses a
+  Makefile running `uv build` with no uncommented export, or exporting another or an
+  empty value, naming the Makefile. The value is the script's `SOURCE_DATE_EPOCH`. Unit
+  tests in `test_check_build_requirements.py`: the export absent (or commented out),
+  and three other values. The existing fixtures carry the export. `make
+  check-build-requirements` passes over the tree.
+
+  Found on the way: the root Makefile's export reaches every recipe it runs. Its
+  `docker build`s and `helm package` see the variable, and buildx passes it to builds
+  as a build argument. Nothing reads an image's or package's member times, and
+  `python-version.md` says so. A reviewer may judge whether the export should be
+  scoped to the wheel targets instead. Under layout 2 the chart's package SHA-256 does
+  see member times, but the packing build sets its own `SOURCE_DATE_EPOCH` (D1).
+- [x] 2.10 A release-tooling test builds `tools/injected-time`'s wheel through its
   target, once with `SOURCE_DATE_EPOCH=0` in the outer environment and once without the
   variable, and asserts one SHA-256 ("The environment sets another timestamp", D5). It
   needs only `make` and `uv`, which every runner has.
-- [ ] 2.11 Documentation, beside the behaviour:
+
+  Done: `scripts/tests/test_wheel_timestamp.py` builds `arkhai-injected-time` through
+  `make dist-injected-time DIST_DIR=<tmp>` with `SOURCE_DATE_EPOCH=0` and with the
+  variable removed, and asserts the two SHA-256s are equal. It is external-process
+  integration, a real build with uv and the pinned Hatchling, run in
+  `test-release-tooling`. Its build environment comes from uv's cache or index, as
+  `dist-identity`, that target's prerequisite, already does. Observed, not asserted: the
+  SHA-256 is `cb110a97…`, the one `marketplace-v0.5.0` records. `test-before` at `ae39da1ca`: it
+  fails, with `37ef5479…` under `SOURCE_DATE_EPOCH=0`, the bytes the design measured.
+- [x] 2.11 Documentation, beside the behaviour:
   - `published-packages.md`, "The bill of materials" and "The release record":
     - layout 2 in full, with D6's `file` kind;
     - that this repository owns the layout;
@@ -339,7 +529,40 @@ Files:
   - `python-version.md`, "Build requirements": the declared `SOURCE_DATE_EPOCH` beside
     the backend pin, and why its value is Hatchling's own default (D5).
   - `packaging-checks.md`, "Checks": `check-build-requirements`' timestamp rule.
-- [ ] 2.12 Verification. These are unit tests, with the static configuration tests
+
+  Done:
+  - `published-packages.md`, "The release record", gives rule 3 for both layouts with
+    the inventory, uncommitted and `arkhai:inventory` refusals, and a development image
+    under either kind in rule 5. It states `check-release-bom`'s declaration rule and
+    its offline refusal, and the exit contract, citing `operational-commands.md`. "The
+    bill of materials" says this repository owns the layouts and the deployer produces
+    and checks each record. Its new "Layout 2" gives the differences, the kinds' table
+    with `file`, the normative inventory, and the record transform as three exact steps
+    for an outside producer, with no command applying it (D3).
+  - `package-versions.md`, "The version check", gives the identity per layout, the
+    `PACKAGE=`/`TAG=` subject, the never-packing, the spanning pair's refusal in both
+    directions, `chart-content-digest`, and the package judged by its member paths
+    through `git check-ignore`.
+  - `python-version.md`, "Build requirements", gives the declared `SOURCE_DATE_EPOCH`
+    beside the pin, why its value is Hatchling's default, its test, and the root
+    export's reach.
+  - `packaging-checks.md`'s `check-build-requirements` row gives the timestamp rule.
+
+  Outside the plan, and small:
+  - `docs/release-handbook.md`'s load step 1 now names `make dist-helm` and `PACKAGE=`,
+    so it stays true until section 4 rewrites the section.
+  - `chart-render-tests.md`, "The supported Helm", said the content digest enforces the
+    Helm pin. Since the version check no longer packs, it now says what holds the pin
+    and how a package packed by another Helm is refused. Section 3.7 rewrites that
+    section for the packing build.
+
+  Left for section 4.7: the handbook's "The deployment's part" still says the deployment
+  owns the bill of materials, and its cut steps do not name `check-release-bom`.
+
+  The new exit-contract requirement is not linked from `published-packages.md`: its
+  anchor exists only once the archive merges the delta. Closeout's promotion may add
+  the link.
+- [x] 2.12 Verification. These are unit tests, with the static configuration tests
   among them:
   - `make test-release-tooling` passes;
   - `make check-packaging` passes, `check-build-requirements` among its checks;
@@ -349,6 +572,50 @@ Files:
 
   End-to-end: none exercises the checks, and none is owed. They read records, packages
   and git, and the pipeline runs no release check.
+
+  Done, with one correction to the plan's wording. The section's suites are unit tests
+  and external-process integration with tools every runner has (git, make, uv), as
+  2.2–2.10's notes label each. None is a static configuration test:
+  - `make test-release-tooling` passes: 1634 passed, no skips, the `HELM_REQUIRED`
+    cases among them under `.helm-version`'s Helm v4.3.0.
+  - `make check-packaging` passes, `check-build-requirements` among its checks.
+  - `make check-release-record TAG=marketplace-v0.5.0` passes over its layout-1 record,
+    and so does `make check-release-versions TAG=marketplace-v0.5.0`, comparing it with
+    `marketplace-v0.4.0`. The same two pass for `marketplace-v0.4.0`. `make
+    check-release-bom BOM=` passes over `marketplace-v0.5.0`'s record written to a file.
+  - `change-workflow run pre-commit` passes, its `make test` included.
+
+  `change-workflow run test-before` at `ae39da1ca`:
+  - `test_wheel_timestamp.py` and `test_check_build_requirements.py` (4 failed) fail on
+    their assertions;
+  - `test_check_release_versions.py` fails 27 of 28;
+  - `test_load_candidate.py` fails 2;
+  - `test_release_bom.py`, `test_check_release_record.py`,
+    `test_release_check_commands.py`, `test_check_release_bom.py` and
+    `test_chart_content_digest.py` fail at collection on names only this section adds,
+    which shows less.
+
+  End-to-end: confirmed, none exercises the checks, and nothing is owed by validation.
+
+  The fresh-context check's findings were fixed: two docstrings citing `design.md`,
+  `chart-render-tests.md`'s false pin claim, `python-version.md`'s wording, the
+  Makefile comment's split path, the test level labels and counts in these notes, the
+  `-C` directory lines, the committed build's dirty chart version, and the package
+  tests now taking the `ignored` seam where Git is not under test. None was declined.
+
+  Handoff for section 3:
+  - `release_bom.read_chart_package(package, chart_dir)` is the member check 3.2 holds
+    the emitted package to. Its `ignored` seam is `(chart_dir, paths) -> set`.
+  - `package_chart`, `pinned_helm`'s refusal and `run_helm` remain only for the
+    real-Helm cases in `test_release_bom.py`. 3.3 removes them, and 3.4 re-aims those
+    cases (they now compare `content_digest` alone).
+  - The root Makefile exports `SOURCE_DATE_EPOCH=1580601600` to every recipe. The
+    packing `docker run` must pass `-e SOURCE_DATE_EPOCH=0` itself, as D1 has it.
+  - `load_candidate.py` packs twice: `dist-helm` before the check, and again in
+    `build-candidate`. That is harmless under layout 1. `load-build` (3.5) should pass
+    the package it packs, and store that one.
+  - The release checks' `RELEASE_CHECKS` block at the top of the root Makefile is where
+    `inventory` and `load` join for section 4's single stdout line (4.3, 4.6).
 
 ## 3. The chart packed by the declared build, and the build a load records
 

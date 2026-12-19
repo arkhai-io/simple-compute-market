@@ -173,37 +173,63 @@ set arrived on PyPI.
 ## The release record
 
 A marketplace release is recorded last, by one commit on `releases/<semver>` adding the
-deployment's bill of materials as `manifests/release-bom.cdx.json`, tagged
+release's bill of materials as `manifests/release-bom.cdx.json`, tagged
 `marketplace-v<semver>`; what the document holds is
 ["The bill of materials"](#the-bill-of-materials) below.
-`make check-release-record` (`scripts/check_release_record.py`) needs no wheelhouse and
-no Helm. It refuses unless:
+`make check-release-record TAG=marketplace-v<semver>` (`scripts/check_release_record.py`)
+needs no wheelhouse and no Helm. It refuses unless:
 
 1. every branch named `releases/<semver>`, local or remote-tracking as of the last
    fetch, is at the tag's commit, and at least one exists; the commit's parent is
    reachable from the default branch;
 2. the commit changes exactly one path, adding `manifests/release-bom.cdx.json`;
-3. the document is layout 1, carries only layout 1's fields, and has no URL but the
-   public vcs link;
+3. the document is layout 1 or 2, carries only its layout's fields, and has no URL but
+   the public vcs link; it is a record, not a layout-2 inventory, whose subject has no
+   version; it is no record of an uncommitted build, which is never released; and a
+   layout-2 record carries a well-formed `arkhai:inventory`;
 4. its source revision is the parent commit, and its subject's version is the tag's
    semver;
 5. its components are unique and exactly the release components the declaration at
    the parent commit declares, naming each missing, extra and duplicated one; no
-   development image appears;
+   development image appears, as an `image` or a `dev-image`;
 6. the version check passes with the record as its subject
    ([`package-versions.md`, "The version check"](package-versions.md#the-version-check)).
+
+`make check-release-bom BOM=<path>` (`scripts/check_release_bom.py`) holds a record to
+the same rules before it is committed: rule 3, and rule 5 against the declaration at the
+record's own `arkhai:source-revision`, read with `git show`, so its verdict follows the
+record and not whatever commit the checkout holds. A checkout lacking that commit is
+refused, naming the commit and the fetch that brings it. Neither check fetches the
+inventory `arkhai:inventory` names.
 
 A release branch never grows past its record: a fix lands on `main` and ships in the
 next release. There are no patch releases from a release branch: every marketplace
 release is cut from a default-branch commit.
 
+The release checks — `check-release-bom`, `check-release-versions`,
+`check-release-record` and `chart-content-digest` — are commands a consumer runs, held
+to [`operational-commands.md`, "A repository offers its consumers commands, not internals"](../engineering/operational-commands.md#a-repository-offers-its-consumers-commands-not-internals).
+Each reads git and the files it is given, and no store, and needs no credential. Each
+exits 0 with exactly one line beginning `OK:` on standard output, or non-zero with every
+refusal on standard error and nothing on standard output; run bare, each refuses,
+naming the parameter it needs, and changes nothing. GNU make exits 2 whenever a recipe
+fails, so through `make` a refusal and a bare run share a status, and the contract
+promises only zero and non-zero: a caller trusts the `OK:` line only with exit 0. Run
+with `make -C <checkout>` or under a parent make, a check prints no directory line, and
+a relative `BOM=` or `PACKAGE=` is read from the checkout's root.
+`scripts/tests/test_release_check_commands.py` runs each target and holds it to the
+contract.
+
 ### The bill of materials
 
-The deployment builds each release's bill of materials and owns its format, since only
-it knows which digests passed. This repository reads it in the one layout it knows,
-layout 1 (`scripts/release_bom.py`), whose content identities, one per component kind,
+This repository owns the bill of materials' layouts, which `scripts/release_bom.py`
+reads: layout 1, in which the records through `marketplace-v0.5.0` are cut, and layout
+2, the layout of a build's inventory and of a release's record derived from it. The
+deployer produces each release's record, since only it knows which build passed, and
+checks it with `make check-release-bom` before it is committed. The content identities
+each layout holds, one per component kind,
 [the deployment and state specification](../../../openspec/specs/deployment-state/spec.md#requirement-the-release-bill-of-materials-holds-content-identities-only)
-requires:
+requires. Layout 1:
 
 - the document is CycloneDX 1.6 with no serial number, timestamp or tools entry, so its
   identity is the SHA-256 of its bytes as committed;
@@ -214,6 +240,8 @@ requires:
   `binary` and `npm`; the chart states its digest as the property
   `arkhai:content-digest`, the other kinds theirs as a hash, and the binary also states
   `arkhai:platform` = `linux/amd64`;
+- an image's purl is `pkg:oci/arkhai@sha256%3A<digest>?tag=<name>-<rev9>`, and a wheel's
+  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`;
 - no registry host, project or path appears anywhere, purls included.
 
 Every identity the record holds is a content identity, because development tags,
@@ -224,3 +252,78 @@ exceptions admit the record to the public repository.
 A product version is distinct from a distribution version. Wheels and the chart keep
 the versions they were built with; images and the binary have no version of their own.
 The release semver appears once, on the subject.
+
+#### Layout 2
+
+Layout 2 is layout 1 with the differences below, and every adopter of the convention
+writes this one layout. What is not listed is layout 1's: CycloneDX 1.6, `version` 1, no
+serial number, timestamp or tools; `metadata.lifecycles` `[{"phase": "post-build"}]`; the
+subject's type, bom-ref and name and its one `vcs` link; bom-ref `<kind>/<name>`;
+lowercase hex, 64 characters for SHA-256 and 128 for npm's SHA-512; and no registry host,
+project or path anywhere, so no purl carries a `repository_url`.
+
+- The subject's properties are `arkhai:bom-layout` = `2`, `arkhai:source-revision` (the
+  full commit, or the nearest one for an uncommitted build) and `arkhai:uncommitted` =
+  `true` or `false`, always present.
+- A document whose subject has no version is a build's inventory. A release's record has
+  the release semver as its subject's version and carries `arkhai:inventory` =
+  `sha256:<64 hex>`, the inventory's document digest, as a fourth property; an inventory
+  carries none.
+- An image's purl tag is the name the load writes, `<name>-<rev9>`, or
+  `<name>-<rev9>-dirty` for an uncommitted build.
+- A chart's identity is its package's SHA-256, a `hashes` entry, in place of
+  `arkhai:content-digest`; an uncommitted build's chart is versioned
+  `<x.y.z>-dirty.g<rev9>`.
+- Two kinds are added: `dev-image`, a development image, and `file`, a plain file. This
+  repository declares no file, so a record holding one is refused as undeclared.
+
+| Kind | `type` | Keys | Version | Identity |
+|---|---|---|---|---|
+| `wheel` | `library` | `type`, `bom-ref`, `name`, `version`, `hashes`, `purl` | its own | SHA-256 of the wheel |
+| `image` | `container` | `type`, `bom-ref`, `name`, `hashes`, `purl` | none | manifest digest |
+| `dev-image` | `container` | as `image` | none | manifest digest |
+| `chart` | `application` | `type`, `bom-ref`, `name`, `version`, `hashes` | its own | SHA-256 of the package |
+| `binary` | `application` | `type`, `bom-ref`, `name`, `hashes`, `properties` (`arkhai:platform` = `linux/amd64`) | none | SHA-256 of the binary |
+| `file` | `file` | `type`, `bom-ref`, `name`, `hashes` | none | SHA-256 of the file |
+| `npm` | `library` | layout 1's | its own | layout 1's SHA-512 |
+
+An inventory of one build, its digests placeholders:
+
+```json
+{"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+ "metadata": {"lifecycles": [{"phase": "post-build"}],
+   "component": {"type": "application", "bom-ref": "marketplace", "name": "marketplace",
+     "externalReferences": [{"type": "vcs", "url": "https://github.com/arkhai-io/simple-compute-market"}],
+     "properties": [{"name": "arkhai:bom-layout", "value": "2"},
+                    {"name": "arkhai:source-revision", "value": "<40 hex>"},
+                    {"name": "arkhai:uncommitted", "value": "false"}]}},
+ "components": [
+   {"type": "container", "bom-ref": "image/registry", "name": "registry",
+    "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
+    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=registry-<rev9>"},
+   {"type": "container", "bom-ref": "dev-image/dev-env", "name": "dev-env",
+    "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
+    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=dev-env-<rev9>"},
+   {"type": "application", "bom-ref": "chart/arkhai-node-operator", "name": "arkhai-node-operator",
+    "version": "0.9.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: package SHA-256>"}]},
+   {"type": "library", "bom-ref": "wheel/arkhai-kit-identity", "name": "arkhai-kit-identity",
+    "version": "0.8.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: wheel SHA-256>"}],
+    "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"},
+   {"type": "application", "bom-ref": "binary/market", "name": "market",
+    "hashes": [{"alg": "SHA-256", "content": "<64 hex: binary SHA-256>"}],
+    "properties": [{"name": "arkhai:platform", "value": "linux/amd64"}]}]}
+```
+
+**The record transform.** A release's record is derived from the inventory that ran,
+and an outside producer applies exactly this, and nothing else:
+
+1. drop every component whose bom-ref begins `dev-image/`;
+2. set the subject's `version` to the release semver;
+3. append to the subject's properties `{"name": "arkhai:inventory", "value":
+   "sha256:<hex>"}`, where `<hex>` is the lowercase SHA-256 of the inventory's bytes as
+   stored.
+
+`arkhai:bom-layout` stays `2`, every other field and value is unchanged, and the
+record's own identity is the SHA-256 of its bytes as committed. This repository offers no
+command that applies it: the deployer, which knows which inventory ran, is the one
+producer of a committed record, and `make check-release-bom` checks what it produced.

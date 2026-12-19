@@ -96,35 +96,51 @@ the version check enforces that with no special handling.
 ### The version check
 
 `make check-release-versions` holds every (component, version) pair an earlier
-marketplace release recorded to the content identity that record gives it: a wheel's
-SHA-256, and the chart's content digest. It reads the bill of materials at every
+marketplace release recorded to the content identity that record gives it, in the
+record's own layout ([`published-packages.md`, "The bill of materials"](published-packages.md#the-bill-of-materials)):
+a wheel's SHA-256 in either layout; the chart's content digest in a layout-1 record, and
+its package's SHA-256 in a layout-2 record. It reads the bill of materials at every
 `marketplace-v*` tag carrying one, except the tag being checked, and refuses a layout
 it does not know. A refusal names the component and the release that recorded it, and
 means "bump the version"; the check never chooses one. With no earlier record it passes
-and says so.
+and says so, and its `OK:` line names every tag it compared.
 
-Its subject depends on when it runs:
+Its subject is one of two, and it never packs a chart:
 
-- **In a load**, the wheelhouse the load built and the chart packaged with the Helm
-  `.helm-version` names, which the check refuses to run without.
-- **At the cut** (`make check-release-versions TAG=marketplace-v<semver>`), that tag's
-  own bill of materials, with no build.
+- **`PACKAGE=<chart package>`**, the package a load built, with the declared wheels in
+  the wheelhouse `.dist`. The package is judged from its own file: its members, below,
+  give its content digest, and its bytes its SHA-256, so it is held to records of
+  either layout.
+- **`TAG=marketplace-v<semver>`**, at the cut, that tag's own bill of materials, with
+  no build.
 
-It compares the release tags the checkout holds, and stays offline: at the cut it needs
-git alone, and no remote name is common to every checkout. A checkout that has not
-fetched since the last cut, or a shallow or single-branch clone, holds fewer records
-than were published, and the check passes against what it holds; the release handbook
-says how the owner fetches first.
+A record holds its chart in one identity, so with `TAG=` naming a layout-2 record, a
+layout-1 record of the same chart version is compared by nothing the check can compute
+offline: the one holds a package SHA-256, the other a content digest, and the check
+fetches no package. That pair is refused, naming the chart, the version and the earlier
+record, and saying to bump the chart; so is the reverse pair. A chart's version moving
+with its first layout-2 record keeps it from arising.
 
-The chart's content digest is computed from a package, never from the source directory,
-because Helm rewrites every `Chart.yaml` when packaging:
+It compares the release tags the checkout holds, and stays offline: it needs git and
+the files it is given, and no remote name is common to every checkout. A checkout that
+has not fetched since the last cut, or a shallow or single-branch clone, holds fewer
+records than were published, and the check passes against what it holds; the release
+handbook says how the owner fetches first.
+
+The chart's content digest, layout 1's identity, is computed from a package, never
+from the source directory, because Helm rewrites every `Chart.yaml` when packaging;
+`make chart-content-digest PACKAGE=<package>` prints it, to compare a package with a
+record already cut:
 
 1. list the package's regular files by archive path, sorted bytewise;
 2. for each, write `<sha256 hex of contents>  <archive path>\n`, with two spaces;
 3. take the lowercase SHA-256 hex of that text.
 
-A package storing a path more than once is refused, and so is one storing a file Git
-ignores under `helm/`: `helm package` reads whatever the directory holds, and
+A package is judged by its members alone (`release_bom.read_chart_package`). One storing
+a path more than once is refused, and so is one storing a member path Git ignores under
+`helm/`: `git check-ignore` runs over the package's member paths, relative to the chart's
+directory, so a package is refused for what it stores and never for what the directory
+happens to hold. `helm package` reads whatever the directory holds, and
 `helm dependency update` leaves a time-stamped `Chart.lock` and subchart archives there.
 `helm/.helmignore` names those files. It also names every tracked file under `helm/`
 that is not the chart, so none reaches the package: the Makefiles and scripts that

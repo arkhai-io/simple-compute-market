@@ -5,9 +5,10 @@ A release candidate is a default-branch commit loaded under its nine-character
 revision; the deployment validates it from there. One invocation binds the
 stored wheels to the images validated, in this order:
 
-1. build the wheelhouse once (`make dist`) and check its versions against every
-   earlier marketplace release (`make check-release-versions`), then take its
-   digest (`scripts/wheelhouse_digest.py`);
+1. build the wheelhouse once (`make dist`) and the chart's package
+   (`make dist-helm`), and check their versions against every earlier marketplace
+   release (`make check-release-versions PACKAGE=<that package>`; the check never
+   packs), then take the wheelhouse's digest (`scripts/wheelhouse_digest.py`);
 2. remove each declared image's and development image's local revision tag, so
    that a tag an earlier build of this revision left cannot pass for this load's;
    build the market binary, the chart's package and every declared image and
@@ -73,9 +74,10 @@ class LoadRefused(RuntimeError):
     """The load found its components inconsistent and uploaded nothing."""
 
 
-def _make(root: Path, target: str, run: Run) -> None:
+def _make(root: Path, target: str, run: Run, *variables: str) -> None:
     # IMAGE_SUFFIX is set empty: a suffixed build writes no revision tag.
-    run(["make", "--no-print-directory", target, "IMAGE_SUFFIX="], cwd=root, check=True)
+    run(["make", "--no-print-directory", target, "IMAGE_SUFFIX=", *variables], cwd=root,
+        check=True)
 
 
 def untag(tag: str, run: Run) -> None:
@@ -161,8 +163,10 @@ def load_candidate(destination: Destination, docker_registry: str, revision: str
     """Steps 1 to 5, raising before any delete or upload when a check refuses."""
     dist_dir = root / ".dist"
     _make(root, "dist", run)
-    _make(root, "check-release-versions", run)
+    _make(root, "dist-helm", run)
     components = load(root / DECLARATION_PATH)
+    _make(root, "check-release-versions", run,
+          f"PACKAGE={chart_package(components, dist_dir, root)}")
     digest = wheelhouse_digest(root, dist_dir)
 
     for image in (*components.images, *components.development_images):

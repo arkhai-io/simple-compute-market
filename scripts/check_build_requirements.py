@@ -10,6 +10,12 @@ a marketplace release change every wheel without a version bump. The root
 exactly, and every Makefile that runs `uv build` exports it as
 `UV_BUILD_CONSTRAINT`, which uv applies to the build environment.
 
+The backend also stamps every member's time into a wheel. Hatchling fixes it to
+2020-02-02 when `SOURCE_DATE_EPOCH` is unset and takes the variable's value when
+it is set, so an ambient value would change every wheel's bytes. Every such
+Makefile therefore exports `SOURCE_DATE_EPOCH := 1580601600`, Hatchling's own
+default, which a make variable holds over the environment's.
+
 This check refuses:
 
 - a line of the declaration that is not `<name>==<version>`, or a name pinned
@@ -17,7 +23,8 @@ This check refuses:
 - a project whose `[build-system]` requires something the declaration does not
   pin;
 - a Makefile that runs `uv build` without exporting `UV_BUILD_CONSTRAINT` from
-  the declaration by a path that resolves to it.
+  the declaration by a path that resolves to it, or without exporting
+  `SOURCE_DATE_EPOCH` as that timestamp.
 
 It pins direct build requirements only, not the backend's own dependencies.
 Moving a pin changes every wheel, so it bumps every declared distribution's
@@ -44,6 +51,10 @@ _EXPORT = re.compile(
     r"\$\(error \S+ not found\)\)\s*$",
     re.MULTILINE,
 )
+# Hatchling's own default member time, 2020-02-02T00:00:00Z
+# (docs/guidance/repository/python-version.md, "Build requirements").
+SOURCE_DATE_EPOCH = "1580601600"
+_TIMESTAMP = re.compile(r"^export SOURCE_DATE_EPOCH\s*:?=\s*(\S*)\s*$", re.MULTILINE)
 
 
 def _normalised(name: str) -> str:
@@ -109,10 +120,18 @@ def makefile_problems(root: Path) -> list[str]:
         text = makefile.read_text(encoding="utf-8")
         if not _RUNS_UV_BUILD.search(_uncommented(text)):
             continue
+        where = makefile.relative_to(root)
         match = _EXPORT.search(text)
         if not match or (makefile.parent / match.group(1)).resolve() != (root / DECLARATION).resolve():
-            problems.append(f"{makefile.relative_to(root)}: runs uv build without exporting "
+            problems.append(f"{where}: runs uv build without exporting "
                             f"UV_BUILD_CONSTRAINT from {DECLARATION}")
+        timestamps = _TIMESTAMP.findall(_uncommented(text))
+        if not timestamps:
+            problems.append(f"{where}: runs uv build without exporting "
+                            f"SOURCE_DATE_EPOCH := {SOURCE_DATE_EPOCH}")
+        elif any(value != SOURCE_DATE_EPOCH for value in timestamps):
+            problems.append(f"{where}: exports SOURCE_DATE_EPOCH as "
+                            f"{', '.join(timestamps)}, not {SOURCE_DATE_EPOCH}")
     return problems
 
 
@@ -131,7 +150,8 @@ def main(root: Path = ROOT) -> int:
         print(f"\n{len(found)} build requirement problem(s). "
               "See docs/guidance/repository/python-version.md, \"Build requirements\".")
         return 1
-    print(f"OK: every build requirement is pinned in {DECLARATION}, and every uv build applies it.")
+    print(f"OK: every build requirement is pinned in {DECLARATION}, and every uv build applies "
+          f"it and SOURCE_DATE_EPOCH={SOURCE_DATE_EPOCH}.")
     return 0
 
 

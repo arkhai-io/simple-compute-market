@@ -149,8 +149,9 @@ chart package and the binary. `AR_GENERIC` names another generic repository as t
 candidate store. The candidate store is provisioned outside this repository. In one
 invocation, in this order, the load (`scripts/load_candidate.py`):
 
-1. builds the wheelhouse once (`make dist`), runs `make check-release-versions` on it,
-   and takes its digest (`scripts/wheelhouse_digest.py`);
+1. builds the wheelhouse once (`make dist`) and the chart's package (`make dist-helm`),
+   runs `make check-release-versions PACKAGE=<that package>` on them, and takes the
+   wheelhouse's digest (`scripts/wheelhouse_digest.py`);
 2. removes each declared image's and development image's local revision tag, then
    builds the binary, the chart package and every declared image and development image
    from that wheelhouse (`make build-candidate`), each image built from `.dist` labelled
