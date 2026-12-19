@@ -62,3 +62,7 @@ A consumer can install a tested archive directly after this stage.
 - D8: Document local archive installation in the SDK README and the build boundary in `docs/guidance/repository/published-packages.md`.
 - D9: Describe the Git comparison, conformance suite and real-registry exercise in `docs/development/TESTING.md` and their commands in `docs/development/VALIDATION_RUNBOOK.md`.
 - D10: no permanent destination — review rounds and sequencing belong to this change.
+
+## New paths
+
+- `sdk/typescript/` contains the package, generated bindings, exporter, shared traces and installed consumer tests.
