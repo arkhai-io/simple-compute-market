@@ -26,8 +26,9 @@ Two narrow exceptions are permitted:
    client deliberately refuses to construct, such as asserting a 422 on a malformed
    body the client's own request model would reject before it reached the HTTP
    layer. These prove the server's validation boundary, not the client's; they
-   assert only on status codes, never on response body field names, and are
-   commented as rejection-path tests.
+   assert on the status code and, where the contract defines one, the error code
+   the refusal carries, and on no other field of the body, and are commented as
+   rejection-path tests.
 2. **Service-internal state setup** — inserting database rows directly to establish
    a precondition no API can express. This is not an HTTP call at all but ordinary
    test setup, preferred only when the state genuinely is not reachable through an
