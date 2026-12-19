@@ -50,6 +50,27 @@ What the design found in the tree, measured at `97f39de5e`:
   No chart takes a pod-labels value; every chart already takes `image.digest`, and every
   default `pullPolicy` is `IfNotPresent`.
 
+Round 1 implemented the pod-labels value and the offline release checks, with layout 2's
+reader in `scripts/release_bom.py`. Its triage returned the change to design on the
+owner's word: the reader is the layout's only executable form, it names this repository's
+subject, vcs link and namespaces, and every other repository adopting the convention would
+write its own, as two readers of one layout had already drifted on the dirty names (the
+triage's 79.1). What the redesign found:
+
+- **The four tool wheels in `tools/` are release components.** `arkhai-injected-time`,
+  `-keyset-aead`, `-request-replay` and `-eventing` are declared in
+  `manifests/release-components.json`, because published packages depend on them, and reach
+  a public channel only as bytes of a marketplace release. A tool wheel outside the
+  declaration has no channel here.
+- **Adopters do not all import Python.** An adopter may keep its release tooling in another
+  language, and may already have its own reader; a Python library serves only those that
+  can import it, so only something language-neutral holds every reader to one set of
+  rules.
+- **Every adopter packs its chart with the same Helm packing image** (D1), so the packing
+  contract is theirs as much as this repository's.
+- **The release checks run under the host's plain `python3`,** standard library only, and
+  promise no network and no credential (`published-packages.md`, "The release record").
+
 ## Goals / Non-Goals
 
 **Goals.** One `make load` stores every declared artifact in the repository for its kind,
@@ -58,10 +79,15 @@ edited tree's build is marked in every name it owns and in its inventory; the ch
 to identical bytes under one packing image, named by its digest, so it is identified by
 its package's SHA-256; `check-release-bom`
 holds a layout-2 record to the declaration offline; every chart takes a pod-labels value.
+Layout 2, its writer, its record transform, the chart's package checks and the packing
+contract are one tool wheel, `arkhai-build-inventory`, which any adopter of the convention
+imports, with committed test vectors that hold a reader in any language to the same rules.
 
 **Non-goals.** What a deployer does with a load: deploying, promoting, copying a build
 between environments, recording what runs. Making images or the binary reproducible.
-Immutable tags. A command that derives a release's record from an inventory (D3).
+Immutable tags. A command that derives a release's record from an inventory (D3, D24).
+Publishing, pushing or otherwise distributing the tool wheel (D22). A command-line interface
+to the wheel, and store writes in it (D18).
 
 ## Decisions
 
@@ -107,8 +133,12 @@ SHA-256, a `hashes` entry, which is also its OCI layer digest in `<prefix>-helm`
 promotion's byte comparison agree on one digest. `make pack-chart HELM_PACK_IMAGE=` runs
 the same packing for a developer outside a load. `make dist-helm`'s host packing and
 `release_bom.package_chart`'s host-Helm packing are retired with their refusal of a host
-Helm other than the pin. The containerised packing is this change's answer to there being
-no provided Helm build that orders subcharts, not a general rule.
+Helm other than the pin. The containerised packing is the answer of this change, and of
+every adopter packing with the same image, to there being no provided Helm build that
+orders subcharts; it is no rule of the engineering guidance. Its contract — the declared
+build's format, the build check over the image's report, the digest refusal and the exact
+`docker run` — is the tool wheel's `packing` module (D18); `helm/helm-build.json` stays this
+repository's declaration, as each adopter declares its own.
 
 Decided by the owner, relayed by the coordinator. Rejected: the package SHA-256 of an
 official Helm's output (it differs on every packing); a canonical repack of Helm's
@@ -140,9 +170,10 @@ bucket was weighed and ruled out by them.
 
 The deployer is the one producer of a committed release record: it applies layout 2's
 record transform to the inventory that ran and runs `make check-release-bom` on the result.
-This repository therefore offers no `release-bom` command; one offered later, for this
-repository's own use, would never be a source of the committed record. The transform is
-stated exactly in `published-packages.md` so an outside producer can apply it.
+This repository's Makefile therefore offers no `release-bom` command; one offered later, for
+this repository's own use, would never be a source of the committed record. The transform
+is stated exactly where layout 2 is defined (D23), so an outside producer can apply it, and
+the tool wheel offers it as a function any producer may call (D24).
 
 Decided by the owner, relayed by the coordinator ("make release-bom is optional").
 
@@ -234,9 +265,10 @@ deployed").
 ### D5 — Wheels are built under a declared `SOURCE_DATE_EPOCH`
 
 Every Makefile that runs `uv build` exports `SOURCE_DATE_EPOCH=1580601600`, Hatchling's own
-default, declared once in `python-version.md`'s "Build requirements" beside the backend
-pin, and `check-build-requirements` refuses a Makefile that runs `uv build` without it or
-with another value, as it refuses one without `UV_BUILD_CONSTRAINT`. No wheel's bytes
+default, read from the root declaration `.source-date-epoch` (D27) and described in
+`python-version.md`'s "Build requirements" beside the backend pin, and
+`check-build-requirements` refuses a Makefile that runs `uv build` without exporting it from
+that declaration, as it refuses one without `UV_BUILD_CONSTRAINT`. No wheel's bytes
 change, so no bump is owed. A release-tooling test builds one wheel with another
 `SOURCE_DATE_EPOCH` in the outer environment and asserts its SHA-256 is unchanged; every
 load's version check holds each rebuilt wheel to every record.
@@ -292,7 +324,9 @@ wheelhouse has moved. The stored wheels are the ones the images installed, as
 
 ### D11 — The release checks read layouts 1 and 2 and stay offline
 
-`release_bom.py` reads layouts 1 and 2. `make check-release-versions` holds each wheel's
+`release_bom.py` reads layouts 1 and 2: it dispatches on `arkhai:bom-layout`, a layout-2
+document to the tool wheel's reader under this repository's profile and a layout-1 record
+to the reader kept here (D25). `make check-release-versions` holds each wheel's
 SHA-256 against every record, and the chart against each record in that record's own
 identity: a layout-1 record's content digest, computed from the package, and a layout-2
 record's package SHA-256. Its subject is the package `PACKAGE=` names — the load's own —
@@ -300,7 +334,8 @@ or, with `TAG=`, that tag's record; it never packs. `make check-release-record T
 `make check-release-bom BOM=` accept a layout-2 record and refuse an inventory (its subject
 has no version), `arkhai:uncommitted` = `true`, a `dev-image` component, and a missing or
 malformed `arkhai:inventory` (`sha256:<64 hex>`). The reader holds every dirty name a
-layout-2 document states to its `arkhai:uncommitted`, in an inventory or a record: an
+layout-2 document states to its `arkhai:uncommitted`, in an inventory or a record — the
+rule is the wheel's reader's (D28): an
 image's tag carries `-dirty` and the chart's version is `<x.y.z>-dirty.g<rev9>` exactly
 when it is `true`, `<rev9>` the first nine hex of `arkhai:source-revision`, and a
 committed document's chart version carries no `-dirty` at all; every other combination is
@@ -391,24 +426,15 @@ The change index's "Unowned: the candidate store is named for the binary" row le
 closeout. Rejected: a `load-candidate` alias, which no caller wants and which is a second
 path into the stores.
 
-### D15 — Implementation cadence
+### D15 — Round 1's cadence, and the first real load
 
-Two rounds of two sessions each, each round reviewed before the next:
+Round 1 implemented, offline, in two sessions: the pod-labels value on every chart, its
+schemas, collision refusal, render tests and chart bump; and the layout-2 reader, the
+release checks over both layouts, `check-release-bom`, `chart-content-digest`, the exit
+contract and the wheels' `SOURCE_DATE_EPOCH`. Its triage returned the change to design for
+the tool wheel, and the remaining rounds are D30's.
 
-- **Round 1, offline.** Session 1: the pod-labels value on every chart, its schemas and
-  collision refusal, the render tests (each chart alone, under the umbrella, under a
-  stand-in parent), one chart bump, and its requirement. Session 2: the layout-2 reader,
-  `check-release-versions` over both layouts with `PACKAGE=`, `check-release-record`,
-  `check-release-bom` with its declaration rule, `chart-content-digest`, the exit
-  contract, and the wheels' `SOURCE_DATE_EPOCH` with its check and test.
-- **Round 2, the load.** Session 1: `helm-build.json`, the build check, `make pack-chart`
-  over the `docker run` contract, `load-build` and its record with the wheelhouse label,
-  dirty detection and the version check, and D16's tests and stand-in image. Session 2:
-  the four stages with the bare tags, `make inventory` with its write, read-back, content
-  type and metadata, `make load`'s single-line stdout and its test, the removals, and the
-  handbook's and terms' text.
-
-The first real load into dev is the last task of round 2's second session: that
+The first real load into dev is the last task of the load round's last session (D30): that
 implementation session runs `make load` under a session mode the owner grants, never into
 pre-production or production. The load's parameters, its destination and
 `HELM_PACK_IMAGE`, are supplied in the running session's environment by the coordinator
@@ -426,18 +452,22 @@ mutation; a load the owner makes in a detour outside the plan.
 The packing image is private, so CI cannot pull it, and only the packing needs it: every
 other check reads a package, a record or git. CI tests:
 
-- **unit tests, with no Docker**, through the runner seam the load's tests already use:
+- **unit tests, with no Docker**, in the tool wheel's suite through its `packing` module's
+  runner seam (D29):
   the exact `docker run` arguments of D1 (the read-only chart mount, the output mount,
   `--user`, `HOME=/tmp`, `SOURCE_DATE_EPOCH=0`, the image reference with no `helm` after
   it, `--version` on a dirty build), the build check against the report string
   `version.BuildInfo{…}` and variants differing in each field, and each refusal;
 - **the real-Helm cases under `HELM_REQUIRED=1`**, with `.helm-version`'s Helm, re-aimed at
-  the checks of a package: the ignored-file check (`git check-ignore -z --stdin` over the
+  the checks of a package of this repository's chart, and kept in `scripts/tests` since they
+  test `helm/` (D29): the ignored-file check (`git check-ignore -z --stdin` over the
   package's member paths, replacing `git ls-files --others --ignored`), the refusal of a
   path stored twice, `.helmignore` coverage, and the content digest, none of which depends
-  on member order;
+  on member order; the wheel's own member-check tests use package tarballs they write and
+  need no Helm;
 - **a stand-in packing image** CI builds from the public Helm `.helm-version` pins, on a
-  pinned base, with `helm` as its entrypoint, running the real `docker run` path end to end
+  pinned base, with `helm` as its entrypoint, running the wheel's real `docker run` path end
+  to end from `tests.yml`
   — the mounts, the emitted package's ownership, `HOME=/tmp`, `--version` — against a
   declared build matching the stand-in, and the build check's refusal against one that
   does not.
@@ -467,31 +497,340 @@ the bare tags' timing and corrected their meaning. Rejected: moving them in a fi
 after the inventory is stored, the triage's recommendation, which would make a bare tag
 name a completed load at the cost of a seventh step.
 
+### D18 — The tool wheel holds the layout, its writer and transform, the chart's package checks and the packing contract
+
+What an adopter's build and checks do with a document, a chart package and the packing
+image is one tool wheel (D20), so no adopter writes its own and two readers cannot drift.
+It holds:
+
+- the layout-2 reader, with the dirty-name rule;
+- a deterministic layout-2 inventory writer;
+- the record transform (D24);
+- the chart package's member checks, reading name, version, SHA-256 and members from the
+  package alone;
+- the packing contract: reading a declared packing build, checking an image's `helm version`
+  report against it field by field, refusing an image reference with no `@sha256:` digest,
+  the exact `docker run` of D1, and the run itself through a runner seam.
+
+It is in two layers. The core — reader, writer, transform, member checks and the build
+check over a report string — is pure: standard library only, no subprocess, no network,
+no credential, so a consumer that only reads documents imports nothing that runs a
+process. The calls out are modules the core never imports: `git`, the ignore helper
+running `git check-ignore -z --stdin` over a package's member paths, and `packing`, the run
+through Docker.
+
+Out of it: the layout-1 reader and the content digest (D25); the wheelhouse digest, D10's
+label, which is this repository's; the declaration of release components; and the store
+writes — the bucket, the registries, `gcloud` — which take a destination and credentials,
+and are each repository's own load.
+
+Beside the library, the wheel carries test vectors (D23, D29): committed valid and refused
+layout-2 documents, `helm version` report strings with the declared build and each
+verdict, and the expected `docker run` argument lists for a clean and a dirty build; each
+refused case names its refusal by a stable code and the component or field it names, never
+by message text. An adopter whose tooling is in another language keeps its own
+implementation and runs the vectors, so every reader is held to one set of rules whether or
+not it imports the wheel.
+
+Decided by the owner: the packing contract joins because every adopter packs with the same
+Helm packing image; the vectors because a Python import serves only the adopters that can
+make one. Rejected: the reader alone, or without the writer, which leaves every adopter its
+own serializer; the store writes, which tie the library to one store's facts and to
+credentials; the packing contract kept here, the design's recommendation, which every
+adopter of the one image would copy; a command-line interface beside the vectors, deferred
+until an adopter in another language asks to switch (Open Questions); the library with no
+vectors, which holds no reader in another language; vectors with no wheel, which leaves the
+Python adopters to copy.
+
+### D19 — The wheel's interface: its operations, and a profile each repository sets
+
+A repository's own facts reach the wheel as a `Profile` value it constructs; everything else
+is the layout's own: CycloneDX 1.6, `version` 1, `post-build`, the `arkhai:` property names,
+the kinds and their keys, bom-ref `<kind>/<name>`, the tag grammar `<name>-<rev9>[-dirty]`,
+the dirty chart version, the hash grammar, and no URL but the vcs link.
+
+```python
+# build_inventory — the pure core
+from build_inventory import (Profile, Names, parse, write_inventory, record_from_inventory,
+                             Wheel, Image, Chart, Binary, File, Npm,
+                             read_chart_package, PackingBuild, check_report,
+                             pack_arguments, BomRefused)
+
+SCM = Profile(subject="marketplace",
+              vcs="https://github.com/arkhai-io/simple-compute-market",
+              oci_namespace="arkhai", npm_group="@arkhai",
+              platforms=("linux/amd64",))
+
+bom = parse(data, SCM, source="inventory.cdx.json")   # a Bom, or BomRefused with every refusal
+bom.is_inventory, bom.source_revision, bom.uncommitted, bom.digest
+bom.revision_name          # "97f39de5e" or "97f39de5e-dirty"
+for c in bom.components:   # kind, name, version, identity (hex), tag (an image's purl tag)
+    ...
+
+names = Names(source_revision, uncommitted)
+names.revision             # what bom.revision_name returns: the generic stores' version
+names.image_tag("registry")        # "registry-97f39de5e-dirty"
+names.chart_version("0.9.0")       # "0.9.0-dirty.g97f39de5e"; "0.9.0" when committed
+
+data = write_inventory(SCM, source_revision="97f39de5e64198c6…", uncommitted=False, components=[
+    Image("registry", digest="ab12…"), Image("dev-env", digest="cd34…", development=True),
+    Chart("arkhai-node-operator", version="0.9.0", sha256="ef56…"),
+    Wheel("arkhai-kit-identity", version="0.8.0",
+          file_name="arkhai_kit_identity-0.8.0-py3-none-any.whl", sha256="0a1b…"),
+    Binary("market", sha256="2c3d…", platform="linux/amd64")])
+
+record = record_from_inventory(data, SCM, semver="0.6.0")  # refuses a document no inventory
+
+package = read_chart_package(path, ignored=lambda paths: set())  # name, version, sha256, members
+build = PackingBuild.parse(Path("helm/helm-build.json").read_bytes())
+problems = check_report(report_text, build)                      # [] or a refusal per field
+argv = pack_arguments(image="…@sha256:…", chart_dir=…, out_dir=…, uid=1000, gid=1000,
+                      version=names.chart_version("0.9.0"))      # refuses an image with no digest
+
+from build_inventory.git import ignored_under     # ignored_under(chart_dir) -> the ignored callable
+from build_inventory.packing import pack          # build check, then package; returns its path
+```
+
+A refusal is `Refusal(code, where, message)`, and `BomRefused.refusals` lists every one; the
+code and `where` are what the vectors assert, the message free text. The writer is
+deterministic: keys in the normative example's order, components sorted by bom-ref,
+`json.dumps(…, indent=2)` and a final newline, so one build record gives one byte string and
+one object name (D2). The transform writes in the same form: layout 2 promises its fields and
+values unchanged, not its bytes.
+
+Every caller uses these alone: this repository's release checks call `parse` through the
+dispatch (D25), whose layout-1 reader builds the wheel's own `Bom` and `Component`; the
+version check and `chart-content-digest` compute layout 1's content digest from
+`members`; `load-build` calls `packing.pack` and `read_chart_package`; the stages name
+their artifacts through `Names`; `make inventory` calls `write_inventory`; an adopter's
+build makes the same calls under its own profile; a deployer reading documents calls
+`parse`, `revision_name`, `Component.tag` and `record_from_inventory`, the core alone. An
+adopter in another language meets the vectors, whose manifest states each case's profile
+under the same field names:
+
+```json
+{"profile": {"subject": "marketplace", "vcs": "https://github.com/arkhai-io/simple-compute-market",
+             "oci_namespace": "arkhai", "npm_group": "@arkhai", "platforms": ["linux/amd64"]},
+ "cases": [{"file": "refused/committed-dirty-image-tag.cdx.json",
+            "refusals": [{"code": "dirty-name", "where": "image/registry"}]}]}
+```
+
+Rejected: a profile document each repository commits, a file and a format for what a value
+gives; only the subject and vcs link as parameters, which makes the OCI namespace, npm
+group and platform layout facts an adopter may not share; a reader accepting any subject
+for its caller to compare, which moves a rule out of the reader.
+
+### D20 — `arkhai-build-inventory`, a standalone component in `tools/build-inventory/`
+
+The wheel is distribution `arkhai-build-inventory`, import `build_inventory`, in
+`tools/build-inventory/`, laid out as `tools/README.md`'s standalone components are: its own
+`LICENSE` (MIT) and semantic version, its README as its interface, a Makefile with `build`,
+`test` and `typecheck`, a structure test holding its boundary since `make
+check-architecture` does not read `tools/`, and the root `make test-build-inventory` in
+`make test` and the Tests workflow's matrix. It depends on no internal package and on no
+distribution at all, and declares `requires-python = ">=3.10"`, as `arkhai-injected-time`
+does. It is in neither `make dist` nor `make dist-release`: nothing here installs it (D21).
+Its Makefile reads the build pins every Makefile reads (D27). Rejected:
+`arkhai-bill-of-materials`, after the format's name, under which the packing contract sits
+oddly; `arkhai-release-tools`, too broad for a later split to take apart.
+
+### D21 — This repository's scripts import the wheel's source
+
+`scripts/release_bom.py` puts `tools/build-inventory/src` on `sys.path` beside its own
+directory, as the scripts already reach each other, so every release check keeps running
+under the host's plain `python3`, offline, with no build, no uv and no Hatchling on a fresh
+checkout, and a deployer's `make check-release-bom` needs what it needs today. The load
+imports it the same way, so the checks and the load run one form of the library. The checks
+run the wheel's source, not its built bytes; the wheel's own suite and build target cover
+the built form. `scripts/` has no project and no lock, so `packaging.md`'s "Internal
+packages are consumed as built artifacts" does not reach it, and the scripts' import is
+stated where they are described.
+
+Decided by the owner, who expects the checks eventually to install the published wheel at a
+pinned version (Open Questions). Rejected: the checks under `uv run --offline` with the
+built wheel from `.dist`, which fails offline on a fresh checkout without Hatchling cached
+and breaks the checks' promise; the same online; a copy of the modules in `scripts/`;
+installing a published wheel, which does not yet exist.
+
+### D22 — This repository builds the wheel and distributes it nowhere
+
+The wheel is built here, by its Makefile's `build`, and nothing more: it is no release
+component, this repository offers no target pushing it, names no store for it, and does
+not publish it to PyPI in this change. Making it available to other repositories is the
+owner's or the coordinator's, done outside this repository, and is no responsibility of
+it. The tools are to move to a repository of their own, which publishes them independently
+and lists them on PyPI; until then the tool wheels that are release components stay so,
+and this one stays out of the declaration rather than join it only to leave again.
+
+Decided by the owner. Rejected: publication deferred to an unowned row with a git reference
+to a full commit as the shared form, the design's first recommendation; a push target to a
+Python-format repository refusing a version already held with other bytes, the design's
+second; joining the release components, which would take it out again when the tools move;
+a release line of its own, a second release process.
+
+### D23 — The wheel's README, its vectors and the `build-inventory` capability define layout 2
+
+The wheel's README is its interface and states layout 2 whole — the kinds, the normative
+inventory and record, the dirty-name rule, the record transform — and the packing
+contract; the vectors under `tools/build-inventory/vectors/` are its normative cases. A new
+capability, `build-inventory`, holds their requirements, as each of `injected-time`,
+`keyset-aead` and `eventing` holds its component's. `deployment-state` keeps this
+repository's use of them — its profile, the release record's rules, the load — and cites
+the capability. `published-packages.md` keeps this repository's instance and the record's
+rules, citing the README, and describes layout 1 only by a plain-text pointer to
+`published-packages.md` at `marketplace-v0.5.0` (`git show
+marketplace-v0.5.0:docs/guidance/repository/published-packages.md`), which the citation
+check does not resolve. Rejected: the layout's requirements kept in `deployment-state` with
+the README citing them, which puts an adopter's contract inside this repository's
+deployment capability; layout 1 described in full on this branch, where the release
+branches already hold it unchanging (37 O3).
+
+### D24 — The record transform is a function of the wheel, and no command
+
+`record_from_inventory` applies layout 2's transform, refusing a document that is no
+inventory, and writes the record in the writer's form. This repository's Makefile offers no
+command applying it (D3). The deployer stays the one producer of a committed record: it
+calls the function or applies the published transform itself, and `make check-release-bom`
+checks either. Rejected: a `make release-bom` target, which D3's reasoning refuses, since
+only the deployer knows which inventory ran.
+
+### D25 — Layout 1, the content digest and the dispatch stay in this repository
+
+`scripts/release_bom.py` keeps this repository's `Profile`, a layout-1 reader, the content
+digest (`dirhash` over `read_chart_package(...).members`, served by `make
+chart-content-digest`) and `files_digest` for the wheelhouse label (D10). It dispatches on
+`arkhai:bom-layout`: `2` to the wheel's `parse` under the profile, `1` to its own reader,
+both returning the wheel's `Bom` and `Component`, so each check sees one type. The layout-1
+reader is frozen — no new layout-1 record is cut — and copies the few field checks it needs
+rather than importing the wheel's private helpers, so the wheel's interface stays its
+public operations. Rejected: layout 1 as a variant inside the wheel, which no adopter has a
+record of; the content digest in the wheel, which serves only layout 1, unless an adopter
+shows another use (Open Questions).
+
+### D26 — The wheel's version is its own, apart from the layout's number
+
+The wheel starts at `0.1.0` and is versioned under `package-versions.md`'s rules before
+1.0.0, held by `make check-version-bumps` and, being no release component, not by `make
+check-release-versions`. Its version moves whenever its bytes do, so a version once
+distributed never names other bytes. Layout 2 is a versioned contract apart from it
+(`versioning.md`, "A versioned contract is never changed in place"): a layout 3 is a new
+value read beside `2`, with a vector set beside `vectors/layout-2/`, never an edit of
+either.
+
+### D27 — The wheels' timestamp is read from `.source-date-epoch`
+
+A root file, `.source-date-epoch`, holds `1580601600`, beside `.python-version` and
+`.helm-version`. Every Makefile that runs `uv build`, the wheel's among them, exports it as
+it exports `UV_PYTHON`:
+
+```make
+export SOURCE_DATE_EPOCH := $(or $(shell cat ../../.source-date-epoch 2>/dev/null),$(error ../../.source-date-epoch not found))
+```
+
+`check-build-requirements` reads the value from the file, refusing a Makefile running `uv
+build` that does not export it from there and a file holding anything but a non-negative
+integer; `python-version.md`'s "Build requirements" names the file. Decided by the owner
+(37 O1). Rejected: the literal in every Makefile, which states one value 53 times; one
+shared include for all three build pins, which rewrites how the other two reach every
+Makefile.
+
+### D28 — The fixes round 1's triage accepted land in the wheel and the checks
+
+- **The committed chart's dirty version (79.1):** a committed document's chart version
+  carrying `-dirty` at all is refused, in the wheel's reader, with vectors for a committed
+  document naming a dirty image tag or a dirty chart version, held through
+  `check-release-record` too.
+- **Full-string matching (35 F1):** every field and purl is matched whole (`fullmatch`), in
+  the wheel's reader and in the layout-1 reader, which shares the flaw, with vectors and
+  tests refusing a trailing newline on `arkhai:inventory`, a hash and a purl.
+- **Every compared tag (35 F2):** a refused `check-release-versions` names, on one more
+  stderr line, every tag it compared, tested over one matching and one conflicting record.
+
+The dirty-name rule's sentence enters the README and `published-packages.md` with the code
+that holds it.
+
+### D29 — The wheel's tests, and those kept here
+
+The wheel's `make test` runs `mypy --strict`, its unit tests and its vectors. Its structure
+test holds that it imports only the standard library and no internal package, and that the
+core imports neither `subprocess` nor its `git` and `packing` modules. The generic cases of
+`scripts/tests/test_release_bom.py` move into it, with package tarballs the tests write, and
+the `packing` module's runner-seam tests of D16. `scripts/tests` keeps the layout-1 reader's,
+the dispatch's and the checks' tests, as tooling tests apart from the component's, and the
+real-Helm cases over this repository's chart (D16). The stand-in packing image's end-to-end
+test stays in `tests.yml`, driving the wheel's `packing` module.
+
+### D30 — Implementation cadence after round 1
+
+Two more rounds, each reviewed before the next:
+
+- **Round 2, the wheel, in three sessions.** Session 1: its core — the layout-2 reader with
+  D28's fixes, the writer, the transform, the pure member checks and the `git` helper,
+  `Names`, the vectors, the README, the structure test, `make test-build-inventory` in CI's
+  matrix, and the `build-inventory` capability's requirements. Session 2: this repository
+  onto it — `release_bom.py`'s profile, frozen layout-1 reader and dispatch, the checks
+  over it, D28's F2, the tests kept here, D27's `.source-date-epoch`, and the documents of
+  D23 and D31. Session 3: the packing contract — the `packing` module, `helm-build.json`,
+  `make pack-chart`, the real-Helm cases re-aimed, and the stand-in image (D16).
+- **Round 3, the load, in two sessions.** Session 1: `load-build` and its record (D4, D9,
+  D10, D12), and the four stages with the bare tags. Session 2: `make inventory` through the
+  wheel's writer, `make load`'s single stdout line, the removals, the handbook and terms,
+  and the first real load into dev (D15).
+
+The wheel's interface, packing included, is reviewed whole before anything writes an
+inventory through it. Rejected: the packing moved into the load's round, which reviews the
+packing interface only once its first caller uses it; a round for the core alone, worth an
+extra cycle only if an adopter needed the core first; one round of all the rest, which
+reviews the interface only once the load depends on it.
+
+### D31 — The public-channel rule is scoped to the marketplace release components
+
+`published-packages.md` and `ARCHITECTURE.md` state that nothing in the marketplace
+release components reaches a public channel but the bytes a deployment validated. The tool
+wheel is no release component, so the rule does not reach it, and it extends to any later
+tool wheel without naming one; the tool wheels that are release components stay under it.
+`deployment-state`'s "Continuous integration publishes nothing" is unchanged. Decided by
+the owner. Rejected: the rule amended to name this wheel as its one exception, the design's
+recommendation, which names packages; a row in `AGENTS.md`'s exceptions table, which holds
+exceptions to shared guidance only, where `rules.md` has a repository's own rule amended,
+never excepted.
+
 ## Layout 2
 
-Layout 2 is layout 1 (`published-packages.md`, "The bill of materials") with the
-differences below; what is not listed is layout 1's, and the example is normative.
+Layout 2 is stated whole here, as the wheel's README states it (D23); the example is
+normative, and what a profile sets (D19) is shown with this repository's values. Layout 1,
+in which the records through `marketplace-v0.5.0` are cut, is `published-packages.md` at
+that tag.
 
-Kept from layout 1: CycloneDX 1.6, `version` 1, no serial number, timestamp or tools;
-`metadata.lifecycles` `[{"phase": "post-build"}]`; the subject `application`, bom-ref and
-name `marketplace`, one `vcs` reference to `https://github.com/arkhai-io/simple-compute-market`;
-bom-ref `<kind>/<name>`; lowercase hex, 64 characters for SHA-256 and 128 for npm's
-SHA-512; no registry host, project or path anywhere, so a purl carries no `repository_url`.
-
-Different:
-
-- the subject has no version; its properties are `arkhai:bom-layout` = `2`,
-  `arkhai:source-revision` (the full commit, or the nearest one for an uncommitted build)
-  and `arkhai:uncommitted` = `true` or `false`, always present;
-- an image's purl tag is the name the load writes, `<name>-<rev9>`, with `-dirty` for an
-  uncommitted build;
-- a chart's identity is its package's SHA-256, a `hashes` entry, in place of
-  `arkhai:content-digest`; an uncommitted chart's version is `<x.y.z>-dirty.g<rev9>`;
-- the dirty names follow `arkhai:uncommitted` exactly: `-dirty` on every image's tag and
-  `<x.y.z>-dirty.g<rev9>` as the chart's version when it is `true`, with `<rev9>` the
-  first nine hex of `arkhai:source-revision`, and no `-dirty` in either when it is
-  `false`; a reader refuses every other combination (D11);
-- two kinds are added, `dev-image` and `file`.
+- The document is CycloneDX 1.6, `version` 1, with no serial number, timestamp or tools,
+  and `metadata.lifecycles` `[{"phase": "post-build"}]`; its identity is the SHA-256 of its
+  bytes as stored.
+- The subject is an `application` whose bom-ref and name are the profile's subject
+  (`marketplace`), with one `vcs` reference, the profile's vcs link
+  (`https://github.com/arkhai-io/simple-compute-market`), and the properties
+  `arkhai:bom-layout` = `2`, `arkhai:source-revision` (the full commit, or the nearest one
+  for an uncommitted build) and `arkhai:uncommitted` = `true` or `false`, always present.
+- A document whose subject has no version is a build's inventory. A release's record has
+  the release semver as its subject's version and carries `arkhai:inventory` =
+  `sha256:<64 hex>`, the inventory's document digest, as a fourth property; an inventory
+  carries none.
+- Each component has bom-ref `<kind>/<name>`, the kinds below; hex is lowercase, 64
+  characters for SHA-256 and 128 for npm's SHA-512; every field and purl is matched whole.
+- An image's purl is `pkg:oci/<namespace>@sha256%3A<digest>?tag=<tag>`, the namespace the
+  profile's (`arkhai`), the tag the name the load writes, `<name>-<rev9>`; a wheel's is
+  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`. No registry host, project
+  or path appears anywhere, so no purl carries a `repository_url`, and no URL appears but
+  the vcs link.
+- A chart's identity is its package's SHA-256, a `hashes` entry.
+- The dirty names follow `arkhai:uncommitted` exactly: when it is `true`, every image's tag
+  ends `-dirty` and the chart's version is `<x.y.z>-dirty.g<rev9>`, `<rev9>` the first nine
+  hex of `arkhai:source-revision`; when it is `false`, no image's tag ends `-dirty` and the
+  chart's version carries no `-dirty` at all. A reader refuses every other combination
+  (D11, D28). The wheels' and the binary's components state no `<rev9>[-dirty]` name: that
+  is their version in the generic stores, which `Names` derives from the source revision
+  and `arkhai:uncommitted` (D19).
+- A binary's platform is one of the profile's (`linux/amd64`); an npm package's group is the
+  profile's (`@arkhai`).
 
 | Kind | `type` | Keys | Version | Identity |
 |---|---|---|---|---|
@@ -499,9 +838,12 @@ Different:
 | `image` | `container` | `type`, `bom-ref`, `name`, `hashes`, `purl` | none | manifest digest |
 | `dev-image` | `container` | as `image` | none | manifest digest |
 | `chart` | `application` | `type`, `bom-ref`, `name`, `version`, `hashes` | its own | SHA-256 of the package |
-| `binary` | `application` | `type`, `bom-ref`, `name`, `hashes`, `properties` (`arkhai:platform` = `linux/amd64`) | none | SHA-256 of the binary |
+| `binary` | `application` | `type`, `bom-ref`, `name`, `hashes`, `properties` (`arkhai:platform`, one of the profile's) | none | SHA-256 of the binary |
 | `file` | `file` | `type`, `bom-ref`, `name`, `hashes` | none | SHA-256 of the file |
-| `npm` | `library` | layout 1's | its own | layout 1's SHA-512 |
+| `npm` | `library` | `type`, `bom-ref`, `group` (the profile's), `name`, `version`, `hashes` | its own | SHA-512 of its tarball |
+
+An inventory of one build, its digests placeholders; its fields and values are normative,
+its whitespace not (the writer's form is D19's):
 
 ```json
 {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
@@ -531,8 +873,8 @@ Different:
 **The record transform.** A release's record is the inventory that ran with the
 `dev-image` components dropped, the subject's `version` set to the release semver, and
 `arkhai:inventory` = `sha256:<64 hex>`, the source inventory's document digest, added to
-the subject's properties; `arkhai:bom-layout` stays `2`, and nothing else changes. The
-deployer applies it (D3).
+the subject's properties; `arkhai:bom-layout` stays `2`, and no other field or value
+changes. The deployer applies it, by `record_from_inventory` or by hand (D3, D24).
 
 ## Risks / Trade-offs
 
@@ -556,12 +898,32 @@ deployer applies it (D3).
   deployer's check and promotion refuse what was replaced.
 - **A stage run alone leaves artifacts no inventory describes** until `make inventory`
   runs (D4); nothing may deploy them.
+- **The release checks run the wheel's source** (D21), not its built bytes; the wheel's own
+  suite and build cover the built form, and a difference between the two would show only
+  in an adopter's install.
+- **A reader in another language is held only by the vectors** (D18): a rule the vectors do
+  not exercise can still drift, so every refusal the wheel's reader makes has a vector.
+- **The wheel reaches other repositories only out of band** (D22): an adopter pins what the
+  owner or the coordinator distributed, and nothing in this repository records it.
 
 ## Open Questions
 
-None. The packing image's reference is a parameter the deployer supplies, and an official
-Helm release carrying #32670 moves `helm-build.json` when one exists (D1). Planning, on
-2026-12-19, raised two questions, which the owner settled without another design review:
-the exit contract `make` can deliver (D11) and the step that makes the first real load
-(D15). With them, the owner took up the coordinator's refusal of a chart version spanning
-both layouts (D11).
+- **The checks install the published wheel (D21).** The owner expects the release checks
+  eventually to install `arkhai-build-inventory` at a pinned, published version rather than
+  import its source. Revisit once the tools' own repository publishes it; the checks' "no
+  network" promise is restated then, since an install needs the network or a wheel fetched
+  beforehand.
+- **A command-line interface (D18).** The vectors serve an adopter whose tooling is in
+  another language. Revisit when such an adopter asks to run the wheel instead of its own
+  code: entry points for parsing and validating, the transform, the package checks and the
+  packing, under the release checks' exit contract, as a minor version.
+- **The content digest (D25).** It stays here, serving layout 1. Revisit if an adopter shows
+  a use of it beyond layout-1 records, which would move it into the wheel and its vectors.
+
+The packing image's reference is a parameter the deployer supplies, and an official Helm
+release carrying #32670 moves every adopter's `helm-build.json` when one exists (D1).
+Planning, on 2026-12-19, raised two questions, which the owner settled without another
+design review: the exit contract `make` can deliver (D11) and the step that makes the first
+real load (D15). With them, the owner took up the coordinator's refusal of a chart version
+spanning both layouts (D11). Round 1's triage returned the change to design for the tool
+wheel, settled as D18–D31.

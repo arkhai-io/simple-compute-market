@@ -97,7 +97,8 @@ uncommitted, MUST move each image's bare `arkhai:<name>` tag, which no inventory
 
 ### Requirement: The chart is packed only by the declared packing build
 
-The load MUST pack the chart only by `docker run --rm --user <uid>:<gid> -e HOME=/tmp -e
+The load MUST pack the chart only through the `build-inventory` wheel's packing contract,
+by `docker run --rm --user <uid>:<gid> -e HOME=/tmp -e
 SOURCE_DATE_EPOCH=0 -v <chart>:/chart:ro -v <out>:/out $(HELM_PACK_IMAGE) package /chart -d
 /out`, adding `--version <x.y.z>-dirty.g<rev9>` for an uncommitted build. It MUST refuse a
 `HELM_PACK_IMAGE` that is absent or names no `@sha256:` digest, and an image whose
@@ -138,7 +139,9 @@ MUST refuse, saying what it needs, and change nothing.
 record's own `arkhai:source-revision`, refusing offline when the checkout lacks that commit
 and naming the fetch, and MUST refuse an inventory, a record with `arkhai:uncommitted` =
 `true`, a development image, and a layout-2 record with no well-formed `arkhai:inventory`.
-None of these checks reads a store or needs credentials.
+None of the four checks reads a store or needs credentials, and each MUST run under the host's
+plain `python3`, reading layout 2 through the `build-inventory` wheel's source in the
+checkout, with nothing built or installed first.
 
 #### Scenario: An inventory is offered as a record
 
@@ -220,9 +223,11 @@ components or development images in a workflow, the load's targets or a lane tar
 
 The wheel build backend MUST be pinned exactly in one root declaration beside
 `.python-version`, which every build target applies, and every build target MUST export
-`SOURCE_DATE_EPOCH=1580601600`. The packaging check MUST refuse a project with any
-`[build-system]` requirement that declaration does not pin, and a Makefile running `uv
-build` without that `SOURCE_DATE_EPOCH`.
+`SOURCE_DATE_EPOCH` as the root declaration `.source-date-epoch` holds it, `1580601600`.
+The packaging check MUST refuse a project with any `[build-system]` requirement that
+declaration does not pin, a Makefile running `uv build` that does not export
+`SOURCE_DATE_EPOCH` from `.source-date-epoch`, and a `.source-date-epoch` holding anything
+but a non-negative integer.
 
 #### Scenario: A project declares an unconstrained build requirement
 
@@ -244,7 +249,8 @@ build` without that `SOURCE_DATE_EPOCH`.
 
 #### Scenario: A Makefile builds a wheel without the timestamp
 
-- **WHEN** a Makefile runs `uv build` without exporting `SOURCE_DATE_EPOCH=1580601600`
+- **WHEN** a Makefile runs `uv build` without exporting `SOURCE_DATE_EPOCH` from
+  `.source-date-epoch`, or exports a literal value
 - **THEN** the packaging check fails and names the Makefile
 
 ### Requirement: A version changes when its contents change
@@ -261,7 +267,7 @@ with the wheelhouse, or with `TAG=` that tag's own bill of materials; it MUST NO
 chart or need a build at the cut. A load MUST run it on every build, committed or not, over
 the package it stores. With no other bill of materials it MUST pass and say so. It
 compares the release tags the checkout holds, and its result MUST name every tag it
-compared. It guards the versions recorded releases name and reads no package registry or
+compared, on a refusal as on a pass. It guards the versions recorded releases name and reads no package registry or
 store.
 
 #### Scenario: A wheel changed without a version bump
@@ -293,6 +299,11 @@ store.
 - **WHEN** the release's tag exists locally and the check runs against it
 - **THEN** it compares the tag's own bill of materials with every other release's,
   without building, and never with itself
+
+#### Scenario: One earlier record matches and another conflicts
+
+- **WHEN** a built wheel matches one earlier record and conflicts with another
+- **THEN** the check fails, names the conflicting record, and names every tag it compared
 
 #### Scenario: No earlier release carries a record
 
@@ -340,19 +351,20 @@ and one the version check refuses with the record as its subject.
 
 ### Requirement: The release bill of materials holds content identities only
 
-The bill of materials MUST be CycloneDX 1.6 in layout 1 or 2. Its subject carries the
+The bill of materials MUST be CycloneDX 1.6 in layout 1 or 2, layout 2 being as the
+`build-inventory` capability states it, read under this repository's profile: subject
+`marketplace`, the public vcs link, OCI namespace `arkhai`, npm group `@arkhai` and platform
+`linux/amd64`. Its subject carries the
 release semver, the layout and the full source revision; a layout-2 record also carries
 `arkhai:uncommitted` = `false` and `arkhai:inventory`, the digest of the inventory it was
 derived from, with its `dev-image` components dropped. Each wheel carries its version and
 SHA-256, each image its manifest digest, the chart its version and, in layout 1, the
 content digest of its packaged files or, in layout 2, its package's SHA-256, the binary its
-SHA-256, and a declared npm package its version and the SHA-512 of its tarball. In layout
-2, every image's purl tag MUST carry `-dirty`, and the chart's version MUST be
-`<x.y.z>-dirty.g<rev9>`, exactly when the subject states `arkhai:uncommitted` = `true`,
-`<rev9>` being the first nine hex of `arkhai:source-revision`, and a committed document's
-chart version MUST NOT carry `-dirty`; a reader MUST refuse every other combination, in an
-inventory or a record. It MUST NOT name a registry host, project or path; the record check
-refuses any field or URL its layout does not admit.
+SHA-256, and a declared npm package its version and the SHA-512 of its tarball. A layout-2
+document's dirty names MUST follow its `arkhai:uncommitted` as `build-inventory` states,
+and the record checks MUST refuse every document its reader refuses. It MUST NOT name a
+registry host, project or path; the record check refuses any field or URL its layout does
+not admit.
 
 #### Scenario: A bill of materials names a registry
 

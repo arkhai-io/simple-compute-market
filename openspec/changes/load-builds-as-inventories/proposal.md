@@ -37,11 +37,16 @@ each record and owns its format.
 No chart can say what revision its pods run. The pod templates carry only their selector
 labels, and no chart takes a pod-labels value.
 
+Layout 2 has one executable form, and no other repository can use it. Its reader is a script
+module that names this repository's subject, vcs link and namespaces, and reads its
+declaration. Every other repository adopting the convention writes its own reader, writer
+and packing. Two readers of the one layout have already drifted on the dirty names.
+
 ## What Changes
 
 The engineering guidance this change implements landed in #466 and #467; layout 2 and its
 naming enter this repository's guidance through this change. `design.md` records each
-decision (D1–D17) and layout 2 in full.
+decision (D1–D31) and layout 2 in full.
 
 ### R1. `make load` replaces `make load-candidate` outright
 
@@ -149,7 +154,8 @@ deployer applies that transform; this repository offers no command for it (D3).
 - **Ignored files are judged by the package's own member paths.** `git check-ignore -z
   --stdin` runs over them, replacing `git ls-files --others --ignored`.
 - **Wheels are built under a declared `SOURCE_DATE_EPOCH`,** `1580601600`, Hatchling's own
-  default, so no wheel's bytes change (D5).
+  default, so no wheel's bytes change (D5). The root file `.source-date-epoch` holds it, and
+  every Makefile that runs `uv build` exports it from there (D27).
 - **A chart's version is judged against this repository's releases.** A chart whose packaged
   bytes differ from the chart a release recorded at the same version takes a new version.
   The releases are the `releases/<semver>` branches off `main`, each recording its chart in
@@ -166,6 +172,32 @@ deployer applies that transform; this repository offers no command for it (D3).
 - A key colliding with a selector label is refused at render; Helm test pods take none.
 - A deployment that selects an image by digest sets no `pullPolicy: Always`, which the
   handbook states for a deployer's values.
+
+### R8. A tool wheel, `arkhai-build-inventory`, for every adopter of the layout
+
+- **The wheel `arkhai-build-inventory`** (import `build_inventory`) is a standalone
+  component in `tools/build-inventory/` (D18–D20). It holds:
+  - the layout-2 reader, with the dirty-name rule and full-string matching (D28);
+  - a deterministic inventory writer;
+  - the record transform (D24);
+  - the chart package's member checks;
+  - the packing contract: the declared build, the build check, the digest refusal and D1's
+    exact `docker run`.
+- **Its layers.** Its core is pure: standard library only, with no subprocess, network or
+  credential. Its `git` and `packing` modules are the ones that call out.
+- **Each repository sets a `Profile`:** its subject, vcs link, OCI namespace, npm group and
+  platforms (D19).
+- **Test vectors** hold a reader in any language to the same rules (D18). They are
+  committed valid and refused documents, report strings and `docker run` argument lists,
+  each refusal named by a stable code.
+- **This repository's own code.** The release checks import the wheel's source and keep
+  running under plain `python3`, offline (D21). The layout-1 reader, the content digest and
+  the profile stay in `scripts/release_bom.py`, which dispatches by layout (D25).
+- **Distribution.** The wheel is built here, is no release component, and is neither
+  published nor pushed by this repository (D22).
+- **Layout 2's definition.** The wheel's README and vectors define layout 2, under a new
+  `build-inventory` capability (D23). `published-packages.md` describes layout 1 only by a
+  pointer to its own text at `marketplace-v0.5.0`.
 
 ### R7. The handbook describes its own load
 
@@ -187,11 +219,18 @@ Both state it by this repository's own record instead. A release is its `release
 branch off `main`, its tag and its bill of materials. What a deployer runs, and where, is not
 recorded here.
 
+The rule that nothing reaches a public channel but validated bytes is scoped to the
+marketplace release components (D31), in `published-packages.md` and `ARCHITECTURE.md`.
+
 ## Capabilities
 
 ### New Capabilities
 
-None.
+- `build-inventory`: the tool wheel `arkhai-build-inventory`, which covers:
+  - layout 2 and its reader, writer and record transform;
+  - the chart package's member checks;
+  - the packing contract;
+  - the vectors every reader meets (D18, D23).
 
 ### Modified Capabilities
 
@@ -201,7 +240,9 @@ None.
   - the record's layout, the record check and the version check gain layout 2;
   - the pinned-backend requirement gains the declared `SOURCE_DATE_EPOCH`;
   - the chart's packing by the declared build, the release checks' exit contract, and every
-    chart's pod-labels value are added.
+    chart's pod-labels value are added;
+  - the layout's requirements cite `build-inventory`, and the wheels' timestamp is read
+    from the root declaration.
 
 ## Non-Goals
 
@@ -211,7 +252,11 @@ None.
 - **Making images or the binary reproducible.** A build's bytes are identified, not
   reproduced: images by manifest digest, the binary by its SHA-256.
 - **Immutable tags** or other registry-level protection.
-- **A command deriving a release's record from an inventory** (D3).
+- **A command deriving a release's record from an inventory** (D3, D24).
+- **Distributing the tool wheel:** publishing it, pushing it to any store, or making it a
+  release component (D22). The tools later move to a repository of their own, which
+  publishes them.
+- **A command-line interface to the wheel, and store writes in it** (D18).
 
 ## Dependencies and Related Changes
 
@@ -221,6 +266,8 @@ None.
   reads.
 - **The change index's "Unowned: the candidate store is named for the binary"**, which R1
   takes up. Its row leaves at closeout.
+- **The tool wheel's distribution** is the owner's or the coordinator's, outside this
+  repository (D22).
 - **External inputs, ready:** the packing image is published and supplied as
   `HELM_PACK_IMAGE`; the wheels repository and the inventory bucket exist. A load into a
   real environment is an external mutation and runs only under a session mode the owner
@@ -233,6 +280,9 @@ None.
   paths, host packing retired), `check_release_versions.py`, `check_release_record.py`,
   `check_release_components.py`, `check_build_requirements.py`, new inventory, packing and
   `check-release-bom` entry points; `scripts/tests/`.
+- `tools/build-inventory/`: the new component, its README, vectors, tests and Makefile;
+  `tools/README.md`'s entry for it; the root `make test-build-inventory` and the Tests
+  workflow's matrix; `.source-date-epoch`.
 - `Makefile`: `load` and its stages, `inventory`, `pack-chart`, `check-release-bom`,
   `chart-content-digest`, `check-release-versions PACKAGE=`; every `uv build` Makefile's
   `SOURCE_DATE_EPOCH`; `AR_GENERIC`, `load-candidate`, `build-candidate`, `dist-helm`'s host
@@ -243,7 +293,8 @@ None.
   test, with `.helm-version`'s Helm.
 - Docs: `docs/release-handbook.md`, `docs/guidance/repository/published-packages.md`,
   `package-versions.md`, `python-version.md`, `images.md`, `packaging-checks.md`,
-  `chart-render-tests.md`, `helm-charts.md`, `docs/development/ARCHITECTURE.md`,
+  `chart-render-tests.md`, `helm-charts.md`, `docs/development/ARCHITECTURE.md` (its
+  public-channel line, D31),
   `openspec/specs/market-change-workflow/README.md:199`.
 - **Compatibility:** `make load-candidate`, its summary line, `AR_GENERIC`, the push targets
   and the generic `wheelhouse` and `chart` packages are removed; a deployer reads the
@@ -252,13 +303,17 @@ None.
 - **External mutation:** none by designing it. Loads during validation run under the
   session mode the owner grants.
 
-Designed against `dev` at `97f39de5e`.
+Designed against `dev` at `97f39de5e`; redesigned for the tool wheel (D18–D31) on this
+branch at `259a0201a`, when `dev` had gained only guidance (#469, #471).
 
 ## New paths
 
 The paths this change creates:
 
 - `helm/helm-build.json`
+- `.source-date-epoch`
+- `tools/build-inventory/` (its `src/build_inventory/`, `tests/`, `vectors/`, `README.md`,
+  `LICENSE`, `Makefile` and `pyproject.toml`)
 - `helm/tests/test_pod_labels.py`
 - `helm/fixtures/stand-in-parent/`
 - `scripts/tests/helm_pack_stand_in.Dockerfile`
@@ -272,10 +327,10 @@ It also creates, in `scripts/`, the entry points `check_release_bom.py`,
   environment, bare tag; release candidate, candidate store; release facts from the
   repository's own record)
 - [x] Existing capability specification (`deployment-state`)
-- [ ] New capability specification
+- [x] New capability specification (`build-inventory`)
 - [x] Repository guidance (`published-packages.md`, `package-versions.md`,
   `python-version.md`, `images.md`, `packaging-checks.md`, `chart-render-tests.md`,
-  `helm-charts.md`) and `docs/release-handbook.md`
+  `helm-charts.md`), `tools/README.md` and `docs/release-handbook.md`
 - [ ] No permanent documentation change
 
 ### Knowledge to promote
@@ -284,20 +339,24 @@ It also creates, in `scripts/`, the entry points `check_release_bom.py`,
   `deployment-state` ("The chart is packed only by the declared packing build") and
   `package-versions.md`, "The version check"; that the packing image's digest is supplied
   by its deployer and never committed, to `published-packages.md`; the load's use of it, to
-  the release handbook.
+  the release handbook; the packing contract's own statement, to the wheel's README and
+  `build-inventory`.
 - D2: the inventory's object name, write, read-back, content type and metadata, to
   `deployment-state` ("A load stores a build and its inventory") and the release handbook.
 - D3: that the deployer derives a release's record by the record transform and checks it
-  with `check-release-bom`, to `published-packages.md`, "The bill of materials", and the
-  handbook's deployer section.
+  with `check-release-bom`, and that this repository's Makefile offers no command applying
+  it, to `published-packages.md`, "The bill of materials", and the handbook's deployer
+  section.
 - D4: the stages, the build record, its destination binding and `make load`'s interface,
   to `deployment-state` ("A load stores a build and its inventory") and the release
   handbook, "Loading a release candidate"; what a later load of the same revision leaves of
   an earlier build, by kind, to the same requirement and the handbook.
-- D5: the declared `SOURCE_DATE_EPOCH` and its check, to `deployment-state` ("Wheels build
+- D5: the declared `SOURCE_DATE_EPOCH` and its check (read from the root declaration,
+  D27), to `deployment-state` ("Wheels build
   with a pinned backend"), `python-version.md`, "Build requirements", and
   `packaging-checks.md`.
-- D6: the `file` kind, to `published-packages.md`'s statement of layout 2.
+- D6: the `file` kind, to the wheel's README and `build-inventory`, which state layout 2;
+  that this repository declares no file, to `published-packages.md`.
 - D7: no permanent destination — it sets this change's scope and cadence.
 - D8: `AR_PREFIX`'s default, to the release handbook.
 - D9: what counts as uncommitted and its names, to `deployment-state` ("An uncommitted build
@@ -313,9 +372,48 @@ It also creates, in `scripts/`, the entry points `check_release_bom.py`,
   statement to the release handbook.
 - D14: the removal of `load-candidate` and its store, to the release handbook and
   `packaging-checks.md` (the enumeration rule); the change index's unowned row leaves.
-- D15: no permanent destination — it orders this change's implementation.
+- D15: no permanent destination — it orders this change's implementation and gates its
+  first real load.
 - D16: which checks need the packing build and how CI tests packing, to
   `chart-render-tests.md` and `static-configuration-tests.md`'s `HELM_REQUIRED` cases, and
-  `.helm-version`'s role beside `helm-build.json` to `package-versions.md`.
+  `.helm-version`'s role beside `helm-build.json` to `package-versions.md`; the stand-in
+  image's test of the wheel's packing, to `chart-render-tests.md`.
 - D17: that a bare tag names the image an environment's most recent `load-images` pushed,
   of any build, complete or not, and is no build's own name, to `ARCHITECTURE.md`'s Terms (*bare tag*), as a candidate for `releasing.md`.
+- D18: what the tool wheel holds, its two layers and its vectors, to `build-inventory` and
+  the wheel's README, and its entry in `tools/README.md`. The owner's direction to share
+  functionality rather than duplicate it where that helps is too discretionary for a rule.
+  It is a candidate for a carefully worded suggestion in the engineering guidance, for a
+  guidance review.
+- D19: the operations, `Profile`, `Names`, refusals with their codes and the writer's form,
+  to the wheel's README and `build-inventory`; this repository's profile, to
+  `published-packages.md`.
+- D20: the component's name, place and layout, to `tools/README.md`'s standalone
+  components.
+- D21: that the release checks import the wheel's source under plain `python3`, and why
+  `packaging.md`'s built-artifact rule does not reach `scripts/`, to `packaging-checks.md`.
+- D22: that the wheel is built here and is no release component, and that the tools are to
+  move to a repository of their own which publishes them independently, to
+  `tools/README.md`. That its distribution is no responsibility of this repository is not
+  promoted, on the owner's word: it ends when the tools move.
+- D23: layout 2's definition by the README and vectors, to `build-inventory`; this
+  repository's instance, and layout 1 by its pointer to `marketplace-v0.5.0`, to
+  `published-packages.md`, "The bill of materials".
+- D24: the transform as a function of the wheel, to the wheel's README and
+  `build-inventory`; that no command applies it here, to `published-packages.md`.
+- D25: the layout-1 reader, the content digest and the dispatch kept here, to
+  `published-packages.md` and `package-versions.md`, "The version check".
+- D26: the wheel's version and the layout's number as separate contracts, to the wheel's
+  README and `build-inventory`.
+- D27: `.source-date-epoch` and its check, to `python-version.md`, "Build requirements",
+  `packaging-checks.md` and `deployment-state` ("Wheels build with a pinned backend").
+- D28: the fixes, to `build-inventory` (the dirty-name rule, full-string matching),
+  `published-packages.md`'s statement of the rule, and `deployment-state` ("A version
+  changes when its contents change", every compared tag).
+- D29: the wheel's tests and those kept here, to `tools/README.md`'s entry and
+  `chart-render-tests.md`.
+- D30: no permanent destination — it orders this change's implementation.
+- D31: the public-channel rule scoped to the marketplace release components, to
+  `published-packages.md` and `ARCHITECTURE.md`. The owner's principle behind it, a rule
+  scoped by the category it governs rather than naming exceptions, is a candidate for
+  engineering `rules.md`, proposed where that guidance is shared.
