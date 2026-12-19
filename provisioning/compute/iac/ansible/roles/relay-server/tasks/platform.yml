@@ -1,0 +1,21 @@
+---
+# Relay preparation admits only an architecture proven as a relay by its own
+# reviewed evidence: AMD64. frp-binary pins an ARM64 frps, but a relay is also
+# its admission plugin and that plugin's dependencies on the host, which no
+# reviewed relay has yet proven on ARM64. Detection only reads, so a refused
+# host is left as it was.
+- name: Detect the relay host's platform and check the operator's overrides
+  ansible.builtin.include_role:
+    name: frp-binary
+    tasks_from: preflight
+  vars:
+    frp_binary_name: frps
+
+- name: Refuse a relay host whose architecture is not proven
+  ansible.builtin.assert:
+    that:
+      - frp_selected_platform == 'linux_amd64'
+    fail_msg: >-
+      This relay host is {{ frp_selected_platform }}. Only linux_amd64 relays are
+      proven; ARM64 relay preparation is not supported yet (see
+      openspec/changes/README.md). Nothing was changed.

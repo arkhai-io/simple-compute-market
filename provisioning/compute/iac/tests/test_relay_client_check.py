@@ -9,10 +9,10 @@ privileged port, and the frp release archives as test_frp_binary's local peer.
 The gate runs unprivileged, so the roles run from a test-only copy that differs
 from the shipped roles in what an unprivileged run cannot do and in nothing
 else: its task files drop their root ownership, and root the host's absolute
-paths — the unit directory, the frp log directory and the privileged-port
-boundary under ``/proc`` — in each host's own tree. Templates and files are
-copied unchanged, frp-binary's pins name the synthetic archives, and
-``test_relay_assets`` holds the shipped tasks to root ownership.
+paths — the unit directory, the frp log and configuration directories, and the
+privileged-port boundary under ``/proc`` — in each host's own tree. Templates
+and files are copied unchanged, frp-binary's pins name the synthetic archives,
+and ``test_relay_assets`` holds the shipped tasks to root ownership.
 
 The faked systemd keeps each unit's state between calls and answers
 ``systemctl show`` as systemd does for a healthy unit, one whose binary cannot
@@ -50,12 +50,20 @@ CHECK_PLAYBOOK = ROOT / "ansible/playbooks/relay-client-check.yaml"
 RELEASED = Path(__file__).resolve().parent / "fixtures/relay-client-0.5.0"
 REAL_UNAME = shutil.which("uname")
 
-#: The host paths the unprivileged copy roots in each host's tree, as the
-#: shipped task files name them, and how often each file does.
+#: The host paths the unprivileged copy roots in each host's tree, as each
+#: role's shipped task files name them, and how often each file does.
 ROOTED = {
-    ": /etc/systemd/system/frpc-buyers.service": {"main.yml": 3, "check.yml": 1},
-    ": /var/log/frp": {"main.yml": 1},
-    "cat /proc/sys/net/ipv4/ip_unprivileged_port_start": {"main.yml": 1, "check.yml": 1},
+    "relay-client": {
+        ": /etc/systemd/system/frpc-buyers.service": {"main.yml": 3, "check.yml": 1},
+        ": /var/log/frp": {"main.yml": 1},
+        "cat /proc/sys/net/ipv4/ip_unprivileged_port_start": {"main.yml": 1, "check.yml": 1},
+    },
+    "relay-server": {
+        ": /etc/frp/frps.toml": {"frps-gate.yml": 2, "frps.yml": 1},
+        ": /etc/systemd/system/frps.service": {"frps-gate.yml": 2, "frps.yml": 1},
+        ": /etc/frp": {"frps.yml": 1},
+        ": /var/log/frp": {"frps.yml": 1},
+    },
 }
 
 TOKEN = "public-fixture-relay-token"
@@ -71,20 +79,19 @@ WOULD_RESTART = "Host preparation would replace, reconfigure or restart frpc-buy
 MUTATING = ("start", "restart", "stop", "enable", "disable", "daemon-reload", "reload", "reset-failed")
 
 
-def unprivileged_roles(destination, pins):
+def unprivileged_roles(destination, pins, roles=("frp-binary", "relay-client", "relay-proxy")):
     """Copy the shipped roles for an unprivileged run, as the module docstring says."""
-    for role in ("frp-binary", "relay-client", "relay-proxy"):
+    for role in roles:
         shutil.copytree(ROLES / role, destination / role, ignore=shutil.ignore_patterns("__pycache__"))
         for path in (destination / role / "tasks").glob("*.yml"):
             text = re.sub(r"^ +(owner|group): root\n", "", path.read_text(), flags=re.M)
-            for host_path, counts in ROOTED.items():
+            for host_path, counts in ROOTED.get(role, {}).items():
                 prefix, _, absolute = host_path.rpartition(" ")
                 # A YAML value opening with a template is quoted.
                 rooted = (f'{prefix} "{{{{ relay_test_root }}}}{absolute}"' if prefix == ":"
                           else f"{prefix} {{{{ relay_test_root }}}}{absolute}")
                 text, found = re.subn(re.escape(host_path) + "$", rooted, text, flags=re.M)
-                if role == "relay-client":
-                    assert found == counts.get(path.name, 0), (path.name, host_path, found)
+                assert found == counts.get(path.name, 0), (role, path.name, host_path, found)
             path.write_text(text)
     (destination / "frp-binary/files/frp-pins.yml").write_text(yaml.safe_dump(pins))
 
@@ -353,8 +360,11 @@ class Host:
                 and path.name != "calls" and not path.name.startswith("reads.")}
 
 
-@unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
-class TestTheBuyerClient(unittest.TestCase):
+class RelayRoleTest(unittest.TestCase):
+    """Runs the unprivileged copy of ``ROLES_UNDER_TEST`` against faked hosts."""
+
+    ROLES_UNDER_TEST = ("frp-binary", "relay-client", "relay-proxy")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -362,7 +372,7 @@ class TestTheBuyerClient(unittest.TestCase):
         self.releases = Releases().__enter__()
         self.addCleanup(self.releases.__exit__, None, None, None)
         self.roles = self.work / "roles"
-        unprivileged_roles(self.roles, self.releases.pins())
+        unprivileged_roles(self.roles, self.releases.pins(), self.ROLES_UNDER_TEST)
         self.hosts = {}
 
     def host(self, name="target"):
@@ -388,6 +398,12 @@ class TestTheBuyerClient(unittest.TestCase):
         return subprocess.run([ANSIBLE_PLAYBOOK, "-i", str(self.work / "inventory.yml"), str(playbook), *extra],
                               cwd=self.work, env=env, text=True, capture_output=True, check=False, timeout=240)
 
+    def assert_ok(self, run):
+        self.assertEqual(run.returncode, 0, run.stdout[-6000:] + run.stderr[-2000:])
+
+
+@unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
+class TestTheBuyerClient(RelayRoleTest):
     @staticmethod
     def grant(name="bm-buyer-one"):
         return [{"name": "Add the buyer proxy", "ansible.builtin.include_role": {"name": "relay-proxy"},
@@ -399,9 +415,6 @@ class TestTheBuyerClient(unittest.TestCase):
     def entry(tasks_from=None):
         role = {"name": "relay-client", **({"tasks_from": tasks_from} if tasks_from else {})}
         return [{"name": "Run relay-client", "ansible.builtin.include_role": role}]
-
-    def assert_ok(self, run):
-        self.assertEqual(run.returncode, 0, run.stdout[-6000:] + run.stderr[-2000:])
 
     def assert_failed_changing_nothing(self, run, host, before, *texts):
         self.assertNotEqual(run.returncode, 0, run.stdout[-4000:])

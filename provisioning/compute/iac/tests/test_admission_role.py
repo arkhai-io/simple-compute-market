@@ -73,8 +73,9 @@ def test_program_restart_and_config_reload_are_mutually_coherent():
     names = list(document)
     assert names.index("Inspect whether admission was already running") < names.index("Enable and start the checked admission program") < names.index("Wait for admission before starting or restarting frps") < names.index(reload_task["name"])
     assert "restart frps" not in str(document)
-    main = [task["name"] for task in tasks("main")]
-    assert main.index("Install and start checked relay admission") < main.index("Deploy the relay server configuration")
+    imports = [task.get("ansible.builtin.import_tasks") for task in tasks("main")]
+    assert imports.index("plugin.yml") < imports.index("frps.yml")
+    assert "Deploy the relay server configuration" in [task["name"] for task in tasks("frps")]
 
 
 def test_service_is_unprivileged_and_frps_consults_new_proxy_only():

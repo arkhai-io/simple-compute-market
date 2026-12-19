@@ -384,7 +384,10 @@ enables a host", "Teardown does not depend on the client's readiness"). Touches
   often each path occurs, and `test_relay_assets.py`'s
   `test_the_clients_files_are_root_owned` holds the shipped tasks to root
   ownership. The copy counts the rooted paths in `relay-client`'s task files, the
-  only role naming them. The 0.5.0 fixture is that release's `client_config.py` and unit
+  only role naming them. (Corrected in section 3: `ROOTED` now also roots
+  `relay-server`'s frps paths, and the ownership test is
+  `test_the_relay_roles_host_files_are_root_owned`, covering `relay-server`'s
+  `frps.yml` and `frps-gate.yml` too.) The 0.5.0 fixture is that release's `client_config.py` and unit
   template, taken from the `marketplace-v0.5.0` tag into
   `tests/fixtures/relay-client-0.5.0/` (the roles are byte-identical to the tag
   today). Cases: a 0.5.0-prepared AMD64 host passing a grant with only the block
@@ -482,26 +485,140 @@ and loopback check (D4, D5; "Relay preparation admits only a proven relay
 architecture", "A relay service is reported running only after a bounded systemd
 read"). Touches `roles/relay-server/` and `iac/tests/`.
 
-- [ ] 3.1 Make `roles/relay-server/tasks/main.yml` run `frp-binary`'s detection and
+- [x] 3.1 Make `roles/relay-server/tasks/main.yml` run `frp-binary`'s detection and
   preflight before `plugin.yml` or any package task, and refuse a selected platform
   other than `linux_amd64` with D5's message, before any host effect. Verify by 3.3.
   (D5.)
-- [ ] 3.2 After frps is started, run the stability read (2.2) for `frps` and a TCP
+  `main.yml` now imports, after its three input asserts, `platform.yml`
+  (`frp-binary` `tasks_from: preflight` for frps, then the `linux_amd64` assert with
+  D5's message), then `plugin.yml`, then `frps-gate.yml` (3.2), the firewall and
+  fail2ban tasks as they were, and `frps.yml` last. Unlike the plan's shape, the
+  frps tasks left `main.yml` for `frps.yml`, so the tests can run the gate and frps
+  without the plugin and firewall, which need root and a package manager; the frps
+  install now follows the firewall rather than preceding it, and nothing in either
+  reads the other. The gate follows the plugin because the `frps.toml` it renders
+  to compare names `frp_grant_admission_address`, which only `plugin.yml`'s
+  candidate check sets (`plugin-artifacts.yml`); so a run the gate refuses may
+  already have installed or replaced the admission plugin by its own checked
+  replacement, and leaves frps unchanged, which is what the refusal covers (the
+  spec's restart-causing actions are frps's binary, configuration and unit).
+  `test_relay_assets.py`'s `test_relay_server_refuses_before_it_changes_anything`
+  holds `main.yml`'s order: the refusal before the plugin, the gate after it and
+  before every package, template, ufw and systemd task of `main.yml`, `frps.yml`
+  last, `platform.yml` holding only its two tasks, and the gate's own tasks
+  writing nothing (no file, copy, systemd or package module, no notify, its
+  templates in check mode). `test_admission_role.py`'s order assertion reads the
+  imports. Static: `make test-provisioning-iac` 50 passed, 45 skipped (the native
+  modules).
+- [x] 3.2 After frps is started, run the stability read (2.2) for `frps` and a TCP
   connect to `frp_server_port` on loopback, failing as D4 says; refuse a
   restart-causing change on an installed frps as 2.5 refuses one for the client, so
   round 1 restarts no installed frps; initialize a relay host with nothing of frps.
   Verify by 3.3. (D4, D13.)
-- [ ] 3.3 Add native tests (`iac/tests/test_relay_server_preflight.py`, in the gate's
+  `frps-gate.yml` compares, before any write to frps: `frp-binary`'s `check` (the binary
+  against its pin), and check-mode renders of `frps.toml` (`no_log`) and
+  `frps.service`; with stats of both files it sets `frp_server_restart_causes` and
+  `frp_server_installed`, and refuses an installed frps with a cause, without the
+  window ("drain the relay, then rerun relay preparation with
+  relay_maintenance_window naming it. frps was not changed.") and with it ("…cannot
+  yet read the provisioning service to check that the relay is drained, so it
+  restarts no installed frps…"). A relay host with nothing of frps is initialized.
+  `frps.yml` installs and starts as before, then includes `relay-client`
+  `tasks_from: stability` for `frps` and `/var/log/frp/frps.log`, then `wait_for`
+  on `127.0.0.1:frp_server_port` for 5 s, failing "frps is running but does not
+  accept connections on 127.0.0.1:PORT. See journalctl -u frps and
+  /var/log/frp/frps.log on the host." New names, for section 4:
+  `frp_server_config_file`, `frp_server_unit_file`, `frp_server_config_check`,
+  `frp_server_unit_check`, `frp_server_restart_causes`, `frp_server_installed`.
+- [x] 3.3 Add native tests (`iac/tests/test_relay_server_preflight.py`, in the gate's
   list), with faked `uname` and `systemctl`: an ARM64 relay host refused before any
   package, plugin or binary task; an unchanged AMD64 relay whose frps matches its pin
   fetching and restarting nothing and passing the loopback check; frps failing to
   stay up reported with systemd's fields; a restart-causing change on an installed
   frps refused. Verify: `make test-provisioning-iac-native` (no skip). (D5, D11.)
-- [ ] 3.4 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
+  Four tests, library and external-process integration, on
+  `test_relay_client_check.py`'s harness (its `ROOTED` now roots `relay-server`'s
+  `/etc/frp`, `/var/log/frp`, `frps.toml` and `frps.service`): the ARM64 host runs
+  the whole role, whose last task is the refusal, no `relay-server` task but the
+  three asserts, the refusal and `platform.yml`'s detection include ran, no
+  `frp-binary` download or install, no
+  `systemctl` call, no fetch, no file changed; an empty host initialized (the pinned
+  AMD64 frps, its configuration, `start` and `enable`, at least two property reads),
+  then a second run against a listening port changing nothing but a
+  `daemon-reload`, with no second fetch; `exec-fails` reported with
+  `ExecMainStatus=203 (systemd could not execute …)` and the journal and log, then a
+  healthy unit with nothing on its port reported by the loopback check; an installed
+  frps with a foreign binary and a rotated token refused with and without the
+  window, naming both causes, the run's last task the refusal, with no mutating
+  `systemctl` call, no fetch, no file changed, no token in the output. The ARM64
+  case runs `main.yml`; the rest run `frps-gate` then `frps`, with
+  `frp_grant_admission_address` supplied as `plugin.yml`'s check would set it, as
+  the test's docstring says: the plugin and firewall need root and a package
+  manager, so no test runs the whole role on an AMD64 relay. Result: see 3.4.
+- [x] 3.4 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
   then `make test-provisioning-iac-native` (no skip), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. Library and
   external-process integration. End-to-end: none in the pipeline's lanes; the
   pipeline's `native-ansible-gate` job runs these native tests. None is owed.
+  Confirmed: no lane scenario prepares a relay; the `native-ansible-gate` job runs
+  `test_relay_server_preflight.py`. Nothing is owed by validation. `make
+  test-provisioning-iac`: 50 passed, 45 skipped. The native gate's three steps, with
+  1.5's substitution, on an earlier tree of this section: the VM gate and the
+  image syntax gate passed; the family gate ran 45 tests, 0 skipped, every test of
+  sections 1–3 passing, and 3 failed: `test_admission_installer`'s invalid
+  candidate, listener relocation and unprivileged read, each at its fixed 120 s
+  `ansible-playbook` timeout while the host's load average was 25–28 on 8 CPUs;
+  `plugin.yml`, which they run, is unchanged. That module then ran alone in the
+  image: 6 run, OK. On the committed tree the three steps passed whole: the VM
+  gate, the family gate (45 run, 0 failed, 0 skipped, in 447 s) and the image
+  syntax gate. `change-workflow run pre-commit
+  select-provisioning-relay-architecture --base dev`, on the tree before the
+  fresh-context check's fixes (the gate's order, as it is committed, and the
+  tests' wording): `make lock`
+  changed nothing; `check-packaging` passed; `make test` passed every target up
+  to `test-deployment-packaging`, which could not start (no `helm`), and the
+  targets after it, run with `make -k`, passed; every workflow check passed,
+  OpenSpec strict validation included; `make check-repository` passed 7 of 8, the
+  citation check failing on the `/bin/sh` trampoline as in 1.7 and passing with
+  `CHANGE_WORKFLOW_PYTHON` given the engine's interpreter. On the committed tree,
+  `change-workflow check change` (every workflow check, OpenSpec strict
+  validation included) and `make check-repository` with the engine's interpreter
+  passed; the functional hooks were not run again for the fixes, which touch
+  `relay-server/tasks/main.yml` and three `iac/tests` modules, all run by `make
+  test-provisioning-iac` and the native gate above, and section 4's pre-commit
+  runs them over this tree. `change-workflow
+  run test-before` cannot create its worktree here (as 1.6), so failure at the
+  base is reasoned, not shown: there `test_relay_server_preflight.py` fails at
+  import (`test_relay_client_check` does not exist), which shows less than a
+  failing assertion; and `relay-server` has no `platform.yml`, `frps-gate.yml` or
+  `frps.yml`, its `main.yml` neither refusing ARM64 nor reading frps after start.
+
+Section 3 handoff:
+
+- Section 4 must reserve, beyond 4.1's list and section 2's handoff, what
+  `relay-server` registers or sets: `frp_server_config_file`,
+  `frp_server_unit_file`, `frp_server_config_check`, `frp_server_unit_check`,
+  `frp_server_restart_causes` and `frp_server_installed`; and section 1's
+  `frp_pinned_version`, `frp_binary_entered` and `frp_extracted_binary` (check
+  `frp-binary`'s tasks for any other register). `frps.yml` passes the stability
+  read's `frp_unit_name` and `frp_unit_log` as include `vars:`.
+- Section 6.3 names `roles/relay-server/tasks/main.yml`, but the gate is now
+  `frps-gate.yml` and the effect `frps.yml`: the window's first read belongs in
+  `frps-gate.yml` in place of its with-window refusal; the last read before frps
+  is placed or restarted belongs at the head of `frps.yml`, after the firewall;
+  and the read after the effect after `frps.yml`'s loopback check.
+  `test_relay_server_preflight.py`'s with-window case then becomes the window's
+  cases.
+- The gate cannot precede `plugin.yml`: its render of `frps.toml` needs
+  `frp_grant_admission_address`, which only the plugin's candidate check sets.
+  Moving it ahead fails every real relay on an undefined variable, hidden by
+  `no_log`; the tests would not show it, since they supply the address.
+- The native tests prepare and refuse frps through `frps-gate` then `frps` (the
+  plugin and firewall need root and a package manager); only the ARM64 refusal
+  runs the whole role.
+  Each takes about 20–200 s under the gate's parallel run; the family gate now
+  takes about 11 minutes, and `test_admission_installer`'s fixed 120 s timeouts
+  fail under a heavily loaded host (3.4).
 
 ## 4. Reserve the new role names
 

@@ -60,13 +60,19 @@ def test_the_role_takes_no_pin_from_a_variable():
 def test_secret_bearing_tasks_are_suppressed():
     names = {
         "relay-client": ["Require the relay address and admission token", "Synchronize the client baseline and retain its per-host password"],
-        "relay-server": ["Require the supplied relay admission token", "Deploy the relay server configuration"],
+        "relay-server": ["Require the supplied relay admission token"],
         "relay-proxy": [],
     }
     for role, required in names.items():
         found = {task["name"]: task for task in tasks(role)}
         for name in required:
             assert found[name].get("no_log") is True
+    # frps's configuration carries the relay's admission token, wherever it is
+    # rendered, compared or written.
+    for name in ("frps-gate", "frps"):
+        for task in tasks("relay-server", name):
+            if "ansible.builtin.template" in task and "frps.toml" in str(task):
+                assert task.get("no_log") is True, (name, task["name"])
     # Every task of the client's preparation and check that carries the token,
     # the admin password or the credentials read.
     for name in ("main", "check"):
@@ -106,8 +112,35 @@ def test_proxy_is_tcp_has_a_grant_and_removal_never_restarts():
     assert "restarted" not in str(tasks("relay-proxy", "remove"))
 
 
+def test_relay_server_refuses_before_it_changes_anything():
+    """The architecture refusal precedes the plugin and every package, binary
+    and file task; the restart gate follows the plugin, whose check sets the
+    admission listener frps's configuration names, precedes every firewall and
+    frps task, and writes nothing."""
+    main = tasks("relay-server")
+    imports = [task.get("ansible.builtin.import_tasks") for task in main]
+    assert imports.index("platform.yml") < imports.index("plugin.yml") < imports.index("frps-gate.yml")
+    gate = imports.index("frps-gate.yml")
+    assert imports.index("frps.yml") == len(main) - 1
+    writes = ("ansible.builtin.package", "ansible.builtin.template", "community.general.ufw", "ansible.builtin.systemd")
+    for index, task in enumerate(main):
+        if any(module in task for module in writes):
+            assert index > gate, task["name"]
+    platform = tasks("relay-server", "platform")
+    assert len(platform) == 2
+    assert platform[0]["ansible.builtin.include_role"] == {"name": "frp-binary", "tasks_from": "preflight"}
+    assert platform[1]["ansible.builtin.assert"]["that"] == ["frp_selected_platform == 'linux_amd64'"]
+    for task in tasks("relay-server", "frps-gate"):
+        assert not any(module in task for module in ("ansible.builtin.copy", "ansible.builtin.file",
+                                                     "ansible.builtin.systemd", "ansible.builtin.package")), task["name"]
+        assert "notify" not in task, task["name"]
+        if "ansible.builtin.template" in task:
+            assert task["check_mode"] is True, task["name"]
+
+
 def test_relay_server_discloses_nothing_and_uses_one_port_window():
-    document = tasks("relay-server")
+    document = tasks("relay-server") + tasks("relay-server", "frps") + tasks("relay-server", "frps-gate") \
+        + tasks("relay-server", "platform")
     for task in document:
         assert "delegate_to" not in task
         assert not any(key in task for key in ("ansible.builtin.debug", "ansible.builtin.set_stats", "ansible.builtin.reboot"))
@@ -210,10 +243,11 @@ def test_every_proxy_attempt_installs_the_root_owned_shared_helper_first():
     assert "set -euo pipefail" in shell
 
 
-def test_the_clients_files_are_root_owned():
+def test_the_relay_roles_host_files_are_root_owned():
     """The native tests run an unprivileged copy of these tasks without their
     root ownership; this holds the shipped tasks to it."""
-    for role, name in (("relay-client", "main"), ("relay-client", "check"), ("relay-proxy", "helper")):
+    for role, name in (("relay-client", "main"), ("relay-client", "check"), ("relay-proxy", "helper"),
+                       ("relay-server", "frps"), ("relay-server", "frps-gate")):
         for task in flatten(tasks(role, name)):
             for module in ("ansible.builtin.file", "ansible.builtin.copy", "ansible.builtin.template"):
                 if module in task:

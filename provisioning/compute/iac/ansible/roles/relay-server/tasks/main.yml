@@ -18,46 +18,17 @@
       - item.end | int <= 65535
   loop: "{{ frp_proxy_ports }}"
 
+- name: Refuse a relay host whose architecture is not proven
+  ansible.builtin.import_tasks: platform.yml
+
 - name: Install and start checked relay admission
   ansible.builtin.import_tasks: plugin.yml
 
-- name: Install the pinned relay server binary
-  ansible.builtin.include_role:
-    name: frp-binary
-  vars:
-    frp_binary_name: frps
-
-- name: Create the relay configuration and log directories
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "{{ item.mode }}"
-  loop:
-    - path: /etc/frp
-      mode: '0700'
-    - path: /var/log/frp
-      mode: '0755'
-
-- name: Deploy the relay server configuration
-  ansible.builtin.template:
-    src: frps.toml.j2
-    dest: /etc/frp/frps.toml
-    owner: root
-    group: root
-    mode: '0600'
-  no_log: true
-  notify: restart frps
-
-- name: Deploy the versioned relay server unit
-  ansible.builtin.template:
-    src: frps.service.j2
-    dest: /etc/systemd/system/frps.service
-    owner: root
-    group: root
-    mode: '0644'
-  notify: restart frps
+# frps's configuration names the admission listener plugin.yml's check reports
+# (frp_grant_admission_address), so the gate, which renders that configuration
+# to compare it, follows the plugin; it precedes every firewall and frps change.
+- name: Refuse a restart of an installed frps
+  ansible.builtin.import_tasks: frps-gate.yml
 
 - name: Install the relay firewall and fail2ban
   ansible.builtin.package:
@@ -95,12 +66,5 @@
     state: started
     enabled: true
 
-- name: Apply changed relay configuration and version
-  ansible.builtin.meta: flush_handlers
-
-- name: Enable and start the relay server
-  ansible.builtin.systemd:
-    name: frps
-    state: started
-    enabled: true
-    daemon_reload: true
+- name: Install, start and check frps
+  ansible.builtin.import_tasks: frps.yml

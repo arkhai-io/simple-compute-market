@@ -1,0 +1,84 @@
+---
+# Before frps is installed or reconfigured, work out whether this run would
+# restart an installed frps: its binary not matching its pin, its configuration
+# or its unit differing from what this run renders. A restart of frps ends every
+# session through the relay, so such a run refuses, reporting what it would
+# restart and why. A relay host with nothing of frps on it is initialized, which
+# restarts nothing.
+- name: Check the installed relay server binary against its pin
+  ansible.builtin.include_role:
+    name: frp-binary
+    tasks_from: check
+  vars:
+    frp_binary_name: frps
+
+- name: Read whether a relay server configuration is installed
+  ansible.builtin.stat:
+    path: /etc/frp/frps.toml
+    get_checksum: false
+  register: frp_server_config_file
+
+- name: Read whether a relay server unit is installed
+  ansible.builtin.stat:
+    path: /etc/systemd/system/frps.service
+    get_checksum: false
+  register: frp_server_unit_file
+
+- name: Compare the installed relay server configuration with this run's
+  ansible.builtin.template:
+    src: frps.toml.j2
+    dest: /etc/frp/frps.toml
+    owner: root
+    group: root
+    mode: '0600'
+  check_mode: true
+  register: frp_server_config_check
+  no_log: true
+
+- name: Compare the installed relay server unit with its template
+  ansible.builtin.template:
+    src: frps.service.j2
+    dest: /etc/systemd/system/frps.service
+    owner: root
+    group: root
+    mode: '0644'
+  check_mode: true
+  register: frp_server_unit_check
+
+- name: Work out what this run would restart
+  ansible.builtin.set_fact:
+    frp_server_restart_causes: >-
+      {{ ([] if frp_binary_verdict == 'match' else
+          ['its frps at ' ~ frp_binary_path ~ (' is missing' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin')])
+         + (['its configuration differs from this run'] if frp_server_config_check.changed else [])
+         + (['its unit differs from its template'] if frp_server_unit_check.changed else []) }}
+    frp_server_installed: >-
+      {{ frp_binary_verdict != 'absent' or frp_server_config_file.stat.exists
+         or frp_server_unit_file.stat.exists }}
+
+- name: Refuse to restart an installed frps without a maintenance window
+  ansible.builtin.fail:
+    msg: >-
+      Relay preparation would replace, reconfigure or restart frps on this relay,
+      because {{ frp_server_restart_causes | join('; ') }}. A restart of frps ends
+      every session through the relay, so it is made only inside a maintenance
+      window: drain the relay, then rerun relay preparation with
+      relay_maintenance_window naming it. frps was not changed.
+  when:
+    - frp_server_installed | bool
+    - frp_server_restart_causes | length > 0
+    - relay_maintenance_window is not defined
+
+# Preparation makes no read of the provisioning service, so a named window is
+# unchecked and proves nothing: no installed frps is restarted.
+- name: Refuse a maintenance window this preparation cannot check
+  ansible.builtin.fail:
+    msg: >-
+      relay_maintenance_window names {{ relay_maintenance_window }}, but relay
+      preparation cannot yet read the provisioning service to check that the
+      relay is drained, so it restarts no installed frps. frps would be restarted
+      because {{ frp_server_restart_causes | join('; ') }}. frps was not changed.
+  when:
+    - frp_server_installed | bool
+    - frp_server_restart_causes | length > 0
+    - relay_maintenance_window is defined
