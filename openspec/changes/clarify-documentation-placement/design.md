@@ -317,3 +317,38 @@ rules each step touches" and the handbooks (D2), `AGENTS.md`'s per-document tabl
 None. The allocation of `test-compatibility`'s product scenario requirements (D3) and
 the review-wheelhouse drift (D4) are unowned rows of the change index, not questions of
 this change.
+
+## Design promotion record
+
+Kept during implementation and completed at closeout.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — The first pull request lands the guidance and four description-only moves | `docs/development/ARCHITECTURE.md`, ["Marketplace identity"](../../../docs/development/ARCHITECTURE.md#marketplace-identity); `docs/development/TESTING.md`, ["Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies); `openspec/specs/marketplace-identity/testing.md`, ["The lane"](../../specs/marketplace-identity/testing.md#the-lane), and its companion's ["Local buyer profile boundary"](../../specs/marketplace-identity/architecture.md#local-buyer-profile-boundary); `openspec/specs/buyer-compute-rfqs/testing.md`, ["The lane"](../../specs/buyer-compute-rfqs/testing.md#the-lane); `openspec/specs/registry-discovery/configuration.md`, ["Account issuers"](../../specs/registry-discovery/configuration.md#account-issuers); `docs/operator-handbook.md`, ["Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers) |
+| D2 — The portable rule keeps three kinds; a description is a contract or an explanation | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); what a capability's `testing.md` holds, `openspec/README.md`, ["Documentation placement"](../../README.md#documentation-placement) |
+| D3 — Product scenario requirements stay where they are; their allocation is later work | the owner's principle, `openspec/README.md`, ["What a capability is"](../../README.md#what-a-capability-is) and the ownership table of ["Documentation placement"](../../README.md#documentation-placement); the allocation, a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
+| D4 — The review-wheelhouse drift is recorded, not repaired | a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
+| D5 — `openspec/README.md` holds the placement table; the other introductions link it | `openspec/README.md`, ["Documentation placement"](../../README.md#documentation-placement) and ["What a capability is"](../../README.md#what-a-capability-is); `AGENTS.md`, ["Documentation placement"](../../../AGENTS.md#documentation-placement), ["Exceptions to shared guidance"](../../../AGENTS.md#exceptions-to-shared-guidance) (the configuration-reference row) and ["Domain docs"](../../../AGENTS.md#domain-docs); `docs/development/ARCHITECTURE.md`, ["What this document holds"](../../../docs/development/ARCHITECTURE.md#what-this-document-holds); the introduction of [`openspec/specs/README.md`](../../specs/README.md) |
+| D6 — Procedures use settings, and configuration references explain the contract | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); its instance, move 4, in D1's last two locations |
+| D7 — Each move carries a fragment map, and its citations resolve | none: the fragment map below and `tasks.md`'s notes are this change's record; the citations it keeps resolving are in the documents D1 and D5 edit |
+| D8 — The backlog is trimmed only for work this change closes | the second-pass row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
+| D9 — Implementation cadence | none: this change's plan |
+| Roadmap currency | to be completed at closeout (6.5) |
+| Campaign index currency | to be completed at closeout (6.6) |
+
+### Fragment map
+
+Every touched heading kept its fragment; two are new.
+
+| # | Old location | New location |
+|---|---|---|
+| 1 | `documentation.md#a-document-holds-one-kind-of-material`, three kinds | the same section: three kinds placed by what would make them wrong, a description's two forms, and what a procedure may repeat |
+| 2 | `ARCHITECTURE.md#what-this-document-holds`, its two-axis table, the procedure and endpoint sentence, and the companion's contents | `openspec/README.md#documentation-placement`, the reach table, a requirement filed under Describes as one capability's contract, and the sentence after it; `ARCHITECTURE.md#what-this-document-holds` keeps its criterion, at most a sentence of one capability, and the engineering-rule boundary |
+| 3 | — | `openspec/README.md#what-a-capability-is`, new |
+| 4 | — | `AGENTS.md#exceptions-to-shared-guidance`, a new row: the configuration-reference exception |
+| 5 | `ARCHITECTURE.md#marketplace-identity`, three paragraphs and a see-also | one paragraph there; the rest in the identity companion's "Identity capability layering", "The version 3 request profile", "The admission core", "Exact-retry resolution", "Local buyer profile boundary" (the buyer plugin boundary added, citing `buyer-orchestration`), "Account login and the account service" and "Account certificates", `tools/request-replay/README.md`, and `registry-discovery`'s "Write admission" |
+| 6 | `TESTING.md#private-service-dependencies`, the `e2e_buyer_rfq` paragraph | `buyer-compute-rfqs/testing.md#the-lane`, which gained each party as its own principal, programmed in turn and signing with its login's key, the issuer pin and a link to its "Account-granted writes" |
+| 7 | `TESTING.md#private-service-dependencies`, the `e2e_account_login` narrative | `marketplace-identity/testing.md#the-lane`, new, citing `test-compatibility`'s requirement; `TESTING.md` names both scenarios and links each "The lane" |
+| 8 | `registry-discovery/configuration.md#account-issuers`, the overlap procedure | `operator-handbook.md#registry-account-issuers`, steps 2 and 3; the reference keeps the trust property and cites the requirement |
+| 9 | `operator-handbook.md#registry-account-issuers`, step 1's refused entries | `registry-discovery/configuration.md#account-issuers`, its startup refusals, which step 1 links |
+| 10 | the second-pass row's "capability boundaries" and wheelhouse items | the same row's remaining application of the capability test, and the review wheelhouse's own row |

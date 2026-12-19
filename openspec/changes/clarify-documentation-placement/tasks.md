@@ -398,13 +398,17 @@ Delivers the unowned rows D3, D4 and D8 name, separately, in `openspec/changes/R
 Delivers the change's record of every move and the check that every touched heading's
 inbound links resolve (D7).
 
-- [ ] 5.1 Add `## Design promotion record` to `design.md`: one row per decision, D1–D9,
+- [x] 5.1 Add `## Design promotion record` to `design.md`: one row per decision, D1–D9,
   naming the file and heading each landed in, or none with its reason, as the proposal's
   "Knowledge to promote" gives them, with roadmap and index currency rows for closeout to
   complete; and the fragment map of sections 1–4, old location to new. Verify: `make
   check-doc-citations CHANGE=clarify-documentation-placement` resolves every link the
   record makes.
-- [ ] 5.2 Run `git grep -n` for every touched heading's fragment — `AGENTS.md`'s
+  Done: D1–D9 each with its location or none and why, D1, D3 and D5 naming every place
+  they landed, beyond the proposal's shorter list; roadmap and index currency rows
+  left to 6.5 and 6.6; a ten-row fragment map. The citation check passes, and a local
+  script resolves every link and anchor in `design.md`.
+- [x] 5.2 Run `git grep -n` for every touched heading's fragment — `AGENTS.md`'s
   `#documentation-placement` and `#exceptions-to-shared-guidance`,
   `openspec/README.md`'s `#documentation-placement` and `#what-a-capability-is`,
   `ARCHITECTURE.md`'s `#what-this-document-holds` and `#marketplace-identity`,
@@ -413,13 +417,21 @@ inbound links resolve (D7).
   `#registry-account-issuers`, `registry-discovery/configuration.md`'s
   `#account-issuers`, and the two `testing.md` files' `#the-lane` — and confirm each
   target heading exists. Verify: every hit resolves; the citation checks below pass.
-- [ ] 5.3 Verification point. `make check-repository CHANGE=clarify-documentation-placement
+  Done: each fragment's `git grep` (outside the archive) finds its inbound links; every
+  relative link and anchor in the 21 Markdown files holding one of these fragments
+  resolves (a local script), which shows each hit's target heading exists.
+- [x] 5.3 Verification point. `make check-repository CHANGE=clarify-documentation-placement
   CHANGE_BASE=dev` passes (comment hygiene, documentation citations, citations, history
   wording, capability index, guidance), and `change-workflow openspec validate
   clarify-documentation-placement --strict` accepts the change with no deltas.
   `change-workflow run pre-commit clarify-documentation-placement` reports no failure.
   End-to-end: none — the change alters no behaviour; validation's pipeline run shows
   only that nothing else changed, and none is owed.
+  Done: `make check-repository CHANGE=… CHANGE_BASE=dev` passes every check it names;
+  strict validation accepts the change with no deltas (`skip_specs`); pre-commit
+  passed, exit 0. End-to-end confirmed: none.
+  Handoff: sections 1–5 are done; closeout (6) remains, after the round's validation,
+  review and triage.
 
 ## 6. Closeout
 
