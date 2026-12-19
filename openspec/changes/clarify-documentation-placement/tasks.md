@@ -276,6 +276,8 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   in by the code grant with the key its login wrote; `registry-b` pinning the double's
   issuer; "an account-granted write is proven in the registry's integration suite" →
   a link from "The lane" to its "Account-granted writes".
+  Review follow-up: the RFQ lane now cites the product requirements exercised by
+  its signed creation, filtered search, partial response, and private introductions.
 - [x] 3.3 Move 3 (D1, D3): add `## The lane` to
   `openspec/specs/marketplace-identity/testing.md`, holding `TESTING.md`'s
   `e2e_account_login` narrative with its links re-expressed for the file's depth, opening

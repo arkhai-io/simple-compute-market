@@ -160,6 +160,15 @@ whoever posts sets.
 
 ## The lane
 
+The VM lane shows that the buyer
+[creates the RFQ as its own principal](spec.md#requirement-rfq-operations-are-signed-by-the-callers-own-principal),
+a seller [finds the RFQ with seller-side filters](spec.md#requirement-sellers-search-rfqs-in-their-own-direction),
+and the results [omit the RFQ's note](spec.md#requirement-an-rfqs-note-appears-only-in-its-detail).
+It also shows that the registry accepts a
+[partial response](spec.md#scenario-a-partial-response)
+and that selecting two respondents creates
+[private introductions](spec.md#requirement-selection-completes-a-private-introduction).
+
 `e2e_buyer_rfq` (`e2e-tests/tests/e2e/roles/scenarios/vms/test_buyer_rfq.py`) runs in the VM
 lane against `registry-b`, which pins the account double's issuer: a buyer
 and two respondents, each its own principal, are programmed into the double in turn and each
