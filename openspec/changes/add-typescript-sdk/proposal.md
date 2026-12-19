@@ -16,7 +16,9 @@ tell a new client which name to use.
   and generate the TypeScript bindings from them.
 - Deliver one npm package with registry and identity exports for Node.js.
   Callers supply their signer and choose which registry to trust. The SDK
-  prepares requests and verifies answers.
+  preserves source identity on each result, verifies answers and automatically
+  retries only eligible signed reads under the original request identity.
+  Mirror the registry's handling of representable search inputs.
 - Check the generated interface, the protocol in both languages and an installed
   archive in the regular test suite. Exercise a real registry in the isolated
   end-to-end pipeline.
@@ -53,10 +55,10 @@ A consumer can install a tested archive directly after this stage.
 - D1: Record the supported discovery operations in the registry discovery specification and its architecture companion.
 - D2: Describe FastAPI export, supported operations and generation in the registry discovery companion.
 - D3: Explain Python interoperability and the shared protocol checks in the registry discovery companion.
-- D4: Document signer responsibilities, descriptor trust and verified results in the registry discovery specification and companion.
-- D5: Place the SDK in the package map in `docs/development/ARCHITECTURE.md` and document the public imports in the SDK README.
-- D6: Document the supported Node.js runtime and platform boundaries in the SDK README.
+- D4: Document signer responsibilities, HTTPS, exact retries and verified results in the registry discovery specification and companion.
+- D5: Place the SDK in the package map in `docs/development/ARCHITECTURE.md` and document authority, filter semantics, input errors and public imports in the SDK README.
+- D6: Document the supported Node.js runtime, clock injection and platform boundaries in the SDK README.
 - D7: Document supported service revisions, version changes and upgrade expectations in the SDK README.
 - D8: Document local archive installation in the SDK README and the build boundary in `docs/guidance/repository/published-packages.md`.
-- D9: Describe the conformance suite and real-registry exercise in `docs/development/TESTING.md` and their commands in `docs/development/VALIDATION_RUNBOOK.md`.
+- D9: Describe the Git comparison, conformance suite and real-registry exercise in `docs/development/TESTING.md` and their commands in `docs/development/VALIDATION_RUNBOOK.md`.
 - D10: no permanent destination — review rounds and sequencing belong to this change.

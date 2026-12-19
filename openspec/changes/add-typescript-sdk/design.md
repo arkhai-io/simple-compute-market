@@ -27,11 +27,14 @@ administration. Stage one covers these four GETs. Each method targets one regist
 | `listListings` | `/listings` | `listing.list` | An indexer or buyer reading one page at a time |
 | `getListing` | `/listings/{listing_id}` | `listing.get` | A buyer checking the current offer by ID |
 
-One caller can read the descriptor without a signing key. A caller with an
-approved endpoint and authority can start directly with the other three methods.
-Results identify the source registry so a caller combining results retains
-authority and listing ID together. Selection, deduplication across authorities,
-polling and purchase decisions stay with the caller.
+A caller can read the descriptor without a signing key. For direct reads the
+caller supplies the approved endpoint, stable authority name and trusted
+principals together (02 F1). Requiring another descriptor read would add a
+network round trip for an already approved registry. Neither a URL nor a signing
+key is a stable registry identifier. Two approved endpoints of one authority
+can serve the same record. Two independent registries can carry the same seller's
+listing intentionally. Preserve every source. Only the application decides
+whether to combine results, poll or purchase.
 
 Starting with all routes would couple discovery to settlement and administration.
 Starting with requests for quotes would couple it to evolving buyer workflows.
@@ -103,21 +106,35 @@ adapter returns that total, or weaken the wire assertion to accept either key.
 ### D4 — Let applications hold keys and the SDK handle the protocol
 
 Use the existing marketplace identity version 3 profile. The application
-selects the endpoint, allowed authority principals, role, signer and optional
-read credential. It decides whether to act. A signer supplies its public
+selects the endpoint, stable authority name, trusted principals, role, signer
+and optional read credential. It decides whether to act. A signer supplies its public
 identity and signs the prepared bytes, synchronously or asynchronously. A
 remote key service can implement that interface without exporting a key.
 The SDK never asks for the private key, manages account login or selects a
 user's authority. Neither a credential vault nor handing every consumer the
 entire signing protocol fits this boundary.
 
+**Endpoint policy (02 F3).** Check the configured URL before any dispatch,
+including bootstrap and calls through an injected transport. Require HTTPS with
+certificate verification. Only explicit `allowInsecureHttp: true` permits HTTP
+for local development or tests. It never disables TLS verification on HTTPS.
+Refuse other schemes, embedded credentials, queries and fragments in the base
+URL. Preserve the base path, ignoring a trailing slash when comparing endpoints.
+The transport must honor TLS verification, cancellation and the no-redirect
+policy. A transport that cannot honor them is unsuitable. This matches the
+[registry bootstrap rule](../../specs/registry-discovery/spec.md#requirement-registry-self-description-is-authority-authenticated)
+and permits the existing local test stack without provisioning certificates.
+The endpoint cannot set the policy for its own first request.
+
 The public descriptor call carries a fresh request identity and no signature,
 account credential or bearer key. For first contact, validate the descriptor
 shape, check the base URL against the requested registry and verify the answer
 against the advertised principals. This proves possession only. The application
-must approve the authority before signed reads. With a configured trust set,
-verify against that set and reject silent replacement. A failed bootstrap
-cannot establish trust.
+must approve the URL, authority name and pins before signed reads. A bootstrap
+failure without a verifiable authority is never a trusted refusal. A configured
+descriptor read checks the approved name and URL and verifies the proof against
+the configured pins. Neither a new endpoint nor a key rotation silently changes
+that configuration. A failed bootstrap cannot establish trust.
 
 For the other three reads, bind the permitted buyer, seller or service role,
 actual signer, expected audience, operation, request identity, signing time,
@@ -136,7 +153,28 @@ malformed verified data and a verified service refusal. Never treat unverified
 content as a trusted error. A verified 404 is distinct from a bad signature.
 A verified 412 tells the caller to refresh the filter declaration. Never retry
 with wider filters. The signed reads use the registry's existing rerun rule.
-The SDK introduces no automatic retry policy for writes.
+**Automatic exact retries (02 F2).** Only a verified 503 on a signed read
+with body code `admission_unavailable` triggers another attempt. Let the SDK
+keep request state rather than requiring each caller to reconstruct it.
+Snapshot the endpoint, role, signer identity, audience, method, operation,
+resource, request ID, original signing instant, headers carrying credentials,
+query and body bytes. Reuse those inputs and obtain a new signature with
+`created` read again from the protocol clock. A fresh reading can yield the
+same second. Never generate a replacement request ID, move the origin, change
+the target or silently switch signers.
+
+The call has one finite `timeoutMs` including signing, dispatch, response and
+retry waits. `maxRetries` counts extra attempts, separate from the first.
+Use a default of one retry and a 30 second overall timeout. Reject negative
+or fractional retry counts and nonpositive or nonintegral timeouts before
+dispatch. Require both to be safe integers within the runtime's timer range.
+Zero retries explicitly stops at the first eligible refusal. Before each
+attempt, including immediately after signing, check cancellation and the
+remaining budget. Cancel in-flight work on expiry and discard late results.
+On exhaustion report the last verified refusal with the attempt count.
+Report cancellation and deadline expiry distinctly. No implicit retry follows
+a transport or proof failure, any other status or code, a malformed answer,
+or a public descriptor request. Writes remain outside this stage.
 
 ### D5 — One npm package with separate entry points
 
@@ -149,23 +187,62 @@ import { readDescriptor, RegistryClient } from "@arkhai/scm/registry"
 import type { Signer } from "@arkhai/scm/identity"
 
 const descriptor = await readDescriptor({ baseUrl })
-const principals = await approveAuthority(descriptor)
+const { name, principals } = await approveAuthority(descriptor)
 const signer: Signer = applicationSigner
-const registry = new RegistryClient({ baseUrl, principals, role: "service", signer })
-const spec = await registry.getFilterSpec()
-const page = await registry.listListings({ limit: 50, offset: 0, filterSpecEtag: spec.etag })
-if (page.items.length) await registry.getListing(page.items[0].listing_id)
+const registry = new RegistryClient({
+  baseUrl, authority: name, principals, role: "service", signer,
+  maxRetries: 1, timeoutMs: 30_000
+})
+const { data: spec } = await registry.getFilterSpec()
+const { source, data: page } = await registry.listListings({
+  limit: 50, offset: 0, filterSpecEtag: spec.etag
+})
+for (const item of page.items) {
+  observe(source.authority, source.baseUrl, item)
+}
 ```
 
-The application supplies the approval function and signer. Expose typed results
-and errors through public exports. Preserve wire field names in data, including
-`total_after_filter`. A caller can pass an optional publisher identity as a
-pair and additional declared filters without constructing signed URLs.
-Reject collisions with reserved parameters. Send the ETag as the signed
-`filter_spec_etag` parameter. The server exposes `If-Match` in its handler
-to refuse it, so the consumer API must omit it. Expose explicit page bounds
-and preserve all filters across calls. Do not expose an unverified generated
-transport as a public shortcut.
+**Source and configuration (02 F1).** The application supplies the approval
+function, signer and observer. The standalone bootstrap function returns the
+verified descriptor for inspection. A configured client requires an authority
+name satisfying the descriptor's name rule and one or two distinct valid pins.
+Reject missing, empty or malformed trust data, invalid roles and unsupported
+identity schemes before calling a signer. Match the descriptor's semantic
+checks as well as its schema, including uniqueness and scheme-specific
+identifier syntax. A configured client's reads return
+`{ source: { authority, baseUrl }, data }`. Derive source from the approved
+configuration once the proof verifies. Keep it outside the wire data so a
+seller's fields cannot override it. Preserve names such as
+`data.total_after_filter` and `data.listing`. Expose typed errors and results
+through the public exports. Keep the unverified transport internal.
+
+**Wire inputs (02 F4).** Preserve existing API semantics. For example,
+`listListings({})` omits status and selects open listings, whereas
+`listListings({ status: "" })` sends `status=` and removes that restriction.
+Accept filters as a map of wire strings. Send empty ordinary filter values
+unchanged. The registry ignores them. Forward unknown names, strict overrides
+and representable invalid values to the registry and report its verified
+answer. Never drop a supplied filter, silently broaden a query or implement a
+second vocabulary. A verified 400 for an unknown nonempty filter is a service
+refusal. A stricter local policy would change what the same input means.
+
+Model publisher identity as a pair. An absent optional argument or
+`undefined` omits the parameter. Reject ambiguous input that cannot form the
+typed request, including nulls, wrong JS types, an incomplete publisher pair,
+duplicate reserved keys in the filters map or unsupported options. A string
+holding the wrong domain value is still a string. Preserve explicit integer
+pagination values and let the server decide their ranges. An omitted limit
+and offset use the registry defaults. Send the ETag as the signed
+`filter_spec_etag` parameter, including a supplied empty string. Omit the
+`If-Match` header the handler intentionally refuses.
+
+Return every published ID unchanged, even when it cannot be fetched separately.
+For `getListing(id)` only, require a lossless single path segment and a valid
+[identity resource](../../../kit/identity/src/market_identity/records.py).
+Reject an empty, non-signable, oversized or path-changing ID locally with a
+typed input error before signing or sending. For example, `a/b` splits the
+path and `..` changes its meaning. Percent-encode an addressable ID once and
+bind the original ID as the resource. Never rewrite a listing to make it fit.
 
 Separate packages would require coordinating versions of the same protocol.
 A global client would obscure which authority a caller selected. Separate
@@ -183,6 +260,15 @@ A consumer can use its own signer and transport. CI exercises the default
 Node.js path as well. A portability claim for Bun, browsers or edge workers
 would require additional tests and deployment assumptions. Each runtime can
 be qualified separately without requiring a change to the public operations.
+
+**Clocks (02 F5).** Read protocol time in whole Unix seconds from one
+process clock for request origin, every signature and response freshness,
+including descriptor verification. Default to system time. The test harness
+can supply the lane's current time through a clock adapter without a separate
+registry. Read the adapter at each use. An unavailable configured clock fails
+the call instead of falling back to wall time. Use a separate monotonic
+elapsed-time source for timeouts so pausing or advancing lane time cannot
+freeze or prematurely exhaust a call budget.
 
 ### D7 — Version the package and test the matching service revision
 
@@ -244,6 +330,35 @@ workflow installed. A separate SDK-only path filter would miss server changes.
   refusal. Retain the tested revision and artifact digest for that run.
   A newly packed artifact needs its own installation proof. Local mock tests
   cannot demonstrate that a real authority accepts a signature.
+
+**Git comparison (02 F6).** Resolve and record the base and tested commit
+IDs once. For local uncommitted work record the tested tree too. Compare the
+candidate to the committed contract and public exports at that base. Read
+baseline files as data. This avoids maintaining a second snapshot store.
+Choose the comparison as follows.
+
+| Run | Baseline |
+|---|---|
+| Local validation or manual dispatch of a change | Merge base of the tested revision and the specified landing branch, defaulting to dev |
+| Pull request | The event's exact target commit, `pull_request.base.sha` |
+| Push to dev or staging | The event's previous tip, `before` |
+
+Fetch the needed history in the SDK job before comparison. Manual dispatch
+on a landing tip must supply the earlier comparison revision if the default
+would compare a committed revision with itself. Local edits on a branch tip
+may compare the working tree to its committed base. Reject a missing, zero,
+unresolvable or self-comparing baseline for a committed change. Never use
+the current branch tip as a substitute for an unavailable event revision.
+Allow initialization only when the resolved earlier tree contains no SDK.
+A partial or unreadable baseline fails. Test all triggers, a regenerated
+break, a real first addition and missing history. The SDK suite checks npm
+version changes directly because the existing [version check](../../../scripts/check_version_bumps.py)
+reads Python packages.
+
+Use shared cases for endpoint aliases, repeated publications, verified
+exact retries and refused inputs. Exercise the real lane with an injected
+instant more than 300 seconds ahead of host time. Freeze that clock during
+a local signer timeout and confirm that a late signature cannot send a request.
 
 These checks establish SCM compatibility independently of downstream consumer
 CI. Record the relevant jobs and evidence at validation. Leave publication out

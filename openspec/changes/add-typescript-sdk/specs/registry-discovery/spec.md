@@ -13,6 +13,25 @@ reads without a source checkout, Python installation or public package release.
 - **THEN** its TypeScript program compiles using the public types and executes the four registry operations without importing internal files
 - **AND** the tested package version, archive digest and service revision are identifiable
 
+### Requirement: Every configured result identifies its approved source
+
+A configured client MUST require a stable authority name, trusted principals
+and a base URL before signed reads. It MUST return the approved authority and
+source URL separately from verified payload data. It MUST preserve all
+publications and leave aggregation to the application.
+
+#### Scenario: A caller already knows the registry
+
+- **WHEN** the caller supplies valid approved endpoints, authority names and principals
+- **THEN** each client can read directly without a descriptor round trip
+- **AND** missing authority names, empty or duplicate pins and malformed credentials are rejected before signing
+
+#### Scenario: Endpoint aliases carry the same publication
+
+- **WHEN** two approved URLs of one authority serve the same listing ID
+- **THEN** each result has the same stable authority and its own source URL
+- **AND** a publisher field named `source` cannot alter either value
+
 #### Scenario: Registries have independent authority
 
 - **WHEN** two configured clients read listings with the same ID from different registries
@@ -57,8 +76,26 @@ trust set. A configured client MUST verify against its configured authority.
 
 #### Scenario: A descriptor attempts to replace trust
 
-- **WHEN** the descriptor names another base URL or the response fails verification against the configured authority
+- **WHEN** the descriptor names another base URL, contradicts the approved authority name or fails verification against the configured principals
 - **THEN** the client refuses the descriptor and keeps the original authority
+
+### Requirement: Discovery uses verified HTTPS by default
+
+The SDK MUST enforce the endpoint scheme before dispatch through any transport.
+It MUST verify HTTPS certificates and allow plain HTTP only by explicit opt-in
+for local development or tests. The exception MUST retain all identity,
+endpoint and response verification rules.
+
+#### Scenario: An application injects a transport
+
+- **WHEN** the application uses a plain HTTP bootstrap URL without the local override or supplies an unsupported scheme
+- **THEN** the SDK refuses the request before invoking the transport
+
+#### Scenario: A local test explicitly enables HTTP
+
+- **WHEN** the harness enables plain HTTP and the descriptor response has an invalid proof or a mismatched base URL
+- **THEN** the SDK still refuses the descriptor
+- **AND** the same option cannot disable certificate checks on HTTPS
 
 ### Requirement: The SDK signs discovery requests and verifies every answer
 
@@ -89,6 +126,53 @@ before exposing success or a service refusal. It MUST refuse redirects.
 - **WHEN** the proof is absent, stale, signed by the wrong party, bound to another request or inconsistent with the status or body
 - **THEN** the SDK reports a verification failure without exposing the content as a trusted result or service error
 
+### Requirement: Exact retries preserve one signed read
+
+Only a verified HTTP 503 with code `admission_unavailable` on a signed read
+MUST trigger automatic retry while the configured attempt and time budgets
+remain. The SDK MUST reuse the exact request with a refreshed signature.
+Cancellation or exhaustion MUST stop all further dispatches. The default
+allows one retry within one 30 second overall deadline.
+
+#### Scenario: The registry cannot admit the first attempt
+
+- **WHEN** the first response is a verified 503 with code `admission_unavailable`
+- **THEN** the SDK re-signs using the current protocol time and the same request ID, origin, principal, role, audience, operation, method, resource, target, query, credentials and body
+- **AND** it verifies the second response against that request
+
+#### Scenario: The budget runs out
+
+- **WHEN** the configured number of additional attempts has been used and the last verified refusal is still eligible
+- **THEN** the client reports the refusal with the attempt count and sends nothing further
+- **AND** a zero retry budget allows only the original attempt
+
+#### Scenario: The caller cancels during a retry
+
+- **WHEN** the caller cancels or the overall deadline expires while a retry is being signed
+- **THEN** the SDK reports cancellation or timeout and discards any late signature
+
+#### Scenario: A response is ineligible
+
+- **WHEN** the answer has a different code or status, lacks a valid proof, is malformed or belongs to public bootstrap
+- **THEN** the SDK makes no automatic retry
+- **AND** a transport failure alone never authorizes another attempt
+
+### Requirement: Simulated time cannot stall a deadline
+
+The SDK MUST use one injectable clock for signing, request origin and proof
+freshness, defaulting to system time. Timeouts MUST use monotonic elapsed
+time independently of that clock.
+
+#### Scenario: A running registry and client share lane time
+
+- **WHEN** the lane advances both parties more than 300 seconds ahead of wall time
+- **THEN** a correctly signed discovery request succeeds and its response verifies at lane time
+
+#### Scenario: The protocol clock is frozen
+
+- **WHEN** the signer waits longer than the elapsed time budget while simulated time is paused
+- **THEN** the call times out without dispatch, even after the signer completes
+
 ### Requirement: Discovery retains filter semantics and result counts
 
 The SDK MUST expose the served listing shape, filter vocabulary and ETag.
@@ -96,6 +180,31 @@ It MUST encode the selected filters, publisher pair, status and pagination
 parameters in the signed query without allowing a dynamic filter to override
 a reserved parameter. It MUST preserve the page's `items`, `count` and
 `total_after_filter` and the detail response's listing.
+
+#### Scenario: Omitted and empty strings have different meanings
+
+- **WHEN** status is omitted
+- **THEN** the registry applies its default open status
+- **WHEN** status is the empty string
+- **THEN** the SDK signs and sends `status=` so the registry removes that restriction
+- **AND** an ordinary empty filter is transmitted unchanged and ignored by the registry
+
+#### Scenario: The registry decides which filters it knows
+
+- **WHEN** a caller supplies an unknown nonempty dynamic filter
+- **THEN** the SDK transmits it and reports the registry's verified refusal
+- **AND** it never drops the filter or reissues a broader query
+
+#### Scenario: An input cannot form the typed request
+
+- **WHEN** a filter value is an object, a parameter is supplied twice through a reserved name or the publisher identity lacks one member
+- **THEN** the SDK returns a typed local input error before signing or sending
+
+#### Scenario: A listing ID cannot identify one signed resource
+
+- **WHEN** a page includes a published ID containing a slash or a character the identity profile cannot sign
+- **THEN** the page retains that listing and its original ID
+- **AND** a detail lookup for it returns a typed local input error without signing or sending
 
 #### Scenario: A caller retrieves a partial page
 
@@ -117,12 +226,6 @@ examples and clean installation. The end-to-end pipeline MUST exercise the
 installed package against a running registry. A breaking change MUST be
 identified, versioned and verified with a matching client before acceptance.
 
-#### Scenario: A field is renamed and bindings have been regenerated
-
-- **WHEN** a supported response loses `total_after_filter` and generated files agree with the edited schema
-- **THEN** comparison with the accepted interface still identifies the break
-- **AND** regeneration alone cannot satisfy the compatibility check
-
 #### Scenario: Implementations disagree about an exchange
 
 - **WHEN** the same shared example yields a different request binding or proof decision in Python and TypeScript
@@ -133,3 +236,36 @@ identified, versioned and verified with a matching client before acceptance.
 - **WHEN** the isolated end-to-end scenario runs
 - **THEN** the installed consumer verifies discovery, a filtered page, a matching detail and a signed refusal from that registry
 - **AND** the results identify the tested revision and archive digest
+
+### Requirement: Compatibility uses an identified Git baseline
+
+The compatibility suite MUST compare the tested interface with a resolved
+earlier Git tree and record both revisions and any locally tested tree.
+It MUST fail on unavailable history. Initialization MUST require positive
+evidence that the baseline predates the SDK.
+
+#### Scenario: Local and manually dispatched change validation
+
+- **WHEN** a change is tested locally or by manual dispatch
+- **THEN** the check resolves the merge base against the specified landing branch, defaulting to dev
+- **AND** a committed self-comparison fails unless an explicit earlier baseline is supplied
+
+#### Scenario: A pull request or push triggers validation
+
+- **WHEN** the SDK job runs for a pull request
+- **THEN** it compares against the event's target commit
+- **WHEN** the SDK job runs for a push to dev or staging
+- **THEN** it compares against the event's pre-push tip even if the branch has moved
+
+#### Scenario: Missing history is distinguishable from first installation
+
+- **WHEN** the required revision is zero or unavailable, or its SDK baseline is incomplete
+- **THEN** the check fails
+- **WHEN** the resolved earlier tree genuinely contains no SDK
+- **THEN** the first addition establishes its interface and exercises breaking change detection on a modified copy
+
+#### Scenario: A field is renamed and bindings have been regenerated
+
+- **WHEN** a supported response loses `total_after_filter` and generated files agree with the edited schema
+- **THEN** comparison with the accepted interface still identifies the break
+- **AND** regeneration alone cannot satisfy the compatibility check
