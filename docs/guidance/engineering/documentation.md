@@ -21,39 +21,35 @@ is wrong is corrected in place.
 
 ## A document holds one kind of material
 
-A repository's permanent documents hold three kinds of material, and each document
-holds one. A statement is placed by what would make it wrong:
+A repository's permanent documents hold three kinds of material. Each document
+holds one. To place a statement, ask what would make it wrong.
 
-- **A description of the system** — wrong if the system were otherwise. It takes two
-  forms, each in documents of its own:
-  - **The contract** — what a component promises whoever relies on it, a caller, an
-    operator or a consuming component: its operations, states, identifiers, errors,
-    defaults and refusals, each with a case that shows it holds. It is normative: where
-    the system differs from it, the system is wrong.
-  - **The explanation** — what the system is and why: its shape, the authorities over
-    its state, its vocabulary, its flows, its topology, and the reasons its boundaries
-    are where they are. Everyone who works on the system reads it, so it is
-    written once, as narrative, and links the contract rather than restating it.
-- **Rules for work** — what a change must produce or satisfy, wrong if a change's
-  code, tests or documents were otherwise. Each is stated once, in a document of
-  rules, linking the description it rests on.
-- **Procedures** — what a person does or types: deploying, releasing, recovering.
-  They are kept in handbooks, apart from the description and the rules,
-  each whole, rather than cut into the rules each step touches.
+- **A description of the system** is wrong if the system is otherwise. Write
+  its two forms in separate documents.
+  - **The contract** states what callers, operators, and consuming components
+    can rely on, including operations, states, identifiers, errors, defaults,
+    and refusals. Give each guarantee a case that shows it holds. The system
+    must satisfy the contract.
+  - **The explanation** describes the system's shape, state ownership,
+    vocabulary, flows, topology, and reasons for its boundaries. Write it
+    once, as narrative, and link to the relevant contract.
+- **A rule for work** is wrong if a change's code, tests, or documents fail to
+  satisfy it. State the rule once in guidance and link the description it
+  relies on.
+- **A procedure** tells a reader how to achieve a result such as deploying,
+  releasing, or recovering. Keep the whole procedure together in the handbook.
 
-The rules and procedures that rest on a description link it rather than repeat it.
-For example, "the billing service refuses a ledger write from any other service" is
-its contract; "the billing service owns the ledger, so one service orders every
-write to it" explains it; "a new service reads the ledger only through the billing
-service's API" is a rule; "to rebuild the ledger after a restore, stop the billing
-service and run its replay command" is a procedure, kept in the operator's handbook.
+A billing service's contract says it refuses ledger writes from another
+service. The architecture explains how keeping the ledger in one service lets
+that service order every write. Engineering guidance tells contributors that a new
+service reads the ledger only through the billing service's API. The operator handbook gives
+the steps to rebuild the ledger after a restore.
 
-A procedure may repeat a setting's name, an example in the form its reader writes,
-and a value one of its steps computes with, each linking the configuration reference,
-the description of the settings a component accepts. The reference gives the
-settings' types, defaults, precedence and refusals, citing the contract that owns the
-behaviour a reader observes; the handbook owns the procedure and its steps, and the
-reference links it rather than restating them.
+A procedure may repeat a setting's name, an example in the form its reader
+writes, and a value a step computes with. Link the configuration reference for
+the settings' types, defaults, precedence, and refusals. The reference cites
+the specification for the system's guarantees and links the handbook for the
+whole procedure.
 
 ## Provenance lives in version control
 

@@ -44,18 +44,18 @@ By how far a statement reaches:
 | **Describes** the system, as its contract or its explanation | Its contract: a requirement in the capability's `spec.md`. Its explanation: the capability's companion, `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` — its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern") | `docs/development/ARCHITECTURE.md`, `TESTING.md`, and `DEPLOYMENT_AND_CONFIG.md` | Nothing: a description is of this system |
 | **Rules** on what a change must produce or satisfy | A guidance file beside the capability's `spec.md` | A file under [`docs/guidance/repository/`](../docs/guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../docs/guidance/engineering/README.md) |
 
-A procedure, what a person does or types, is a handbook's whatever it reaches, and an
-endpoint, a field list, a state table, or a configuration key's meaning is one
-capability's contract, a requirement in its `spec.md`, however many capabilities read
-it; how the key is written is its configuration reference's, below.
+A handbook holds the whole procedure, including steps that span capabilities.
+The owning capability's `spec.md` defines its endpoints, fields, states, and
+configuration semantics. Its configuration reference shows how to write each
+setting.
 
-Which capability owns a statement, each row with an instance:
+Use the statement's subject to find its owner.
 
 | Statement | Owner |
 |---|---|
 | How a caller is authenticated and what proves a request | `marketplace-identity`, as its [specification](specs/marketplace-identity/spec.md) states the request profile and its refusals |
 | What an authenticated principal or account may do on a route | The capability owning the route, as the registry's write rule is `registry-discovery`'s ([its "Write admission"](specs/registry-discovery/architecture.md#write-admission)) |
-| An end-to-end scenario's description and the evidence it collects | The product capability it proves, in its `testing.md`, as [`buyer-compute-rfqs`'s "The lane"](specs/buyer-compute-rfqs/testing.md#the-lane) describes `e2e_buyer_rfq`. That file holds rules for work: which evidence each of the capability's behaviours needs, at which level and by which test or scenario it is collected, and what that proof must show, citing the requirement it proves. It states no requirement of its own, and no product or harness requirement is read into a scenario's narrative there. A scenario serving several capabilities is described once, and each capability links the observations proving its requirements |
+| An end-to-end scenario's description and the evidence it collects | The product capability it proves, in its `testing.md`, as [`buyer-compute-rfqs`'s "The lane"](specs/buyer-compute-rfqs/testing.md#the-lane) describes `e2e_buyer_rfq`. That file holds rules for work: which evidence each of the capability's behaviours needs, at which level and by which test or scenario it is collected, and what that proof must show, citing the requirement it proves. For example, the [account-login lane](specs/marketplace-identity/testing.md#the-lane) cites its requirement in Testing and Compatibility. Product and harness requirements belong in their owning specifications. A scenario serving several capabilities is described once, and each capability links the observations proving its requirements |
 | A shared runner, lane, stage, double, or control contract | `test-compatibility`, as its ["Lane double controls are typed deterministic steps"](specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps) is |
 | Observable configuration behaviour, required defaults and refusals included | The capability's `spec.md`: the requirement and its scenarios, as `registry-discovery`'s ["A registry pins the keys of the account issuers it trusts"](specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts) is |
 | How the accepted settings are represented, with the defaults, precedence, and refusals that apply to them | The capability's `configuration.md`, its configuration reference, citing the requirement for the observable behaviour, under [this repository's exception](../AGENTS.md#exceptions-to-shared-guidance), as `registry-discovery`'s ["Account issuers"](specs/registry-discovery/configuration.md#account-issuers) is |
@@ -75,26 +75,26 @@ subject. `ARCHITECTURE.md` is a current-state cross-system map, which links a ca
 
 ### What a capability is
 
-A capability is a cohesive set of promises this market makes to its identified callers,
-operators, or consuming components. Its boundary follows the behaviour and invariants a
-reader must understand together, not the services that implement them: one service may
-implement several capabilities, and one capability may span services. A shared
-invariant that several capabilities rely on through a defined interface can form a
-capability of its own. Each capability has its directory under `openspec/specs/`, which
-the [capability index](specs/README.md) lists.
+A capability is a cohesive set of promises this market makes to its identified
+callers, operators, or consuming components. Its boundary follows the behavior
+and invariants a reader must understand together. One service may implement
+several capabilities, and one capability may span services. A shared invariant
+can form a capability when several others depend on it through a defined
+interface. The [capability index](specs/README.md) lists their directories.
 
-[`marketplace-identity`](specs/marketplace-identity/spec.md) owns how a caller is
-authenticated, and grants nothing: what a principal or account may do is the policy of
-the capability owning the route. [`buyer-compute-rfqs`](specs/buyer-compute-rfqs/spec.md)
-owns its flow, and uses identity and
-[introduction custody](specs/introduction-custody/spec.md) at their contracts'
-boundaries. The lane doubles' typed controls are a shared test capability's
-([`test-compatibility`'s "Lane double controls are typed deterministic steps"](specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps)).
+[Marketplace Identity](specs/marketplace-identity/spec.md) owns how authorities
+authenticate a caller. The capability that owns a route decides what that caller
+may do. [Buyer Compute RFQs](specs/buyer-compute-rfqs/spec.md) owns its flow through
+contact exchange and relies on identity and
+[introduction custody](specs/introduction-custody/spec.md) at their contract
+boundaries. Testing and Compatibility owns the
+[typed controls for lane doubles](specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps),
+a guarantee shared by the product capabilities that use them.
 
-An end-to-end scenario is documented alongside the product capability it proves. A
-product scenario requirement held in another capability's specification moves only by
-a change whose design allocates it, one requirement at a time; while it sits there, the
-scenario's description in the product capability's `testing.md` cites it where it is.
+Document an end-to-end scenario alongside the product capability it proves.
+If another capability's specification holds a requirement for that scenario, cite
+it from the product capability's `testing.md`. Decide whether to reassign each
+requirement in the design for the change that moves it.
 
 ## The index check
 
