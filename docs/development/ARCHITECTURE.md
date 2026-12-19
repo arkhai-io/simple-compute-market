@@ -8,26 +8,19 @@ tags: [repository, architecture]
 
 ## What this document holds
 
-A statement about this system has one home, found by two questions: whether it describes the system or rules on work on it, and how far it reaches.
+This document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
 
-| | One capability | Several capabilities of this market | Any repository |
-|---|---|---|---|
-| **Describes** what the system is and why | The capability's companion: `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` | **This document** | Nothing: a description is of this system |
-| **Rules** on what a change must produce or satisfy | A requirement in the capability's `spec.md`, or a guidance file beside it | A file under [`docs/guidance/repository/`](../guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../guidance/engineering/README.md) |
-
-A procedure, what a person does or types, is a handbook's whatever it reaches, and an endpoint, a field list, a state table, or a configuration key's meaning is a requirement or a capability's guidance however many capabilities read it.
-
-So this document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
-
-A capability's companion holds what describes that capability alone: its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern"). This document says at most a sentence of that and links it.
+Of one capability's material — its contract, its explanation, its rules, or its procedures — this document says at most a sentence and links the document holding it: its specification or companion, which the [capability documentation index](../../openspec/specs/README.md) lists, a guidance file beside them, or a handbook. Observable behavior stays in the owning capability's specification, and a capability's configuration reference gives the settings that instantiate its contract.
 
 Where a rule that holds in any repository decides one of this market's boundaries, the rule stays in the engineering guidance. This document describes the boundary the rule produces here and cites it; what a change here must do to apply the rule is stated as this repository's rule, in the repository guidance.
+
+Where every other statement goes, by its kind, its reach, and the capability that owns it, is [`openspec/README.md`, "Documentation placement"](../../openspec/README.md#documentation-placement).
 
 ## Document map
 
 | Section | Purpose |
 |---|---|
-| [What this document holds](#what-this-document-holds) | Where a statement about the system belongs: here, a capability's companion, or guidance |
+| [What this document holds](#what-this-document-holds) | Which statements about the system belong here, and where the rest are placed |
 | [System overview](#system-overview) | Marketplace purpose and production shape |
 | [Composition from above and below](#composition-from-above-and-below) | Core, kit, domain, and composition-root ownership |
 | [Package and dependency layers](#package-and-dependency-layers) | The package layers, the family kits, the kit areas, and the cross-system capabilities they hold, events among them |
@@ -120,13 +113,7 @@ The two authority capabilities do not depend on each other: the site ledger deci
 
 ### Marketplace identity
 
-`kit/identity` is a foundation kit below every role and domain. It owns canonical scheme-tagged principals, signer and verifier dispatch for Ed25519 and EIP-191, the version 3 authenticated request and response profile, and the verifiers for signed messages retained as evidence. Composition roots construct signers and inject them; core, domain, settlement, and service-peer code handles only the signer interface and complete public principals.
-
-Every authority admits its requests through one admission core, `kit/authenticated-requests`, over the standalone replay component [`tools/request-replay`](../../tools/request-replay/README.md). A request is verified, then dispatched, run again as an exact retry, answered with its recorded outcome, or refused, and every answer to a request carrying a request identity is signed.
-
-Who signed is authenticated apart from what a signer may do ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)). A signer that authenticates an Arkhai account carries its account certificate in `Market-Account`, a field the request signature covers, on any request to any authority, and the admission core verifies it against the issuers its authority pins, or refuses the request, before any route runs; an authority pinning none — every one but the registry — refuses every certificate. Grants stay in each route: the registry's one write rule grants a write to a write key or, on a route that says so, to an authenticated account, and no listing or publisher route does ([registry discovery, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission)). The buyer CLI signs in to its configured account service, keeps the account's written-back key as an ordinary profile key, and attaches its certificate, best effort, wherever a registry's descriptor lists its issuer ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)). Buyer core resolves one buyer identity at the command boundary, from the profiles and credential providers the kit holds, and every buyer plugin receives only the signer and safe profile context ([marketplace identity, "Local buyer profile boundary"](../../openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary)).
-
-See the [marketplace identity contract](../../openspec/specs/marketplace-identity/spec.md) and its [architecture](../../openspec/specs/marketplace-identity/architecture.md), which hold the profile's coverage, the refusals, the replay bounds and the exact-retry rules.
+`kit/identity` is a foundation kit below every role and domain, owning scheme-tagged principals, Ed25519 and EIP-191 signer and verifier dispatch, the version 3 authenticated request and response profile, and the verifiers of signed messages retained as evidence; composition roots construct the signers and inject them. Every authority admits its requests through one admission core, `kit/authenticated-requests`, which authenticates who signed — the principal, and the account a `Market-Account` certificate binds it to where the authority pins the certificate's issuer — and grants nothing: what a principal or account may do is the policy of the capability owning the route ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)), as the registry's write rule is [registry discovery's, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission). The [marketplace identity specification](../../openspec/specs/marketplace-identity/spec.md) states the profile, its refusals and the account certificate, and its [companion](../../openspec/specs/marketplace-identity/architecture.md) explains the admission core, account login and the buyer profile boundary.
 
 ### Registry self-description
 

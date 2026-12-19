@@ -1,6 +1,6 @@
 # Capability Documentation Index
 
-This directory describes the implemented system by capability.
+This directory describes the implemented system by capability, as [`openspec/README.md`, "What a capability is"](../README.md#what-a-capability-is) defines one.
 
 - `spec.md` is the normative, machine-validated contract: observable behavior, invariants, ownership, and acceptance scenarios.
 - `architecture.md` is optional durable explanatory context: conceptual models, design motivation, trade-offs, relationships, and current limits.
