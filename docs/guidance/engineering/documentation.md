@@ -41,6 +41,11 @@ ledger only through the billing service's API" is a rule; "to rebuild the ledger
 after a restore, stop the billing service and run its replay command" is a
 procedure, kept in the operator's handbook.
 
+A guide or handbook carries, beside its procedures, the reference an operator needs to
+carry them out: a configuration file's fields, what each does, and how to change it.
+Changing configuration is an operator's procedure, so that description is its context
+and is kept with it; what the system is and why stays in its description.
+
 ## Provenance lives in version control
 
 The history of a change — who made it and why it was made, the alternatives
@@ -65,6 +70,30 @@ tracks its work. A specification may cite other specifications. The capabilities
 whose subject is the change process itself may name the change index and the changes'
 directory, which they govern. The directory as a whole, as where proposed work sits,
 may be named anywhere.
+
+## Permanent documents cite no record of work
+
+A permanent document does not cite a record of one piece of work — a change's documents,
+a tracker item, an evidence packet, a run's output — as its source, as proof of what it
+says, or as further reading. What a record shows that is true of the system is stated in
+the document, as a fact about the system; what was true only of the run stays in the
+record. A record describes the system as it stood when it was written, so a citation to
+one goes stale without failing: the link still resolves, and the reader is sent to a
+description of a system that has since changed.
+
+The citation runs the other way. A record of work — a change in progress, an archived
+change, a tracker item — cites the permanent documents its decisions landed in, and
+carries its own evidence.
+
+This holds for every permanent document: those "Specifications, guidance, the
+architecture description and handbooks name no change" lists, and a repository's other
+descriptions, references, guides and stories alike. The place a repository keeps its
+records may be named as a whole, as where such records sit.
+
+A permanent document names another repository only to state what its own repository
+requires of an artifact it takes from there — a package, an image, a published contract
+— identified by name and version; it does not link that repository's documents, changes
+or revisions.
 
 ## Citations resolve
 
