@@ -66,6 +66,25 @@ whose subject is the change process itself may name the change index and the cha
 directory, which they govern. The directory as a whole, as where proposed work sits,
 may be named anywhere.
 
+## Permanent documents cite no record of work
+
+A permanent document does not cite a record of one piece of work — a change's documents,
+a tracker item, an evidence packet, a run's output — as its source, as proof of what it
+says, or as further reading. What a record shows that is true of the system is stated in
+the document, as a fact about the system; what was true only of the run stays in the
+record. A record describes the system as it stood when it was written, so a citation to
+one goes stale without failing: the link still resolves, and the reader is sent to a
+description of a system that has since changed.
+
+The citation runs the other way. A record of work — a change in progress, an archived
+change, a tracker item — cites the permanent documents its decisions landed in, and
+carries its own evidence.
+
+This holds for every permanent document: those "Specifications, guidance, the
+architecture description and handbooks name no change" lists, and a repository's other
+descriptions, references, guides and stories alike. The place a repository keeps its
+records may be named as a whole, as where such records sit.
+
 ## Citations resolve
 
 Every path a permanent document cites exists on the branch that cites it. A

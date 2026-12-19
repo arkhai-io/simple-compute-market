@@ -14,6 +14,8 @@ how it came to be. They do not reference:
 
 - previous file locations;
 - the feature, migration, or review that introduced the code;
+- a record of the work: a tracker item, a change, an evidence packet, or a numbered
+  check in one;
 - tombstones or generated-artifact instructions;
 - temporary implementation phases as though they were permanent rationale.
 
