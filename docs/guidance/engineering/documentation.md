@@ -85,6 +85,11 @@ architecture description and handbooks name no change" lists, and a repository's
 descriptions, references, guides and stories alike. The place a repository keeps its
 records may be named as a whole, as where such records sit.
 
+A permanent document names another repository only to state what its own repository
+requires of an artifact it takes from there — a package, an image, a published contract
+— identified by name and version; it does not link that repository's documents, changes
+or revisions.
+
 ## Citations resolve
 
 Every path a permanent document cites exists on the branch that cites it. A
