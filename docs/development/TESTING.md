@@ -1144,42 +1144,12 @@ and control token from which the harness writes the buyer's `[Account]`, beside 
 reuse grace, the issuer entry and a clock bound of 0 that the shared stages read, each
 restatement held to the fixture or the registry profile by a unit test
 (`e2e-tests/tests/unit/test_account_lane_settings.py`).
-`e2e_account_login` programs a fresh account and reads the registry's descriptor
-listing the double's issuer, two stages of the lane's alone. Its other stages are
-those the live verification of the account login shares
-(`e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`), whose bodies touch no
-double control. `market login` runs the code grant with `BROWSER` naming the harness
-browser command, `arkhai-e2e-account-browser` (`e2e_harness.account_browser`), which follows
-the authorization endpoint's redirects to the CLI's loopback listener; after each login
-the shared login assertion in `producer_assertions.py` holds the account-bound profile
-and the sign-in grant certificate login cached. On that session two refreshes through
-the CLI's own `AccountCertificateSource`, made in the harness's process since no
-`market` command refreshes without a registry, show a rotated token stored and
-refreshing again; then, with lane time past the rotating certificate's `iat` plus the
-grace and the clock bound, the superseded token and then the session's current token
-are refused `invalid_grant`, the reuse having revoked the session. A device-grant login
-of the same account, its code approved through the controls in a stage of the lane's
-alone, opens a fresh session on the same profile and key. A listing read then carries
-the certificate and, with the cached certificate's signature broken, shows the registry
-refuse it `account_certificate_refused` before a refreshed certificate is accepted
-again — the proof that the CLI's reads reach the real registry carrying a certificate
-the registry verifies. Last, `market logout` on the device-grant session leaves the key
-and binding and its revoked token refused. The Helm release runs no account
-double, so the scenario runs in the pipeline's VM lane alone.
-
-`e2e_buyer_rfq` signs three parties in through the same double: a buyer and two
-respondents, each programmed in turn and signing in with `market login` by the code
-grant, each its own principal, the key its account login wrote. Against `registry-b`,
-whose read gate is on and which pins the double's issuer, the buyer posts an RFQ from
-the CLI, a respondent finds it by `region` and `start_from`, both respond — one with a
-partial count — the buyer selects both, each pair reads the other's contact, and the
-buyer closes the RFQ. Every party presents the stack's write-scoped bootstrap key, so
-the lane's RFQ writes are granted by that key, each party's account certificate carried
-beside it: a registry gating reads makes every request send a key, and a read-scoped key
-is refused a write rather than falling back to the account. An account-granted write is
-proven in the registry's integration suite instead
-([buyer compute RFQs' testing](../../openspec/specs/buyer-compute-rfqs/testing.md)). The
-Helm release does not serve the scenario either.
+Two scenarios sign in through the double, each described with the capability it
+proves: `e2e_account_login`, in
+[marketplace identity's "The lane"](../../openspec/specs/marketplace-identity/testing.md#the-lane),
+and `e2e_buyer_rfq`, in
+[buyer compute RFQs' "The lane"](../../openspec/specs/buyer-compute-rfqs/testing.md#the-lane).
+The Helm release runs no account double, so both run in the pipeline's VM lane alone.
 
 A payment scenario run against both lane-owned doubles logs the label *lane
 doubles* with each double's installed contract hashes, read from its status

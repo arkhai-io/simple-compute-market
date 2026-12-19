@@ -21,25 +21,35 @@ is wrong is corrected in place.
 
 ## A document holds one kind of material
 
-A repository's permanent documents hold three kinds of material, and each document
-holds one:
+A repository's permanent documents hold three kinds of material. Each document
+holds one. To place a statement, ask what would make it wrong.
 
-- **A description of the system** — what it is and why: its shape, the authorities
-  over its state, its vocabulary, its flows, and its topology. Everyone who works on
-  the system reads it, so it is written once, as narrative, and the rules and
-  procedures that rest on it link it rather than repeat it.
-- **Rules for work** — what a change must produce or satisfy, wrong if a change's
-  work product were otherwise. Each is stated once, in a document of rules, linking
-  the description it rests on.
-- **Procedures** — what a person does or types: deploying, releasing, recovering.
-  They are kept in handbooks, apart from the description and the rules, each whole,
-  rather than cut into the rules each step touches.
+- **A description of the system** is wrong if the system is otherwise. Write
+  its two forms in separate documents.
+  - **The contract** states what callers, operators, and consuming components
+    can rely on, including operations, states, identifiers, errors, defaults,
+    and refusals. Give each guarantee a case that shows it holds. The system
+    must satisfy the contract.
+  - **The explanation** describes the system's shape, state ownership,
+    vocabulary, flows, topology, and reasons for its boundaries. Write it
+    once, as narrative, and link to the relevant contract.
+- **A rule for work** is wrong if a change's code, tests, or documents fail to
+  satisfy it. State the rule once in guidance and link the description it
+  relies on.
+- **A procedure** tells a reader how to achieve a result such as deploying,
+  releasing, or recovering. Keep the whole procedure together in the handbook.
 
-For example, "the billing service owns the ledger, and other services read it
-through the billing service's API" describes the system; "a new service reads the
-ledger only through the billing service's API" is a rule; "to rebuild the ledger
-after a restore, stop the billing service and run its replay command" is a
-procedure, kept in the operator's handbook.
+A billing service's contract says it refuses ledger writes from another
+service. The architecture explains how keeping the ledger in one service lets
+that service order every write. Engineering guidance tells contributors that a new
+service reads the ledger only through the billing service's API. The operator handbook gives
+the steps to rebuild the ledger after a restore.
+
+A procedure may repeat a setting's name, an example in the form its reader
+writes, and a value a step computes with. Link the configuration reference for
+the settings' types, defaults, precedence, and refusals. The reference cites
+the specification for the system's guarantees and links the handbook for the
+whole procedure.
 
 A guide or handbook carries, beside its procedures, the reference an operator needs to
 carry them out: a configuration file's fields, what each does, and how to change it.
