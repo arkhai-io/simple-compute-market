@@ -28,15 +28,17 @@ The wheel MUST NOT be a release component.
 link, OCI namespace, npm group and platforms, and MUST return its layout, its version (none
 for an inventory), its source revision, whether it is uncommitted, a record's
 `arkhai:inventory`, its digest (the SHA-256 of the bytes given), the generic stores'
-revision name, and every component with its kind, name, version, identity and an image's
-tag; or it MUST refuse, listing every refusal, each with a stable code, the component or
+revision name, and every component with its kind, name, version, identity, an image's
+tag and a wheel's file name; or it MUST refuse, listing every refusal, each with a stable code, the component or
 field it names, and a message. It MUST match every field and purl whole, and MUST refuse
 a field, purl qualifier or URL layout 2 does not admit. When the subject states
 `arkhai:uncommitted` = `true`, every image's purl tag MUST be `<name>-<rev9>-dirty` and the
 chart's version `<x.y.z>-dirty.g<rev9>`, `<rev9>` the first nine hex of
 `arkhai:source-revision`; when it states `false`, no image's tag may end `-dirty` and the
 chart's version MUST NOT carry `-dirty`; every other combination MUST be refused, in an
-inventory or a record.
+inventory or a record. A wheel's purl `file_name` MUST be the distribution with each run of
+`-`, `_` and `.` as one `_`, compared without regard to case, then `-<version>-`, its tags
+and `.whl`, the version the component's own.
 
 #### Scenario: A committed document names a dirty image tag
 
@@ -49,6 +51,19 @@ inventory or a record.
 - **WHEN** a document stating `arkhai:uncommitted` = `false` names a chart versioned
   `0.9.0-dirty`
 - **THEN** `parse` refuses with code `dirty-name`, naming the chart
+
+#### Scenario: A wheel's file name names another version
+
+- **WHEN** a wheel component versioned `0.8.0` has the purl `file_name`
+  `arkhai_kit_identity-0.7.0-py3-none-any.whl`
+- **THEN** `parse` refuses, naming the wheel
+
+#### Scenario: A deployer locates a wheel
+
+- **WHEN** a valid document names the wheel `arkhai-kit-identity` with the purl `file_name`
+  `arkhai_kit_identity-0.8.0-py3-none-any.whl`
+- **THEN** its parsed component's file name is `arkhai_kit_identity-0.8.0-py3-none-any.whl`,
+  and no other kind's component has a file name
 
 #### Scenario: A field ends in a newline
 
@@ -132,13 +147,27 @@ packing, through a runner seam, and return the package it emitted.
 
 ### Requirement: Test vectors hold every reader to the layout
 
-The wheel MUST carry, under `tools/build-inventory/vectors/`, a manifest per vector set
-stating its profile and its cases: valid and refused layout-2 documents, `helm version`
+The wheel MUST carry as package data, under
+`tools/build-inventory/src/build_inventory/vectors/`, a manifest per vector set stating its
+profile and its cases, layout 2's set in `vectors/layout-2/`: valid and refused layout-2 documents, `helm version`
 report strings with the declared build and their verdicts, and the expected `docker run`
 argument lists for a clean and a dirty build. Each refused case MUST name its refusals by
 code and by the component or field named, never by message text. Every refusal the
 wheel's reader makes MUST have a case, and the wheel's own tests MUST run every vector. A
-new layout MUST have a vector set of its own, leaving layout 2's unchanged.
+new layout MUST have a vector set of its own, leaving layout 2's unchanged. The built wheel
+MUST carry every vector file and manifest, read through `importlib.resources`, and the
+wheel's structure test MUST hold it.
+
+#### Scenario: The built wheel is installed with no checkout
+
+- **WHEN** a Python adopter installs the built wheel and has no checkout of this repository
+- **THEN** `importlib.resources.files("build_inventory") / "vectors" / "layout-2"` reads the
+  manifest and every case it names
+
+#### Scenario: A vector is left out of the built wheel
+
+- **WHEN** the built wheel lacks a file under `build_inventory/vectors/` that the source holds
+- **THEN** the wheel's structure test fails and names the file
 
 #### Scenario: The reader gains a refusal
 

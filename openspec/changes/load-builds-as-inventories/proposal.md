@@ -189,7 +189,7 @@ deployer applies that transform; this repository offers no command for it (D3).
   platforms (D19).
 - **Test vectors** hold a reader in any language to the same rules (D18). They are
   committed valid and refused documents, report strings and `docker run` argument lists,
-  each refusal named by a stable code.
+  each refusal named by a stable code, shipped in the wheel as package data.
 - **This repository's own code.** The release checks import the wheel's source and keep
   running under plain `python3`, offline (D21). The layout-1 reader, the content digest and
   the profile stay in `scripts/release_bom.py`, which dispatches by layout (D25).
@@ -312,8 +312,8 @@ The paths this change creates:
 
 - `helm/helm-build.json`
 - `.source-date-epoch`
-- `tools/build-inventory/` (its `src/build_inventory/`, `tests/`, `vectors/`, `README.md`,
-  `LICENSE`, `Makefile` and `pyproject.toml`)
+- `tools/build-inventory/` (its `src/build_inventory/` with its `vectors/`, `tests/`,
+  `README.md`, `LICENSE`, `Makefile` and `pyproject.toml`)
 - `helm/tests/test_pod_labels.py`
 - `helm/fixtures/stand-in-parent/`
 - `scripts/tests/helm_pack_stand_in.Dockerfile`

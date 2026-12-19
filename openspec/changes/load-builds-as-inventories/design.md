@@ -528,14 +528,21 @@ Beside the library, the wheel carries test vectors (D23, D29): committed valid a
 layout-2 documents, `helm version` report strings with the declared build and each
 verdict, and the expected `docker run` argument lists for a clean and a dirty build; each
 refused case names its refusal by a stable code and the component or field it names, never
-by message text. An adopter whose tooling is in another language keeps its own
-implementation and runs the vectors, so every reader is held to one set of rules whether or
-not it imports the wheel.
+by message text. The vectors are package data, inside `build_inventory`, so the built wheel
+ships them and a Python adopter pinning the wheel reads them through
+`importlib.resources.files("build_inventory") / "vectors"` with no checkout of this
+repository; the wheel's own tests read them the same way. An adopter whose tooling is in
+another language keeps its own implementation and runs the vectors, read from this
+repository at a pinned revision, so every reader is held to one set of rules whether or not
+it imports the wheel.
 
 Decided by the owner: the packing contract joins because every adopter packs with the same
 Helm packing image; the vectors because a Python import serves only the adopters that can
-make one. Rejected: the reader alone, or without the writer, which leaves every adopter its
-own serializer; the store writes, which tie the library to one store's facts and to
+make one; the vectors as package data, settling the coordinator's question for an adopter
+(workflow log seq 117), so a pinned wheel carries the cases its reader was tested against.
+Rejected: the vectors in the source tree only, beside `src/`, which leaves a Python adopter
+of the built wheel to pair its version with a repository revision itself; the reader
+alone, or without the writer, which leaves every adopter its own serializer; the store writes, which tie the library to one store's facts and to
 credentials; the packing contract kept here, the design's recommendation, which every
 adopter of the one image would copy; a command-line interface beside the vectors, deferred
 until an adopter in another language asks to switch (Open Questions); the library with no
@@ -564,8 +571,8 @@ SCM = Profile(subject="marketplace",
 bom = parse(data, SCM, source="inventory.cdx.json")   # a Bom, or BomRefused with every refusal
 bom.is_inventory, bom.source_revision, bom.uncommitted, bom.digest
 bom.revision_name          # "97f39de5e" or "97f39de5e-dirty"
-for c in bom.components:   # kind, name, version, identity (hex), tag (an image's purl tag)
-    ...
+for c in bom.components:   # kind, name, version, identity (hex), tag (an image's purl tag),
+    ...                    # file_name (a wheel's purl file_name); each None for other kinds
 
 names = Names(source_revision, uncommitted)
 names.revision             # what bom.revision_name returns: the generic stores' version
@@ -604,7 +611,10 @@ version check and `chart-content-digest` compute layout 1's content digest from
 `members`; `load-build` calls `packing.pack` and `read_chart_package`; the stages name
 their artifacts through `Names`; `make inventory` calls `write_inventory`; an adopter's
 build makes the same calls under its own profile; a deployer reading documents calls
-`parse`, `revision_name`, `Component.tag` and `record_from_inventory`, the core alone. An
+`parse`, `revision_name`, `Component.tag`, `Component.file_name` and
+`record_from_inventory`, the core alone: this repository's deployer finds a wheel in the
+generic store by its distribution, the revision name and its file name (D4), each from the
+parsed document. An
 adopter in another language meets the vectors, whose manifest states each case's profile
 under the same field names:
 
@@ -615,8 +625,12 @@ under the same field names:
             "refusals": [{"code": "dirty-name", "where": "image/registry"}]}]}
 ```
 
-Rejected: a profile document each repository commits, a file and a format for what a value
-gives; only the subject and vcs link as parameters, which makes the OCI namespace, npm
+Decided by the owner, settling 60 F1: a parsed component gives a wheel's `file_name`, which
+the reader validates and would otherwise drop, so no deployer parses a purl. Rejected for
+60 F1: an operation returning a wheel's location, which puts D4's layout of this
+repository's generic store into the wheel, as D18 refuses the store writes; the deployer
+parsing the purl itself, a second copy of the format rule. Rejected: a profile document
+each repository commits, a file and a format for what a value gives; only the subject and vcs link as parameters, which makes the OCI namespace, npm
 group and platform layout facts an adopter may not share; a reader accepting any subject
 for its caller to compare, which moves a rule out of the reader.
 
@@ -672,7 +686,9 @@ a release line of its own, a second release process.
 
 The wheel's README is its interface and states layout 2 whole — the kinds, the normative
 inventory and record, the dirty-name rule, the record transform — and the packing
-contract; the vectors under `tools/build-inventory/vectors/` are its normative cases. A new
+contract; the vectors under `tools/build-inventory/src/build_inventory/vectors/`, package
+data the built wheel ships (D18), are its normative cases, layout 2's set in
+`vectors/layout-2/` with its manifest. A new
 capability, `build-inventory`, holds their requirements, as each of `injected-time`,
 `keyset-aead` and `eventing` holds its component's. `deployment-state` keeps this
 repository's use of them — its profile, the release record's rules, the load — and cites
@@ -752,10 +768,11 @@ that holds it.
 ### D29 — The wheel's tests, and those kept here
 
 The wheel's `make test` runs `mypy --strict`, its unit tests and its vectors. Its structure
-test holds that it imports only the standard library and no internal package, and that the
-core imports neither `subprocess` nor its `git` and `packing` modules. The generic cases of
-`scripts/tests/test_release_bom.py` move into it, with package tarballs the tests write, and
-the `packing` module's runner-seam tests of D16. `scripts/tests` keeps the layout-1 reader's,
+test holds that it imports only the standard library and no internal package, that the
+core imports neither `subprocess` nor its `git` and `packing` modules, and that the built
+wheel carries every file under `build_inventory/vectors/`, each manifest among them (D18).
+The generic cases of `scripts/tests/test_release_bom.py` move into it, with package tarballs
+the tests write, and the `packing` module's runner-seam tests of D16. `scripts/tests` keeps the layout-1 reader's,
 the dispatch's and the checks' tests, as tooling tests apart from the component's, and the
 real-Helm cases over this repository's chart (D16). The stand-in packing image's end-to-end
 test stays in `tests.yml`, driving the wheel's `packing` module.
@@ -818,7 +835,9 @@ that tag.
   characters for SHA-256 and 128 for npm's SHA-512; every field and purl is matched whole.
 - An image's purl is `pkg:oci/<namespace>@sha256%3A<digest>?tag=<tag>`, the namespace the
   profile's (`arkhai`), the tag the name the load writes, `<name>-<rev9>`; a wheel's is
-  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`. No registry host, project
+  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`, the file name the
+  distribution with each run of `-`, `_` and `.` as one `_`, compared without regard to
+  case, then `-<version>-`, its tags, and `.whl`. No registry host, project
   or path appears anywhere, so no purl carries a `repository_url`, and no URL appears but
   the vcs link.
 - A chart's identity is its package's SHA-256, a `hashes` entry.
