@@ -332,7 +332,7 @@ workflow's or the engineering guidance's.
 | Decision destinations (`change-workflow check decisions`; `make check-decision-destinations`) | each decision has a "Knowledge to promote" bullet (`arkhai-change-workflow`'s guidance, "Change documentation requirements") | workflow | the default checks |
 | Strict OpenSpec validation (`change-workflow openspec validate <change> --strict`) | a change's delta requirements are well formed and carry scenarios (`arkhai-change-workflow`'s guidance, "Capability documentation pattern") | workflow | the default checks; closeout's "Documentation citations", last before the archive |
 | Comment hygiene (`make check-comment-hygiene`) | no change id, section or task number, change document's name, or change directory's name in code (`arkhai-change-workflow`'s guidance, "Change references"), over the file types and exclusions [The closing checks](#the-closing-checks) names | workflow; its file types the repository's | `make check-repository`; closeout's "Comment hygiene" |
-| Documentation citations (`make check-doc-citations`) | a cited path resolves and is no tombstone ([`documentation.md`, "Citations resolve"](../../../docs/guidance/engineering/documentation.md#citations-resolve)), over the directories and documents [The closing checks](#the-closing-checks) names, but the checkout's local workflow configuration, `.agents/workflow.local.toml`, which Git ignores and no branch holds | engineering; its directories the repository's | `make check-repository`, scoped to the change; closeout's "Documentation citations"; run unscoped, it needs no workflow |
+| Documentation citations (`make check-doc-citations`) | a cited path resolves and is no tombstone ([`documentation.md`, "Citations resolve"](../../../docs/guidance/engineering/documentation.md#citations-resolve)), over the directories and documents [The closing checks](#the-closing-checks) names, but the checkout's local workflow configuration, `.agents/workflow.local.toml`, which Git ignores and no branch holds, and, in an unarchived change's own documents, a path its proposal declares under `## New paths` | engineering; its directories the repository's | `make check-repository`, scoped to the change; closeout's "Documentation citations"; run unscoped, it needs no workflow |
 | Citations (`make check-citations`) | every citation resolves — a cited path, a link and its anchor, a test's node id, a requirement id, a workflow guidance section — as the workflow's default citation check reads them, over every document but the archive, the changes' `reviews/`, and `docs/attachments/`, each attachment a record of the revision it names | workflow, run from this repository's copy of its check, `scripts/check_citations.py`, while `.agents/workflow.toml` turns the default off because its documents cannot be configured | `make check-repository`, scoped to what the change wrote or broke since the merge-base |
 | History wording (`make check-history-wording`) | a comment or docstring the change adds describes no history ([`comments.md`, "Comments describe the current system"](../../../docs/guidance/engineering/comments.md#comments-describe-the-current-system)) | engineering | `make check-repository`, against the merge-base with the landing branch |
 | Version bumps (`make check-version-bumps`) | a package's version moves at most one step from the landing branch's ([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)) | engineering | `make check-repository`, against the merge-base |
@@ -445,8 +445,12 @@ not resolve as a blocking defect, and additionally rejects a citation pointing a
 plain existence test could never fail on a rename-to-tombstone — the likeliest
 broken citation in a renaming change. Closeout runs it scoped to the change, and a
 citation of a `spec.md` the change's delta creates resolves there, the paths a delta
-creates being those the installed workflow's `check spec-index --json` reports; run
-unscoped, it shows the repository-wide picture and needs no workflow.
+creates being those the installed workflow's `check spec-index --json` reports. In an
+unarchived change's own documents, scoped or not, a path at or beneath one its own
+proposal declares under `## New paths` resolves before it exists, read as
+`make check-citations` reads that list; a permanent document, another change's
+documents and an archived change are held to what exists. Run unscoped, it shows the
+repository-wide picture and needs no workflow.
 
 ### One lock revision
 

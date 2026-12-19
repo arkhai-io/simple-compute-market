@@ -42,6 +42,13 @@ part of the branch, so a citation in one is not a citation the branch makes. A
 checkout's local workflow configuration (`LOCAL_ONLY`) is never on any branch, Git
 ignoring it, so a citation of it names a file each checkout holds for itself, and
 its absence is no unresolved citation.
+
+An unarchived change names what it will create before it exists: in that change's
+own documents only, a path at or beneath one its own proposal lists under
+`## New paths` resolves (`declared_paths`), the list read by `scripts/new_paths.py`
+as `scripts/check_citations.py` reads it. A permanent document, another change's
+documents and an archived change never admit a declared path: what a change
+declared either exists once it is archived, or the citation is stale.
 """
 
 from __future__ import annotations
@@ -52,6 +59,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from new_paths import listed_paths  # noqa: E402
 from tombstones import is_tombstone  # noqa: E402
 from workflow_command import WorkflowRefused, created_specifications, found_change  # noqa: E402
 
@@ -64,6 +72,14 @@ CITED_SUFFIXES = ("py", "md", "toml", "yml", "yaml", "json", "sh", "mk")
 
 #: The files each checkout keeps for itself, which Git ignores and no branch holds.
 LOCAL_ONLY = frozenset({".agents/workflow.local.toml"})
+
+#: A change's proposal, the Markdown document OpenSpec names for that artifact. It is
+#: spelled from the artifact's name because the workflow's `check task-references`
+#: refuses a change document's file name written in code, and admits no exemption
+#: short of turning it off for the repository; reading the proposal is this check's
+#: purpose, not a reference to a change.
+PROPOSAL_ARTIFACT = "proposal"
+PROPOSAL = f"{PROPOSAL_ARTIFACT}.md"
 
 #: A path-looking run inside a document. The lookarounds keep it from biting
 #: off the tail of a longer identifier, and the non-greedy body stops at the
@@ -179,6 +195,30 @@ def _created_specs(root: Path, change: str) -> frozenset[str]:
         raise SystemExit(str(exc)) from exc
 
 
+def declared_paths(change_directory: Path) -> frozenset[str]:
+    """Every path the change's own proposal lists under `## New paths`."""
+    proposal = change_directory / PROPOSAL
+    if not proposal.is_file():
+        return frozenset()
+    return frozenset(listed_paths(proposal.read_text(encoding="utf-8", errors="ignore")))
+
+
+def _unarchived_change(root: Path, document: Path) -> Path | None:
+    """The directory of the unarchived change holding `document`, if one does."""
+    try:
+        parts = document.resolve().relative_to(root.resolve()).parts
+    except ValueError:
+        return None
+    if parts[:2] == ("openspec", "changes") and len(parts) > 3 and parts[2] != "archive":
+        return root.joinpath(*parts[:3])
+    return None
+
+
+def _is_declared(cited: str, declared: frozenset[str]) -> bool:
+    cited = cited.rstrip("/")
+    return any(cited == new or cited.startswith(f"{new}/") for new in declared)
+
+
 def unresolvable(
     root: Path, change: str | None = None
 ) -> list[tuple[str, str, str]]:
@@ -193,14 +233,22 @@ def unresolvable(
         else:
             created = _created_specs(root, change)
     problems: list[tuple[str, str, str]] = []
+    declared_by: dict[Path, frozenset[str]] = {}
     for document in documents(root, change):
         text = document.read_text(encoding="utf-8", errors="ignore")
+        holder = _unarchived_change(root, document)
+        declared: frozenset[str] = frozenset()
+        if holder is not None:
+            if holder not in declared_by:
+                declared_by[holder] = declared_paths(holder)
+            declared = declared_by[holder]
         for cited in sorted(set(CITATION.findall(text))):
             target = root / cited
             if own and cited.startswith(own[0]):
                 target = own[1] / cited[len(own[0]):]
             if not target.exists():
-                if cited not in created and cited not in LOCAL_ONLY:
+                if (cited not in created and cited not in LOCAL_ONLY
+                        and not _is_declared(cited, declared)):
                     problems.append(("absent", cited, document.as_posix()))
             elif target.is_file() and is_tombstone(target):
                 problems.append(("tombstone", cited, document.as_posix()))

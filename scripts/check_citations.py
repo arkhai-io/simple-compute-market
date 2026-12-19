@@ -86,13 +86,13 @@ from change_workflow import documents, find, markdown, sections, spec_index
 from change_workflow.common import CHANGES, StepError, repository_root
 from change_workflow.evidence import worktree_tree
 
+from new_paths import listed_paths
+
 ARCHIVE = f"{CHANGES.as_posix()}/archive/"
 REVIEWS = "reviews"
 # Paths only a release branch holds, which every branch may cite.
 RELEASE_ONLY = frozenset({"manifests/release-bom.cdx.json"})
 # The heading of a proposal's list of the paths its change creates or may create.
-NEW_PATHS = "## New paths"
-_LISTED = re.compile(r"^\s*[-*]\s+`([^`]+)`")
 # Each attachment records the revision it names; its citations are not checked.
 ATTACHMENTS = "docs/attachments/"
 SPECS = spec_index.SPECS.as_posix()
@@ -450,12 +450,7 @@ def declared_paths(tree: Tree) -> set[str]:
                  and len(PurePosixPath(path).parts) == len(CHANGES.parts) + 2]
     tree.read_all(proposals)
     for path in proposals:
-        listing = False
-        for line in (tree.read(path) or "").splitlines():
-            if line.startswith("## "):
-                listing = line.strip() == NEW_PATHS
-            elif listing and (match := _LISTED.match(line)):
-                declared.add(match[1].rstrip("/"))
+        declared |= listed_paths(tree.read(path) or "")
     return declared
 
 

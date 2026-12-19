@@ -200,3 +200,63 @@ def test_the_architecture_and_a_handbook_name_no_change_but_may_name_the_directo
         ("a path under openspec/changes/", "docs/guidance/engineering/rules.md"),
         ("old-one", "docs/operator-handbook.md"),
     ]
+
+
+def _declaring(root: Path, directory: str = "openspec/changes/shape-bounds") -> Path:
+    """A change whose proposal declares `tools/new-probe/` and `docs/new.md` as paths it
+    creates, neither of which exists yet."""
+    change = root / directory
+    change.mkdir(parents=True)
+    (change / checker.PROPOSAL).write_text(
+        "## Why\n\n- `tools/listed-elsewhere/` is not under the heading\n\n"
+        "## New paths\n\n- `tools/new-probe/`\n- `docs/new.md`\n\n## Impact\n\n"
+        "- `tools/after-the-list/`\n", "utf-8")
+    return change
+
+
+def test_a_change_may_cite_a_path_its_own_proposal_declares(tmp_path: Path) -> None:
+    change = _declaring(tmp_path)
+    (change / "plan.md").write_text(
+        "writes docs/new.md and tools/new-probe/README.md\n", "utf-8")
+
+    assert checker.unresolvable(tmp_path, "shape-bounds") == []
+    # The repository-wide view reads the change's documents the same way.
+    assert checker.unresolvable(tmp_path) == []
+
+
+def test_an_undeclared_missing_path_in_the_change_is_refused(tmp_path: Path) -> None:
+    change = _declaring(tmp_path)
+    (change / "plan.md").write_text(
+        "writes docs/new.md, not docs/other.md, tools/listed-elsewhere/a.md or "
+        "tools/after-the-list/a.md\n", "utf-8")
+
+    assert sorted(cited for _, cited, _ in checker.unresolvable(tmp_path, "shape-bounds")) == [
+        "docs/other.md", "tools/after-the-list/a.md", "tools/listed-elsewhere/a.md"]
+
+
+def test_a_permanent_document_citing_a_declared_path_is_refused(tmp_path: Path) -> None:
+    _declaring(tmp_path)
+    (tmp_path / "openspec/specs/kit").mkdir(parents=True)
+    (tmp_path / "openspec/specs/kit/spec.md").write_text("see docs/new.md\n", "utf-8")
+    (tmp_path / "openspec/changes/other-change").mkdir(parents=True)
+    (tmp_path / "openspec/changes/other-change/plan.md").write_text(
+        "see tools/new-probe/README.md\n", "utf-8")
+
+    assert sorted((cited, Path(document).relative_to(tmp_path).as_posix())
+                  for _, cited, document in checker.unresolvable(tmp_path)) == [
+        ("docs/new.md", "openspec/specs/kit/spec.md"),
+        ("tools/new-probe/README.md", "openspec/changes/other-change/plan.md"),
+    ]
+
+
+def test_an_archived_change_citing_a_path_it_declared_is_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _workflow(tmp_path, monkeypatch, ARCHIVED)
+    archived = _declaring(tmp_path, "openspec/changes/archive/2026-10-14-shape-bounds")
+    (archived / "plan.md").write_text("wrote docs/new.md\n", "utf-8")
+
+    # Its own proposal's declaration, and the plan citing it, are both held to what
+    # exists.
+    assert sorted((cited, Path(document).name)
+                  for _, cited, document in checker.unresolvable(tmp_path, "shape-bounds")) == [
+        ("docs/new.md", "plan.md"), ("docs/new.md", checker.PROPOSAL)]

@@ -25,8 +25,9 @@ judgement-call check.
 
 One file is exempt from the first scan, `scripts/check_citations.py`, the change
 workflow's citation check as this repository keeps it, which reads each unarchived
-change's proposal for the paths it lists as new (`HISTORY_EXEMPT_FILES`); no other
-script reads a change document by its file name. This
+change's proposal for the paths it lists as new (`HISTORY_EXEMPT_FILES`).
+`scripts/check_doc_citations.py` reads the same proposal, naming it through its
+OpenSpec artifact, and no other script reads a change document. This
 script and its test are scanned like any other file, so neither spells out what the
 first scan looks for: the pattern is written as a pattern, and the test builds its
 samples at run time.

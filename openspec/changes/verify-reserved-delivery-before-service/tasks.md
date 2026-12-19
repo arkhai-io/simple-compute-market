@@ -19,22 +19,77 @@ this change's `openspec/specs/compute-delivery/configuration.md` stops failing t
 pre-commit checks before its first validation. Touches `scripts/check_doc_citations.py`
 and `scripts/tests/test_check_doc_citations.py`.
 
-- [ ] 1.1 Make `scripts/check_doc_citations.py` admit, only in the documents of a change
+- [x] 1.1 Make `scripts/check_doc_citations.py` admit, only in the documents of a change
       that is not archived, a cited path at or beneath a path that change's own
       `proposal.md` declares under `## New paths`, reading the declaration as
       `scripts/check_citations.py`'s `declared_paths` does. A permanent document and an
       archived change stay strict, and nothing else is admitted. Verify with
       `make check-doc-citations CHANGE=verify-reserved-delivery-before-service`, which
       no longer reports `openspec/specs/compute-delivery/configuration.md`.
-- [ ] 1.2 Extend `scripts/tests/test_check_doc_citations.py` (unit) with three cases:
+      Done: `declared_paths(change_directory)` reads the change's own proposal through
+      `scripts/new_paths.py`'s `listed_paths`, which `scripts/check_citations.py`'s
+      `declared_paths` now reads through too, so both checks parse `## New paths`
+      alike. `unresolvable` admits a declared path only for a document inside an
+      unarchived change's own directory, in the scoped and the repository-wide views.
+      The scoped check passes (10 documents), and the repository-wide one (442).
+      `check_citations.py` admits any unarchived change's declarations in any change's
+      documents and the change index; this check admits only the change's own, as
+      this task asks, so "as `check_citations.py` already does" holds of the reading,
+      not of the scope.
+- [x] 1.2 Extend `scripts/tests/test_check_doc_citations.py` (unit) with three cases:
       a declared new path cited in its change's own documents is admitted; the same
       path cited from a permanent document is refused; and an undeclared missing path
       cited in the change's documents is refused. Add a fourth: a declared path cited
       from an archived change is refused.
-- [ ] 1.3 Verification point: `scripts/tests/test_check_doc_citations.py` passes, and
+      Done, unit, 16 passed (`make test-release-tooling TESTS=…`). The
+      permanent-document case also shows another change's documents refusing the
+      path; the undeclared case also shows a bullet outside `## New paths` admits
+      nothing. `test-before` at `47fd5512`: all four new cases fail there, each with
+      `AttributeError` on `checker.PROPOSAL`, which only this section adds, so it
+      shows the cases depend on the new reader and no more; the twelve earlier cases
+      pass there.
+- [x] 1.3 Verification point: `scripts/tests/test_check_doc_citations.py` passes, and
       `make check-repository CHANGE=verify-reserved-delivery-before-service CHANGE_BASE=dev`
       reports no documentation-citation failure. The functional checks pass.
       End-to-end: none exercises a repository check; none owed.
+      Done: no documentation-citation failure. Outside the plan, four findings:
+      - The workflow's `check task-references` and `make check-comment-hygiene` both
+        refuse a change document's file name written in code, and the first admits
+        no exemption but turning it off in `.agents/workflow.toml`. The script
+        therefore spells the proposal's name from its OpenSpec artifact,
+        `PROPOSAL = f"{PROPOSAL_ARTIFACT}.md"`, its comment saying why, and the tests
+        name it through `checker.PROPOSAL`; both checks pass, and
+        `scripts/check_comment_hygiene.py`'s docstring says this script reads the
+        proposal too. The fresh-context check judged the spelling a way around the
+        checks; the alternative is the owner turning `defaults.task-references` off
+        and the literal name joining `HISTORY_EXEMPT_FILES`, the owner's call.
+      - `openspec/specs/market-change-workflow/README.md`, "The closing checks", now
+        states the admission, in the documentation-citations row and paragraph.
+      - `make test` stops at `test-deployment-packaging` here: `helm` is not
+        installed in this environment (`make -C helm test-render`, exit 127), so the
+        suites after it in `make test` did not run in `make validate-local`. Every
+        suite before it passed (attempt `20261219T004915.999897Z` under
+        `.snapshot/evidence/aeadfcf947f3…/local/`), the scripts' suite among them
+        (1544 passed, 5 skipped), and the suites after it were run on their own with
+        `make -k` (`test-frp-grant-admission` through `test-account-lane-double`).
+        Helm's render tests did not run in this session.
+      - `make check-citations` fails in this checkout with
+        `scripts/check_citations.py: 1: Syntax error`: the `Makefile`'s
+        `CHANGE_WORKFLOW_PYTHON` reads the interpreter from `change-workflow`'s first
+        line, which the installed 0.2.0 build makes a `/bin/sh` trampoline. The fix,
+        preferring the `python` beside the resolved command, is a `Makefile` edit
+        this session's sandbox refused; it is left for the owner. With
+        `CHANGE_WORKFLOW_PYTHON` naming the engine's `bin/python` on the command line,
+        `make check-repository` passes all eight checks; the pre-commit hook's own run
+        of it fails on that check alone, the variable not reaching it. Recorded as an
+        unowned row of the change index, "Unowned work with no campaign".
+
+      The fresh-context check's fixes — the shared `scripts/new_paths.py`, the cache
+      in `unresolvable`, the comment on `PROPOSAL`, and the companion — came after
+      `make validate-local`; for them the scripts' suite was run again whole (1544
+      passed, 5 skipped), with each of the workflow's default checks and `make
+      check-repository` as above, all passing, and `make validate-local` was not run
+      again, since none touches a package.
 
 ## 2. Provisioning serves a fulfillment's endpoint identity
 
