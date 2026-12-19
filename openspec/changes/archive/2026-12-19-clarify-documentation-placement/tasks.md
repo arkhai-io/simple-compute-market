@@ -7,7 +7,7 @@ at the design's `HEAD`. A section may start by applying its draft (`git apply`),
 holds the result to the tasks below, which carry what `design.md`, "Inputs from the
 coordinator's drafts", says the drafts drop. Every edited permanent passage describes
 the current state, with no wording relative to this change
-([`documentation.md`, "Permanent documents describe the current state"](../../../docs/guidance/engineering/documentation.md#permanent-documents-describe-the-current-state)).
+([`documentation.md`, "Permanent documents describe the current state"](../../../../docs/guidance/engineering/documentation.md#permanent-documents-describe-the-current-state)).
 
 ## 1. The portable rule of material kinds and repeated settings
 
@@ -33,23 +33,27 @@ alone.
   API (rule), rebuilding the ledger after a restore (procedure, in the operator's
   handbook). The heading is unchanged, since `AGENTS.md` and `openspec/README.md` link
   its fragment. Verify: the section names no repository, tool or path of this one
-  ([`README.md`, "The layers of guidance"](../../../docs/guidance/engineering/README.md));
+  ([`README.md`, "The layers of guidance"](../../../../docs/guidance/engineering/README.md));
   `grep -n "written once, as narrative" docs/guidance/engineering/documentation.md`
   and `grep -n "each whole, rather than cut into the rules each step touches"
   docs/guidance/engineering/documentation.md` each find the line.
-  Done: written to the plan rather than from `placement-rules.patch`, whose wording
-  drops "written once, as narrative" and "each whole…", and whose example paraphrases
-  rather than giving D2's four statements. The two greps find lines 36 and 42; the
-  section names no repository, tool or path. Heading unchanged.
+  Done: written to the plan (the draft's omissions are `design.md`, "Inputs from the
+  coordinator's drafts"); both greps found their lines; the section names no repository,
+  tool or path; heading unchanged. Correction at closeout: the section's wording was
+  tightened since, and reads "Write it once, as narrative" (line 35) and "Keep the whole
+  procedure together in the handbook" (line 40).
 - [x] 1.2 Add to the same section, in neutral terms, what a procedure may repeat (D6): a
   setting's name, an example in the form its reader writes, and a value a step computes
   with, each linking the reference; the reference gives the settings' types, defaults,
   precedence and refusals, citing the contract that owns the observable requirement; the
   handbook owns the procedure and its steps. Verify: the paragraph names no setting,
   file or tool of this repository.
-  Done: the section's last paragraph, which also says what a configuration reference
-  is, since the engineering layer defines it nowhere else; it names no setting, file or
-  tool.
+  Done: the section's last paragraph; it names no setting, file or tool. Correction at
+  closeout: the landing-branch merge joined it with the landing branch's rule that a
+  guide or handbook carries the configuration context its procedure needs, so the
+  section's last two paragraphs now hold both — the fields a procedure uses, what each
+  does in the task, and examples with the values a step uses, linking the reference for
+  types, defaults, precedence and refusals.
 - [x] 1.3 Verification point. No suite proves prose: `make check-guidance` passes (the
   file's tags stay `[engineering, documentation]`, and it links only engineering
   guidance), and `make check-doc-citations CHANGE=clarify-documentation-placement`
@@ -76,7 +80,7 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   shared guidance applying to it alone; the description documents' row linking
   `AGENTS.md`, "Documentation placement"; the release handbook's and the runbook's
   contents; a project's `README.md`; the provenance row's link to
-  [`documentation.md`, "Provenance lives in version control"](../../../docs/guidance/engineering/documentation.md#provenance-lives-in-version-control)
+  [`documentation.md`, "Provenance lives in version control"](../../../../docs/guidance/engineering/documentation.md#provenance-lives-in-version-control)
   — and the paragraph naming the repository's cross-system documents, with its statement
   that no description replaces a specification's normative requirements. Add: a lead
   linking `documentation.md`, "A document holds one kind of material", for the kinds;
@@ -100,13 +104,11 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   table held before the edit is present after it
   (`git diff -U0 openspec/README.md` shows no removed row without its detail kept), and
   the `#documentation-placement` heading is unchanged.
-  Done: a lead linking the engineering section, then the table unchanged, then a reach
-  table (the Describes row's contract and companion, the companion's contents with the
-  workflow's "Capability documentation pattern" citation, kept from `ARCHITECTURE.md`),
-  `ARCHITECTURE.md`'s procedure and endpoint sentence (now filing those as contract, a
-  requirement), and the ownership table, each row with an instance and the `testing.md`
-  row carrying D2's rules-for-work wording. The draft's four rows were not taken: they
-  lack D5's owners and the reach axis. `git diff -U0` removes one line, re-wrapped into the lead; heading kept.
+  Done: a lead linking the engineering section; the table unchanged; the reach table
+  (the Describes row's contract and companion, with the companion's contents kept from
+  `ARCHITECTURE.md`); the procedure and endpoint sentence, filing those as contract; and
+  the ownership table, each row with its instance. `git diff -U0` removes one line,
+  re-wrapped into the lead; heading kept.
 - [x] 2.2 Add `openspec/README.md`, "What a capability is" (D5): a capability is a
   cohesive set of promises this market makes to its identified callers, operators, or
   consuming components; its boundary follows the behaviour and invariants a reader must
@@ -116,7 +118,7 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   how a caller is authenticated and grants nothing; the RFQ capability owns its flow and
   uses identity and introduction custody at their contracts' boundaries; the lane
   doubles' typed controls are a shared test capability
-  ([`test-compatibility`'s "Lane double controls are typed deterministic steps"](../../specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps)).
+  ([`test-compatibility`'s "Lane double controls are typed deterministic steps"](../../../specs/test-compatibility/spec.md#requirement-lane-double-controls-are-typed-deterministic-steps)).
   State the owner's principle that an end-to-end scenario is documented alongside the
   product capability it proves, and that a product scenario requirement stays in its
   current specification until its own change allocates it (D3). Verify: the heading's
@@ -128,7 +130,7 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   `AGENTS.md`, "Domain docs", names this heading as the term's home (`terms.md`, "One
   home per term"), outside the plan's wording but within D5.
 - [x] 2.3 In `AGENTS.md` (D5): add one row to "Exceptions to shared guidance" — shared
-  rule [`documentation.md`, "A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material),
+  rule [`documentation.md`, "A document holds one kind of material"](../../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material),
   kind `overrides`, here: a capability's tagged `configuration.md` may state the keys,
   types, defaults, precedence and refusals a reader needs to prepare valid
   configuration, citing the owning specification for the observable behaviour and the
@@ -138,7 +140,7 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   (`../AGENTS.md#exceptions-to-shared-guidance`). In "Documentation placement", keep the
   per-document table — each document's "Holds" and "Held elsewhere" — and the sentence
   on `ARCHITECTURE.toml` and `diagrams/`; its lead links
-  [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement),
+  [`openspec/README.md`, "Documentation placement"](../../../README.md#documentation-placement),
   and the `ARCHITECTURE.md` row's "Held elsewhere" names one capability's contract,
   explanation, rules and procedures. Verify: `make check-guidance` holds the exception
   table; the table still has a row for each of `ARCHITECTURE.md`, `TESTING.md`,
@@ -176,30 +178,14 @@ D2; the ownership of scenario requirements of D3). Touches `openspec/README.md`,
   then the citation check). `change-workflow run pre-commit
   clarify-documentation-placement` reports no failure.
   End-to-end: none — no scenario exercises documentation, and none is owed.
-  Done: the three checks pass. `make check-doc-citations CHANGE=…` scans only the
-  change's own documents and checks paths, not anchors, so inbound fragments were shown
-  by `git grep -n` of each (the inbound links are `AGENTS.md:83,110`,
-  `ARCHITECTURE.md:7,30`, `DEPLOYMENT_AND_CONFIG.md:28`, `TESTING.md:18`,
-  `service-configuration.md:37`, `market-change-workflow/README.md:472` and
-  `marketplace-identity/configuration.md:12`), `make check-guidance`'s anchor check, and
-  a script resolving every relative link and anchor in the four edited files and the
-  linking ones; none failed. Pre-commit passed, exit 0. End-to-end confirmed: none.
-  Handoff:
-  - The ownership row for configuration references names `registry-discovery`'s
-    "Account issuers" as its instance, which still holds the overlap procedure until
-    move 4 (3.4) removes it; both land in this pull request.
-  - `buyer-compute-rfqs/testing.md` "The lane" cites no requirement, and no spec states
-    one for `e2e_buyer_rfq`; the row's instance is for where a description lives, and
-    3.3's identity "The lane" is the instance of citing a requirement.
-  - Found, outside the plan: "capability" also names a kit's capability in
-    `ARCHITECTURE.md`'s package layers, `family-kits.md` and `package-layers.md`, a
-    second sense of the term, predating this change. Section 4 records it as an item
-    of the second-pass row, outside 4.3's wording, where deferred work goes.
-  - Declined from the fresh-context check: that the definition misfits the process
-    capabilities (`market-change-workflow` and the like make promises to the owner, an
-    operator of the workflow; the wording is D5's, decided by the owner); that the
-    exception row cites the wrong shared rule (2.3 names it); that the identity example
-    in "What a capability is" repeats the ownership row (2.2 asks for it).
+  Done: the three checks pass; every inbound link to the four fragments resolves (`git
+  grep -n` of each, `make check-guidance`'s anchor check, and a local script resolving
+  every relative link and anchor in the edited and linking files). Pre-commit passed,
+  exit 0. End-to-end confirmed: none.
+  Deferred: "capability" also names a kit's capability in `ARCHITECTURE.md`'s package
+  layers, `family-kits.md` and `package-layers.md`, a second sense of the term; recorded
+  in the second-pass row (4.3). The fresh-context check's declined points are in
+  `design.md`, "Points declined during implementation".
 
 ## 3. The four pilot moves
 
@@ -220,10 +206,10 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   principal and the account a `Market-Account` certificate binds it to where the
   authority pins its issuer, and grants nothing; what a principal or account may do is
   the policy of the capability owning the route — and its links to
-  [`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do),
-  the [identity specification](../../specs/marketplace-identity/spec.md) and
-  [companion](../../specs/marketplace-identity/architecture.md), and
-  [`registry-discovery`'s "Write admission"](../../specs/registry-discovery/architecture.md#write-admission).
+  [`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../../../../docs/guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do),
+  the [identity specification](../../../specs/marketplace-identity/spec.md) and
+  [companion](../../../specs/marketplace-identity/architecture.md), and
+  [`registry-discovery`'s "Write admission"](../../../specs/registry-discovery/architecture.md#write-admission).
   Before removing each other sentence, match it to the identity companion's "The
   admission core", "Account login and the account service" or "Local buyer profile
   boundary", `tools/request-replay/README.md`, or "Write admission"; one with no match
@@ -266,7 +252,7 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
     replay state", "Exact-retry resolution").
 - [x] 3.2 Move 2 (D1): remove `TESTING.md`'s `e2e_buyer_rfq` paragraph in "Private Service
   Dependencies", first matching each sentence to
-  [`buyer-compute-rfqs/testing.md`, "The lane"](../../specs/buyer-compute-rfqs/testing.md#the-lane)
+  [`buyer-compute-rfqs/testing.md`, "The lane"](../../../specs/buyer-compute-rfqs/testing.md#the-lane)
   or its "Account-granted writes"; what has no match is added there first. Verify: the
   match list is in the task note.
   Done. Map: `TESTING.md#private-service-dependencies`, the `e2e_buyer_rfq` paragraph
@@ -282,7 +268,7 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   `openspec/specs/marketplace-identity/testing.md`, holding `TESTING.md`'s
   `e2e_account_login` narrative with its links re-expressed for the file's depth, opening
   with which observations the scenario collects and citing
-  [`test-compatibility`'s "The account login runs in the VM lane against the account double"](../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double),
+  [`test-compatibility`'s "The account login runs in the VM lane against the account double"](../../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double),
   which stays there; it states no requirement of its own (D2). Remove the narrative
   from `TESTING.md`, which keeps the account double's description (what it mirrors, its
   controls, the lane's configuration) and ends it naming both scenarios,
@@ -305,12 +291,12 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
 - [x] 3.4 Move 4 (D6): in `registry-discovery/configuration.md`, "Account issuers", replace
   the overlap procedure with the trust property — the registry trusts exactly the keys
   its configuration lists, so rotating and removing a key are edits to that list —
-  linking [the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers),
+  linking [the operator handbook, "Registry account issuers"](../../../../docs/operator-handbook.md#registry-account-issuers),
   and cite its requirement,
-  [`registry-discovery`'s "A registry pins the keys of the account issuers it trusts"](../../specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts),
+  [`registry-discovery`'s "A registry pins the keys of the account issuers it trusts"](../../../specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts),
   for the observable behaviour; the type, default and refusals stay. In the handbook's
   step 1, replace the list of refused entries with a link to
-  [the reference's "Account issuers"](../../specs/registry-discovery/configuration.md#account-issuers),
+  [the reference's "Account issuers"](../../../specs/registry-discovery/configuration.md#account-issuers),
   add that the descriptor then lists the issuer, and keep the chart values' YAML, the
   `Recreate` strategy, and the `helm rollback` recovery; step 2 keeps "its
   `max_lifetime_seconds`, 3600 when unstated". Verify: `grep -n "3600 when unstated\|helm
@@ -339,12 +325,9 @@ Dependencies"), `openspec/specs/marketplace-identity/testing.md`,
   check-citations` and `make check-guidance` pass, and every relative link and anchor in
   the seven edited files resolves (a local script); no `spec.md` differs from
   `origin/dev`'s merge base. Pre-commit passed, exit 0. End-to-end confirmed as planned:
-  the two VM scenarios, unaltered, none owed.
-  Handoff: the identity companion's "Local buyer profile boundary" gained one clause (the
-  buyer plugin boundary), the only material a move's destination lacked beside the RFQ
-  lane's; the reference's trust property and the handbook's descriptor clause are the
-  plan's own. The ownership table's
-  configuration-reference instance is now true.
+  the two VM scenarios, unaltered, none owed. The identity companion's "Local buyer
+  profile boundary" clause and the RFQ lane's additions are the only material a
+  destination lacked.
 
 ## 4. The backlog rows
 
@@ -362,7 +345,7 @@ Delivers the unowned rows D3, D4 and D8 name, separately, in `openspec/changes/R
   Done: its own row after the second-pass row, linking "What a capability is".
 - [x] 4.2 Add D4's row: the review-wheelhouse drift — `review-wheelhouse`,
   `review-wheelhouse-scope` and `review-wheelhouse-prepare` are declared `.PHONY` in the
-  `Makefile` with no rule, while [`review-artifacts`'s specification](../../specs/review-artifacts/spec.md)
+  `Makefile` with no rule, while [`review-artifacts`'s specification](../../../specs/review-artifacts/spec.md)
   and its "Evidence", and `TESTING.md`, "Offline Review Validation", describe them as
   current; restore the entry points or retire the requirements. Its origin names this
   change. Verify: `make -n review-wheelhouse` still prints "Nothing to be done", so the
@@ -432,40 +415,70 @@ inbound links resolve (D7).
   Done: `make check-repository CHANGE=… CHANGE_BASE=dev` passes every check it names;
   strict validation accepts the change with no deltas (`skip_specs`); pre-commit
   passed, exit 0. End-to-end confirmed: none.
-  Handoff: sections 1–5 are done; closeout (6) remains, after the round's validation,
-  review and triage.
 
 ## 6. Closeout
 
-- [ ] 6.1 Comment hygiene: run `change-workflow check change-names
+- [x] 6.1 Comment hygiene: run `change-workflow check change-names
   clarify-documentation-placement`, `change-workflow check task-references
   clarify-documentation-placement`, `make check-comment-hygiene` and `make
   check-history-wording`; the change adds no code comment, and any report returns the
   change to implementation.
-- [ ] 6.2 Import placement: confirm the change added or moved no import; one it did returns
+  Done: the four checks pass (`check-history-wording` with `CHANGE_BASE=dev`). The
+  change's diff from `dev` is Markdown and its own `.openspec.yaml` alone: no code
+  comment added.
+- [x] 6.2 Import placement: confirm the change added or moved no import; one it did returns
   the change to implementation.
-- [ ] 6.3 Documentation compliance: re-check D1–D9 against the workflow's placement rules
+  Done: no file outside Markdown and the change's own records differs from `dev`; no
+  import added or moved.
+- [x] 6.3 Documentation compliance: re-check D1–D9 against the workflow's placement rules
   and `openspec/README.md`, "Documentation placement", as the change leaves it, and
   confirm each permanent passage sections 1–4 wrote describes the current state with no
   wording relative to the change.
-- [ ] 6.4 Narrative compression: shorten the completed task notes to what landed, the
+  Done: each decision sits where the placement table puts it — the portable rule in
+  engineering guidance, the table and capability test in `openspec/README.md`, the
+  exception spanning every capability's `configuration.md` in `AGENTS.md`, each moved
+  passage in its owner's guidance file, companion or handbook. The added permanent lines
+  carry no "now", "no longer", "moved", "will be" or the change's name (a grep of the
+  diff from `dev`), and read as the current state.
+- [x] 6.4 Narrative compression: shorten the completed task notes to what landed, the
   fragment maps and sentence matches, the rows deferred, and the destinations, moving any
   alternative or review rationale into `design.md` first.
-- [ ] 6.5 Roadmap currency: `docs/development/ROADMAP.md` names no goal or gap this change
+  Done: notes of 1.1, 1.2, 2.1, 2.6, 3.5 and 5.3 shortened; 1.1 and 1.2 carry
+  correction notes for the wording since tightened and merged; 2.6's declined
+  fresh-context points moved to `design.md`, "Points declined during implementation",
+  and its transient handoffs dropped, the kit sense of "capability" kept as deferred.
+  Fragment maps and sentence matches kept whole.
+- [x] 6.5 Roadmap currency: `docs/development/ROADMAP.md` names no goal or gap this change
   serves; record that disposition in the design-promotion record.
-- [ ] 6.6 Campaign index currency: in `openspec/changes/README.md`, the change's row in
+  Done: no goal of `ROADMAP.md` concerns documentation placement; none affected,
+  recorded in the design-promotion record.
+- [x] 6.6 Campaign index currency: in `openspec/changes/README.md`, the change's row in
   "Independent active changes" set to its closeout status; it has no campaign and no
   graph line; the rows section 4 added stay unowned. `make check-change-index` passes;
   record the update in the design-promotion record.
-- [ ] 6.7 Packaging (this repository's part, `openspec/README.md`, "Packaging"): `make
+  Done: the row is `in closeout`, its notes rewritten; no other row's status or
+  `Depends on` touched; `change-workflow check index` and `make check-change-index`
+  pass; recorded in the design-promotion record.
+- [x] 6.7 Packaging (this repository's part, `openspec/README.md`, "Packaging"): `make
   check-packaging` and `make check-architecture-change
   CHANGE=clarify-documentation-placement` pass; the change touches none of `.agents/`,
   `.claude/` or `.codex/`, so `make check-agent-skills` is not owed.
-- [ ] 6.8 End-to-end pipeline (this repository's part, `openspec/README.md`, "End-to-end
+  Done: `change-workflow run pre-archive clarify-documentation-placement` ran both
+  checks at `7140af735`, passed, exit 0; the change owns no architecture row.
+- [x] 6.8 End-to-end pipeline (this repository's part, `openspec/README.md`, "End-to-end
   pipeline"): record the pipeline run the latest passing validation gathered and its
   result; `e2e_account_login` and `e2e_buyer_rfq`, whose descriptions moved, exercise no
   behaviour the change altered, since it alters none.
-- [ ] 6.9 Promotion: the permanent documents are written by sections 1–4 —
+  Done: from `reviews/16-validation.md`, the latest passing validation, of `11e729662`:
+  run 50522773416 (`e2e.yml`), success — the VM lane 1258 passed, the API-credit lane 4
+  passed, the bare-metal job succeeded; local and Helm evidence passed, nothing waived.
+  `e2e_account_login` and `e2e_buyer_rfq` passed in the VM lane; neither runs against
+  Helm, whose charts do not serve them. No section owed an observation to validation.
+  The run describes `11e729662`, the commit the pre-closeout review read; closeout
+  starts from `7140af735`, the landing-branch merge, which differs from it in Markdown
+  alone (`documentation.md`, `comments.md` and the change index), so the evidence
+  describes the code the closeout commit carries, as the owner directed this run.
+- [x] 6.9 Promotion: the permanent documents are written by sections 1–4 —
   `docs/guidance/engineering/documentation.md`, "A document holds one kind of material";
   `openspec/README.md`, "Documentation placement" and "What a capability is";
   `AGENTS.md`, "Documentation placement" and "Exceptions to shared guidance";
@@ -477,18 +490,35 @@ inbound links resolve (D7).
   introduction; and `openspec/changes/README.md`'s unowned rows. Complete the
   design-promotion record. No capability gains a companion, so the capability index's
   table is unchanged.
-- [ ] 6.10 Guidance placement: the change rewrote `documentation.md` (engineering),
+  Done: each document listed holds what sections 1–4 wrote, merged with the landing
+  branch; the design-promotion record names every decision's location, with roadmap and
+  index currency. No `spec.md` is written: the change has no delta, and every permanent
+  `spec.md` is left as it is. No capability has a new id, so no `index.md` changes;
+  `make check-spec-index CHANGE=…` and `make check-capability-index` pass.
+- [x] 6.10 Guidance placement: the change rewrote `documentation.md` (engineering),
   `openspec/README.md`, `AGENTS.md` and its exception table, and a capability guidance
   file (`marketplace-identity/testing.md`); read each against the layer test — the
   engineering rule with a neutral example, the exception beside the systems it spans in
   the root guidance — and run `change-workflow check guidance
   clarify-documentation-placement` and `make check-guidance`.
-- [ ] 6.11 Documentation citations: `change-workflow check citations
+  Done: the engineering section names no repository, tool or path and keeps its
+  neutral billing example, the merged handbook paragraph included; the placement table
+  and capability test are repository guidance spanning capabilities; the exception
+  spans every capability's `configuration.md`, so it sits in the root guidance's table;
+  identity's "The lane" is guidance beside its capability. Nothing moved. Both checks
+  pass (108 files, 7 exception rows).
+- [x] 6.11 Documentation citations: `change-workflow check citations
   clarify-documentation-placement`, `make check-citations
   CHANGE=clarify-documentation-placement` and `make check-doc-citations
   CHANGE=clarify-documentation-placement` pass, every unresolved citation corrected; the
   change has no spec deltas (`skip_specs: true`), which `change-workflow openspec
   validate clarify-documentation-placement --strict` accepts.
-- [ ] 6.12 Archival: `change-workflow openspec archive clarify-documentation-placement -y
+  Done: the three checks pass with no unresolved citation; strict validation accepts the
+  change with zero deltas under `skip_specs`.
+- [x] 6.12 Archival: `change-workflow openspec archive clarify-documentation-placement -y
   --skip-specs`, last; correct in place any link it reports, and confirm no permanent
   `spec.md` changed.
+  Done: archived to `openspec/changes/archive/2026-12-19-clarify-documentation-placement/`,
+  exit 0, no link reported; `--skip-specs`, the change having no delta. No permanent
+  `spec.md` differs (`git diff --name-only`), and none needs a fix against the code,
+  which the change does not touch. The index row links the archived directory.

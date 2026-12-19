@@ -5,20 +5,20 @@
 The tree at `97f39de5e` writes the rule for where a statement goes four times, and the
 copies disagree on the point this change is about:
 
-- [`AGENTS.md`, "Documentation placement"](../../../AGENTS.md#documentation-placement)
+- [`AGENTS.md`, "Documentation placement"](../../../../AGENTS.md#documentation-placement)
   gives each document under `docs/development/` what it holds and what is held
   elsewhere.
-- [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement)
+- [`openspec/README.md`, "Documentation placement"](../../../README.md#documentation-placement)
   gives this repository's permanent homes beside the workflow's table, and names the
   repository's cross-system documents.
-- [`ARCHITECTURE.md`, "What this document holds"](../../../docs/development/ARCHITECTURE.md#what-this-document-holds)
+- [`ARCHITECTURE.md`, "What this document holds"](../../../../docs/development/ARCHITECTURE.md#what-this-document-holds)
   places a statement by two axes, what it does and how far it reaches, and files a
   `spec.md` requirement in the **Rules** row.
-- [`openspec/specs/README.md`](../../specs/README.md) introduces `spec.md`, the
+- [`openspec/specs/README.md`](../../../specs/README.md) introduces `spec.md`, the
   companions and the architecture map.
 
 The engineering rule,
-[`documentation.md`, "A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material),
+[`documentation.md`, "A document holds one kind of material"](../../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material),
 names three kinds of material — a description, rules for work, procedures — and has
 no place for a contract. The installed workflow's guidance, "What the workflow's
 guidance holds", files the specification with the description: a statement "that would
@@ -31,7 +31,7 @@ calls the same directory a subsystem.
 With no test for what a capability is, cross-capability material collects in the two
 description documents, which every session loads whole. `TESTING.md` (1,229 lines)
 repeats the RFQ lane scenario that
-[`buyer-compute-rfqs/testing.md`, "The lane"](../../specs/buyer-compute-rfqs/testing.md#the-lane)
+[`buyer-compute-rfqs/testing.md`, "The lane"](../../../specs/buyer-compute-rfqs/testing.md#the-lane)
 holds (`TESTING.md:1170–1182`), and carries the whole `e2e_account_login` narrative
 (`:1147–1168`), whose requirement is `test-compatibility`'s. `ARCHITECTURE.md`'s
 "Marketplace identity" gives three paragraphs to the replay component, the dispatch
@@ -46,7 +46,7 @@ Found while designing, and bearing on the decisions below:
   which `Makefile:26,39` still list as `.PHONY`; `make -n review-wheelhouse` prints
   "Nothing to be done". `scripts/resolve-review-scope.py` and
   `scripts/package-review-wheelhouse.sh` remain, with their tests. `TESTING.md`
-  "Offline Review Validation", [`review-artifacts`'s specification](../../specs/review-artifacts/spec.md)
+  "Offline Review Validation", [`review-artifacts`'s specification](../../../specs/review-artifacts/spec.md)
   and its "Evidence" still describe the targets as current, and
   `VALIDATION_RUNBOOK.md` has no review-wheelhouse procedure (D4).
 - **`test-compatibility` holds product scenario requirements.** About a third of its 54
@@ -276,7 +276,7 @@ document holds", `documentation.md`'s "A document holds one kind of material",
 and `registry-discovery`'s "Account issuers" keep their headings; `openspec/README.md`'s
 "What a capability is" and `marketplace-identity/testing.md`'s "The lane" are new, and
 the latter cites
-[`test-compatibility`'s "The account login runs in the VM lane against the account double"](../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double).
+[`test-compatibility`'s "The account login runs in the VM lane against the account double"](../../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double).
 `make check-doc-citations CHANGE=clarify-documentation-placement` and `make
 check-guidance` pass. This follows `documentation.md`, "Citations resolve", and the
 proposal's acceptance. Decided by the owner, relayed by the coordinator.
@@ -312,6 +312,16 @@ rules each step touches" and the handbooks (D2), `AGENTS.md`'s per-document tabl
 `openspec/README.md`'s row details and cross-system paragraph (D5), and
 `ARCHITECTURE.md`'s reach and its own criterion (D5).
 
+### Points declined during implementation
+
+The implementation's fresh-context check raised three points, each declined: that the
+definition of a capability misfits the process capabilities — `market-change-workflow`
+and the like make promises to the owner, an operator of the workflow, which the
+definition's "operators" covers, and the wording is D5's; that the configuration
+exception cites the wrong shared rule — it overrides the one-kind rule, as D5 states;
+and that the identity example in "What a capability is" repeats the ownership row —
+D5 asks for both, the example showing the test and the row naming the owner.
+
 ## Open Questions
 
 None. The allocation of `test-compatibility`'s product scenario requirements (D3) and
@@ -324,17 +334,17 @@ Kept during implementation and completed at closeout.
 
 | Accepted decision | Permanent location |
 |---|---|
-| D1 — The first pull request lands the guidance and four description-only moves | `docs/development/ARCHITECTURE.md`, ["Marketplace identity"](../../../docs/development/ARCHITECTURE.md#marketplace-identity); `docs/development/TESTING.md`, ["Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies); `openspec/specs/marketplace-identity/testing.md`, ["The lane"](../../specs/marketplace-identity/testing.md#the-lane), and its companion's ["Local buyer profile boundary"](../../specs/marketplace-identity/architecture.md#local-buyer-profile-boundary); `openspec/specs/buyer-compute-rfqs/testing.md`, ["The lane"](../../specs/buyer-compute-rfqs/testing.md#the-lane); `openspec/specs/registry-discovery/configuration.md`, ["Account issuers"](../../specs/registry-discovery/configuration.md#account-issuers); `docs/operator-handbook.md`, ["Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers) |
-| D2 — The portable rule keeps three kinds; a description is a contract or an explanation | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); what a capability's `testing.md` holds, `openspec/README.md`, ["Documentation placement"](../../README.md#documentation-placement) |
-| D3 — Product scenario requirements stay where they are; their allocation is later work | the owner's principle, `openspec/README.md`, ["What a capability is"](../../README.md#what-a-capability-is) and the ownership table of ["Documentation placement"](../../README.md#documentation-placement); the allocation, a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
-| D4 — The review-wheelhouse drift is recorded, not repaired | a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
-| D5 — `openspec/README.md` holds the placement table; the other introductions link it | `openspec/README.md`, ["Documentation placement"](../../README.md#documentation-placement) and ["What a capability is"](../../README.md#what-a-capability-is); `AGENTS.md`, ["Documentation placement"](../../../AGENTS.md#documentation-placement), ["Exceptions to shared guidance"](../../../AGENTS.md#exceptions-to-shared-guidance) (the configuration-reference row) and ["Domain docs"](../../../AGENTS.md#domain-docs); `docs/development/ARCHITECTURE.md`, ["What this document holds"](../../../docs/development/ARCHITECTURE.md#what-this-document-holds); the introduction of [`openspec/specs/README.md`](../../specs/README.md) |
-| D6 — Procedures use settings, and configuration references explain the contract | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); its instance, move 4, in D1's last two locations |
+| D1 — The first pull request lands the guidance and four description-only moves | `docs/development/ARCHITECTURE.md`, ["Marketplace identity"](../../../../docs/development/ARCHITECTURE.md#marketplace-identity); `docs/development/TESTING.md`, ["Private Service Dependencies"](../../../../docs/development/TESTING.md#private-service-dependencies); `openspec/specs/marketplace-identity/testing.md`, ["The lane"](../../../specs/marketplace-identity/testing.md#the-lane), and its companion's ["Local buyer profile boundary"](../../../specs/marketplace-identity/architecture.md#local-buyer-profile-boundary); `openspec/specs/buyer-compute-rfqs/testing.md`, ["The lane"](../../../specs/buyer-compute-rfqs/testing.md#the-lane); `openspec/specs/registry-discovery/configuration.md`, ["Account issuers"](../../../specs/registry-discovery/configuration.md#account-issuers); `docs/operator-handbook.md`, ["Registry account issuers"](../../../../docs/operator-handbook.md#registry-account-issuers) |
+| D2 — The portable rule keeps three kinds; a description is a contract or an explanation | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); what a capability's `testing.md` holds, `openspec/README.md`, ["Documentation placement"](../../../README.md#documentation-placement) |
+| D3 — Product scenario requirements stay where they are; their allocation is later work | the owner's principle, `openspec/README.md`, ["What a capability is"](../../../README.md#what-a-capability-is) and the ownership table of ["Documentation placement"](../../../README.md#documentation-placement); the allocation, a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../../README.md#unowned-work-with-no-campaign) |
+| D4 — The review-wheelhouse drift is recorded, not repaired | a row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../../README.md#unowned-work-with-no-campaign) |
+| D5 — `openspec/README.md` holds the placement table; the other introductions link it | `openspec/README.md`, ["Documentation placement"](../../../README.md#documentation-placement) and ["What a capability is"](../../../README.md#what-a-capability-is); `AGENTS.md`, ["Documentation placement"](../../../../AGENTS.md#documentation-placement), ["Exceptions to shared guidance"](../../../../AGENTS.md#exceptions-to-shared-guidance) (the configuration-reference row) and ["Domain docs"](../../../../AGENTS.md#domain-docs); `docs/development/ARCHITECTURE.md`, ["What this document holds"](../../../../docs/development/ARCHITECTURE.md#what-this-document-holds); the introduction of [`openspec/specs/README.md`](../../../specs/README.md) |
+| D6 — Procedures use settings, and configuration references explain the contract | `docs/guidance/engineering/documentation.md`, ["A document holds one kind of material"](../../../../docs/guidance/engineering/documentation.md#a-document-holds-one-kind-of-material); its instance, move 4, in D1's last two locations |
 | D7 — Each move carries a fragment map, and its citations resolve | none: the fragment map below and `tasks.md`'s notes are this change's record; the citations it keeps resolving are in the documents D1 and D5 edit |
-| D8 — The backlog is trimmed only for work this change closes | the second-pass row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../README.md#unowned-work-with-no-campaign) |
+| D8 — The backlog is trimmed only for work this change closes | the second-pass row of `openspec/changes/README.md`, ["Unowned work with no campaign"](../../README.md#unowned-work-with-no-campaign) |
 | D9 — Implementation cadence | none: this change's plan |
-| Roadmap currency | to be completed at closeout (6.5) |
-| Campaign index currency | to be completed at closeout (6.6) |
+| Roadmap currency | none: no goal of [`docs/development/ROADMAP.md`](../../../../docs/development/ROADMAP.md) concerns documentation placement, so no goal's state or gap changes |
+| Campaign index currency | the change's row of `openspec/changes/README.md`, ["Independent active changes"](../../README.md#independent-active-changes), set to `in closeout`; no campaign or graph line; the three unowned rows of D3, D4 and D8 stay unowned |
 
 ### Fragment map
 

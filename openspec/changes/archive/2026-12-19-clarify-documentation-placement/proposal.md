@@ -13,7 +13,7 @@ a clear place to update it.
 ## Proposed change
 
 - Clarify the portable rule in
-  [engineering documentation guidance](../../../docs/guidance/engineering/documentation.md).
+  [engineering documentation guidance](../../../../docs/guidance/engineering/documentation.md).
   Keep its three kinds of material, place a statement by what would make it wrong,
   and make a description's two forms explicit: the contract the system owes its
   callers and the explanation of the implemented system, apart from rules for work
@@ -21,7 +21,7 @@ a clear place to update it.
   ([design, D2](design.md#d2--the-portable-rule-keeps-three-kinds-a-description-is-a-contract-or-an-explanation)).
   Explain what a runnable procedure may repeat from a configuration reference.
 - Put SCM's capability test and document ownership in
-  [OpenSpec placement guidance](../../README.md#documentation-placement).
+  [OpenSpec placement guidance](../../../README.md#documentation-placement).
   A capability is a cohesive set of promises SCM makes to an identified caller,
   operator, or consuming component. Its boundary follows behavior and invariants
   that need to be understood together. A service can implement several
@@ -29,9 +29,9 @@ a clear place to update it.
 - Apply those rules to four bounded moves of description, in one pull request, and
   touch no requirement
   ([design, D1](design.md#d1--the-first-pull-request-lands-the-guidance-and-four-description-only-moves)).
-- Reconcile the [repository entry](../../../AGENTS.md), the
-  [architecture description's placement](../../../docs/development/ARCHITECTURE.md#what-this-document-holds)
-  and the [capability index](../../specs/README.md) so each links the one placement
+- Reconcile the [repository entry](../../../../AGENTS.md), the
+  [architecture description's placement](../../../../docs/development/ARCHITECTURE.md#what-this-document-holds)
+  and the [capability index](../../../specs/README.md) so each links the one placement
   table in the OpenSpec guide and keeps only what it alone holds. The architecture
   description keeps the system overview, service and capability maps, shared
   vocabulary, and cross-capability flows. The testing description keeps a map of
@@ -46,10 +46,10 @@ handbook.
 
 | Pilot | Owning document | Cross-system description |
 |---|---|---|
-| Marketplace identity | The [identity specification](../../specs/marketplace-identity/spec.md) owns principals, authentication, and proof contracts, and its companion explains them. The capability owning a route owns who may perform its actions, as [registry write admission](../../specs/registry-discovery/architecture.md#write-admission) is registry discovery's. | One paragraph on identity's place in SCM, linking its contract and companion. |
-| Buyer compute RFQs | The [RFQ testing guidance](../../specs/buyer-compute-rfqs/testing.md#the-lane) describes the lane scenario that proves its product behavior. | `TESTING.md` names the scenario and links it. |
-| Account login lane | Marketplace identity's `testing.md` describes `e2e_account_login`, citing the [lane requirement](../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double), which stays in Testing and Compatibility in this change. | `TESTING.md` keeps the account double and names the scenario. |
-| Registry account issuers | The [registry specification](../../specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts) owns the observable contract. The [configuration reference](../../specs/registry-discovery/configuration.md#account-issuers) gives the setting's type, default, and refusals with a link to that requirement. The [operator handbook](../../../docs/operator-handbook.md#registry-account-issuers) owns the task, its example values, its expected result, and recovery. | Neither restates the other: the handbook links the refusals, and the reference links the procedure. |
+| Marketplace identity | The [identity specification](../../../specs/marketplace-identity/spec.md) owns principals, authentication, and proof contracts, and its companion explains them. The capability owning a route owns who may perform its actions, as [registry write admission](../../../specs/registry-discovery/architecture.md#write-admission) is registry discovery's. | One paragraph on identity's place in SCM, linking its contract and companion. |
+| Buyer compute RFQs | The [RFQ testing guidance](../../../specs/buyer-compute-rfqs/testing.md#the-lane) describes the lane scenario that proves its product behavior. | `TESTING.md` names the scenario and links it. |
+| Account login lane | Marketplace identity's `testing.md` describes `e2e_account_login`, citing the [lane requirement](../../../specs/test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double), which stays in Testing and Compatibility in this change. | `TESTING.md` keeps the account double and names the scenario. |
+| Registry account issuers | The [registry specification](../../../specs/registry-discovery/spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts) owns the observable contract. The [configuration reference](../../../specs/registry-discovery/configuration.md#account-issuers) gives the setting's type, default, and refusals with a link to that requirement. The [operator handbook](../../../../docs/operator-handbook.md#registry-account-issuers) owns the task, its example values, its expected result, and recovery. | Neither restates the other: the handbook links the refusals, and the reference links the procedure. |
 
 Package and dependency layers, and the offline review wheelhouse, are outside this
 change. The wheelhouse's `make` entry points no longer exist while its specification
