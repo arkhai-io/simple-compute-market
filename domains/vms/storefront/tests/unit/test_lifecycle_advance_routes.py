@@ -42,6 +42,7 @@ def _loop_names() -> set[str]:
         lifecycle.INTRODUCTION_RETENTION,
         lifecycle.INTRODUCTION_REKEY,
         lifecycle.ALKAHEST_CHAIN_PROBE,
+        lifecycle.FEE_QUOTE_RETENTION,
     }
 
 
@@ -228,6 +229,7 @@ class TestEveryRouteNamesARegisteredLoop:
             "introduction-retention",
             "introduction-rekey",
             "alkahest-chain-probe",
+            "fee-quote-retention",
         }
 
 

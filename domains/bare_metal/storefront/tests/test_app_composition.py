@@ -260,6 +260,8 @@ async def test_an_alkahest_only_runtime_composes_the_worker_and_its_step(
     assert health["checks"]["commercial_settlement"] == "ok"
 
 
+
+
 async def test_each_entry_composes_its_own_obligation_servicing(tmp_path) -> None:
     runtime = _direct_runtime(
         tmp_path,
@@ -596,6 +598,28 @@ def test_the_servicing_loops_run_at_their_own_intervals_or_payment_reconciliatio
 
     assert (unstated["deal_servicing"], unstated["delivery_recovery"]) == (8, 8)
     assert (stated["deal_servicing"], stated["delivery_recovery"]) == (5, 6)
+
+
+def test_the_fee_quote_sweep_runs_at_its_interval_while_a_payments_section_is_configured(
+    monkeypatch, tmp_path
+):
+    """A payments section, even a disabled one, composes the sweep's timer at
+    its ``fee_quote_retention_sweep_interval_seconds``; a configuration with no
+    payments section composes neither the timer nor its step."""
+    document = publishable_configuration(tmp_path / "storefront.db")
+    unconfigured = _configured_runtime(monkeypatch, tmp_path, document)
+    without = register_bare_metal_loops(unconfigured)
+    document["Settlement"]["arkhai_payments"] = {
+        "enabled": False,
+        "fee_quote_retention_sweep_interval_seconds": 1234,
+    }
+    configured = _configured_runtime(monkeypatch, tmp_path, document)
+    with_section = register_bare_metal_loops(configured)
+
+    assert "fee_quote_retention" not in without
+    assert "fee-quote-retention" not in unconfigured.loops.step_routes()
+    assert with_section["fee_quote_retention"] == 1234
+    assert configured.loops.step_routes()["fee-quote-retention"] == "fee_quote_retention"
 
 
 def test_a_servicing_interval_that_is_not_positive_seconds_is_refused_by_key(monkeypatch, tmp_path):

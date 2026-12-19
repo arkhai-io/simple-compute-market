@@ -7,9 +7,11 @@ import asyncio
 from market_arkhai_payments.quote_retention import (
     FEE_QUOTE_RETENTION_LOOP,
     FeeQuoteRetention,
-    retention_cycle,
-    retention_preview,
+    fee_quote_retention_sweep,
+    preview_fee_quote_retention,
+    run_fee_quote_retention,
 )
+from market_arkhai_payments.settlement_config import ArkhaiPaymentsConfig
 
 
 def test_a_finite_window_counts_back_from_now() -> None:
@@ -23,5 +25,23 @@ def test_an_indefinite_window_has_no_cutoff() -> None:
 def test_a_storefront_without_a_sweep_answers_the_loop_is_disabled() -> None:
     disabled = {"loop": FEE_QUOTE_RETENTION_LOOP, "enabled": False}
 
-    assert asyncio.run(retention_cycle(None)) == disabled
-    assert asyncio.run(retention_preview(None)) == disabled
+    assert asyncio.run(run_fee_quote_retention(None)) == disabled
+    assert asyncio.run(preview_fee_quote_retention(None)) == disabled
+
+
+def test_a_payments_section_gets_a_sweep_under_its_retention_enabled_or_not() -> None:
+    for enabled in (True, False):
+        section = ArkhaiPaymentsConfig(
+            enabled=enabled,
+            fee_quote_retention_seconds=86_400,
+            fee_quote_retention_sweep_interval_seconds=600,
+        )
+
+        sweep = fee_quote_retention_sweep(section, "storefront.db")
+
+        assert sweep is not None
+        assert sweep.retention == FeeQuoteRetention(86_400, 600)
+
+
+def test_no_payments_section_gets_no_sweep() -> None:
+    assert fee_quote_retention_sweep(None, "storefront.db") is None

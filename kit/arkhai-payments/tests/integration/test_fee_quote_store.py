@@ -21,8 +21,8 @@ from market_arkhai_payments.quote_retention import (
     FeeQuoteRetention,
     FeeQuoteRetentionSweep,
     fee_quote_retention,
-    retention_cycle,
-    retention_preview,
+    preview_fee_quote_retention,
+    run_fee_quote_retention,
 )
 from market_arkhai_payments.quote_store import RecordedFeeQuote, SQLiteFeeQuoteStore
 from market_arkhai_payments.settlement_config import ArkhaiPaymentsConfig
@@ -147,7 +147,7 @@ def test_a_finite_retention_prunes_only_quotes_past_it(db_path: Path) -> None:
         await _record(store, "neg-orphan", NOW - 40 * DAY)
         sweep = FeeQuoteRetentionSweep(store, FeeQuoteRetention(30 * DAY, 3600))
 
-        preview = await retention_preview(sweep)
+        preview = await preview_fee_quote_retention(sweep)
         assert preview == {
             "loop": FEE_QUOTE_RETENTION_LOOP,
             "dry_run": True,
@@ -156,7 +156,7 @@ def test_a_finite_retention_prunes_only_quotes_past_it(db_path: Path) -> None:
         }
         assert len(_negotiations(db_path)) == 4
 
-        report = await retention_cycle(sweep)
+        report = await run_fee_quote_retention(sweep)
 
         assert report == {
             "loop": FEE_QUOTE_RETENTION_LOOP,
@@ -176,8 +176,8 @@ def test_the_default_retention_keeps_every_quote(db_path: Path) -> None:
         # The default configuration, which states no retention.
         sweep = FeeQuoteRetentionSweep(store, fee_quote_retention(ArkhaiPaymentsConfig()))
 
-        assert (await retention_preview(sweep))["eligible_count"] == 0
-        report = await retention_cycle(sweep)
+        assert (await preview_fee_quote_retention(sweep))["eligible_count"] == 0
+        report = await run_fee_quote_retention(sweep)
 
         assert report["deleted"] == 0
         assert report["window_seconds"] is None
@@ -192,7 +192,7 @@ def test_the_store_never_touches_settlement_data(db_path: Path) -> None:
         store = SQLiteFeeQuoteStore(db_path)
 
         await _record(store, "neg-accepted", NOW - 40 * DAY)
-        await retention_cycle(FeeQuoteRetentionSweep(store, FeeQuoteRetention(DAY, 3600)))
+        await run_fee_quote_retention(FeeQuoteRetentionSweep(store, FeeQuoteRetention(DAY, 3600)))
 
         assert _rows(db_path, "negotiation_threads") == before
 

@@ -121,9 +121,15 @@ def payment_clauses(*, delivery_deadline_seconds: int | None = None) -> list[dic
     ]
 
 
-def _settlement_root(alkahest: Mapping[str, Any], *, payments: bool = True) -> dict[str, Any]:
+def _settlement_root(
+    alkahest: Mapping[str, Any],
+    *,
+    payments: bool = True,
+    payments_settings: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     """The settlement root; without ``payments`` it configures Alkahest alone,
-    so the composition builds no payments stage."""
+    so the composition builds no payments stage. ``payments_settings`` are
+    further keys of the payments section."""
     return {
         "schema_version": 1,
         "priority": ["alkahest.v1", MECHANISM] if payments else ["alkahest.v1"],
@@ -134,6 +140,7 @@ def _settlement_root(alkahest: Mapping[str, Any], *, payments: bool = True) -> d
             "service_identity": PAYMENTS_SERVICE.identity.model_dump(mode="json"),
             "fee_bps": 250,
             "development_auth": True,
+            **(payments_settings or {}),
         }} if payments else {}),
     }
 
@@ -235,6 +242,7 @@ async def recurring_world(
     clock: Callable[[], int] | None = None,
     serve: bool = False,
     payments_section: bool = True,
+    payments_settings: Mapping[str, Any] | None = None,
     registry_recommendations: bool = False,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
@@ -262,7 +270,8 @@ async def recurring_world(
     over HTTP; the world's clients then use that port too. Without
     ``payments_section`` the settlement configures no payments section and
     publishes no payment clause, as a storefront whose payments section was
-    removed restarts. ``registry_recommendations`` composes no local dispute
+    removed restarts. ``payments_settings`` are further keys of the payments
+    section, such as its fee-quote retention. ``registry_recommendations`` composes no local dispute
     entry and uses the registry's recommendations alone, which startup reads
     from the world's registry double. ``unconfirmed_funding_seconds`` is the
     bound every pool's policy tags state, a number or ``none``; ``None`` states
@@ -300,7 +309,9 @@ async def recurring_world(
         configured = runtime.settlement_composition
         registry = build_bare_metal_settlement_registry()
         root = _settlement_root(
-            configured.config.mechanisms["alkahest"].model_dump(mode="json"), payments=payments_section,
+            configured.config.mechanisms["alkahest"].model_dump(mode="json"),
+            payments=payments_section,
+            payments_settings=payments_settings,
         )
         composition = dataclasses.replace(
             configured,

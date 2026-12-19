@@ -30,6 +30,15 @@ from core_storefront.domain_registry import (
 )
 from core_storefront.stage_log import stage_event
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, ALKAHEST_CHAIN_PROBE_ROUTE
+from market_arkhai_payments import (
+    ARKHAI_PAYMENTS_CONFIG_KEY,
+    FEE_QUOTE_RETENTION_LOOP,
+    FEE_QUOTE_RETENTION_ROUTE,
+    FeeQuoteRetentionSweep,
+    fee_quote_retention_sweep,
+    preview_fee_quote_retention,
+    run_fee_quote_retention,
+)
 from market_capacity_publication import (
     CapacityBindingError,
     CapacityConfigurationError,
@@ -58,6 +67,9 @@ NEGOTIATION_WATCHDOG = "negotiation_watchdog"
 SETTLEMENT_SERVICING = "settlement_servicing"
 PAYMENT_RECONCILIATION = "payment_reconciliation"
 CAPACITY_EVENTS_POLLER = "capacity_events_poller"
+#: The payments kit names its fee-quote retention sweep, so every storefront
+#: registers it alike.
+FEE_QUOTE_RETENTION = FEE_QUOTE_RETENTION_LOOP
 
 #: The errors whose messages a recorded cycle outcome may carry: the capacity
 #: and domain-registration refusals the storefront's cycles raise for a site or
@@ -175,6 +187,33 @@ async def payment_reconciliation_step() -> Mapping[str, Any]:
     return {"loop": PAYMENT_RECONCILIATION, "attempted": done.attempted, "failed": done.failed}
 
 
+def fee_quote_sweep() -> FeeQuoteRetentionSweep | None:
+    """The sweep of the recorded fee quotes under the running payments section.
+
+    ``None`` before the storefront is composed or while it configures no
+    ``[Settlement.arkhai_payments]``; a section that is not enabled still gets
+    its sweep, since pruning needs neither the payments service nor its key.
+    """
+    composition = _container.resolved_settlement_composition
+    db = _container.resolved_sqlite_client
+    if composition is None or db is None:
+        return None
+    return fee_quote_retention_sweep(
+        composition.settlement_config.mechanism_config(ARKHAI_PAYMENTS_CONFIG_KEY),
+        db.db_path,
+    )
+
+
+async def fee_quote_retention_step() -> Mapping[str, Any]:
+    """One sweep of the recorded fee quotes under the running payments section."""
+    return await run_fee_quote_retention(fee_quote_sweep())
+
+
+async def fee_quote_retention_preview() -> Mapping[str, Any]:
+    """How many recorded fee quotes the next sweep would delete, deleting none."""
+    return await preview_fee_quote_retention(fee_quote_sweep())
+
+
 async def alkahest_chain_probe_step() -> Mapping[str, Any]:
     """Probe each configured chain."""
     probe = _container.resolved_alkahest_chain_probe
@@ -259,6 +298,15 @@ def register_api_credit_lifecycle_steps(loops: StorefrontLoopController) -> None
         step=capacity_events_step,
         preview=capacity_events_preview,
     )
+    # Registered with the loop it steps, which runs while a payments section is
+    # configured, enabled or not.
+    if fee_quote_sweep() is not None:
+        loops.register_step(
+            FEE_QUOTE_RETENTION,
+            route=FEE_QUOTE_RETENTION_ROUTE,
+            step=fee_quote_retention_step,
+            preview=fee_quote_retention_preview,
+        )
     # Registered with the loop it steps, which runs only when Alkahest is composed.
     if _container.resolved_alkahest_chain_probe is not None:
         loops.register_step(
@@ -295,11 +343,12 @@ def register_api_credit_loops(
     over its step, and the capacity-event pollers' fan-out.
 
     The sweeps are the watchdog, settlement servicing, and, while Arkhai
-    payments is composed, payment reconciliation. Intervals are read when this
-    runs, so startup registers what the running configuration states. Each
-    sweep changes durable deals, so its first cycle is due one interval after
-    its timer starts, giving an operator who holds the loops as the storefront
-    starts a whole interval to do so. While Alkahest is composed the chain
+    payments is composed, payment reconciliation; and, while a payments section
+    is configured, enabled or not, the fee-quote retention sweep. Intervals are
+    read when this runs, so startup registers what the running configuration
+    states. Each sweep changes durable deals or quotes, so its first cycle is
+    due one interval after its timer starts, giving an operator who holds the
+    loops as the storefront starts a whole interval to do so. While Alkahest is composed the chain
     probe is registered too, its first cycle as its timer starts, since
     readiness reads every chain unprobed until it has run. While a seed is
     configured, the listing seed is registered too, its first attempt as its
@@ -326,6 +375,18 @@ def register_api_credit_loops(
             step=step,
             interval_seconds=intervals[name],
             initial_delay_seconds=intervals[name],
+        )
+    fee_quotes = fee_quote_sweep()
+    if fee_quotes is not None:
+        interval = float(fee_quotes.retention.sweep_interval_seconds)
+        intervals[FEE_QUOTE_RETENTION] = interval
+        loops.register_loop(
+            FEE_QUOTE_RETENTION,
+            route=FEE_QUOTE_RETENTION_ROUTE,
+            step=fee_quote_retention_step,
+            preview=fee_quote_retention_preview,
+            interval_seconds=interval,
+            initial_delay_seconds=interval,
         )
     probe = _container.resolved_alkahest_chain_probe
     if probe is not None:
@@ -359,6 +420,7 @@ def register_api_credit_loops(
 __all__ = [
     "CAPACITY_EVENTS_POLLER",
     "DISCLOSED_CYCLE_ERRORS",
+    "FEE_QUOTE_RETENTION",
     "NEGOTIATION_WATCHDOG",
     "PAYMENT_RECONCILIATION",
     "SETTLEMENT_SERVICING",

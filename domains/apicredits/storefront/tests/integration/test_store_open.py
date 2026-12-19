@@ -4,9 +4,11 @@ The real app and lifespan compose the storefront from configuration over a
 database its chain migrated, with the seams ``test_alkahest_release_conditions``
 supplies for what lies beyond the storefront: the database client and every
 store the service composition opens. That fixture replaces the startup tasks,
-which preflight the credits service and start the timer loops, so a store only
-a loop's step opens is not exercised here. The database's tables, columns,
-indexes, and triggers are the same before and after. Over a database the chain
+which preflight the credits service and start the timer loops, but every step
+is still registered; the fee-quote store, which only its sweep opens, is
+exercised by stepping that sweep, which a payments section, even a disabled
+one, composes. The database's tables, columns, indexes, and triggers are the
+same before and after. Over a database the chain
 has not migrated, the same startup refuses before opening it.
 
 Every key, address, and principal here is a deterministic development value,
@@ -46,10 +48,16 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
     migrate_storefront_database(storefront)
     migrated = _snapshot(storefront)
 
-    async with _started(_settlement()) as (_listings, public, _admin):
+    settlement = {
+        **_settlement(),
+        "arkhai_payments": {"enabled": False, "fee_quote_retention_seconds": 60},
+    }
+    async with _started(settlement) as (_listings, public, admin):
         health = await public.get_health()
+        swept = await admin.admin_run_lifecycle_cycle("fee-quote-retention")
 
     assert health.checks["database"] == "ok"
+    assert (swept["deleted"], swept["window_seconds"]) == (0, 60)
     assert _snapshot(storefront) == migrated
 
 

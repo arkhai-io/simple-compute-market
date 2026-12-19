@@ -270,3 +270,36 @@ def test_a_database_from_marketplace_0_4_0_loses_its_replay_table_and_is_compact
     tables = _snapshot(path)["tables"]
     assert "auth_replay_reservations" not in tables
     assert "authenticated_request_replay" in tables
+
+
+#: The payments kit's migration creating its table of recorded fee quotes,
+#: reached by its ID.
+_FEE_QUOTES = "arkhai_payments_fee_quotes"
+
+
+def test_a_floor_database_gains_the_payments_kits_empty_fee_quote_table(tmp_path) -> None:
+    """The payments kit's segment creates its table of recorded fee quotes,
+    empty, keyed by negotiation ID and terms hash."""
+    path = _release_database(tmp_path / "release.db")
+
+    report = migrate_storefront_database(path)
+
+    assert _FEE_QUOTES in report.applied
+    connection = sqlite3.connect(path)
+    try:
+        columns = [
+            (row[1], row[5])
+            for row in connection.execute("PRAGMA table_info(arkhai_payments_fee_quotes)")
+        ]
+        count = connection.execute("SELECT COUNT(*) FROM arkhai_payments_fee_quotes").fetchone()
+    finally:
+        connection.close()
+    assert columns == [
+        ("negotiation_id", 1),
+        ("terms_hash", 2),
+        ("transaction_id", 0),
+        ("signed_quote", 0),
+        ("deadline", 0),
+        ("recorded_at", 0),
+    ]
+    assert count == (0,)

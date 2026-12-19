@@ -21,6 +21,7 @@ import sqlite3
 from pathlib import Path
 
 from core_storefront import migrations as core_migrations
+from market_arkhai_payments import migrations as arkhai_payments_migrations
 from market_schema_migrations import (
     Chain,
     CheckResult,
@@ -159,7 +160,12 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         settlement_migrations.BASELINE,
         BASELINE,
     ),
-    migrations=(*core_migrations.MIGRATIONS, *core_migrations.ADMISSION_MIGRATIONS),
+    migrations=(
+        *core_migrations.MIGRATIONS,
+        *core_migrations.ADMISSION_MIGRATIONS,
+        # The payments kit's table of the signed fee quotes the storefront records.
+        *arkhai_payments_migrations.MIGRATIONS,
+    ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )
 

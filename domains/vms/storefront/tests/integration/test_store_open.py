@@ -3,9 +3,11 @@
 The real app and lifespan compose the storefront from configuration over a
 database its chain migrated, as ``test_degraded_startup`` does: the database
 client, every store the composition opens, and every startup step, then a
-publication cycle. The database's tables, columns, indexes, and triggers are
-the same before and after, so no store issues DDL of its own. Over a database
-the chain has not migrated, the same startup refuses before opening it.
+publication cycle and a sweep of the recorded fee quotes, which a payments
+section, even a disabled one, composes. The database's tables, columns,
+indexes, and triggers are the same before and after, so no store issues DDL of
+its own. Over a database the chain has not migrated, the same startup refuses
+before opening it.
 
 Every key, address, and principal here is a deterministic development value,
 never used on a public network.
@@ -71,6 +73,10 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
     )
     configuration = {
         **_CONFIGURATION,
+        "settlement": {
+            **_CONFIGURATION["settlement"],
+            "arkhai_payments": {"enabled": False, "fee_quote_retention_seconds": 60},
+        },
         "db_path": str(path),
         "identity.credential_file": credential_file(tmp_path, _SEED),
     }
@@ -83,9 +89,11 @@ async def test_starting_the_storefront_and_opening_its_stores_changes_no_schema(
                 health = await admin.get_health()
                 await admin.admin_pause_lifecycle_loops()
                 await admin.admin_run_lifecycle_cycle("publication")
+                swept = await admin.admin_run_lifecycle_cycle("fee-quote-retention")
                 await admin.get_system_status()
 
     assert health.checks["database"] == "ok"
+    assert (swept["deleted"], swept["window_seconds"]) == (0, 60)
     assert _snapshot(path) == migrated
 
 

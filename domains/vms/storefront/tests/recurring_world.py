@@ -142,7 +142,7 @@ def clauses(*, delivery_deadline_seconds: int | None = None) -> list[dict[str, A
     ]
 
 
-def _settlement_root() -> dict[str, Any]:
+def _settlement_root(payments: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "priority": ["alkahest.v1", MECHANISM],
@@ -153,6 +153,7 @@ def _settlement_root() -> dict[str, Any]:
             "service_identity": PAYMENTS_SERVICE.identity.model_dump(mode="json"),
             "fee_bps": 250,
             "development_auth": True,
+            **(payments or {}),
         },
     }
 
@@ -329,6 +330,7 @@ async def recurring_world(
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
+    payments: Mapping[str, Any] | None = None,
 ) -> AsyncIterator[RecurringWorld]:
     """The VM storefront with one bounded pool publishing ``published``, by
     default the four clauses of ``clauses``.
@@ -345,7 +347,8 @@ async def recurring_world(
     metadata carries, ``None`` for none and any other value as written: the
     world's pool is the first, and each other is a copy of it.
     ``unconfirmed_funding_seconds`` is the bound every pool's policy tags
-    state, a number or ``none``; ``None`` states nothing.
+    state, a number or ``none``; ``None`` states nothing. ``payments`` adds
+    settings to the ``[Settlement.arkhai_payments]`` section.
     """
     # The port reads the projection state the app builds after the composition.
     built: list[Any] = []
@@ -353,7 +356,7 @@ async def recurring_world(
     # One declaration object for every door: the composition's publication and
     # acceptance and the stage's materialization read the same mapping.
     servicing = RateServicing(declarations)
-    root = _settlement_root()
+    root = _settlement_root(payments)
 
     def composition(_fulfillment: Mapping[str, bool]) -> VmSettlementComposition:
         registry = build_storefront_settlement_registry()

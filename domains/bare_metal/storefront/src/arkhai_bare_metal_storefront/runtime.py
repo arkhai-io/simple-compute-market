@@ -31,7 +31,13 @@ from market_alkahest import (
     json_rpc_call,
     wallet_account_address,
 )
-from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, payments_livemode
+from market_arkhai_payments import (
+    ARKHAI_PAYMENTS_CONFIG_KEY,
+    ARKHAI_PAYMENTS_MECHANISM,
+    FeeQuoteRetentionSweep,
+    fee_quote_retention_sweep,
+    payments_livemode,
+)
 from market_capacity_publication import (
     RESOURCE_POOL,
     SiteDerivationLog,
@@ -612,6 +618,20 @@ class BareMetalStorefrontRuntime:
         if self.contact_settlement_config() is None:
             return None
         return self.contact_exchange.retention_sweep()
+
+    def fee_quote_retention_sweep(self) -> FeeQuoteRetentionSweep | None:
+        """The sweep of the recorded fee quotes while a payments section is
+        configured, enabled or not, or None.
+
+        A section that is not enabled still gets its sweep, since pruning needs
+        neither the payments service nor its key.
+        """
+        composition = self.settlement_composition
+        if composition is None:
+            return None
+        return fee_quote_retention_sweep(
+            composition.config.mechanism_config(ARKHAI_PAYMENTS_CONFIG_KEY), self.db.db_path
+        )
 
     def introduction_rekey(self) -> IntroductionRekey | None:
         """Custody's re-encryption worker while contact exchange is enabled, or None."""

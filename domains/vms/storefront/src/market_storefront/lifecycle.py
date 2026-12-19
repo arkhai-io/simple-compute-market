@@ -38,6 +38,7 @@ from market_capacity_publication import (
     SiteEventCycle,
 )
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP
+from market_arkhai_payments import FEE_QUOTE_RETENTION_LOOP
 from market_contact_exchange_storefront import (
     INTRODUCTION_REKEY_LOOP,
     INTRODUCTION_RETENTION_LOOP,
@@ -77,6 +78,8 @@ INTRODUCTION_RETENTION = INTRODUCTION_RETENTION_LOOP
 INTRODUCTION_REKEY = INTRODUCTION_REKEY_LOOP
 #: The Alkahest kit names its own loop, so every storefront registers it alike.
 ALKAHEST_CHAIN_PROBE = ALKAHEST_CHAIN_PROBE_LOOP
+#: The payments kit names its fee-quote retention sweep, as Alkahest names its probe.
+FEE_QUOTE_RETENTION = FEE_QUOTE_RETENTION_LOOP
 
 
 def capacity_site_loop_name(site: str) -> str:

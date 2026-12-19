@@ -9,6 +9,7 @@ import market_policy.negotiation_thread as negotiation_thread
 import pytest
 from dynaconf import Dynaconf
 from market_alkahest import AlkahestChainProbe
+from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_identity import Ed25519Signer
 from storefront_client.settlement_routes import unmounted_settlement_routes
 
@@ -18,6 +19,7 @@ from apicredits_storefront import startup
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.domain_runtime import get_market_domain_contract
 from apicredits_storefront.lifecycle_steps import (
+    FEE_QUOTE_RETENTION,
     api_credit_loop_controller,
     negotiation_watchdog_policy,
     register_api_credit_lifecycle_steps,
@@ -126,21 +128,32 @@ def test_api_credit_app_serves_the_lifecycle_routes():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("payments", [False, True], ids=["no-payments", "payments"])
-async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
+async def test_startup_registers_and_starts_every_loop(monkeypatch, tmp_path, payments):
     """Held from the start, so no loop runs a cycle here.
 
     Startup registers each sweep's timer over the step its route runs and the
     capacity-event pollers' fan-out, and `start_loops` starts them all. Payment
-    reconciliation runs only while Arkhai payments is composed; the Alkahest
+    reconciliation runs only while Arkhai payments is composed, and the
+    fee-quote retention sweep while its section is configured; the Alkahest
     chain probe, composed here, runs while Alkahest is; and the listing seed,
     configured here, runs while a seed is configured.
     """
     domain = get_market_domain_contract()
+    section = ArkhaiPaymentsConfig(enabled=False)
     composition = (
-        SimpleNamespace(payment_service=lambda _db: object()) if payments else None
+        SimpleNamespace(
+            payment_service=lambda _db: object(),
+            settlement_config=SimpleNamespace(
+                mechanism_config={"arkhai_payments": section}.get
+            ),
+        )
+        if payments
+        else None
     )
     monkeypatch.setattr(container, "resolved_settlement_composition", composition)
-    monkeypatch.setattr(container, "resolved_sqlite_client", object())
+    monkeypatch.setattr(
+        container, "resolved_sqlite_client", SimpleNamespace(db_path=str(tmp_path / "s.db"))
+    )
     monkeypatch.setattr(
         container,
         "resolved_alkahest_chain_probe",
@@ -184,7 +197,7 @@ async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
         "listing_seed",
     }
     if payments:
-        timed.add("payment_reconciliation")
+        timed |= {"payment_reconciliation", "fee_quote_retention"}
     loops.request_pause(True)
     try:
         await startup._startup_tasks(domain=domain, capacity_runtime=_HeldFeeds())
@@ -201,6 +214,33 @@ async def test_startup_registers_and_starts_every_loop(monkeypatch, payments):
         assert all(snapshot[name].last_outcome is None for name in timed)
     finally:
         await loops.stop_loops()
+
+
+def test_the_fee_quote_sweep_runs_at_its_configured_interval(monkeypatch, tmp_path):
+    """The sweep's timer is registered at the section's configured
+    ``fee_quote_retention_sweep_interval_seconds``."""
+    section = ArkhaiPaymentsConfig(
+        enabled=False, fee_quote_retention_sweep_interval_seconds=1234
+    )
+    monkeypatch.setattr(
+        container,
+        "resolved_settlement_composition",
+        SimpleNamespace(
+            payment_service=lambda _db: None,
+            settlement_config=SimpleNamespace(mechanism_config={"arkhai_payments": section}.get),
+        ),
+    )
+    monkeypatch.setattr(
+        container, "resolved_sqlite_client", SimpleNamespace(db_path=str(tmp_path / "s.db"))
+    )
+    monkeypatch.setattr(container, "resolved_alkahest_chain_probe", None)
+    monkeypatch.setattr(container, "resolved_listing_seed", None)
+
+    intervals = register_api_credit_loops(
+        api_credit_loop_controller(), capacity_runtime=SimpleNamespace(site_ids=())
+    )
+
+    assert intervals[FEE_QUOTE_RETENTION] == 1234
 
 
 def test_the_servicing_interval_is_read_from_its_key():

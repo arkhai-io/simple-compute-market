@@ -15,7 +15,7 @@ from market_storefront.services.publication_terms import (
 )
 from market_contact_exchange_storefront import retention_drain
 from market_storefront.lifecycle import start_loops
-from market_storefront.lifecycle_steps import register_vm_loops
+from market_storefront.lifecycle_steps import fee_quote_sweep, register_vm_loops
 from typing import Any
 
 from core_storefront.app_startup import (
@@ -187,11 +187,13 @@ def _start_lifecycle_loops() -> None:
     on. Nothing waits for a dependency to answer: a site, registry, or chain
     that cannot be reached is reported in system status and retried by the
     loop that calls it. Introduction retention and re-encryption run only
-    while contact exchange is composed.
+    while contact exchange is composed, and the fee-quote retention sweep only
+    while a payments section is configured, enabled or not.
     """
     composition = _container.resolved_contact_exchange
     section = composition.config() if composition is not None else None
     probe = _container.resolved_alkahest_chain_probe
+    fee_quotes = fee_quote_sweep()
     intervals = register_vm_loops(
         retention_interval_seconds=(
             introduction_retention_sweep_interval(section.retention_sweep_interval_seconds)
@@ -203,6 +205,11 @@ def _start_lifecycle_loops() -> None:
         ),
         alkahest_probe_interval_seconds=(
             probe.interval_seconds if probe is not None else None
+        ),
+        fee_quote_retention_interval_seconds=(
+            float(fee_quotes.retention.sweep_interval_seconds)
+            if fee_quotes is not None
+            else None
         ),
     )
     for name in start_loops():

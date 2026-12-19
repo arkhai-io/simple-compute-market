@@ -257,7 +257,7 @@ class _AlkahestReadiness:
 
     def __init__(self, probe: AlkahestChainProbe) -> None:
         self._registry = build_storefront_settlement_registry()
-        self._config = self._registry.resolve(
+        self.settlement_config = self._registry.resolve(
             {"schema_version": 1, "priority": ["alkahest.v1"], "alkahest": {"enabled": True}},
             role="seller",
         )
@@ -269,7 +269,7 @@ class _AlkahestReadiness:
 
     async def readiness(self):
         return await self._registry.ordered_readiness(
-            self._config,
+            self.settlement_config,
             role="seller",
             resources={
                 # A deterministic development address, never for a public network.

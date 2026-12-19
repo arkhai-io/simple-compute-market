@@ -30,6 +30,12 @@ from core_storefront.domain_registry import (
 )
 from core_storefront.stage_log import stage_event
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, ALKAHEST_CHAIN_PROBE_ROUTE
+from market_arkhai_payments import (
+    FEE_QUOTE_RETENTION_LOOP,
+    FEE_QUOTE_RETENTION_ROUTE,
+    preview_fee_quote_retention,
+    run_fee_quote_retention,
+)
 from market_capacity_publication import (
     CapacityBindingError,
     CapacityConfigurationError,
@@ -73,6 +79,9 @@ SITE_PROJECTION_POLLER = "site_projection_poller"
 PUBLICATION = "publication"
 INTRODUCTION_RETENTION = INTRODUCTION_RETENTION_LOOP
 INTRODUCTION_REKEY = INTRODUCTION_REKEY_LOOP
+#: The payments kit names its fee-quote retention sweep, so every storefront
+#: registers it alike.
+FEE_QUOTE_RETENTION = FEE_QUOTE_RETENTION_LOOP
 
 #: The errors whose messages a recorded cycle outcome may carry: the
 #: storefront's own configuration and publication errors, and the capacity and
@@ -154,10 +163,10 @@ def _loops(runtime: BareMetalStorefrontRuntime) -> tuple[_Loop, ...]:
     Publication and the site-projection poller run their first cycle as soon as
     their timers start, after startup's first projection load. The sweeps --
     the watchdog, deal servicing, delivery recovery, payment reconciliation,
-    settlement servicing, introduction retention and re-encryption -- change
-    durable deals and introductions, so their first cycle
-    is due one interval later, giving an operator who holds the loops as the
-    storefront starts a whole interval to do so.
+    settlement servicing, introduction retention and re-encryption, and
+    fee-quote retention -- change durable deals, introductions and quotes, so
+    their first cycle is due one interval later, giving an operator who holds
+    the loops as the storefront starts a whole interval to do so.
     """
 
     loops = runtime.loops
@@ -364,6 +373,31 @@ def _loops(runtime: BareMetalStorefrontRuntime) -> tuple[_Loop, ...]:
                 preview=introduction_rekey_preview,
             )
         )
+
+    # The fee-quote sweep runs while a payments section is configured, enabled
+    # or not: pruning needs neither the payments service nor its key.
+    fee_quotes = runtime.fee_quote_retention_sweep()
+    if fee_quotes is not None:
+        fee_quote_interval = float(fee_quotes.retention.sweep_interval_seconds)
+
+        # Each cycle builds the sweep over the running composition's section,
+        # as custody's loops build theirs.
+        async def fee_quote_retention_step() -> Mapping[str, Any]:
+            return await run_fee_quote_retention(runtime.fee_quote_retention_sweep())
+
+        async def fee_quote_retention_preview() -> Mapping[str, Any]:
+            return await preview_fee_quote_retention(runtime.fee_quote_retention_sweep())
+
+        composed.append(
+            _Loop(
+                FEE_QUOTE_RETENTION,
+                FEE_QUOTE_RETENTION_ROUTE,
+                fee_quote_retention_step,
+                interval_seconds=fee_quote_interval,
+                initial_delay_seconds=fee_quote_interval,
+                preview=fee_quote_retention_preview,
+            )
+        )
     return tuple(composed)
 
 
@@ -401,6 +435,7 @@ __all__ = [
     "DEAL_SERVICING",
     "DELIVERY_RECOVERY",
     "DISCLOSED_CYCLE_ERRORS",
+    "FEE_QUOTE_RETENTION",
     "INTRODUCTION_REKEY",
     "INTRODUCTION_RETENTION",
     "NEGOTIATION_WATCHDOG",

@@ -14,14 +14,15 @@ lifecycle loops under :data:`FEE_QUOTE_RETENTION_LOOP`, every
 ``fee_quote_retention_sweep_interval_seconds``, and its lifecycle controls step
 and preview the loop by :data:`FEE_QUOTE_RETENTION_ROUTE`. Pruning needs neither
 the payments service nor its key, so the sweep keeps running while Arkhai
-payments are switched off. Given no sweep, :func:`retention_cycle` and
-:func:`retention_preview` answer that the loop is disabled.
+payments are switched off. Given no sweep, :func:`run_fee_quote_retention` and
+:func:`preview_fee_quote_retention` answer that the loop is disabled.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import injected_time
@@ -106,17 +107,33 @@ class FeeQuoteRetentionSweep:
         }
 
 
+def fee_quote_retention_sweep(
+    section: object, db_path: str | Path
+) -> FeeQuoteRetentionSweep | None:
+    """A storefront's sweep over the quotes recorded in its database, under
+    ``section``'s retention, or ``None`` when ``section`` is no payments section.
+
+    ``section`` is what the storefront's settlement configuration holds under
+    ``[Settlement.arkhai_payments]``. A sweep is built whether or not the
+    section is enabled: pruning needs neither the payments service nor its key.
+    """
+
+    if not isinstance(section, ArkhaiPaymentsConfig):
+        return None
+    return FeeQuoteRetentionSweep(SQLiteFeeQuoteStore(db_path), fee_quote_retention(section))
+
+
 def _disabled() -> dict[str, Any]:
     return {"loop": FEE_QUOTE_RETENTION_LOOP, "enabled": False}
 
 
-async def retention_cycle(sweep: FeeQuoteRetentionSweep | None) -> dict[str, Any]:
+async def run_fee_quote_retention(sweep: FeeQuoteRetentionSweep | None) -> dict[str, Any]:
     """The loop's step: one sweep cycle, or that the loop is disabled."""
 
     return _disabled() if sweep is None else await sweep.run_cycle()
 
 
-async def retention_preview(sweep: FeeQuoteRetentionSweep | None) -> dict[str, Any]:
+async def preview_fee_quote_retention(sweep: FeeQuoteRetentionSweep | None) -> dict[str, Any]:
     """The loop's preview: what one cycle would delete, or that the loop is disabled."""
 
     return _disabled() if sweep is None else await sweep.preview()
@@ -128,6 +145,7 @@ __all__ = [
     "FeeQuoteRetention",
     "FeeQuoteRetentionSweep",
     "fee_quote_retention",
-    "retention_cycle",
-    "retention_preview",
+    "fee_quote_retention_sweep",
+    "preview_fee_quote_retention",
+    "run_fee_quote_retention",
 ]

@@ -23,12 +23,14 @@ gate names, and that each site acknowledges for itself.
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from functools import partial
 from types import SimpleNamespace
 
 import pytest
 from market_alkahest import AlkahestChainProbe
+from market_arkhai_payments import ArkhaiPaymentsConfig
 
 import market_storefront.container as container
 from market_storefront import lifecycle
@@ -422,3 +424,55 @@ class TestIntroductionCustodyLoops:
                 startup._start_lifecycle_loops()
 
         assert lifecycle.registered_loop_names() == []
+
+
+class TestFeeQuoteRetentionLoop:
+
+    @staticmethod
+    def _configured(monkeypatch, tmp_path, section: ArkhaiPaymentsConfig | None) -> None:
+        sections = {"arkhai_payments": section} if section is not None else {}
+        monkeypatch.setattr(
+            container,
+            "resolved_settlement_composition",
+            SimpleNamespace(settlement_config=SimpleNamespace(mechanism_config=sections.get)),
+        )
+        monkeypatch.setattr(
+            container, "resolved_sqlite_client", SimpleNamespace(db_path=str(tmp_path / "s.db"))
+        )
+
+    async def test_the_sweep_is_registered_while_a_payments_section_is_configured_even_disabled(
+        self, long_intervals, collaborators, monkeypatch, tmp_path, caplog
+    ):
+        """At the section's ``fee_quote_retention_sweep_interval_seconds``,
+        which startup reports for each loop it starts."""
+        self._configured(
+            monkeypatch,
+            tmp_path,
+            ArkhaiPaymentsConfig(enabled=False, fee_quote_retention_sweep_interval_seconds=1234),
+        )
+        caplog.set_level(logging.INFO, logger=startup.logger.name)
+        lifecycle.controller().request_pause(True)
+        startup._start_lifecycle_loops()
+        await asyncio.wait_for(lifecycle.await_quiescence(), timeout=_PROMPTLY)
+
+        assert (
+            f"[STARTUP] {lifecycle.FEE_QUOTE_RETENTION} started (interval=1234.0s)"
+            in caplog.messages
+        )
+
+        assert set(lifecycle.registered_loop_names()) == {
+            *_TIMED_LOOPS,
+            lifecycle.CAPACITY_EVENTS_POLLER,
+            lifecycle.FEE_QUOTE_RETENTION,
+        }
+        assert lifecycle.loop_states()[lifecycle.FEE_QUOTE_RETENTION] == "paused"
+
+    async def test_no_sweep_is_registered_without_a_payments_section(
+        self, long_intervals, collaborators, monkeypatch, tmp_path
+    ):
+        self._configured(monkeypatch, tmp_path, None)
+        lifecycle.controller().request_pause(True)
+        startup._start_lifecycle_loops()
+        await asyncio.wait_for(lifecycle.await_quiescence(), timeout=_PROMPTLY)
+
+        assert lifecycle.FEE_QUOTE_RETENTION not in lifecycle.registered_loop_names()

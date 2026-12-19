@@ -210,6 +210,10 @@ only:
   `FEE_QUOTE_RETENTION_LOOP = "fee_quote_retention"` and
   `FEE_QUOTE_RETENTION_ROUTE = "fee-quote-retention"`.
 
+  Correction (section 4): `retention_cycle` and `retention_preview` are now
+  `run_fee_quote_retention` and `preview_fee_quote_retention`, exported from the package, since
+  `market_contact_exchange_storefront` exports the shorter names to the same storefront modules.
+
   Outside the plan's file list: the storefronts' Helm values schemas are generated from this model,
   so `make helm-values-schema` regenerated three files: `helm/values.schema.json`,
   `helm/charts/storefront/values.schema.json` and
@@ -481,15 +485,49 @@ their tests:
   `tests/integration/test_store_open.py`, and a lifecycle-loop test;
 - each storefront's `pyproject.toml`.
 
-- [ ] 4.1 Append the payments kit's segment from section 2 to each of the three chains, after
+- [x] 4.1 Append the payments kit's segment from section 2 to each of the three chains, after
   their current last migration, as the contact-exchange segment is composed. Roll back by
   restoring the pre-upgrade backup, as every storefront migration does. (D5;
   [`migrations-at-startup.md`](../../../docs/guidance/repository/migrations-at-startup.md).)
-- [ ] 4.2 Register the fee-quote retention sweep as a lifecycle loop in each storefront's
+
+  Done: `*arkhai_payments_migrations.MIGRATIONS` follows `INTRODUCTIONS_INTO_CUSTODY` in the VM
+  and bare-metal chains and `ADMISSION_MIGRATIONS` in the API-credit chain. The VM and API-credit
+  storefronts' lower bound on `arkhai-kit-arkhai-payments` moves to `>=0.11.0`, as the segment
+  needs; bare metal already pinned `==0.11.0` in section 2. `make lock` relocked both.
+- [x] 4.2 Register the fee-quote retention sweep as a lifecycle loop in each storefront's
   `lifecycle_steps.py`, with its step and preview, at the configured sweep interval. Its policy
   comes from `[Settlement.arkhai_payments]`, and with Arkhai payments disabled it answers disabled.
   (D5.)
-- [ ] 4.3 Extend each storefront's `test_migration_chain.py` with a later-migration test reaching
+
+  Done: the kit gains `fee_quote_retention_sweep(section, db_path)`, a sweep for any
+  `ArkhaiPaymentsConfig` and `None` for anything else. Each storefront registers the loop
+  `fee_quote_retention`, route `fee-quote-retention`, with its step and preview, at
+  `fee_quote_retention_sweep_interval_seconds`, its first cycle one interval later, as its other
+  sweeps' are:
+  - VM: `fee_quote_sweep()` in `lifecycle_steps.py` reads the container's composition; its step
+    is always registered, and `startup._start_lifecycle_loops` registers the timer only while a
+    section is configured.
+  - Bare metal: `BareMetalStorefrontRuntime.fee_quote_retention_sweep()`, and a `_Loop` in
+    `_loops` while it is not `None`.
+  - API credits: `fee_quote_sweep()` in `lifecycle_steps.py`; step and timer are registered only
+    while a section is configured.
+
+  Two departures from this task's wording, for the round's triage:
+  - **A configured section that is not enabled still sweeps**, in all three, as section 2's
+    handoff reads [`implementation.md`, "Operator lifecycle controls"](../../../docs/guidance/engineering/implementation.md#operator-lifecycle-controls):
+    pruning needs neither the payments service nor its key. "Disabled" here is a storefront with
+    no `[Settlement.arkhai_payments]` section.
+  - **With no section, the storefronts answer as each answers its other optional loops.** The VM
+    step answers `{"loop": "fee_quote_retention", "enabled": false}`, as its introduction
+    retention and chain probe do. Bare metal and API credits register no step, so the route
+    answers 404, as their custody loops, chain probe and payment reconciliation do. Making them
+    alike is a storefront-shell question, not this change's.
+
+  Outside the plan's file list: `retention_cycle` and `retention_preview` in the kit are renamed
+  `run_fee_quote_retention` and `preview_fee_quote_retention` and exported from the package
+  (correction note under 2.4). The API-credit `test_lifecycle_status.py` stand-in composition's
+  `_config` is renamed `settlement_config`, the real composition's field, which the sweep reads.
+- [x] 4.3 Extend each storefront's `test_migration_chain.py` with a later-migration test reaching
   the segment's migration by its ID, starting from the floor fixture's `ddl.sql` database
   ([`migration-chain-tests.md`](../../../docs/guidance/repository/migration-chain-tests.md)). Have
   each `test_store_open.py` cover the store if the storefront opens it. Add an
@@ -498,9 +536,45 @@ their tests:
   - a row is kept under the default.
 
   (Scenario "Quote evidence is kept by default".)
-- [ ] 4.4 Bump the three storefront packages' versions
+
+  Done, per storefront:
+  - **The chain.** Library integration over SQLite files:
+    `test_a_floor_database_gains_the_payments_kits_empty_fee_quote_table` starts from the
+    `ddl.sql` floor database. It finds `arkhai_payments_fee_quotes` among the applied IDs, the
+    table's columns and primary key, and no row. VM 31, bare metal 23, API credits 11 pass.
+  - **The store open.** Application integration: the real app and lifespan, through the typed
+    client. Each `test_store_open.py` configures a payments section that is not enabled, with a
+    60-second window, steps `fee-quote-retention`, and asserts `(deleted, window_seconds) == (0,
+    60)` and an unchanged schema (2 pass each).
+  - **The sweep.** Each `tests/integration/test_fee_quote_retention.py` records quotes through
+    `SQLiteFeeQuoteStore`, each deadline a day clear of the window's edge, then previews and
+    steps the sweep through the typed client. A quote past a 30-day window is pruned, and one
+    inside it kept; under the default every quote is kept. The level differs by storefront:
+    - **API credits:** application integration over the real app and lifespan, under a section
+      that is not enabled. A third case shows that with no section no step is composed and the
+      route answers 404 (3 pass).
+    - **Bare metal:** application integration over the recurring world's runtime and app.
+      `recurring_world` gains `payments_settings`, further keys of its payments section (2 pass).
+    - **VM:** through the typed client over the recurring world's publication harness. That
+      harness assembles the storefront's routers and admission, not its app factory or lifespan,
+      and the test installs the world's composition in the container as the lifespan would. The
+      lifespan's composition of the sweep is proven by the VM's `test_store_open.py` (2 pass).
+  - **The timer.** Unit and composition tests show the timer registered at a configured 1234
+    seconds while a section, even a disabled one, is configured, and absent without one:
+    - VM: `TestFeeQuoteRetentionLoop` in `test_loop_gate_wiring.py`, through startup and its
+      logged interval;
+    - API credits: `test_the_fee_quote_sweep_runs_at_its_configured_interval`, and the payments
+      case of `test_startup_registers_and_starts_every_loop`, in `test_server_composition.py`;
+    - bare metal: `test_the_fee_quote_sweep_runs_at_its_interval_while_a_payments_section_is_configured`
+      in `test_app_composition.py`, over the runtime composed from configuration files.
+    The VM's `test_lifecycle_advance_routes.py` lists the new loop and route.
+- [x] 4.4 Bump the three storefront packages' versions
   ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
-- [ ] 4.5 Verify:
+
+  Done: no further bump. Section 1 already bumped all three on this branch, VM 0.33.0 → 0.34.0,
+  bare metal 0.34.0 → 0.35.0 and API credits 0.25.0 → 0.26.0, each one minor step, which covers
+  this section's new loop and table. `make check-version-bumps` passes.
+- [x] 4.5 Verify:
   - each storefront's `test_migration_chain.py` and `test_store_open.py` pass (library
     integration over SQLite files);
   - the sweep cases pass (application integration through the typed client);
@@ -508,6 +582,53 @@ their tests:
 
   End-to-end: every lane starts each storefront through its migration phase, so every lane applies
   the segment. No scenario asserts the table, and none is owed.
+
+  Done:
+  - **Correction to the levels above.** `test_migration_chain.py` is library integration;
+    `test_store_open.py` is application integration in all three storefronts, the real app and
+    lifespan driven through the typed client. The VM's sweep cases run over the publication
+    harness, as 4.3 says, not over its app factory.
+  - **Suites.** Every suite in 4.3 passes. So do the storefronts' affected suites: VM 66, API
+    credits 166 unit plus `test_lifecycle_status.py`, and bare metal 159. `make -C
+    kit/arkhai-payments test` passed: mypy, the vectors, the generated models and 419 tests.
+  - **Test-before.** `change-workflow run test-before --test
+    domains/vms/storefront/tests/integration/test_migration_chain.py --at a6defd1a` failed there on
+    its assertion: the floor database applied no `arkhai_payments_fee_quotes`.
+  - **`change-workflow run pre-commit`.** `after-functional-change` and `pre-commit-functional`
+    passed, among them `check-packaging` and the whole `make test`, as did the change checks.
+    - The strict validation warned of duplicated task IDs 4.2 and 4.3: an edit of these notes
+      had left the unchecked lines beside the checked ones. Once they were removed, `make
+      check-tasks` and `scripts/openspec validate --strict` pass.
+    - `make check-repository`'s citation check failed only on its interpreter, as in sections 1
+      to 3, and passes with the workflow's Python.
+    - The history-wording, local-import, time-read and version-bump checks pass.
+  - The end-to-end paragraph above is confirmed.
+
+  Handoff:
+  - **Promotion owed at closeout.** `DEPLOYMENT_AND_CONFIG.md`'s "Migrations at startup" lists
+    each chain's later migrations, and needs `arkhai_payments_fee_quotes` in all three. The
+    operator handbook's lifecycle loops and routes, and the payments section's configuration
+    keys, need `fee_quote_retention` / `fee-quote-retention` and the two settings. The
+    fresh-context check named both; neither is in this section's file list.
+  - **The disabled-section reading** (4.2) stands from section 2; the triage confirms or
+    reverses it. Reversing it means building the sweep only for an enabled section in
+    `fee_quote_retention_sweep` and its callers, and the store-open tests then configure an
+    enabled section.
+  - **Declined from the fresh-context check.**
+    - Registering an always-present step in bare metal and API credits so the route answers
+      disabled, as the VM's does: each storefront keeps its own convention for optional loops
+      (4.2).
+    - Composing the API-credit startup test's payments case with an enabled section: the stand-in
+      reads only the section's retention, and an enabled `ArkhaiPaymentsConfig` needs the
+      service's URL and identity, which nothing there reads.
+  - **Seams.**
+    - The VM's publication harness does not install `container.resolved_settlement_composition`,
+      so its sweep cases set it.
+    - Bare metal's `recurring_world` gains `payments_settings`. The VM's gained `payments`, a
+      mapping of further section keys; bare metal's `payments` already names the fake payments
+      client.
+    - After a kit change, the storefront environments need `make lock` and each storefront's
+      `make reinit`; a stale wheel fails the import of the new names.
 
 ## 5. Prepare an approval once and send it through one path
 

@@ -25,6 +25,14 @@ from typing import Any
 
 from core_storefront.stage_log import stage_event
 from market_alkahest import ALKAHEST_CHAIN_PROBE_LOOP, ALKAHEST_CHAIN_PROBE_ROUTE
+from market_arkhai_payments import (
+    ARKHAI_PAYMENTS_CONFIG_KEY,
+    FEE_QUOTE_RETENTION_ROUTE,
+    FeeQuoteRetentionSweep,
+    fee_quote_retention_sweep,
+    preview_fee_quote_retention,
+    run_fee_quote_retention,
+)
 from market_capacity_publication import SiteProjectionState
 from market_contact_exchange_storefront import (
     INTRODUCTION_REKEY_ROUTE,
@@ -46,6 +54,7 @@ from market_storefront.lifecycle import (
     DEAL_SERVICING,
     DELIVERY_RECOVERY,
     enter_stage,
+    FEE_QUOTE_RETENTION,
     INTRODUCTION_REKEY,
     INTRODUCTION_RETENTION,
     NEGOTIATION_WATCHDOG,
@@ -260,6 +269,34 @@ async def introduction_rekey_preview() -> Mapping[str, Any]:
     return await rekey_preview(composition.rekey() if composition is not None else None)
 
 
+def fee_quote_sweep() -> FeeQuoteRetentionSweep | None:
+    """The sweep of the recorded fee quotes under the running payments section.
+
+    ``None`` before the storefront is composed or while it configures no
+    ``[Settlement.arkhai_payments]``; a section that is not enabled still gets
+    its sweep, since pruning needs neither the payments service nor its key.
+    """
+    composition = _container.resolved_settlement_composition
+    db = _container.resolved_sqlite_client
+    if composition is None or db is None:
+        return None
+    return fee_quote_retention_sweep(
+        composition.settlement_config.mechanism_config(ARKHAI_PAYMENTS_CONFIG_KEY),
+        db.db_path,
+    )
+
+
+async def fee_quote_retention_step() -> Mapping[str, Any]:
+    """Run one sweep of the recorded fee quotes now; answers disabled with no
+    payments section."""
+    return await run_fee_quote_retention(fee_quote_sweep())
+
+
+async def fee_quote_retention_preview() -> Mapping[str, Any]:
+    """How many recorded fee quotes the next sweep would delete, deleting none."""
+    return await preview_fee_quote_retention(fee_quote_sweep())
+
+
 async def alkahest_chain_probe_step() -> Mapping[str, Any]:
     """Probe each configured chain; answers disabled with no
     Alkahest section, since then there is no probe."""
@@ -306,6 +343,12 @@ def register_vm_lifecycle_steps() -> None:
         preview=introduction_rekey_preview,
     )
     register_step(
+        FEE_QUOTE_RETENTION,
+        route=FEE_QUOTE_RETENTION_ROUTE,
+        step=fee_quote_retention_step,
+        preview=fee_quote_retention_preview,
+    )
+    register_step(
         ALKAHEST_CHAIN_PROBE_LOOP,
         route=ALKAHEST_CHAIN_PROBE_ROUTE,
         step=alkahest_chain_probe_step,
@@ -350,6 +393,7 @@ def register_vm_loops(
     retention_interval_seconds: float | None = None,
     rekey_interval_seconds: float | None = None,
     alkahest_probe_interval_seconds: float | None = None,
+    fee_quote_retention_interval_seconds: float | None = None,
 ) -> dict[str, float]:
     """Register each loop's timer over its step, with its configured interval,
     and the capacity-event pollers' fan-out.
@@ -368,7 +412,11 @@ def register_vm_loops(
     chain probe only when
     ``alkahest_probe_interval_seconds`` is, which startup does while an
     Alkahest section is configured; the probe's first cycle runs as its timer
-    starts, since readiness reads every chain unprobed until it has run.
+    starts, since readiness reads every chain unprobed until it has run. The
+    fee-quote retention sweep is registered only when
+    ``fee_quote_retention_interval_seconds`` is given, which startup does while a
+    payments section is configured, enabled or not; its first cycle runs one
+    interval later, as the other sweeps' do.
     Publication gets a fresh wake each time,
     bound to the event loop its timer runs on. Returns each registered loop's
     interval, by loop name.
@@ -430,6 +478,16 @@ def register_vm_loops(
             preview=introduction_rekey_preview,
             interval_seconds=rekey_interval_seconds,
             initial_delay_seconds=rekey_interval_seconds,
+        )
+    if fee_quote_retention_interval_seconds is not None:
+        intervals[FEE_QUOTE_RETENTION] = fee_quote_retention_interval_seconds
+        register_loop(
+            FEE_QUOTE_RETENTION,
+            route=FEE_QUOTE_RETENTION_ROUTE,
+            step=fee_quote_retention_step,
+            preview=fee_quote_retention_preview,
+            interval_seconds=fee_quote_retention_interval_seconds,
+            initial_delay_seconds=fee_quote_retention_interval_seconds,
         )
     if alkahest_probe_interval_seconds is not None:
         intervals[ALKAHEST_CHAIN_PROBE_LOOP] = alkahest_probe_interval_seconds
