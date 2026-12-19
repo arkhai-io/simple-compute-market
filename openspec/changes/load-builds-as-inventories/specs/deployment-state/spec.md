@@ -120,7 +120,7 @@ member paths, MUST be refused.
 
 #### Scenario: An unchanged chart is packed twice
 
-- **WHEN** the declared packing build packs an unchanged chart twice
+- **WHEN** one packing image, named by its digest, packs an unchanged chart twice
 - **THEN** both packages have one SHA-256
 
 #### Scenario: A package stores a file Git ignores
@@ -346,15 +346,25 @@ release semver, the layout and the full source revision; a layout-2 record also 
 derived from, with its `dev-image` components dropped. Each wheel carries its version and
 SHA-256, each image its manifest digest, the chart its version and, in layout 1, the
 content digest of its packaged files or, in layout 2, its package's SHA-256, the binary its
-SHA-256, and a declared npm package its version and the SHA-512 of its tarball. It MUST NOT
-name a registry host, project or path; the record check refuses any field or URL its layout
-does not admit.
+SHA-256, and a declared npm package its version and the SHA-512 of its tarball. In layout
+2, every image's purl tag MUST carry `-dirty`, and the chart's version MUST be
+`<x.y.z>-dirty.g<rev9>`, exactly when the subject states `arkhai:uncommitted` = `true`,
+`<rev9>` being the first nine hex of `arkhai:source-revision`, and a committed document's
+chart version MUST NOT carry `-dirty`; a reader MUST refuse every other combination, in an
+inventory or a record. It MUST NOT name a registry host, project or path; the record check
+refuses any field or URL its layout does not admit.
 
 #### Scenario: A bill of materials names a registry
 
 - **WHEN** the release commit's bill of materials carries a purl with a `repository_url`
   or any URL but the repository's public vcs link
 - **THEN** the record check fails and names the component
+
+#### Scenario: A committed record names dirty artifacts
+
+- **WHEN** a layout-2 record states `arkhai:uncommitted` = `false` and names an image tagged
+  `<name>-<rev9>-dirty` or a chart versioned with `-dirty`
+- **THEN** the record check fails and names each such component
 
 #### Scenario: A product version is assigned
 

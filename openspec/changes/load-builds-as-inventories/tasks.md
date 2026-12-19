@@ -617,6 +617,29 @@ Files:
   - The release checks' `RELEASE_CHECKS` block at the top of the root Makefile is where
     `inventory` and `load` join for section 4's single stdout line (4.3, 4.6).
 
+  Returned to design by round 1's triage (`reviews/35-implementation.triage.md`), on the
+  owner's word: the layout reader, the record transform, the content digest and the
+  package member checks become a tool wheel in this change, published alongside the
+  other tool wheels, public but no part of the marketplace inventory, and shareable
+  locally across repositories before it is published, so that the other adopters of the
+  layout import one reader rather than reimplement it. Planned as it stood, sections 3
+  and 4 would change `release_bom.py` and the wheel would then move and test it again.
+  Owed by the redesigned plan, with what the design settles for the wheel:
+  - 79.1 / 80 / 81: a committed document's chart version carrying `-dirty` at all is
+    refused, and tests refuse a committed document naming a dirty image tag or a dirty
+    chart version, as an inventory and through `check-release-record`;
+    `published-packages.md`'s "Layout 2" states the rule once the reader holds it (D11,
+    "Layout 2");
+  - 35 F1: `fullmatch` in the reader's field validator and its purl check, with refusals
+    of a trailing newline on `arkhai:inventory`, a hash and a purl;
+  - 35 F2: a refused `check-release-versions` names, on one more stderr line, every tag
+    it compared, tested over one matching and one conflicting record;
+  - O1: the timestamp read from one root file, as `.python-version` is, by every
+    Makefile that runs `uv build` and by `check-build-requirements` (a D5 amendment);
+  - O3: layout 2 stated whole in the documents; layout 1 described on this branch only by
+    a pointer to `published-packages.md` at `marketplace-v0.5.0`; the layout-1 reader kept
+    in this repository, out of the wheel, for the version check.
+
 ## 3. The chart packed by the declared build, and the build a load records
 
 Delivers R5's packing and R2's dirty marking. It implements:
@@ -809,7 +832,9 @@ Files:
     chart version untouched;
   - "A clean revision is loaded twice": only the binary, and an uncommitted build's
     changed wheels, are deleted and replaced;
-  - a stage run alone resuming a recorded load.
+  - a stage run alone resuming a recorded load;
+  - each `<rev9>[-dirty]` the stages write taken from the build record's source revision
+    and dirty state, clean and dirty (79.1 / 80 / 81, D4).
 - [ ] 4.2 `make inventory` (D2, R3):
   - it takes `INVENTORY_BUCKET`, and refuses one differing from the record's;
   - it writes the layout-2 inventory from the record alone, using 2.1's writer, and
@@ -886,6 +911,9 @@ Files:
       come only from this repository and need no cloud state (D11).
   - `published-packages.md`:
     - its definitions, by this repository's record;
+    - that a deployer derives the wheels' and the binary's `<rev9>[-dirty]` store
+      versions from the inventory's `arkhai:source-revision` and `arkhai:uncommitted`,
+      and holds their bytes to each component's SHA-256 (79.1 / 80 / 81, D11);
     - that the packing image's digest is the deployer's and never committed (D1);
     - "What a release comprises": the load in place of `build-candidate`.
   - `images.md`: the wheelhouse label's check in `load-build` (D10).
@@ -1003,7 +1031,11 @@ change to implementation.
   `openspec/specs/README.md` is unchanged. Run `make check-spec-index
   CHANGE=load-builds-as-inventories`, and complete the design promotion record below.
 - [ ] 5.10 **Guidance placement.** Read each guidance section sections 1–4 wrote against
-  the layer test. Run `make check-guidance`.
+  the layer test. Among them, `helm-charts.md`'s "Every chart takes pod labels": its
+  neutral rule moves to a new section of `docs/guidance/engineering/helm.md`, and the
+  repository's instance — the value names, the colliding selector key,
+  `test_pod_labels.py` — stays in `helm-charts.md`, citing it (O2 of round 1's triage).
+  Run `make check-guidance`.
 - [ ] 5.11 **Documentation citations.** Run `make check-doc-citations
   CHANGE=load-builds-as-inventories` and resolve every match. Then run `change-workflow
   openspec validate load-builds-as-inventories --strict`.

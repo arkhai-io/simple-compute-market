@@ -55,7 +55,8 @@ What the design found in the tree, measured at `97f39de5e`:
 **Goals.** One `make load` stores every declared artifact in the repository for its kind,
 writes the build's inventory once to the inventory store, and prints its digest; an
 edited tree's build is marked in every name it owns and in its inventory; the chart packs
-to identical bytes, so it is identified by its package's SHA-256; `check-release-bom`
+to identical bytes under one packing image, named by its digest, so it is identified by
+its package's SHA-256; `check-release-bom`
 holds a layout-2 record to the declaration offline; every chart takes a pod-labels value.
 
 **Non-goals.** What a deployer does with a load: deploying, promoting, copying a build
@@ -100,8 +101,9 @@ the package's SHA-256. The build is Helm at upstream commit `7dd2eb88`, which ca
 When an official Helm release carries #32670's change, the image is rebuilt from it and
 `helm-build.json` moves to it.
 
-The chart's identity is its package's SHA-256, a `hashes` entry, which is also its OCI
-layer digest in `<prefix>-helm`: the store, the inventory, a deployer's check and
+One packing image, named by its digest, packs an unchanged chart to one package; two
+images reporting the same build need not (Risks). The chart's identity is its package's
+SHA-256, a `hashes` entry, which is also its OCI layer digest in `<prefix>-helm`: the store, the inventory, a deployer's check and
 promotion's byte comparison agree on one digest. `make pack-chart HELM_PACK_IMAGE=` runs
 the same packing for a developer outside a load. `make dist-helm`'s host packing and
 `release_bom.package_chart`'s host-Helm packing are retired with their refusal of a host
@@ -156,6 +158,9 @@ Decided by the owner, relayed by the coordinator ("make release-bom is optional"
 | `load-charts` | `<prefix>-helm`, OCI: the chart at its version, or `<x.y.z>-dirty.g<rev9>` |
 | `load-cli` | `<prefix>-cli`, generic: package `market`, version `<rev9>[-dirty]` |
 | `inventory` | `INVENTORY_BUCKET`: the inventory, written once (D2) |
+
+Every `<rev9>` and `-dirty` a stage writes is the build record's: `<rev9>` the first nine
+hex of its `source-revision`, and `-dirty` exactly when its `uncommitted` is `true`.
 
 `load-build` runs `make dist`, the version check (D12) on the wheelhouse and on the chart
 it packs (D1), builds the binary and every declared image and development image from the
@@ -294,7 +299,17 @@ record's package SHA-256. Its subject is the package `PACKAGE=` names — the lo
 or, with `TAG=`, that tag's record; it never packs. `make check-release-record TAG=` and
 `make check-release-bom BOM=` accept a layout-2 record and refuse an inventory (its subject
 has no version), `arkhai:uncommitted` = `true`, a `dev-image` component, and a missing or
-malformed `arkhai:inventory` (`sha256:<64 hex>`). `check-release-bom` holds the record to
+malformed `arkhai:inventory` (`sha256:<64 hex>`). The reader holds every dirty name a
+layout-2 document states to its `arkhai:uncommitted`, in an inventory or a record: an
+image's tag carries `-dirty` and the chart's version is `<x.y.z>-dirty.g<rev9>` exactly
+when it is `true`, `<rev9>` the first nine hex of `arkhai:source-revision`, and a
+committed document's chart version carries no `-dirty` at all; every other combination is
+refused, so a record stating `false` while naming a dirty artifact is never cut. The
+wheels' and the binary's components state no `<rev9>[-dirty]` name: that is only their
+version in the generic stores, which the load derives from the build record's source
+revision and dirty state (D4), and a deployer from the inventory's
+`arkhai:source-revision` and `arkhai:uncommitted`, holding the bytes to each component's
+SHA-256. `check-release-bom` holds the record to
 the declaration at the record's own `arkhai:source-revision`, read through git, and
 refuses offline when the checkout lacks that commit, naming the fetch. Neither fetches the
 inventory `arkhai:inventory` names. `make chart-content-digest PACKAGE=` serves layout-1
@@ -472,6 +487,10 @@ Different:
   uncommitted build;
 - a chart's identity is its package's SHA-256, a `hashes` entry, in place of
   `arkhai:content-digest`; an uncommitted chart's version is `<x.y.z>-dirty.g<rev9>`;
+- the dirty names follow `arkhai:uncommitted` exactly: `-dirty` on every image's tag and
+  `<x.y.z>-dirty.g<rev9>` as the chart's version when it is `true`, with `<rev9>` the
+  first nine hex of `arkhai:source-revision`, and no `-dirty` in either when it is
+  `false`; a reader refuses every other combination (D11);
 - two kinds are added, `dev-image` and `file`.
 
 | Kind | `type` | Keys | Version | Identity |
@@ -518,8 +537,13 @@ deployer applies it (D3).
 ## Risks / Trade-offs
 
 - **The packing rests on a supplied digest.** The repository checks only what the image
-  reports (D1); an image reporting the declared build with other code would pass. The
-  deployer owns the image, and validation records the digest that packed.
+  reports (D1); an image reporting the declared build with other code would pass, and
+  may pack other bytes. A load through such a second image pushes them under an
+  unchanged, unreleased chart version to `<prefix>-helm`, overwriting the chart an
+  earlier load stored there; a released version is refused by the version check, which
+  holds the package's SHA-256 to every layout-2 record. Preventing a second image that
+  reports the same build is the deployer's, who supplies one image by digest; validation
+  records the digest that packed.
 - **Two Helms.** `.helm-version`'s official Helm renders and tests; the packing build
   packs. A chart change that renders under one and packs differently under the other is
   caught only at validation.
