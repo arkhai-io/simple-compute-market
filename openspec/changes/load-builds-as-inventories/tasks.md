@@ -2,21 +2,19 @@
 
 ## Readiness
 
-Drafted 2026-12-19 against `design.md` (D1–D17) as design review 24's triage left it.
-This plan is not yet ready for implementation. Planning returned the change to design
-on two questions, recorded in `design.md`'s "Open Questions":
-
-- **Q1:** the exit contract, which `make` cannot deliver as D11 states it;
-- **Q2:** which step makes the first real load.
-
-The tasks that depend on them, 2.8, 4.6 and 4.9, name the question and prescribe no
-answer. Planning completes them once design settles both.
+Planned 2026-12-19 against `design.md` (D1–D17), as design review 24's triage left it
+and as the owner settled planning's two questions without another design review: the
+exit contract `make` can deliver, and the first real load as the load section's last
+task (D11, D15). The owner also took up the refusal of a chart version spanning both
+layouts (D11).
 
 - **External inputs, ready.** The packing image is published, and the deployer supplies
   it as `HELM_PACK_IMAGE`. The wheels repository and the inventory bucket exist.
 - **Gate.** A load into a real environment is an external mutation. It runs only under a
-  session mode the owner grants, with the parameters the coordinator supplies, and never
-  into pre-production or production.
+  session mode the owner grants, never into pre-production or production. Its parameters
+  (the destination and `HELM_PACK_IMAGE`) are supplied in the running session's
+  environment by the coordinator, and are never written into this change's files, tasks,
+  evidence or commits (D15).
 - **Protected paths.** None of these tasks writes a protected path.
 
 ## 1. Every chart takes a pod-labels value
@@ -161,7 +159,10 @@ Files:
   - a layout-2 record whose SHA-256 matches passes;
   - each existing wheel scenario passes over a layout-2 record too;
   - "The check runs at the cut" passes over a layout-2 tag;
-  - no subject named is refused, per 2.8.
+  - "A chart version spans both layouts": with `TAG=` naming a layout-2 record, a
+    layout-1 record of the same chart version is refused, naming the chart, the version
+    and the record, and saying to bump the chart (D11);
+  - a bare run, naming no subject, is refused (2.8).
 - [ ] 2.4 Until section 4 removes it, `load_candidate.py` keeps the load working on the
   check's new subject. It runs `make dist-helm` before the version check and passes that
   package as `PACKAGE=`, since every record a checkout holds today is layout 1. Its unit
@@ -203,12 +204,14 @@ Files:
   already cut (D11). Unit tests in `test_chart_content_digest.py` cover a fixed package's
   digest and a refused package.
 - [ ] 2.8 The exit contract of `check-release-bom`, `check-release-versions`,
-  `check-release-record` and `chart-content-digest`, as design settles Q1 ("Open
-  Questions"). `make inventory`'s is section 4's. Unit tests assert the statuses and
-  streams of each script and of each `make` target:
-  - success, with one `OK:` line;
-  - a refusal, on stderr;
-  - a bare run ("A check is run bare").
+  `check-release-record` and `chart-content-digest` (D11). Each exits 0 with exactly one
+  `OK:` line on stdout, or non-zero with every refusal on stderr. Run bare, each refuses,
+  saying what it needs, and changes nothing. `make inventory`'s is section 4's. A test in
+  `scripts/tests/` runs each `make` target and asserts:
+  - on success, exit 0 and one stdout line beginning `OK:`;
+  - on a refusal, a non-zero exit, nothing on stdout, and the refusal on stderr;
+  - on a bare run, a non-zero exit, stderr naming the missing parameter, and no file
+    changed ("A check is run bare").
 - [ ] 2.9 Every Makefile that runs `uv build` exports `SOURCE_DATE_EPOCH=1580601600`
   (D5). `check_build_requirements.py` refuses a Makefile running `uv build` without it,
   or with another value, naming the Makefile ("A Makefile builds a wheel without the
@@ -224,7 +227,9 @@ Files:
     - the record transform, stated exactly for an outside producer (D3);
     - `check-release-bom`'s declaration rule.
   - `package-versions.md`, "The version check": the subject as `PACKAGE=` or `TAG=`, the
-    identity per layout, and that the check never packs.
+    identity per layout, the refusal of a chart version spanning both layouts, and that
+    the check never packs.
+  - `published-packages.md`, "The release record": the checks' exit contract (D11).
   - `python-version.md`, "Build requirements": the declared `SOURCE_DATE_EPOCH` beside
     the backend pin, and why its value is Hatchling's own default (D5).
   - `packaging-checks.md`, "Checks": `check-build-requirements`' timestamp rule.
@@ -425,7 +430,7 @@ Files:
   Unit tests in `test_load_stages.py`, through the runner seam:
   - each store's exact commands, clean and dirty;
   - "A stage runs after the build moved";
-  - "A stage runs against another destination" (its status as Q1 settles it);
+  - "A stage runs against another destination", exiting non-zero;
   - the bare tags moved on a dirty load;
   - "An uncommitted build of a commit whose clean build is loaded": the clean names and
     chart version untouched;
@@ -481,8 +486,9 @@ Files:
   `inventory`, where it named the push targets and `load-candidate` (D14). Its unit tests
   in `test_check_release_components.py` cover a stage that lists a component itself,
   which is refused and named ("A publish target names its own list").
-- [ ] 4.6 `make inventory`'s exit contract, as design settles Q1. A unit test asserts its
-  statuses and streams for success, a refusal and a bare run.
+- [ ] 4.6 `make inventory`'s exit contract (D11): exit 0 with exactly one `OK:` line on
+  stdout, or non-zero with every refusal on stderr, a bare run refusing and changing
+  nothing. 2.8's test covers it, for success, a refusal and a bare run.
 - [ ] 4.7 Documentation, beside the behaviour (R7):
   - `docs/release-handbook.md`, in "The release", "Loading a release candidate", "The
     deployment's part", and "Running the lanes on a release candidate's images":
@@ -527,8 +533,22 @@ Files:
   End-to-end: no pipeline scenario runs `make load`, and none can be owed: a load is an
   external mutation. The pipeline's lanes, which build through `build-dev`, are
   regression evidence for the removals.
-- [ ] 4.9 The first real load into dev, under the gate in "Readiness", wherever design's
-  answer to Q2 places it. Until then, no task makes a real load.
+- [ ] 4.9 The first real load into dev (D15), after 4.8 passes, under the gate in
+  "Readiness":
+  - If the session has not been granted the mode, or its environment lacks the
+    parameters, it stops and says so; it never asks for the values in a file.
+  - It runs `make load` on a clean tree at the section's commit, its parameters read
+    from the environment alone.
+  - It records in this task's notes only:
+    - the `OK:` line;
+    - the inventory read back by its object name, hashing to the digest the line names;
+    - the packing image's digest beside the chart package's SHA-256 (D1).
+
+  The notes name no project, location, prefix, bucket, image reference or principal.
+  The load is accepted on its own run's effects (`operational-commands.md`, "An
+  operational command is accepted on its own run's effects"), and the round's review and
+  validation read what it recorded. A failed load is diagnosed like any failure, and
+  stops the section.
 
 ## 5. Closeout
 
@@ -579,7 +599,8 @@ change to implementation.
     the load;
   - the `helm` kind's release of the bumped charts;
   - `tests.yml`'s job `test · test-deployment-packaging`, owed by section 3;
-  - the first real load as Q2 places it.
+  - 4.9's first real load: its `OK:` line, and the packing image's digest beside the
+    chart package's SHA-256.
 
   Or record an explicit blocker naming its cause.
 - [ ] 5.9 **Promotion.** Confirm each destination the proposal's "Knowledge to promote"

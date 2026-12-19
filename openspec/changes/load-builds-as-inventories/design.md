@@ -298,8 +298,20 @@ malformed `arkhai:inventory` (`sha256:<64 hex>`). `check-release-bom` holds the 
 the declaration at the record's own `arkhai:source-revision`, read through git, and
 refuses offline when the checkout lacks that commit, naming the fetch. Neither fetches the
 inventory `arkhai:inventory` names. `make chart-content-digest PACKAGE=` serves layout-1
-records. Each of these, and `make inventory`, exits 0 with one `OK:` line on stdout, 1 with
-every refusal on stderr, and 2 on a bare run.
+records. Each of these, and `make inventory`, exits 0 with one `OK:` line on stdout, or
+non-zero with every refusal on stderr; run bare, each refuses, saying what it needs, and
+changes nothing (`operational-commands.md`, "A repository offers its consumers commands,
+not internals"). GNU make exits 2 whenever a recipe fails, whatever status the recipe
+returned, so through `make` no command can tell a refusal from a bare run by its status,
+and the contract promises none. The deployer trusts the `OK:` line only with exit 0, and
+treats any other exit as a failed load.
+
+With `TAG=` naming a layout-2 record, the chart is held to a layout-1 record of the same
+version by nothing the check can compute: the record holds the package's SHA-256, the
+layout-1 record a content digest, and the check never fetches the package. That pair is
+refused, naming the chart, the version and the layout-1 record, and telling the user to
+bump the chart. It arises only when a chart version spans both layouts, which this
+change's own chart bump (D13) prevents for every layout-2 record it makes.
 
 Release facts come only from this repository — its `releases/<semver>` branches and their
 records — and never need cloud state, as the owner stated for R5: whether a chart's
@@ -308,7 +320,11 @@ otherwise only on a deployer's report of a refusal (`versioning.md`).
 
 Rejected: reading layout 2 only, which leaves `marketplace-v0.4.0` and `v0.5.0` unguarded;
 `check-release-bom` reading the checkout's own declaration, whose verdict would follow
-whatever commit the checkout holds.
+whatever commit the checkout holds. For the exit contract, settled by the owner on
+planning's question: keeping 1 and 2 on the scripts while the targets promise only 0 and
+non-zero, which offers a script path as the interface; and a second entry point beside
+`make` keeping the three statuses. The spanning pair's refusal is the coordinator's,
+taken up by the owner.
 
 ### D12 — The version check runs on every load
 
@@ -377,8 +393,18 @@ Two rounds of two sessions each, each round reviewed before the next:
   type and metadata, `make load`'s single-line stdout and its test, the removals, and the
   handbook's and terms' text.
 
-Validation then includes the first real load into dev, under a session mode the owner
-grants, never into pre-production or production.
+The first real load into dev is the last task of round 2's second session: that
+implementation session runs `make load` under a session mode the owner grants, never into
+pre-production or production. The load's parameters, its destination and
+`HELM_PACK_IMAGE`, are supplied in the running session's environment by the coordinator
+when the owner grants the mode, and are never written into this change's files, tasks,
+evidence or commits. The session records only the `OK:` line, the inventory read back by
+its name, and the packing image's digest beside the chart package's SHA-256 (D1). The load
+is accepted on its own run's effects (`operational-commands.md`), and the round's review
+and validation read what it recorded; the coordinator reports the `OK:` line on to the
+deployer. Settled by the owner on planning's question, with the coordinator's condition.
+Rejected: an evidence kind making a load, which makes every validation an external
+mutation; a load the owner makes in a detour outside the plan.
 
 ### D16 — CI tests the packing path with public Helm, and no CI step proves determinism
 
@@ -509,73 +535,9 @@ deployer applies it (D3).
 
 ## Open Questions
 
-The packing image's reference is a parameter the deployer supplies, and an official Helm
-release carrying #32670 moves `helm-build.json` when one exists (D1). Planning, on
-2026-12-19, found two questions the design does not answer; the change is not planned
-until they are settled.
-
-### Q1 — The exit contract cannot be met through `make`
-
-D11 and R4 give each release check, and `make inventory`, exit 1 for a refusal and 2 for a
-bare run. The delta's "A release check is an offline command with one exit contract"
-holds `make check-release-bom BOM=`, `make check-release-versions`, `make
-check-release-record TAG=`, `make chart-content-digest PACKAGE=` and `make inventory` to
-it, and its scenario "A check is run bare" says the command exits 2. "A load stores a
-build and its inventory"'s scenario "A stage runs against another destination" says a
-refusing stage exits 1.
-
-GNU make exits 2 whenever a recipe fails, whatever status the recipe returned. Under GNU
-Make 4.4.1, a recipe exiting 1, or 3, makes `make` exit 2. Through `make`, then, a
-refusal and a bare run both exit 2, and no target can exit 1. The commands are the
-interface (`operational-commands.md`, "A repository offers its consumers commands, not
-internals"), so the statuses a script returns behind its target reach no consumer.
-
-- **(a) The contract `operational-commands.md` states.** Exit 0 with one `OK:` line on
-  stdout, or non-zero with every refusal on stderr. A bare run refuses, saying what it
-  needs, and changes nothing. The scripts behind the targets may still exit 2 for their
-  usage, but the interface does not promise it.
-- **(b) Two contracts.** The scripts keep 0, 1 and 2, and the targets promise 0 and
-  non-zero. A consumer wanting the split must call a script path, which the same rule
-  rules out.
-- **(c) A second entry point** other than `make` for the checks, one that keeps the three
-  statuses beside the Makefile.
-
-Planning recommends (a): it is the engineering guidance's contract, `make` delivers it,
-and no consumer in the design needs to tell a bare run from a refusal by its status. It
-changes:
-
-- D11's last sentence;
-- R4's "The exit contract";
-- the requirement "A release check is an offline command with one exit contract", and
-  its scenario "A check is run bare" (the command exits non-zero, says what it needs, and
-  changes nothing);
-- the scenario "A stage runs against another destination" ("exits 1" becomes "exits
-  non-zero").
-
-The decision is confined to the wording of one requirement and one scenario of another,
-a criterion of `change-workflow`'s CW-q3dm, so planning recommends the owner waive
-another design review for it.
-
-### Q2 — No step makes the first real load
-
-D15 says validation includes the first real load into dev, under a session mode the owner
-grants. No evidence kind this repository declares makes a load. The kinds are
-`pipeline`, `ci`, `local` and `helm` (`.agents/evidence/`), and validation makes only the
-evidence its kinds gather, so as written no step makes the load.
-
-- **(a) The load's section makes it, in its last task.** Its implementation session runs
-  `make load` into dev under a session mode the owner grants, with the parameters the
-  coordinator supplies. It records the `OK:` line, the inventory read back by its name,
-  and the packing image's digest beside the chart package's SHA-256 (D1). It names no
-  project, location, prefix, bucket or image reference. The load is accepted on its own
-  run's effects (`operational-commands.md`, "An operational command is accepted on its
-  own run's effects"), and the round's review and validation read what it recorded.
-- **(b) A `load` evidence kind**, which the owner declares, so every validation of the
-  change makes a load into dev. Every validation is then an external mutation.
-- **(c) The owner makes the load in a detour** after the round's validation, outside the
-  plan.
-
-Planning recommends (a): an implementation session can make it, and the record precedes
-the round's review. No criterion of CW-q3dm holds, since the question moves where a
-decision's evidence is made, so planning makes no waiver recommendation; whether to
-waive another review is the owner's call.
+None. The packing image's reference is a parameter the deployer supplies, and an official
+Helm release carrying #32670 moves `helm-build.json` when one exists (D1). Planning, on
+2026-12-19, raised two questions, which the owner settled without another design review:
+the exit contract `make` can deliver (D11) and the step that makes the first real load
+(D15). With them, the owner took up the coordinator's refusal of a chart version spanning
+both layouts (D11).

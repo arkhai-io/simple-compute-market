@@ -55,7 +55,7 @@ stderr, and it MUST exit non-zero when any step refuses.
 
 - **WHEN** a stage or `make inventory` runs with a destination parameter other than the
   one the build record holds
-- **THEN** it uploads nothing, names the parameter and both values, and exits 1
+- **THEN** it uploads nothing, names the parameter and both values, and exits non-zero
 
 #### Scenario: A clean revision is loaded twice
 
@@ -67,7 +67,7 @@ stderr, and it MUST exit non-zero when any step refuses.
 #### Scenario: The inventory is written before every push
 
 - **WHEN** `make inventory` runs and the build record has an artifact with no pushed digest
-- **THEN** no inventory is written, and the command names the artifact and exits 1
+- **THEN** no inventory is written, and the command names the artifact and exits non-zero
 
 #### Scenario: The load's output is read by a script
 
@@ -132,7 +132,8 @@ member paths, MUST be refused.
 
 `make check-release-bom BOM=`, `make check-release-versions`, `make check-release-record
 TAG=`, `make chart-content-digest PACKAGE=` and `make inventory` MUST each exit 0 with one
-line beginning `OK:` on stdout, 1 with every refusal on stderr, and 2 on a bare run.
+line beginning `OK:` on stdout, or non-zero with every refusal on stderr; run bare, each
+MUST refuse, saying what it needs, and change nothing.
 `check-release-bom` MUST read layouts 1 and 2, hold a record to the declaration at the
 record's own `arkhai:source-revision`, refusing offline when the checkout lacks that commit
 and naming the fetch, and MUST refuse an inventory, a record with `arkhai:uncommitted` =
@@ -142,17 +143,17 @@ None of these checks reads a store or needs credentials.
 #### Scenario: An inventory is offered as a record
 
 - **WHEN** `check-release-bom` reads a layout-2 document whose subject has no version
-- **THEN** it exits 1 and says the document is an inventory, not a record
+- **THEN** it exits non-zero and says the document is an inventory, not a record
 
 #### Scenario: A record's source revision is not in the checkout
 
 - **WHEN** `check-release-bom` reads a record whose source revision the checkout lacks
-- **THEN** it exits 1, names the commit and the fetch, and reads no store
+- **THEN** it exits non-zero, names the commit and the fetch, and reads no store
 
 #### Scenario: A check is run bare
 
 - **WHEN** `make check-release-bom` runs with no `BOM`
-- **THEN** it exits 2 and changes nothing
+- **THEN** it exits non-zero, says it needs `BOM`, and changes nothing
 
 ### Requirement: Every chart takes a pod-labels value
 
@@ -253,7 +254,9 @@ tag carrying one, except the tag being checked, in layout 1 or 2, and refuse a l
 does not know. It MUST refuse a wheel whose distribution and version an earlier record
 names with a different SHA-256, and a chart whose version an earlier record names with
 another identity: a layout-1 record's content digest, computed over the package's files, or
-a layout-2 record's package SHA-256. Its subject is the chart package `PACKAGE=` names,
+a layout-2 record's package SHA-256. A layout-2 record as its subject MUST be refused
+against a layout-1 record naming the same chart version, telling the user to bump the
+chart, since the check cannot compute the content digest offline from a record. Its subject is the chart package `PACKAGE=` names,
 with the wheelhouse, or with `TAG=` that tag's own bill of materials; it MUST NOT pack a
 chart or need a build at the cut. A load MUST run it on every build, committed or not, over
 the package it stores. With no other bill of materials it MUST pass and say so. It
@@ -277,6 +280,13 @@ store.
 - **WHEN** the packaged chart has a layout-1 record's version and a different content
   digest, or a layout-2 record's version and a different SHA-256
 - **THEN** the check fails and names the chart
+
+#### Scenario: A chart version spans both layouts
+
+- **WHEN** the check runs with `TAG=` on a layout-2 record whose chart version a layout-1
+  record also names
+- **THEN** the check fails, names the chart, the version and the layout-1 record, and says
+  to bump the chart
 
 #### Scenario: The check runs at the cut
 

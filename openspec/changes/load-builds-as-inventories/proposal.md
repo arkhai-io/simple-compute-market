@@ -129,7 +129,11 @@ deployer applies that transform; this repository offers no command for it (D3).
 - **`make check-release-record TAG=`** accepts a layout-2 record.
 - **`make chart-content-digest PACKAGE=`** serves layout-1 records only.
 - **The exit contract.** Each of these, and `make inventory`, exits 0 with one `OK:` line on
-  stdout, 1 with every refusal on stderr, and 2 on a bare run.
+  stdout, or non-zero with every refusal on stderr. Run bare, each refuses, saying what it
+  needs, and changes nothing.
+- **A chart version spans both layouts.** With `TAG=` naming a layout-2 record, a layout-1
+  record of the same chart version is refused, telling the user to bump the chart: offline,
+  the check cannot compute a content digest from a record.
 - Layout 1's content digest stays readable for the records already cut.
 
 ### R5. Deterministic packing under a declared build
