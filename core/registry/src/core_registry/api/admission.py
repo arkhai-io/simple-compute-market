@@ -258,25 +258,59 @@ def admit_write(admitted: Admitted, request: Request, db: Session, *, accounts: 
     account = admitted.account
     if not settings.require_write_api_key:
         return _admit(admitted, request, WriteAdmission(granted_by="open", account=account))
-    authorization = request.headers.get("Authorization", "")
-    if authorization.startswith("Bearer "):
-        raw = authorization.removeprefix("Bearer ").strip()
-        row = find_api_key(db, raw) if raw else None
-        if row is None:
-            _refuse(admitted, request, "unknown_key", None)
-            raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-        key = WriteKey(id=row.id, name=row.name)
-        if row.revoked_at is not None:
-            _refuse(admitted, request, "revoked_key", key)
-            raise HTTPException(status_code=401, detail="Invalid or revoked API key")
-        if row.scope != "write":
-            _refuse(admitted, request, "read_scoped_key", key)
-            raise HTTPException(status_code=403, detail="Write access requires a write-scoped API key")
-        return _admit(admitted, request, WriteAdmission(granted_by="write_key", account=account, key=key))
+    raw = presented_key(request)
+    if raw is not None:
+        return judge_key(admitted, request, db, raw)
     if accounts and account is not None:
         return _admit(admitted, request, WriteAdmission(granted_by="account", account=account))
     _refuse(admitted, request, "no_grant", None)
     raise AdmissionRequired(("write_key", "account") if accounts else ("write_key",))
+
+
+def presented_key(request: Request) -> str | None:
+    """The key a request presents as ``Authorization: Bearer``, or ``None`` when it
+    presents none: a header of another scheme sends no key, as the read gate reads
+    it."""
+
+    authorization = request.headers.get("Authorization", "")
+    if not authorization.startswith("Bearer "):
+        return None
+    return authorization.removeprefix("Bearer ").strip()
+
+
+def judge_key(admitted: Admitted, request: Request, db: Session, raw: str) -> WriteAdmission:
+    """Judge a presented key by the write rule, and record the judgement.
+
+    A valid write-scoped key is granted, naming it; an unknown or revoked key is
+    refused 401 and a read-scoped one 403. A revoked key and an unknown one are
+    answered alike, after the same one query, so a caller cannot tell them apart;
+    only the recorded judgement names the revoked key. The judgement names a key
+    by its id and name, never its secret or hash.
+    """
+
+    row = find_api_key(db, raw) if raw else None
+    if row is None:
+        _refuse(admitted, request, "unknown_key", None)
+        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+    key = WriteKey(id=row.id, name=row.name)
+    if row.revoked_at is not None:
+        _refuse(admitted, request, "revoked_key", key)
+        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+    if row.scope != "write":
+        _refuse(admitted, request, "read_scoped_key", key)
+        raise HTTPException(status_code=403, detail="Write access requires a write-scoped API key")
+    return _admit(admitted, request, WriteAdmission(granted_by="write_key", account=admitted.account, key=key))
+
+
+def refuse_missing_key(admitted: Admitted, request: Request) -> HTTPException:
+    """Record a request that needed a key and presented none, and give its 401.
+
+    Recorded as ``no_grant``, the refusal of a request presenting no grant, so the
+    registry's write attribution logs it as it logs any gated write without one.
+    """
+
+    _refuse(admitted, request, "no_grant", None)
+    return HTTPException(status_code=401, detail="A bearer key is required")
 
 
 def _record(

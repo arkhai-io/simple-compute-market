@@ -38,7 +38,7 @@ DESCRIPTOR_OPERATION = "registry.descriptor.read"
 def request_route(method: str, path: str) -> tuple[str, str | None]:
     """The operation a registry route binds, and the object it acts on, or
     ``None`` for an operation with no target: a publication, a collection read,
-    validation, and the singleton reads."""
+    validation, the write-access check, and the singleton reads."""
 
     parts = [part for part in path.split("/") if part]
     method = method.upper()
@@ -48,6 +48,8 @@ def request_route(method: str, path: str) -> tuple[str, str | None]:
         return "system.stats.read", None
     if path == "/api/v1/listings/validate-publish":
         return "listing.validate", None
+    if path == "/api/v1/write-access/check":
+        return "write_access.check", None
     if path == "/filter-spec":
         return "filter.get", None
     if path == "/rfqs/filter-spec":

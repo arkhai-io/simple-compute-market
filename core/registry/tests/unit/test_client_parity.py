@@ -76,3 +76,9 @@ def test_registry_clients_keep_admin_method_parity() -> None:
         assert inspect.signature(getattr(RegistryClient, name)) == inspect.signature(
             getattr(SyncRegistryClient, name)
         ), name
+
+
+def test_registry_clients_keep_write_access_check_parity() -> None:
+    assert inspect.signature(RegistryClient.check_write_access) == inspect.signature(
+        SyncRegistryClient.check_write_access
+    )

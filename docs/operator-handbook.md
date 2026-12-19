@@ -1621,7 +1621,10 @@ serves equally; the queries ignore the prefix Compose adds.
    signing with it. A key matching no stored key logs `unknown_key`, and a read-scoped
    key on a write `read_scoped_key`, both at WARNING; a gated write presenting no
    grant logs `no_grant` at INFO, usually a storefront without its key or a buyer not
-   signed in. A registry with the setting off judges no key, so it refuses none.
+   signed in. A registry with the setting off judges no write's key, so it refuses
+   none; a write-access check, `POST /api/v1/write-access/check`, judges the key it
+   presents in either mode, writing nothing, and logs its line, operation
+   `write_access.check`, as a write's, a check presenting no key `no_grant` with 401.
 
 The answer lasts only as long as the deployment keeps the registry's logs. The
 kubelet rotates a container's log, and `kubectl logs` reads only its newest file,
@@ -1637,8 +1640,9 @@ its key never judged. A retry a route runs again, such as a publisher rotation's
 writes its own line with `exact_retry` true, naming the key it presented, though the
 first attempt applied the write (item 2). A registry stopped between a write's commit
 and its answer leaves no line for it, and the listing's stored evidence still names its
-principal and request ID. On an open registry every line reads `granted_by` `open`
-and names no key, leaving the principal as the attribution.
+principal and request ID. On an open registry every write's line reads `granted_by`
+`open` and names no key, leaving the principal as the attribution; a write-access
+check's line names the key it judged.
 
 ## RFQs on a registry
 

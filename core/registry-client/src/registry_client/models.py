@@ -890,6 +890,28 @@ class RfqAdministratorView:
 
 
 @dataclass
+class WriteAccessCheckResponse:
+    """Response from POST /api/v1/write-access/check: the presented key grants a
+    write. A key that grants none is refused, so a response is only ever
+    ``granted``; ``write_key_required`` states whether the registry requires a
+    write key for its writes, which the check judges the key regardless of."""
+
+    granted: bool
+    scope: str
+    key_id: int
+    write_key_required: bool
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "WriteAccessCheckResponse":
+        return cls(
+            granted=bool(d["granted"]),
+            scope=str(d["scope"]),
+            key_id=int(d["key_id"]),
+            write_key_required=bool(d["write_key_required"]),
+        )
+
+
+@dataclass
 class ValidatePublishResponse:
     """Response from POST /api/v1/listings/validate-publish."""
 

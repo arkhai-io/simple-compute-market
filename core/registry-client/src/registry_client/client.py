@@ -67,6 +67,7 @@ from registry_client.models import (
     UpdateListingRequest,
     ValidatePublishRequest,
     ValidatePublishResponse,
+    WriteAccessCheckResponse,
 )
 
 #: The listing read's query parameter naming the filter-spec ETag its filters
@@ -572,6 +573,28 @@ class RegistryClient(_RegistryClientBase):
             expected=(200,),
         )
         return ValidatePublishResponse.from_dict(data)
+
+    async def check_write_access(
+        self,
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> WriteAccessCheckResponse:
+        """Judge the client's bearer key as a write would be judged, writing
+        nothing: a key that grants no write is refused with the 401 or 403 a write
+        presenting it would receive where the registry requires write keys, and a
+        client with no key is refused 401. An exact retry passes the
+        ``request_id`` and ``origin`` of the first attempt, and the registry
+        judges the key again, as it stands now."""
+        return WriteAccessCheckResponse.from_dict(
+            await self._send(
+                "POST",
+                "/api/v1/write-access/check",
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     async def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(await self._send("GET", "/filter-spec"))
@@ -1154,6 +1177,28 @@ class SyncRegistryClient(_RegistryClientBase):
             expected=(200,),
         )
         return ValidatePublishResponse.from_dict(data)
+
+    def check_write_access(
+        self,
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> WriteAccessCheckResponse:
+        """Judge the client's bearer key as a write would be judged, writing
+        nothing: a key that grants no write is refused with the 401 or 403 a write
+        presenting it would receive where the registry requires write keys, and a
+        client with no key is refused 401. An exact retry passes the
+        ``request_id`` and ``origin`` of the first attempt, and the registry
+        judges the key again, as it stands now."""
+        return WriteAccessCheckResponse.from_dict(
+            self._send(
+                "POST",
+                "/api/v1/write-access/check",
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(self._send("GET", "/filter-spec"))

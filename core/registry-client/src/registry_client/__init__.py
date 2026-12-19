@@ -51,6 +51,7 @@ from registry_client.models import (
     UpdateListingRequest,
     ValidatePublishRequest,
     ValidatePublishResponse,
+    WriteAccessCheckResponse,
 )
 from registry_client.query import (
     CompiledResourceQuery,
@@ -103,6 +104,7 @@ __all__ = [
     "UpdateListingRequest",
     "ValidatePublishRequest",
     "ValidatePublishResponse",
+    "WriteAccessCheckResponse",
     "CompiledResourceQuery",
     "FilterVocabularyError",
     "ResourceQueryCompilationError",

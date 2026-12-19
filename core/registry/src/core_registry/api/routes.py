@@ -12,6 +12,7 @@ from core_registry.api.publisher_routes import router as publisher_router
 from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.api.system_routes import make_health_router, make_system_router
 from core_registry.api.validate_routes import router as validate_router
+from core_registry.api.write_access_routes import router as write_access_router
 from core_registry.config import settings
 
 # Aggregate router — included by main.py under no prefix
@@ -33,6 +34,7 @@ router.include_router(descriptor_router)
 router.include_router(make_system_router())
 router.include_router(filter_spec_router)
 router.include_router(validate_router)
+router.include_router(write_access_router)
 router.include_router(publisher_router)
 
 # The listing router mixes reads and writes, so each endpoint carries its

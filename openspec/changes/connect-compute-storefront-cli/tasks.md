@@ -12,13 +12,19 @@ Delivers `POST /api/v1/write-access/check`, which judges a presented write key i
 write-key modes and writes nothing (D3; `registry-discovery`, "A write key is checked
 without a write"). Touches `core/registry` only.
 
-- [ ] 1.1 Extract the write rule's judgement of a presented key into one helper in
+- [x] 1.1 Extract the write rule's judgement of a presented key into one helper in
   `core/registry/src/core_registry/api/admission.py`: unknown or revoked → 401, read-scoped
   → 403, write-scoped → granted with its key, attributed in the `[WRITE]` log line as every
   judged write is, never logging the secret or hash. `admit_write` calls it after its
   open-mode shortcut, exactly as today (D3). Verify: the existing write-admission and
   attribution suites under `core/registry/tests/` pass unchanged (library integration).
-- [ ] 1.2 Add the route `POST /api/v1/write-access/check` (a new module beside
+  Done: `presented_key` reads the bearer (another scheme sends none) and `judge_key` judges
+  it and records the judgement; `admit_write` calls both after its open-mode shortcut, and
+  `refuse_missing_key` records a check with no key as `no_grant`. Evidence:
+  `tests/integration/test_write_admission.py` passes unchanged on SQLite and PostgreSQL —
+  application integration, not library integration as planned: it drives the registry's
+  served application through the typed client.
+- [x] 1.2 Add the route `POST /api/v1/write-access/check` (a new module beside
   `core/registry/src/core_registry/api/validate_routes.py`, registered in
   `core_registry.main`): admitted as a signed request, it calls 1.1's helper
   unconditionally, refuses a missing bearer 401, and answers
@@ -28,11 +34,49 @@ without a write"). Touches `core/registry` only.
   unknown, read-scoped and revoked key and a missing bearer, each asserting the answer, the
   attribution line and that no row changed; and a case showing an ordinary open-mode write
   with a revoked bearer still admitted as before.
-- [ ] 1.3 Verify the section: 1.1–1.2's suites pass, and `change-workflow run pre-commit
+  Done: `core_registry/api/write_access_routes.py` with its model in
+  `write_access_model.py`, operation `write_access.check`, admitting the `seller` role and
+  re-running an exact retry, registered in `core_registry.api.routes` (the aggregate router
+  `main` includes) rather than in `main` itself; `key_id` is the key's integer id, as the
+  administrator's key routes and the `[WRITE]` line name it. Outside the plan, moved from
+  5.2: the typed call itself, `check_write_access` on both `RegistryClient` and
+  `SyncRegistryClient` with `WriteAccessCheckResponse` and its `request_route` binding in
+  `core/registry-client`, since the route's integration cases must drive it through the
+  typed client; 5.2 keeps the classification of its 401 and 403 against an unknown route.
+  Also outside the plan: `test_every_rerun_mutation_has_a_double_dispatch_case` holds every
+  re-run POST to a double-dispatch case, so the check has one — an exact retry, under the
+  first attempt's request id and origin, after its key is revoked writes nothing and is
+  answered 401 as a check is answered now, its `[WRITE]` line `exact_retry` true — and
+  `check_write_access` takes `request_id` and `origin` for it, as the client's other
+  retryable calls do; the client parity and route-binding tests gained the method. The new
+  public API bumps `arkhai-core-registry` to 0.11.0 and `arkhai-core-registry-client` to
+  0.17.0, the registry's test dependency on the client to `>=0.17.0`, and the two exact pins
+  on the client (`core/buyer`, `domains/bare_metal/buyer`) with each buyer's patch version,
+  0.11.2. `docs/operator-handbook.md`'s write-admission passage said an open registry judges
+  no key and that every line on one names none; both now say a write-access check judges
+  and names its key. Design D3's example `key_id` is a string; the route answers the key's
+  integer id, which promotion follows. Evidence:
+  `tests/integration/test_write_access_check.py`, application integration (the served
+  registry through the typed client), 13 passed on SQLite and its PostgreSQL variants under
+  `POSTGRES_REQUIRED=1 make test-registry-postgres` (386 passed);
+  `tests/integration/test_publisher_rotation.py` and `test_write_admission.py` pass;
+  `make test-registry` 422 unit and 410 integration passed; `make test-registry-client`
+  174 passed. `change-workflow run test-before` against 67b9a6da: the twelve check cases
+  fail there, the route not served, and only the ordinary open-mode write passes.
+- [x] 1.3 Verify the section: 1.1–1.2's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
   End-to-end: none exercises the check; `registry` and `multi_registry` exercise the
   registry's unchanged write admission. None is owed: the CLI's use of the check is proven
   at application integration in section 8 (D15).
+  Done: `change-workflow run pre-commit connect-compute-storefront-cli --base origin/dev`
+  (the change lands on `dev`): the relock, the packaging check and the workflow's default
+  checks passed, and two failures were this session's environment rather than the change.
+  `make test` stopped at `test-deployment-packaging`, whose `make -C helm test-render` found
+  no `helm` binary, after every suite before it passed (`scripts/tests` 1540 passed); the
+  targets after it, run alone with `make -k`, all passed. `make check-repository` failed
+  only `check-citations`, whose `CHANGE_WORKFLOW_PYTHON` reads the installed
+  `change-workflow` launcher's `/bin/sh` shebang; the same script run with the workflow's
+  own Python reports every citation resolving.
 
 ## 2. The installed marker and the storefront's status
 
@@ -179,6 +223,9 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   `core/registry-client`, its 401 and 403 told apart from an unknown route (reported
   `installed`, naming the registry) and from any other failure (D2's table, D3). Verify
   with library integration cases against the composed registry in both write-key modes.
+  Amended by section 1: the typed call itself, `check_write_access` on both registry
+  clients, landed with the route in 1.2; this task is the check over it and the
+  classification of its answers.
 - [ ] 5.3 Register `check` in `market-storefront`
   (`domains/vms/storefront/src/market_storefront/cli.py`) and `bare-metal-storefront`
   (`arkhai_bare_metal_storefront/cli.py`), each composition supplying the adapters over

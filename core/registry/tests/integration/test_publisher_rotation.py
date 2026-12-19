@@ -26,6 +26,7 @@ from registry_client.models import ListingRequest, UpdateListingRequest, Validat
 from core_registry.main import api, app
 from tests.integration.conftest import database_snapshot
 from tests.integration.test_rfq_responses import _end_case, _select_case
+from tests.integration.test_write_access_check import write_access_check_case
 
 pytestmark = pytest.mark.asyncio
 
@@ -300,7 +301,8 @@ async def test_every_rerun_mutation_has_a_double_dispatch_case(
 ) -> None:
     """With the RFQ routes served, as a registry offering RFQs serves them, every
     re-run mutation of the registry's has its case, the RFQ cases being
-    ``test_rfq_responses``' own."""
+    ``test_rfq_responses``' own and the write-access check's
+    ``test_write_access_check``'s."""
 
     async with (
         _client(maker_signer, registry_authority) as publisher,
@@ -313,6 +315,7 @@ async def test_every_rerun_mutation_has_a_double_dispatch_case(
             _validation_case(publisher),
             _select_case(publisher, replacement, {}),
             _end_case(publisher, replacement, {}),
+            write_access_check_case(publisher, 1),
         ]
 
     assert _rerun_mutations() == {
@@ -321,5 +324,6 @@ async def test_every_rerun_mutation_has_a_double_dispatch_case(
         "listing.validate",
         "rfq.select",
         "rfq.introduction.end",
+        "write_access.check",
     }
     assert_complete(_rerun_mutations(), cases)

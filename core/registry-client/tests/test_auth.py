@@ -109,6 +109,7 @@ def test_a_read_sends_the_query_its_signature_covers() -> None:
         ("GET", "/api/v1/system/health", ("health.read", None)),
         ("GET", "/api/v1/system/stats", ("system.stats.read", None)),
         ("POST", "/api/v1/listings/validate-publish", ("listing.validate", None)),
+        ("POST", "/api/v1/write-access/check", ("write_access.check", None)),
         ("GET", "/publishers", ("publisher.list", None)),
         ("GET", "/publishers/7", ("publisher.get", "7")),
         ("POST", "/publishers/7/identity-rotations", ("publisher.identity.rotate", "7")),
