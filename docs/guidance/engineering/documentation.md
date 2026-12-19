@@ -45,16 +45,14 @@ that service order every write. Engineering guidance tells contributors that a n
 service reads the ledger only through the billing service's API. The operator handbook gives
 the steps to rebuild the ledger after a restore.
 
-A procedure may repeat a setting's name, an example in the form its reader
-writes, and a value a step computes with. Link the configuration reference for
-the settings' types, defaults, precedence, and refusals. The reference cites
-the specification for the system's guarantees and links the handbook for the
-whole procedure.
+A guide or handbook gives readers the configuration context they need for the
+procedure. Name the fields it uses, explain what each field does in the task,
+and give examples in the form readers write, including any values a step uses.
 
-A guide or handbook carries, beside its procedures, the reference an operator needs to
-carry them out: a configuration file's fields, what each does, and how to change it.
-Changing configuration is an operator's procedure, so that description is its context
-and is kept with it; what the system is and why stays in its description.
+Link the configuration reference for setting types, defaults, precedence, and
+refusals. The reference cites the specification for the system's guarantees
+and links the handbook for the full procedure. The system description explains
+the design behind those settings.
 
 ## Provenance lives in version control
 
