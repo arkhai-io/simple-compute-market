@@ -21,6 +21,9 @@ how it came to be. They do not reference:
 
 Temporary migration and changelog commentary is removed from production code. Say *why* the current invariant holds instead.
 
+A comment on code that reads an older stored form names the form by what it holds or
+lacks — "a record with no funding sources" — not by when it was written.
+
 ## What comments are for
 
 Use comments, and documentation strings, to communicate local rationale:
