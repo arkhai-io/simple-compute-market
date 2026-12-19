@@ -37,6 +37,9 @@ Use comments, and documentation strings, to communicate local rationale:
 - lifecycle or concurrency assumptions;
 - behaviour that cannot be made clear through naming and structure.
 
+A documentation string that says what an exported name or a configuration key is, where
+the name alone does not, is part of its interface, not a restatement of the code.
+
 ## State the rule locally
 
 When broader context is needed, state the applicable rule locally and link to a
