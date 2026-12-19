@@ -412,6 +412,8 @@ class TestTeardown:
     "relay_proxy_library_path", "relay_proxy_teardown_library", "relay_proxy_status",
     "relay_admin_credentials", "frp_binary_name", "frp_binary_path", "frp_server_addr",
     "vm_remote_port", "vm_name", "vm_ip", "target_host",
+    "frp_selected_platform", "frp_binary_verdict", "frp_unit_state",
+    "relay_client_baseline_check", "relay_client_stable_seconds", "relay_maintenance_window",
 ])
 def test_provider_options_cannot_select_proxy_identity_action_or_runtime_client(key):
     for operation in (_create, _teardown):

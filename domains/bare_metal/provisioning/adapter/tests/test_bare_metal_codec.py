@@ -528,6 +528,8 @@ async def test_the_executor_redacts_bare_metal_relay_secrets_from_logs():
 @pytest.mark.parametrize("key", [
     "relay_proxy_action", "relay_proxy_name", "relay_proxy_local_ip",
     "relay_proxy_local_port", "relay_proxy_remote_port", "relay_client_config",
+    "frp_selected_platform", "frp_binary_verdict", "frp_unit_state",
+    "relay_client_baseline_check", "relay_client_stable_seconds", "relay_maintenance_window",
 ])
 @pytest.mark.parametrize("action", [NODE_GRANT_ACCESS_ACTION, NODE_RECLAIM_ACCESS_ACTION])
 def test_stored_bare_metal_job_refuses_undeclared_role_controls(key, action):

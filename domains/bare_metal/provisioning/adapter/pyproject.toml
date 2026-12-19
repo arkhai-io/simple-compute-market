@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-bare-metal-provisioning-adapter"
-version = "0.16.0"
+version = "0.16.1"
 license = "MIT"
 description = "Bare-metal adapter for the compute provisioning service"
 requires-python = ">=3.12"
@@ -9,7 +9,7 @@ dependencies = [
     "arkhai-core>=0.4.0",
     "arkhai-bare-metal>=0.13.0",
     # ConfigurationRefusedError, which the codec refuses a preparation with.
-    "arkhai-compute-provisioning>=0.31.0",
+    "arkhai-compute-provisioning>=0.32.0",
     # The codec protocol's classify and the failure record it reads.
     "arkhai-compute-provisioning-ansible>=0.10.0",
     "arkhai-injected-time>=0.1.0",

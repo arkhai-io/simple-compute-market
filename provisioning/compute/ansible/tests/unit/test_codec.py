@@ -58,6 +58,31 @@ def test_role_control_inputs_are_reserved_even_when_no_relay_variables_are_emitt
         render_extra_vars({"host_id": "fixture-host"}, {key: "synthetic-other"})
 
 
+# Named here, not read from the reserved set, so that dropping one from it
+# fails: the binary's selection and verdicts, the stability read, the client's
+# check and preparation, the maintenance window, and frps's restart gate.
+@pytest.mark.parametrize("key", [
+    "frp_pinned_version", "frp_pinned_archives", "frp_selected_platform", "frp_target_uname",
+    "frp_archives_entry", "frp_binary_digest", "frp_binary_entered", "frp_binary_verdict",
+    "frp_extracted_binary", "frp_unit_name", "frp_unit_log", "frp_unit_outcome", "frp_unit_state",
+    "relay_client_stable_seconds", "relay_client_stable_bound", "relay_client_baseline_check",
+    "relay_client_unit_file", "relay_client_unit_check", "relay_client_restart_causes",
+    "relay_client_installed", "relay_client_installed_relay", "relay_client_status",
+    "relay_client_check_verdict", "relay_maintenance_window", "relay_maintenance_verdict",
+    "relay_maintenance_read_command", "frp_server_config_file", "frp_server_unit_file",
+    "frp_server_config_check", "frp_server_unit_check", "frp_server_restart_causes",
+    "frp_server_installed",
+])
+def test_the_relay_roles_selection_check_and_restart_names_are_refused_as_extras(key):
+    with pytest.raises(ValueError, match=key):
+        render_extra_vars({"host_id": "fixture-host"}, {key: "synthetic-other"})
+
+
+@pytest.mark.parametrize("key", ["frp_platform", "frp_archives", "frp_version"])
+def test_the_operators_pin_inputs_stay_reserved(key):
+    assert key in RELAY_JOB_RESERVED_VARIABLES
+
+
 def test_unrelated_options_do_not_require_a_prefix_ban():
     assert yaml.safe_load(render_extra_vars({}, {"relay_operator_note": "fixture"})) == {
         "relay_operator_note": "fixture"

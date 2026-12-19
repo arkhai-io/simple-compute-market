@@ -1034,6 +1034,8 @@ def test_cleanup_mode_is_accepted_job_state_and_cannot_be_overridden(relay_id, p
     "relay_proxy_local_port", "relay_proxy_remote_port", "relay_client_config",
     "relay_proxy_teardown_library", "relay_admin_credentials", "frp_binary_path",
     "frp_server_addr", "vm_remote_port", "vm_name", "vm_ip", "target_host",
+    "frp_selected_platform", "frp_binary_verdict", "frp_unit_state",
+    "relay_client_baseline_check", "relay_client_stable_seconds", "relay_maintenance_window",
 ])
 def test_stored_provider_options_cannot_redirect_proxy_execution(action, key):
     with pytest.raises(ValueError, match=key):

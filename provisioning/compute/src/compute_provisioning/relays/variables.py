@@ -32,6 +32,33 @@ RELAY_JOB_RESERVED_VARIABLES = RELAY_SECRET_VARIABLES | frozenset({
     "frp_server_addr", "frp_server_port", "frp_admin_port",
     "frp_binary_name", "frp_binary_path", "frp_install_root", "frp_version",
     "frp_platform", "frp_archives", "frp_installed", "frp_workspace",
+    # frp-binary's pins, selection, digests and verdicts.
+    "frp_pinned_version", "frp_pinned_archives", "frp_selected_platform",
+    "frp_target_uname", "frp_archives_entry", "frp_binary_digest",
+    "frp_binary_entered", "frp_binary_verdict", "frp_extracted_binary",
+    # The bounded stability read of a client or frps unit.
+    "frp_unit_name", "frp_unit_log", "frp_unit_outcome", "frp_unit_state",
+    "relay_client_stable_seconds", "relay_client_stable_bound",
+    # The buyer-facing client's check and preparation.
+    "relay_client_baseline_check", "relay_client_unit_file",
+    "relay_client_unit_check", "relay_client_restart_causes",
+    "relay_client_installed", "relay_client_status", "relay_client_check_verdict",
+    # The maintenance window a restart of an installed client or frps needs,
+    # and the names reserved for reading it: its verdict, the command, and the
+    # relay the installed client dials.
+    "relay_maintenance_window", "relay_maintenance_verdict",
+    "relay_maintenance_read_command", "relay_client_installed_relay",
+    # Relay preparation: frps's restart gate and its admission plugin.
+    "frp_server_config_file", "frp_server_unit_file", "frp_server_config_check",
+    "frp_server_unit_check", "frp_server_restart_causes", "frp_server_installed",
+    "frp_grant_admission_address", "frp_grant_admission_artifact_stats",
+    "frp_grant_admission_candidate_check", "frp_grant_admission_candidate_config",
+    "frp_grant_admission_checked_config", "frp_grant_admission_config_result",
+    "frp_grant_admission_existing_config", "frp_grant_admission_installed",
+    "frp_grant_admission_previous_check", "frp_grant_admission_program_result",
+    "frp_grant_admission_python_version", "frp_grant_admission_release",
+    "frp_grant_admission_restart_required", "frp_grant_admission_running",
+    "frp_grant_admission_unit_result", "frp_grant_admission_workspace",
 })
 
 __all__ = [

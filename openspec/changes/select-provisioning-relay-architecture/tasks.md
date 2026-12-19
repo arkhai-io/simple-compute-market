@@ -627,7 +627,7 @@ variables preserve relay role authority"). Touches
 `provisioning/compute/src/compute_provisioning/relays/variables.py` and the codec
 tests.
 
-- [ ] 4.1 Add to `RELAY_JOB_RESERVED_VARIABLES`: `frp_pinned_archives`,
+- [x] 4.1 Add to `RELAY_JOB_RESERVED_VARIABLES`: `frp_pinned_archives`,
   `frp_selected_platform`, `frp_target_uname`, `frp_binary_digest`,
   `frp_binary_verdict`, `frp_unit_state`, `relay_client_stable_seconds`,
   `relay_client_stable_bound`, `relay_client_baseline_check`,
@@ -635,15 +635,109 @@ tests.
   `relay_maintenance_verdict` and `relay_maintenance_read_command`, and any other
   name sections 1–3 register; leave `frp_platform`, `frp_archives` and
   `frp_version` reserved. Verify by 4.2. (D10.)
-- [ ] 4.2 Extend `provisioning/compute/ansible/tests/unit/test_codec.py` so each new
+  Added, grouped by what sets them: the listed names; sections 1–3's others,
+  `frp_pinned_version`, `frp_archives_entry` (a `loop_var`),
+  `frp_binary_entered`, `frp_extracted_binary`, `frp_unit_name`,
+  `frp_unit_log`, `frp_unit_outcome`, `relay_client_unit_file`,
+  `relay_client_unit_check`, `relay_client_restart_causes`,
+  `relay_client_installed`, `relay_client_status`,
+  `relay_client_check_verdict` and the six `frp_server_*` names. Beyond the
+  plan: 4.2's test reads every name the four roles set, as planned, and found
+  `relay-server`'s admission plugin's sixteen `frp_grant_admission_*` names
+  unreserved though they predate this change; they are reserved too, so the set
+  covers every `register`, `set_fact`, task `vars:` and `loop_control` name of
+  the four roles. `relay-server` runs only from the
+  operator's `relay-server.yaml`, never in a provider job, so no provider extra
+  reaches its names today; reserving them, and the `frp_server_*` names, costs
+  nothing. Its inputs (`frp_proxy_ports` and the `frp_grant_admission_*`
+  defaults) and the check playbook's `relay_client_check_group` stay unreserved,
+  as operator inputs outside provider extras. `relay_client_installed_relay`,
+  `relay_maintenance_verdict` and `relay_maintenance_read_command` are reserved
+  ahead of the roles that will set them (section 6). `frp_platform`,
+  `frp_archives` and `frp_version` stay. Outside the plan:
+  `arkhai-compute-provisioning`, released at 0.31.1 by `marketplace-v0.5.0` and
+  unchanged on `dev`, now refuses provider options its release accepted, an
+  incompatible change, so it takes the minor bump before 1.0.0, to 0.32.0. The
+  consumers that depend on the new reservations, whose suites now fail under
+  0.31.1, raise their lower bound to `>=0.32.0` and take a patch bump for that
+  metadata change: `arkhai-compute-provisioning-ansible` 0.10.1,
+  `arkhai-vms-provisioning-adapter` 0.22.1 and
+  `arkhai-bare-metal-provisioning-adapter` 0.16.1 (their own dependents hold
+  only lower bounds). The service uses no reserved name and keeps `>=0.31.0`.
+  `make lock` moved the five locks; `make check-version-bumps` passes.
+- [x] 4.2 Extend `provisioning/compute/ansible/tests/unit/test_codec.py` so each new
   name supplied as a provider extra is refused, and add a static test in
   `iac/tests/test_relay_assets.py` that every name the four relay roles register or
   `set_fact` is in the reserved set. Verify: `make test-compute-provisioning-ansible`
   and `make test-provisioning-iac` pass. (D10.)
-- [ ] 4.3 Verify the section: `make test-compute-provisioning`, `make
+  `test_codec.py` (unit, `render_extra_vars`) names literally, not from the set,
+  so dropping one fails, the 26 names sections 1–3's tasks set beyond the old
+  set, the three role inputs `relay_client_stable_seconds`,
+  `relay_client_stable_bound` and `relay_maintenance_window`, and the three 4.1
+  reserves ahead of section 6, and refuses each as a provider
+  extra; a second case holds `frp_platform`, `frp_archives` and `frp_version` in
+  the set. Unlike the plan, the static test is not in `iac/tests/`: the IaC
+  project does not install `compute_provisioning`, and loading its source by
+  path is an edge `make check-architecture` cannot see (`package-layers.md`), so
+  (a tests-only dependency in the IaC project's `dev` group would also be
+  admitted, but would make that virtual project install the kit), it is
+  `provisioning/compute/ansible/tests/unit/test_relay_role_names.py`,
+  beside the codec's tests, importing the set and reading the roles as data. It
+  reads every `*.yml` under the four roles' `tasks/` and `handlers/`, and
+  `relay-client-check.yaml`'s tasks, blocks, rescues and always included,
+  collecting each `register`, `set_fact` key (long or short form), task `vars:`
+  key, and `loop_var` and `index_var`, and requires each in the reserved set;
+  a second test holds the scan to each of those forms. Before the move it was
+  shown failing, naming the files, with `frp_unit_log` and
+  `relay_client_check_verdict` dropped from the set; it does not read a name a
+  role sets in some other way: Ansible's default loop variable `item`, role
+  defaults, play variables, `include_vars` or a module's own facts.
+  D10's "the codecs' reserved-name tests extend to them": the VM preparation
+  refusal (`test_vm_fulfillment_plan.py`), the VM codec's stored-options test
+  (`test_vm_codec.py`) and the bare-metal codec's (`test_bare_metal_codec.py`)
+  now also refuse six of the new names (unit). After `make lock`, `make
+  dist-compute-provisioning` (0.32.0): `make test-compute-provisioning-ansible`
+  340 passed (before the first rebuild, against the released wheel, the 32 new
+  cases failed); `make -C domains test-provisioning-adapter` 326 passed; `make
+  -C domains test-bare-metal` 807, 88 and 158 passed; `make
+  test-provisioning-iac` 50 passed, 45 skipped.
+- [x] 4.3 Verify the section: `make test-compute-provisioning`, `make
   test-compute-provisioning-ansible`, `make test-provisioning-iac`, and
   `change-workflow run pre-commit select-provisioning-relay-architecture` pass. Unit.
   End-to-end: none exercises it, and none is owed.
+  Confirmed: no lane scenario supplies a provider extra naming a role variable;
+  nothing is owed by validation. `make test-compute-provisioning`: 643 passed.
+  4.2's results. `change-workflow run pre-commit
+  select-provisioning-relay-architecture --base dev`, on the committed tree but
+  for this note: `make lock` changed nothing further; `check-packaging` passed;
+  `make test` passed every target up to `test-deployment-packaging`, which could
+  not start (no `helm`), and the targets after it, run with `make -k`, passed;
+  every workflow check passed, OpenSpec strict validation included; `make
+  check-repository` passed 7 of 8, the citation check failing on the `/bin/sh`
+  trampoline as in 1.7 and passing, with the other seven (version bumps
+  included), given the engine's interpreter. `change-workflow run test-before`
+  cannot create its worktree here (as 1.6); at the round's base the set lacks
+  every new name, as the run against the released 0.31.1 wheel showed (4.2).
+  The fresh-context check, run twice, moved the static test out of `iac/tests/`,
+  made the bump minor, raised the consumers' bounds, extended the domains'
+  tests, and bounded the notes' and the scan's claims; it also notes that
+  `test_codec.py`'s literal list repeats the refusal the set-wide case already
+  shows, kept since 4.2 asks for it and it pins membership.
+
+Section 4 handoff:
+
+- `test_relay_role_names.py` fails on any name a relay role sets that the
+  reserved set lacks: a later section adding a `register`, `set_fact`, task
+  `vars:` or loop variable to the four roles or the check playbook reserves it in
+  `compute_provisioning/relays/variables.py` in the same commit.
+  `relay_client_installed_relay`, `relay_maintenance_verdict` and
+  `relay_maintenance_read_command` are already reserved for section 6.
+- `arkhai-compute-provisioning` is at 0.32.0 for this change; it takes no further
+  bump unless a later edit needs a larger one. Its suites and the adapters'
+  install it from `.dist`, so `make dist-compute-provisioning` (or `make lock`,
+  which builds `dist`) comes before them after an edit to it.
+- The ansible package and both provisioning adapters are at their patch bumps
+  for this change and require `arkhai-compute-provisioning>=0.32.0` (4.1).
 
 ## 5. Add the maintenance read command
 
