@@ -312,7 +312,7 @@ Touches `kit/arkhai-payments` only:
 - a new fixture, `src/market_arkhai_payments/fixtures/fee_quotes.py`;
 - new tests: `tests/test_fee_quotes.py` and `tests/test_fee_quote_preparation.py`.
 
-- [ ] 3.1 Add `fee_quotes.py`:
+- [x] 3.1 Add `fee_quotes.py`:
   - the pre-fee terms of a mandate and their terms hash, `jcs_sha256` of the mandate without `fee`
     (D2);
   - the typed quote, and the typed, fully bound verified quote;
@@ -326,11 +326,30 @@ Touches `kit/arkhai-payments` only:
   account check. Its signature check is provisional, against the in-kit double's signing, and
   section 8 replaces it with the published verifier behind the same interface. Every rate in the
   kit's tests and fixtures is a generic synthetic rate. (D1, D2, D8.)
-- [ ] 3.2 In `errors.py`, add the retryable refusal `payments_fee_quote_unavailable`, and the
+
+  Done: `pre_fee_terms` and `terms_hash`; `FeeQuote` and `SignedFeeQuote` (strict models);
+  `FeeQuoteAnswer` (status, the parsed quote, and the signed quote as read in its RFC 8785 form);
+  `FeeQuoteRefused(reason)`; and `VerifiedFeeQuote` (the quote, the mandate, the terms hash and
+  transaction ID, `fee_bps`, `deadline`). Also:
+  - `FeeQuotePort` (`create(payee, request)`, `read(payer, terms)`, each blocking and answering
+    the body as read);
+  - `fee_quote_request` and `parse_fee_quote_answer`, which refuses an empty, malformed,
+    unknown-status or wrong-kind body;
+  - `verify_fee_quote(answer, *, mandate, at, term_seconds, trusted, livemode)`.
+
+  The signature frame is the kit's own, `arkhai.payments.fee-quote.v1` over the quote's
+  `jcs_sha256`, and its docstring says so without naming what replaces it.
+- [x] 3.2 In `errors.py`, add the retryable refusal `payments_fee_quote_unavailable`, and the
   payments integration fault it carries when an answer was not a verified quote. In
   `agreement.py`, let `PaymentSettlementData` derive a mandate with a given fee, beside today's
   derivation from the configured fee, which every composition still uses. (D1.)
-- [ ] 3.3 In `seller.py`, add the seller's acceptance preparation to `PaymentSellerStage`. It
+
+  Done: `PaymentsFeeQuoteUnavailable(PaymentsUnavailable)`, its `code`
+  `payments_fee_quote_unavailable`, with `reason` and an optional `fault`, a
+  `PaymentsIntegrationFault`. `PaymentSettlementData.with_fee(agreement, *, fee_bps,
+  rate_servicing)` derives exactly as `for_agreement` does, with the given fee. `for_agreement` is
+  unchanged.
+- [x] 3.3 In `seller.py`, add the seller's acceptance preparation to `PaymentSellerStage`. It
   takes a quote port and the store of section 2, and returns the verified quote and its mandate:
   - derive the pre-fee terms from the accepted Agreement, attesting `floor(accepted_at)` and the
     option's approval term;
@@ -344,7 +363,23 @@ Touches `kit/arkhai-payments` only:
   answer, or a quote that does not verify raises `payments_fee_quote_unavailable` and records
   nothing. A failure of verification, and an answer that is not a quote, is also reported as a
   payments integration fault. There is no path to a configured fee. (D1, D5.)
-- [ ] 3.4 Add `fixtures/fee_quotes.py`, the in-process double of the provisional port. It
+
+  Done: `PaymentSellerStage.prepare_acceptance(agreement, *, negotiation_id, quotes, store)`
+  returns `PreparedPayment(quote, settlement_data)`. It derives the unquoted mandate (fee 0) for
+  the pre-fee terms, and reads the attested `at` back from it: the mandate's `expires` is
+  `floor(accepted_at)` plus the approval term. It creates the quote in `asyncio.to_thread`,
+  repeating the identical request on `PaymentsTransportError` up to `FEE_QUOTE_ATTEMPTS = 3`.
+  It derives the mandate with the quote's fee, verifies it, and records the row only then.
+
+  Refusals: any other `PaymentsError` from the port (a refusal, a `503`) refuses with no fault. A
+  body that is no quote, a new quote answered `expired`, and a quote that does not verify carry a
+  `PaymentsIntegrationFault`.
+
+  Differs from the plan: no separate payee check. The mandate pays the selected option's payee
+  account by derivation, and the terms hash binds the quote to that mandate, so a payee check
+  compares the derivation with itself and no test could reach a refusal. The fresh-context check
+  found this, and the docstring says why none is made.
+- [x] 3.4 Add `fixtures/fee_quotes.py`, the in-process double of the provisional port. It
   programmes, per request:
   - an issued quote, stored and returned again for an identical request;
   - an unreachable service, a refusal and a `503`;
@@ -352,7 +387,16 @@ Touches `kit/arkhai-payments` only:
   - a lost response.
 
   It signs with the receipt fixture's test key. (D11, "test doubles"; D8.)
-- [ ] 3.5 Add `tests/test_fee_quotes.py` (unit): each binding of `verify_fee_quote` fails alone
+
+  Done: `FeeQuoteDouble(clock, signer, fee_bps=175, livemode, alter)` with `answer_next(...)` for
+  `issue`, `unreachable`, `refuse`, `unavailable`, `empty`, `malformed`, `expired`,
+  `unknown_status`, `wrong_kind` and `lost`. It records each create call with its thread, and
+  serves `read` by terms hash (active, or expired past its deadline; else 404). The `read` path is
+  the port's payer half; no test reads it until the buyer's adoption uses it. The signer is
+  injected, as `fixtures/receipts.py`'s is, so the fixture holds no key: the tests pass
+  `payment_terms.SERVICE`, the receipt tests' key. Its docstrings say it signs the kit's own
+  frame, which no published payments contract defines.
+- [x] 3.5 Add `tests/test_fee_quotes.py` (unit): each binding of `verify_fee_quote` fails alone
   on an altered signature, issuer, mode, terms hash, fee, transaction or attested acceptance or
   deadline, and a quote bound to every one verifies.
 
@@ -367,7 +411,29 @@ Touches `kit/arkhai-payments` only:
 
   (Scenarios "A lost quote response is recovered", "The payments service cannot quote", "A quote
   fails verification" and "The payments service answers with no usable quote", at kit level.)
-- [ ] 3.6 Verify:
+
+  Done: `tests/test_fee_quotes.py` (unit, 21 passed) covers:
+  - the terms hash excluding the fee;
+  - a fully bound quote verifying;
+  - each binding refused alone: signature, issuer (signed by the trusted key but naming another
+    issuer), mode, terms hash, fee, transaction, acceptance, term and deadline;
+  - a quote for another acceptance, and an issuer outside its validity;
+  - each kind of body that is no quote, refused with its reason.
+
+  `tests/integration/test_fee_quote_preparation.py` (library integration over the double and a
+  migrated store, 13 passed), placed under `integration/` as section 2's store test is, covers:
+  - the quote's fee governing the mandate, under a configuration still stating `fee_bps` 250, and
+    its row recorded;
+  - a lost response repeated as the identical request, answered with the original quote;
+  - an unknown outcome past the bound refusing;
+  - a refusal and a `503` refusing with no fault and no row;
+  - an empty, malformed, expired, unknown-status or wrong-kind answer, an altered quote and a quote
+    in another mode each refusing as an integration fault, with no row;
+  - the create call running on a thread other than the event loop's.
+
+  `change-workflow run test-before` on `test_fee_quotes.py` fails at the base as collected (no
+  `market_arkhai_payments.fee_quotes`), which shows less than a behavioural failure.
+- [x] 3.6 Verify:
   - `kit/arkhai-payments`' suite passes (unit and library integration);
   - every suite of `kit/arkhai-payments` that derives settlement data passes unchanged, among them
     `tests/test_agreement.py` and `tests/test_seller.py`;
@@ -375,6 +441,28 @@ Touches `kit/arkhai-payments` only:
 
   End-to-end: none exercises the preparation, which no composition uses until section 10; the
   quote scenarios section 15 adds are owed to it.
+
+  Done: `make -C kit/arkhai-payments test` passed: mypy, the vectors, the generated models and 417
+  tests. `test_agreement.py` and `test_seller.py` pass unchanged (40). `change-workflow run
+  pre-commit`: `check-packaging` and the whole `make test` passed, as did every change check and the
+  strict validation. `make check-repository`'s citation check failed only on its interpreter, as in
+  sections 1 and 2, and passes with the workflow's Python. The repository's history-wording,
+  local-import, time-read and version-bump checks pass. The end-to-end paragraph above is
+  confirmed.
+
+  Handoff:
+  - **A credential or protocol fault from the port refuses as unavailable, with no fault.** The
+    fresh-context check noted that `prepare_acceptance` turns every `PaymentsError` the port
+    raises, a `401`/`403` or a `PaymentsProtocolError` included, into the retryable refusal with
+    no `fault`. That follows D1 and the delta ("a refusal ... raises
+    `payments_fee_quote_unavailable`"). But `settlement-servicing`'s "Seller integration faults
+    are blocked, not retried" classes an authentication error or a protocol violation as a seller
+    integration fault. Section 8, which replaces the port with the published client, or the
+    round's triage, should decide whether those carry the fault too.
+  - Declined from the same check: making `for_agreement` delegate to `with_fee` (the two refuse in
+    different orders, and `for_agreement`'s callers' refusal tests would read differently), and
+    exporting `FEE_QUOTE_ATTEMPTS` from the package (a storefront has no use for it).
+  - The double's `read` (payer side) has no test yet; the buyer's adoption is its first reader.
 
 ## 4. Add the quote table to each payments storefront and sweep it
 

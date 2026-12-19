@@ -160,6 +160,22 @@ class PaymentSettlementData(BaseModel):
         return cls(mandate=mandate, transaction_id=transaction_id(mandate))
 
     @classmethod
+    def with_fee(
+        cls, agreement: Mapping[str, Any], *, fee_bps: int,
+        rate_servicing: RateServicing | None = None,
+    ) -> PaymentSettlementData:
+        """The settlement data an Agreement implies under a given fee.
+
+        The same derivation as :meth:`for_agreement`, the rate servicing
+        declaration checked the same way, with ``fee_bps`` in place of the
+        configured fee: the fee a payments quote states.
+        """
+        selected_payment_option(agreement)
+        (rate_servicing or RateServicing()).require_option(agreement["settlement"])
+        mandate = derive_mandate(dict(agreement), _policy(agreement, fee_bps=fee_bps))
+        return cls(mandate=mandate, transaction_id=transaction_id(mandate))
+
+    @classmethod
     def parse(cls, value: Any) -> PaymentSettlementData:
         try:
             return cls.model_validate(value)

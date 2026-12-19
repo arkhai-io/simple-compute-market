@@ -27,10 +27,21 @@ from market_arkhai_payments.errors import (
     PaymentsAPIError,
     PaymentsBlocked,
     PaymentsError,
+    PaymentsFeeQuoteUnavailable,
+    PaymentsIntegrationFault,
     PaymentsTransportError,
     PaymentsUnavailable,
 )
+from market_arkhai_payments.fee_quotes import (
+    FeeQuotePort,
+    FeeQuoteRefused,
+    VerifiedFeeQuote,
+    fee_quote_request,
+    parse_fee_quote_answer,
+    verify_fee_quote,
+)
 from market_arkhai_payments.models import SignedReceipt, StoredEvent
+from market_arkhai_payments.quote_store import SQLiteFeeQuoteStore
 from market_arkhai_payments.receipts import SnapshotVerifier, verify_receipt
 from market_arkhai_payments.settlement_config import (
     ArkhaiPaymentsConfig,
@@ -69,6 +80,33 @@ def _reason(exc: Exception) -> str:
     if isinstance(exc, PaymentsAPIError):
         return f"payments service returned {exc.code}"
     return str(exc)
+
+
+#: How many times the seller sends one quote request whose outcome stays
+#: unknown, such as a response lost in transit, before refusing the acceptance.
+#: Each send is the identical request, which the payments service answers with
+#: the quote first issued, so a repeat never obtains a second quote.
+FEE_QUOTE_ATTEMPTS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedPayment:
+    """A paid acceptance's verified quote and the settlement data derived with its fee."""
+
+    quote: VerifiedFeeQuote
+    settlement_data: PaymentSettlementData
+
+
+def _create_fee_quote(quotes: FeeQuotePort, payee: str, request: Mapping[str, Any]) -> bytes:
+    unknown: PaymentsTransportError | None = None
+    for _ in range(FEE_QUOTE_ATTEMPTS):
+        try:
+            return quotes.create(payee, request)
+        except PaymentsTransportError as exc:
+            unknown = exc
+    raise PaymentsFeeQuoteUnavailable(
+        f"the payments service did not answer the fee quote request: {unknown}"
+    ) from unknown
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +238,82 @@ class PaymentSellerStage:
         """Derive the acceptance artifact returned to the buyer and stored with the thread."""
 
         return PaymentSettlementData.for_agreement(agreement, self.config, rate_servicing=self.rate_servicing)
+
+    async def prepare_acceptance(
+        self,
+        agreement: Mapping[str, Any],
+        *,
+        negotiation_id: str,
+        quotes: FeeQuotePort,
+        store: SQLiteFeeQuoteStore,
+    ) -> PreparedPayment:
+        """Obtain, verify and record the fee quote for an accepted Agreement.
+
+        Derives the mandate's pre-fee terms from the Agreement, attesting its
+        acceptance instant, ``floor(accepted_at)``, and its option's approval
+        term; creates the quote as the payee off the event loop, repeating the
+        identical request while its outcome is unknown, within
+        :data:`FEE_QUOTE_ATTEMPTS`; derives the mandate with the quote's fee and
+        verifies the quote against it; and records the verified quote before
+        answering, so the acceptance that follows always has its quote. The
+        payee is this storefront's account by derivation: the mandate pays the
+        selected option's payee account, and the quote's terms hash binds the
+        quote to that mandate, so no separate account check can differ.
+
+        Refuses with the retryable ``PaymentsFeeQuoteUnavailable`` and records
+        nothing when no verified quote is obtained; an answer that is not a
+        quote, or a quote that does not verify, also carries a
+        ``PaymentsIntegrationFault``. No fee is ever taken from configuration.
+        """
+
+        option = selected_payment_option(agreement)
+        unquoted = PaymentSettlementData.with_fee(
+            agreement, fee_bps=0, rate_servicing=self.rate_servicing
+        ).mandate
+        term_seconds = option.approval_seconds
+        # The mandate's approval deadline is floor(accepted_at) plus the
+        # option's approval term, so the attested instant is read back from it
+        # rather than parsed again from the Agreement.
+        at = unquoted.expires - term_seconds
+        request = fee_quote_request(unquoted, at=at, term_seconds=term_seconds)
+        try:
+            body = await asyncio.to_thread(
+                _create_fee_quote, quotes, option.payee_account, request
+            )
+        except PaymentsFeeQuoteUnavailable:
+            raise
+        except PaymentsError as exc:
+            raise PaymentsFeeQuoteUnavailable(
+                f"the payments service could not quote: {_reason(exc)}"
+            ) from exc
+        answer = parse_fee_quote_answer(body)
+        if isinstance(answer, FeeQuoteRefused):
+            raise _integration_fault(answer.reason)
+        if answer.status != "active":
+            raise _integration_fault(
+                f"the payments service answered a new quote as {answer.status}"
+            )
+        data = PaymentSettlementData.with_fee(
+            agreement, fee_bps=answer.signed.quote.fee.bps, rate_servicing=self.rate_servicing
+        )
+        verified = verify_fee_quote(
+            answer,
+            mandate=data.mandate,
+            at=at,
+            term_seconds=term_seconds,
+            trusted=self.config.receipt_trust,
+            livemode=self.config.livemode,
+        )
+        if isinstance(verified, FeeQuoteRefused):
+            raise _integration_fault(verified.reason)
+        await store.record(
+            negotiation_id=negotiation_id,
+            terms_hash=verified.terms_hash,
+            transaction_id=verified.transaction_id,
+            signed_quote=verified.signed_json,
+            deadline=verified.deadline,
+        )
+        return PreparedPayment(quote=verified, settlement_data=data)
 
     def accepted(
         self, agreement_bytes: bytes | str, stored: Any
@@ -387,11 +501,17 @@ def servicing_stage(
     return PaymentSellerStage(config, client_for_owner=client_for_owner, rate_servicing=rate_servicing)
 
 
+def _integration_fault(reason: str) -> PaymentsFeeQuoteUnavailable:
+    return PaymentsFeeQuoteUnavailable(reason, fault=PaymentsIntegrationFault(reason))
+
+
 __all__ = [
     "ClientForOwner",
+    "FEE_QUOTE_ATTEMPTS",
     "NotPaid",
     "NothingToReverse",
     "PaymentSellerStage",
+    "PreparedPayment",
     "ReceiptBlocked",
     "ReceiptInvalid",
     "ReceiptOutcome",

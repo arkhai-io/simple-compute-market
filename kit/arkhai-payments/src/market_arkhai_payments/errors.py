@@ -51,6 +51,31 @@ class PaymentsUnavailable(PaymentsError):
     """The payments service could not complete a call that a retry may complete."""
 
 
+class PaymentsIntegrationFault(PaymentsError):
+    """A payments answer the integration, not the counterparty, must explain.
+
+    Carried by a refusal, as its ``fault``, when an answer was not the kind the
+    kit's port reads, or a signed statement did not verify against each party's
+    own derivation, so an operator can tell a fault in the integration from a
+    service that is down.
+    """
+
+
+class PaymentsFeeQuoteUnavailable(PaymentsUnavailable):
+    """No verified fee quote could be obtained for an acceptance.
+
+    Retryable: the acceptance records nothing, and a later acceptance obtains a
+    quote again. ``fault`` is set when the answer was not a verified quote.
+    """
+
+    code = "payments_fee_quote_unavailable"
+
+    def __init__(self, reason: str, *, fault: PaymentsIntegrationFault | None = None) -> None:
+        self.reason = reason
+        self.fault = fault
+        super().__init__(f"{self.code}: {reason}")
+
+
 class ReceiptVerificationError(PaymentsError, ValueError):
     """A service receipt does not prove the accepted Agreement and mandate."""
 
