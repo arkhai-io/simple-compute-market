@@ -14,10 +14,18 @@ how it came to be. They do not reference:
 
 - previous file locations;
 - the feature, migration, or review that introduced the code;
+- a record of the work: a tracker item, a change, an evidence packet, or a numbered
+  check in one;
 - tombstones or generated-artifact instructions;
 - temporary implementation phases as though they were permanent rationale.
 
 Temporary migration and changelog commentary is removed from production code. Say *why* the current invariant holds instead.
+
+A comment on code that reads an older stored form names the form by what it holds or
+lacks — "a record with no funding sources" — not by when it was written.
+
+A migration file records one transition, so its comments may say what it changes from
+and to; they still name no change, review or tag.
 
 ## What comments are for
 
@@ -28,6 +36,9 @@ Use comments, and documentation strings, to communicate local rationale:
 - reasons an apparently simpler implementation is invalid;
 - lifecycle or concurrency assumptions;
 - behaviour that cannot be made clear through naming and structure.
+
+A documentation string that says what an exported name or a configuration key is, where
+the name alone does not, is part of its interface, not a restatement of the code.
 
 ## State the rule locally
 
