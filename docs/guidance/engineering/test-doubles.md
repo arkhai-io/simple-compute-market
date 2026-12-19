@@ -6,7 +6,68 @@ tags: [engineering, testing]
 
 A test double stands in for a service, a provider, or a driver the code under test
 calls. What it may answer, and what a test against it proves, follow from what it
-stands in for.
+stands in for. A provider's sandbox and a mock inside the calling service stand in
+for a dependency too, and this file says when each serves.
+
+## Standing in for an external dependency
+
+A dependency that can be started where the test runs, such as a database, another
+service of the repository or a provider's own emulator, is usually run for real; where
+it is, it is none of the forms below. For one that is not, three forms are permitted,
+and which to use is the team's choice:
+
+- a **sandbox**: the provider's own test environment;
+- a **double**: a stand-in the repository builds, reached as the provider is;
+- an **internal mock**: a stand-in inside the calling service, in place of its driver
+  for the dependency.
+
+A double can always be built; a sandbox that qualifies saves building one. They do not
+prove the same thing, and what a form leaves unproven is named:
+
+| Form | Proves | Leaves unproven |
+|---|---|---|
+| Sandbox | the provider's real behaviour, through the service's real driver | what the provider cannot be asked to do, such as an outage; and nothing on a run without its credentials |
+| Double | the service's real driver against the repository's claim about the provider, on every run, failures included | that the claim is true, until the double is verified live |
+| Internal mock | everything in the service behind its driver, on every run | the driver itself, which a sandbox or live run proves |
+
+## A sandbox qualifies on these criteria
+
+A sandbox qualifies where all of these hold:
+
+- it mirrors the live service: the provider runs the same API and behaviour there;
+- its effects are not real: no money moves and no message reaches a real person;
+- it is usable concurrently: any number of developers and topologies run the same test
+  at once, each run creating and addressing its own records;
+- it is reached as the live service is: publicly, through the same authorization
+  system;
+- any developer and any topology can obtain a credential for it, without sharing one
+  person's secret;
+- it runs the API version the product uses in live, or can be pinned to it;
+- a run can clean up what it creates, or what accumulates is harmless;
+- the provider permits automated use at the rate the tests need.
+
+A test against a sandbox is an external-topology scenario
+([System tests](system-tests.md#locally-verifiable-and-external-topology-scenarios)).
+
+## What every double does
+
+A double, beside what the sections below ask of it:
+
+- states what it covers, and fails a call outside that, never answering a default
+  success;
+- checks credentials as its producer does, so the caller's authorization is exercised;
+- keeps its state per instance, so runs are concurrent;
+- never ships in the product.
+
+## An internal mock sits at the driver's seam
+
+An internal mock sits at the seam the real driver implements, so the service composes
+one or the other and nothing behind the seam knows which. It ships in the product only
+as a test control the configuration rules admit
+([Configuration](configuration.md#a-test-control-the-production-image-carries-is-off-by-default)).
+Its answers are programmed through the service's test controls and default to what the
+producer emits. A stage shared with a run on the real driver touches no control only
+the mock has.
 
 ## A double mirrors its producer
 
