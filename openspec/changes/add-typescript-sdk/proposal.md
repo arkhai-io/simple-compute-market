@@ -53,7 +53,7 @@ A consumer can install a tested archive directly after this stage.
 ### Knowledge to promote
 
 - D1: Record the supported discovery operations in the registry discovery specification and its architecture companion.
-- D2: Describe FastAPI export, supported operations and generation in the registry discovery companion.
+- D2: Describe FastAPI export, generation and response consistency in the registry discovery companion. Explain integer precision and JSON serialization in the SDK README.
 - D3: Explain Python interoperability and the shared protocol checks in the registry discovery companion.
 - D4: Document signer responsibilities, HTTPS, exact retries and verified results in the registry discovery specification and companion.
 - D5: Place the SDK in the package map in `docs/development/ARCHITECTURE.md` and document authority, filter semantics, input errors and public imports in the SDK README.

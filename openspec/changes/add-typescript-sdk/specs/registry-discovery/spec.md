@@ -50,6 +50,22 @@ domain-defined data. The SDK MUST check the stable fields at runtime.
 - **WHEN** a verified response has the required metadata and an additional domain-specific field
 - **THEN** the SDK preserves that field, publication evidence and updates in both page and detail reads
 
+#### Scenario: An integer exceeds the JavaScript safe range
+
+- **WHEN** a verified listing contains nested integers `42`, `9007199254740993` and `-9007199254740993` and the string `"9007199254740993"`
+- **THEN** the installed SDK returns a number for 42 and exact bigint values for the other integers on both page and detail reads
+- **AND** the values agree with Python's decoded wire values and the string remains a string
+
+#### Scenario: A signed success contradicts the request or page
+
+- **WHEN** a verified detail returns a different listing ID, a page count differs from the length of its items or the filtered total is smaller than the count
+- **THEN** the SDK returns a response format error identifying the inconsistency without retrying or returning a successful result
+
+#### Scenario: The requested offset is past the last match
+
+- **WHEN** a verified page at offset twenty has no items, count zero and filtered total thirteen
+- **THEN** the SDK returns the empty page and preserves the total of thirteen
+
 #### Scenario: A response has a missing or malformed required field
 
 - **WHEN** an authenticated success omits a required envelope field or supplies an invalid count
@@ -244,9 +260,15 @@ earlier Git tree and record both revisions and any locally tested tree.
 It MUST fail on unavailable history. Initialization MUST require positive
 evidence that the baseline predates the SDK.
 
+#### Scenario: A developer runs the ordinary test command on a clean landing branch
+
+- **WHEN** a local test runs at the clean tip of the selected landing branch without an explicit baseline
+- **THEN** it records and compares the tested revision and its first parent, including for a merge commit
+- **AND** it fails if that parent is unavailable
+
 #### Scenario: Local and manually dispatched change validation
 
-- **WHEN** a change is tested locally or by manual dispatch
+- **WHEN** a change is tested on a local feature branch or by manual dispatch
 - **THEN** the check resolves the merge base against the specified landing branch, defaulting to dev
 - **AND** a committed self-comparison fails unless an explicit earlier baseline is supplied
 

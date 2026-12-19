@@ -82,6 +82,28 @@ schemas for runtime checks of decoded data. Commit deterministic outputs and
 regenerate into a clean directory for comparison. Keep the transport and proof
 logic outside generated files. The transport must control the exact query bytes.
 
+**Integer precision (03 F1).** Verify the original bytes. Decode integer
+tokens from their original digits before any rounding. Return a single view
+with `number` for safe integers and `bigint` for larger magnitudes, including
+negative values and nested publisher fields. For example, a JSON integer
+`9007199254740993` becomes `9007199254740993n` in Node. Preserve strings as
+strings. Keep the JSON wire schema unchanged. Where an integer result can
+exceed the safe range, generate `number | bigint` and check integer constraints
+without converting a bigint to a number. Two views would leave consumers
+to decide which values to trust. Document that plain `JSON.stringify`
+rejects bigint and show an explicit decimal string conversion for applications
+whose destination accepts strings. Exercise page and detail reads through the
+installed package against the same Python wire values.
+
+**Response consistency (03 F2).** After verifying a signed success, check the
+envelope and its relationship to the request once in the SDK. Require the
+returned listing ID to match the requested ID exactly. Require nonnegative
+integer counts with `count` equal to the length of `items` and
+`total_after_filter` at least `count`. A valid signature alone cannot establish
+these relationships. Report a descriptive response format error without a
+successful result or retry on any mismatch. An offset past the last match
+may return zero items with a positive total.
+
 Maintaining separate YAML would duplicate the HTTP handlers. Refactoring every
 capability into a common Python contracts package first would postpone a usable
 client. This approach reuses existing contracts where available and leaves
@@ -339,9 +361,16 @@ Choose the comparison as follows.
 
 | Run | Baseline |
 |---|---|
+| Ordinary local test on a clean checkout at the selected landing branch tip (03 F3) | First parent of the tested commit |
 | Local validation or manual dispatch of a change | Merge base of the tested revision and the specified landing branch, defaulting to dev |
 | Pull request | The event's exact target commit, `pull_request.base.sha` |
 | Push to dev or staging | The event's previous tip, `before` |
+
+For an ordinary local `make test` or `make test-typescript-sdk` on the clean
+landing branch at its tip, compare the last integration with its first parent.
+Record both revisions and fail if the parent is unavailable. This keeps the
+documented command usable after a merge without requiring a revision argument.
+The exception applies only to this local case. Keep the existing triggers.
 
 Fetch the needed history in the SDK job before comparison. Manual dispatch
 on a landing tip must supply the earlier comparison revision if the default
