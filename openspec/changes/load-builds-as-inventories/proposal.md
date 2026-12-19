@@ -250,6 +250,18 @@ None.
 
 Designed against `dev` at `97f39de5e`.
 
+## New paths
+
+The paths this change creates:
+
+- `helm/helm-build.json`
+- `helm/tests/test_pod_labels.py`
+- `helm/fixtures/stand-in-parent/`
+- `scripts/tests/helm_pack_stand_in.Dockerfile`
+
+It also creates, in `scripts/`, the entry points `check_release_bom.py`,
+`chart_content_digest.py`, `pack_chart.py` and `load.py`, which `tasks.md` names.
+
 ## Permanent documentation impact
 
 - [x] `docs/development/ARCHITECTURE.md` (terms: build, inventory, load, promotion,

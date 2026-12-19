@@ -509,5 +509,73 @@ deployer applies it (D3).
 
 ## Open Questions
 
-None. The packing image's reference is a parameter the deployer supplies, and an official
-Helm release carrying #32670 moves `helm-build.json` when one exists (D1).
+The packing image's reference is a parameter the deployer supplies, and an official Helm
+release carrying #32670 moves `helm-build.json` when one exists (D1). Planning, on
+2026-12-19, found two questions the design does not answer; the change is not planned
+until they are settled.
+
+### Q1 — The exit contract cannot be met through `make`
+
+D11 and R4 give each release check, and `make inventory`, exit 1 for a refusal and 2 for a
+bare run. The delta's "A release check is an offline command with one exit contract"
+holds `make check-release-bom BOM=`, `make check-release-versions`, `make
+check-release-record TAG=`, `make chart-content-digest PACKAGE=` and `make inventory` to
+it, and its scenario "A check is run bare" says the command exits 2. "A load stores a
+build and its inventory"'s scenario "A stage runs against another destination" says a
+refusing stage exits 1.
+
+GNU make exits 2 whenever a recipe fails, whatever status the recipe returned. Under GNU
+Make 4.4.1, a recipe exiting 1, or 3, makes `make` exit 2. Through `make`, then, a
+refusal and a bare run both exit 2, and no target can exit 1. The commands are the
+interface (`operational-commands.md`, "A repository offers its consumers commands, not
+internals"), so the statuses a script returns behind its target reach no consumer.
+
+- **(a) The contract `operational-commands.md` states.** Exit 0 with one `OK:` line on
+  stdout, or non-zero with every refusal on stderr. A bare run refuses, saying what it
+  needs, and changes nothing. The scripts behind the targets may still exit 2 for their
+  usage, but the interface does not promise it.
+- **(b) Two contracts.** The scripts keep 0, 1 and 2, and the targets promise 0 and
+  non-zero. A consumer wanting the split must call a script path, which the same rule
+  rules out.
+- **(c) A second entry point** other than `make` for the checks, one that keeps the three
+  statuses beside the Makefile.
+
+Planning recommends (a): it is the engineering guidance's contract, `make` delivers it,
+and no consumer in the design needs to tell a bare run from a refusal by its status. It
+changes:
+
+- D11's last sentence;
+- R4's "The exit contract";
+- the requirement "A release check is an offline command with one exit contract", and
+  its scenario "A check is run bare" (the command exits non-zero, says what it needs, and
+  changes nothing);
+- the scenario "A stage runs against another destination" ("exits 1" becomes "exits
+  non-zero").
+
+The decision is confined to the wording of one requirement and one scenario of another,
+a criterion of `change-workflow`'s CW-q3dm, so planning recommends the owner waive
+another design review for it.
+
+### Q2 — No step makes the first real load
+
+D15 says validation includes the first real load into dev, under a session mode the owner
+grants. No evidence kind this repository declares makes a load. The kinds are
+`pipeline`, `ci`, `local` and `helm` (`.agents/evidence/`), and validation makes only the
+evidence its kinds gather, so as written no step makes the load.
+
+- **(a) The load's section makes it, in its last task.** Its implementation session runs
+  `make load` into dev under a session mode the owner grants, with the parameters the
+  coordinator supplies. It records the `OK:` line, the inventory read back by its name,
+  and the packing image's digest beside the chart package's SHA-256 (D1). It names no
+  project, location, prefix, bucket or image reference. The load is accepted on its own
+  run's effects (`operational-commands.md`, "An operational command is accepted on its
+  own run's effects"), and the round's review and validation read what it recorded.
+- **(b) A `load` evidence kind**, which the owner declares, so every validation of the
+  change makes a load into dev. Every validation is then an external mutation.
+- **(c) The owner makes the load in a detour** after the round's validation, outside the
+  plan.
+
+Planning recommends (a): an implementation session can make it, and the record precedes
+the round's review. No criterion of CW-q3dm holds, since the question moves where a
+decision's evidence is made, so planning makes no waiver recommendation; whether to
+waive another review is the owner's call.
