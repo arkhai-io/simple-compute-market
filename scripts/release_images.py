@@ -11,8 +11,8 @@ mapping from an image's published name to its local name is applied here alone.
 
 - `pull` pulls each declared release image as `<registry>/arkhai:<name><suffix>`
   and tags it `arkhai:<local><suffix>`. Docker keeps the repo digest it pulled
-  across the retag, which is what `record` reads. The registry is passed in, as
-  the push targets take it.
+  across the retag, which is what `record` reads. The registry is passed in and
+  never committed.
 - `check`, before a lane builds or starts anything, fails naming each declared
   release image the lane's Compose files run that is missing locally, and each
   they name without the suffix, which would run whatever image holds the bare tag.

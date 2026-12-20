@@ -18,6 +18,9 @@ spec:
     metadata:
       labels:
         {{- toYaml $selector | nindent 8 }}
+        {{- with include "dev-env.podLabels" (dict "root" . "selector" $selector) }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       containers:
         - name: mailpit

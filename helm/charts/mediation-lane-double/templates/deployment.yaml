@@ -25,6 +25,9 @@ spec:
     metadata:
       labels:
         {{- include "mediation-lane-double.selectorLabels" . | nindent 8 }}
+        {{- with include "mediation-lane-double.podLabels" (dict "root" . "selector" (include "mediation-lane-double.selectorLabels" . | fromYaml)) }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       enableServiceLinks: false
       containers:

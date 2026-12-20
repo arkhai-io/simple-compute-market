@@ -13,8 +13,12 @@ dependencies, how a release is recorded, and how a version changes — is the
 repository's guidance:
 [`published-packages.md`](guidance/repository/published-packages.md) and
 [`package-versions.md`](guidance/repository/package-versions.md). The terms used here
-— release candidate, marketplace release, release component, candidate store — are
-[`ARCHITECTURE.md`, "Terms"](development/ARCHITECTURE.md#terms).
+— build, inventory, environment, load, promotion, bare tag, release candidate,
+marketplace release, release component — are
+[`ARCHITECTURE.md`, "Terms"](development/ARCHITECTURE.md#terms). The deployer is
+whoever validates, promotes and deploys a build; a release is stated by this
+repository's own record of it, its `releases/<semver>` branch, its tag and its bill of
+materials.
 
 This repository's continuous integration publishes nothing: merging to `dev` or `main`
 publishes nothing, and pushing a tag runs no publishing workflow. A contributor bumps a
@@ -28,14 +32,17 @@ those bytes ship.
    ([The release pull request](#the-release-pull-request)). CI builds and tests,
    including building the wheelhouse and resolving every declared distribution against
    it, and publishes nothing.
-2. **Release candidate.** An operator loads `main`'s commit with `make load-candidate`
-   ([Loading a release candidate](#loading-a-release-candidate)).
-3. **Validation and promotion.** The deployment validates the release candidate, builds
-   its bill of materials, and promotes it through pre-production to production
+2. **Release candidate.** An operator loads a clean checkout of `main`'s commit into
+   the development environment with `make load`, which prints the digest of the
+   build's inventory ([Loading a release candidate](#loading-a-release-candidate)).
+3. **Validation and promotion.** The deployer validates the build that inventory
+   names, promotes it by digest through pre-production to production, and derives the
+   release's bill of materials from the inventory
    ([The deployment's part](#the-deployments-part)).
-4. **Cut.** Once production runs the release, it is recorded on `releases/<semver>`
-   and tagged ([Cutting a release](#cutting-a-release)).
-5. **Publication.** The operator publishes the promoted bytes, after the cut and all or
+4. **Cut.** Once production runs the release, its bill of materials is checked with
+   `make check-release-bom`, recorded on `releases/<semver>` and tagged
+   ([Cutting a release](#cutting-a-release)).
+5. **Publication.** The deployer publishes the promoted bytes, after the cut and all or
    nothing.
 
 A fault found during validation is fixed on `main`, by a hotfix commit landed there
@@ -135,85 +142,132 @@ due at this release, or move it. Then fetch the release tags
 (`git fetch --tags <remote>`), since the version check compares only the tags the
 checkout holds
 ([`package-versions.md`, "The version check"](guidance/repository/package-versions.md#the-version-check)),
-and, at the commit to load:
+and, in a clean checkout of the commit to load:
 
 ```bash
-make load-candidate AR_PROJECT=<project> AR_LOCATION=<region>
+make load AR_PROJECT=<project> AR_LOCATION=<region> \
+  HELM_PACK_IMAGE=<ref>@sha256:<digest>
 ```
 
-The root publishing targets, this one among them, require explicit `AR_PROJECT` and
-`AR_LOCATION`, supplied on the make command line or in the environment. `AR_PREFIX`
-defaults to `AR_PROJECT` and names the repositories: `<prefix>-docker` for images,
-and `<prefix>-cli`, the candidate store, a generic repository for the wheels, the
-chart package and the binary. `AR_GENERIC` names another generic repository as the
-candidate store. The candidate store is provisioned outside this repository. In one
-invocation, in this order, the load (`scripts/load_candidate.py`):
+The load (`scripts/load.py`) puts one build into one environment's stores and stores
+its inventory there; it deploys nothing. It takes its destination as parameters, on
+the make command line or in the environment: `AR_PROJECT` and `AR_LOCATION`, both
+required; `AR_PREFIX`, which names the stores and defaults to `AR_PROJECT`; and
+`INVENTORY_BUCKET`, the bucket the inventory is stored in, which defaults to
+`<AR_PROJECT>-inventories`. The stores and the bucket are provisioned outside this
+repository. The chart is packed only by the packing image `HELM_PACK_IMAGE` names, by
+its digest: the image is the deployer's, and its reference is supplied only as this
+parameter, never written into this repository
+([`package-versions.md`, "The version check"](guidance/repository/package-versions.md#the-version-check)).
+`make load-charts` pushes the chart with Helm, which needs its own registry login: log
+Helm in to the chart store's registry (`helm registry login <registry>`) before loading.
 
-1. builds the wheelhouse once (`make dist`), runs `make check-release-versions` on it,
-   and takes its digest (`scripts/wheelhouse_digest.py`);
-2. removes each declared image's and development image's local revision tag, then
-   builds the binary, the chart package and every declared image and development image
-   from that wheelhouse (`make build-candidate`), each image built from `.dist` labelled
-   `org.arkhai.wheelhouse-digest`;
-3. refuses, uploading nothing and naming what differs, unless the wheelhouse still has
-   the digest step 1 took, every image labelled with a wheelhouse digest carries it,
-   and every declared component was built;
-4. deletes the revision's stored `wheelhouse`, `chart` and binary versions, all of
-   them, before uploading any;
-5. uploads the declared wheels as generic package `wheelhouse`, the chart package as
-   `chart` and the binary as `market`, version `<rev9>`, in the candidate store, and
-   pushes every declared image and development image as `arkhai:<name>-<rev9>` beside
-   its bare tag.
+`make load` runs six steps, in order, and stops at the first that refuses:
 
-Confirm that the version check's summary, which names every tag it compared, names the
-newest marketplace release.
+| Step | Writes |
+|---|---|
+| `make load-build` | Nothing remote. It builds the wheelhouse once (`make dist`), packs the chart, runs `make check-release-versions PACKAGE=<that package>`, builds the binary and every declared image and development image from the wheelhouse (`make build-declared`), refuses an image labelled `org.arkhai.wheelhouse-digest` with another wheelhouse's digest, and writes the build record, `.dist/build-record.json` |
+| `make load-wheels` | `<prefix>-wheels`: each wheel as generic package `<distribution>`, version `<rev9>[-dirty]` |
+| `make load-images` | `<prefix>-docker`: each release image and development image as `arkhai:<name>-<rev9>[-dirty]`, and its bare `arkhai:<name>` |
+| `make load-charts` | `<prefix>-helm`: the chart's package, at its version, or `<x.y.z>-dirty.g<rev9>` |
+| `make load-cli` | `<prefix>-cli`: the `market` binary as generic package `market`, version `<rev9>[-dirty]` |
+| `make inventory` | `INVENTORY_BUCKET`: the build's inventory, once |
 
-A load that cannot remove a revision tag, for example because a container still runs
-the image, refuses before building. A generic upload cannot replace a file its version
-holds, so the deletes are what let a revision be loaded again: the store then holds
-exactly one load's declared set for the revision. A reload that fails after the deletes
-leaves the revision incomplete, never mixed, and the deployment refuses it until it is
-loaded again. No upload keeps an earlier file.
+The build record, under `.dist/` and ignored by Git, binds every later step to one
+build and one destination: it holds the source revision, whether the tree was
+uncommitted, the destination with its defaults applied, and each artifact's identity,
+and each stage adds what it pushed. A stage or `make inventory` refuses, writing
+nothing, when there is no record, when HEAD or the tree's dirty state is not the
+record's, or when a destination parameter is missing or is not the record's, naming
+the parameter and both values; a stage refuses too when a local artifact is no longer
+the one recorded, and `make inventory`, which reads no local artifact, when any
+artifact the record names has not been pushed as recorded.
+Loading into another environment is a new `make load`, and so a new build. A step run
+alone resumes that load: after a failed bucket write, a plain `make inventory` retries
+it. What a stage run alone wrote is described by no stored inventory until `make
+inventory` stores one, so no deployment runs it.
 
-A release candidate's development images are pushed under the revision too, since the
-live topology runs them beside the release images; no bill of materials names them, and
-the deployment checks them against their revision tags only.
+A tree is uncommitted when `git status --porcelain --untracked-files=all` prints
+anything. Such a build loads, and every name it owns says so: `-dirty` on its image
+tags and store versions, its chart at `<x.y.z>-dirty.g<rev9>`, and
+`arkhai:uncommitted` = `true` in its inventory. It is never promoted or released.
 
-The load does not refuse an edited tree. Every identity a bill of materials records is a
-content identity, so the source revision it states rests on the operator's word that
-the load came from that commit. Nothing installs from the development Python index, so
-the load does not push to it. Development tags, revision tags and stored revisions are
-rewritten as developers and operators iterate; a release is identified by the content
-digests its bill of materials records, never by what a registry holds under a name.
+**The inventory.** `make inventory` writes the layout-2 inventory from the build record
+alone, through the build-inventory wheel's writer, refusing, naming each one, while any
+artifact the record names is not pushed. It stores it as
+`inventories/simple-compute-market/sha256-<hex>.cdx.json` in `INVENTORY_BUCKET`, where
+`<hex>` is the SHA-256 of the exact bytes uploaded, with content type
+`application/vnd.cyclonedx+json` and the metadata `arrived-by=load`, `principal` (the
+account gcloud writes as, read when it runs) and `tool-revision` (the full commit). The
+write succeeds only where no object holds the name; when one does, the object is read
+back and the write is accepted only if it hashes to its name, the same inventory
+stored by an earlier run. An inventory is never amended. The load's standard output
+is exactly one line, which names the build:
 
-The candidate store expires stored revisions after a retention period set where it is
-provisioned, so a release candidate is promoted before its revision expires. An expired
-release candidate is loaded again; images and binaries do not rebuild to the same
-digests, so a reload is new bytes and is validated again from the start.
+```text
+OK: simple-compute-market inventory sha256:<hex>
+```
 
-`push-images`, `push-dev-images`, `push-charts` and `push-cli` remain developer pushes
-of built artifacts, read from the same declaration, under the same `AR_PROJECT` and
-`AR_LOCATION` — for example, `make push-images AR_PROJECT=<project> AR_LOCATION=<region>`.
-No release step names them.
+Everything else, every step's report and Docker's, Helm's and gcloud's progress, goes
+to standard error, and a load that refuses exits non-zero. Trust the line only with
+exit status 0, and confirm on standard error that the version check's summary, which
+names every tag it compared, names the newest marketplace release.
+
+**A later load of the same revision.** A generic upload cannot replace a file its
+version holds, so the wheel and binary stages delete their own revision's version of
+each package before uploading, and no other. What a later load of a revision leaves of
+an earlier build differs by kind:
+
+- its images and its chart stay in their OCI stores, retrievable by manifest digest,
+  though their tags move;
+- a committed build's wheels rebuild to the same bytes, so the later load uploads
+  identical files;
+- its `market` binary, which does not rebuild to the same bytes, and an uncommitted
+  build's changed wheels and binary are replaced, so an earlier inventory of the
+  revision no longer has them in the environment, and a deployer's check or a
+  promotion refuses them by digest.
+
+A build meant for promotion is promoted before its revision is loaded again, or the
+later build is validated in its place.
+
+**The bare tags.** Every load moves each image's bare `arkhai:<name>` to the image its
+`make load-images` pushed, clean or uncommitted, whether or not that load went on to
+store its inventory. A bare tag is no build's own name and means no completed load,
+the inventory records none, and no deployment selects one.
+
+A load that cannot remove a local image's earlier revision tag, for example because
+a container still runs the image, refuses before building. Nothing installs from the
+development Python index, so the load does not push to it.
 
 ## The deployment's part
 
-The deployment owns validation, the bill of materials, promotion and publication. This
-repository relies on it to:
+The deployer owns validation, promotion, the bill of materials and publication. A
+deployer outside this repository relies on its commands alone: `make load` to make a
+build deployable, and `make check-release-bom` to check a record. This repository
+relies on the deployer to:
 
-- **validate the release candidate** with its live end-to-end tests against the
-  revision tags, and with every one of this repository's local lanes run on the same
-  images ([Running the lanes on a release candidate's images](#running-the-lanes-on-a-release-candidates-images)).
+- **validate the build the inventory names**, by digest, with its live end-to-end
+  tests and with every one of this repository's local lanes run on the same images
+  ([Running the lanes on a release candidate's images](#running-the-lanes-on-a-release-candidates-images)).
   The lanes' records together cover every release image but `frp-grant-admission`,
   which only the live tests run;
-- **build the bill of materials**, refusing it unless the live pods, the lanes' records
-  and the revision tags name the same digests, and unless the candidate store holds
-  exactly the declared wheels, one chart package and one binary for the revision;
-- **read PyPI**, publicly and without a token, when it builds the bill of materials and
+- **check every artifact against the inventory before it deploys it**: it selects each
+  image by its manifest digest, and holds the chart's package and every wheel and
+  binary it fetches to their SHA-256s. A deployment selecting an image by digest sets
+  no `pullPolicy: Always`: the charts' default, `IfNotPresent`, serves it, and every
+  chart takes `image.digest`. How a deployer finds each artifact in the stores is
+  "[Finding a build's artifacts](#finding-a-builds-artifacts)" below;
+- **derive the release's bill of materials from the inventory that ran**, by layout 2's
+  record transform — the build-inventory wheel's `record_from_inventory`, or applied by
+  hand as the wheel's README states it — refusing it unless the live pods and the
+  lanes' records name the inventory's digests, and check it with
+  `make check-release-bom BOM=<path>` before it is committed. This repository offers no
+  command that derives a record: only the deployer knows which inventory ran;
+- **read PyPI**, publicly and without a token, when it derives the bill of materials and
   again immediately before the cut, refusing a release any of whose wheel versions PyPI
   holds with other bytes. The same read surfaces a declared distribution whose PyPI
   project does not yet exist;
-- **promote** the release candidate's bytes unchanged to pre-production and production,
+- **promote** the build's bytes unchanged, by digest, to pre-production and production,
   aliasing each image to `<service>-<semver>`;
 - **cut only after production runs the release**;
 - **publish only after the cut**, the promoted bytes, all or nothing: the wheels to
@@ -229,6 +283,20 @@ on PyPI; nothing in production installs from PyPI.
 
 What the bill of materials holds is
 [`published-packages.md`, "The bill of materials"](guidance/repository/published-packages.md#the-bill-of-materials).
+
+### Finding a build's artifacts
+
+An inventory names each artifact by its identity and states no store, so a deployer
+finds each in the environment the load wrote by the names the load gives it
+("[Loading a release candidate](#loading-a-release-candidate)"). An image is pulled by
+its manifest digest, and a chart by its version, both read from the parsed inventory
+([`published-packages.md`, "Layout 2"](guidance/repository/published-packages.md#layout-2)).
+The wheels' and the binary's components state no store version: their
+`<rev9>[-dirty]` version in the generic stores is the build-inventory wheel's
+`Names.revision`, the parsed document's `revision_name`, derived from the inventory's
+`arkhai:source-revision` and `arkhai:uncommitted`, and a wheel is found in its
+distribution's package by its parsed `file_name`. Whatever it fetches, the deployer
+holds the bytes to the component's SHA-256 before it deploys them.
 
 ## Running the lanes on a release candidate's images
 
@@ -258,27 +326,29 @@ once its stack is up, writes and prints `.snapshot/e2e-release-images-<lane>.jso
 Each value is the image's manifest digest, read from its repo digest from a registry,
 under the image's published name. That value is the image's own manifest digest under a
 registry's name: it shows neither that the image was pulled nor that the registry holds
-it. The deployment's comparison of the records with the manifests the load pushed is
-what ties the lanes to the release candidate.
+it. The deployer's comparison of the records with the manifest digests the build's
+inventory names is what ties the lanes to the release candidate.
 [`TESTING.md`, "Release-image mode"](development/TESTING.md#release-image-mode)
 describes the mode's refusals.
 
 ## Cutting a release
 
-Once production runs the release, and the deployment's PyPI read has passed again:
+Once production runs the release, and the deployer's PyPI read has passed again:
 
 1. Fetch the release tags, and run `make audit-secrets` on the release candidate's
    commit. Remove — and rotate wherever it was used — any credential it lists that is
    not a development fixture.
-2. In a fresh worktree at the release candidate's commit, create `releases/<semver>`,
-   add the deployment's bill of materials as `manifests/release-bom.cdx.json` in one
-   commit changing nothing else, and tag that commit `marketplace-v<semver>`; and on
+2. Run `make check-release-bom BOM=<path>` on the deployer's bill of materials, and
+   resolve anything it refuses with the deployer.
+3. In a fresh worktree at the release candidate's commit, create `releases/<semver>`,
+   add that bill of materials as `manifests/release-bom.cdx.json` in one commit
+   changing nothing else, and tag that commit `marketplace-v<semver>`; and on
    `main`, record the release in `First released in` for each row of
    [Compatibility to retire](#compatibility-to-retire) it first carries, and confirm
    no row names this release in `Retires in`.
-3. Run `make check-release-record TAG=marketplace-v<semver>`, and confirm its version
+4. Run `make check-release-record TAG=marketplace-v<semver>`, and confirm its version
    check names the newest marketplace release among the tags it compared.
-4. Push the branch and the tag.
+5. Push the branch and the tag.
 
 What `make check-release-record` refuses is
 [`published-packages.md`, "The release record"](guidance/repository/published-packages.md#the-release-record).
@@ -357,13 +427,25 @@ packages continue to register without change.
 - **The load refuses to remove a revision tag** — a container still runs that image.
   Stop it and load again.
 - **The load names an image whose wheelhouse label differs, or a wheelhouse whose digest
-  moved** — something rebuilt `.dist` or an image during the load. Load again; nothing
-  was uploaded.
+  moved** — something rebuilt `.dist` or an image during the build. Load again; the
+  build wrote no record and nothing was uploaded.
+- **A stage or `make inventory` names a destination parameter or the tree** — it was
+  run against another environment, or the tree changed since `make load-build`. Run
+  `make load` again from the start, a new build.
+- **`make inventory` names an artifact with no pushed digest** — a stage did not
+  finish. Run that stage, then `make inventory`.
+- **`make load-charts` is refused by the registry, `helm push` reporting it
+  unauthorized or denied** — Helm's registry login is missing or expired, or is one
+  the registry refuses. Log Helm in to the registry again, then resume the same build:
+  `make load-charts`, `make load-cli`, `make inventory`.
+- **`make inventory` cannot store the inventory and the object there hashes otherwise**
+  — the bucket holds other bytes under the name, which no load writes. Stop and
+  report it to the deployer; nothing was overwritten.
 - **`make check-release-versions` refuses a wheel or the chart** — its contents changed
   since the release it names recorded that version. Bump the version and load again.
 - **The version check's summary does not name the newest marketplace release** — the
   checkout lacks its tag. Fetch the release tags and run it again.
-- **`make check-release-record` refuses** — its message names the rule. A component
-  missing from, or extra in, the bill of materials means the deployment's record and
-  the declaration at the release candidate's commit disagree; the record is the
-  deployment's to rebuild.
+- **`make check-release-bom` or `make check-release-record` refuses** — its message
+  names the rule. A component missing from, or extra in, the bill of materials means the
+  deployer's record and the declaration at the release candidate's commit disagree; the
+  record is the deployer's to derive again.

@@ -49,8 +49,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   `.dist/` in its builder stage, so the install's cache keys on it, and records it as
   the label `org.arkhai.wheelhouse-digest` in its final stage, before the cross-stage
   copies. The digest is a dirhash of the declared wheels in `.dist` and refuses a
-  missing one, naming `make dist`. A release candidate's load uploads nothing unless
-  every labelled image carries the digest of the wheelhouse it stores
+  missing one, naming `make dist`. A load's build, `make load-build`, refuses an image
+  labelled with any digest but that of the wheelhouse it built, and writes no build
+  record then, so no stage of the load pushes anything; an image with no label
+  installed no wheelhouse, since a test holds every image copying one to the label.
+  The record holds the wheelhouse's digest and each wheel's SHA-256, and the wheels'
+  stage refuses a wheel whose SHA-256 is not the recorded one, so the wheels a load
+  stores are the ones its images installed
   ([the release handbook, "Loading a release candidate"](../../release-handbook.md#loading-a-release-candidate)).
 
 A project one level deep can use `/app` itself with the wheelhouse at `/.dist`, which

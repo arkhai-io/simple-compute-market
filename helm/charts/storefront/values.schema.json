@@ -1441,6 +1441,24 @@
     "agents"
   ],
   "properties": {
+    "global": {
+      "type": "object",
+      "properties": {
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
     "image": {
       "type": "object",
       "properties": {
