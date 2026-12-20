@@ -66,8 +66,10 @@ over the environment's, though not over one given on make's command line, so an 
 it changes every wheel, and is best taken with a backend pin move, whose release-wide
 bump it shares. `scripts/tests/test_wheel_timestamp.py` builds a wheel through its
 target under another ambient timestamp and holds its SHA-256 to the one built with none.
-The root Makefile's export reaches every recipe it runs, its Docker builds and
-`helm package` among them, which may stamp the same time on what they build.
+The root Makefile's export reaches every recipe it runs, its Docker builds among
+them, which may stamp the same time on what they build. The chart's packing passes
+the packing image its own, `SOURCE_DATE_EPOCH=0`
+([`package-versions.md`, "The version check"](package-versions.md#the-version-check)).
 
 `make check-build-requirements` holds both, refusing any other line of any Makefile
 that sets `SOURCE_DATE_EPOCH`, a recipe's own and a sub-make's command-line value

@@ -1,13 +1,25 @@
-"""Every case of layout 2's vectors, run through the reader as the manifest states
-it, read through `importlib.resources` as an adopter of the built wheel reads it."""
+"""Every case of layout 2's vectors, run through the reader, the build check and the
+packing's argument list as the manifest states it, read through
+`importlib.resources` as an adopter of the built wheel reads it."""
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
 
 import pytest
 
-from build_inventory import Bom, BomRefused, Code, Profile, parse
+from build_inventory import (
+    Bom,
+    BomRefused,
+    Code,
+    PackingBuild,
+    PackingRefused,
+    Profile,
+    check_report,
+    pack_arguments,
+    parse,
+)
 from tests.fixtures.vectors import (
     LAYOUT_2,
     codes_without_a_case,
@@ -20,6 +32,9 @@ MANIFEST = manifest()
 CASES = MANIFEST["cases"]
 VALID = [case for case in CASES if "expect" in case]
 REFUSED = [case for case in CASES if "refusals" in case]
+PACKING = MANIFEST["packing"]
+REPORTS = PACKING["reports"]
+ARGUMENTS = PACKING["arguments"]
 
 
 def _read(case: dict[str, Any]) -> bytes:
@@ -43,10 +58,12 @@ def test_the_manifest_states_its_layout_and_profile() -> None:
 
 
 def test_the_manifest_names_every_vector_and_each_case_one_kind() -> None:
-    named = sorted(case["file"] for case in CASES)
+    named = sorted([*(case["file"] for case in CASES), PACKING["build"],
+                    *(case["file"] for case in REPORTS)])
 
     assert named == sorted(set(named))
     assert vector_files(LAYOUT_2) == sorted(["manifest.json", *named])
+    assert all(("argv" in case) != ("refusals" in case) for case in ARGUMENTS)
     assert all(("expect" in case) != ("refusals" in case) for case in CASES)
     assert all(case["file"].startswith("valid/") == ("expect" in case) for case in CASES)
 
@@ -88,3 +105,45 @@ def test_a_refusal_with_no_case_is_named() -> None:
     planted = [*(code.value for code in Code), "planted-code"]
 
     assert codes_without_a_case(planted, REFUSED) == ["planted-code"]
+
+
+def _build() -> PackingBuild:
+    return PackingBuild.parse((LAYOUT_2 / PACKING["build"]).read_bytes(),
+                              source=PACKING["build"])
+
+
+def _given(case: dict[str, Any]) -> dict[str, Any]:
+    given = case["given"]
+    return {**given, "chart_dir": PurePosixPath(given["chart_dir"]),
+            "out_dir": PurePosixPath(given["out_dir"])}
+
+
+def test_the_packing_cases_hold_a_report_of_each_verdict_and_a_clean_and_dirty_packing() -> None:
+    differing = {r["where"] for case in REPORTS for r in case["refusals"]
+                 if r["code"] == "build-differs"}
+
+    assert differing == {"Version", "GitCommit", "GitTreeState", "GoVersion"}
+    assert any(not case["refusals"] for case in REPORTS)
+    assert any(r["code"] == "report" for case in REPORTS for r in case["refusals"])
+    packed = [case["given"]["version"] for case in ARGUMENTS if "argv" in case]
+    assert None in packed and any(version is not None for version in packed)
+
+
+@pytest.mark.parametrize("case", REPORTS, ids=[case["file"] for case in REPORTS])
+def test_a_report_is_checked_as_its_manifest_expects(case: dict[str, Any]) -> None:
+    report = (LAYOUT_2 / case["file"]).read_text(encoding="utf-8")
+
+    assert sorted((r.code, r.where) for r in check_report(report, _build())) == sorted(
+        (r["code"], r["where"]) for r in case["refusals"])
+
+
+@pytest.mark.parametrize("case", ARGUMENTS, ids=[case["name"] for case in ARGUMENTS])
+def test_a_packing_is_given_its_manifests_arguments(case: dict[str, Any]) -> None:
+    if "argv" in case:
+        assert pack_arguments(**_given(case)) == case["argv"]
+        return
+    with pytest.raises(PackingRefused) as refused:
+        pack_arguments(**_given(case))
+
+    assert sorted((r.code, r.where) for r in refused.value.refusals) == sorted(
+        (r["code"], r["where"]) for r in case["refusals"])

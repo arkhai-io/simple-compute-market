@@ -18,10 +18,26 @@ The supported Helm is the release pinned in
 render, so each render log names the Helm it ran. The script does not enforce
 the pin; a render step's result is recorded for the version it reports.
 `.helm-version` names the pinned Helm, and a test holds it equal to `tests.yml`'s pin,
-so a Helm bump edits both. The version check reads a chart package and never packs one
-([`package-versions.md`, "The version check"](package-versions.md#the-version-check)),
-so it does not refuse a package another Helm packed; Helm rewrites every `Chart.yaml` it
-packages, so such a package whose rewrite differs is refused as a changed chart.
+so a Helm bump edits both. Only the chart's packing needs the packing build, run from
+the deployer's packing image
+([`package-versions.md`, "The version check"](package-versions.md#the-version-check));
+every other Helm command, these renders among them, runs the pinned Helm. The version
+check reads a chart package and never packs one, so it does not refuse a package
+another Helm packed; Helm rewrites every `Chart.yaml` it packages, so such a package
+whose rewrite differs is refused as a changed chart.
+
+A test of what a package of the chart stores packs it with the pinned Helm, by a
+test-only `helm package`, and judges it as a load's package is judged, by the
+build-inventory wheel's `read_chart_package` and Git's answer for `helm/`; no such
+test depends on member order, which the pinned Helm does not fix. These are the
+real-Helm cases of `scripts/tests/test_release_bom.py`. The packing image is
+private, so a test of the packing's `docker run` runs a stand-in packing image built
+from the public Helm `.helm-version` pins, checked against its published checksum,
+on a base pinned by digest, with `helm` as its entrypoint and no shell
+(`scripts/tests/helm_pack_stand_in.Dockerfile`), named by its digest in a registry
+the test starts. The stand-in is no packing build: CI checks no packing's
+determinism, and a change to the packing is validated by packing with the
+deployer's image.
 A Helm binary taken from a redistribution, where `get.helm.sh` is unreachable, is
 kept out of the repository
 ([the validation runbook's "Optional Environment-Dependent Local Tests"](../../development/VALIDATION_RUNBOOK.md#5-optional-environment-dependent-local-tests)

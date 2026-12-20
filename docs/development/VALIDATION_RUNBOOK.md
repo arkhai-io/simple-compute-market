@@ -747,9 +747,13 @@ Build and push the runtime artifacts after Artifact Registry exists:
 cd "$APP_REPO"
 
 make build-dev
-make push-runtime-artifacts AR_PROJECT="$GCP_PROJECT"
+make push-runtime-artifacts AR_PROJECT="$GCP_PROJECT" HELM_PACK_IMAGE="$HELM_PACK_IMAGE"
 make push-dev-images AR_PROJECT="$GCP_PROJECT"
 ```
+
+`push-runtime-artifacts` packs the chart before pushing it, only with the packing
+image `HELM_PACK_IMAGE` names by its digest, which the deployer supplies
+([`package-versions.md`, "The version check"](../guidance/repository/package-versions.md#the-version-check)).
 
 ## 20. Kubernetes App Bootstrap In Mock Mode
 

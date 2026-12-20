@@ -40,6 +40,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-build-inventory
+.PHONY: pack-chart dist-helm
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
 .PHONY: test-eventing dist-eventing
@@ -217,8 +218,14 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 	@ls $(DIST_DIR)/account_lane_double-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: account-lane-double produced a platform-specific wheel" && exit 1)
 
-dist-helm: ## Package helm chart so it's ready for pushing into .dist/
-	helm package helm/ --destination $(DIST_DIR)
+# The chart is packed only by `docker run` of the packing image the deployer
+# supplies, HELM_PACK_IMAGE=<ref>@sha256:<digest>, refused unless it reports the
+# build helm/helm-build.json declares (scripts/pack_chart.py). Every other Helm
+# command runs the developer's own Helm, which .helm-version pins for CI.
+pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_PACK_IMAGE=<ref>@sha256:<digest>, checked against helm/helm-build.json; prints the package's path and SHA-256
+	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
+
+dist-helm: pack-chart ## Pack the chart into .dist/ for pushing, through pack-chart (HELM_PACK_IMAGE=<ref>@sha256:<digest>)
 
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
 	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \

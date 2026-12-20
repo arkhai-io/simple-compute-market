@@ -77,7 +77,8 @@ def push_images(registry: str, images: Iterable[Image], suffix: str,
 
 def chart_package(components: ReleaseComponents, dist_dir: Path,
                   root: Path = REPO_ROOT) -> Path:
-    """Where `helm package` writes the declared chart in `dist_dir`."""
+    """Where the chart's packing (`make dist-helm`) leaves the declared chart's
+    package in `dist_dir`, under the name Helm gives it."""
     chart_yaml = root / components.chart.path / "Chart.yaml"
     text = chart_yaml.read_text(encoding="utf-8")
     name, version = chart_field(text, "name"), chart_field(text, "version")

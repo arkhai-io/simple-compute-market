@@ -23,7 +23,9 @@ built or installed first, so this module puts the wheel's source in this
 checkout on the path, as the scripts reach each other, and is the scripts' one
 way into it: they take the wheel's names they need from here.
 
-A chart's package is judged by the wheel's `read_chart_package`, from its own
+A chart is packed only through the wheel's packing contract (`pack`, checking a
+packing image against the declared `PackingBuild`), which `scripts/pack_chart.py`
+runs, and its package is judged by the wheel's `read_chart_package`, from its own
 members, with `ignored_under` answering what Git ignores under the chart's
 directory. Its layout-1 identity, the content digest, is a dirhash of the
 package's regular files, computed from the archive rather than the chart's
@@ -36,14 +38,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import subprocess
 import sys
-import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
-
-from release_components import REPO_ROOT, chart_field
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "build-inventory" / "src"))
 
@@ -56,22 +54,27 @@ from build_inventory import (  # noqa: E402
     Component,
     Ignored,
     PackageRefused,
+    PackingBuild,
+    PackingRefused,
     Profile,
+    check_image,
     read_chart_package,
 )
 from build_inventory import parse as parse_layout_2  # noqa: E402
 from build_inventory.git import ignored_under  # noqa: E402
+from build_inventory.packing import Runner, pack  # noqa: E402
+from build_inventory.packing import run as run_command  # noqa: E402
 
 __all__ = [
     "LAYOUTS", "PATH", "PROFILE", "PUBLIC_VCS_URL", "SEMVER", "Bom", "BomError", "BomRefused",
-    "ChartPackage", "Component", "PackageRefused", "content_digest", "dirhash", "files_digest",
-    "ignored_under", "package_chart", "parse", "pinned_helm", "read_chart_package", "run_helm",
+    "ChartPackage", "Component", "Ignored", "PackageRefused", "PackingBuild", "PackingRefused",
+    "Runner", "check_image", "content_digest", "dirhash", "files_digest", "ignored_under", "pack",
+    "parse", "read_chart_package", "run_command",
 ]
 
 PATH = "manifests/release-bom.cdx.json"
 LAYOUTS = ("1", "2")
 PUBLIC_VCS_URL = "https://github.com/arkhai-io/simple-compute-market"
-HELM_VERSION_FILE = ".helm-version"
 
 # This repository's facts, which layout 2 leaves to each repository: its subject,
 # its public vcs link, its images' OCI namespace, its npm group and the platform
@@ -409,49 +412,3 @@ def content_digest(package: ChartPackage) -> str:
     """A chart package's layout-1 identity: the dirhash of its regular files by
     archive path, as `read_chart_package` read them."""
     return dirhash(package.members.items())
-
-
-def run_helm(args: list[str]) -> str:
-    """Run Helm and return its standard output."""
-    result = subprocess.run(["helm", *args], capture_output=True, text=True)
-    if result.returncode != 0:
-        raise BomError(f"helm {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout
-
-
-def pinned_helm(root: Path = REPO_ROOT) -> str:
-    """The Helm release `.helm-version` pins, such as `v4.3.0`."""
-    pin = root / HELM_VERSION_FILE
-    try:
-        version = pin.read_text(encoding="utf-8").strip()
-    except FileNotFoundError as error:
-        raise BomError(f"{pin} is missing") from error
-    if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
-        raise BomError(f"{pin} holds {version!r}, not a Helm release such as v4.3.0")
-    return version
-
-
-def package_chart(chart_dir: Path, root: Path = REPO_ROOT,
-                  helm: Callable[[list[str]], str] = run_helm,
-                  ignored: Ignored | None = None) -> ChartPackage:
-    """Package the chart at `chart_dir` with the pinned Helm, as `make dist-helm`
-    does, and read the package (`read_chart_package`), judging its member paths by
-    `ignored`, or by what Git ignores under `chart_dir` where none is given.
-
-    Refuses under any other Helm, whose `Chart.yaml` rewrite may differ.
-    """
-    pinned = pinned_helm(root)
-    reported = helm(["version", "--short"]).strip()
-    if reported.split("+", 1)[0] != pinned:
-        raise BomError(f"the chart's content digest needs Helm {pinned} ({HELM_VERSION_FILE}); "
-                       f"`helm version --short` reports {reported or 'nothing'}")
-    chart_yaml = (chart_dir / "Chart.yaml").read_text(encoding="utf-8")
-    name, version = chart_field(chart_yaml, "name"), chart_field(chart_yaml, "version")
-    if not name or not version:
-        raise BomError(f"{chart_dir / 'Chart.yaml'} states no name or no version")
-    with tempfile.TemporaryDirectory() as destination:
-        helm(["package", str(chart_dir), "--destination", destination])
-        archive = Path(destination) / f"{name}-{version}.tgz"
-        if not archive.is_file():
-            raise BomError(f"helm package wrote no {archive.name}")
-        return read_chart_package(archive, ignored=ignored or ignored_under(chart_dir))

@@ -2,7 +2,7 @@
 name = "arkhai-build-inventory"
 version = "0.1.0"
 license = "MIT"
-description = "Layout 2 of a build's CycloneDX inventory and a release's record: its reader under a repository's profile, its writer and record transform, a chart package's member checks, and its test vectors"
+description = "Layout 2 of a build's CycloneDX inventory and a release's record: its reader under a repository's profile, its writer and record transform, a chart package's member checks, the packing contract, and its test vectors"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

@@ -23,7 +23,8 @@ PACKAGE = COMPONENT_DIR / "src" / "build_inventory"
 
 # A fresh interpreter in which no process can start: importing `subprocess` fails,
 # and an audit hook refuses every event that starts one. It imports the core from
-# the source and reads every valid vector.
+# the source, reads every valid vector, and checks every packing report and
+# argument list.
 _NO_PROCESS = """
 import sys
 
@@ -53,6 +54,24 @@ profile = build_inventory.Profile(**{**manifest["profile"],
                                      "platforms": tuple(manifest["profile"]["platforms"])})
 read = [build_inventory.parse((layout_2 / case["file"]).read_bytes(), profile)
         for case in manifest["cases"] if "expect" in case]
+packing = manifest["packing"]
+build = build_inventory.PackingBuild.parse((layout_2 / packing["build"]).read_bytes())
+for case in packing["reports"]:
+    found = build_inventory.check_report(
+        (layout_2 / case["file"]).read_text(encoding="utf-8"), build)
+    assert sorted((r.code, r.where) for r in found) == sorted(
+        (r["code"], r["where"]) for r in case["refusals"]), case["file"]
+from pathlib import PurePosixPath
+for case in packing["arguments"]:
+    given = {**case["given"], "chart_dir": PurePosixPath(case["given"]["chart_dir"]),
+             "out_dir": PurePosixPath(case["given"]["out_dir"])}
+    try:
+        argv = build_inventory.pack_arguments(**given)
+    except build_inventory.PackingRefused as refused:
+        assert sorted((r.code, r.where) for r in refused.refusals) == sorted(
+            (r["code"], r["where"]) for r in case["refusals"]), case["name"]
+    else:
+        assert argv == case["argv"], case["name"]
 assert "subprocess" not in sys.modules
 print(len(read))
 """

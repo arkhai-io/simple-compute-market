@@ -1587,7 +1587,7 @@ Files:
 - under `docs/guidance/repository/`: `package-versions.md`, `chart-render-tests.md`,
   `static-configuration-tests.md` and `published-packages.md`.
 
-- [ ] 3b.1 The packing build check, in the core (D1, D19, "The packing contract is the
+- [x] 3b.1 The packing build check, in the core (D1, D19, "The packing contract is the
   wheel's"):
   - `PackingBuild.parse` reads exactly `version`, `commit`, `tree` and `go`, and refuses
     any other key or a missing one.
@@ -1606,7 +1606,49 @@ Files:
   - "An image reports another commit" (`GitCommit`);
   - "An image is named by a tag";
   - the image reference followed by no `helm`.
-- [ ] 3b.2 `build_inventory.packing.pack`, through a runner seam (D18, D19):
+
+  Done: the core's `build_inventory/packing_build.py`, exported from the package:
+  `PackingBuild.parse(data, source=)`, `check_report(report, build)` returning
+  `Refusal`s, `pack_arguments(image=, chart_dir=, out_dir=, uid=, gid=, version=None)`,
+  `PackingRefused` (`str()` as `BomRefused`'s) and `PackingCode`, its twelve codes.
+  `Refusal` is the reader's. Beyond the plan, each a rule the contract needs stated
+  rather than left to a caller:
+  - `check_image(image)`, the digest refusal alone, so `pack_chart.py` refuses an
+    image before reading anything else; `pack_arguments` uses it. It also refuses a
+    reference beginning with `-`, which `docker run` would read as an option.
+  - `PackingBuild.parse` holds each value to its form (`v…`, 40 hex, `clean|dirty`,
+    `go…`), and refuses a repeated key, not-JSON and a non-object, as the reader does.
+  - `check_report` refuses a compared field the report does not state, as
+    `build-differs` naming it, and reads only the one `version.BuildInfo{…}` line,
+    its fields joined by `, `, none twice, at most a final newline.
+  - `pack_arguments` refuses a relative `chart_dir` or `out_dir`, or one holding `:`,
+    which `docker run -v` would read as a named volume or a separator, and a
+    `version` that is no `<x.y.z>-dirty.g<rev9>`; `version=None` is a committed
+    build, which gets no `--version` (D19's example passes `names.chart_version(…)`,
+    which is the plain version when committed: the caller passes None then).
+
+  Vectors, in the layout-2 manifest's new `packing` key, beside `cases`:
+  - `build`: `packing/helm-build.json`, D1's build;
+  - `reports`: seven files under `packing/reports/`: the declared build, one
+    differing only in `KubeClientVersion` (passes), one per differing field, and the
+    `--short` form as the unparsable one;
+  - `arguments`: `clean` and `dirty`, each a `given` set of parameters and its `argv`,
+    and, beyond the plan, `image-named-by-a-tag` with its refusal.
+
+  Unit tests, all passing:
+  - `tests/unit/test_packing_build.py`, 36 with parametrization: the build read;
+    another key and a missing one named; each malformed value; not-JSON,
+    non-object, repeated key; the declared report passing, `KubeClientVersion`
+    ignored; "An image reports another commit"; each differing field named; a field
+    not reported; seven unreadable reports; six images not named by a digest and two
+    named by one; the exact clean `docker run`; the dirty `--version`; "the image
+    reference followed by no `helm`"; "An image is named by a tag"; every problem
+    of a packing refused at once.
+  - `tests/unit/test_vectors.py` gains 11: every report checked to its refusals,
+    every argument case to its `argv` or refusals (10, one per case), and the
+    packing set holding each verdict and a clean and a dirty packing. The existing
+    manifest test is extended to name every packing file.
+- [x] 3b.2 `build_inventory.packing.pack`, through a runner seam (D18, D19):
   - it runs `docker run --rm <image> version` and `check_report`;
   - only then does it run `pack_arguments`' command into a fresh output directory;
   - it returns the package's path.
@@ -1618,7 +1660,35 @@ Files:
   - the path returned.
 
   The structure test now holds that no core module imports `build_inventory.packing`.
-- [ ] 3b.3 This repository's packing (D1):
+
+  Done: `build_inventory/packing.py`'s `pack(build, *, image, chart_dir, out_dir,
+  version=None, runner=run) -> Path`, with `Runner` and `run`, the default runner.
+  It resolves both paths, takes `pack_arguments` first, so an image with no digest
+  runs nothing, and refuses an `out_dir` that exists (`path`), at the start and if
+  one appears before it is made. Its default runner answers a command that cannot
+  start, such as a `docker` not on `PATH`, as one that failed, exit 127, so it is
+  refused as `run` rather than raised. It then runs `docker
+  run --rm <image> version` and `check_report`, and only then creates `out_dir` and
+  runs the packing, as `os.getuid():os.getgid()`. It returns the one `.tgz` emitted.
+  A failing command is `run`, naming `docker` with its output, and a run emitting
+  other than one package `emitted`. "A fresh output directory" is one `pack`
+  creates: the caller names a path that does not exist yet.
+
+  Unit tests in `tests/unit/test_packing.py`, 11, through the runner seam, a double
+  answering the report and writing the package into the directory mounted at `/out`:
+  the two commands in order and the path returned; the dirty `--version`; "An image
+  reports another commit": `pack` runs only `version`, and no `out_dir` is made; an
+  image named by a tag runs nothing; an `out_dir` already there runs nothing; a
+  failing `version` and `package`; none, two, or a non-`.tgz` emitted; and the
+  default runner's answer for a command that cannot start. All pass. `pack` is
+  orchestration up to a process; D16 and the plan place its tests at the runner seam,
+  and its real path is 3b.5's external-process integration.
+
+  The structure test's `PROCESS_MODULES` is `git` and `packing`. Its planted cases
+  gain four imports of `packing`, each found. The fresh interpreter with no process
+  also checks every packing report to its refusals and every argument case to its
+  `argv` or refusals, so the packing core runs there with no process. All pass.
+- [x] 3b.3 This repository's packing (D1):
   - `helm/helm-build.json` holds D1's four fields, and `helm/.helmignore` names it.
   - `pack_chart.py` in `scripts/`, and `make pack-chart HELM_PACK_IMAGE=`:
     - before anything else, it refuses an absent `HELM_PACK_IMAGE`, or one with no
@@ -1637,7 +1707,72 @@ Files:
   - the script's refusals, through the seam, as unit tests;
   - a Makefile dry-run test, a static configuration test, holding `pack-chart` and
     `dist-helm` to the script, with no host `helm package` left in a root target.
-- [ ] 3b.4 The real-Helm cases in `test_release_bom.py` are re-aimed (D16, D29). They run
+
+  Done:
+  - `helm/helm-build.json` holds D1's four fields, on one line, and `helm/.helmignore`
+    names `/helm-build.json`, its comments naming the wheel's `read_chart_package`
+    and the packing build. `.helmignore` is a packaged file; the chart is already at
+    an unreleased 0.10.0, so no bump.
+  - `scripts/pack_chart.py`'s `main(argv, root=, runner=, ignored=)`:
+    - it refuses an absent or digestless `--image` through `check_image`, before the
+      declaration is read;
+    - it takes the chart's directory from the release declaration, as
+      `chart_content_digest.py` does;
+    - it refuses a missing `helm-build.json`, and reads it through `PackingBuild`;
+    - an `OSError` moving or making the directories is refused, as the rest are;
+    - it packs through `pack` into a scratch directory inside `--dist-dir`;
+    - it holds the package to `read_chart_package` with `ignored_under(chart_dir)`
+      (the `ignored` seam), and only then moves it to `<dist>/<name>-<version>.tgz`,
+      replacing an earlier one, so a refused package never reaches `.dist/`;
+    - its one stdout line is `OK: packed <name> <version> to <path>, SHA-256 <hex>`;
+      each refusal goes to stderr, exit 1.
+  - The root `Makefile`'s `pack-chart` runs `python3 scripts/pack_chart.py --image
+    "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"`. `dist-helm` has `pack-chart` as
+    its prerequisite and no recipe of its own, so `push-charts`, `build-candidate`
+    and `load-candidate` pack through the declared build. Both are in `.PHONY`.
+  - `release_bom.package_chart`, `pinned_helm`, `run_helm` and `HELM_VERSION_FILE`
+    are removed, with their now unused imports. `release_bom` re-exports the
+    wheel's `Ignored`, `PackingBuild`, `PackingRefused`, `check_image`, `Runner`,
+    `pack` and `packing.run` (as `run_command`), the scripts' one way in. No script
+    reads `.helm-version` now; the tests do, `test_release_bom.py`'s pinned-Helm
+    fixture and `test_pack_chart.py`'s stand-in, built from it.
+  - `.helm-version` stays.
+
+  Outside the plan:
+  - `docs/release-handbook.md`: `make load-candidate` gains `HELM_PACK_IMAGE=`, and
+    `push-charts` is said to pack under it. Without it, both now refuse.
+  - `helm/tests/test_subchart_pins.py`'s docstring says the packing runs `helm
+    package`, not `make dist-helm`.
+  - `docs/development/VALIDATION_RUNBOOK.md`'s artifact push runs
+    `push-runtime-artifacts` with `HELM_PACK_IMAGE`, and says why.
+  - `scripts/publish_artifacts.py`'s `chart_package` docstring names the packing,
+    not `helm package`, as what leaves the package in `.dist/`.
+  - `python-version.md`'s "Build requirements" said the root's `SOURCE_DATE_EPOCH`
+    export reaches `helm package`. No root recipe runs it now: the packing passes its
+    own, `SOURCE_DATE_EPOCH=0`.
+
+  `scripts/tests/test_pack_chart.py`:
+  - unit tests, through the `runner` and `ignored` seams, over a scratch root holding
+    the declaration and `helm/helm-build.json`:
+    - an absent image and a tagged one refused, from a root holding nothing, with no
+      command run and no directory made;
+    - a missing packing build;
+    - one with another key, the whole stderr asserted;
+    - "An image reports another commit": only `version` runs, and `.dist/` holds no
+      package;
+    - a package storing a path the `ignored` answer names never reaches `.dist/`;
+    - the package replacing an earlier one of its name, the stdout line with its
+      SHA-256, and the chart mounted read-only from the declared directory;
+  - static configuration tests by `make -n`:
+    - `pack-chart` and `dist-helm` each run exactly the script's command;
+    - `pack-chart`, `dist-helm`, `push-charts` and `build-candidate` each run the
+      script and no `helm package`;
+  - a scan of the root `Makefile`'s recipe lines' text, which no expansion hides a
+    `helm package` from but a variable could: none names it.
+
+  17 tests, all passing: 7 unit, 7 static configuration, 3 stand-in (3b.5). `scripts/tests/test_image_publication_contract.py` still holds
+  `dist-helm`'s commands inside `build-candidate`'s.
+- [x] 3b.4 The real-Helm cases in `test_release_bom.py` are re-aimed (D16, D29). They run
   under `HELM_REQUIRED=1`, with `.helm-version`'s Helm, over a test-only `helm package`
   of this repository's chart. They check it through the wheel's `read_chart_package` with
   `ignored_under`:
@@ -1648,7 +1783,37 @@ Files:
 
   None depends on member order. The cases that compared two host packings' bytes are
   removed. `.helm-version`'s test against `tests.yml`'s `azure/setup-helm` stays.
-- [ ] 3b.5 The stand-in packing image, `scripts/tests/helm_pack_stand_in.Dockerfile`
+
+  Done. Each case packs a copy of `helm/`'s tracked files with a test-only `helm
+  package` under the pinned Helm, and judges it by `read_chart_package` with
+  `ignored_under(REPO_ROOT / "helm")`. Git judges each member path by name, so a copy
+  is judged by the chart's own ignore rules:
+  - the ignored-file check: the copy's `.helmignore` loses `.port-forward.pids`, the
+    file is written, and the package is refused naming it;
+  - a path stored twice: after `helm dependency update`, the copy's `.helmignore`
+    loses `charts/*.tgz`, and the package, holding each subchart from its directory
+    and its archive, is refused as storing a subchart's path more than once. This
+    was checked by hand first: Helm 4.3.0 does store both;
+  - `.helmignore`'s coverage: the tracked copy holds `helm-build.json`, the package
+    stores neither it nor the tooling, tests and release values, and Git's answer
+    passes it;
+  - the content digest: local state (a dependency update, caches, the pids file)
+    leaves the package's content digest the clean copy's, with Git's real answer
+    in place of 3a's stub.
+
+  These are external-process integration with Helm and Git. Removed:
+  - "packaged twice gives one content digest", two host packings of one tree;
+  - the `_StubHelm` cases of `package_chart`: no pin, another Helm, the pinned
+    packing, a stub-ignored file;
+  - the stub-ignored `notes.local` case, replaced by the real ignored-file check.
+
+  The pinned-Helm fixture and `.helm-version`'s test read the pin through a local
+  helper; `.helm-version`'s test holds it to `v<x>.<y>.<z>`. 41 pass, with no skips, under
+  `.helm-version`'s v4.3.0. `change-workflow run test-before … --test
+  scripts/tests/test_release_bom.py --at HEAD` (`de9bb36ec`): 1 failed, 40 passed.
+  The coverage case fails, as no `helm-build.json` is there; the rest re-aim
+  behaviour that was already held.
+- [x] 3b.5 The stand-in packing image, `scripts/tests/helm_pack_stand_in.Dockerfile`
   (D16):
   - it holds the public Helm `.helm-version` pins, downloaded and checked against its
     published checksum;
@@ -1667,7 +1832,44 @@ Files:
   It skips without Docker, except under its own gate variable, which `tests.yml`'s
   `test-deployment-packaging` job sets beside `HELM_REQUIRED`. CI builds no patched Helm
   and checks no determinism (D16).
-- [ ] 3b.6 Documentation, beside the behaviour:
+
+  Done:
+  - The Dockerfile's `fetch` stage is `alpine` pinned by digest. It downloads
+    `helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz` and its `.sha256sum` from
+    `get.helm.sh`, and checks it with `sha256sum -c`. Its final stage is `scratch`,
+    holding only `helm`, an empty `/out` and a `1777` `/tmp`, with `USER 65532:65532`
+    and `ENTRYPOINT ["/usr/local/bin/helm"]`. The final stage has no base to pin;
+    every image it is built from is pinned. Built by hand, it reports v4.3.0's
+    `version.BuildInfo`, and `--entrypoint /bin/sh` cannot run.
+  - The gate is `HELM_PACK_REQUIRED=1`, set in `tests.yml`'s packaging job beside
+    `HELM_REQUIRED` and `COMPOSE_REQUIRED`, whose comment names it.
+  - `test_pack_chart.py`'s module fixture:
+    - it starts `registry` pinned by digest, on a free port published as the same
+      port it listens on, so its `127.0.0.1` address is one wherever the daemon runs;
+    - it waits on the registry's `listening on` log line, within a bound, not on a
+      sleep;
+    - it builds the stand-in with `HELM_VERSION` from `.helm-version`, from an empty
+      context, pushes it, and names it by the `RepoDigests` entry;
+    - it removes the tag and stops the registry afterwards.
+
+  Three external-process integration tests with Docker, through `pack`'s real
+  runner, over a scratch chart:
+  - against the build the stand-in reports, the package is emitted through the mount
+    as `stand-in-chart-0.1.0.tgz`, owned by the caller's uid and gid, and read back.
+    The test reads that build from the report with its own regex, not the check under
+    test, and holds `Version` to `.helm-version`;
+  - a dirty build's package is `stand-in-chart-0.1.0-dirty.g97f39de5e.tgz`, its
+    `Chart.yaml` that version;
+  - against a build naming another commit, `pack` refuses `(build-differs,
+    GitCommit)` and makes no `out_dir`.
+
+  `HOME=/tmp` is held by the argument list's unit tests and vectors only. The
+  stand-in run passes it, but a `helm package` of a chart with no dependencies may
+  write nothing under `HOME`, so no test would fail without it. All three pass locally under `HELM_PACK_REQUIRED=1`, with Docker
+  Desktop. A first version published the registry on a random host port, which the
+  daemon, in Docker Desktop's VM, could not reach; the fixture's comment says why the
+  ports match.
+- [x] 3b.6 Documentation, beside the behaviour:
   - The wheel's `README.md`: the packing contract (D18, D19, D23), that is:
     - the declared build's format;
     - the build check over the report;
@@ -1686,7 +1888,40 @@ Files:
   - `static-configuration-tests.md`, "How they run": the stand-in's gate (D16).
   - `published-packages.md`, "The bill of materials": the packing image's digest is the
     deployer's, and is never committed (D1).
-- [ ] 3b.7 Verification:
+
+  Done:
+  - The wheel's `README.md` has "The packing contract": the image's properties and
+    why no image is recorded, the API, the declared build's format, the build check
+    over the report, the digest refusal, the exact `docker run`, `pack`, and the
+    codes' table. "Test vectors" describes the manifest's `packing` key and what
+    passing it means. The opening, "Operations" (the core excludes `packing` too)
+    and "Development" are updated. `pyproject.toml`'s description names the packing
+    contract.
+  - `tools/README.md`'s `build-inventory/` entry:
+    - it names the packing contract and module;
+    - "No script invokes it" is now "as a command", naming the two importers,
+      `release_bom.py` and `pack_chart.py`;
+    - its tests are the packing cases and the seam, and the stand-in test in
+      `scripts/tests`.
+  - `package-versions.md`, "The version check": two paragraphs.
+    - The first says the chart is packed only by the declared packing build,
+      through `make pack-chart HELM_PACK_IMAGE=` and `dist-helm`, the wheel's
+      contract, `helm-build.json` and the build check. It gives the refusals, the
+      package judged before it reaches `.dist/`, and its SHA-256 as the layout-2
+      identity.
+    - The second gives `.helm-version`'s role for every other Helm command, and the
+      Helm bump.
+    - The `.helmignore` list names the packing build.
+  - `chart-render-tests.md`, "The supported Helm": only the packing needs the packing
+    build; the real-Helm cases stay in `test_release_bom.py`, and what each judges;
+    the stand-in and its test, and that CI builds no packing build and checks no
+    determinism.
+  - `static-configuration-tests.md`, "How they run": `HELM_PACK_REQUIRED=1`, as an
+    external-process test in the same suite with its own gate.
+  - `published-packages.md`, "The bill of materials": the chart's identity is packed
+    by the deployer's image, whose digest is the deployer's and is never committed,
+    neither beside `helm-build.json` nor in a record.
+- [x] 3b.7 Verification:
   - Unit tests: `make test-build-inventory` passes, with the packing cases and vectors.
     `make test-release-tooling` passes, with `test_pack_chart.py` and the re-aimed
     `test_release_bom.py`.
@@ -1704,6 +1939,89 @@ Files:
   Owed by validation (ci tests.yml): job `test · test-deployment-packaging` ran the
   stand-in packing test under its gate, and it passed rather than skipped; the
   `HELM_REQUIRED` cases of `test_release_bom.py` passed too.
+
+  Done:
+  - `make test-build-inventory` passes: `mypy --strict` on 9 source files, then 255
+    tests, 62 more than section 3's 193. They are unit tests (packing build 36, the
+    `pack` seam 11, vectors 11 more, structure 4 more) and the external-process
+    integration tests, whose no-process interpreter now also checks the packing
+    vectors.
+  - `make test-release-tooling`, run with `HELM_REQUIRED=1 HELM_PACK_REQUIRED=1`:
+    1643 passed, no skips. That is 3a's 1630, less the six removed real-Helm and
+    stub cases, plus the two new real-Helm cases and `test_pack_chart.py`'s 17.
+  - External-process integration with real Docker: `test_pack_chart.py`'s three
+    stand-in cases pass locally under `HELM_PACK_REQUIRED=1`, against Docker
+    Desktop.
+  - "An unchanged chart is packed twice": with the deployer's packing image, which
+    the coordinator supplied in the session's environment, `make pack-chart`, run
+    twice on one tree, printed `OK: packed arkhai-node-operator 0.10.0 to …, SHA-256
+    0795148fae011b1696dd0830abbb03aba2cadd11016e72f1cbdc3550a84d6bb5` both times. The
+    image's digest is
+    `sha256:f40c8b9741a35927ecd371c43a85548d1f310bb5e23f336858d81bf8ba8a512f`. It
+    reports `v4.3.3-pr32670`, `7dd2eb88…`, `clean`, `go1.27.5`, `helm-build.json`'s
+    build. The tree was this section's worktree before its commit; the package
+    stores no file the commit changes but `.helmignore`, packed as the commit holds
+    it.
+  - `make check-packaging` passes.
+  - `change-workflow run test-before`:
+    - `test_pack_chart.py` fails at collection at the round's base and at
+      `de9bb36ec`, with no `pack_chart`, which shows less;
+    - `test_release_bom.py` at `de9bb36ec`: the coverage case fails, the rest pass,
+      as 3b.4 says;
+    - the wheel's `tests/unit/test_structure.py` at `de9bb36ec`:
+      `test_the_core_starts_no_process` fails, with no `packing.py`.
+
+  End-to-end: confirmed, none exercises the packing, and none is owed. The `Owed by
+  validation` line stands: the stand-in cases and the real-Helm cases are in
+  `test-release-tooling`, which `test-deployment-packaging` runs, under the job's
+  `HELM_PACK_REQUIRED` and `HELM_REQUIRED`.
+
+  Fresh-context check. It found no layering, packaging or public-content break.
+  Fixed:
+  - `VALIDATION_RUNBOOK.md`'s `push-runtime-artifacts`, which now refuses without
+    `HELM_PACK_IMAGE` (3b.3);
+  - `git.py`'s docstring, which called it the one module starting a process;
+  - a missing `docker` raised a traceback through `pack` and `make pack-chart`: the
+    default runner now answers 127, and the script refuses an `OSError` (3b.2, 3b.3);
+  - `pack`'s `mkdir` raising when an `out_dir` appears after its check;
+  - `\d` in the dirty-version pattern, now `[0-9]`;
+  - overstated notes, now corrected above:
+    - the pin helper's format check;
+    - `.helm-version`'s readers;
+    - the `helm package` check, now also four `make -n` dry runs, the text scan
+      described as one;
+    - the no-process interpreter, which now asserts the packing cases' results;
+    - `HOME=/tmp`, which no end-to-end test shows;
+    - the vectors' count;
+  - `chart-render-tests.md`'s paragraph, which described the tests and the system
+    relative to a change, reduced to the rule and where the cases are;
+  - `published-packages.md`'s "never committed", scoped to the repository naming no
+    image, beside a validation's evidence recording the digest;
+  - `publish_artifacts.chart_package`'s docstring;
+  - `pack-chart` and `dist-helm` on a `.PHONY` line of their own.
+
+  Declined:
+  - Unit tests of `pack` and `pack_chart.main`, which are orchestration up to a
+    process: D16 and the plan put them at the runner seam, and the real path is the
+    stand-in's external-process integration. It is the round's review's to weigh.
+  - The gate's sentence in `static-configuration-tests.md`, which the plan (3b.6)
+    places there.
+
+  Handoff to 4:
+  - `load-build` packs through `release_bom.pack`, re-exported with `PackingBuild`,
+    `PackingRefused`, `check_image`, `Runner` and `run_command`. It passes
+    `version=Names(...).chart_version(v)` only for an uncommitted build, and None
+    for a committed one: `pack_arguments` refuses any version that is not
+    `<x.y.z>-dirty.g<rev9>`.
+  - `pack` creates `out_dir` itself and refuses one that exists, so a caller names
+    a fresh path inside a scratch directory, as `pack_chart.py` does, then moves the
+    package where it belongs. `pack_chart.py` never passes `version`: `make
+    pack-chart` packs under the committed version, as the host `dist-helm` did.
+  - `make dist-helm` is `pack-chart`, so `load-candidate`, `build-candidate` and
+    `push-charts` need `HELM_PACK_IMAGE` until 4a.3 removes them.
+  - The stand-in fixture publishes the registry on the port it listens on, since
+    Docker Desktop's daemon cannot reach a remapped host port; keep that in any other
+    registry fixture.
 
 ## 4. The load's build and its stages
 

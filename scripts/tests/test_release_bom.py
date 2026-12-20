@@ -1,5 +1,5 @@
 """The bill-of-materials dispatch, the frozen layout-1 reader, the dirhash and a
-chart package's content digest, and the pinned Helm.
+chart package's content digest, and what a package of the deployment chart stores.
 
 The layout-1 fixture is an example document, written one key per line at
 two-space indent; its digests and revisions are placeholders. A layout-2 document
@@ -8,9 +8,12 @@ here a layout-2 document, written by the wheel's writer, shows only that the
 dispatch reaches the wheel and keeps its refusals' codes and `where`.
 
 The content digest is taken over tarballs the tests write, through the `ignored`
-seam. The real-Helm cases package the deployment chart, or a copy of its tracked
-files, with the pinned release; they skip where it is not on PATH, except under
-`HELM_REQUIRED=1`, which CI's packaging job sets, where a skip is a failure.
+seam. The real-Helm cases package a copy of the deployment chart's tracked files
+with the Helm `.helm-version` pins, and judge each package with the wheel's
+`read_chart_package` and Git's answer for `helm/`; they skip where that Helm is not
+on PATH, except under `HELM_REQUIRED=1`, which CI's packaging job sets, where a
+skip is a failure. The chart's packing itself is the packing image's
+(`test_pack_chart.py`).
 """
 
 from __future__ import annotations
@@ -39,11 +42,9 @@ from release_bom import (
     content_digest,
     dirhash,
     files_digest,
-    package_chart,
+    ignored_under,
     parse,
-    pinned_helm,
     read_chart_package,
-    run_helm,
 )
 from release_bom_fixtures import as_document, serialize
 from release_components import REPO_ROOT
@@ -451,7 +452,18 @@ def test_the_content_digest_of_a_fixed_package_is_stable(tmp_path: Path) -> None
     assert one.sha256 != other.sha256
 
 
-# The pinned Helm
+# The real-Helm cases
+
+
+def _pinned_helm() -> str:
+    """The Helm release `.helm-version` pins for every Helm command but the packing,
+    such as `v4.3.0`."""
+    return (REPO_ROOT / ".helm-version").read_text(encoding="utf-8").strip()
+
+
+def _helm(*args: str) -> str:
+    return subprocess.run(["helm", *args], capture_output=True, text=True,
+                          check=True).stdout
 
 
 def test_helm_version_equals_the_release_tests_yml_installs() -> None:
@@ -459,72 +471,10 @@ def test_helm_version_equals_the_release_tests_yml_installs() -> None:
     step = re.search(r"uses:\s*azure/setup-helm@\S+\s*\n\s*with:\s*\n\s*version:\s*['\"]?([^'\"\s]+)",
                      workflow)
 
+    assert re.fullmatch(r"v\d+\.\d+\.\d+", _pinned_helm()), ".helm-version names no Helm release"
     assert step, "tests.yml installs no Helm through azure/setup-helm"
-    assert step.group(1) == pinned_helm(), (
+    assert step.group(1) == _pinned_helm(), (
         "tests.yml's setup-helm version and .helm-version must name the same Helm")
-
-
-class _StubHelm:
-    """Helm at the reader's own wrapper: answers `version` and writes a package."""
-
-    def __init__(self, version: str, files: list[tuple[str, bytes]]):
-        self.version, self.files, self.calls = version, files, []
-
-    def __call__(self, args: list[str]) -> str:
-        self.calls.append(args)
-        if args[0] == "version":
-            return self.version + "\n"
-        destination = Path(args[args.index("--destination") + 1])
-        _archive(destination / "chart-0.1.0.tgz", self.files, mtime=0, uid=0, mode=0o644)
-        return ""
-
-
-def _chart(tmp_path: Path) -> Path:
-    chart = tmp_path / "chart"
-    chart.mkdir()
-    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: chart\nversion: 0.1.0\n", "utf-8")
-    (tmp_path / ".helm-version").write_text("v4.3.0\n", "utf-8")
-    return chart
-
-
-def test_no_pin_means_no_chart_digest(tmp_path) -> None:
-    chart = _chart(tmp_path)
-    (tmp_path / ".helm-version").unlink()
-
-    with pytest.raises(BomError, match=r"\.helm-version is missing"):
-        package_chart(chart, root=tmp_path, helm=_StubHelm("v4.3.0", []))
-
-
-def test_another_helm_is_refused_before_anything_is_packaged(tmp_path) -> None:
-    helm = _StubHelm("v4.2.1+g0000000", [])
-
-    with pytest.raises(BomError, match=r"needs Helm v4\.3\.0 .*reports v4\.2\.1\+g0000000"):
-        package_chart(_chart(tmp_path), root=tmp_path, helm=helm)
-
-    assert helm.calls == [["version", "--short"]]
-
-
-def test_the_pinned_helm_packages_and_the_archive_is_digested(tmp_path) -> None:
-    files = [("chart/Chart.yaml", b"name: chart\nversion: 0.1.0\n")]
-    helm = _StubHelm("v4.3.0+gbec5b06", files)
-
-    package = package_chart(_chart(tmp_path), root=tmp_path, helm=helm, ignored=NOTHING_IGNORED)
-
-    assert (package.name, package.version, content_digest(package)) == (
-        "chart", "0.1.0", dirhash(files))
-    assert helm.calls[1][:2] == ["package", str(tmp_path / "chart")]
-
-
-def test_a_package_storing_a_file_git_ignores_is_refused(tmp_path) -> None:
-    files = [("chart/Chart.yaml", b"name: chart\nversion: 0.1.0\n"),
-             ("chart/tests/__pycache__/test_render.pyc", b"\x00"),
-             ("chart/values.yaml", b"image: {}\n")]
-    helm = _StubHelm("v4.3.0", files)
-
-    with pytest.raises(PackageRefused, match=r"stores 1 file\(s\) the chart's repository "
-                                             r"ignores.*: tests/__pycache__/test_render\.pyc$"):
-        package_chart(_chart(tmp_path), root=tmp_path, helm=helm,
-                      ignored=lambda _paths: {"tests/__pycache__/test_render.pyc", "Chart.lock"})
 
 
 @pytest.fixture
@@ -534,21 +484,18 @@ def pinned_helm_on_path() -> None:
     reason = None
     if shutil.which("helm") is None:
         reason = "no helm on PATH"
-    elif run_helm(["version", "--short"]).strip().split("+", 1)[0] != pinned_helm():
-        reason = f"the helm on PATH is not the {pinned_helm()} .helm-version pins"
+    elif _helm("version", "--short").strip().split("+", 1)[0] != _pinned_helm():
+        reason = f"the helm on PATH is not the {_pinned_helm()} .helm-version pins"
     if reason is not None:
         if os.environ.get("HELM_REQUIRED") == "1":
             pytest.fail(reason)
         pytest.skip(reason)
 
 
-@pytest.mark.usefixtures("pinned_helm_on_path")
-def test_the_deployment_chart_packaged_twice_gives_one_content_digest() -> None:
-    first = package_chart(REPO_ROOT / "helm")
-    second = package_chart(REPO_ROOT / "helm")
-
-    assert content_digest(first) == content_digest(second)
-    assert first.name == "arkhai-node-operator"
+CHART_DIR = REPO_ROOT / "helm"
+# What Git ignores under the chart's directory, judged by each member path's name,
+# so a package of a copy of the chart is judged by the chart's own ignore rules.
+GIT_IGNORED = ignored_under(CHART_DIR)
 
 
 def _tracked_chart(destination: Path) -> Path:
@@ -562,44 +509,36 @@ def _tracked_chart(destination: Path) -> Path:
     return destination
 
 
-@pytest.mark.usefixtures("pinned_helm_on_path")
-def test_local_state_under_the_chart_leaves_its_content_digest_unchanged(tmp_path) -> None:
-    # What `helm dependency update` and a test run leave in helm/ is ignored by Git
-    # and must not reach the package: a lock with a timestamp, each subchart's
-    # archive, which would store its files a second time, and Python's caches.
-    clean = _tracked_chart(tmp_path / "clean")
-    local = _tracked_chart(tmp_path / "local")
-    run_helm(["dependency", "update", "--skip-refresh", str(local)])
-    (local / "tests" / "__pycache__").mkdir()
-    (local / "tests" / "__pycache__" / "test_render.cpython-312.pyc").write_bytes(b"\x00")
-    (local / ".pytest_cache").mkdir()
-    (local / ".pytest_cache" / "README.md").write_text("cache\n", "utf-8")
-    (local / ".port-forward.pids").write_text("1234\n", "utf-8")
-    archives = sorted(path.relative_to(local).as_posix()
-                      for path in (local / "charts").glob("*.tgz"))
-    assert (local / "Chart.lock").is_file() and archives
-    left = {"Chart.lock", *archives, "tests/__pycache__/test_render.cpython-312.pyc",
-            ".pytest_cache/README.md", ".port-forward.pids"}
+def _package(chart: Path, destination: Path) -> Path:
+    """A test-only `helm package` of `chart`, with the pinned Helm. The chart is
+    packed for a load by the packing image alone; these cases judge what a package
+    of this chart stores, which no member order changes."""
+    destination.mkdir()
+    _helm("package", str(chart), "--destination", str(destination))
+    (archive,) = destination.glob("arkhai-node-operator-*.tgz")
+    return archive
 
-    # package_chart refuses a stored path twice and a stored file in `left`.
-    first = package_chart(local, ignored=lambda _paths: left)
-    second = package_chart(clean, ignored=NOTHING_IGNORED)
-    assert content_digest(first) == content_digest(second)
+
+def _without_helmignore_line(chart: Path, line: str) -> None:
+    rules = (chart / ".helmignore").read_text(encoding="utf-8").splitlines(keepends=True)
+    assert f"{line}\n" in rules
+    (chart / ".helmignore").write_text("".join(r for r in rules if r != f"{line}\n"), "utf-8")
 
 
 @pytest.mark.usefixtures("pinned_helm_on_path")
 def test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests(tmp_path) -> None:
-    # The files under helm/ that are not the chart — the Makefiles, scripts,
-    # release values, render tests and their fixtures — stay out of the package,
-    # so editing one takes no chart version; the Helm test pods' templates stay.
+    # The files under helm/ that are not the chart — the Makefiles, scripts, the
+    # packing build, release values, render tests and their fixtures — stay out of
+    # the package, so editing one takes no chart version; the Helm test pods'
+    # templates stay.
     chart = _tracked_chart(tmp_path / "chart")
-    run_helm(["package", str(chart), "--destination", str(tmp_path)])
-    (archive,) = tmp_path.glob("arkhai-node-operator-*.tgz")
-    stored = {path.split("/", 1)[1]
-              for path in read_chart_package(archive, ignored=NOTHING_IGNORED).members}
+    assert (chart / "helm-build.json").is_file()
+    stored = {path.split("/", 1)[1] for path in read_chart_package(
+        _package(chart, tmp_path / "out"), ignored=GIT_IGNORED).members}
 
-    outside = {"Makefile", "local-values.yaml", "bare-metal-release-values.yaml",
-               "validation-capacity.toml", "charts/bare-metal-storefront/Makefile"}
+    outside = {"Makefile", "helm-build.json", "local-values.yaml",
+               "bare-metal-release-values.yaml", "validation-capacity.toml",
+               "charts/bare-metal-storefront/Makefile"}
     assert not stored & outside, sorted(stored & outside)
     assert not [path for path in stored
                 if path.split("/")[0] in {"scripts", "tests", "fixtures"}
@@ -610,10 +549,49 @@ def test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests(tmp
 
 
 @pytest.mark.usefixtures("pinned_helm_on_path")
-def test_an_ignored_file_the_helmignore_does_not_name_is_refused(tmp_path) -> None:
+def test_local_state_under_the_chart_leaves_its_content_digest_unchanged(tmp_path) -> None:
+    # What `helm dependency update` and a test run leave in helm/ is ignored by Git
+    # and kept out of the package by `.helmignore`: a lock with a timestamp, each
+    # subchart's archive, and Python's caches. Git judges the package's member
+    # paths, so it passes, and its content digest is the clean tree's.
+    clean = _tracked_chart(tmp_path / "clean")
+    local = _tracked_chart(tmp_path / "local")
+    _helm("dependency", "update", "--skip-refresh", str(local))
+    (local / "tests" / "__pycache__").mkdir()
+    (local / "tests" / "__pycache__" / "test_render.cpython-312.pyc").write_bytes(b"\x00")
+    (local / ".pytest_cache").mkdir()
+    (local / ".pytest_cache" / "README.md").write_text("cache\n", "utf-8")
+    (local / ".port-forward.pids").write_text("1234\n", "utf-8")
+    assert (local / "Chart.lock").is_file() and list((local / "charts").glob("*.tgz"))
+
+    first = read_chart_package(_package(local, tmp_path / "local-out"), ignored=GIT_IGNORED)
+    second = read_chart_package(_package(clean, tmp_path / "clean-out"), ignored=GIT_IGNORED)
+
+    assert content_digest(first) == content_digest(second)
+    assert first.name == "arkhai-node-operator"
+
+
+@pytest.mark.usefixtures("pinned_helm_on_path")
+def test_a_package_storing_a_file_git_ignores_is_refused_naming_it(tmp_path) -> None:
+    # Were `.helmignore` to miss a path Git ignores, Helm would store it, and the
+    # package is refused for what it stores.
     chart = _tracked_chart(tmp_path / "chart")
-    (chart / "notes.local").write_text("scratch\n", "utf-8")
+    _without_helmignore_line(chart, ".port-forward.pids")
+    (chart / ".port-forward.pids").write_text("1234\n", "utf-8")
 
     with pytest.raises(PackageRefused, match=r"ignores; keep them out of the package: "
-                                             r"notes\.local$"):
-        package_chart(chart, ignored=lambda _paths: {"notes.local"})
+                                             r"\.port-forward\.pids$"):
+        read_chart_package(_package(chart, tmp_path / "out"), ignored=GIT_IGNORED)
+
+
+@pytest.mark.usefixtures("pinned_helm_on_path")
+def test_a_package_storing_a_subcharts_files_twice_is_refused(tmp_path) -> None:
+    # Were `.helmignore` to miss the subchart archives a dependency update writes,
+    # Helm would store each subchart's files from its directory and its archive.
+    chart = _tracked_chart(tmp_path / "chart")
+    _helm("dependency", "update", "--skip-refresh", str(chart))
+    _without_helmignore_line(chart, "charts/*.tgz")
+
+    with pytest.raises(PackageRefused, match=r"stores arkhai-node-operator/charts/[^/]+/\S+ "
+                                             r"more than once"):
+        read_chart_package(_package(chart, tmp_path / "out"), ignored=GIT_IGNORED)

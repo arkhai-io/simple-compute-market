@@ -9,7 +9,8 @@ own facts in a profile, and everything else is the layout's.
 The component (distribution `arkhai-build-inventory`, import `build_inventory`)
 depends on the standard library alone, Python 3.10 or later. This README is its
 interface: the layout, the profile, the operations and their refusals, the
-writer's form, and the test vectors that hold every reader to the layout, in
+writer's form, the packing contract by which a chart's package is made, and the
+test vectors that hold every reader and packer to the layout and the contract, in
 Python or in any other language.
 
 ## Layout 2
@@ -173,9 +174,9 @@ PROFILE = Profile(subject="marketplace",
 
 ## Operations
 
-The core — every module but `build_inventory.git` — starts no process, reaches no
-network and needs no credential, so a consumer reading documents needs neither Git
-nor Docker.
+The core — every module but `build_inventory.git` and `build_inventory.packing` —
+starts no process, reaches no network and needs no credential, so a consumer
+reading documents needs neither Git nor Docker.
 
 ```python
 from build_inventory import (Names, parse, write_inventory, record_from_inventory,
@@ -294,12 +295,90 @@ appending `arkhai:inventory` last. Layout 2 promises a document's fields and val
 not its bytes: a record derived by hand, in another form, is as valid, though its
 digest differs.
 
+## The packing contract
+
+A chart's identity in layout 2 is its package's SHA-256, so the package must be
+made the same way every time. It is packed only by `docker run` of a packing image
+whoever loads the build supplies, named by its digest, whose entrypoint is `helm`;
+it has no shell, runs as any user, and writes only its own `/tmp` and the `/out` it
+is given. One such image, named by its digest, packs an unchanged chart to one
+package. A repository declares the Helm build its packing image must report, and
+records no image: the digest's one source is whoever supplies it, so the build
+check confirms what the image reports of itself.
+
+```python
+from build_inventory import PackingBuild, PackingRefused, check_image, check_report, pack_arguments
+from build_inventory.packing import pack
+
+build = PackingBuild.parse(Path("helm/helm-build.json").read_bytes(), source="helm-build.json")
+check_report(report_text, build)   # [] or a Refusal per differing field
+check_image(image)                 # [] or the refusal of an image with no digest
+argv = pack_arguments(image="…@sha256:…", chart_dir=PurePosixPath("/abs/helm"),
+                      out_dir=PurePosixPath("/abs/out"), uid=1000, gid=1000,
+                      version=None)  # an uncommitted build's chart version, or None
+package_path = pack(build, image=image, chart_dir=chart_dir, out_dir=out_dir)
+```
+
+- **The declared build** is one JSON object holding exactly four strings:
+  `version`, Helm's release such as `v4.3.3-pr32670`; `commit`, its 40-hex Git
+  commit; `tree`, `clean` or `dirty`; and `go`, the Go it was built with, such as
+  `go1.27.5`. `PackingBuild.parse` refuses any other key, a missing one, a value of
+  another form, a key stated twice, and bytes that are not a JSON object.
+- **The build check.** `check_report(report, build)` reads the one line
+  `helm version` prints, `version.BuildInfo{Version:"…", GitCommit:"…",
+  GitTreeState:"…", GoVersion:"…", KubeClientVersion:"…"}`, with at most a final
+  newline, and compares `Version`, `GitCommit`, `GitTreeState` and `GoVersion` with
+  the build's `version`, `commit`, `tree` and `go`. It refuses each field that
+  differs or is not reported, naming the report's field, and a report that is not
+  that one line, its fields joined by `, ` and none stated twice. Any other field,
+  `KubeClientVersion` among them, is ignored.
+- **The digest refusal.** `check_image(image)` refuses an image reference that
+  does not end in `@sha256:` and 64 lowercase hex, or begins with `-`: a tag names
+  whatever was last pushed under it.
+- **The exact `docker run`.** `pack_arguments` gives, for a committed build,
+
+  ```
+  docker run --rm --user <uid>:<gid> -e HOME=/tmp -e SOURCE_DATE_EPOCH=0
+    -v <chart_dir>:/chart:ro -v <out_dir>:/out <image> package /chart -d /out
+  ```
+
+  as one argument list, with `--version <x.y.z>-dirty.g<rev9>` appended for an
+  uncommitted build. The image reference is followed directly by Helm's own
+  `package`. It refuses, at once, an image the digest refusal refuses, a
+  `chart_dir` or `out_dir` that is relative or holds `:`, and a version that is no
+  uncommitted build's.
+- **`pack`** (`build_inventory.packing`) refuses the image and its arguments
+  before any command runs, and an `out_dir` that already exists. It runs `docker
+  run --rm <image> version` and the build check, and only then creates `out_dir`
+  and runs `pack_arguments`' command, as the caller's own user and group, so the
+  package is the caller's. It returns the path of the one package the run emitted.
+  Its `runner` seam runs each command; the default runs it as a process.
+
+`PackingRefused.refusals` lists every `Refusal(code, where, message)`, the code
+and `where` the interface, as the reader's are. `PackingCode` holds every code:
+
+| Code | `where` | Refuses |
+|---|---|---|
+| `not-json` | `document` | a declared build that is not UTF-8 JSON |
+| `repeated-key` | the key | a declared build stating a key twice |
+| `unknown-field` | the key | a key that is no field of a declared build |
+| `missing-field` | the field | a field the declared build lacks |
+| `value` | the field, or `document` | a field's value of another form, or a declared build that is no object |
+| `report` | `report` | a report that is not one `version.BuildInfo{…}` line |
+| `build-differs` | the report's field | a field the image reports otherwise, or not at all |
+| `image-digest` | `image` | an image not named by its digest |
+| `path` | `chart_dir` or `out_dir` | a path relative or holding `:`, or an `out_dir` already there |
+| `version` | `version` | a version that is no uncommitted build's chart version |
+| `run` | `docker` | a `docker` command that failed, with its output |
+| `emitted` | `out_dir` | a run emitting other than one `.tgz` |
+
 ## Test vectors
 
 The layout's normative cases are package data, under
 `build_inventory/vectors/layout-2/`: a `manifest.json` and the documents it
-names, in `valid/` and `refused/`. The manifest states the profile, under the
-field names above, and every case:
+names, in `valid/` and `refused/`, and the packing contract's cases, in
+`packing/`. The manifest states the profile, under the field names above, and
+every case:
 
 ```json
 {"layout": "2",
@@ -321,6 +400,31 @@ valid case to exactly its `expect` — the components in document order — and
 refuses every refused case with exactly the `(code, where)` pairs its `refusals`
 list, in any order. A refused case names its refusals by code and `where`, never
 by message. Every code the reader makes has a refused case.
+
+The manifest's `packing` holds the packing contract's cases: `build`, the declared
+build they are checked against (`packing/helm-build.json`); `reports`, each a
+`helm version` report string in its `file` with the `refusals` the build check
+makes of it — none for the declared build and for one differing only in
+`KubeClientVersion`, one per differing field, and one for a report it cannot read;
+and `arguments`, each a `given` set of `pack_arguments`' parameters with the
+`argv` it gives, for a committed build and an uncommitted one, or the `refusals`
+it makes, for an image named by a tag:
+
+```json
+{"packing": {
+   "build": "packing/helm-build.json",
+   "reports": [{"file": "packing/reports/another-commit.txt",
+                "refusals": [{"code": "build-differs", "where": "GitCommit"}]}, …],
+   "arguments": [{"name": "dirty",
+                  "given": {"image": "registry.example/helm-pack@sha256:…",
+                            "chart_dir": "/work/helm", "out_dir": "/work/out",
+                            "uid": 1000, "gid": 1000, "version": "0.9.0-dirty.g97f39de5e"},
+                  "argv": ["docker", "run", "--rm", …, "--version", "0.9.0-dirty.g97f39de5e"]},
+                 …]}}
+```
+
+A packer passes them when it checks every report to exactly its refusals and
+gives every argument case exactly its `argv`, or its refusals.
 
 A Python adopter pinning the wheel reads the vectors the built wheel ships, with
 no checkout of the component's source:
@@ -353,8 +457,9 @@ layout 3 is a new value read beside `2`, with a vector set of its own beside
 From this directory:
 
 - `make test` type-checks the package (`mypy --strict`) and runs its tests: the
-  unit tests, the vectors and the structure test among them, and the
-  external-process integration tests of the `git` helper, of the core in an
-  interpreter where no process can start, and of the built wheel installed with no
-  checkout.
+  unit tests, the vectors, the structure test and `pack` through its runner seam
+  among them, and the external-process integration tests of the `git` helper, of
+  the core in an interpreter where no process can start, and of the built wheel
+  installed with no checkout. The packing's real `docker run` is tested by the
+  repository that packs with it, against a stand-in packing image.
 - `make build` builds its wheel into `dist/`, or into `DIST_DIR`.

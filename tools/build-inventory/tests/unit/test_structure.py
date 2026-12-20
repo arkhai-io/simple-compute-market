@@ -4,8 +4,8 @@ its source and its project state it.
 The architecture check skips `tools/`, so these hold what it would: the component
 depends on the standard library alone — no repository package and no third-party
 distribution — so it can be lifted into its own repository as it stands; and its
-core, every module but the one that starts a process, imports neither `subprocess`
-nor that module, so a consumer reading documents needs no Git. The built wheel's
+core, every module but the two that start a process, imports neither `subprocess`
+nor those modules, so a consumer reading documents needs no Git or Docker. The built wheel's
 side of the boundary, and the core run where no process can start, are
 `tests/integration/test_structure.py`.
 """
@@ -25,7 +25,7 @@ COMPONENT_DIR = Path(__file__).resolve().parents[2]
 SOURCE = COMPONENT_DIR / "src" / "build_inventory"
 PUBLIC_INDEX = "https://pypi.org/simple"
 # The modules that start a process; the core is every other module.
-PROCESS_MODULES = ("git",)
+PROCESS_MODULES = ("git", "packing")
 
 
 def imported_modules(path: Path, package: str) -> set[str]:
@@ -95,8 +95,9 @@ def test_a_planted_import_of_a_package_or_a_distribution_is_found(
 
 def test_the_core_starts_no_process() -> None:
     assert core_starting_processes(SOURCE) == {}
-    # The one module that does is outside the core.
-    assert "subprocess" in imported_modules(SOURCE / "git.py", "build_inventory")
+    # The modules that do are outside the core.
+    for name in PROCESS_MODULES:
+        assert "subprocess" in imported_modules(SOURCE / f"{name}.py", "build_inventory")
 
 
 @pytest.mark.parametrize("planted", [
@@ -108,11 +109,16 @@ def test_the_core_starts_no_process() -> None:
     "import build_inventory.git\n",
     "from . import git\n",
     "from .git import ignored_under\n",
+    "from build_inventory import packing\n",
+    "from build_inventory.packing import pack\n",
+    "import build_inventory.packing\n",
+    "from .packing import pack\n",
 ])
 def test_the_core_gains_a_subprocess_call(tmp_path: Path, planted: str) -> None:
     source = tmp_path / "build_inventory"
     source.mkdir()
     (source / "git.py").write_text("import subprocess\n")
+    (source / "packing.py").write_text("import subprocess\nfrom build_inventory import git\n")
     (source / "clean.py").write_text("import json\nfrom build_inventory import names\n")
     (source / "reader.py").write_text(planted)
 

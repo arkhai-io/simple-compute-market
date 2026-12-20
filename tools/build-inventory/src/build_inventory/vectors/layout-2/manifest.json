@@ -731,5 +731,146 @@
         }
       ]
     }
-  ]
+  ],
+  "packing": {
+    "build": "packing/helm-build.json",
+    "reports": [
+      {
+        "file": "packing/reports/declared.txt",
+        "refusals": []
+      },
+      {
+        "file": "packing/reports/another-kube-client-version.txt",
+        "refusals": []
+      },
+      {
+        "file": "packing/reports/another-version.txt",
+        "refusals": [
+          {
+            "code": "build-differs",
+            "where": "Version"
+          }
+        ]
+      },
+      {
+        "file": "packing/reports/another-commit.txt",
+        "refusals": [
+          {
+            "code": "build-differs",
+            "where": "GitCommit"
+          }
+        ]
+      },
+      {
+        "file": "packing/reports/another-tree-state.txt",
+        "refusals": [
+          {
+            "code": "build-differs",
+            "where": "GitTreeState"
+          }
+        ]
+      },
+      {
+        "file": "packing/reports/another-go-version.txt",
+        "refusals": [
+          {
+            "code": "build-differs",
+            "where": "GoVersion"
+          }
+        ]
+      },
+      {
+        "file": "packing/reports/unparsable.txt",
+        "refusals": [
+          {
+            "code": "report",
+            "where": "report"
+          }
+        ]
+      }
+    ],
+    "arguments": [
+      {
+        "name": "clean",
+        "given": {
+          "image": "registry.example/helm-pack@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "chart_dir": "/work/helm",
+          "out_dir": "/work/out",
+          "uid": 1000,
+          "gid": 1000,
+          "version": null
+        },
+        "argv": [
+          "docker",
+          "run",
+          "--rm",
+          "--user",
+          "1000:1000",
+          "-e",
+          "HOME=/tmp",
+          "-e",
+          "SOURCE_DATE_EPOCH=0",
+          "-v",
+          "/work/helm:/chart:ro",
+          "-v",
+          "/work/out:/out",
+          "registry.example/helm-pack@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "package",
+          "/chart",
+          "-d",
+          "/out"
+        ]
+      },
+      {
+        "name": "dirty",
+        "given": {
+          "image": "registry.example/helm-pack@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "chart_dir": "/work/helm",
+          "out_dir": "/work/out",
+          "uid": 1000,
+          "gid": 1000,
+          "version": "0.9.0-dirty.g97f39de5e"
+        },
+        "argv": [
+          "docker",
+          "run",
+          "--rm",
+          "--user",
+          "1000:1000",
+          "-e",
+          "HOME=/tmp",
+          "-e",
+          "SOURCE_DATE_EPOCH=0",
+          "-v",
+          "/work/helm:/chart:ro",
+          "-v",
+          "/work/out:/out",
+          "registry.example/helm-pack@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "package",
+          "/chart",
+          "-d",
+          "/out",
+          "--version",
+          "0.9.0-dirty.g97f39de5e"
+        ]
+      },
+      {
+        "name": "image-named-by-a-tag",
+        "given": {
+          "image": "registry.example/helm-pack:v4.3.3",
+          "chart_dir": "/work/helm",
+          "out_dir": "/work/out",
+          "uid": 1000,
+          "gid": 1000,
+          "version": null
+        },
+        "refusals": [
+          {
+            "code": "image-digest",
+            "where": "image"
+          }
+        ]
+      }
+    ]
+  }
 }

@@ -1,7 +1,7 @@
 """What Git ignores under a chart's directory, for `read_chart_package`.
 
-The one module of the wheel that starts a process; the core never imports it, so
-a consumer reading documents needs no Git.
+One of the wheel's two modules that start a process, beside `packing`; the core
+never imports it, so a consumer reading documents needs no Git.
 """
 
 from __future__ import annotations

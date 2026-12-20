@@ -1,7 +1,7 @@
 """Each of the umbrella chart's dependency entries names its subchart's own version.
 
 The umbrella pins every subchart by exact version over `file://charts/<dir>`, and
-`make dist-helm` runs a bare `helm package`, which is not shown to refuse a pin
+the chart's packing runs a bare `helm package`, which is not shown to refuse a pin
 that disagrees with the subchart beside it. A subchart whose version moved
 without its entry, or an entry moved without its subchart, would package a chart
 whose dependencies say one thing and whose files hold another, so each entry is

@@ -138,11 +138,15 @@ checkout holds
 and, at the commit to load:
 
 ```bash
-make load-candidate AR_PROJECT=<project> AR_LOCATION=<region>
+make load-candidate AR_PROJECT=<project> AR_LOCATION=<region> \
+  HELM_PACK_IMAGE=<ref>@sha256:<digest>
 ```
 
 The root publishing targets, this one among them, require explicit `AR_PROJECT` and
-`AR_LOCATION`, supplied on the make command line or in the environment. `AR_PREFIX`
+`AR_LOCATION`, supplied on the make command line or in the environment. The chart is
+packed only by the packing image `HELM_PACK_IMAGE` names, by its digest, which the
+operator supplies the same way
+([`package-versions.md`, "The version check"](guidance/repository/package-versions.md#the-version-check)). `AR_PREFIX`
 defaults to `AR_PROJECT` and names the repositories: `<prefix>-docker` for images,
 and `<prefix>-cli`, the candidate store, a generic repository for the wheels, the
 chart package and the binary. `AR_GENERIC` names another generic repository as the
@@ -194,8 +198,9 @@ digests, so a reload is new bytes and is validated again from the start.
 
 `push-images`, `push-dev-images`, `push-charts` and `push-cli` remain developer pushes
 of built artifacts, read from the same declaration, under the same `AR_PROJECT` and
-`AR_LOCATION` — for example, `make push-images AR_PROJECT=<project> AR_LOCATION=<region>`.
-No release step names them.
+`AR_LOCATION` — for example, `make push-images AR_PROJECT=<project> AR_LOCATION=<region>`;
+`push-charts` packs the chart first, under `HELM_PACK_IMAGE`. No release step names
+them.
 
 ## The deployment's part
 
