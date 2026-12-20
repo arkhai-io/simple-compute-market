@@ -1,57 +1,34 @@
-"""Read a marketplace bill of materials, in layout 1 or 2, and check and digest a
-chart's package.
+"""Read a marketplace bill of materials, in layout 1 or 2, and digest a chart's
+package.
 
 A marketplace release is recorded by one commit on its release branch that adds
 `manifests/release-bom.cdx.json`; `make check-release-versions`,
 `make check-release-record` and `make check-release-bom` read it here, and only
-in a layout this reader knows. Both layouts are CycloneDX 1.6, and this
-repository owns both (`docs/guidance/repository/published-packages.md`, "The bill
-of materials").
+in a layout this reader knows (`docs/guidance/repository/published-packages.md`,
+"The bill of materials").
 
-Layout 1:
+`parse` dispatches on the document's `arkhai:bom-layout`:
 
-- the subject, `metadata.component`, is the release: bom-ref and name
-  `marketplace`, the release semver, the repository's public vcs link, and the
-  properties `arkhai:bom-layout` = `1` and `arkhai:source-revision`, the full
-  commit every component was built from;
-- each component has bom-ref `<kind>/<name>` and one content identity: a wheel
-  its SHA-256 and a `pkg:pypi` purl naming its file, an image its manifest
-  digest and a `pkg:oci` purl tagged `<name>-<rev9>`, the chart its version and
-  `arkhai:content-digest`, the binary its SHA-256 and `arkhai:platform`, and an
-  npm package its version and SHA-512.
+- `2` goes to the build-inventory wheel's reader, under this repository's
+  `PROFILE`. Layout 2 is the wheel's: its README and test vectors define it, and
+  its reader refuses with a stable code and `where` per refusal (`BomRefused`).
+- `1` goes to the layout-1 reader kept here, in which the records through
+  `marketplace-v0.5.0` are cut. It is frozen, since no layout-1 record is cut
+  again, and it builds the wheel's own `Bom` and `Component`, so every check
+  sees one type whichever layout it read.
+- Any other layout is refused, never skipped.
 
-Layout 2 is layout 1 but for these:
+The release checks run under the host's plain `python3`, offline, with nothing
+built or installed first, so this module puts the wheel's source in this
+checkout on the path, as the scripts reach each other, and is the scripts' one
+way into it: they take the wheel's names they need from here.
 
-- the subject's properties are `arkhai:bom-layout` = `2`,
-  `arkhai:source-revision` (the nearest commit, for an uncommitted build) and
-  `arkhai:uncommitted`, `true` or `false`, always present;
-- a document whose subject has no version is a build's inventory; one whose
-  subject has the release semver is a release's record, which also carries
-  `arkhai:inventory` = `sha256:<64 hex>`, the digest of the inventory it was
-  derived from;
-- an image's purl tag is `<name>-<rev9>`, `<name>-<rev9>-dirty` for an
-  uncommitted build;
-- the chart's identity is its package's SHA-256, a hash, and an uncommitted
-  build's chart is versioned `<x.y.z>-dirty.g<rev9>`;
-- two kinds are added: `dev-image`, a development image held as an image is, and
-  `file`, a plain file identified by its SHA-256.
-
-The document's identity is the SHA-256 of its bytes as committed, so the reader
-digests those bytes and never re-serializes them. It refuses a layout it does
-not know, and any field, purl qualifier or URL the document's layout does not
-admit: the document is committed to a public repository, so it may carry content
-identities and nothing else, in particular no registry host, project or path
-(`AGENTS.md`, "Public repository discipline"). What a release may hold beyond the
-layout — no inventory, no uncommitted build, no development image — the release
-checks refuse.
-
-A chart's package is judged by its own members, read from the package file
-alone. Its identity in layout 2 is the package's SHA-256; in layout 1 it is the
-content digest, a dirhash of the package's regular files, computed from the
-archive rather than the chart's directory because Helm rewrites every
-`Chart.yaml` it packages. Neither may follow local state, so a package storing a
-path twice, or a member path Git ignores under the chart's directory, is refused
-rather than identified.
+A chart's package is judged by the wheel's `read_chart_package`, from its own
+members, with `ignored_under` answering what Git ignores under the chart's
+directory. Its layout-1 identity, the content digest, is a dirhash of the
+package's regular files, computed from the archive rather than the chart's
+directory because Helm rewrites every `Chart.yaml` it packages; it serves only
+layout 1, so it stays here.
 """
 
 from __future__ import annotations
@@ -60,122 +37,91 @@ import hashlib
 import json
 import re
 import subprocess
-import tarfile
+import sys
 import tempfile
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from release_components import REPO_ROOT, chart_field
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "build-inventory" / "src"))
+
+# The wheel's names the scripts use, re-exported so that each reaches the wheel
+# through this module's path entry.
+from build_inventory import (  # noqa: E402
+    Bom,
+    BomRefused,
+    ChartPackage,
+    Component,
+    Ignored,
+    PackageRefused,
+    Profile,
+    read_chart_package,
+)
+from build_inventory import parse as parse_layout_2  # noqa: E402
+from build_inventory.git import ignored_under  # noqa: E402
+
+__all__ = [
+    "LAYOUTS", "PATH", "PROFILE", "PUBLIC_VCS_URL", "SEMVER", "Bom", "BomError", "BomRefused",
+    "ChartPackage", "Component", "PackageRefused", "content_digest", "dirhash", "files_digest",
+    "ignored_under", "package_chart", "parse", "pinned_helm", "read_chart_package", "run_helm",
+]
 
 PATH = "manifests/release-bom.cdx.json"
 LAYOUTS = ("1", "2")
 PUBLIC_VCS_URL = "https://github.com/arkhai-io/simple-compute-market"
 HELM_VERSION_FILE = ".helm-version"
 
-KINDS = ("wheel", "image", "dev-image", "chart", "binary", "file", "npm")
+# This repository's facts, which layout 2 leaves to each repository: its subject,
+# its public vcs link, its images' OCI namespace, its npm group and the platform
+# its binary is built for.
+PROFILE = Profile(subject="marketplace", vcs=PUBLIC_VCS_URL, oci_namespace="arkhai",
+                  npm_group="@arkhai", platforms=("linux/amd64",))
 
-_HEX = {"SHA-256": re.compile(r"^[0-9a-f]{64}$"), "SHA-512": re.compile(r"^[0-9a-f]{128}$")}
-_SHA256 = _HEX["SHA-256"]
-_REVISION = re.compile(r"^[0-9a-f]{40}$")
-_INVENTORY = re.compile(r"^sha256:[0-9a-f]{64}$")
-_UNCOMMITTED = re.compile(r"^(true|false)$")
 SEMVER = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?"
-_SEMVER = re.compile(rf"^{SEMVER}$")
-# Every version a layout records — a wheel's, the chart's, an npm package's —
-# begins with a digit.
-_VERSION = re.compile(r"^[0-9][0-9A-Za-z.+!-]*$")
-_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class BomError(ValueError):
+    """A layout-1 bill of materials this reader refuses, a document in no layout it
+    knows, or a digest it cannot compute."""
+
+
+# The layout-1 reader. Every field and purl is matched whole (`re.fullmatch`), so
+# no value carries a trailing newline past what its pattern admits.
+
+_HEX = {"SHA-256": re.compile(r"[0-9a-f]{64}"), "SHA-512": re.compile(r"[0-9a-f]{128}")}
+_SHA256 = _HEX["SHA-256"]
+_REVISION = re.compile(r"[0-9a-f]{40}")
+_SEMVER = re.compile(SEMVER)
+# Every version layout 1 records — a wheel's, the chart's, an npm package's —
+# begins with a digit, so none can carry a host.
+_VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]*")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 
 _HEADER_KEYS = ("bomFormat", "specVersion", "version", "metadata", "components")
 _METADATA_KEYS = ("lifecycles", "component")
 _SUBJECT_KEYS = ("type", "bom-ref", "name", "version", "externalReferences", "properties")
-_INVENTORY_SUBJECT_KEYS = tuple(key for key in _SUBJECT_KEYS if key != "version")
+_SUBJECT_PROPERTIES = ("arkhai:bom-layout", "arkhai:source-revision")
 
-# The subject's properties: layout 1's, a layout-2 inventory's, a layout-2 record's.
-_LAYOUT_1_PROPERTIES = ("arkhai:bom-layout", "arkhai:source-revision")
-_INVENTORY_PROPERTIES = (*_LAYOUT_1_PROPERTIES, "arkhai:uncommitted")
-_RECORD_PROPERTIES = (*_INVENTORY_PROPERTIES, "arkhai:inventory")
-
-_IMAGE_KEYS = ("type", "bom-ref", "name", "hashes", "purl")
-# Each layout's kinds, each with its component type and the keys it gives it.
-_COMPONENT_KEYS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
-    "1": {
-        "wheel": ("library", ("type", "bom-ref", "name", "version", "hashes", "purl")),
-        "image": ("container", _IMAGE_KEYS),
-        "chart": ("application", ("type", "bom-ref", "name", "version", "properties")),
-        "binary": ("application", ("type", "bom-ref", "name", "hashes", "properties")),
-        "npm": ("library", ("type", "bom-ref", "group", "name", "version", "hashes")),
-    },
-    "2": {
-        "wheel": ("library", ("type", "bom-ref", "name", "version", "hashes", "purl")),
-        "image": ("container", _IMAGE_KEYS),
-        "dev-image": ("container", _IMAGE_KEYS),
-        "chart": ("application", ("type", "bom-ref", "name", "version", "hashes")),
-        "binary": ("application", ("type", "bom-ref", "name", "hashes", "properties")),
-        "file": ("file", ("type", "bom-ref", "name", "hashes")),
-        "npm": ("library", ("type", "bom-ref", "group", "name", "version", "hashes")),
-    },
+# Layout 1's kinds, each with its component type and the keys it gives it.
+_COMPONENT_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "wheel": ("library", ("type", "bom-ref", "name", "version", "hashes", "purl")),
+    "image": ("container", ("type", "bom-ref", "name", "hashes", "purl")),
+    "chart": ("application", ("type", "bom-ref", "name", "version", "properties")),
+    "binary": ("application", ("type", "bom-ref", "name", "hashes", "properties")),
+    "npm": ("library", ("type", "bom-ref", "group", "name", "version", "hashes")),
 }
-# The hash each kind's identity is, where a hash is; layout 1's chart has none.
-_HASH_ALGORITHM = {"wheel": "SHA-256", "image": "SHA-256", "dev-image": "SHA-256",
-                   "chart": "SHA-256", "binary": "SHA-256", "file": "SHA-256",
+# The hash each kind's identity is; the chart's is a property instead.
+_HASH_ALGORITHM = {"wheel": "SHA-256", "image": "SHA-256", "binary": "SHA-256",
                    "npm": "SHA-512"}
-_NPM_GROUP = "@arkhai"
-_PLATFORM = "linux/amd64"
 
 
-class BomError(ValueError):
-    """A bill of materials this reader refuses, or a digest it cannot compute."""
+class _Layout1Reader:
+    """The problems found reading one layout-1 document."""
 
-
-@dataclass(frozen=True)
-class Component:
-    """One component by its bom-ref, its version where its kind has one, and its
-    content identity: the hex digest its layout records for its kind."""
-
-    bom_ref: str
-    kind: str
-    name: str
-    version: str | None
-    identity: str
-
-
-@dataclass(frozen=True)
-class Bom:
-    """A bill of materials as read. `version` is the release semver, and None for
-    a layout-2 inventory; `inventory` is a layout-2 record's `arkhai:inventory`;
-    `uncommitted` is False in layout 1, which records only committed builds."""
-
-    digest: str
-    layout: str
-    version: str | None
-    source_revision: str
-    uncommitted: bool
-    inventory: str | None
-    components: tuple[Component, ...]
-
-    @property
-    def is_inventory(self) -> bool:
-        """A layout-2 document whose subject has no version describes a build, not
-        a release."""
-        return self.version is None
-
-    def by_ref(self) -> dict[str, list[Component]]:
-        """Each bom-ref with every component carrying it, in document order."""
-        found: dict[str, list[Component]] = {}
-        for component in self.components:
-            found.setdefault(component.bom_ref, []).append(component)
-        return found
-
-
-class _Reader:
-    """The problems found reading one document in one layout."""
-
-    def __init__(self, layout: str):
-        self.layout = layout
+    def __init__(self) -> None:
         self.problems: list[str] = []
 
     def add(self, problem: str) -> None:
@@ -187,16 +133,16 @@ class _Reader:
             return False
         for key in value:
             if key not in allowed:
-                self.add(f"{where} has field {key!r}, which layout {self.layout} does not admit")
+                self.add(f"{where} has field {key!r}, which layout 1 does not admit")
         for key in allowed:
             if key not in value:
                 self.add(f"{where} has no {key!r}")
         return True
 
     def string(self, value: Any, pattern: re.Pattern[str], where: str) -> str | None:
-        if isinstance(value, str) and pattern.match(value):
+        if isinstance(value, str) and pattern.fullmatch(value):
             return value
-        self.add(f"{where} is {json.dumps(value)}, which layout {self.layout} does not admit")
+        self.add(f"{where} is {json.dumps(value)}, which layout 1 does not admit")
         return None
 
     def properties(self, value: Any, names: tuple[str, ...], where: str) -> dict[str, Any]:
@@ -211,8 +157,7 @@ class _Reader:
                 continue
             name = item.get("name")
             if name not in names:
-                self.add(f"{at} is property {json.dumps(name)}, which layout {self.layout} "
-                         "does not admit")
+                self.add(f"{at} is property {json.dumps(name)}, which layout 1 does not admit")
             elif name in found:
                 self.add(f"{where} has property {name!r} twice")
             else:
@@ -245,28 +190,28 @@ class _Reader:
             return
         if kind == "wheel":
             file_name = re.escape(re.sub(r"[-_.]+", "_", name))
-            pattern = (rf"^pkg:pypi/{re.escape(name)}@{re.escape(version or '')}"
+            pattern = (rf"pkg:pypi/{re.escape(name)}@{re.escape(version or '')}"
                        rf"\?file_name=(?i:{file_name})-{re.escape(version or '')}"
-                       r"-[A-Za-z0-9_.-]+\.whl$")
+                       r"-[A-Za-z0-9_.-]+\.whl")
             expected = f"pkg:pypi/{name}@{version}?file_name=<its wheel file>"
         else:
-            pattern = rf"^pkg:oci/arkhai@sha256%3A{re.escape(identity or '')}\?tag={re.escape(tag)}$"
-            expected = f"pkg:oci/arkhai@sha256%3A<its digest>?tag={tag}"
-        if not re.match(pattern, purl):
+            pattern = (rf"pkg:oci/{re.escape(PROFILE.oci_namespace)}@sha256%3A"
+                       rf"{re.escape(identity or '')}\?tag={re.escape(tag)}")
+            expected = f"pkg:oci/{PROFILE.oci_namespace}@sha256%3A<its digest>?tag={tag}"
+        if not re.fullmatch(pattern, purl):
             self.add(f"{where}.purl is {json.dumps(purl)}, not {expected}")
 
-    def component(self, value: Any, index: int, revision: str | None,
-                  uncommitted: bool) -> Component | None:
+    def component(self, value: Any, index: int, revision: str | None) -> Component | None:
         where = f"components[{index}]"
-        kinds = _COMPONENT_KEYS[self.layout]
         bom_ref = value.get("bom-ref") if isinstance(value, dict) else None
         kind, _, name = bom_ref.partition("/") if isinstance(bom_ref, str) else ("", "", "")
-        if kind not in kinds:
+        if kind not in _COMPONENT_KEYS:
             self.add(f"{where} has bom-ref {json.dumps(bom_ref)}, not <kind>/<name> with a "
-                     f"kind layout {self.layout} admits: {', '.join(kinds)}")
+                     f"kind layout 1 admits: {', '.join(_COMPONENT_KEYS)}")
             return None
+        assert isinstance(bom_ref, str)
         where = bom_ref
-        component_type, keys = kinds[kind]
+        component_type, keys = _COMPONENT_KEYS[kind]
         before = len(self.problems)
         if not self.keys(value, keys, where) or len(self.problems) > before:
             return None
@@ -278,32 +223,26 @@ class _Reader:
         if "version" in keys:
             version = self.string(value.get("version"), _VERSION, f"{where}.version")
         identity = None
-        if "hashes" in keys:
+        if kind in _HASH_ALGORITHM:
             identity = self.hash(value.get("hashes"), _HASH_ALGORITHM[kind], where)
-        rev9 = revision[:9] if revision else "<rev9>"
-        if kind in ("wheel", "image", "dev-image"):
-            tag = f"{name}-{rev9}" + ("-dirty" if uncommitted else "")
-            self.purl(value, kind, name, version, identity, tag, where)
-        if kind == "chart" and self.layout == "1":
+        if kind in ("wheel", "image"):
+            rev9 = revision[:9] if revision else "<rev9>"
+            self.purl(value, kind, name, version, identity, f"{name}-{rev9}", where)
+        if kind == "chart":
             digest = self.properties(value.get("properties"), ("arkhai:content-digest",), where)
             if "arkhai:content-digest" in digest:
                 identity = self.string(digest["arkhai:content-digest"], _SHA256,
                                        f"{where} arkhai:content-digest")
-        if kind == "chart" and self.layout == "2" and version is not None:
-            dirty = re.match(rf"^\d+\.\d+\.\d+-dirty\.g{re.escape(rev9)}$", version)
-            if uncommitted and not dirty:
-                self.add(f"{where}.version is {json.dumps(version)}; an uncommitted build's "
-                         f"chart is versioned <x.y.z>-dirty.g{rev9}")
-            elif not uncommitted and re.search(r"-dirty\.g[0-9a-f]{9}$", version):
-                self.add(f"{where}.version is {json.dumps(version)}, an uncommitted build's "
-                         "version, in a committed build's document")
         if kind == "binary":
             platform = self.properties(value.get("properties"), ("arkhai:platform",), where)
-            if "arkhai:platform" in platform and platform["arkhai:platform"] != _PLATFORM:
+            if "arkhai:platform" in platform and platform["arkhai:platform"] not in (
+                    PROFILE.platforms):
                 self.add(f"{where} arkhai:platform is "
-                         f"{json.dumps(platform['arkhai:platform'])}, not {_PLATFORM!r}")
-        if kind == "npm" and value.get("group") != _NPM_GROUP:
-            self.add(f"{where}.group is {json.dumps(value.get('group'))}, not {_NPM_GROUP!r}")
+                         f"{json.dumps(platform['arkhai:platform'])}, not "
+                         f"{' or '.join(map(repr, PROFILE.platforms))}")
+        if kind == "npm" and value.get("group") != PROFILE.npm_group:
+            self.add(f"{where}.group is {json.dumps(value.get('group'))}, not "
+                     f"{PROFILE.npm_group!r}")
         if len(self.problems) > before or identity is None:
             return None
         return Component(bom_ref=bom_ref, kind=kind, name=name, version=version,
@@ -342,7 +281,7 @@ def _urls(value: Any, where: str, found: list[str]) -> None:
         found.append(where)
 
 
-def layout(document: Any) -> Any:
+def _stated_layout(document: Any) -> Any:
     """The `arkhai:bom-layout` the document's subject states, or None."""
     try:
         properties = document["metadata"]["component"]["properties"]
@@ -356,24 +295,8 @@ def layout(document: Any) -> Any:
     return None
 
 
-def parse(data: bytes, source: str = PATH) -> Bom:
-    """The bill of materials in `data`, or `BomError` naming every problem.
-
-    `Bom.digest` is the SHA-256 of `data` exactly as given.
-    """
-    try:
-        document = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise BomError(f"{source}: not UTF-8 JSON: {error}") from error
-    except _RepeatedKey as error:
-        raise BomError(f"{source}: an object states {str(error)!r} twice; a reader taking "
-                       "either copy would read another document") from error
-    stated = layout(document)
-    if stated not in LAYOUTS:
-        raise BomError(f"{source}: arkhai:bom-layout is {json.dumps(stated)}; "
-                       f"this reader knows only layouts {' and '.join(LAYOUTS)}")
-
-    reader = _Reader(stated)
+def _parse_layout_1(data: bytes, document: dict[str, Any], source: str) -> Bom:
+    reader = _Layout1Reader()
     reader.keys(document, _HEADER_KEYS, "the document")
     for key, expected in (("bomFormat", "CycloneDX"), ("specVersion", "1.6"), ("version", 1)):
         # Compared with its type, since Python takes `true` and `1.0` to equal 1.
@@ -382,49 +305,33 @@ def parse(data: bytes, source: str = PATH) -> Bom:
 
     metadata = document.get("metadata")
     subject: dict[str, Any] = {}
-    # A layout-2 subject with no version is an inventory, which holds no
-    # `arkhai:inventory`; with one it is a record, which must.
-    is_inventory = (stated == "2" and isinstance(metadata, dict)
-                    and isinstance(metadata.get("component"), dict)
-                    and "version" not in metadata["component"])
     if reader.keys(metadata, _METADATA_KEYS, "metadata"):
+        assert isinstance(metadata, dict)
         if metadata.get("lifecycles") != [{"phase": "post-build"}]:
             reader.add("metadata.lifecycles is not [{\"phase\": \"post-build\"}]")
-        if reader.keys(metadata.get("component"),
-                       _INVENTORY_SUBJECT_KEYS if is_inventory else _SUBJECT_KEYS,
-                       "the subject"):
+        if reader.keys(metadata.get("component"), _SUBJECT_KEYS, "the subject"):
             subject = metadata["component"]
-    version = revision = inventory = None
-    uncommitted = False
+    version = revision = None
     if subject:
-        for key, expected in (("type", "application"), ("bom-ref", "marketplace"),
-                              ("name", "marketplace")):
+        for key, expected in (("type", "application"), ("bom-ref", PROFILE.subject),
+                              ("name", PROFILE.subject)):
             if subject.get(key) != expected:
                 reader.add(f"the subject's {key} is {json.dumps(subject.get(key))}, "
                            f"not {expected!r}")
-        if not is_inventory:
-            version = reader.string(subject.get("version"), _SEMVER, "the subject's version")
-        if subject.get("externalReferences") != [{"type": "vcs", "url": PUBLIC_VCS_URL}]:
-            reader.add("the subject's externalReferences are not the one vcs link "
-                       f"{PUBLIC_VCS_URL}")
-        names = (_LAYOUT_1_PROPERTIES if stated == "1"
-                 else _INVENTORY_PROPERTIES if is_inventory else _RECORD_PROPERTIES)
-        properties = reader.properties(subject.get("properties"), names, "the subject")
+        version = reader.string(subject.get("version"), _SEMVER, "the subject's version")
+        if subject.get("externalReferences") != [{"type": "vcs", "url": PROFILE.vcs}]:
+            reader.add(f"the subject's externalReferences are not the one vcs link {PROFILE.vcs}")
+        properties = reader.properties(subject.get("properties"), _SUBJECT_PROPERTIES,
+                                       "the subject")
         if "arkhai:source-revision" in properties:
             revision = reader.string(properties["arkhai:source-revision"], _REVISION,
                                      "the subject's arkhai:source-revision")
-        if "arkhai:uncommitted" in properties:
-            uncommitted = reader.string(properties["arkhai:uncommitted"], _UNCOMMITTED,
-                                        "the subject's arkhai:uncommitted") == "true"
-        if "arkhai:inventory" in properties:
-            inventory = reader.string(properties["arkhai:inventory"], _INVENTORY,
-                                      "the subject's arkhai:inventory")
 
     components: list[Component] = []
     raw_components = document.get("components")
     if isinstance(raw_components, list):
         for index, value in enumerate(raw_components):
-            component = reader.component(value, index, revision, uncommitted)
+            component = reader.component(value, index, revision)
             if component is not None:
                 components.append(component)
     elif "components" in document:
@@ -434,15 +341,43 @@ def parse(data: bytes, source: str = PATH) -> Bom:
     _urls(document, "", urls)
     for where in urls:
         if where != "metadata.component.externalReferences[0].url":
-            reader.add(f"{where} holds a URL; the only URL layout {stated} admits is the "
-                       "vcs link")
+            reader.add(f"{where} holds a URL; the only URL layout 1 admits is the vcs link")
 
     if reader.problems:
         raise BomError(f"{source}:\n" + "\n".join(f"  {line}" for line in reader.problems))
-    assert revision is not None and (is_inventory or version is not None)
-    return Bom(digest=hashlib.sha256(data).hexdigest(), layout=stated, version=version,
-               source_revision=revision, uncommitted=uncommitted, inventory=inventory,
+    assert revision is not None and version is not None
+    return Bom(layout="1", version=version, source_revision=revision, uncommitted=False,
+               inventory=None, digest=hashlib.sha256(data).hexdigest(),
                components=tuple(components))
+
+
+def parse(data: bytes, source: str = PATH) -> Bom:
+    """The bill of materials in `data`, in the wheel's `Bom`.
+
+    A layout-2 document is refused with the wheel's `BomRefused`, listing each
+    refusal's code and `where`; any other with `BomError`, naming every problem.
+    `Bom.digest` is the SHA-256 of `data` exactly as given. A layout-1 record
+    keeps a component named twice for the record check to name; layout 2 refuses
+    one.
+    """
+    # The layout is found before any reader refuses a key stated twice, so that a
+    # layout-2 document's every refusal is the wheel's own; a repeat that hides
+    # the stated layout leaves either reader refusing the document.
+    try:
+        stated = _stated_layout(json.loads(data.decode("utf-8")))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise BomError(f"{source}: not UTF-8 JSON: {error}") from error
+    if stated == "2":
+        return parse_layout_2(data, PROFILE, source=source)
+    if stated != "1":
+        raise BomError(f"{source}: arkhai:bom-layout is {json.dumps(stated)}; "
+                       f"this reader knows only layouts {' and '.join(LAYOUTS)}")
+    try:
+        document = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)
+    except _RepeatedKey as error:
+        raise BomError(f"{source}: an object states {str(error)!r} twice; a reader taking "
+                       "either copy would read another document") from error
+    return _parse_layout_1(data, document, source)
 
 
 def dirhash(files: Iterable[tuple[str, bytes]]) -> str:
@@ -470,106 +405,10 @@ def files_digest(paths: Iterable[Path]) -> str:
     return dirhash((path.name, path.read_bytes()) for path in paths)
 
 
-def archive_files(archive: Path) -> dict[str, bytes]:
-    """A gzipped tar archive's regular files by archive path.
-
-    An archive storing a path more than once is refused, even with the same
-    contents each time: a reader that counts every stored file and one that
-    collapses repeats would see two packages in one. `helm package` stores a path
-    twice only when a subchart's archive lies beside its directory, which the
-    chart's `.helmignore` keeps out of every package.
-    """
-    files: dict[str, bytes] = {}
-    try:
-        with tarfile.open(archive, "r:gz") as tar:
-            for member in tar.getmembers():
-                if not member.isreg():
-                    continue
-                if member.name in files:
-                    raise BomError(f"{archive.name} stores {member.name} more than once")
-                handle = tar.extractfile(member)
-                assert handle is not None
-                files[member.name] = handle.read()
-    except (OSError, tarfile.TarError) as error:
-        raise BomError(f"cannot read {archive} as a gzipped tar archive: {error}") from error
-    return files
-
-
-def archive_digest(archive: Path) -> str:
-    """The dirhash of a gzipped tar archive's regular files, by archive path."""
-    return dirhash(archive_files(archive).items())
-
-
-def archive_paths(archive: Path) -> list[str]:
-    """The paths of a gzipped tar archive's regular files, in the order stored."""
-    with tarfile.open(archive, "r:gz") as tar:
-        return [member.name for member in tar.getmembers() if member.isreg()]
-
-
-def git_ignored_members(chart_dir: Path, paths: Iterable[str]) -> set[str]:
-    """Those of `paths`, each relative to `chart_dir`, that Git ignores there.
-
-    `git check-ignore` judges each path by name, whether or not the tree holds
-    it, so a package is judged by what it stores and not by what the directory
-    holds today. A tracked path is never ignored.
-    """
-    listed = [path for path in paths if path]
-    if not listed:
-        return set()
-    result = subprocess.run(
-        ["git", "check-ignore", "-z", "--stdin"], cwd=chart_dir,
-        input="".join(f"{path}\0" for path in listed).encode("utf-8"), capture_output=True)
-    # check-ignore exits 1 when it ignores none of the paths.
-    if result.returncode not in (0, 1):
-        raise BomError(f"cannot ask Git which of the package's paths it ignores under "
-                       f"{chart_dir}: {result.stderr.decode('utf-8', 'replace').strip()}")
-    return {path for path in result.stdout.decode("utf-8").split("\0") if path}
-
-
-@dataclass(frozen=True)
-class ChartPackage:
-    """A chart's package by the name and version its `Chart.yaml` states, its
-    SHA-256 (layout 2's identity), and its content digest (layout 1's)."""
-
-    name: str
-    version: str
-    sha256: str
-    content_digest: str
-
-
-def read_chart_package(package: Path, chart_dir: Path,
-                       ignored: Callable[[Path, list[str]], set[str]] = git_ignored_members
-                       ) -> ChartPackage:
-    """The identities of the chart package `package`, packed from `chart_dir`.
-
-    Everything is read from the package file: its members, its `Chart.yaml`, its
-    bytes. It is refused when it stores a path twice, stores anything outside
-    one top-level directory, states no name or version, or stores a member path
-    that Git ignores under `chart_dir` (`ignored` answers which): such a file —
-    a lock `helm dependency update` writes, a test run's cache — is local state,
-    so an identity counting it would change with no tracked file changing. The
-    chart's `.helmignore` keeps the known ones out; this refusal catches the next.
-    """
-    files = archive_files(package)
-    tops = {path.split("/", 1)[0] for path in files}
-    outside = sorted(path for path in files if "/" not in path)
-    if outside or len(tops) != 1:
-        raise BomError(f"{package.name} stores files outside one chart directory: "
-                       + ", ".join(outside or sorted(tops)))
-    (top,) = tops
-    chart_yaml = files.get(f"{top}/Chart.yaml")
-    text = chart_yaml.decode("utf-8", "replace") if chart_yaml is not None else ""
-    name, version = chart_field(text, "name"), chart_field(text, "version")
-    if not name or not version:
-        raise BomError(f"{package.name}'s {top}/Chart.yaml states no name or no version")
-    stored = sorted(path.split("/", 1)[1] for path in files)
-    found = sorted(set(stored) & ignored(chart_dir, stored))
-    if found:
-        raise BomError(f"{package.name} stores {len(found)} file(s) Git ignores under "
-                       f"{chart_dir}; name them in its .helmignore: " + ", ".join(found))
-    return ChartPackage(name=name, version=version,
-                        sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
-                        content_digest=dirhash(files.items()))
+def content_digest(package: ChartPackage) -> str:
+    """A chart package's layout-1 identity: the dirhash of its regular files by
+    archive path, as `read_chart_package` read them."""
+    return dirhash(package.members.items())
 
 
 def run_helm(args: list[str]) -> str:
@@ -587,17 +426,17 @@ def pinned_helm(root: Path = REPO_ROOT) -> str:
         version = pin.read_text(encoding="utf-8").strip()
     except FileNotFoundError as error:
         raise BomError(f"{pin} is missing") from error
-    if not re.match(r"^v\d+\.\d+\.\d+$", version):
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", version):
         raise BomError(f"{pin} holds {version!r}, not a Helm release such as v4.3.0")
     return version
 
 
 def package_chart(chart_dir: Path, root: Path = REPO_ROOT,
                   helm: Callable[[list[str]], str] = run_helm,
-                  ignored: Callable[[Path, list[str]], set[str]] = git_ignored_members
-                  ) -> ChartPackage:
+                  ignored: Ignored | None = None) -> ChartPackage:
     """Package the chart at `chart_dir` with the pinned Helm, as `make dist-helm`
-    does, and return the package's identities (`read_chart_package`).
+    does, and read the package (`read_chart_package`), judging its member paths by
+    `ignored`, or by what Git ignores under `chart_dir` where none is given.
 
     Refuses under any other Helm, whose `Chart.yaml` rewrite may differ.
     """
@@ -615,4 +454,4 @@ def package_chart(chart_dir: Path, root: Path = REPO_ROOT,
         archive = Path(destination) / f"{name}-{version}.tgz"
         if not archive.is_file():
             raise BomError(f"helm package wrote no {archive.name}")
-        return read_chart_package(archive, chart_dir, ignored)
+        return read_chart_package(archive, ignored=ignored or ignored_under(chart_dir))

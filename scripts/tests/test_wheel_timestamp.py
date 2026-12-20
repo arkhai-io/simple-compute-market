@@ -3,7 +3,8 @@ environment sets.
 
 The build backend stamps every member's time into a wheel and takes it from
 `SOURCE_DATE_EPOCH` when the variable is set. Every Makefile that builds a wheel
-exports Hatchling's own default, so an ambient value changes nothing. This builds
+exports the time `.source-date-epoch` declares, Hatchling's own default, so an
+ambient value changes nothing. This builds
 `tools/injected-time`'s wheel through its root target, as `make dist` does, once
 under another timestamp and once with none, with the `make` and `uv` every runner
 has.

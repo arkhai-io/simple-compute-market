@@ -255,7 +255,10 @@ which member paths Git ignores; and the layout's test vectors, package data the
 built wheel ships, which hold a reader in any language to the layout. It depends
 on the standard library alone, and its core starts no process. Its
 [README](build-inventory/README.md) is its interface, and its specification is
-[`build-inventory`](../openspec/specs/build-inventory/spec.md).
+[`build-inventory`](../openspec/specs/build-inventory/spec.md). No script invokes it:
+this repository's release checks import its source from this checkout through
+`scripts/release_bom.py`, to read a layout-2 record offline under a plain `python3`
+([`published-packages.md`, "The release record"](../docs/guidance/repository/published-packages.md#the-release-record)).
 
 It is built here, by its own `make build`, and is no release component: this
 repository distributes it nowhere, and no root target builds it into the

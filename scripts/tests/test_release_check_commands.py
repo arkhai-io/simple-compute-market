@@ -9,7 +9,10 @@ The commands that read releases read the checkout's git, which here is a scratch
 repository the environment names to git (`GIT_DIR`, `GIT_WORK_TREE`), git's own
 interface for choosing a repository, so the targets run unchanged from this
 checkout's Makefile over releases the tests cut. `chart-content-digest` reads this
-checkout's chart directory, as a consumer's run does.
+checkout's chart directory, as a consumer's run does. Each command runs with
+`PYTHONPATH` unset, so the scripts reach the build-inventory wheel only through its
+source in this checkout, as a consumer's plain `python3` does; one case sets it, to
+another `build_inventory`, and the checkout's source still comes first.
 """
 
 from __future__ import annotations
@@ -24,9 +27,11 @@ import pytest
 
 from release_bom_fixtures import (
     Repository,
+    as_document,
     declared_components,
     digest,
     inventory,
+    layout_2_record,
     serialize,
 )
 from release_components import REPO_ROOT
@@ -49,7 +54,7 @@ def _make(*arguments: str, repository: Path | None = None, cwd: Path = REPO_ROOT
     unless `cwd` or `environment` says otherwise, its git reading `repository` where
     one is given."""
     run_in = {key: value for key, value in os.environ.items()
-              if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL")}
+              if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "PYTHONPATH")}
     run_in.update(environment or {})
     if repository is not None:
         run_in.update(GIT_DIR=str(repository / ".git"), GIT_WORK_TREE=str(repository))
@@ -93,8 +98,17 @@ def _later(repo: Repository) -> str:
 def _cut_an_inventory(repo: Repository) -> None:
     """marketplace-v2.0.0, whose record is an inventory."""
     point = _later(repo)
-    repo.cut("2.0.0", bom=serialize(inventory(point, declared_components(
-        point, chart_identity=("0.2.0", digest("3")), layout="2"))))
+    repo.cut("2.0.0", bom=inventory(point, declared_components(
+        point, chart_identity=("0.2.0", digest("3")), layout="2")))
+
+
+def _committed_record_naming_a_dirty_image(point: str) -> bytes:
+    record = as_document(layout_2_record("2.0.0", point, declared_components(
+        point, chart_identity=("0.2.0", digest("3")), layout="2")))
+    for component in record["components"]:
+        if component["bom-ref"] == "image/registry":
+            component["purl"] += "-dirty"
+    return serialize(record)
 
 
 def _package(path: Path, files: list[tuple[str, bytes]]) -> Path:
@@ -139,6 +153,17 @@ def test_check_release_bom_keeps_the_contract(releases: Repository, tmp_path: Pa
              "it is an inventory, not a record")
 
 
+def test_a_committed_record_naming_a_dirty_image_is_refused_naming_it(
+        releases: Repository) -> None:
+    point = _later(releases)
+    releases.cut("2.0.0", bom=_committed_record_naming_a_dirty_image(point))
+
+    result = _make("check-release-record", "TAG=marketplace-v2.0.0", repository=releases.root)
+
+    _refuses(result, "    image/registry: ")
+    assert "(dirty-name)" in result.stderr
+
+
 def test_chart_content_digest_keeps_the_contract(tmp_path: Path) -> None:
     package = _package(tmp_path / "chart.tgz", CHART)
     twice = _package(tmp_path / "twice.tgz", CHART + CHART)
@@ -146,6 +171,22 @@ def test_chart_content_digest_keeps_the_contract(tmp_path: Path) -> None:
     _passes(_make("chart-content-digest", f"PACKAGE={package}"))
     _refuses(_make("chart-content-digest", f"PACKAGE={twice}"),
              "stores arkhai-node-operator/Chart.yaml more than once")
+
+
+def test_a_check_reads_layout_2_through_the_checkouts_source(releases: Repository,
+                                                             tmp_path: Path) -> None:
+    # Another build_inventory on PYTHONPATH, one that fails to import, is never the
+    # one a check reads: the checkout's source precedes it.
+    shadow = tmp_path / "shadow" / "build_inventory"
+    shadow.mkdir(parents=True)
+    (shadow / "__init__.py").write_text("raise ImportError('not the checkout source')\n",
+                                        encoding="utf-8")
+    point = _later(releases)
+    releases.cut("2.0.0", bom=layout_2_record("2.0.0", point, declared_components(
+        point, chart_identity=("0.2.0", digest("3")), layout="2")))
+
+    _passes(_make("check-release-record", "TAG=marketplace-v2.0.0", repository=releases.root,
+                  environment={"PYTHONPATH": str(shadow.parent)}))
 
 
 def test_a_check_run_from_elsewhere_or_under_a_parent_make_prints_one_line(

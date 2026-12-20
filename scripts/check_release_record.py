@@ -13,9 +13,10 @@ it, because a pushed tag is public and permanent. It refuses unless:
    parent is reachable from the default branch;
 2. the commit changes exactly one path, adding the bill of materials;
 3. the bill of materials is layout 1 or 2, with only its layout's fields and no
-   URL but the public vcs link (`scripts/release_bom.py`), and is a record: not a
-   layout-2 inventory, whose subject has no version, nor a record of an
-   uncommitted build, which is never released;
+   URL but the public vcs link (`scripts/release_bom.py`; layout 2's every dirty
+   name following its `arkhai:uncommitted`), and is a record: not a layout-2
+   inventory, whose subject has no version, nor a record of an uncommitted build,
+   which is never released;
 4. its source revision is the parent commit, and its version is the tag's semver;
 5. its components, by bom-ref, are each named once and are exactly the release
    components the declaration at the parent commit declares, no development
@@ -42,13 +43,13 @@ from check_release_versions import (
     subject_of,
     violations,
 )
-from release_bom import PATH, SEMVER, Bom, BomError, parse
+from release_bom import PATH, SEMVER, Bom, BomError, BomRefused, parse
 from release_components import DECLARATION_PATH as DECLARATION
 from release_components import REPO_ROOT, DeclarationError, chart_field
 from release_components import parse as parse_declaration
 
 DEFAULT_BRANCH = "main"
-_TAG = re.compile(rf"^marketplace-v(?P<semver>{SEMVER})$")
+_TAG = re.compile(rf"marketplace-v(?P<semver>{SEMVER})")
 
 
 def _out(root: Path, *args: str) -> str | None:
@@ -162,7 +163,7 @@ def component_problems(bom: Bom, root: Path, revision: str, at: str,
 def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH) -> list[str]:
     """Every refusal for the release record `tag` names."""
     tag = tag.removeprefix("refs/tags/")
-    match = _TAG.match(tag)
+    match = _TAG.fullmatch(tag)
     if not match:
         return [f"{tag} is not a marketplace-v<semver> tag"]
     semver = match.group("semver")
@@ -211,7 +212,7 @@ def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH
     # is taken of.
     try:
         bom = parse(committed_bom(root, commit) or b"", f"{tag}:{PATH}")
-    except BomError as error:
+    except (BomError, BomRefused) as error:
         problems.append(str(error))
         return problems
     refused = not_a_release(bom)
@@ -231,7 +232,7 @@ def check(tag: str, root: Path = REPO_ROOT, default_branch: str = DEFAULT_BRANCH
     # 6. No version it names was recorded by an earlier release with other contents.
     try:
         problems += violations(subject_of(bom), recorded_releases(root, exclude=tag))
-    except BomError as error:
+    except (BomError, BomRefused) as error:
         problems.append(str(error))
     return problems
 

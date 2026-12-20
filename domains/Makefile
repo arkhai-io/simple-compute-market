@@ -1,8 +1,8 @@
 # Every uv command in this Makefile uses the repository's declared Python version.
 export UV_PYTHON := $(or $(shell cat ../.python-version 2>/dev/null),$(error ../.python-version not found))
 export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath ../build-constraints.txt)),$(error ../build-constraints.txt not found))
-# Every wheel's member times are Hatchling's own default, whatever the environment sets.
-export SOURCE_DATE_EPOCH := 1580601600
+# Every wheel's member times are .source-date-epoch's, whatever the environment sets.
+export SOURCE_DATE_EPOCH := $(or $(shell cat ../.source-date-epoch 2>/dev/null),$(error ../.source-date-epoch not found))
 
 .PHONY: test dist dist-release dist-compute dist-compute-delivery dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settlement dist-bare-metal dist-bare-metal-buyer \
 	dist-bare-metal-storefront dist-storefront dist-provisioning-operator-client dist-provisioning-adapters \

@@ -22,8 +22,9 @@ Its subject is one of two, and it never packs:
 
 - `--package`, a chart package, with the declared wheels in the wheelhouse
   (`.dist`, built by `make dist`), as a load checks what it has just built: the
-  package is judged by its own members and bytes (`release_bom.read_chart_package`),
-  so it yields both identities;
+  package is judged by its own members and bytes (the build-inventory wheel's
+  `read_chart_package`), so it yields both identities: its SHA-256, and the
+  content digest of its members (`release_bom.content_digest`);
 - `--tag`, that tag's own committed bill of materials, with no build, as the cut
   checks the record about to be pushed.
 
@@ -34,7 +35,8 @@ chart.
 
 It reads git and nothing else: no package registry. It therefore guards the
 versions recorded releases name, and not a version a registry received by other
-means.
+means. Its result names every tag it compared, on a refusal as on a pass, so a
+refusal against one record says which others the subject was compared with.
 """
 
 from __future__ import annotations
@@ -46,7 +48,17 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from release_bom import PATH, Bom, BomError, parse, read_chart_package
+from release_bom import (
+    PATH,
+    Bom,
+    BomError,
+    BomRefused,
+    PackageRefused,
+    content_digest,
+    ignored_under,
+    parse,
+    read_chart_package,
+)
 from release_components import (
     DECLARATION_PATH,
     REPO_ROOT,
@@ -156,13 +168,13 @@ def package_subject(root: Path, dist_dir: Path, package: Path) -> list[Identity]
     chart_dir = root / components.chart.path
     if not package.is_file():
         raise BomError(f"there is no chart package at {package}")
-    chart = read_chart_package(package, chart_dir)
+    chart = read_chart_package(package, ignored=ignored_under(chart_dir))
     declared = chart_field((chart_dir / "Chart.yaml").read_text(encoding="utf-8"), "name")
     if chart.name != declared:
         raise BomError(f"{package.name} is a package of the chart {chart.name}, not of the "
                        f"declared chart {declared} ({components.chart.path})")
     subject.append(Identity(f"chart/{chart.name}", chart.version, chart.sha256,
-                            chart.content_digest))
+                            content_digest(chart)))
     return subject
 
 
@@ -211,7 +223,8 @@ def violations(subject: list[Identity], records: list[Record]) -> list[str]:
 
 def check(root: Path = REPO_ROOT, tag: str | None = None, package: Path | None = None,
           dist_dir: Path | None = None) -> tuple[list[str], str]:
-    """The refusals for the subject `tag` or `package` names, and a summary."""
+    """The refusals for the subject `tag` or `package` names, and a summary naming
+    every tag compared."""
     if tag and package:
         raise BomError("name one subject, a chart package or a tag, not both")
     if tag:
@@ -231,9 +244,11 @@ def check(root: Path = REPO_ROOT, tag: str | None = None, package: Path | None =
         return [], (f"no earlier marketplace release carries a bill of materials, so there "
                     f"is nothing to compare {described} with")
     tags = ", ".join(record.tag for record in records)
-    return violations(subject, records), (
-        f"{len(subject)} versioned components of {described} match every earlier "
-        f"record ({tags})")
+    problems = violations(subject, records)
+    if problems:
+        return problems, f"compared {described} with every earlier record ({tags})"
+    return [], (f"{len(subject)} versioned components of {described} match every earlier "
+                f"record ({tags})")
 
 
 def main(argv: list[str] | None = None, root: Path = REPO_ROOT) -> int:
@@ -245,13 +260,14 @@ def main(argv: list[str] | None = None, root: Path = REPO_ROOT) -> int:
     arguments = parser.parse_args(argv)
     try:
         problems, summary = check(root, tag=arguments.tag, package=arguments.package)
-    except (BomError, DeclarationError) as error:
+    except (BomError, BomRefused, PackageRefused, DeclarationError) as error:
         print(f"check-release-versions: {error}", file=sys.stderr)
         return 1
     if problems:
         print("check-release-versions:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
+        print(f"check-release-versions: {summary}.", file=sys.stderr)
         return 1
     print(f"OK: {summary}.")
     return 0

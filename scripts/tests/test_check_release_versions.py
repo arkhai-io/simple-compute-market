@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import tarfile
 from pathlib import Path
@@ -17,8 +18,9 @@ from pathlib import Path
 import pytest
 
 from check_release_versions import check, main
-from release_bom import PATH, BomError, archive_digest
-from release_bom_fixtures import Repository, declared_components, digest, wheel
+from release_bom import PATH, BomError, PackageRefused, content_digest, read_chart_package
+from release_bom_fixtures import (Repository, as_document, declared_components, digest,
+                                  layout_2_record, wheel)
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +69,11 @@ def _package(repo: Repository, values: bytes = b"image: {}\n", version: str = "0
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return package
+
+
+def archive_digest(package: Path) -> str:
+    """The package's layout-1 content digest, over its members, with none ignored."""
+    return content_digest(read_chart_package(package, ignored=lambda _paths: set()))
 
 
 def _release(repo: Repository, semver: str, core: tuple[str, bytes],
@@ -223,7 +230,9 @@ def test_a_package_storing_a_file_git_ignores_is_refused(repo: Repository) -> No
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
 
-    with pytest.raises(BomError, match="stores 1 file\\(s\\) Git ignores .*: Chart.lock$"):
+    with pytest.raises(PackageRefused, match="stores 1 file\\(s\\) the chart's repository "
+                                             "ignores; keep them out of the package: "
+                                             "Chart.lock$"):
         _load(repo, package)
 
 
@@ -325,6 +334,26 @@ def test_the_command_reports_a_pass_and_a_refusal(repo: Repository, capsys) -> N
     assert capsys.readouterr().err.startswith("check-release-versions:\n  wheel/arkhai-core 0.1.0")
 
 
+def test_one_earlier_record_matches_and_another_conflicts(repo: Repository, capsys) -> None:
+    _release(repo, "1.0.0", core=("0.1.0", b"core-1"))
+    repo.write({"README": "a later change\n"})
+    repo.commit("a later change")
+    _release(repo, "1.1.0", core=("0.2.0", b"core-2"))
+    _wheelhouse(repo, core=("0.2.0", b"core-3"))
+    package = _package(repo, version="0.2.0")
+
+    assert main(["--package", str(package)], root=repo.root) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == (
+        "check-release-versions:\n"
+        f"  wheel/arkhai-core 0.2.0: its SHA-256 is {_sha(b'core-3')}, but marketplace-v1.1.0 "
+        f"recorded that version as {_sha(b'core-2')}; bump its version\n"
+        f"check-release-versions: compared the wheelhouse and {package.name} with every "
+        "earlier record (marketplace-v1.0.0, marketplace-v1.1.0).\n")
+
+
 def test_a_distribution_respelled_is_still_the_project_an_earlier_record_named(
         repo: Repository) -> None:
     point = repo.head("main")
@@ -382,6 +411,27 @@ def test_an_earlier_record_in_an_unknown_layout_is_refused_not_skipped(
 
     with pytest.raises(BomError, match=f"marketplace-v1.0.0:{PATH}: arkhai:bom-layout is \"3\""):
         _load(repo, _package(repo))
+
+
+def test_an_earlier_record_the_wheels_reader_refuses_names_its_artifacts(
+        repo: Repository, capsys) -> None:
+    point = repo.head("main")
+    record = as_document(layout_2_record("1.0.0", point, declared_components(
+        point, core=("0.1.0", _sha(b"core-1")), layout="2")))
+    for component in record["components"]:
+        if component["bom-ref"] == "image/registry":
+            component["purl"] += "-dirty"
+    repo.cut("1.0.0", bom=json.dumps(record).encode())
+    _wheelhouse(repo, core=("0.1.0", b"core-1"))
+
+    assert main(["--package", str(_package(repo))], root=repo.root) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    first, *refusals = err.splitlines()
+    assert first == f"check-release-versions: marketplace-v1.0.0:{PATH}:"
+    assert [line.split(":", 1)[0] for line in refusals] == ["  image/registry"]
+    assert refusals[0].endswith("(dirty-name)")
 
 
 def test_a_declared_wheel_missing_from_the_wheelhouse_is_refused(repo: Repository) -> None:

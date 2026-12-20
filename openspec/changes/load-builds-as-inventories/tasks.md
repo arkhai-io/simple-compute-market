@@ -1163,7 +1163,7 @@ Files:
   `python-version.md` and `packaging-checks.md`;
 - `docs/development/ARCHITECTURE.md`.
 
-- [ ] 3a.1 `release_bom.py` reads through the wheel (D11, D21, D25):
+- [x] 3a.1 `release_bom.py` reads through the wheel (D11, D21, D25):
   - It puts `tools/build-inventory/src` on `sys.path`, beside its own directory, as the
     scripts already reach each other.
   - It holds this repository's `Profile`, with D19's values.
@@ -1191,7 +1191,64 @@ Files:
 
   The layout-2 cases and the package-archive cases leave `scripts/tests`, since they are
   the wheel's (D29). The real-Helm cases stay, for 3b.4.
-- [ ] 3a.2 The checks run over the dispatch (D11, D28):
+
+  Done: `release_bom.py` inserts `tools/build-inventory/src` on `sys.path` after its own
+  imports, then imports the wheel (`# noqa: E402`, as `scripts/architecture.py` does after
+  its own path entry). It holds `PROFILE`, D19's values. `parse(data, source)` reads the
+  stated `arkhai:bom-layout` from a plain JSON load. Then:
+  - `2` goes to the wheel's `parse` under `PROFILE`, so every layout-2 refusal is the
+    wheel's `BomRefused`, a repeated key among them (`repeated-key`);
+  - `1` goes to `_parse_layout_1`, which decodes again refusing a repeated key;
+  - anything else is `BomError`, "only layouts 1 and 2".
+
+  The layout-1 reader (`_Layout1Reader`) is round 1's with the layout-2 branches gone.
+  It matches every field and purl with `fullmatch`. It takes the subject, vcs link,
+  namespace, npm group and platform from `PROFILE`, so the two layouts share them. It
+  returns the wheel's `Bom(layout="1", uncommitted=False, inventory=None)` and
+  `Component`, leaving `tag` and `file_name` None, which no check reads. It keeps a
+  bom-ref named twice for the record check. `content_digest(package)` is
+  `dirhash(package.members.items())`; `dirhash` and `files_digest` stay.
+
+  Removed: the layout-2 rules, `archive_files`, `archive_digest`, `archive_paths`,
+  `git_ignored_members`, and its own `ChartPackage` and `read_chart_package`.
+
+  Outside the plan:
+  - `release_bom` re-exports the wheel's names the scripts use (`Bom`, `BomRefused`,
+    `ChartPackage`, `Component`, `PackageRefused`, `read_chart_package`,
+    `ignored_under`, listed in `__all__`). This makes it the scripts' one way in. A
+    script importing `build_inventory` itself would work only if it imported
+    `release_bom` first, an order no import sorter keeps.
+  - `scripts/tests/conftest.py` puts the wheel's source on the path for the tests,
+    beside `scripts/`. The fixtures import the wheel's writer, which no script uses
+    yet.
+  - `package_chart` (kept until 3b.3) returns the wheel's `ChartPackage`. Its `ignored`
+    seam now takes the member paths alone, and None means `ignored_under(chart_dir)`.
+
+  Tests in `test_release_bom.py`, 45, unit but for the real-Helm cases, which are
+  external-process integration with Helm:
+  - the layout-1 reader's cases, the fixture parsing into the wheel's `Bom`;
+  - a trailing newline refused on six layout-1 fields (the revision, a hash, the
+    content digest, an image's purl, a wheel's purl, the version);
+  - a layout-1 document holding `file`;
+  - the dispatch:
+    - a layout-2 inventory read under the profile;
+    - a committed dirty tag refused with the wheel's `(dirty-name, image/registry)`,
+      its text beginning with the source;
+    - another vcs link refused as `profile`;
+    - a layout-2 repeated key refused as `repeated-key`;
+    - a stated layout of `"3"`, of the JSON number `2`, and of none refused;
+    - not-JSON refused;
+  - the dirhash and the wheelhouse digest;
+  - the fixed package's content digest by value (`ed1afd50…`, unchanged), shared by
+    two archives differing in order and metadata;
+  - the pinned Helm's stub and real-Helm cases, re-pointed at the wheel's
+    `read_chart_package` and `content_digest`.
+
+  The real-Helm cases ran here, not skipped, under `.helm-version`'s v4.3.0. All pass.
+  The layout-2 and package-archive cases have their counterparts in the wheel's unit
+  suites, `test_reader.py`, `test_package.py`, `test_writer.py` and `test_vectors.py`,
+  and in its integration `test_git.py`.
+- [x] 3a.2 The checks run over the dispatch (D11, D28):
   - `check_release_versions.py`, `check_release_record.py`, `check_release_bom.py` and
     `chart_content_digest.py` read documents through `release_bom.parse`, and packages
     through the wheel's `read_chart_package`.
@@ -1207,11 +1264,77 @@ Files:
     record names dirty artifacts", 79.1);
   - `test_release_check_commands.py` runs each check with `PYTHONPATH` unset, so the
     wheel is reached only through its source in the checkout.
-- [ ] 3a.3 A refused `check-release-versions` names every tag it compared, on one more
+
+  Done: the four checks import from `release_bom` alone:
+  - `check_release_versions.package_subject` reads the package with
+    `read_chart_package(package, ignored=ignored_under(chart_dir))`, and takes its
+    layout-1 identity from `content_digest`;
+  - `chart_content_digest.py` does the same;
+  - `check_release_record.py` and `check_release_bom.py` catch `BomRefused` beside
+    `BomError`, the version check `PackageRefused` too.
+
+  A `BomRefused`'s text is its source, then one line per refusal,
+  `  <where>: <message> (<code>)`. Each check prints every line, indented, on stderr.
+  Outside the plan:
+  - `check_release_record`'s tag pattern is matched with `fullmatch` instead of its own
+    `^…$`, whose `$` admitted a trailing newline. A tag ending in a newline is now
+    refused, in `test_a_name_that_is_not_a_marketplace_tag_is_refused`.
+  - `check-release-bom` prints a `BomRefused`'s refusals under its own line naming the
+    record, without the refusal's own source line, which named the record again.
+
+  `release_bom_fixtures.py`:
+  - `declared_components(layout="2")` gives the wheel's `Wheel`, `Image`, `Chart` and
+    `Binary`;
+  - `inventory` is `write_inventory` under `PROFILE`, and `layout_2_record`
+    `record_from_inventory` of it, each returning bytes, the latter with an
+    `uncommitted` flag;
+  - `as_document` loads bytes for a case to edit;
+  - removed: `chart_2`, `file`, `record_transform`, `normative_inventory`, and
+    `image`'s `uncommitted`.
+
+  Tests, against real git in a scratch repository (external-process integration, as
+  each suite's cases are):
+  - existing cases re-pointed:
+    - an uncommitted record is now written by the writer with every dirty name, so the
+      reader admits it and `not_a_release` refuses it;
+    - refusals of `arkhai:inventory` are asserted by `where` and code:
+      `(arkhai:inventory, missing-field)` and `(…, value)`;
+  - new, "A committed record names dirty artifacts":
+    - in `test_check_release_record.py`, through `main`: stderr names `chart/chart` and
+      `image/registry`, each `(dirty-name)`;
+    - in `test_check_release_bom.py`, through `main`: stderr names the record once,
+      then the two refusals, indented under it;
+    - in `test_release_check_commands.py`, `make check-release-record` refuses a
+      committed record with a dirty image, naming `image/registry` and `dirty-name`;
+  - new, in `test_check_release_versions.py`, through `main`: an earlier release's
+    layout-2 record naming a dirty image refuses the check of a package, and stderr
+    names that record, then `image/registry`, `(dirty-name)`;
+  - `_make` drops `PYTHONPATH` with the make variables, so every command runs with it
+    unset;
+  - outside the plan, one more case: with `PYTHONPATH` naming another `build_inventory`
+    that fails to import, `make check-release-record` still passes over a layout-2
+    record, so the checkout's source precedes a `PYTHONPATH` entry. That it precedes
+    every other entry follows from `release_bom` inserting it at index 0, not from a
+    test. Under `make test-release-tooling` the targets run the `python3` of uv's
+    environment, first on `PATH`, so the tests show the wheel is not reached through
+    `PYTHONPATH`. That a host's plain `python3` with nothing installed runs them is
+    shown only by 3a.6's runs by hand.
+
+  All pass.
+- [x] 3a.3 A refused `check-release-versions` names every tag it compared, on one more
   stderr line (D28, 35 F2). A test in `test_check_release_versions.py` covers a wheel that
   matches one earlier record and conflicts with another ("One earlier record matches and
   another conflicts").
-- [ ] 3a.4 The wheels' timestamp is read from `.source-date-epoch` (D27, O1):
+
+  Done: `check()` returns, on a refusal, the summary `compared <subject> with every
+  earlier record (<tags>)`. `main` prints it after the refusals, as one more stderr line
+  `check-release-versions: compared ….` and the pass's `OK:` line is unchanged.
+  `test_one_earlier_record_matches_and_another_conflicts` releases `arkhai-core` 0.1.0
+  in `marketplace-v1.0.0` and 0.2.0 in `v1.1.0`, then checks a package whose wheel is
+  0.2.0 with other bytes. It runs through `main` and asserts the whole stderr: one
+  refusal naming `marketplace-v1.1.0`, then the line naming both tags, with an empty
+  stdout. External-process integration with git, as the suite's cases are. Passes.
+- [x] 3a.4 The wheels' timestamp is read from `.source-date-epoch` (D27, O1):
   - The root file `.source-date-epoch` holds `1580601600`.
   - Every Makefile that runs `uv build` exports it with D27's line, by its own relative
     path, in place of 2.9's literal. The wheel's Makefile is among them.
@@ -1223,7 +1346,51 @@ Files:
   Unit tests in `test_check_build_requirements.py`: a literal export, a missing export,
   and a file holding `-1`, `abc`, or nothing. `test_wheel_timestamp.py` still passes,
   with the SHA-256 `cb110a97…`, so no wheel's bytes change.
-- [ ] 3a.5 Documentation, beside the behaviour:
+
+  Done: `.source-date-epoch` holds `1580601600` and a newline. All 52 Makefiles
+  exporting the literal now export D27's line by their own relative path (the root's
+  `cat .source-date-epoch`), `tools/build-inventory/Makefile` among them, each one-line
+  comment saying the times are `.source-date-epoch`'s. The root's comment and
+  `check-build-requirements`' help say so too.
+
+  `check_build_requirements.py`:
+  - it refuses a missing `.source-date-epoch`, and one not matching `[0-9]+\n?` whole;
+  - a Makefile running `uv build` must have at least one uncommented line setting
+    `SOURCE_DATE_EPOCH`, and every such line must be D27's form by a path resolving to
+    the root file. Such a line is:
+    - an `export` or `unexport` of the variable;
+    - a make assignment of any flavour;
+    - a recipe's own `SOURCE_DATE_EPOCH=…`;
+  - any other Makefile setting the variable on such a line otherwise is refused too. A
+    sub-make's command-line value holds over the sub-make's own export;
+  - otherwise it is refused as running uv build without exporting it "from
+    .source-date-epoch alone", quoting each other line that sets it;
+  - its `OK:` line reads the value from the file.
+
+  Unit tests in `test_check_build_requirements.py`, 39, and the build-timestamp test:
+  - the comment-only export;
+  - literal exports of `1580601600`, `0` and nothing;
+  - outside the plan, each also refused after the declared export:
+    - a literal export;
+    - an assignment of each of make's flavours, recursive, simple, both POSIX forms,
+      conditional, appending and shell, and an override;
+    - an `unexport`;
+    - a recipe's own `SOURCE_DATE_EPOCH=0 uv build`;
+  - outside the plan, two cases for a Makefile running no `uv build`:
+    - handing a sub-make `SOURCE_DATE_EPOCH=0` on its command line is refused;
+    - exporting the declared time passes;
+  - a path not reaching the file;
+  - a file holding `-1`, `abc`, nothing, a trailing space, or two newlines;
+  - a missing file;
+  - this tree, through `main`.
+
+  `test_wheel_timestamp.py` passes, external-process integration with make and uv: two
+  builds, one under `SOURCE_DATE_EPOCH=0`, write the same bytes. By hand, `make
+  dist-injected-time` under `SOURCE_DATE_EPOCH=0` still writes `cb110a97…`, the
+  SHA-256 `marketplace-v0.5.0` records, so no wheel's bytes changed. `change-workflow run test-before … --test
+  scripts/tests/test_check_build_requirements.py --at 1b4a4f456`: 32 failed, 7 passed,
+  on their assertions. Section 3's check refuses the declared export and knows no file.
+- [x] 3a.5 Documentation, beside the behaviour:
   - `published-packages.md`:
     - Its opening: nothing in the marketplace release components reaches a public channel
       but the bytes a deployment validated (D31).
@@ -1252,7 +1419,45 @@ Files:
     timestamp from the file (D27).
   - `ARCHITECTURE.md`, "Build, packaging, and initialization": the public-channel
     sentence is scoped to the marketplace release components (D31).
-- [ ] 3a.6 Verification. These are unit tests, and external-process integration tests
+
+  Done:
+  - `published-packages.md`:
+    - its opening: "nothing in the marketplace release components reaches a public
+      channel but those bytes";
+    - "The release record": rule 3 also refuses a layout-2 record naming an artifact
+      by an uncommitted build's name. A new paragraph says the checks run under plain
+      `python3`, offline, with nothing built or installed, reading layout 2 through the
+      wheel's source that `release_bom.py` puts on the path. It says they run the
+      source, not the built bytes, and why `packaging.md`'s "Internal packages are
+      consumed as built artifacts" does not reach `scripts/`, which is no project and
+      has no lock;
+    - "The bill of materials": layout 2 as the wheel's README and vectors define it,
+      citing the README's "Layout 2" and the `build-inventory` specification, and
+      layout 1 only by the plain-text `git show` pointer. Layout 1's full description
+      is removed. The section gives the dispatch, and says the layout-1 reader, the
+      content digest and the dispatch stay here;
+    - "Layout 2" is reduced to this repository's use: the profile's values as a table
+      (`release_bom.PROFILE`), the components a record holds, that no file is declared
+      and a `dev-image` is refused, the dirty-name rule the wheel's reader holds, and
+      the transform as `record_from_inventory`, with no command here applying it. The
+      kinds' table, the normative inventory and the three-step transform are removed,
+      since the README states them.
+  - `package-versions.md`, "The version check": a refusal names every tag compared on
+    one more stderr line. Layout 1's content digest is `release_bom.content_digest`,
+    over the members the wheel's `read_chart_package` reads, and no part of the wheel.
+    The package is judged by the wheel's `read_chart_package` with `ignored_under`.
+  - `python-version.md`, "Build requirements": `.source-date-epoch` and D27's export
+    line, and the check's refusal of a file that is no non-negative integer.
+  - `packaging-checks.md`, `check-build-requirements`' row: the export read from
+    `.source-date-epoch` by a resolving path, any other export refused, and the file's
+    refusal.
+  - `ARCHITECTURE.md`, "Build, packaging, and initialization": "Nothing in the
+    marketplace release components reaches a public channel …".
+  - Outside the plan, `tools/README.md`'s `build-inventory/` entry: no script invokes the
+    wheel, and the release checks import its source through `release_bom.py`. Its
+    rule that a standalone component "is not invoked through `scripts/`" otherwise
+    reads as if the import broke it.
+- [x] 3a.6 Verification. These are unit tests, and external-process integration tests
   with `git`, `make` and `uv`:
   - `make test-release-tooling` passes;
   - `make test-build-inventory` passes;
@@ -1265,6 +1470,92 @@ Files:
 
   End-to-end: none exercises the checks, and none is owed. They read records, packages
   and git, and the pipeline runs no release check.
+
+  Done. The suites are unit tests and external-process integration with git, make and
+  uv, as each task's notes label them:
+  - `make test-release-tooling` passes: 1630 passed, no skips, the real-Helm cases
+    among them. It was 1634 at section 2. The layout-2 and archive cases left for the
+    wheel's suite, and this section's cases joined.
+  - `make test-build-inventory` passes: `mypy --strict`, then 193 passed, with the
+    wheel's Makefile reading `.source-date-epoch`.
+  - `make check-packaging` passes, `check-build-requirements` among its checks: "…
+    SOURCE_DATE_EPOCH=1580601600 from .source-date-epoch".
+  - `change-workflow run pre-commit` passes: the relock, `make validate-local`'s
+    packaging check and `make test`, then the workflow's checks and `make
+    check-repository`.
+  - `make check-release-record` and `make check-release-versions` pass with
+    `TAG=marketplace-v0.5.0` and with `TAG=marketplace-v0.4.0`, each comparing the
+    other.
+  - `make check-release-bom BOM=` passes over `marketplace-v0.5.0`'s record written to
+    a file.
+  - `change-workflow run test-before` at `1b4a4f456`:
+    - `test_check_build_requirements.py` fails on its assertions (3a.4);
+    - `test_check_release_versions.py` fails at collection, importing
+      `PackageRefused` from `release_bom`, which shows less. The other suites were not
+      run there: each imports a name the base lacks, as this one does.
+
+  End-to-end: confirmed, none exercises the checks, and nothing is owed by validation.
+
+  Fresh-context check. It found no layering or packaging break. It reported seven
+  smaller problems and three overstated claims, all fixed:
+  - `published-packages.md`:
+    - cited the root `make build` for the wheel's built form, which builds no tool
+      wheel; it now names the wheel's own `make build` and its suite;
+    - said every check runs with `PYTHONPATH` unset, as did
+      `test_release_check_commands.py`'s docstring. One case sets it. The document
+      drops the test's description, a test's account being no rule. The docstring
+      names the case;
+    - left an unwrapped line;
+  - `tools/README.md` did not reconcile its "not invoked through `scripts/`" rule with
+    the import (3a.5);
+  - the fixtures named their alias `Component`, the wheel's parsed `Component`'s name.
+    It is `Declared` now, written `dict[str, Any] | Artifact`;
+  - `check-build-requirements` read only `export` lines, so a later `SOURCE_DATE_EPOCH
+    := 0` or a recipe's `SOURCE_DATE_EPOCH=0 uv build` passed. The base check had the
+    gap too. It now reads every line setting the variable (3a.4), and
+    `packaging-checks.md` and `python-version.md` say so;
+  - the evidence for 3a.2:
+    - stderr was tested only for `check-release-record`. `check-release-bom`'s
+      dirty-name case now runs through `main`, and a `check-release-versions` case
+      covers an earlier record the wheel refuses;
+    - the `PYTHONPATH` case's reach, and the `fullmatch` reason, are corrected above;
+  - 3a.1's counterpart suites are named correctly.
+
+  Second fresh-context check, of the fixes. It found no layering or packaging break,
+  and no history in a comment. Fixed:
+  - the stale test-before figures, re-recorded above;
+  - the stated layouts in 3a.1's list;
+  - no test for the tag's `fullmatch`, now one (3a.2);
+  - untested assignment flavours, now each one (3a.4);
+  - `test_release_check_commands.py`'s comment claiming more than its case shows;
+  - `check_build_requirements.py`'s comment above `TIMESTAMP_DECLARATION`, which named
+    the time rather than the file;
+  - the check's last gaps, a sub-make's command-line value and an `unexport` (3a.4);
+  - `check_release_versions.py`'s docstring, saying the summary named the matches;
+  - `package-versions.md`'s unconditional "a refusal ends with one more line": only a
+    version's refusal does, and an unreadable record or package is refused alone;
+  - `check-release-bom` naming the record twice (3a.2);
+  - the `archive_digest` helper's docstring, which claimed to compute as the check does.
+
+  Declined, with reasons:
+  - The paragraph in `published-packages.md`'s "The release record" is mostly
+    description in a rules file. 3a.5, under D21, places it there, and its rule needs
+    the how and why beside it.
+  - `deployment-state`'s `architecture.md`, "Artifact and package boundary", still says
+    checkout-relative imports do not decide what a consumer receives, and does not
+    mention the release checks' source import. That is not wrong for consumers: the
+    checks are not consumed. The plan places D21 in `published-packages.md` alone, and
+    closeout's promotion (5.10) is where the companion is weighed.
+
+  Handoff to 3b:
+  - `release_bom.package_chart`, `pinned_helm` and `run_helm` remain for 3b.3 and 3b.4.
+    `package_chart` already returns the wheel's `ChartPackage`, judged with
+    `ignored_under(chart_dir)` unless a caller passes `ignored`.
+  - The real-Helm cases in `test_release_bom.py` pass `ignored=lambda _paths: …` and take
+    the layout-1 identity from `content_digest`. They are the cases 3b.4 moves.
+  - Scripts reach the wheel only through `release_bom`, and the tests through
+    `conftest.py`'s path entry. A new script needing a wheel name adds it to
+    `release_bom`'s imports and `__all__`.
 
 ## 3b. The packing contract
 

@@ -8,7 +8,8 @@ bill of materials") — and refuses unless:
 
 1. it is well formed in layout 1 or 2, with only its layout's fields and no URL
    but the public vcs link (`scripts/release_bom.py`), a layout-2 record carrying
-   a well-formed `arkhai:inventory`;
+   a well-formed `arkhai:inventory` and every dirty name following its
+   `arkhai:uncommitted`;
 2. it is a release's record: not a layout-2 inventory, whose subject has no
    version, nor a record of an uncommitted build, which is never released;
 3. its components, by bom-ref, are each named once and are exactly the release
@@ -29,7 +30,7 @@ from pathlib import Path
 
 from check_release_record import component_problems, not_a_release
 from check_release_versions import git
-from release_bom import BomError, parse
+from release_bom import BomError, BomRefused, parse
 from release_components import REPO_ROOT
 
 
@@ -41,6 +42,9 @@ def check(path: Path, root: Path = REPO_ROOT) -> tuple[list[str], str]:
         return [f"cannot read {path}: {error.strerror or error}"], ""
     try:
         bom = parse(data, str(path))
+    except BomRefused as error:
+        # The output already names the record, so each refusal stands alone.
+        return ["\n".join(line.strip() for line in str(error).splitlines()[1:])], ""
     except BomError as error:
         return [str(error)], ""
     refused = not_a_release(bom)

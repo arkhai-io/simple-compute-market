@@ -48,17 +48,19 @@ runs on its own. The build backend stamps its version into every wheel, so movin
 changes every wheel's bytes and bumps every published distribution
 ([`package-versions.md`, "A version changes when its contents change"](package-versions.md#a-version-changes-when-its-contents-change)).
 
-Beside the pin, every Makefile that runs `uv build` exports the time the backend stamps
-on every wheel member:
+Beside the pin, the root `.source-date-epoch` declares the time the backend stamps on
+every wheel member, `1580601600`, and every Makefile that runs `uv build` exports it, by
+a path relative to the Makefile, as it exports `UV_PYTHON`:
 
 ```make
-export SOURCE_DATE_EPOCH := 1580601600
+export SOURCE_DATE_EPOCH := $(or $(shell cat ../../.source-date-epoch 2>/dev/null),$(error ../../.source-date-epoch not found))
 ```
 
 Hatchling fixes every member's time to 2020-02-02, `1580601600`, when
 `SOURCE_DATE_EPOCH` is unset, and takes the variable's value when it is set, so an
 ambient value would change every wheel's bytes. The declared value is Hatchling's own
-default, the time every wheel carries, so it takes no bump. A makefile's variable holds
+default, the time every wheel carries, so it takes no bump, and one file states it once
+for every Makefile. A makefile's variable holds
 over the environment's, though not over one given on make's command line, so an ambient
 `SOURCE_DATE_EPOCH` leaves a wheel's bytes to its sources and the pin. Moving off
 it changes every wheel, and is best taken with a backend pin move, whose release-wide
@@ -67,4 +69,6 @@ target under another ambient timestamp and holds its SHA-256 to the one built wi
 The root Makefile's export reaches every recipe it runs, its Docker builds and
 `helm package` among them, which may stamp the same time on what they build.
 
-`make check-build-requirements` holds both ([`packaging-checks.md`](packaging-checks.md#checks)).
+`make check-build-requirements` holds both, refusing any other line of any Makefile
+that sets `SOURCE_DATE_EPOCH`, a recipe's own and a sub-make's command-line value
+included, and a `.source-date-epoch` holding anything but a non-negative integer ([`packaging-checks.md`](packaging-checks.md#checks)).

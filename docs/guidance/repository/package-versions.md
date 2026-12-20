@@ -103,7 +103,11 @@ its package's SHA-256 in a layout-2 record. It reads the bill of materials at ev
 `marketplace-v*` tag carrying one, except the tag being checked, and refuses a layout
 it does not know. A refusal names the component and the release that recorded it, and
 means "bump the version"; the check never chooses one. With no earlier record it passes
-and says so, and its `OK:` line names every tag it compared.
+and says so. Its result names every tag it compared, on a refusal as on a pass: the
+`OK:` line names them, and a refusal of a component's version ends with one more line
+on standard error naming them, so a subject refused against one record says which
+others it was compared with. A record or package the check cannot read is refused
+alone, naming what it could not read.
 
 Its subject is one of two, and it never packs a chart:
 
@@ -128,15 +132,18 @@ records than were published, and the check passes against what it holds; the rel
 handbook says how the owner fetches first.
 
 The chart's content digest, layout 1's identity, is computed from a package, never
-from the source directory, because Helm rewrites every `Chart.yaml` when packaging;
-`make chart-content-digest PACKAGE=<package>` prints it, to compare a package with a
-record already cut:
+from the source directory, because Helm rewrites every `Chart.yaml` when packaging. It
+is computed here, by `release_bom.content_digest`, over the members the build-inventory
+wheel's `read_chart_package` reads; it serves layout 1 alone, so it is no part of the
+wheel. `make chart-content-digest PACKAGE=<package>` prints it, to compare a package with
+a record already cut:
 
 1. list the package's regular files by archive path, sorted bytewise;
 2. for each, write `<sha256 hex of contents>  <archive path>\n`, with two spaces;
 3. take the lowercase SHA-256 hex of that text.
 
-A package is judged by its members alone (`release_bom.read_chart_package`). One storing
+A package is judged by its members alone (the build-inventory wheel's
+`read_chart_package`, with `ignored_under` asking Git). One storing
 a path more than once is refused, and so is one storing a member path Git ignores under
 `helm/`: `git check-ignore` runs over the package's member paths, relative to the chart's
 directory, so a package is refused for what it stores and never for what the directory

@@ -13,6 +13,7 @@ from check_release_bom import check, main
 from release_bom_fixtures import (
     DECLARATION,
     Repository,
+    as_document,
     declared_components,
     digest,
     document,
@@ -37,13 +38,13 @@ def repo(tmp_path: Path) -> Repository:
     return Repository(tmp_path / "repo")
 
 
-def _written(repo: Repository, record: dict) -> Path:
+def _written(repo: Repository, record: dict | bytes) -> Path:
     path = repo.root.parent / "release-bom.cdx.json"
-    path.write_bytes(serialize(record))
+    path.write_bytes(record if isinstance(record, bytes) else serialize(record))
     return path
 
 
-def _record(repo: Repository, revision: str | None = None) -> dict:
+def _record(repo: Repository, revision: str | None = None) -> bytes:
     point = revision or repo.head("main")
     return layout_2_record("1.0.0", point, declared_components(point, layout="2"))
 
@@ -115,19 +116,38 @@ def test_a_records_source_revision_is_not_in_the_checkout(repo: Repository) -> N
 
 def test_an_uncommitted_record_is_refused(repo: Repository) -> None:
     point = repo.head("main")
-    record = layout_2_record("1.0.0", point, [
-        c for c in declared_components(point, layout="2")
-        if not c["bom-ref"].startswith(("image/", "chart/"))])
-    record["metadata"]["component"]["properties"][2]["value"] = "true"
+    record = layout_2_record("1.0.0", point, declared_components(point, layout="2"),
+                             uncommitted=True)
 
     assert check(_written(repo, record), repo.root)[0] == [
         "it records an uncommitted build (arkhai:uncommitted = true), and an uncommitted "
         "build is never released"]
 
 
+def test_a_committed_record_names_dirty_artifacts(repo: Repository, capsys) -> None:
+    point = repo.head("main")
+    record = as_document(_record(repo))
+    for component in record["components"]:
+        if component["bom-ref"] == "image/registry":
+            component["purl"] += "-dirty"
+        if component["bom-ref"] == "chart/chart":
+            component["version"] += f"-dirty.g{point[:9]}"
+    path = _written(repo, record)
+
+    assert main([str(path)], root=repo.root) == 1
+
+    out, err = capsys.readouterr()
+    assert out == ""
+    lines = err.splitlines()
+    assert lines[0] == f"check-release-bom: {path}:"
+    assert [line.split(":", 1)[0] for line in lines[1:]] == [
+        "  chart/chart", "  image/registry"]
+    assert all(line.endswith("(dirty-name)") for line in lines[1:])
+
+
 def test_a_development_image_is_refused(repo: Repository) -> None:
     point = repo.head("main")
-    record = _record(repo)
+    record = as_document(_record(repo))
     record["components"].append(image("dev-env", digest("7"), point, kind="dev-image"))
 
     assert check(_written(repo, record), repo.root)[0] == [
@@ -136,7 +156,7 @@ def test_a_development_image_is_refused(repo: Repository) -> None:
 
 @pytest.mark.parametrize("value", [None, "sha256:short"])
 def test_a_missing_or_malformed_inventory_digest_is_refused(repo: Repository, value) -> None:
-    record = _record(repo)
+    record = as_document(_record(repo))
     properties = record["metadata"]["component"]["properties"]
     if value is None:
         properties.pop()
@@ -145,8 +165,8 @@ def test_a_missing_or_malformed_inventory_digest_is_refused(repo: Repository, va
 
     (problem,) = check(_written(repo, record), repo.root)[0]
 
-    assert ("the subject has no property 'arkhai:inventory'" if value is None
-            else 'the subject\'s arkhai:inventory is "sha256:short"') in problem
+    assert problem.startswith("arkhai:inventory: ")
+    assert problem.endswith("(missing-field)" if value is None else "(value)")
 
 
 def test_a_file_that_cannot_be_read_is_refused(repo: Repository) -> None:

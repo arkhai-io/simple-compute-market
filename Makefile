@@ -13,9 +13,10 @@ export UV_PYTHON := $(or $(shell cat .python-version 2>/dev/null),$(error .pytho
 # Every wheel builds with the build requirements build-constraints.txt pins; a
 # subproject's Makefile exports it too, since each also runs on its own.
 export UV_BUILD_CONSTRAINT := $(or $(wildcard $(abspath build-constraints.txt)),$(error build-constraints.txt not found))
-# Every wheel's member times are Hatchling's own default, 2020-02-02, whatever
-# the environment sets, so a wheel's bytes follow its sources alone.
-export SOURCE_DATE_EPOCH := 1580601600
+# Every wheel's member times are .source-date-epoch's, Hatchling's own default,
+# 2020-02-02, whatever the environment sets, so a wheel's bytes follow its sources
+# alone; a subproject's Makefile reads it too.
+export SOURCE_DATE_EPOCH := $(or $(shell cat .source-date-epoch 2>/dev/null),$(error .source-date-epoch not found))
 # The orchestrator's session starts here but runs each step in a change's own
 # clone, whose Makefile exports its own path. Handing this checkout's path on would
 # tie a clone's builds to a file a branch switch here can delete, wherever the
@@ -846,7 +847,7 @@ check-locks: ## Fail if a lock is not current with its project, the wheels in .d
 check-python-version: ## Fail if anything selects a Python version other than .python-version
 	@python3 scripts/check_python_version.py
 
-check-build-requirements: ## Fail if a project's build requirement is not pinned in build-constraints.txt, or a uv build does not apply it and SOURCE_DATE_EPOCH=1580601600
+check-build-requirements: ## Fail if a project's build requirement is not pinned in build-constraints.txt, or a uv build does not apply it and export SOURCE_DATE_EPOCH from .source-date-epoch
 	@python3 scripts/check_build_requirements.py
 
 check-project-layout: ## Fail if a distribution is not one package under src/ or cannot install editable

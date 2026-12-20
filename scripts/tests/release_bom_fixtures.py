@@ -1,19 +1,34 @@
 """Build bills of materials in layouts 1 and 2, and scratch repositories whose
 releases carry them, for the release-record tests.
 
+A layout-1 record is built here, a dictionary per component. A layout-2 document
+is written by the build-inventory wheel's writer under this repository's
+profile, a record derived from its inventory by the wheel's record transform, so
+these tests read what a deployer's documents hold; a case needing a document the
+writer would refuse loads the bytes (`as_document`), edits them, and serializes
+them again.
+
 Every digest these builders take is a synthetic placeholder chosen by a test; none
 names a real artifact.
 """
 
 from __future__ import annotations
 
-import copy
 import json
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from release_bom import PATH, PUBLIC_VCS_URL
+from build_inventory import (
+    Artifact,
+    Binary,
+    Chart,
+    Image,
+    Wheel,
+    record_from_inventory,
+    write_inventory,
+)
+from release_bom import PATH, PROFILE, PUBLIC_VCS_URL
 
 
 def wheel(dist: str, version: str, sha256: str) -> dict[str, Any]:
@@ -28,11 +43,10 @@ def wheel(dist: str, version: str, sha256: str) -> dict[str, Any]:
     }
 
 
-def image(name: str, sha256: str, revision: str, kind: str = "image",
-          uncommitted: bool = False) -> dict[str, Any]:
+def image(name: str, sha256: str, revision: str, kind: str = "image") -> dict[str, Any]:
     """An image, or with `kind` `dev-image` a layout-2 development image; its purl
-    tag is the name the load writes."""
-    tag = f"{name}-{revision[:9]}" + ("-dirty" if uncommitted else "")
+    tag is the name the load writes for a committed build."""
+    tag = f"{name}-{revision[:9]}"
     return {
         "type": "container",
         "bom-ref": f"{kind}/{name}",
@@ -49,27 +63,6 @@ def chart(name: str, version: str, content_digest: str) -> dict[str, Any]:
         "name": name,
         "version": version,
         "properties": [{"name": "arkhai:content-digest", "value": content_digest}],
-    }
-
-
-def chart_2(name: str, version: str, sha256: str) -> dict[str, Any]:
-    """A layout-2 chart, identified by its package's SHA-256."""
-    return {
-        "type": "application",
-        "bom-ref": f"chart/{name}",
-        "name": name,
-        "version": version,
-        "hashes": [{"alg": "SHA-256", "content": sha256}],
-    }
-
-
-def file(name: str, sha256: str) -> dict[str, Any]:
-    """A layout-2 plain file."""
-    return {
-        "type": "file",
-        "bom-ref": f"file/{name}",
-        "name": name,
-        "hashes": [{"alg": "SHA-256", "content": sha256}],
     }
 
 
@@ -117,58 +110,23 @@ def document(version: str, revision: str, components: list[dict[str, Any]]) -> d
     }
 
 
-def inventory(revision: str, components: list[dict[str, Any]],
-              uncommitted: bool = False) -> dict[str, Any]:
-    """A layout-2 inventory: a subject with no version, describing one build."""
-    return {
-        "bomFormat": "CycloneDX",
-        "specVersion": "1.6",
-        "version": 1,
-        "metadata": {
-            "lifecycles": [{"phase": "post-build"}],
-            "component": {
-                "type": "application",
-                "bom-ref": "marketplace",
-                "name": "marketplace",
-                "externalReferences": [{"type": "vcs", "url": PUBLIC_VCS_URL}],
-                "properties": [
-                    {"name": "arkhai:bom-layout", "value": "2"},
-                    {"name": "arkhai:source-revision", "value": revision},
-                    {"name": "arkhai:uncommitted", "value": "true" if uncommitted else "false"},
-                ],
-            },
-        },
-        "components": sorted(components, key=lambda component: component["bom-ref"]),
-    }
+def inventory(revision: str, artifacts: list[Artifact], uncommitted: bool = False) -> bytes:
+    """A layout-2 inventory of one build of `artifacts`, as the wheel writes it."""
+    return write_inventory(PROFILE, source_revision=revision, uncommitted=uncommitted,
+                           components=artifacts)
 
 
-def record_transform(source: dict[str, Any], semver: str, inventory_digest: str
-                     ) -> dict[str, Any]:
-    """The record transform as `published-packages.md` states it for an outside
-    producer: the inventory with its `dev-image` components dropped, the subject's
-    version set to the release semver, and `arkhai:inventory` added, nothing else
-    changing."""
-    record = copy.deepcopy(source)
-    subject = record["metadata"]["component"]
-    subject["version"] = semver
-    subject["properties"].append({"name": "arkhai:inventory",
-                                  "value": f"sha256:{inventory_digest}"})
-    record["components"] = [component for component in record["components"]
-                            if not component["bom-ref"].startswith("dev-image/")]
-    return record
+def layout_2_record(semver: str, revision: str, artifacts: list[Artifact],
+                    uncommitted: bool = False) -> bytes:
+    """A layout-2 record of `artifacts`, derived from their inventory by the
+    wheel's record transform."""
+    return record_from_inventory(inventory(revision, artifacts, uncommitted), PROFILE,
+                                 semver=semver)
 
 
-def normative_inventory() -> dict[str, Any]:
-    """The layout-2 inventory `docs/guidance/repository/published-packages.md` gives
-    as its example ("Layout 2"), its placeholders filled."""
-    revision = "97f39de5e64198c66766d574eea6088ceea633f6"
-    return inventory(revision, [
-        image("registry", digest("a"), revision),
-        image("dev-env", digest("b"), revision, kind="dev-image"),
-        chart_2("arkhai-node-operator", "0.9.0", digest("c")),
-        wheel("arkhai-kit-identity", "0.8.0", digest("d")),
-        binary("market", digest("e")),
-    ])
+def as_document(data: bytes) -> dict[str, Any]:
+    """A document's bytes as a dictionary, for a case to edit."""
+    return json.loads(data.decode("utf-8"))
 
 
 def serialize(value: dict[str, Any]) -> bytes:
@@ -179,6 +137,10 @@ def serialize(value: dict[str, Any]) -> bytes:
 def digest(fill: str) -> str:
     """A placeholder SHA-256 hex digest, `fill` repeated to 64 characters."""
     return (fill * 64)[:64]
+
+
+# A layout-1 component's dictionary, or a layout-2 artifact the wheel writes.
+Declared = dict[str, Any] | Artifact
 
 
 DECLARATION = {
@@ -239,18 +201,19 @@ class Repository:
 
     def cut(self, semver: str, bom: bytes | None = None, *, at: str = "main",
             branch: str | None = None, extra: dict[str, str | bytes] | None = None,
-            components: list[dict[str, Any]] | None = None, revision: str | None = None,
+            components: list[Declared] | None = None, revision: str | None = None,
             layout: str = "1") -> str:
         """Cut a release at `at`: a branch, one commit adding `bom` (by default a
-        well-formed record of the declared components in `layout`) and an
-        annotated tag."""
+        well-formed record of the declared components in `layout`, `components`
+        being layout 1's dictionaries or layout 2's artifacts) and an annotated
+        tag."""
         point = self.head(at)
         self.git("checkout", "-q", "-b", branch or f"releases/{semver}", point)
         if bom is None:
             named = (components if components is not None
                      else declared_components(point, layout=layout))
-            bom = serialize(document(semver, revision or point, named) if layout == "1"
-                            else layout_2_record(semver, revision or point, named))
+            bom = (serialize(document(semver, revision or point, named)) if layout == "1"
+                   else layout_2_record(semver, revision or point, named))
         self.write({PATH: bom, **(extra or {})})
         commit = self.commit(f"record marketplace {semver}")
         self.git("tag", "-a", f"marketplace-v{semver}", "-m", f"marketplace {semver}")
@@ -261,20 +224,25 @@ class Repository:
 def declared_components(revision: str, *, core: tuple[str, str] = ("0.1.0", digest("1")),
                         buyer: tuple[str, str] = ("0.1.0", digest("2")),
                         chart_identity: tuple[str, str] = ("0.1.0", digest("3")),
-                        layout: str = "1") -> list[dict[str, Any]]:
-    """A record naming every release component `DECLARATION` declares, once, in
-    `layout`; in layout 2 `chart_identity` is the package's SHA-256."""
+                        layout: str = "1") -> list[Declared]:
+    """Every release component `DECLARATION` declares, once: layout 1's
+    dictionaries, or layout 2's artifacts for the wheel's writer, where
+    `chart_identity` is the package's SHA-256."""
+    if layout == "1":
+        return [
+            wheel("arkhai-core", *core),
+            wheel("arkhai-core-buyer", *buyer),
+            image("registry", digest("4"), revision),
+            image("provisioning", digest("5"), revision),
+            chart("chart", *chart_identity),
+            binary("market", digest("6")),
+        ]
     return [
-        wheel("arkhai-core", *core),
-        wheel("arkhai-core-buyer", *buyer),
-        image("registry", digest("4"), revision),
-        image("provisioning", digest("5"), revision),
-        chart("chart", *chart_identity) if layout == "1" else chart_2("chart", *chart_identity),
-        binary("market", digest("6")),
+        Wheel("arkhai-core", core[0], f"arkhai_core-{core[0]}-py3-none-any.whl", core[1]),
+        Wheel("arkhai-core-buyer", buyer[0], f"arkhai_core_buyer-{buyer[0]}-py3-none-any.whl",
+              buyer[1]),
+        Image("registry", digest("4")),
+        Image("provisioning", digest("5")),
+        Chart("chart", *chart_identity),
+        Binary("market", digest("6"), "linux/amd64"),
     ]
-
-
-def layout_2_record(semver: str, revision: str, components: list[dict[str, Any]],
-                    inventory_digest: str = digest("f")) -> dict[str, Any]:
-    """A layout-2 record of `components`, through the record transform."""
-    return record_transform(inventory(revision, components), semver, inventory_digest)

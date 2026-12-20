@@ -16,6 +16,7 @@ from release_bom import PATH
 from release_bom_fixtures import (
     DECLARATION,
     Repository,
+    as_document,
     declared_components,
     digest,
     document,
@@ -68,6 +69,7 @@ def test_a_name_that_is_not_a_marketplace_tag_is_refused(repo: Repository) -> No
     assert check("market-cli-v1.0.0", repo.root) == [
         "market-cli-v1.0.0 is not a marketplace-v<semver> tag"]
     assert check(TAG, repo.root) == [f"no tag {TAG} exists"]
+    assert check(f"{TAG}\n", repo.root) == [f"{TAG}\n is not a marketplace-v<semver> tag"]
 
 
 # 1. The commit is the tip of its release branch, cut from the default branch.
@@ -316,7 +318,7 @@ def test_a_well_formed_layout_2_record_passes(repo: Repository) -> None:
 
 def test_an_inventory_offered_as_a_record_is_refused(repo: Repository) -> None:
     point = repo.head("main")
-    repo.cut("1.0.0", bom=serialize(inventory(point, declared_components(point, layout="2"))))
+    repo.cut("1.0.0", bom=inventory(point, declared_components(point, layout="2")))
 
     assert check(TAG, repo.root) == [
         "it is an inventory, not a record: its subject has no version; a release's record is "
@@ -325,22 +327,46 @@ def test_an_inventory_offered_as_a_record_is_refused(repo: Repository) -> None:
 
 def test_the_record_comes_from_an_uncommitted_build(repo: Repository) -> None:
     point = repo.head("main")
-    record = layout_2_record("1.0.0", point, [
-        component for component in declared_components(point, layout="2")
-        if not component["bom-ref"].startswith(("image/", "chart/"))])
-    record["metadata"]["component"]["properties"][2]["value"] = "true"
-    repo.cut("1.0.0", bom=serialize(record))
+    repo.cut("1.0.0", bom=layout_2_record("1.0.0", point, declared_components(point, layout="2"),
+                                          uncommitted=True))
 
     assert check(TAG, repo.root) == [
         "it records an uncommitted build (arkhai:uncommitted = true), and an uncommitted "
         "build is never released"]
 
 
+def _committed_record_naming_dirty_artifacts(point: str) -> bytes:
+    """A committed build's record whose image tag and chart version are an
+    uncommitted build's names."""
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
+    for component in record["components"]:
+        if component["bom-ref"] == "image/registry":
+            component["purl"] += "-dirty"
+        if component["bom-ref"] == "chart/chart":
+            component["version"] += f"-dirty.g{point[:9]}"
+    return serialize(record)
+
+
+def test_a_committed_record_names_dirty_artifacts(repo: Repository, capsys) -> None:
+    point = repo.head("main")
+    repo.cut("1.0.0", bom=_committed_record_naming_dirty_artifacts(point))
+
+    assert main([TAG], root=repo.root) == 1
+
+    out, err = capsys.readouterr()
+    lines = err.splitlines()
+    assert out == ""
+    assert lines[:2] == [f"check-release-record: {TAG}:", f"  {TAG}:{PATH}:"]
+    assert [line.split(":", 1)[0] for line in lines[2:]] == [
+        "    chart/chart", "    image/registry"]
+    assert all(line.endswith("(dirty-name)") for line in lines[2:])
+
+
 def test_a_layout_2_record_naming_a_development_image_is_refused(repo: Repository) -> None:
     point = repo.head("main")
     # The record transform drops every development image, so this record was
     # derived by another.
-    record = layout_2_record("1.0.0", point, declared_components(point, layout="2"))
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
     record["components"].append(image("dev-env", digest("7"), point, kind="dev-image"))
     repo.cut("1.0.0", bom=serialize(record))
 
@@ -352,7 +378,7 @@ def test_a_layout_2_record_naming_a_development_image_is_refused(repo: Repositor
 def test_a_layout_2_record_with_a_missing_or_malformed_inventory_digest_is_refused(
         repo: Repository, value) -> None:
     point = repo.head("main")
-    record = layout_2_record("1.0.0", point, declared_components(point, layout="2"))
+    record = as_document(layout_2_record("1.0.0", point, declared_components(point, layout="2")))
     properties = record["metadata"]["component"]["properties"]
     if value is None:
         properties.pop()
@@ -362,10 +388,9 @@ def test_a_layout_2_record_with_a_missing_or_malformed_inventory_digest_is_refus
 
     (problem,) = check(TAG, repo.root)
 
-    if value is None:
-        assert "the subject has no property 'arkhai:inventory'" in problem
-    else:
-        assert f"the subject's arkhai:inventory is \"{value}\"" in problem
+    (line,) = problem.splitlines()[1:]
+    assert line.startswith("  arkhai:inventory: ")
+    assert line.endswith("(missing-field)" if value is None else "(value)")
 
 
 def test_a_layout_2_record_reusing_a_layout_1_version_is_refused(repo: Repository) -> None:

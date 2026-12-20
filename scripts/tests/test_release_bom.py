@@ -1,17 +1,16 @@
-"""The bill-of-materials reader in layouts 1 and 2, the dirhash, the checks of a
-chart's package, and the pinned Helm.
+"""The bill-of-materials dispatch, the frozen layout-1 reader, the dirhash and a
+chart package's content digest, and the pinned Helm.
 
 The layout-1 fixture is an example document, written one key per line at
-two-space indent; the layout-2 documents are built by `release_bom_fixtures.py`,
-after the example `published-packages.md` gives in "Layout 2". Their digests and
-revisions are placeholders.
+two-space indent; its digests and revisions are placeholders. A layout-2 document
+is the build-inventory wheel's to read, and its own suite and vectors cover it;
+here a layout-2 document, written by the wheel's writer, shows only that the
+dispatch reaches the wheel and keeps its refusals' codes and `where`.
 
-A package's checks run over tarballs the tests write, with real Git in a scratch
-repository and no Helm. The unit cases of the packing stub Helm at the reader's
-own wrapper. The real-Helm cases package
-the deployment chart, or a copy of its tracked files, with the pinned release;
-they skip where it is not on PATH, except under `HELM_REQUIRED=1`, which CI's
-packaging job sets, where a skip is a failure.
+The content digest is taken over tarballs the tests write, through the `ignored`
+seam. The real-Helm cases package the deployment chart, or a copy of its tracked
+files, with the pinned release; they skip where it is not on PATH, except under
+`HELM_REQUIRED=1`, which CI's packaging job sets, where a skip is a failure.
 """
 
 from __future__ import annotations
@@ -29,32 +28,24 @@ from pathlib import Path
 
 import pytest
 
+from build_inventory import Image, write_inventory
 from release_bom import (
+    PROFILE,
     PUBLIC_VCS_URL,
+    Bom,
     BomError,
-    archive_digest,
-    archive_paths,
+    BomRefused,
+    PackageRefused,
+    content_digest,
     dirhash,
     files_digest,
-    git_ignored_members,
     package_chart,
     parse,
     pinned_helm,
     read_chart_package,
     run_helm,
 )
-from release_bom_fixtures import (
-    binary,
-    chart_2,
-    digest,
-    file,
-    image,
-    inventory,
-    normative_inventory,
-    record_transform,
-    serialize,
-    wheel,
-)
+from release_bom_fixtures import as_document, serialize
 from release_components import REPO_ROOT
 
 FIXTURE = Path(__file__).parent / "fixtures" / "release-bom-layout1.cdx.json"
@@ -83,14 +74,17 @@ def _component(document: dict, bom_ref: str) -> dict:
     return next(item for item in document["components"] if item["bom-ref"] == bom_ref)
 
 
-# The reader
+# The layout-1 reader
 
 
-def test_the_fixture_parses_into_its_subject_and_components() -> None:
+def test_the_fixture_parses_into_the_wheels_bom() -> None:
     data = FIXTURE.read_bytes()
 
     bom = parse(data)
 
+    assert isinstance(bom, Bom)
+    assert (bom.layout, bom.uncommitted, bom.inventory, bom.is_inventory) == (
+        "1", False, None, False)
     assert bom.version == "0.4.0"
     assert bom.source_revision == REVISION
     assert bom.digest == hashlib.sha256(data).hexdigest()
@@ -120,21 +114,6 @@ def test_a_component_named_twice_is_kept_for_the_record_check_to_name() -> None:
     document["components"].append(copy.deepcopy(_component(document, "image/registry")))
 
     assert len(parse(_bytes(document)).by_ref()["image/registry"]) == 2
-
-
-@pytest.mark.parametrize("value", ["3", 2, None])
-def test_an_unknown_layout_is_refused_and_named(value) -> None:
-    document = _fixture()
-    properties = document["metadata"]["component"]["properties"]
-    if value is None:
-        properties.pop(0)
-    else:
-        properties[0]["value"] = value
-
-    message = _refusal(document)
-
-    assert "arkhai:bom-layout is " + json.dumps(None if value is None else value) in message
-    assert "only layouts 1 and 2" in message
 
 
 def test_an_unknown_field_is_refused_and_named() -> None:
@@ -285,204 +264,125 @@ def test_the_header_and_subject_are_layout_1s() -> None:
     assert "arkhai:source-revision is \"012345678\"" in message
 
 
-# Layout 2
-
-
-def _refusal_of(document: dict) -> str:
-    with pytest.raises(BomError) as refused:
-        parse(serialize(document))
-    return str(refused.value)
-
-
-def test_the_normative_example_parses_as_an_inventory() -> None:
-    data = serialize(normative_inventory())
-
-    bom = parse(data)
-
-    assert (bom.layout, bom.version, bom.is_inventory, bom.uncommitted, bom.inventory) == (
-        "2", None, True, False, None)
-    assert bom.source_revision == "97f39de5e64198c66766d574eea6088ceea633f6"
-    assert bom.digest == hashlib.sha256(data).hexdigest()
-    by_ref = bom.by_ref()
-    assert sorted(by_ref) == ["binary/market", "chart/arkhai-node-operator", "dev-image/dev-env",
-                              "image/registry", "wheel/arkhai-kit-identity"]
-    chart = by_ref["chart/arkhai-node-operator"][0]
-    assert (chart.kind, chart.version, chart.identity) == ("chart", "0.9.0", "c" * 64)
-    assert by_ref["dev-image/dev-env"][0].identity == "b" * 64
-
-
-def test_the_record_transform_of_the_normative_example_parses_as_a_record() -> None:
-    source = serialize(normative_inventory())
-    record = record_transform(normative_inventory(), "0.6.0",
-                              hashlib.sha256(source).hexdigest())
-
-    bom = parse(serialize(record))
-
-    assert (bom.layout, bom.version, bom.is_inventory) == ("2", "0.6.0", False)
-    assert bom.inventory == f"sha256:{hashlib.sha256(source).hexdigest()}"
-    assert "dev-image/dev-env" not in bom.by_ref()
-    assert {c.bom_ref for c in bom.components} == {
-        "binary/market", "chart/arkhai-node-operator", "image/registry",
-        "wheel/arkhai-kit-identity"}
-
-
-def test_an_uncommitted_inventory_carries_dirty_names() -> None:
-    revision = "0123456789abcdef0123456789abcdef01234567"
-    document = inventory(revision, [
-        image("registry", digest("a"), revision, uncommitted=True),
-        chart_2("arkhai-node-operator", "0.9.0-dirty.g012345678", digest("c")),
-    ], uncommitted=True)
-
-    bom = parse(serialize(document))
-
-    assert bom.uncommitted is True
-    assert bom.by_ref()["chart/arkhai-node-operator"][0].version == "0.9.0-dirty.g012345678"
-
-
-def test_an_uncommitted_build_must_carry_its_dirty_names() -> None:
-    revision = "0123456789abcdef0123456789abcdef01234567"
-    document = inventory(revision, [
-        image("registry", digest("a"), revision),
-        chart_2("arkhai-node-operator", "0.9.0", digest("c")),
-    ], uncommitted=True)
-
-    message = _refusal_of(document)
-
-    assert "image/registry.purl" in message and "tag=registry-012345678-dirty" in message
-    assert ("chart/arkhai-node-operator.version is \"0.9.0\"; an uncommitted build's chart "
-            "is versioned <x.y.z>-dirty.g012345678") in message
-
-
-def test_a_committed_build_carries_no_dirty_chart_version() -> None:
-    document = normative_inventory()
-    _component(document, "chart/arkhai-node-operator")["version"] = "0.9.0-dirty.g97f39de5e"
-
-    assert ("chart/arkhai-node-operator.version is \"0.9.0-dirty.g97f39de5e\", an uncommitted "
-            "build's version, in a committed build's document") in _refusal_of(document)
-
-
-def test_a_file_component_is_identified_by_its_sha256() -> None:
-    document = normative_inventory()
-    document["components"].append(file("notes.txt", digest("7")))
-
-    assert parse(serialize(document)).by_ref()["file/notes.txt"][0].identity == "7" * 64
-
-
-@pytest.mark.parametrize("bom_ref, key", [
-    ("image/registry", "version"),
-    ("dev-image/dev-env", "properties"),
-    ("chart/arkhai-node-operator", "properties"),
-    ("chart/arkhai-node-operator", "purl"),
-    ("wheel/arkhai-kit-identity", "properties"),
-    ("binary/market", "version"),
-])
-def test_a_key_a_layout_2_kind_does_not_admit_is_refused_and_named(bom_ref: str,
-                                                                  key: str) -> None:
-    document = normative_inventory()
-    _component(document, bom_ref)[key] = "anything"
-
-    assert f"{bom_ref} has field {key!r}, which layout 2 does not admit" in _refusal_of(document)
-
-
-def test_a_file_carrying_a_purl_is_refused() -> None:
-    document = normative_inventory()
-    document["components"].append({**file("notes.txt", digest("7")), "purl": "pkg:generic/x"})
-
-    assert "file/notes.txt has field 'purl'" in _refusal_of(document)
-
-
-def test_a_layout_2_chart_with_a_content_digest_is_refused() -> None:
-    document = normative_inventory()
-    chart = _component(document, "chart/arkhai-node-operator")
-    del chart["hashes"]
-    chart["properties"] = [{"name": "arkhai:content-digest", "value": digest("c")}]
-
-    message = _refusal_of(document)
-
-    assert "chart/arkhai-node-operator has field 'properties'" in message
-    assert "chart/arkhai-node-operator has no 'hashes'" in message
-
-
 def test_a_layout_1_document_holding_a_layout_2_kind_is_refused() -> None:
     document = _fixture()
-    document["components"].append(file("notes.txt", digest("7")))
+    document["components"].append({"type": "file", "bom-ref": "file/notes.txt",
+                                   "name": "notes.txt",
+                                   "hashes": [{"alg": "SHA-256", "content": "7" * 64}]})
 
     assert "bom-ref \"file/notes.txt\", not <kind>/<name> with a kind layout 1 admits" in (
         _refusal(document))
 
 
-def test_a_registry_url_in_a_layout_2_document_is_refused_and_named() -> None:
-    document = normative_inventory()
-    _component(document, "dev-image/dev-env")["purl"] += (
-        "&repository_url=registry.example.invalid/project/docker")
-    _component(document, "binary/market")["properties"][0]["value"] = "https://example.invalid"
+@pytest.mark.parametrize("where", ["source revision", "hash", "content digest", "image purl",
+                                   "wheel purl", "version"])
+def test_a_layout_1_field_ending_in_a_newline_is_refused(where: str) -> None:
+    document = _fixture()
+    if where == "source revision":
+        document["metadata"]["component"]["properties"][1]["value"] += "\n"
+        expected = "the subject's arkhai:source-revision is"
+    elif where == "hash":
+        _component(document, "binary/market")["hashes"][0]["content"] += "\n"
+        expected = "binary/market.hashes[0].content is"
+    elif where == "content digest":
+        _component(document, "chart/arkhai-node-operator")["properties"][0]["value"] += "\n"
+        expected = "chart/arkhai-node-operator arkhai:content-digest is"
+    elif where == "image purl":
+        _component(document, "image/registry")["purl"] += "\n"
+        expected = "image/registry.purl is"
+    elif where == "wheel purl":
+        _component(document, "wheel/arkhai-core")["purl"] += "\n"
+        expected = "wheel/arkhai-core.purl is"
+    else:
+        document["metadata"]["component"]["version"] += "\n"
+        expected = "the subject's version is"
 
-    message = _refusal_of(document)
-
-    assert "dev-image/dev-env.purl carries a repository_url" in message
-    assert "binary/market.properties[0].value holds a URL" in message
-
-
-@pytest.mark.parametrize("bom_ref", ["image/registry", "chart/arkhai-node-operator",
-                                     "wheel/arkhai-kit-identity", "binary/market"])
-def test_a_malformed_digest_in_layout_2_is_refused_and_named(bom_ref: str) -> None:
-    document = normative_inventory()
-    _component(document, bom_ref)["hashes"][0]["content"] = "sha256:" + "a" * 64
-
-    assert f"{bom_ref}.hashes[0].content is \"sha256:" in _refusal_of(document)
-
-
-@pytest.mark.parametrize("value", ["sha256:" + "A" * 64, "a" * 64, "sha256:" + "a" * 63, 7])
-def test_a_malformed_inventory_digest_is_refused_and_named(value) -> None:
-    record = record_transform(normative_inventory(), "0.6.0", digest("f"))
-    record["metadata"]["component"]["properties"][-1]["value"] = value
-
-    assert (f"the subject's arkhai:inventory is {json.dumps(value)}, which layout 2 does not "
-            "admit") in _refusal_of(record)
+    assert expected in _refusal(document)
 
 
-def test_a_record_with_no_inventory_digest_is_refused_and_named() -> None:
-    record = record_transform(normative_inventory(), "0.6.0", digest("f"))
-    record["metadata"]["component"]["properties"].pop()
-
-    assert "the subject has no property 'arkhai:inventory'" in _refusal_of(record)
+# The dispatch
 
 
-def test_an_inventory_naming_an_inventory_is_refused() -> None:
-    document = normative_inventory()
-    document["metadata"]["component"]["properties"].append(
-        {"name": "arkhai:inventory", "value": "sha256:" + digest("f")})
+def _layout_2_inventory(tag: str | None = None) -> bytes:
+    """A committed build's layout-2 inventory as the wheel writes it, its image's
+    purl tag replaced by `tag` where one is given."""
+    data = write_inventory(PROFILE, source_revision=REVISION, uncommitted=False,
+                           components=[Image("registry", "a" * 64)])
+    if tag is None:
+        return data
+    document = as_document(data)
+    document["components"][0]["purl"] = document["components"][0]["purl"].replace(
+        "registry-012345678", tag)
+    return serialize(document)
 
-    assert "property \"arkhai:inventory\", which layout 2 does not admit" in (
-        _refusal_of(document))
+
+def test_a_layout_2_document_is_read_by_the_wheel_under_this_repositorys_profile() -> None:
+    data = _layout_2_inventory()
+
+    bom = parse(data)
+
+    assert isinstance(bom, Bom)
+    assert (bom.layout, bom.is_inventory, bom.uncommitted, bom.source_revision) == (
+        "2", True, False, REVISION)
+    assert bom.digest == hashlib.sha256(data).hexdigest()
+    (registry,) = bom.components
+    assert (registry.bom_ref, registry.identity, registry.tag) == (
+        "image/registry", "a" * 64, "registry-012345678")
 
 
-@pytest.mark.parametrize("value", [None, "yes", True])
-def test_the_uncommitted_property_is_always_true_or_false(value) -> None:
-    document = normative_inventory()
+def test_a_layout_2_document_is_refused_by_the_wheels_code_and_where() -> None:
+    with pytest.raises(BomRefused) as refused:
+        parse(_layout_2_inventory(tag="registry-012345678-dirty"), "record.cdx.json")
+
+    assert [(refusal.code, refusal.where) for refusal in refused.value.refusals] == [
+        ("dirty-name", "image/registry")]
+    assert str(refused.value).startswith("record.cdx.json:\n  image/registry: ")
+
+
+def test_a_layout_2_document_under_another_profile_is_refused() -> None:
+    document = as_document(_layout_2_inventory())
+    document["metadata"]["component"]["externalReferences"][0]["url"] = (
+        "https://example.invalid/fork")
+
+    with pytest.raises(BomRefused) as refused:
+        parse(serialize(document))
+
+    assert ("profile", "metadata.component.externalReferences") in [
+        (refusal.code, refusal.where) for refusal in refused.value.refusals]
+
+
+@pytest.mark.parametrize("value", ["3", 2, None])
+def test_an_unknown_layout_is_refused_and_named(value) -> None:
+    document = _fixture()
     properties = document["metadata"]["component"]["properties"]
     if value is None:
-        properties.pop()
-        expected = "the subject has no property 'arkhai:uncommitted'"
+        properties.pop(0)
     else:
-        properties[-1]["value"] = value
-        expected = f"the subject's arkhai:uncommitted is {json.dumps(value)}"
+        properties[0]["value"] = value
 
-    assert expected in _refusal_of(document)
+    message = _refusal(document)
 
-
-def test_layout_2_keeps_layout_1s_header_and_subject() -> None:
-    document = normative_inventory()
-    document["serialNumber"] = "urn:uuid:00000000-0000-0000-0000-000000000000"
-    document["metadata"]["component"]["name"] = "market"
-
-    message = _refusal_of(document)
-
-    assert "the document has field 'serialNumber', which layout 2 does not admit" in message
-    assert "the subject's name is \"market\", not 'marketplace'" in message
+    assert "arkhai:bom-layout is " + json.dumps(None if value is None else value) in message
+    assert "only layouts 1 and 2" in message
 
 
-# The dirhash
+def test_a_document_that_is_not_json_is_refused() -> None:
+    with pytest.raises(BomError, match="not UTF-8 JSON"):
+        parse(b"{")
+
+
+def test_a_layout_2_document_stating_a_key_twice_is_refused_by_the_wheel() -> None:
+    data = _layout_2_inventory().replace(b'"bomFormat": "CycloneDX",',
+                                         b'"bomFormat": "CycloneDX", "bomFormat": "CycloneDX",')
+
+    with pytest.raises(BomRefused) as refused:
+        parse(data)
+
+    assert [(refusal.code, refusal.where) for refusal in refused.value.refusals] == [
+        ("repeated-key", "bomFormat")]
+
+
+# The dirhash and the content digest
 
 
 def test_the_dirhash_of_a_known_file_set_equals_its_hand_computed_value() -> None:
@@ -504,6 +404,16 @@ def test_two_files_at_one_path_cannot_be_digested() -> None:
         dirhash([("a", b"1"), ("a", b"2")])
 
 
+def test_the_wheelhouse_digest_is_the_dirhash_over_file_names(tmp_path) -> None:
+    (tmp_path / "a-1.0-py3-none-any.whl").write_bytes(b"abc")
+    (tmp_path / "b-1.0-py3-none-any.whl").write_bytes(b"")
+
+    digest = files_digest(sorted(tmp_path.iterdir()))
+
+    assert digest == dirhash([("a-1.0-py3-none-any.whl", b"abc"),
+                              ("b-1.0-py3-none-any.whl", b"")])
+
+
 def _archive(path: Path, files: list[tuple[str, bytes]], mtime: int, uid: int,
              mode: int) -> Path:
     with tarfile.open(path, "w:gz") as tar:
@@ -517,66 +427,7 @@ def _archive(path: Path, files: list[tuple[str, bytes]], mtime: int, uid: int,
     return path
 
 
-def test_two_archives_of_one_file_set_with_different_metadata_give_one_digest(tmp_path) -> None:
-    files = [("chart/Chart.yaml", b"name: chart\nversion: 0.1.0\n"),
-             ("chart/values.yaml", b"image: {}\n")]
-
-    first = _archive(tmp_path / "first.tgz", files, mtime=0, uid=0, mode=0o644)
-    second = _archive(tmp_path / "second.tgz", list(reversed(files)), mtime=1_700_000_000,
-                      uid=1000, mode=0o600)
-
-    assert first.read_bytes() != second.read_bytes()
-    assert archive_digest(first) == archive_digest(second) == dirhash(files)
-
-
-def test_a_path_an_archive_stores_twice_with_one_content_is_refused(tmp_path) -> None:
-    files = [("chart/Chart.yaml", b"name: chart\n"), ("chart/charts/sub/values.yaml", b"a: 1\n")]
-
-    archive = _archive(tmp_path / "chart.tgz", files + files[1:], mtime=0, uid=0, mode=0o644)
-
-    with pytest.raises(BomError, match="stores chart/charts/sub/values.yaml more than once"):
-        archive_digest(archive)
-
-
-def test_a_path_an_archive_stores_twice_with_different_contents_is_refused(tmp_path) -> None:
-    files = [("chart/charts/sub/Chart.yaml", b"name: sub\n"),
-             ("chart/charts/sub/Chart.yaml", b"name: sub\nversion: 0.1.0\n")]
-
-    archive = _archive(tmp_path / "chart.tgz", files, mtime=0, uid=0, mode=0o644)
-
-    with pytest.raises(BomError, match="stores chart/charts/sub/Chart.yaml more than once"):
-        archive_digest(archive)
-
-
-def test_the_wheelhouse_digest_is_the_dirhash_over_file_names(tmp_path) -> None:
-    (tmp_path / "a-1.0-py3-none-any.whl").write_bytes(b"abc")
-    (tmp_path / "b-1.0-py3-none-any.whl").write_bytes(b"")
-
-    digest = files_digest(sorted(tmp_path.iterdir()))
-
-    assert digest == dirhash([("a-1.0-py3-none-any.whl", b"abc"),
-                              ("b-1.0-py3-none-any.whl", b"")])
-
-
-# The checks of a chart's package. What Git ignores is asked of real Git in a
-# scratch repository; the cases about the archive alone take the `ignored` seam.
-
-
-@pytest.fixture
-def chart_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A scratch repository whose chart directory, `helm/`, ignores what a
-    dependency update and a test run leave there."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    root = tmp_path / "repo"
-    (root / "helm" / "charts").mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    (root / ".gitignore").write_text("helm/charts/*.tgz\n*.pyc\nhelm/Chart.lock\n", "utf-8")
-    (root / "helm" / "Chart.yaml").write_text("name: chart\nversion: 0.1.0\n", "utf-8")
-    return root
-
-
-def NOTHING_IGNORED(_chart_dir: Path, _paths: list[str]) -> set[str]:
+def NOTHING_IGNORED(_paths: list[str]) -> set[str]:
     """The `ignored` seam where what Git ignores is not under test."""
     return set()
 
@@ -585,102 +436,19 @@ CHART_FILES = [("chart/Chart.yaml", b"apiVersion: v2\nname: chart\nversion: 0.1.
                ("chart/values.yaml", b"image: {}\n")]
 
 
-def test_a_package_is_identified_from_its_own_file(tmp_path: Path) -> None:
-    package = _archive(tmp_path / "chart-0.1.0.tgz", CHART_FILES, mtime=0, uid=0, mode=0o644)
-
-    read = read_chart_package(package, tmp_path, ignored=NOTHING_IGNORED)
-
-    assert (read.name, read.version) == ("chart", "0.1.0")
-    assert read.sha256 == hashlib.sha256(package.read_bytes()).hexdigest()
-    assert read.content_digest == dirhash(CHART_FILES)
-
-
 def test_the_content_digest_of_a_fixed_package_is_stable(tmp_path: Path) -> None:
     first = _archive(tmp_path / "first.tgz", CHART_FILES, mtime=0, uid=0, mode=0o644)
     second = _archive(tmp_path / "second.tgz", list(reversed(CHART_FILES)), mtime=1_700_000_000,
                       uid=1000, mode=0o600)
 
-    one = read_chart_package(first, tmp_path, ignored=NOTHING_IGNORED)
-    other = read_chart_package(second, tmp_path, ignored=NOTHING_IGNORED)
+    one = read_chart_package(first, ignored=NOTHING_IGNORED)
+    other = read_chart_package(second, ignored=NOTHING_IGNORED)
 
     # The digest is a function of the members' paths and contents alone, so it is
     # fixed here by value, and archives differing in order and metadata share it.
-    assert one.content_digest == other.content_digest == (
+    assert content_digest(one) == content_digest(other) == dirhash(CHART_FILES) == (
         "ed1afd5075976cdb6b31678c6a564299ebc363a3f5f4b4b74e494d9b51686376")
     assert one.sha256 != other.sha256
-
-
-def test_a_member_path_git_ignores_is_refused_and_named(chart_repository: Path,
-                                                       tmp_path) -> None:
-    files = [*CHART_FILES, ("chart/charts/sub-0.1.0.tgz", b"sub"),
-             ("chart/tests/__pycache__/test_render.pyc", b"\x00")]
-    package = _archive(tmp_path / "chart-0.1.0.tgz", files, mtime=0, uid=0, mode=0o644)
-
-    with pytest.raises(BomError, match=r"stores 2 file\(s\) Git ignores under .*helm; name them "
-                                       r"in its \.helmignore: charts/sub-0\.1\.0\.tgz, "
-                                       r"tests/__pycache__/test_render\.pyc$"):
-        read_chart_package(package, chart_repository / "helm")
-
-
-def test_an_ignored_file_on_disk_that_the_package_does_not_store_is_not_refused(
-        chart_repository: Path, tmp_path) -> None:
-    (chart_repository / "helm" / "Chart.lock").write_text("generated: now\n", "utf-8")
-    (chart_repository / "helm" / "charts" / "sub-0.1.0.tgz").write_bytes(b"sub")
-    package = _archive(tmp_path / "chart-0.1.0.tgz", CHART_FILES, mtime=0, uid=0, mode=0o644)
-
-    assert read_chart_package(package, chart_repository / "helm").name == "chart"
-
-
-def test_a_tracked_file_an_ignore_rule_matches_is_not_refused(chart_repository: Path,
-                                                             tmp_path) -> None:
-    (chart_repository / "helm" / "files").mkdir()
-    (chart_repository / "helm" / "files" / "fixture.pyc").write_bytes(b"\x00")
-    subprocess.run(["git", "add", "-f", "helm/files/fixture.pyc"], cwd=chart_repository,
-                   check=True)
-    package = _archive(tmp_path / "chart-0.1.0.tgz",
-                       [*CHART_FILES, ("chart/files/fixture.pyc", b"\x00")],
-                       mtime=0, uid=0, mode=0o644)
-
-    assert git_ignored_members(chart_repository / "helm", ["files/fixture.pyc"]) == set()
-    assert read_chart_package(package, chart_repository / "helm").name == "chart"
-
-
-def test_a_package_storing_a_path_twice_is_refused(tmp_path: Path) -> None:
-    package = _archive(tmp_path / "chart-0.1.0.tgz", [*CHART_FILES, CHART_FILES[1]],
-                       mtime=0, uid=0, mode=0o644)
-
-    with pytest.raises(BomError, match="stores chart/values.yaml more than once"):
-        read_chart_package(package, tmp_path, ignored=NOTHING_IGNORED)
-
-
-def test_a_package_with_no_chart_yaml_or_two_top_directories_is_refused(tmp_path: Path) -> None:
-    unnamed = _archive(tmp_path / "unnamed.tgz", CHART_FILES[1:], mtime=0, uid=0, mode=0o644)
-    spread = _archive(tmp_path / "spread.tgz", [*CHART_FILES, ("other/values.yaml", b"")],
-                      mtime=0, uid=0, mode=0o644)
-
-    with pytest.raises(BomError, match="chart/Chart.yaml states no name or no version"):
-        read_chart_package(unnamed, tmp_path, ignored=NOTHING_IGNORED)
-    with pytest.raises(BomError, match="stores files outside one chart directory: chart, other"):
-        read_chart_package(spread, tmp_path, ignored=NOTHING_IGNORED)
-
-
-def test_a_file_that_is_not_a_package_is_refused(tmp_path: Path) -> None:
-    (tmp_path / "chart.tgz").write_bytes(b"not a tarball")
-
-    with pytest.raises(BomError, match="cannot read .*chart.tgz as a gzipped tar archive"):
-        read_chart_package(tmp_path / "chart.tgz", tmp_path, ignored=NOTHING_IGNORED)
-
-
-def test_git_ignored_members_are_judged_by_name_relative_to_the_chart(
-        chart_repository: Path) -> None:
-    assert git_ignored_members(chart_repository / "helm", [
-        "Chart.yaml", "charts/sub-0.1.0.tgz", "render.pyc", "Chart.lock"]) == {
-        "charts/sub-0.1.0.tgz", "render.pyc", "Chart.lock"}
-
-
-def test_git_ignored_members_outside_a_repository_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(BomError, match="cannot ask Git which of the package's paths it ignores"):
-        git_ignored_members(tmp_path, ["Chart.yaml"])
 
 
 # The pinned Helm
@@ -740,10 +508,9 @@ def test_the_pinned_helm_packages_and_the_archive_is_digested(tmp_path) -> None:
     files = [("chart/Chart.yaml", b"name: chart\nversion: 0.1.0\n")]
     helm = _StubHelm("v4.3.0+gbec5b06", files)
 
-    package = package_chart(_chart(tmp_path), root=tmp_path, helm=helm,
-                            ignored=lambda _dir, _paths: set())
+    package = package_chart(_chart(tmp_path), root=tmp_path, helm=helm, ignored=NOTHING_IGNORED)
 
-    assert (package.name, package.version, package.content_digest) == (
+    assert (package.name, package.version, content_digest(package)) == (
         "chart", "0.1.0", dirhash(files))
     assert helm.calls[1][:2] == ["package", str(tmp_path / "chart")]
 
@@ -754,11 +521,10 @@ def test_a_package_storing_a_file_git_ignores_is_refused(tmp_path) -> None:
              ("chart/values.yaml", b"image: {}\n")]
     helm = _StubHelm("v4.3.0", files)
 
-    with pytest.raises(BomError, match=r"stores 1 file\(s\) Git ignores .*: "
-                                       r"tests/__pycache__/test_render\.pyc$"):
+    with pytest.raises(PackageRefused, match=r"stores 1 file\(s\) the chart's repository "
+                                             r"ignores.*: tests/__pycache__/test_render\.pyc$"):
         package_chart(_chart(tmp_path), root=tmp_path, helm=helm,
-                      ignored=lambda _dir, _paths: {"tests/__pycache__/test_render.pyc",
-                                                    "Chart.lock"})
+                      ignored=lambda _paths: {"tests/__pycache__/test_render.pyc", "Chart.lock"})
 
 
 @pytest.fixture
@@ -781,7 +547,7 @@ def test_the_deployment_chart_packaged_twice_gives_one_content_digest() -> None:
     first = package_chart(REPO_ROOT / "helm")
     second = package_chart(REPO_ROOT / "helm")
 
-    assert first.content_digest == second.content_digest
+    assert content_digest(first) == content_digest(second)
     assert first.name == "arkhai-node-operator"
 
 
@@ -816,9 +582,9 @@ def test_local_state_under_the_chart_leaves_its_content_digest_unchanged(tmp_pat
             ".pytest_cache/README.md", ".port-forward.pids"}
 
     # package_chart refuses a stored path twice and a stored file in `left`.
-    first = package_chart(local, ignored=lambda _dir, _paths: left)
-    second = package_chart(clean, ignored=lambda _dir, _paths: set())
-    assert first.content_digest == second.content_digest
+    first = package_chart(local, ignored=lambda _paths: left)
+    second = package_chart(clean, ignored=NOTHING_IGNORED)
+    assert content_digest(first) == content_digest(second)
 
 
 @pytest.mark.usefixtures("pinned_helm_on_path")
@@ -829,7 +595,8 @@ def test_the_chart_package_stores_the_chart_and_none_of_its_tooling_or_tests(tmp
     chart = _tracked_chart(tmp_path / "chart")
     run_helm(["package", str(chart), "--destination", str(tmp_path)])
     (archive,) = tmp_path.glob("arkhai-node-operator-*.tgz")
-    stored = {path.split("/", 1)[1] for path in archive_paths(archive)}
+    stored = {path.split("/", 1)[1]
+              for path in read_chart_package(archive, ignored=NOTHING_IGNORED).members}
 
     outside = {"Makefile", "local-values.yaml", "bare-metal-release-values.yaml",
                "validation-capacity.toml", "charts/bare-metal-storefront/Makefile"}
@@ -847,5 +614,6 @@ def test_an_ignored_file_the_helmignore_does_not_name_is_refused(tmp_path) -> No
     chart = _tracked_chart(tmp_path / "chart")
     (chart / "notes.local").write_text("scratch\n", "utf-8")
 
-    with pytest.raises(BomError, match=r"Git ignores .*: notes\.local$"):
-        package_chart(chart, ignored=lambda _dir, _paths: {"notes.local"})
+    with pytest.raises(PackageRefused, match=r"ignores; keep them out of the package: "
+                                             r"notes\.local$"):
+        package_chart(chart, ignored=lambda _paths: {"notes.local"})
