@@ -1799,7 +1799,7 @@ Files:
     package`, not `make dist-helm`.
   - `docs/development/VALIDATION_RUNBOOK.md`'s artifact push runs
     `push-runtime-artifacts` with `HELM_PACK_IMAGE`, and says why.
-  - `scripts/publish_artifacts.py`'s `chart_package` docstring names the packing,
+  - `publish_artifacts.py`'s `chart_package` docstring names the packing,
     not `helm package`, as what leaves the package in `.dist/`.
   - `python-version.md`'s "Build requirements" said the root's `SOURCE_DATE_EPOCH`
     export reaches `helm package`. No root recipe runs it now: the packing passes its
@@ -2413,7 +2413,7 @@ Files:
 
 - `load.py` in `scripts/`, its `inventory` step;
 - the root `Makefile`: `inventory`, `load`, the `RELEASE_CHECKS` block, and the removals;
-- the removal of `scripts/load_candidate.py`, and of `publish_artifacts.py`'s push
+- the removal of `load_candidate.py`, and of `publish_artifacts.py`'s push
   subcommands;
 - `scripts/check_release_components.py`;
 - under `scripts/tests/`:
@@ -2428,7 +2428,7 @@ Files:
 - under `docs/guidance/repository/`: `published-packages.md`, `packaging-checks.md` and
   `static-configuration-tests.md`.
 
-- [ ] 4a.1 `make inventory` (D2, R3):
+- [x] 4a.1 `make inventory` (D2, R3):
   - It takes `INVENTORY_BUCKET`, and refuses one differing from the record's.
   - It writes the layout-2 inventory from the record alone, by the wheel's
     `write_inventory` under this repository's profile.
@@ -2454,7 +2454,69 @@ Files:
   - the comma refusal;
   - the read-back, passing and failing;
   - that nothing re-serializes the bytes between hashing and upload.
-- [ ] 4a.2 `make load` runs `load-build`, `load-wheels`, `load-images`, `load-charts`,
+
+  Done. `load.inventory` (`scripts/load.py inventory`, `make inventory`):
+  - It binds to the record through `bound_record`, so it takes all four destination
+    parameters, as the stages do, and refuses any missing one or one not the record's,
+    `INVENTORY_BUCKET` included, naming both values; and a tree not the record's.
+  - `inventory_components` maps the record alone to the wheel's artifacts:
+    - each wheel by its file, its version the file name's second field, and its pushed
+      SHA-256;
+    - each image and development image by `pushed`'s manifest digest;
+    - the chart at the version its `Chart.yaml` states, recovered from the packed
+      version by removing `Names.chart_version`'s dirty suffix and refused unless
+      `Names` gives it back, since the writer adds the suffix itself;
+    - the binary at the profile's one platform.
+    An artifact counts as pushed when `pushed` holds it, and for a wheel, the chart
+    and a binary only when that is the recorded SHA-256. Every one not pushed is
+    named, with the stage to run, and one pushed as other bytes with both values;
+    nothing is written.
+  - `write_inventory(PROFILE, …)` is written once to a file under `.dist/` and that
+    file is the upload's source. The object is
+    `gs://<bucket>/inventories/simple-compute-market/sha256-<hex>.cdx.json`.
+  - `principal` is `gcloud config get-value account`, refused when empty; a comma in
+    any metadata value is refused before the write.
+  - The write is `gcloud storage cp <file> <object> --if-generation-match=0
+    --content-type=application/vnd.cyclonedx+json
+    --custom-metadata=arrived-by=load,principal=…,tool-revision=<HEAD>`. On any
+    failure it reads the object back with `gcloud storage cat` and succeeds only when
+    the bytes hash to the name. gcloud's stderr is not captured: its progress and its
+    own report of a failure reach stderr as it writes them, and the refusal points at
+    it rather than quoting it.
+  - Its one stdout line is `OK: simple-compute-market inventory sha256:<hex>`; its
+    report, and gcloud's progress, are on stderr. The report says whether this run
+    stored the object or found the same bytes already there.
+  - `release_bom.py` re-exports the wheel's writer and its artifact types.
+
+  Tests: `test_inventory.py`, 23 unit tests. Most run `main` through the runner
+  seam, at the level 4.1's note gives (the script's orchestration with a double only
+  at the process boundary); the record's mapping is tested on `inventory_components`
+  itself:
+  - the exact bytes for a fixed record, clean and dirty, parsed back by
+    `release_bom.parse`: an inventory, its `arkhai:uncommitted`, the image tags'
+    revision names, no bare tag, the wheel's `file_name`;
+  - the exact `gcloud` commands and the stdout line, with the copy's progress on
+    stderr: the double prints it on its standard error, as gcloud does, unless the
+    caller captures it, so a script capturing gcloud's stderr fails the case. That is
+    the double's routing, not gcloud's; that gcloud writes its progress there is
+    taken from gcloud, and the first real load (4a.8) shows it;
+  - the bytes copied, read from the source file as the copy ran, hashing to the name
+    and equal to the writer's bytes;
+  - a comma in the account, and no account, refused before any `gcloud storage`;
+  - the same bytes held already: success, read back, the object unchanged, and the
+    report saying it was already there;
+  - other bytes held: refused, the object unchanged; a failed copy with nothing to
+    read back: refused;
+  - the copy with its precondition as the only bucket write, held or not;
+  - on `inventory_components`: each artifact kind with no pushed digest, named with
+    its stage; a pushed wheel, chart or binary SHA-256 that is not the recorded one,
+    both values named; a chart packed at a version its build does not name;
+  - through `main`, an incomplete load writing nothing;
+  - another bucket and another project, both values named; a dirty tree against a
+    clean record.
+  They fail at `8890c5a1c` as they are collected, `inventory_components` not yet
+  existing (`change-workflow run test-before --at`).
+- [x] 4a.2 `make load` runs `load-build`, `load-wheels`, `load-images`, `load-charts`,
   `load-cli` and `inventory`, in order, taking D4's parameters (D2, D4):
   - its stdout is exactly `OK: simple-compute-market inventory sha256:<hex>`;
   - every recipe echo, step name, and Docker, Helm and gcloud progress goes to stderr;
@@ -2466,8 +2528,37 @@ Files:
     stdout is one line and the steps' output is on stderr ("The load's output is read by
     a script");
   - a Makefile dry-run test holding the order.
-- [ ] 4a.3 The removals, with no compatibility path (D4, D14):
-  - `make load-candidate`, and `scripts/load_candidate.py` with its test;
+
+  Done. `make load`'s recipe is six `@$(MAKE)` lines, `load-build` to `inventory`;
+  Make stops at the first that fails. `load` and `inventory` join `RELEASE_CHECKS`,
+  and the sub-makes inherit `--no-print-directory` through `MAKEFLAGS`, so no step
+  prints a directory line, alone or under a parent make. The block's comment now
+  describes the six steps and the one stdout line.
+
+  Outside the plan, small: `INVENTORY_BUCKET`'s default is now
+  `$(if $(AR_PROJECT),$(AR_PROJECT)-inventories)`. Run bare, section 4's default gave
+  `-inventories`, which argparse took for an option, so a bare `make load-build` or
+  `make inventory` failed with a usage error instead of naming what it needs. Found by
+  the bare-run case of 4a.5.
+
+  Tests in `test_load_stages.py`:
+  - a Makefile dry run: `make -n load` with every parameter runs `load.py`'s `build`,
+    `wheels`, `images`, `charts`, `cli` and `inventory`, in order, each with the
+    destination given, `build` with the packing image;
+  - each of those dry-run command lines run in order through the runner seam over
+    the fixture: stdout is exactly the `OK:` line naming the stored object's digest,
+    stderr holds the six steps' reports in order, and the inventory's identities
+    are the record's wheels, chart and binary and `pushed`'s image digests;
+  - `make load` itself run with `LOAD_COMMAND` replaced on the command line by a
+    stand-in that logs its step and prints as a step does: stdout is the one line,
+    stderr the steps' output alone, alone and with `MAKELEVEL=1`; and a refusing
+    `load-build`, `load-images` or `inventory` stops the load there, non-zero, with
+    nothing on stdout. It runs in this checkout, so a dry run with the same override
+    first shows that each of the six recipes is the stand-in's, and the case stops
+    before running anything should the steps stop reading `LOAD_COMMAND`.
+  `test_load_build.py`'s dry-run case also holds `make inventory`'s destination.
+- [x] 4a.3 The removals, with no compatibility path (D4, D14):
+  - `make load-candidate`, and `load_candidate.py` with its test;
   - `AR_GENERIC` and `build-candidate`;
   - the generic `wheelhouse` and `chart` packages;
   - `push-images`, `push-dev-images`, `push-charts`, `push-cli` and
@@ -2480,14 +2571,79 @@ Files:
   `load-build`'s builds. Afterwards, `rg -n
   'load-candidate|build-candidate|AR_GENERIC|dist-helm|push-(images|dev-images|charts|cli|runtime-artifacts)'`
   finds none outside `openspec/changes/`.
-- [ ] 4a.4 `check_release_components.py`'s enumeration rule names `load`, its stages and
+
+  Done:
+  - Removed with `git rm`: `load_candidate.py`, `test_load_candidate.py`, and
+    all of `publish_artifacts.py` and `test_publish_artifacts.py`: once the
+    push subcommands went, only `check`, which only the removed `_require-ar-project`
+    ran, and helpers only the removed scripts used were left.
+  - From the root `Makefile`: `load-candidate`, `AR_GENERIC`, `push-images`,
+    `push-dev-images`, `push-charts`, `push-cli`, `push-runtime-artifacts`,
+    `_require-ar-project`, `ARTIFACT_COMMAND`, `DOCKER_REGISTRY`, `HELM_REGISTRY`,
+    `dist-helm`, and their `.PHONY` entries (the stale `push-dev-image` among them).
+    `e2e-tests/Makefile`'s own `DOCKER_REGISTRY` stays.
+  - `build-candidate` is renamed `build-declared`, the load's build target, which
+    4.5's handoff asked for: a name no enumeration rule takes for a publish target.
+    `load.BUILDS` names it, and `load.py`, `load_fixtures`, `test_load_build.py` and
+    `test_image_publication_contract.py` read it from there.
+  - `test_image_publication_contract.py`: its suffixed-build, binary and no-chart
+    cases follow `BUILDS`; the unsuffixed `build-candidate` case and the push-source
+    cases are removed, since a load always builds under its suffix and nothing
+    pushes from the bare builds. `test_pack_chart.py`'s exact-command dry run now
+    covers `pack-chart` alone, and its case that no packing target runs a host
+    `helm package`, over `pack-chart`, `dist-helm` and `push-charts`, is removed:
+    for `pack-chart` the exact command already shows it, and the case that no root
+    recipe names `helm package` stays. `test_change_build_and_helm_targets.py`'s
+    comments no longer name a push.
+  - `test_check_release_components.py`'s synthetic Makefiles name `push-oci`,
+    `push-helm` and `push-binary`, still of the `push-*` family, so the search
+    finds nothing.
+
+  The `git grep` form of the search finds nothing outside `openspec/changes/`.
+
+  Left deliberately: an unsuffixed image build still tags each image
+  `arkhai:<local>-<rev9>` beside its bare tag, in seven Makefiles, and
+  `test_image_publication_contract.py` and `test_change_build_and_helm_targets.py`
+  still hold them to it. The push targets were its only stated reader; a load builds
+  under its own suffix. Whether to retire the tag is a candidate unowned row for
+  closeout's index currency, not a removal this plan names.
+- [x] 4a.4 `check_release_components.py`'s enumeration rule names `load`, its stages and
   `inventory`, where it named the push targets and `load-candidate` (D14). Its tests in
   `test_check_release_components.py` follow.
-- [ ] 4a.5 `make inventory`'s exit contract (D11). It exits 0 with exactly one `OK:` line
+
+  Done. `_PUBLISH_TARGET` names `load`, `load-build`, the four stages and
+  `inventory` in place of `load-candidate`, and `_UPLOADER` drops the removed
+  scripts. The name families `push-*`, `publish-*` and `clobber-*` stay: read as
+  patterns, not as the removed targets, they still judge any future target so named.
+  The docstring and `packaging-checks.md` say so. `_UPLOADER` gains `gcloud storage cp`
+  and `gsutil`, since the inventory's write is a bucket copy. Tests: the publish-target names
+  case adds `load` and `inventory` and drops `load-candidate`; the uploader-variable
+  case runs `load.py`; the declaration-reading case reads a `load` recipe of `$(MAKE)`
+  steps and an `inventory`; a recipe copying to a bucket, by `gcloud storage cp` or
+  `gsutil`, is a publish target. The `load` and `inventory` cases fail at `8890c5a1c`
+  (`change-workflow run test-before --at`). `make check-release-components` passes
+  over the tree.
+- [x] 4a.5 `make inventory`'s exit contract (D11). It exits 0 with exactly one `OK:` line
   on stdout, or non-zero with every refusal on stderr. Run bare, it refuses and changes
   nothing. `test_release_check_commands.py` covers it for success, a refusal and a bare
   run.
-- [ ] 4a.6 Documentation, beside the behaviour (R7):
+
+  Done. `make inventory` runs in a scratch checkout: this checkout's `Makefile`, the
+  files it reads as it starts, `scripts/*.py`, the declaration and the wheel's
+  source, committed, with a stand-in `gcloud` first on `PATH` whose bucket is a
+  directory. These run the real target, with real `make`, `git` and `python3` and a
+  stand-in only for `gcloud`. Cases:
+  - success: exit 0, one `OK:` line naming the stored object's digest, the object at
+    its name;
+  - a refusal, another `INVENTORY_BUCKET`: non-zero, nothing on stdout, both values
+    on stderr;
+  - under a parent make (`MAKELEVEL=1`): one line;
+  - bare: non-zero, nothing on stdout, `AR_PROJECT`, `AR_LOCATION` and
+    `INVENTORY_BUCKET` named, no object, the record unchanged and `gcloud` never run.
+  `_make` there now strips an exported destination, which would override a case's
+  own. All three fail at `8890c5a1c`, the section's base, with Make's "No rule to make
+  target 'inventory'" (`change-workflow run test-before --at`).
+- [x] 4a.6 Documentation, beside the behaviour (R7):
   - `docs/release-handbook.md`, in "The release", "Loading a release candidate", "The
     deployment's part" and "Running the lanes on a release candidate's images":
     - `make load`, its parameters (with `AR_PREFIX`'s default, D8), its stages, its
@@ -2525,7 +2681,80 @@ Files:
     - `VALIDATION_RUNBOOK.md`'s push commands;
     - `tools/README.md`'s `push-images`;
     - the revision tag sentence in `openspec/specs/market-change-workflow/README.md`.
-- [ ] 4a.7 Verification. These are unit tests, with the static configuration tests among
+
+  Done:
+  - `docs/release-handbook.md`: the opening names the terms and the deployer
+    generically, and states a release by this repository's record. "The release"
+    loads with `make load` into the development environment and checks the record
+    at the cut. "Loading a release candidate" is rewritten: the parameters and
+    their defaults; the packing image as the deployer's parameter; the six steps
+    and their stores in a table; the build record and the stages' refusals; a
+    step run alone; the uncommitted build's names; the inventory's name, metadata,
+    conditional write and read-back; the one stdout line; what a later load of the
+    revision leaves, by kind; and the bare tags. "The deployment's part" is the
+    deployer's: validation by digest, every artifact checked against the inventory,
+    no `pullPolicy: Always` with a digest, the record derived by the transform
+    (`record_from_inventory` or by hand) and checked with `check-release-bom`, and
+    promotion by digest. "Running the lanes" compares the lanes' records with the
+    inventory's digests. "Cutting a release" adds `make check-release-bom` as step 2.
+    Troubleshooting names the stages' and the inventory's refusals. The headings,
+    and so every anchor citing them, are unchanged. "The deployment's part" gains
+    "Finding a build's artifacts": the deployer's derivation of the generic stores'
+    version from `arkhai:source-revision` and `arkhai:uncommitted` (`Names.revision`,
+    `revision_name`), a wheel found by its parsed `file_name`, and the bytes held to
+    each SHA-256. The plan placed it in `published-packages.md`; the fresh-context
+    check read it as a deployer's procedure, which a rules file does not hold, so it
+    is in the handbook, which links "Layout 2" for the parsed fields.
+  - `ARCHITECTURE.md`, "Terms": rows *Build*, *Inventory*, *Environment*, *Load*,
+    *Promotion* and *Bare tag*, each citing `releasing.md`, and *Deployer*, citing the
+    handbook's "The deployment's part", so the actor has one name; *Release
+    candidate* and *Marketplace release* rewritten against them, naming the
+    deployer. The *Candidate store* row is removed: a row defining a name nobody
+    uses is the sentence beneath the table that rules names out, which now rules out
+    "candidate store", citing `releasing.md`. "Build, packaging, and
+    initialization" states the load, a release by its branch, tag and bill of
+    materials, and that release facts need no cloud state.
+  - `published-packages.md`: the opening states a release by this repository's
+    record; "What a release comprises" names the load and `build-declared` and drops
+    `push-npm`. Its opening, `package-versions.md`'s PyPI read, the handbook's
+    publication step and the *Deployer* row name the actor the deployer throughout.
+  - `ARCHITECTURE.md`'s sentence ruling names out rules out a bare "inventory" where a
+    host's or a site's could be meant, as it does a bare "release".
+  - `VALIDATION_RUNBOOK.md`'s load step links the handbook for what the load does
+    rather than restating it.
+  - `TESTING.md`'s release-image mode names the deployer's comparison with the
+    inventory's digests, as the handbook does; `scripts/release_images.py`'s
+    docstring no longer names the push targets.
+  - `packaging-checks.md`: the enumeration rule's publish targets.
+  - Re-pointed: `static-configuration-tests.md`'s example (`build-declared`),
+    `VALIDATION_RUNBOOK.md`'s pushes (one `make load`), `tools/README.md`'s
+    `push-images`, and `market-change-workflow`'s revision tag sentence. Outside
+    the plan's list, `package-versions.md`'s `make dist-helm` sentence, which the
+    removal's search found.
+  Outside the plan, small:
+  - The change's own `proposal.md`, `design.md` and `tasks.md` cited
+    `load_candidate.py` and `publish_artifacts.py` by their paths under `scripts/`,
+    which 4a.3 removes, and `make check-doc-citations` and the workflow's citation check both
+    refused them. Each mention is now the bare file name, its meaning unchanged.
+    `documentation.md`, "Citations resolve", exempts a change's own documents from
+    following a removal, so the checks and the rule disagree; that is an unowned row
+    in `openspec/changes/README.md` for the next guidance review.
+  - The unsuffixed revision tag 4a.3 left is that index's unowned row too, rather than
+    a candidate for closeout.
+
+  Declined from the fresh-context checks:
+  - The release checks' exit contract, in `published-packages.md`, "The release
+    record", still lists four checks. Closeout's task 5.9 promotes D11 there, with
+    `make inventory`'s place in it.
+  - The handbook's "The bare tags" paragraph restates the *Bare tag* row's meaning;
+    the plan places both (D17), the row as the term and the paragraph as what an
+    operator sees after a load.
+  - The `test_load_stages.py` case running the six dry-run command lines through
+    `main` still checks the inventory's identities against the record. It is not a
+    repeat of the `inventory_components` cases: it shows what the stages leave in the
+    record is what the inventory lists.
+
+- [x] 4a.7 Verification. These are unit tests, with the static configuration tests among
   them:
   - `make test-release-tooling` passes, with `test_inventory.py` and
     `test_load_stages.py`;
@@ -2536,6 +2765,39 @@ Files:
   End-to-end: no pipeline scenario runs `make load`, and none can be owed, since a load is
   an external mutation. The pipeline's lanes build through `build-dev`, so they are
   regression evidence for the removals.
+
+  Done, through `change-workflow run pre-commit`, whose hooks all passed but the
+  repository's citation checks. Those refused a note of 4a.6's that cited the two
+  removed scripts' paths, reworded, and `make check-repository` then passed alone, the
+  only edit since being that note:
+  - `make test` passed, `make test-release-tooling` among it with 1734 unit tests
+    passed, `test_inventory.py` (23) and `test_load_stages.py` among them. A run
+    earlier in the session errored three stand-in packing cases of `test_pack_chart.py`
+    which pass alone and passed in this run.
+  - `make check-packaging` passed, `check-release-components` among its checks.
+  - `make -n load AR_PROJECT=p AR_LOCATION=l HELM_PACK_IMAGE=r@sha256:<64 hex>`, run
+    with the session's destination unset, prints `load.py`'s `build`, `wheels`,
+    `images`, `charts`, `cli` and `inventory` in order.
+  - The default checks, and `scripts/openspec validate --strict`, passed.
+
+  End-to-end, confirmed: no scenario exercises the load or the inventory, and no
+  `Owed by validation:` line applies.
+
+  Handoff:
+  - `load.inventory` returns the digest and whether this run stored the object, and
+    `main` reports which; the `OK:` line is the same either way.
+  - `load_fixtures.Processes` prints a copy's progress on the stderr it is given, and
+    on `sys.stderr` when it is given none. A `gcloud storage cp` the script runs with
+    stderr captured would fail `test_inventory.py`'s command case.
+  - `test_load_stages.py`'s `_run_load` runs `make load` in this checkout with
+    `LOAD_COMMAND` overridden, after a dry run shows each of the six recipes is the
+    stand-in. A new step in `load`'s recipe changes the count the guard expects.
+  - `test_release_check_commands.py`'s scratch checkout copies the `Makefile`, the
+    dotfiles it reads, the declaration, `scripts/*.py` and the wheel's source. A
+    script `make inventory` comes to import from elsewhere must be added to
+    `CHECKOUT`.
+  - The three `test_pack_chart.py` stand-in packing cases that errored once in a full
+    run passed alone and in the pre-commit run. They were not diagnosed further.
 - [ ] 4a.8 The first real load into dev (D15), after 4a.7 passes, under the gate in
   "Readiness":
   - If the session has not been granted the mode, or its environment lacks the

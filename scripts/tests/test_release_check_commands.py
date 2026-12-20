@@ -13,13 +13,22 @@ checkout's chart directory, as a consumer's run does. Each command runs with
 `PYTHONPATH` unset, so the scripts reach the build-inventory wheel only through its
 source in this checkout, as a consumer's plain `python3` does; one case sets it, to
 another `build_inventory`, and the checkout's source still comes first.
+
+`make inventory` reads the build record a load leaves in its checkout's `.dist/` and
+writes to a bucket through `gcloud`, so its cases run the target in a scratch
+checkout holding this one's Makefile, scripts and build-inventory source, committed,
+with a stand-in `gcloud` first on the path whose bucket is a directory.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import os
+import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -53,8 +62,11 @@ def _make(*arguments: str, repository: Path | None = None, cwd: Path = REPO_ROOT
     """`make <arguments>` as a consumer runs it, at the top level in this checkout
     unless `cwd` or `environment` says otherwise, its git reading `repository` where
     one is given."""
+    # A developer who loads may have exported a load's destination.
     run_in = {key: value for key, value in os.environ.items()
-              if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "PYTHONPATH")}
+              if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "PYTHONPATH",
+                             "AR_PROJECT", "AR_LOCATION", "AR_PREFIX", "INVENTORY_BUCKET",
+                             "HELM_PACK_IMAGE")}
     run_in.update(environment or {})
     if repository is not None:
         run_in.update(GIT_DIR=str(repository / ".git"), GIT_WORK_TREE=str(repository))
@@ -213,3 +225,138 @@ def test_a_check_run_bare_refuses_naming_what_it_needs_and_changes_nothing(
     _refuses(result, f"{target}: name the")
     assert needs in result.stderr
     assert _tree_state() == before
+
+
+GCLOUD_STAND_IN = """\
+import hashlib, os, sys
+from pathlib import Path
+bucket = Path(os.environ["BUCKET_DIR"])
+arguments = sys.argv[1:]
+with open(os.environ["GCLOUD_LOG"], "a", encoding="utf-8") as log:
+    log.write(" ".join(arguments) + "\\n")
+if arguments[:3] == ["config", "get-value", "account"]:
+    print("operator@example.invalid")
+elif arguments[:2] == ["storage", "cp"]:
+    target = bucket / arguments[3].removeprefix("gs://")
+    if target.exists():
+        sys.exit("Precondition Failed")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(Path(arguments[2]).read_bytes())
+elif arguments[:2] == ["storage", "cat"]:
+    target = bucket / arguments[2].removeprefix("gs://")
+    if not target.exists():
+        sys.exit("not found")
+    sys.stdout.buffer.write(target.read_bytes())
+else:
+    sys.exit("unexpected: " + " ".join(arguments))
+"""
+
+# What `make inventory` needs of a checkout: the Makefile and the files it reads as
+# it starts, and the scripts and the wheel's source the load runs.
+CHECKOUT = (".python-version", ".source-date-epoch", "build-constraints.txt", "Makefile",
+            "manifests/release-components.json")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    """A committed scratch checkout the load's scripts run in, and a stand-in gcloud
+    first on the path."""
+    root = tmp_path / "checkout"
+    for name in CHECKOUT:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / name, root / name)
+    (root / "scripts").mkdir()
+    for script in (REPO_ROOT / "scripts").glob("*.py"):
+        shutil.copy2(script, root / "scripts" / script.name)
+    shutil.copytree(REPO_ROOT / "tools" / "build-inventory" / "src",
+                    root / "tools" / "build-inventory" / "src",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    (root / ".gitignore").write_text(".dist/\n__pycache__/\n", encoding="utf-8")
+    for command in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "c"]):
+        subprocess.run(["git", *command], cwd=root, check=True, capture_output=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gcloud = bin_dir / "gcloud"
+    gcloud.write_text(f"#!{sys.executable}\n" + GCLOUD_STAND_IN, encoding="utf-8")
+    gcloud.chmod(0o755)
+    (tmp_path / "bucket").mkdir()
+    return root
+
+
+def _head(root: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+
+def _pushed_record(root: Path) -> None:
+    """The record a load's build and four stages leave, every artifact pushed."""
+    sha = {digit: digit * 64 for digit in "1234567"}
+    record = {
+        "source-revision": _head(root), "uncommitted": False,
+        "destination": {"project": "project", "location": "region", "prefix": "prefix",
+                        "inventory-bucket": "bucket"},
+        "wheelhouse": sha["7"],
+        "wheels": {"arkhai-core": {"file": "arkhai_core-1.0.0-py3-none-any.whl",
+                                   "sha256": sha["1"]}},
+        "chart": {"name": "arkhai-node-operator", "version": "0.1.0",
+                  "file": "arkhai-node-operator-0.1.0.tgz", "sha256": sha["2"]},
+        "images": {"registry": "sha256:" + sha["3"]}, "development-images": {},
+        "binaries": {"market": sha["4"]},
+        "pushed": {"wheels": {"arkhai-core": sha["1"]}, "images": {"registry": sha["5"]},
+                   "development-images": {}, "chart": sha["2"], "binaries": {"market": sha["4"]}},
+    }
+    (root / ".dist").mkdir(exist_ok=True)
+    (root / ".dist" / "build-record.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def _inventory(root: Path, *arguments: str,
+               environment: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    stand_ins = root.parent
+    return _make("inventory", *arguments, cwd=root, environment={
+        "PATH": f"{stand_ins / 'bin'}{os.pathsep}{os.environ['PATH']}",
+        "BUCKET_DIR": str(stand_ins / "bucket"), "GCLOUD_LOG": str(stand_ins / "gcloud.log"),
+        **(environment or {})})
+
+
+DESTINATION = ("AR_PROJECT=project", "AR_LOCATION=region", "AR_PREFIX=prefix",
+               "INVENTORY_BUCKET=bucket")
+
+
+def _stored(checkout: Path) -> list[Path]:
+    return sorted(path for path in (checkout.parent / "bucket").rglob("*") if path.is_file())
+
+
+def test_make_inventory_keeps_the_contract(checkout: Path) -> None:
+    _pushed_record(checkout)
+
+    result = _inventory(checkout, *DESTINATION)
+
+    _passes(result)
+    (stored,) = _stored(checkout)
+    digest = hashlib.sha256(stored.read_bytes()).hexdigest()
+    assert result.stdout == f"OK: simple-compute-market inventory sha256:{digest}\n"
+    assert stored == (checkout.parent / "bucket" / "bucket" / "inventories"
+                      / "simple-compute-market" / f"sha256-{digest}.cdx.json")
+    _refuses(_inventory(checkout, *DESTINATION[:3], "INVENTORY_BUCKET=elsewhere"),
+             "INVENTORY_BUCKET is 'elsewhere', and the build record's is 'bucket'")
+
+
+def test_make_inventory_run_under_a_parent_make_prints_one_line(checkout: Path) -> None:
+    _pushed_record(checkout)
+
+    _passes(_inventory(checkout, *DESTINATION, environment={"MAKELEVEL": "1"}))
+
+
+def test_make_inventory_run_bare_refuses_naming_what_it_needs_and_changes_nothing(
+        checkout: Path) -> None:
+    _pushed_record(checkout)
+    record = (checkout / ".dist" / "build-record.json").read_bytes()
+
+    result = _inventory(checkout)
+
+    _refuses(result, "AR_PROJECT is required")
+    assert "AR_LOCATION is required" in result.stderr
+    assert "INVENTORY_BUCKET is required" in result.stderr
+    assert _stored(checkout) == []
+    assert (checkout / ".dist" / "build-record.json").read_bytes() == record
+    assert not (checkout.parent / "gcloud.log").exists()

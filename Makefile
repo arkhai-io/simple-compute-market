@@ -1,7 +1,9 @@
-# The release checks print exactly one line on stdout. Make prints its directory
-# there under -C or a parent make, so a run of one prints none. This precedes every
-# $(shell), which would print the directory before the flag is read.
-RELEASE_CHECKS := check-release-bom check-release-versions check-release-record chart-content-digest
+# The release checks, the load and its inventory step print exactly one line on
+# stdout. Make prints its directory there under -C or a parent make, so a run of one
+# prints none, nor do the steps the load runs as its own sub-makes, which inherit the
+# flag. This precedes every $(shell), which would print the directory before the flag
+# is read.
+RELEASE_CHECKS := check-release-bom check-release-versions check-release-record chart-content-digest load inventory
 ifneq ($(filter $(RELEASE_CHECKS),$(MAKECMDGOALS)),)
 MAKEFLAGS += --no-print-directory
 endif
@@ -34,13 +36,13 @@ GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
 
-.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry push-runtime-artifacts push-images push-dev-image check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
+.PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
 .PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-build-inventory
-.PHONY: pack-chart dist-helm
+.PHONY: pack-chart
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
 .PHONY: test-eventing dist-eventing
@@ -224,8 +226,6 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 # command runs the developer's own Helm, which .helm-version pins for CI.
 pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_PACK_IMAGE=<ref>@sha256:<digest>, checked against helm/helm-build.json; prints the package's path and SHA-256
 	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
-
-dist-helm: pack-chart ## Pack the chart into .dist/ for pushing, through pack-chart (HELM_PACK_IMAGE=<ref>@sha256:<digest>)
 
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
 	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
@@ -676,86 +676,16 @@ stop-compose:
 	docker compose rm
 
 # ---------------------------------------------------------------------------
-# Artifact Registry push configuration.
-#
-# Supply AR_PROJECT and AR_LOCATION explicitly for the destination deployment.
-# Registry URLs are derived from these values and AR_PREFIX.
-# ---------------------------------------------------------------------------
-
-AR_PROJECT ?=
-AR_LOCATION ?=
-AR_PREFIX   ?= $(AR_PROJECT)
-
-DOCKER_REGISTRY := $(AR_LOCATION)-docker.pkg.dev/$(AR_PROJECT)/$(AR_PREFIX)-docker
-HELM_REGISTRY   := oci://$(AR_LOCATION)-docker.pkg.dev/$(AR_PROJECT)/$(AR_PREFIX)-helm
-
-# ---------------------------------------------------------------------------
-# Push — developer pushes of built artifacts to Artifact Registry, and the load
-# of a release candidate. Each reads what it pushes from
-# manifests/release-components.json, and pushes under the revision GIT_SUFFIX
-# names. A release candidate is loaded by load-candidate, never by the others.
-#
-# Prerequisites:
-#   make build             — Docker images, and the market binary, built locally
-#   make build-dev         — additionally required before push-dev-images
-#
-# Targets can be run individually or all at once via push-runtime-artifacts.
-# ---------------------------------------------------------------------------
-
-ARTIFACT_COMMAND = python3 scripts/publish_artifacts.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" --prefix "$(AR_PREFIX)"
-
-.PHONY: _require-ar-project test-domains dist-domains push-dev-images push-charts push-cli build-candidate load-candidate
-_require-ar-project:
-	@$(ARTIFACT_COMMAND) check
-
-push-runtime-artifacts: push-images push-charts push-cli
-
-push-images: _require-ar-project ## Push the declared images under their revision and bare tags
-	$(ARTIFACT_COMMAND) images --registry "$(DOCKER_REGISTRY)" --suffix "$(GIT_SUFFIX)"
-
-push-dev-images: _require-ar-project ## Push the declared development images under their revision and bare tags
-	$(ARTIFACT_COMMAND) images --development --registry "$(DOCKER_REGISTRY)" --suffix "$(GIT_SUFFIX)"
-
-push-charts: _require-ar-project dist-helm ## Push the declared chart's package
-	$(ARTIFACT_COMMAND) chart --registry "$(HELM_REGISTRY)" --dist-dir "$(DIST_DIR)"
-
-push-cli: _require-ar-project ## Upload the declared binaries under the revision
-	$(ARTIFACT_COMMAND) binaries --suffix "$(GIT_SUFFIX)"
-
-# Everything a load stores but its wheels and the chart's package, built from the
-# wheelhouse already in .dist: the market binary, and every release and development
-# image under its revision tag, or under IMAGE_SUFFIX where it is set, as a load's
-# build sets it. It builds no wheels, so the load that runs it stores the wheelhouse
-# these were built from, and packs no chart, which a load packs itself.
-build-candidate: ## Build the market binary and the release and development images from .dist, building no wheels
-	$(MAKE) build-market-binary
-	$(MAKE) -j4 build-registry build-storefront build-bare-metal-storefront build-provisioning build-frp-grant-admission
-	$(MAKE) build-dev-env
-	$(MAKE) build-test-image
-
-# Load HEAD as a release candidate (scripts/load_candidate.py): build the
-# wheelhouse once and check its versions, build everything else from it, refuse
-# unless every image built from a wheelhouse was built from that one, then replace
-# the revision's stored wheels, chart package and binary and push every declared
-# image and development image under the revision. The candidate store is the
-# generic repository AR_GENERIC names, $(AR_PREFIX)-cli unless set, provisioned
-# outside this repository; it holds the wheels, the chart package and the binary.
-AR_GENERIC ?= $(AR_PREFIX)-cli
-load-candidate: _require-ar-project ## Load HEAD as a release candidate: store every declared component under its revision
-	python3 scripts/load_candidate.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
-		--prefix "$(AR_PREFIX)" --docker-registry "$(DOCKER_REGISTRY)" --revision "$(GIT_SUFFIX)" \
-		--generic-repository "$(AR_GENERIC)"
-
-# ---------------------------------------------------------------------------
 # The load (scripts/load.py): one build of the tree, stored in one environment's
-# stores, one per kind of artifact. load-build builds everything once and writes
-# nothing remote: the wheelhouse, the chart packed by the packing image
-# HELM_PACK_IMAGE=<ref>@sha256:<digest>, the version check over both, and the
-# binary and every declared image and development image from that wheelhouse; it
-# writes the build record, .dist/build-record.json, holding each artifact's identity
-# and the destination below, defaults applied. Each stage then pushes only what
-# the record names to its one store, refusing, uploading nothing, a tree or a
-# destination other than the record's:
+# stores, one per kind of artifact, and described by its inventory. make load runs
+# its six steps in order and stops at the first that refuses:
+#   load-build   — builds everything once and writes nothing remote: the
+#                  wheelhouse, the chart packed by the packing image
+#                  HELM_PACK_IMAGE=<ref>@sha256:<digest>, the version check over
+#                  both, and the binary and every declared image and development
+#                  image from that wheelhouse (build-declared); it writes the build
+#                  record, .dist/build-record.json, holding each artifact's identity
+#                  and the destination below, defaults applied
 #   load-wheels  — $(AR_PREFIX)-wheels, each wheel as package <distribution>,
 #                  version <rev9>[-dirty]
 #   load-images  — $(AR_PREFIX)-docker, each image as arkhai:<name>-<rev9>[-dirty]
@@ -763,14 +693,45 @@ load-candidate: _require-ar-project ## Load HEAD as a release candidate: store e
 #   load-charts  — $(AR_PREFIX)-helm, the chart at its version, or its dirty one
 #   load-cli     — $(AR_PREFIX)-cli, the binary as package market, version
 #                  <rev9>[-dirty]
-# AR_PROJECT and AR_LOCATION are required; INVENTORY_BUCKET, where the build's
-# inventory goes, defaults to $(AR_PROJECT)-inventories.
+#   inventory    — INVENTORY_BUCKET, the build's layout-2 inventory, written once as
+#                  inventories/simple-compute-market/sha256-<hex>.cdx.json
+# Each stage and inventory reads the record, refusing, writing nothing, a tree or a
+# destination other than the record's; inventory refuses until every artifact the
+# record names is pushed. make load's and inventory's standard output is the one
+# line OK: simple-compute-market inventory sha256:<hex>; everything else goes to
+# standard error. AR_PROJECT and AR_LOCATION are required; AR_PREFIX defaults to
+# AR_PROJECT, and INVENTORY_BUCKET to $(AR_PROJECT)-inventories.
 # ---------------------------------------------------------------------------
-INVENTORY_BUCKET ?= $(AR_PROJECT)-inventories
+AR_PROJECT ?=
+AR_LOCATION ?=
+AR_PREFIX   ?= $(AR_PROJECT)
+# With no AR_PROJECT the bucket has no default, so a bare run names INVENTORY_BUCKET
+# as required beside AR_PROJECT and AR_LOCATION.
+INVENTORY_BUCKET ?= $(if $(AR_PROJECT),$(AR_PROJECT)-inventories)
 LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
 	--prefix "$(AR_PREFIX)" --inventory-bucket "$(INVENTORY_BUCKET)"
 
-.PHONY: load-build load-wheels load-images load-charts load-cli
+.PHONY: test-domains dist-domains build-declared load load-build load-wheels load-images load-charts load-cli inventory
+
+# Everything a load stores but its wheels and the chart's package, built from the
+# wheelhouse already in .dist: the market binary, and every release and development
+# image, each under IMAGE_SUFFIX where it is set, as a load's build sets it. It builds
+# no wheels, so the load that runs it stores the wheelhouse these were built from,
+# and packs no chart, which a load packs itself.
+build-declared: ## Build the market binary and the release and development images from .dist, building no wheels
+	$(MAKE) build-market-binary
+	$(MAKE) -j4 build-registry build-storefront build-bare-metal-storefront build-provisioning build-frp-grant-admission
+	$(MAKE) build-dev-env
+	$(MAKE) build-test-image
+
+load: ## Load the tree into AR_PROJECT and AR_LOCATION, packing the chart with HELM_PACK_IMAGE=<ref>@sha256:<digest>: build once, store each kind in its store, store the inventory; prints its digest on one OK: line
+	@$(MAKE) load-build
+	@$(MAKE) load-wheels
+	@$(MAKE) load-images
+	@$(MAKE) load-charts
+	@$(MAKE) load-cli
+	@$(MAKE) inventory
+
 load-build: ## Build the tree once for a load into AR_PROJECT and AR_LOCATION, packing the chart with HELM_PACK_IMAGE=<ref>@sha256:<digest>, and write its build record; writes nothing remote
 	@$(LOAD_COMMAND) build --pack-image "$(HELM_PACK_IMAGE)"
 
@@ -785,6 +746,9 @@ load-charts: ## Push the recorded build's chart package to <prefix>-helm
 
 load-cli: ## Push the recorded build's binary to <prefix>-cli under its revision
 	@$(LOAD_COMMAND) cli
+
+inventory: ## Store the recorded build's inventory in INVENTORY_BUCKET once every artifact is pushed, and print its digest on one OK: line
+	@$(LOAD_COMMAND) inventory
 
 # Reviw and agent targets
 

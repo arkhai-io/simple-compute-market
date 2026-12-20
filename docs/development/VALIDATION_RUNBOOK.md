@@ -741,19 +741,17 @@ TOML
 )
 ```
 
-Build and push the runtime artifacts after Artifact Registry exists:
+Load the build once Artifact Registry and the inventory bucket exist:
 
 ```bash
 cd "$APP_REPO"
 
-make build-dev
-make push-runtime-artifacts AR_PROJECT="$GCP_PROJECT" HELM_PACK_IMAGE="$HELM_PACK_IMAGE"
-make push-dev-images AR_PROJECT="$GCP_PROJECT"
+make load AR_PROJECT="$GCP_PROJECT" AR_LOCATION="$REGION" HELM_PACK_IMAGE="$HELM_PACK_IMAGE"
 ```
 
-`push-runtime-artifacts` packs the chart before pushing it, only with the packing
-image `HELM_PACK_IMAGE` names by its digest, which the deployer supplies
-([`package-versions.md`, "The version check"](../guidance/repository/package-versions.md#the-version-check)).
+Its one line of output names the build's inventory by its digest. What it stores, and
+where, its parameters and the packing image the deployer supplies are
+[the release handbook, "Loading a release candidate"](../release-handbook.md#loading-a-release-candidate).
 
 ## 20. Kubernetes App Bootstrap In Mock Mode
 

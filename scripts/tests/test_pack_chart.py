@@ -197,22 +197,12 @@ def _make_n(*arguments: str) -> list[str]:
                           env=environment).stdout.splitlines()
 
 
-@pytest.mark.parametrize("target", ["pack-chart", "dist-helm"])
-def test_the_chart_targets_pack_through_the_script(target: str) -> None:
-    assert _make_n(target, f"HELM_PACK_IMAGE={IMAGE}") == [
+def test_the_chart_target_packs_through_the_script() -> None:
+    assert _make_n("pack-chart", f"HELM_PACK_IMAGE={IMAGE}") == [
         f'python3 scripts/pack_chart.py --image "{IMAGE}" --dist-dir "{REPO_ROOT}/.dist"']
 
 
 _HELM_PACKAGE = re.compile(r"\bhelm\s+package\b")
-
-
-@pytest.mark.parametrize("target", ["pack-chart", "dist-helm", "push-charts"])
-def test_no_target_packing_the_chart_runs_a_host_helm_package(target: str) -> None:
-    commands = _make_n(target, f"HELM_PACK_IMAGE={IMAGE}", "AR_PROJECT=project",
-                       "AR_LOCATION=location")
-
-    assert any("scripts/pack_chart.py" in line for line in commands)
-    assert [line for line in commands if _HELM_PACKAGE.search(line)] == []
 
 
 def test_no_root_recipe_names_a_host_helm_package() -> None:

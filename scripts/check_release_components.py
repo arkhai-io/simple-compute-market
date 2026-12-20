@@ -10,9 +10,9 @@ the only list of what a marketplace release comprises and of the development
 images its validation runs. A workflow, a publish target or a lane target that
 names a declared distribution, image, development image, the chart or the binary
 is refused, naming the file, the target and what it named. A publish target is a
-Make target named `push-*`, `publish-*`, `clobber-*` or `load-candidate`, the
-load's build `load-build` or one of its stages, `load-wheels`, `load-images`,
-`load-charts` and `load-cli`, or one whose recipe runs an uploader. A lane target
+Make target named `push-*`, `publish-*` or `clobber-*`; the load, `load`, its build
+`load-build`, its stages `load-wheels`, `load-images`, `load-charts` and `load-cli`,
+and its `inventory`; or one whose recipe runs an uploader. A lane target
 is one named `test-e2e*`, `build-e2e*` or `pull-release-images`. Make variables a
 rule references are read as part of it, so a list moved into a variable is still
 found. A target that needs a list reads the declaration instead
@@ -87,11 +87,11 @@ _BUILD_PUSH_ACTION = re.compile(r"docker/build-push-action")
 _PUSH = re.compile(r"^\s*push\s*:\s*(?!['\"]?false['\"]?\s*$)(\S.*?)\s*$", re.MULTILINE)
 
 _UPLOADER = re.compile(
-    r"publish_artifacts\.py|load_candidate\.py|(?<![\w-])load\.py|\bdocker\s+push\b"
+    r"(?<![\w-])load\.py|\bdocker\s+push\b"
     r"|\bhelm\s+push\b|\bgcloud\s+artifacts\b|\buv\s+publish\b|\btwine\s+upload\b"
-    r"|\bnpm\s+publish\b")
+    r"|\bnpm\s+publish\b|\bgcloud\s+storage\s+cp\b|\bgsutil\b")
 _PUBLISH_TARGET = re.compile(
-    r"^(push|publish|clobber)-|^load-candidate$|^load-(build|wheels|images|charts|cli)$")
+    r"^(push|publish|clobber)-|^load(-(build|wheels|images|charts|cli))?$|^inventory$")
 _LANE_TARGET = re.compile(r"^(test-e2e|build-e2e)|^pull-release-images$")
 _RULE = re.compile(r"^([^\s#:=][^#:=]*?)\s*:(?![=:])(.*)$")
 _VARIABLE = re.compile(

@@ -1,21 +1,30 @@
 """A load's stages, `scripts/load.py wheels|images|charts|cli`: what each pushes, to
-which store, and what it refuses.
+which store, and what it refuses; and `make load`, which runs the build, the stages
+and the inventory in order.
 
 Every process goes through the script's `run` seam, answered by
 `load_fixtures.Processes` over a synthetic tree, whose store keeps what the stages
 upload and delete. Each test builds first, as `make load-build` does, then runs the
-stages it is about.
+stages it is about. `make load`'s own cases read its recipe by a Makefile dry run,
+and run it once with each step's command replaced, to show what Make itself adds to
+its output.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from load import RECORD, main
+from release_bom import parse
+from release_components import REPO_ROOT
 from load_fixtures import (
     CHART_NAME,
     CHART_VERSION,
@@ -410,3 +419,130 @@ def test_a_stage_reports_on_standard_error_alone(
     out, err = capsys.readouterr()
     assert out == ""
     assert err == f"load-{stage}: pushed the build's {stage} and recorded them in {RECORD}\n"
+
+
+LOAD_STEPS = ("build", "wheels", "images", "charts", "cli", "inventory")
+# The parameters of a load, and none from the environment a developer exported.
+PARAMETERS = ("AR_PROJECT=project", "AR_LOCATION=region", "AR_PREFIX=prefix",
+              "INVENTORY_BUCKET=bucket", f"HELM_PACK_IMAGE={IMAGE}")
+
+
+def _make_environment() -> dict[str, str]:
+    # A make running these tests passes its variables down, and a developer who
+    # loads may have exported the destination.
+    return {key: value for key, value in os.environ.items()
+            if key not in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL", "AR_PROJECT",
+                           "AR_LOCATION", "AR_PREFIX", "INVENTORY_BUCKET", "HELM_PACK_IMAGE")}
+
+
+def _load_commands() -> list[list[str]]:
+    """The `scripts/load.py` command lines `make load` runs, in order, read by a
+    Makefile dry run, which runs each `$(MAKE)` step and prints its recipe."""
+    printed = subprocess.run(["make", "-n", "--no-print-directory", "load", *PARAMETERS],
+                             cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+                             env=_make_environment()).stdout
+    return [shlex.split(line) for line in printed.replace("\\\n", " ").splitlines()
+            if "scripts/load.py" in line]
+
+
+def test_make_load_runs_the_build_its_four_stages_and_the_inventory_in_order() -> None:
+    commands = _load_commands()
+
+    assert [words[10] for words in commands] == list(LOAD_STEPS)
+    assert all(words[:10] == ["python3", "scripts/load.py", "--project", "project",
+                              "--location", "region", "--prefix", "prefix",
+                              "--inventory-bucket", "bucket"] for words in commands)
+    assert commands[0][11:] == ["--pack-image", IMAGE]
+
+
+def test_the_loads_steps_print_the_inventorys_digest_alone_on_standard_output(
+        root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Each command line `make load` runs, run in order through the runner seam: the
+    one line on standard output names the stored inventory's digest, and every
+    step's report is on standard error."""
+    processes = Processes(root)
+    for words in _load_commands():
+        assert main(words[2:], run=processes, root=root, ignored=no_ignored) == 0
+
+    out, err = capsys.readouterr()
+    (name, data), = processes.objects.items()
+    digest = hashlib.sha256(data).hexdigest()
+    assert out == f"OK: simple-compute-market inventory sha256:{digest}\n"
+    assert name.endswith(f"/sha256-{digest}.cdx.json")
+    assert [line.split(":", 1)[0] for line in err.splitlines()
+            if not line.startswith("Copying file://")] == [
+        "load-build", "load-wheels", "load-images", "load-charts", "load-cli", "inventory"]
+    record = _record(root)
+    bom = parse(data, source="the inventory")
+    identities = {component.bom_ref: component.identity for component in bom.components}
+    assert identities == {
+        **{f"wheel/{dist}": record["wheels"][dist]["sha256"] for dist in WHEELS},
+        **{f"image/{name}": digest for name, digest in record["pushed"]["images"].items()},
+        **{f"dev-image/{name}": digest
+           for name, digest in record["pushed"]["development-images"].items()},
+        f"chart/{CHART_NAME}": record["chart"]["sha256"],
+        "binary/market": record["binaries"]["market"]}
+
+
+STEP_STAND_IN = """\
+import os, sys
+step = sys.argv[sys.argv.index("--inventory-bucket") + 2]
+with open(os.environ["STEPS_LOG"], "a", encoding="utf-8") as log:
+    log.write(step + "\\n")
+print(f"{step}: its progress", file=sys.stderr)
+if step == os.environ.get("REFUSING_STEP"):
+    print(f"{step}: refused", file=sys.stderr)
+    sys.exit(1)
+if step == "inventory":
+    print("OK: simple-compute-market inventory sha256:" + "a" * 64)
+"""
+
+
+def _run_load(tmp_path: Path, refusing: str = "", parent: bool = False
+              ) -> tuple[subprocess.CompletedProcess, list[str]]:
+    """`make load` itself, each step's command replaced by a stand-in that logs its
+    step and prints as the step does, so what Make adds to the output shows. It runs
+    in this checkout, so a dry run first shows that every command it would run is
+    the stand-in's: were the steps to stop reading `LOAD_COMMAND`, it runs nothing."""
+    stand_in = tmp_path / "step.py"
+    stand_in.write_text(STEP_STAND_IN, encoding="utf-8")
+    log = tmp_path / "steps.log"
+    environment = {**_make_environment(), "STEPS_LOG": str(log), "REFUSING_STEP": refusing}
+    if parent:
+        environment["MAKELEVEL"] = "1"
+    command = ["make", "load", *PARAMETERS,
+               f"LOAD_COMMAND={sys.executable} {stand_in} --inventory-bucket $(INVENTORY_BUCKET)"]
+    planned = subprocess.run([command[0], "-n", "--no-print-directory", *command[1:]],
+                             cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+                             env=environment).stdout.splitlines()
+    # A dry run prints each `$(MAKE)` step's own command beside the recipes it runs.
+    recipes = [line for line in planned if not line.startswith(("make load-", "make inventory"))]
+    assert len(recipes) == len(LOAD_STEPS) and all(
+        line.startswith(f"{sys.executable} {stand_in} ") for line in recipes), planned
+    completed = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True,
+                               env=environment)
+    steps = log.read_text(encoding="utf-8").split() if log.exists() else []
+    return completed, steps
+
+
+@pytest.mark.parametrize("parent", [False, True], ids=["alone", "under-a-parent-make"])
+def test_make_load_prints_one_line_on_standard_output_and_the_rest_on_standard_error(
+        tmp_path: Path, parent: bool) -> None:
+    completed, steps = _run_load(tmp_path, parent=parent)
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == "OK: simple-compute-market inventory sha256:" + "a" * 64 + "\n"
+    assert steps == list(LOAD_STEPS)
+    assert [line for line in completed.stderr.splitlines()] == [
+        f"{step}: its progress" for step in LOAD_STEPS]
+
+
+@pytest.mark.parametrize("refusing", ["build", "images", "inventory"])
+def test_make_load_stops_non_zero_at_the_first_step_that_refuses(
+        tmp_path: Path, refusing: str) -> None:
+    completed, steps = _run_load(tmp_path, refusing=refusing)
+
+    assert completed.returncode != 0
+    assert completed.stdout == ""
+    assert steps == list(LOAD_STEPS[:LOAD_STEPS.index(refusing) + 1])
+    assert f"{refusing}: refused" in completed.stderr

@@ -1,7 +1,7 @@
 ## Why
 
 A load does not yet describe the build it made. `make load-candidate`
-(`scripts/load_candidate.py`) builds the release's images, development images, wheels, chart
+(`load_candidate.py`) builds the release's images, development images, wheels, chart
 and `market` binary, and stores them in an environment's registries. It ends with one line,
 `OK: release candidate <rev9> is loaded.`, which names no digest. A deployer must then read
 digests back from tags. Tags a later load may move, since a load overwrites.

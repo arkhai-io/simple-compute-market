@@ -165,7 +165,8 @@ file added under `helm/` is packaged unless `.helmignore` names it, and so is an
 file Git does not ignore, as an edit of the tree is.
 
 The chart is packed only by the declared packing build. `make pack-chart
-HELM_PACK_IMAGE=<ref>@sha256:<digest>`, which `make dist-helm` runs, packs it by
+HELM_PACK_IMAGE=<ref>@sha256:<digest>`, a developer's packing, and the load's build
+(`make load-build`) each pack it by
 `docker run` of the packing image the deployer supplies, through the build-inventory
 wheel's packing contract
 ([`tools/build-inventory/README.md`, "The packing contract"](../../../tools/build-inventory/README.md#the-packing-contract)).
@@ -186,7 +187,7 @@ and `tests.yml`'s `azure/setup-helm` version together; a test holds them equal.
 
 The check guards the versions recorded releases name. It is not a complete guard
 against PyPI, whose history includes versions no record names. The complete guard is
-the deployment's PyPI read
+the deployer's PyPI read
 ([the release handbook, "The deployment's part"](../../release-handbook.md#the-deployments-part));
 this repository reads no package registry, so its checks stay offline and
 deterministic.

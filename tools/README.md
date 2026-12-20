@@ -160,8 +160,8 @@ specification.
   `make test-frp-grant-admission-frp` and `make test-frp-grant-admission-floor`
   run the other two, which the Tests workflow's `frp · real-frp gate` job runs.
 - `make build-frp-grant-admission`, part of `make build`, builds its image from
-  its own directory as `arkhai:frp-grant-admission`, which `make push-images`
-  pushes.
+  its own directory as `arkhai:frp-grant-admission`, which a load (`make load`)
+  builds under its revision name and stores.
 
 ### `injected-time/`
 

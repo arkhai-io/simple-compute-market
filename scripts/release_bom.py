@@ -48,18 +48,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "build-in
 # The wheel's names the scripts use, re-exported so that each reaches the wheel
 # through this module's path entry.
 from build_inventory import (  # noqa: E402
+    Binary,
     Bom,
     BomRefused,
+    Chart,
     ChartPackage,
     Component,
     Ignored,
+    Image,
     Names,
     PackageRefused,
     PackingBuild,
     PackingRefused,
     Profile,
+    Wheel,
     check_image,
     read_chart_package,
+    write_inventory,
 )
 from build_inventory import parse as parse_layout_2  # noqa: E402
 from build_inventory.git import ignored_under  # noqa: E402
@@ -67,10 +72,11 @@ from build_inventory.packing import Runner, pack  # noqa: E402
 from build_inventory.packing import run as run_command  # noqa: E402
 
 __all__ = [
-    "LAYOUTS", "PATH", "PROFILE", "PUBLIC_VCS_URL", "SEMVER", "Bom", "BomError", "BomRefused",
-    "ChartPackage", "Component", "Ignored", "Names", "PackageRefused", "PackingBuild",
-    "PackingRefused", "Runner", "check_image", "content_digest", "dirhash", "files_digest",
-    "ignored_under", "pack", "parse", "read_chart_package", "run_command",
+    "LAYOUTS", "PATH", "PROFILE", "PUBLIC_VCS_URL", "SEMVER", "Binary", "Bom", "BomError",
+    "BomRefused", "Chart", "ChartPackage", "Component", "Ignored", "Image", "Names",
+    "PackageRefused", "PackingBuild", "PackingRefused", "Runner", "Wheel", "check_image",
+    "content_digest", "dirhash", "files_digest", "ignored_under", "pack", "parse",
+    "read_chart_package", "run_command", "write_inventory",
 ]
 
 PATH = "manifests/release-bom.cdx.json"

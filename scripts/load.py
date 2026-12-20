@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
-"""Load one build into one environment's stores: build it once, then push each kind.
+"""Load one build into one environment's stores: build it once, push each kind, and
+store its inventory.
 
-A load puts a build's artifacts into the stores named for each kind of artifact and
-deploys nothing (`docs/guidance/engineering/releasing.md`, "A load makes a build
-deployable and deploys nothing"). Its steps are this script's, each a root target:
+A load puts a build's artifacts into the stores named for each kind of artifact,
+stores the build's inventory beside them, and deploys nothing
+(`docs/guidance/engineering/releasing.md`, "A load makes a build deployable and
+deploys nothing"). Its steps are this script's, each a root target, and `make load`
+runs them in order:
 
 - `build` (`make load-build`) writes nothing remote. It builds the wheelhouse once
   (`make dist`), packs the chart through the build-inventory wheel's packing
   contract, runs the version check over the wheelhouse and that package
   (`make check-release-versions PACKAGE=`) whether or not the tree is committed,
   and builds the binary and every declared image and development image from the
-  wheelhouse (`make build-candidate`). It refuses an image labelled with another
+  wheelhouse (`make build-declared`). It refuses an image labelled with another
   wheelhouse's digest, then writes the build record, `.dist/build-record.json`.
 - `wheels`, `images`, `charts` and `cli` (`make load-wheels`, and so on) each push
   only what the record names, to the one store for its kind, and add what they
   pushed to the record's `pushed`.
+- `inventory` (`make inventory`) writes the build's layout-2 inventory from the
+  record alone, through the wheel's writer, once every artifact the record names
+  is pushed, and stores it once in the inventory bucket under the SHA-256 of its
+  bytes. It prints that digest on standard output, the one line a load prints
+  there.
 
 The record binds every stage to one build and one destination. It holds the source
 revision, whether the tree was uncommitted, the destination as the build resolved
@@ -24,7 +32,8 @@ when there is no record, when HEAD or the tree's dirty state is not the record's
 when a local artifact's identity is not the recorded one, or when a destination
 parameter is missing or is not the record's, naming the parameter and both values:
 loading elsewhere is a new build, since only promotion moves a build between
-environments.
+environments. The inventory step is bound the same way, so an inventory describes
+one complete load of one build into one environment.
 
 A tree is uncommitted when `git status --porcelain --untracked-files=all` prints
 anything, since `helm package` and Docker's build contexts take an untracked file
@@ -40,10 +49,13 @@ file its version holds, so the wheel and binary stages delete their own revision
 version of each package they write before uploading, and no other. A later load of
 a revision therefore replaces its binary, which does not rebuild to the same bytes,
 and an uncommitted build's changed wheels; its images and chart stay in their OCI
-stores, retrievable by digest, though their tags move.
+stores, retrievable by digest, though their tags move. An inventory is never
+amended: it is written only where no object holds its name, and a name already
+held is accepted only when the object there hashes to it.
 
 Every command's output goes to standard error, as does each step's report, so a
-caller composing the steps owns standard output.
+caller composing the steps owns standard output apart from the inventory step's one
+`OK:` line.
 """
 
 from __future__ import annotations
@@ -61,17 +73,24 @@ from pathlib import Path
 from typing import Any
 
 from release_bom import (
+    PROFILE,
+    BomRefused,
+    Chart,
     ChartPackage,
     Ignored,
     Names,
     PackageRefused,
     PackingBuild,
     PackingRefused,
+    Wheel,
     check_image,
     ignored_under,
     pack,
     read_chart_package,
+    write_inventory,
 )
+from release_bom import Binary as BinaryArtifact
+from release_bom import Image as ImageArtifact
 from release_components import (
     DECLARATION_PATH,
     REPO_ROOT,
@@ -88,6 +107,12 @@ Run = Callable[..., subprocess.CompletedProcess]
 
 RECORD = ".dist/build-record.json"
 PACKING_BUILD = "helm-build.json"
+# The target building the binary and every declared image from the wheelhouse.
+BUILDS = "build-declared"
+# Where the inventory bucket holds this repository's inventories, each named for the
+# SHA-256 of its bytes.
+INVENTORIES = "inventories/simple-compute-market"
+CONTENT_TYPE = "application/vnd.cyclonedx+json"
 # The repository every image is named in, locally and in a store.
 REPOSITORY = "arkhai"
 # Each destination field, as the record names it and as the Makefile takes it.
@@ -235,7 +260,7 @@ def build(destination: Destination, pack_image: str, root: Path = REPO_ROOT,
     for declared in images.values():
         for image in declared:
             _untag(local_tag(image, names), run)
-    _make("build-candidate", run, root, f"IMAGE_SUFFIX=-{names.revision}")
+    _make(BUILDS, run, root, f"IMAGE_SUFFIX=-{names.revision}")
 
     problems: list[str] = []
     now = wheelhouse_digest(root, dist_dir)
@@ -506,6 +531,133 @@ def load_cli(destination: Destination, root: Path = REPO_ROOT,
     return record
 
 
+def _wheel_version(dist: str, file_name: str) -> str:
+    """A wheel's version, the second field of its file name, which the binary
+    distribution format separates by `-` and no field of which holds one."""
+    fields = file_name.removesuffix(".whl").split("-")
+    if len(fields) < 5:
+        raise LoadRefused(f"the build record's wheel {dist}, {file_name}, is not named as "
+                          "a wheel is")
+    return fields[1]
+
+
+def _chart_version(chart: dict[str, Any], names: Names) -> str:
+    """The version the chart's `Chart.yaml` states, from the version it was packed
+    at, which for an uncommitted build carries the dirty suffix the writer adds."""
+    packed = chart["version"]
+    stated = packed.removesuffix(names.chart_version("")) if names.uncommitted else packed
+    if not stated or names.chart_version(stated) != packed:
+        raise LoadRefused(f"the build record's chart {chart['name']} is packed at {packed}, "
+                          "which is not the version this build names it")
+    return stated
+
+
+def inventory_components(record: dict[str, Any], names: Names) -> list[Any]:
+    """The artifacts the inventory lists, from the record alone: each wheel, the
+    chart and each binary by the SHA-256 its stage pushed, and each image and
+    development image by the manifest digest its push gave it. Every artifact the
+    record names must be pushed, so that an inventory describes a complete load;
+    each one not pushed is named."""
+    pushed = record["pushed"]
+    problems: list[str] = []
+
+    def held(key: str, name: str, recorded: str | None, stage: str) -> str | None:
+        digest = (pushed.get(key) or {}).get(name)
+        if digest is None:
+            problems.append(f"{name} has no pushed digest in the build record; run make {stage}")
+            return None
+        if recorded is not None and digest != recorded:
+            problems.append(f"{name} was pushed as {digest}, and the build record's is "
+                            f"{recorded}; run make {stage}")
+            return None
+        return str(digest)
+
+    components: list[Any] = []
+    for dist, wheel in record["wheels"].items():
+        if (sha256 := held("wheels", dist, wheel["sha256"], "load-wheels")) is not None:
+            components.append(Wheel(dist, version=_wheel_version(dist, wheel["file"]),
+                                    file_name=wheel["file"], sha256=sha256))
+    for key, development in (("images", False), ("development-images", True)):
+        for name in record[key]:
+            if (digest := held(key, name, None, "load-images")) is not None:
+                components.append(ImageArtifact(name, digest=digest, development=development))
+    chart = record["chart"]
+    if pushed.get("chart") is None:
+        problems.append(f"the chart {chart['name']} has no pushed digest in the build "
+                        "record; run make load-charts")
+    elif pushed["chart"] != chart["sha256"]:
+        problems.append(f"the chart {chart['name']} was pushed as {pushed['chart']}, and the "
+                        f"build record's is {chart['sha256']}; run make load-charts")
+    else:
+        components.append(Chart(chart["name"], version=_chart_version(chart, names),
+                                sha256=chart["sha256"]))
+    # The binary is built for the profile's one platform (`make build-market-binary`).
+    (platform,) = PROFILE.platforms
+    for name, sha256 in record["binaries"].items():
+        if (digest := held("binaries", name, sha256, "load-cli")) is not None:
+            components.append(BinaryArtifact(name, sha256=digest, platform=platform))
+    if problems:
+        raise LoadRefused("wrote no inventory:\n"
+                          + "\n".join(f"  {line}" for line in problems))
+    return components
+
+
+def _gcloud_account(run: Run) -> str:
+    """The account gcloud writes as, read at run time and written nowhere but the
+    object's metadata."""
+    reported = run(["gcloud", "config", "get-value", "account"], capture_output=True,
+                   text=True)
+    account = reported.stdout.strip() if reported.returncode == 0 else ""
+    if not account:
+        raise LoadRefused("wrote no inventory: gcloud reports no account to write as"
+                          + (f": {reported.stderr.strip()}" if reported.stderr.strip() else ""))
+    return account
+
+
+def inventory(destination: Destination, root: Path = REPO_ROOT,
+              run: Run = subprocess.run) -> tuple[str, bool]:
+    """Store the build's inventory in the inventory bucket, returning its SHA-256 and
+    whether this run stored it, rather than finding it stored by an earlier one.
+
+    The bytes hashed are the bytes uploaded: the writer's output is written once to
+    a file and that file is the upload's source. The upload is conditional on no
+    object holding the name, so an inventory is never amended. Any failed upload is
+    judged by reading the object back, never by gcloud's wording, which goes to
+    standard error as gcloud writes it: a name already held by the same bytes is the
+    same inventory, stored by an earlier run."""
+    record, names = bound_record(destination, root, run)
+    data = write_inventory(PROFILE, source_revision=names.source_revision,
+                           uncommitted=names.uncommitted,
+                           components=inventory_components(record, names))
+    digest = hashlib.sha256(data).hexdigest()
+    metadata = {"arrived-by": "load", "principal": _gcloud_account(run),
+                "tool-revision": names.source_revision}
+    # gcloud reads the metadata as one comma-separated list of key=value pairs.
+    commas = [f"the metadata {key}={value!r} holds a comma" for key, value in metadata.items()
+              if "," in value]
+    if commas:
+        raise LoadRefused("wrote no inventory:\n" + "\n".join(f"  {line}" for line in commas))
+    target = f"gs://{destination.inventory_bucket}/{INVENTORIES}/sha256-{digest}.cdx.json"
+    dist_dir = root / ".dist"
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dist_dir) as scratch:
+        source = Path(scratch) / f"sha256-{digest}.cdx.json"
+        source.write_bytes(data)
+        copied = run(["gcloud", "storage", "cp", str(source), target, "--if-generation-match=0",
+                      f"--content-type={CONTENT_TYPE}",
+                      "--custom-metadata=" + ",".join(f"{key}={value}"
+                                                      for key, value in metadata.items())],
+                     stdout=sys.stderr)
+    if copied.returncode != 0:
+        held = run(["gcloud", "storage", "cat", target], capture_output=True)
+        if held.returncode != 0 or hashlib.sha256(held.stdout).hexdigest() != digest:
+            reason = (f"the object there hashes to {hashlib.sha256(held.stdout).hexdigest()}"
+                      if held.returncode == 0 else "no object there could be read back")
+            raise LoadRefused(f"could not store the inventory as {target}, and {reason}; "
+                              "gcloud's own report is above")
+    return digest, copied.returncode == 0
+
+
 STAGES = {"wheels": load_wheels, "images": load_images, "charts": load_charts,
           "cli": load_cli}
 
@@ -521,11 +673,20 @@ def main(argv: list[str] | None = None, run: Run = subprocess.run, root: Path = 
                        help="the packing image, <ref>@sha256:<digest> (HELM_PACK_IMAGE)")
     for stage in STAGES:
         steps.add_parser(stage, help=f"push the build's {stage} to their store")
+    steps.add_parser("inventory", help="store the build's inventory once every artifact is "
+                                       "pushed, and print its digest")
     arguments = parser.parse_args(argv)
     destination = Destination(arguments.project, arguments.location, arguments.prefix,
                               arguments.inventory_bucket)
-    step = f"load-{arguments.step}"
+    step = "inventory" if arguments.step == "inventory" else f"load-{arguments.step}"
     try:
+        if arguments.step == "inventory":
+            digest, stored = inventory(destination, root, run)
+            print(f"{step}: " + ("stored the build's inventory in" if stored else
+                                 "found the build's inventory, these bytes, already in")
+                  + f" {destination.inventory_bucket}", file=sys.stderr)
+            print(f"OK: simple-compute-market inventory sha256:{digest}")
+            return 0
         if arguments.step == "build":
             record = build(destination, arguments.pack_image, root, run, ignored)
             report = (f"built {Names(record['source-revision'], record['uncommitted']).revision}"
@@ -539,7 +700,7 @@ def main(argv: list[str] | None = None, run: Run = subprocess.run, root: Path = 
               file=sys.stderr)
         return 1
     except (LoadRefused, DeclarationError, MissingWheels, PackingRefused, PackageRefused,
-            OSError) as error:
+            BomRefused, OSError) as error:
         for line in str(error).splitlines():
             print(f"{step}: {line}", file=sys.stderr)
         return 1

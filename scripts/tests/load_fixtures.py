@@ -15,9 +15,11 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
+from load import BUILDS
 from wheelhouse_digest import LABEL, wheelhouse_digest
 
 SOURCE = "0123456ab" + "c" * 31
@@ -91,13 +93,18 @@ class Processes:
       `extra_member` stored beside `Chart.yaml` where it is set.
     - `make dist` writes the wheels, each to the same bytes on every build.
     - `make check-release-versions` fails when `version_refused` is set.
-    - `make build-candidate` writes the binary, whose bytes change with every build,
-      and gives each image a fresh id, labelled with the wheelhouse's digest where it
-      installs from the wheelhouse; `labels` overrides an image's labels by its local
-      name, and `on_build` runs after it.
+    - The build of the binary and the images (`load.BUILDS`) writes the binary, whose
+      bytes change with every build, and gives each image a fresh id, labelled with
+      the wheelhouse's digest where it installs from the wheelhouse; `labels`
+      overrides an image's labels by its local name, and `on_build` runs after it.
     - `untag_error`, where it is set, answers every removal of a local tag.
     - `stored` maps each (repository, package) the generic store holds to its
       versions; uploads add to it and deletes remove from it.
+    - `account` is what `gcloud config get-value account` prints. `objects` is the
+      inventory bucket, each object's bytes by its `gs://` name: a conditional copy
+      stores the source file's bytes as they are when it runs, and fails where the
+      name is held; `copied` lists each copy's bytes. A copy prints a progress line
+      on standard error, as gcloud does, unless its caller captures it.
     - `failing` makes every command starting with it fail.
     """
 
@@ -115,11 +122,21 @@ class Processes:
         self.images: dict[str, dict] = {}
         self.tags: dict[str, str] = {}
         self.stored: dict[tuple[str, str], set[str]] = {}
+        self.account = "operator@example.invalid"
+        self.objects: dict[str, bytes] = {}
+        self.copied: list[bytes] = []
         self.builds = 0
 
     def __call__(self, command: list[str], **kwargs) -> subprocess.CompletedProcess:
         command = [str(word) for word in command]
         self.commands.append(command)
+        if command[:3] == ["gcloud", "storage", "cp"]:
+            # gcloud reports a copy's progress on its standard error: the caller's,
+            # unless the caller captures it.
+            output = kwargs.get("stderr")
+            output = sys.stderr if output is None else output
+            if hasattr(output, "write"):
+                output.write(f"Copying file://{command[3]} to {command[4]}\n")
         result = self._answer(command)
         if kwargs.get("check") and result.returncode != 0:
             raise subprocess.CalledProcessError(result.returncode, command, result.stdout,
@@ -147,7 +164,7 @@ class Processes:
             return done()
         if command[:3] == [*MAKE, "check-release-versions"]:
             return done(code=1, stderr="refused") if self.version_refused else done("OK\n")
-        if command[:3] == [*MAKE, "build-candidate"]:
+        if command[:3] == [*MAKE, BUILDS]:
             return self._build(command, done)
         if command[:3] == ["docker", "image", "rm"] and self.untag_error:
             return done(code=1, stderr=self.untag_error)
@@ -174,10 +191,27 @@ class Processes:
             self.stored.get((flag(command, "repository"), flag(command, "package")),
                             set()).discard(command[4])
             return done()
+        if command[:4] == ["gcloud", "config", "get-value", "account"]:
+            return done(self.account + "\n")
+        if command[:3] == ["gcloud", "storage", "cp"]:
+            return self._copy(command, done)
+        if command[:3] == ["gcloud", "storage", "cat"]:
+            held = self.objects.get(command[3])
+            if held is None:
+                return subprocess.CompletedProcess(command, 1, b"", b"not found")
+            return subprocess.CompletedProcess(command, 0, held, b"")
         if command[:4] == ["gcloud", "artifacts", "generic", "upload"]:
             self.stored.setdefault((flag(command, "repository"), flag(command, "package")),
                                    set()).add(flag(command, "version"))
             return done()
+        return done()
+
+    def _copy(self, command: list[str], done) -> subprocess.CompletedProcess:
+        data = Path(command[3]).read_bytes()
+        self.copied.append(data)
+        if command[4] in self.objects and "--if-generation-match=0" in command:
+            return done(code=1, stderr="Precondition Failed")
+        self.objects[command[4]] = data
         return done()
 
     def _pack(self, command: list[str], done) -> subprocess.CompletedProcess:
@@ -242,7 +276,9 @@ class Processes:
         """Every command that writes to a store."""
         return [command for command in self.commands
                 if command[:2] in (["docker", "push"], ["helm", "push"])
-                or command[:1] == ["gcloud"] and "list" not in command]
+                or command[:1] == ["gcloud"] and "list" not in command
+                and command[:2] != ["gcloud", "config"]
+                and command[:3] != ["gcloud", "storage", "cat"]]
 
 
 def no_ignored(_chart_dir: Path):

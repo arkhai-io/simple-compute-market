@@ -6,17 +6,20 @@ tags: [repository, packaging, versioning, python]
 
 What a marketplace release of this repository comprises, which of its Python
 distributions are released, how they are named, what each depends on, and how a release
-is recorded. A marketplace release is the set of bytes a deployment validated, and
+is recorded. A marketplace release is the set of bytes a deployer validated, and
 nothing in the marketplace release components reaches a public channel but those bytes:
 this repository's continuous integration builds and tests and publishes nothing,
 merging to `dev` or `main` publishes nothing, and pushing a tag runs no publishing
 workflow. A public version is permanent, and only the
-deployment knows which bytes passed, so no workflow holds a credential that could
+deployer knows which bytes passed, so no workflow holds a credential that could
 publish
 ([the deployment and state specification, "Continuous integration publishes nothing"](../../../openspec/specs/deployment-state/spec.md#requirement-continuous-integration-publishes-nothing)).
-A release is a default-branch commit loaded under its revision as a release candidate,
-validated and promoted by the deployment, recorded by its bill of materials, and only
-then published. How a change versions its packages is
+A release is stated by this repository's own record of it, and by nothing a store
+holds: a committed build of a default-branch commit is loaded by `make load` as a
+release candidate, named by its inventory's digest; the deployer validates and
+promotes it; it is recorded by its `releases/<semver>` branch, its `marketplace-v<semver>`
+tag and its bill of materials, derived from that inventory; and only then published.
+How a change versions its packages is
 [`package-versions.md`](package-versions.md); how the owner loads, cuts, and publishes a
 release is [the release handbook](../../release-handbook.md).
 
@@ -33,25 +36,24 @@ read through `scripts/release_components.py`:
   built as `compute-provisioning`);
 - `chart`: the deployment chart's directory, `helm/`;
 - `binaries`: the `market` binary, with its build target and output path;
-- `development_images`: dev-env and the e2e-tests image, which a release candidate's
-  validation runs and no release ships.
+- `development_images`: dev-env and the e2e-tests image, which a build's validation
+  runs and no release ships.
 
 Every key is required except `npm`. The reader refuses a missing or unknown key, a
 duplicated name or distribution, a value of the wrong kind, and an `npm` list present
-but empty. The publish targets, the load, the lanes' release-image mode and the binary
-build read the declaration, and `make check-release-components` refuses a second list
-of components in a workflow, publish target or lane target
+but empty. The load and its stages, the lanes' release-image mode and the binary build
+read the declaration, and `make check-release-components` refuses a second list of
+components in a workflow, the load's targets or a lane target
 ([`packaging-checks.md`](packaging-checks.md#checks)). The Makefile still says how each
-component is built: `build-candidate` names its build targets, and a dry-run test holds
-it to the declaration, so a component joins the release with its declaration entry
-beside its own build.
+component is built: `build-declared`, which the load's build (`make load-build`) runs,
+names its build targets, and a dry-run test holds it to the declaration, so a component
+joins the release with its declaration entry beside its own build.
 
 The npm package of the credits middleware is built and tested but is not a release
-component: a package whose candidate bytes cannot be stored under the revision has no
-validated bytes. It joins the declaration as
-`"npm": [{"path": "domains/apicredits/middleware/typescript"}]` once a development
-registry serves npm and a `push-npm` target loads it; until then no marketplace release
-records or publishes it.
+component: a package a load cannot store has no validated bytes. It joins the
+declaration as `"npm": [{"path": "domains/apicredits/middleware/typescript"}]` once a
+development registry serves npm and a stage of the load stores it; until then no
+marketplace release records or publishes it.
 
 ## Published packages
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-`make load-candidate` (`scripts/load_candidate.py`) builds the wheelhouse once, checks its
+`make load-candidate` (`load_candidate.py`) builds the wheelhouse once, checks its
 versions, builds every declared image, development image, the chart's package and the
 `market` binary from it, and stores them under HEAD's nine-character revision: images in
 `<prefix>-docker` under `arkhai:<name>-<rev9>` and their bare `arkhai:<name>`, and the

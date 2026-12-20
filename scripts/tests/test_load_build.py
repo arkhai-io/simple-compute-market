@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from load import RECORD, main, tree_state
+from load import BUILDS, RECORD, main, tree_state
 from load_fixtures import (
     CHART_NAME,
     CHART_VERSION,
@@ -184,7 +184,7 @@ def test_the_build_runs_its_steps_in_order_under_the_builds_names(
          f"PACKAGE={root / '.dist' / f'{CHART_NAME}-{version}.tgz'}"],
         *[["docker", "image", "rm", f"arkhai:{local}-{revision}"]
           for local in ("registry", "compute-provisioning", "frp-grant-admission", "dev-env")],
-        [*MAKE, "build-candidate", f"IMAGE_SUFFIX=-{revision}"]]
+        [*MAKE, BUILDS, f"IMAGE_SUFFIX=-{revision}"]]
 
 
 def test_a_dirty_build_packs_the_chart_at_its_dirty_version(root: Path) -> None:
@@ -251,7 +251,7 @@ def test_the_packing_image_reporting_another_build_stops_the_build(
     assert not [command for command in processes.matching(["docker", "run", "--rm"])
                 if "package" in command]
     assert not processes.matching([*MAKE, "check-release-versions"])
-    assert not processes.matching([*MAKE, "build-candidate"])
+    assert not processes.matching([*MAKE, BUILDS])
     assert "GitCommit" in capsys.readouterr().err
     assert not (root / RECORD).exists(), "an earlier build's record outlived a failed build"
 
@@ -322,7 +322,7 @@ def test_an_earlier_tag_that_cannot_be_removed_stops_the_build(
 
     assert _build(root, processes) == 1
 
-    assert not processes.matching([*MAKE, "build-candidate"])
+    assert not processes.matching([*MAKE, BUILDS])
     assert f"cannot remove the earlier arkhai:registry-{REV9}" in capsys.readouterr().err
 
 
@@ -355,7 +355,7 @@ def test_a_refused_wheel_version_stops_the_build(
 
     assert _build(root, processes) == 1
 
-    assert not processes.matching([*MAKE, "build-candidate"])
+    assert not processes.matching([*MAKE, BUILDS])
     assert "check-release-versions" in capsys.readouterr().err
     assert not (root / RECORD).exists()
 
@@ -404,8 +404,10 @@ def test_make_load_build_resolves_the_destinations_defaults() -> None:
 
 
 def test_make_passes_the_destination_it_is_given_to_every_stage() -> None:
-    for stage in ("wheels", "images", "charts", "cli"):
-        words = _make_n(f"load-{stage}", "AR_PROJECT=p", "AR_LOCATION=l", "AR_PREFIX=x",
+    for target, stage in (("load-wheels", "wheels"), ("load-images", "images"),
+                          ("load-charts", "charts"), ("load-cli", "cli"),
+                          ("inventory", "inventory")):
+        words = _make_n(target, "AR_PROJECT=p", "AR_LOCATION=l", "AR_PREFIX=x",
                         "INVENTORY_BUCKET=b")
 
         assert words == ["python3", "scripts/load.py", "--project", "p", "--location", "l",

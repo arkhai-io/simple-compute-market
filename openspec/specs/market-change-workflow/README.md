@@ -196,8 +196,8 @@ The Helm targets carry the namespace and the tags:
   instead runs a release candidate's release images under its `-<rev9>` suffix
   ([`TESTING.md`, "Release-image mode"](../../../docs/development/TESTING.md#release-image-mode)).
   A suffixed build writes no commit tag; a bare build still writes
-  `arkhai:<tag>-<rev9>`, the nine-character revision, which `make push-images` and
-  `make load-candidate` read.
+  `arkhai:<tag>-<rev9>`, the nine-character revision, beside its bare tag. A load
+  builds under its own suffix, `-<rev9>[-dirty]`, and reads neither.
 - **The upgrade.** The volumes deleted are the release's volume claims and the deal
   test's `arkhai-buyer-profiles`; `topology-secrets` creates the namespace's Secrets;
   `helm upgrade --install` runs with `local-values.yaml` and the change's image

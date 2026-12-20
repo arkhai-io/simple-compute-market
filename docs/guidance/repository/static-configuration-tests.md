@@ -27,7 +27,8 @@ here:
 - **Makefile dry runs**, `make -n` of a committed target, reading the recipes it would
   run, following each subproject Makefile it enters. Examples:
   `scripts/tests/test_image_publication_contract.py`, which holds every declared image
-  to a build writing its revision tag in `build-dev` and `build-candidate`;
+  to a build writing its revision tag in `build-dev`, and to the load's build target,
+  `build-declared`, writing its revision name under the load's suffix;
   `scripts/tests/test_change_build_and_helm_targets.py`; and the lane-target cases in
   `test_release_images.py`.
 

@@ -226,9 +226,20 @@ def test_a_publish_target_listing_wheels_is_refused() -> None:
 
 def test_a_target_running_an_uploader_is_a_publish_target() -> None:
     text = (
-        "ARTIFACT_COMMAND = python3 scripts/publish_artifacts.py\n"
+        "LOAD_COMMAND = python3 scripts/load.py\n"
         "ship:\n"
-        "\t$(ARTIFACT_COMMAND) image --target registry --source registry\n")
+        "\t$(LOAD_COMMAND) image --target registry --source registry\n")
+
+    assert _makefile(text) == [
+        "Makefile: publish target ship names image registry; "
+        "read it from the declaration instead"]
+
+
+@pytest.mark.parametrize("upload", [
+    "gcloud storage cp registry.tar gs://store/registry.tar",
+    "gsutil cp registry.tar gs://store/registry.tar"])
+def test_a_target_copying_to_a_bucket_is_a_publish_target(upload: str) -> None:
+    text = f"ship:\n\tdocker save arkhai:registry -o registry.tar\n\t{upload}\n"
 
     assert _makefile(text) == [
         "Makefile: publish target ship names image registry; "
@@ -239,28 +250,28 @@ def test_a_list_held_in_a_variable_is_found() -> None:
     text = (
         "IMAGES := arkhai:registry \\\n"
         "\tarkhai:compute-provisioning\n"
-        "push-images:\n"
+        "push-oci:\n"
         "\tfor image in $(IMAGES); do docker push $$image; done\n")
 
     assert _makefile(text) == [
-        "Makefile: publish target push-images names image registry; "
+        "Makefile: publish target push-oci names image registry; "
         "read it from the declaration instead",
-        "Makefile: publish target push-images names image provisioning; "
+        "Makefile: publish target push-oci names image provisioning; "
         "read it from the declaration instead",
     ]
 
 
 def test_a_publish_target_naming_the_chart_or_the_binary_is_refused() -> None:
     text = (
-        "push-charts:\n"
+        "push-helm:\n"
         "\thelm push .dist/arkhai-node-operator-*.tgz oci://example.invalid\n"
-        "push-cli:\n"
+        "push-binary:\n"
         "\tupload --source=.dist/bin/market\n")
 
     assert _makefile(text) == [
-        "Makefile: publish target push-charts names chart helm; "
+        "Makefile: publish target push-helm names chart helm; "
         "read it from the declaration instead",
-        "Makefile: publish target push-cli names binary market; "
+        "Makefile: publish target push-binary names binary market; "
         "read it from the declaration instead",
     ]
 
@@ -273,8 +284,8 @@ def test_a_lane_target_naming_a_release_image_is_refused() -> None:
         "read it from the declaration instead"]
 
 
-@pytest.mark.parametrize("target", ["publish-images", "load-candidate", "load-build",
-                                    "load-wheels", "load-images", "load-charts", "load-cli"])
+@pytest.mark.parametrize("target", ["publish-images", "load", "load-build", "load-wheels",
+                                    "load-images", "load-charts", "load-cli", "inventory"])
 def test_every_publish_target_name_is_a_publish_target(target: str) -> None:
     text = f"{target}:\n\tsave arkhai:registry\n"
 
@@ -319,10 +330,10 @@ def test_a_target_running_the_load_is_a_publish_target() -> None:
 
 def test_an_image_named_by_its_published_name_is_found() -> None:
     """`provisioning` is built as `compute-provisioning`; either name is found."""
-    text = "push-images:\n\tsave arkhai:provisioning\n"
+    text = "push-oci:\n\tsave arkhai:provisioning\n"
 
     assert _makefile(text) == [
-        "Makefile: publish target push-images names image provisioning; "
+        "Makefile: publish target push-oci names image provisioning; "
         "read it from the declaration instead"]
 
 
@@ -340,19 +351,18 @@ def test_a_build_target_naming_its_own_image_passes() -> None:
     text = (
         "build-registry:\n"
         "\tdocker build -t arkhai:registry$(IMAGE_SUFFIX) .\n"
-        "# push-images: a comment naming arkhai:registry is not a target\n")
+        "# push-oci: a comment naming arkhai:registry is not a target\n")
 
     assert _makefile(text) == []
 
 
 def test_a_publish_target_reading_the_declaration_passes() -> None:
     text = (
-        "push-images:\n"
-        "\tpython3 scripts/publish_artifacts.py images --registry $(DOCKER_REGISTRY)\n"
-        "push-cli:\n"
-        "\tpython3 scripts/publish_artifacts.py binaries --suffix abc\n"
-        "load-candidate:\n"
-        "\tpython3 scripts/load_candidate.py --revision abc\n"
+        "load:\n"
+        "\t@$(MAKE) load-build\n"
+        "\t@$(MAKE) inventory\n"
+        "inventory:\n"
+        "\tpython3 scripts/load.py --project p inventory\n"
         "load-build:\n"
         "\tpython3 scripts/load.py --project p build --pack-image $(HELM_PACK_IMAGE)\n"
         "load-cli:\n"
@@ -454,11 +464,11 @@ def test_the_check_reads_workflows_and_makefiles_under_a_root(tmp_path: Path) ->
     (tmp_path / "e2e-tests").mkdir()
     (tmp_path / "e2e-tests" / "Makefile").write_text(
         "test-e2e:\n\tdocker run arkhai:dev-env\n", encoding="utf-8")
-    (tmp_path / "Makefile").write_text("push-charts:\n\thelm push arkhai-node-operator-0.1.0.tgz\n",
+    (tmp_path / "Makefile").write_text("push-helm:\n\thelm push arkhai-node-operator-0.1.0.tgz\n",
                                        encoding="utf-8")
 
     assert sorted(check(tmp_path)) == [
-        "Makefile: publish target push-charts names chart helm; "
+        "Makefile: publish target push-helm names chart helm; "
         "read it from the declaration instead",
         "e2e-tests/Makefile: lane target test-e2e names development image dev-env; "
         "read it from the declaration instead",
@@ -487,7 +497,7 @@ def _tree_breaking_every_rule(root: Path) -> None:
         + "      - name: List\n        run: pip install arkhai-core-buyer\n",
         encoding="utf-8")
     (root / "Makefile").write_text("GIT_SUFFIX := $(shell git rev-parse --short HEAD)\n"
-                                   "push-images:\n\tdocker push arkhai:registry\n",
+                                   "push-oci:\n\tdocker push arkhai:registry\n",
                                    encoding="utf-8")
 
 
@@ -512,7 +522,7 @@ def test_the_enumeration_rule_runs_alone(tmp_path: Path) -> None:
     assert check(tmp_path, rules=("enumeration",)) == [
         ".github/workflows/tests.yml: names distribution arkhai-core-buyer; "
         "read it from the declaration instead",
-        "Makefile: publish target push-images names image registry; "
+        "Makefile: publish target push-oci names image registry; "
         "read it from the declaration instead",
     ]
 

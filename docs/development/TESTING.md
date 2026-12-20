@@ -819,8 +819,8 @@ lane target, through `scripts/release_images.py`:
 Each lane records only the release images it runs; no lane runs
 `frp-grant-admission`, which only the deployment's live tests run. The recorded value is
 the image's own manifest digest under a registry's name, which shows neither a pull nor
-that the registry holds it: the deployment's comparison of the records with the
-manifests the release candidate's load pushed is what ties a lane to the release
+that the registry holds it: the deployer's comparison of the records with the
+manifest digests the build's inventory names is what ties a lane to the release
 candidate
 ([the release handbook, "Running the lanes on a release candidate's images"](../release-handbook.md#running-the-lanes-on-a-release-candidates-images)).
 What a lane target names in this mode is
