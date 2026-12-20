@@ -46,8 +46,9 @@ def _make_n(directory: Path, *arguments: str) -> list[str]:
 
 
 @cache
-def build_commands(target: str = "build-dev") -> tuple[tuple[Path, str], ...]:
-    """Each command `make <target>` runs, with the directory it runs in,
+def build_commands(target: str = "build-dev",
+                   *variables: str) -> tuple[tuple[Path, str], ...]:
+    """Each command `make <target> <variables>` runs, with the directory it runs in,
     following every subproject Makefile it enters.
 
     `make -n` runs a `$(MAKE)` line rather than printing it, so the wheelhouse
@@ -56,7 +57,7 @@ def build_commands(target: str = "build-dev") -> tuple[tuple[Path, str], ...]:
     Makefile's directory relative to the one being read is followed; those
     lines build wheels, not images."""
     commands: list[tuple[Path, str]] = []
-    pending: list[tuple[Path, tuple[str, ...]]] = [(REPO_ROOT, (target,))]
+    pending: list[tuple[Path, tuple[str, ...]]] = [(REPO_ROOT, (target, *variables))]
     while pending:
         directory, arguments = pending.pop(0)
         for line in _make_n(directory, *arguments):
@@ -69,9 +70,10 @@ def build_commands(target: str = "build-dev") -> tuple[tuple[Path, str], ...]:
     return tuple(commands)
 
 
-def _built_tags(target: str = "build-dev") -> set[str]:
+def _built_tags(target: str = "build-dev", *variables: str) -> set[str]:
     """The tags a `docker build` writes."""
-    return {tag for _, line in build_commands(target) for tag in _BUILD_TAG.findall(line)}
+    return {tag for _, line in build_commands(target, *variables)
+            for tag in _BUILD_TAG.findall(line)}
 
 
 def _retags(target: str = "build-dev") -> set[tuple[str, str]]:
@@ -116,17 +118,37 @@ def test_the_candidate_build_writes_every_declared_images_revision_tag(image) ->
         f"build-candidate does not tag {bare} with its revision")
 
 
-@pytest.mark.parametrize("target", [*(binary.target for binary in load().binaries), "dist-helm"])
-def test_the_candidate_build_builds_each_declared_binary_and_the_charts_package(
-        target: str) -> None:
-    """Each declared binary's own build target and the chart's packaging run
-    inside `build-candidate`: every command they run, it runs."""
+@pytest.mark.parametrize("image", _every_image(), ids=lambda image: image.name)
+def test_the_loads_build_writes_every_declared_image_under_its_revision_name(image) -> None:
+    """A load builds through `build-candidate` with `IMAGE_SUFFIX=-<rev9>[-dirty]`,
+    and records the image each declared image's `arkhai:<local><suffix>` names."""
+    suffix = "-0123456ab-dirty"
+
+    assert f"arkhai:{image.local}{suffix}" in _built_tags(
+        "build-candidate", f"IMAGE_SUFFIX={suffix}"), (
+        f"build-candidate IMAGE_SUFFIX={suffix} writes no arkhai:{image.local}{suffix}")
+
+
+@pytest.mark.parametrize("target", [binary.target for binary in load().binaries])
+def test_the_candidate_build_builds_each_declared_binary(target: str) -> None:
+    """Each declared binary's own build target runs inside `build-candidate`: every
+    command it runs, `build-candidate` runs. The chart is packed by the load itself,
+    never by `build-candidate`."""
     candidate = {line for directory, line in build_commands("build-candidate")
                  if directory == REPO_ROOT}
     commands = _make_n(REPO_ROOT, target)
 
     assert commands and set(commands) <= candidate, (
         f"build-candidate does not run {target}: {sorted(set(commands) - candidate)}")
+
+
+def test_the_candidate_build_packs_no_chart() -> None:
+    """A load packs the chart once, at the version its build is named for, and
+    stores that package: a second packing here would replace it in `.dist/`."""
+    packing = [line for _, line in build_commands("build-candidate")
+               if "pack_chart.py" in line or "helm package" in line]
+
+    assert packing == []
 
 
 @cache

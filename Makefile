@@ -722,13 +722,13 @@ push-charts: _require-ar-project dist-helm ## Push the declared chart's package
 push-cli: _require-ar-project ## Upload the declared binaries under the revision
 	$(ARTIFACT_COMMAND) binaries --suffix "$(GIT_SUFFIX)"
 
-# Everything a release candidate stores but its wheels, built from the wheelhouse
-# already in .dist: the market binary, the chart's package, and every release and
-# development image under its revision tag. It builds no wheels, so the load that
-# runs it stores the wheelhouse these were built from.
-build-candidate: ## Build the market binary, the chart's package, and the release and development images from .dist, building no wheels
+# Everything a load stores but its wheels and the chart's package, built from the
+# wheelhouse already in .dist: the market binary, and every release and development
+# image under its revision tag, or under IMAGE_SUFFIX where it is set, as a load's
+# build sets it. It builds no wheels, so the load that runs it stores the wheelhouse
+# these were built from, and packs no chart, which a load packs itself.
+build-candidate: ## Build the market binary and the release and development images from .dist, building no wheels
 	$(MAKE) build-market-binary
-	$(MAKE) dist-helm
 	$(MAKE) -j4 build-registry build-storefront build-bare-metal-storefront build-provisioning build-frp-grant-admission
 	$(MAKE) build-dev-env
 	$(MAKE) build-test-image
@@ -745,6 +745,46 @@ load-candidate: _require-ar-project ## Load HEAD as a release candidate: store e
 	python3 scripts/load_candidate.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
 		--prefix "$(AR_PREFIX)" --docker-registry "$(DOCKER_REGISTRY)" --revision "$(GIT_SUFFIX)" \
 		--generic-repository "$(AR_GENERIC)"
+
+# ---------------------------------------------------------------------------
+# The load (scripts/load.py): one build of the tree, stored in one environment's
+# stores, one per kind of artifact. load-build builds everything once and writes
+# nothing remote: the wheelhouse, the chart packed by the packing image
+# HELM_PACK_IMAGE=<ref>@sha256:<digest>, the version check over both, and the
+# binary and every declared image and development image from that wheelhouse; it
+# writes the build record, .dist/build-record.json, holding each artifact's identity
+# and the destination below, defaults applied. Each stage then pushes only what
+# the record names to its one store, refusing, uploading nothing, a tree or a
+# destination other than the record's:
+#   load-wheels  — $(AR_PREFIX)-wheels, each wheel as package <distribution>,
+#                  version <rev9>[-dirty]
+#   load-images  — $(AR_PREFIX)-docker, each image as arkhai:<name>-<rev9>[-dirty]
+#                  and its bare arkhai:<name>
+#   load-charts  — $(AR_PREFIX)-helm, the chart at its version, or its dirty one
+#   load-cli     — $(AR_PREFIX)-cli, the binary as package market, version
+#                  <rev9>[-dirty]
+# AR_PROJECT and AR_LOCATION are required; INVENTORY_BUCKET, where the build's
+# inventory goes, defaults to $(AR_PROJECT)-inventories.
+# ---------------------------------------------------------------------------
+INVENTORY_BUCKET ?= $(AR_PROJECT)-inventories
+LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(AR_LOCATION)" \
+	--prefix "$(AR_PREFIX)" --inventory-bucket "$(INVENTORY_BUCKET)"
+
+.PHONY: load-build load-wheels load-images load-charts load-cli
+load-build: ## Build the tree once for a load into AR_PROJECT and AR_LOCATION, packing the chart with HELM_PACK_IMAGE=<ref>@sha256:<digest>, and write its build record; writes nothing remote
+	@$(LOAD_COMMAND) build --pack-image "$(HELM_PACK_IMAGE)"
+
+load-wheels: ## Push the recorded build's wheels to <prefix>-wheels under its revision
+	@$(LOAD_COMMAND) wheels
+
+load-images: ## Push the recorded build's images and development images to <prefix>-docker under their revision and bare tags
+	@$(LOAD_COMMAND) images
+
+load-charts: ## Push the recorded build's chart package to <prefix>-helm
+	@$(LOAD_COMMAND) charts
+
+load-cli: ## Push the recorded build's binary to <prefix>-cli under its revision
+	@$(LOAD_COMMAND) cli
 
 # Reviw and agent targets
 

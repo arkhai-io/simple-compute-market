@@ -2105,7 +2105,7 @@ Files:
   `test_check_release_components.py`;
 - under `docs/guidance/repository/`: `images.md` and `package-versions.md`.
 
-- [ ] 4.1 `load.py`'s `build` step, and `make load-build` (D4, D9, D10, D12):
+- [x] 4.1 `load.py`'s `build` step, and `make load-build` (D4, D9, D10, D12):
   - It takes `AR_PROJECT` and `AR_LOCATION` (both required), `AR_PREFIX` (default
     `$(AR_PROJECT)`, D8), `INVENTORY_BUCKET` (default `$(AR_PROJECT)-inventories`) and
     `HELM_PACK_IMAGE`.
@@ -2137,7 +2137,84 @@ Files:
   - a wheelhouse label mismatch, named;
   - a refused wheel version stopping the build;
   - that `build` runs no command writing anything remote.
-- [ ] 4.2 The stages `load-wheels`, `load-images`, `load-charts` and `load-cli`. Each is
+
+  Done. `scripts/load.py build` (`make load-build`):
+  - It refuses a missing `AR_PROJECT`, `AR_LOCATION`, `AR_PREFIX` or
+    `INVENTORY_BUCKET`, and an absent `HELM_PACK_IMAGE` or one with no digest, before
+    any command runs.
+  - It reads `helm/helm-build.json` through `PackingBuild` and the tree through
+    `tree_state` (`git rev-parse HEAD`, and `git status --porcelain
+    --untracked-files=all`, any output meaning uncommitted), and removes any earlier
+    record before building, so a failed build leaves the stages nothing to push.
+  - It runs `make dist`, then `release_bom.pack`, at `Names.chart_version` only when
+    uncommitted, into a scratch directory under `.dist/`. It holds the package to
+    `read_chart_package` with `ignored_under(chart_dir)`, then moves it into `.dist/`.
+  - It runs `make check-release-versions PACKAGE=<that package>`, clean or dirty.
+  - It removes each image's local `arkhai:<local>-<rev9>[-dirty]`, then runs `make
+    build-candidate IMAGE_SUFFIX=-<rev9>[-dirty]`. Every image target then writes that
+    one tag, `local_tag` = `arkhai:` + `Names.image_tag(local)`, and leaves the local
+    bare tags alone.
+  - It refuses, writing no record, an image not built, an image whose
+    `org.arkhai.wheelhouse-digest` is not the wheelhouse's, a wheelhouse whose digest
+    moved during the build, and a binary not built.
+  - It writes `.dist/build-record.json` (`RECORD`) with D4's keys and one difference:
+    the development images are a map of their own, `development-images`, beside
+    `images`. 4a.1 writes the inventory from the record alone, and must mark those
+    components `dev-image` without reading the declaration. `pushed` is `{}`. The
+    destination is as the Makefile resolved it.
+  - The Makefile's `load-build` recipe is silent (`@`), and the step reports on stderr
+    alone, so stdout stays the caller's (4a.2).
+
+  `make build-candidate` no longer runs `dist-helm`. This is outside the plan's files,
+  and small. A load's build packs the chart itself, at its build's version, and a
+  second packing inside `build-candidate` would replace that package in `.dist/`.
+  `load_candidate.py` already packs before `build-candidate`, so it is unchanged but
+  for its docstring. Its handbook step 2 is corrected to match. Follow-on test edits:
+  - `test_image_publication_contract.py`'s binary case drops `dist-helm`.
+  - It gains `test_the_candidate_build_packs_no_chart`, which fails at `13c69ba84`
+    (`change-workflow run test-before`).
+  - It gains a suffixed-build case per declared image, which also passes at the base:
+    it guards the tag the load records.
+  - `test_pack_chart.py`'s host-Helm case no longer lists `build-candidate`.
+  - `test_load_candidate.py`'s stub writes the chart's package at `dist-helm`, where
+    the real target now does, not at `build-candidate`.
+
+  Tests:
+  - `test_load_build.py`, 32 tests:
+    - Through the runner seam, every process doubled at the one boundary the script
+      wraps (`load_fixtures.Processes`, a new shared stub over a synthetic tree, whose
+      packing writes a real, deterministic `.tgz`). The plan calls these unit tests.
+      By `test-levels.md` they drive the script's orchestration with a double only at
+      the external boundary, which is integration's ground; no application runs.
+      They cover:
+      - the record's exact shape and bytes, clean and dirty;
+      - the steps' order and names, clean and dirty;
+      - the packing's `--version` pair on a dirty build, its absence on a clean one,
+        and the clean run's arguments from the image on (the mounts, `--user` and
+        environment are the wheel's tests, D16);
+      - a tag-named or absent packing image, each missing destination parameter, and
+        a missing `helm-build.json`, refused with no command run;
+      - another build's `GitCommit` stopping the build before packing, and removing
+        an earlier record;
+      - a `Chart.yaml` with no version, refused before packing;
+      - a package storing an ignored `Chart.lock`, named, reaching no `.dist/`;
+      - a wheelhouse label mismatch, naming both digests;
+      - an image or the binary not built, a wheelhouse changed during the image
+        build, and an earlier tag that cannot be removed;
+      - a refused version check stopping the build before any image;
+      - no `docker push`, `docker tag`, `helm push` or `gcloud` write, clean or dirty;
+      - the report on stderr alone.
+    - External-process integration with Git: `tree_state` over a real repository,
+      uncommitted for a staged change, an unstaged change, an untracked file and a
+      submodule at another commit, and committed for a tree holding only what Git
+      ignores.
+    - Static configuration tests (Makefile dry runs, with any exported destination
+      stripped from the environment): `load-build` resolves `AR_PREFIX` and
+      `INVENTORY_BUCKET`'s defaults, and every stage passes the destination it is
+      given.
+  - `change-workflow run test-before` for `test_load_build.py` and
+    `test_load_stages.py` fails at collection, since `load` is new, which shows less.
+- [x] 4.2 The stages `load-wheels`, `load-images`, `load-charts` and `load-cli`. Each is
   a `load.py` step and a root target (D4, D17). Each pushes only what the record names, to
   its one store, every `<rev9>[-dirty]` it writes being the record's, through `Names`:
   - each wheel to `<prefix>-wheels`, as package `<distribution>`, version
@@ -2168,16 +2245,93 @@ Files:
     changed wheels, are deleted and replaced;
   - a stage run alone, resuming a recorded load;
   - each `<rev9>[-dirty]`, taken from the record's source revision and dirty state.
-- [ ] 4.3 `check_release_components.py`'s enumeration rule names `load-build` and the four
+
+  Done. `load_wheels`, `load_images`, `load_charts` and `load_cli` in `load.py`, and
+  `make load-wheels`, `load-images`, `load-charts` and `load-cli`:
+  - Each reads the record through `bound_record`. It refuses, running no write, with
+    no record, HEAD or the dirty state not the record's, and a destination parameter
+    missing or not the record's. A refusal names the Make variable and both values. A
+    stage compares all four parameters, `INVENTORY_BUCKET` included, since the record
+    binds the whole load to one destination.
+  - Each names every revision from `Names(record's source-revision, uncommitted)`.
+  - Wheels, chart and binary are refused when a file's SHA-256 is no longer the
+    record's. An image is refused when its local `arkhai:<local>-<rev9>[-dirty]` no
+    longer resolves to the recorded id, which is how "rebuilt since" shows. The
+    stages read the declaration only for images' local names and binaries' paths.
+  - Before writing, a stage drops its own entries from `pushed` and saves the record,
+    so a stage failing part-way leaves nothing of its own recorded as pushed. It sets
+    them again once every push has passed.
+  - `pushed` holds hex: `wheels` and `binaries` as their SHA-256s, `images` and
+    `development-images` as each image's manifest digest, and `chart` as the
+    package's SHA-256, which is its layer digest in `<prefix>-helm`.
+  - Images are tagged from the recorded id as `<registry>/arkhai:<name>-<rev>` and
+    the bare `<registry>/arkhai:<name>`, and both are pushed. The manifest digest is
+    the image's one repo digest in `<registry>/arkhai` after the push, refused
+    unless there is exactly one. Helm's and Docker's push output are not parsed.
+  - The wheels and binary stages delete, after listing, their own revision's version
+    of each package they write, every delete before any upload, then upload. The
+    listing-based delete is ported from `load_candidate.py`, which 4a.3 removes.
+
+  Tests: `test_load_stages.py`, 54 tests through the runner seam, at the level 4.1's
+  note gives:
+  - each store's exact commands, clean and dirty;
+  - the `pushed` contents after every stage, with the rest of the record unchanged;
+  - a stage run alone, resuming, and `pushed` accumulating;
+  - a stage failing part-way leaving its own entry out;
+  - an image rebuilt since, named, with nothing written;
+  - a changed wheel, chart package and binary, each refused, and a wheel no longer on
+    disk;
+  - per stage, a record that is not JSON;
+  - per stage: another value of each destination parameter, both values named; a
+    missing parameter; no record; HEAD moved; the dirty state changed;
+  - the bare tags moved by a dirty load;
+  - an uncommitted build after a clean one, which tags, pushes, deletes and uploads
+    none of the clean build's names, so the store keeps both versions;
+  - a clean revision loaded twice:
+    - the only deletes are the revision's wheel and `market` versions, each store's
+      before its uploads;
+    - the binary's SHA-256 differs;
+    - the wheels' and the chart's SHA-256s are unchanged, because the stub rebuilds
+      them to their bytes, as the real wheels (D5) and packing (D1) do, so this shows
+      the stages, not reproducibility;
+    - the only store writes among `docker push`, `helm push` and `gcloud` are pushes,
+      uploads and those deletes;
+  - two repo digests refused;
+  - each stage's report on stderr alone.
+
+  A stage refuses a tree other than the record's. So whenever a stage writes, the
+  record's names and the tree's agree, and no test can tell their source apart; the
+  exact-command tests hold the names to the record's revision and dirty state.
+- [x] 4.3 `check_release_components.py`'s enumeration rule names `load-build` and the four
   stages beside the targets it names today (D14). 4a.4 removes the push targets and
   `load-candidate` from it. Unit tests in `test_check_release_components.py` cover a stage
   that lists a component itself, refused and named ("A publish target names its own
   list").
-- [ ] 4.4 Documentation, beside the behaviour:
+
+  Done. `_PUBLISH_TARGET` names `load-build`, `load-wheels`, `load-images`,
+  `load-charts` and `load-cli`, and `_UPLOADER` names `scripts/load.py`, so any target
+  running the load is a publish target. The module docstring says so. Unit tests in
+  `test_check_release_components.py`:
+  - the five targets join the publish-target names;
+  - a `load-images` and a `load-wheels` naming an image and a distribution are refused,
+    each named;
+  - a target running `load.py` is a publish target;
+  - the load's targets reading the declaration pass.
+
+  Seven of them fail at `13c69ba84`. `make check-release-components` passes over the
+  tree, whose load targets name no component.
+- [x] 4.4 Documentation, beside the behaviour:
   - `images.md`, "Images": the wheelhouse label's check in `load-build` (D10);
   - `package-versions.md`, "The version check": in a load, the check's subject is the
     package the load packed, clean or dirty (D12).
-- [ ] 4.5 Verification. These are unit tests, with the static configuration tests among
+
+  Done:
+  - `images.md`'s wheelhouse paragraph now states `make load-build`'s refusal and that
+    it writes no record then. It also states that the record and the wheels' stage
+    tie the stored wheels to the ones the images installed.
+  - `package-versions.md`'s `PACKAGE=` subject now states that `make load-build` runs
+    the check on every build, committed or not, and what it refuses and passes.
+- [x] 4.5 Verification. These are unit tests, with the static configuration tests among
   them:
   - `make test-release-tooling` passes, with `test_load_build.py`, `test_load_stages.py`
     and `test_check_release_components.py`;
@@ -2186,6 +2340,56 @@ Files:
   End-to-end: no pipeline scenario runs the load, and none can be owed, since a load is
   an external mutation. Nothing here writes to a real store; the first real load is
   4a.8.
+
+  Done:
+  - `make test-release-tooling` passes.
+  - `make check-packaging` passes, `check-release-components` among its checks.
+  - `change-workflow run pre-commit`: every hook passed, `make test` among them, but
+    the history-wording check, which refused a docstring's "no longer". After the
+    rewording, `make check-repository` passes, and so do the load's suites.
+
+  These are unit tests, the Git cases' external-process integration, and the
+  Makefile dry runs, as 4.1–4.3 label each. End-to-end: confirmed, no scenario
+  exercises the load, and nothing is owed by validation.
+
+  Handoff to 4a:
+  - The record is `load.RECORD`, read and written through `write_record` and
+    `bound_record`. The inventory reads:
+    - `source-revision` and `uncommitted`;
+    - `wheels` (`file`, `sha256`) and `chart` (`name`, `version`, `sha256`);
+    - `images` and `development-images`, whose identities are `pushed`'s manifest
+      digests, not the local ids;
+    - `binaries`, whose platform is `PROFILE.platforms`' one.
+    Each artifact counts as pushed when its key in `pushed` holds it. `make inventory`
+    binds to the record through `bound_record`, which already compares
+    `INVENTORY_BUCKET`.
+  - `load.main` already sends every command's output and each step's report to
+    stderr, and each recipe is `@`-silent. 4a.2 still owes `RELEASE_CHECKS`'
+    directory line for `load` and `inventory`, and `make load`'s one `OK:` line, from
+    the inventory step alone.
+  - `load.py`'s build runs `make build-candidate IMAGE_SUFFIX=-<rev9>[-dirty]`. When
+    4a.3 removes `build-candidate`, the load's builds need a home that
+    `check-release-components` does not judge as a publish target: its image target
+    names would read as images in a `load-*` recipe only where written as
+    `arkhai:<name>`. `test_image_publication_contract.py`'s `build-candidate` cases,
+    the new suffixed-build one among them, follow it there.
+  - `publish_artifacts.Destination` is not used by `load.py`, which has its own, so
+    4a.3 may remove the push subcommands freely.
+  - `images.md`'s new sentences on `make load-build` cite the handbook's "Loading a
+    release candidate", which still describes `load-candidate` until 4a.6 rewrites it.
+  - Two departures from the design's text for the round's review:
+    - D4's example record has one `images` map, and the record has `images` and
+      `development-images` (4.1's note);
+    - D10 says a stage refuses once the wheelhouse moved. The wheels' stage holds
+      each wheel to its recorded SHA-256 instead, which refuses the same moves; no
+      stage reads the record's `wheelhouse`.
+  - The fresh-context check's findings were fixed: the stub's packing, now
+    deterministic; the dry runs' environment; untested refusals, now tested; the
+    order of deletes and uploads; the stale `test_load_candidate.py` stub; the test
+    level labels and overstated claims in these notes; and `main` repeating
+    `PARAMETERS`. Declined: a named refusal for a record missing a key, which is the
+    script's own file and would be guard code no case needs; and `_repo_digest`'s
+    refusal after the pushes, since the digest is known only once an image is pushed.
 
 ## 4a. The inventory, `make load`, and the retirement of `load-candidate`
 

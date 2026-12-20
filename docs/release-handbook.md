@@ -157,8 +157,8 @@ invocation, in this order, the load (`scripts/load_candidate.py`):
    runs `make check-release-versions PACKAGE=<that package>` on them, and takes the
    wheelhouse's digest (`scripts/wheelhouse_digest.py`);
 2. removes each declared image's and development image's local revision tag, then
-   builds the binary, the chart package and every declared image and development image
-   from that wheelhouse (`make build-candidate`), each image built from `.dist` labelled
+   builds the binary and every declared image and development image from that
+   wheelhouse (`make build-candidate`), each image built from `.dist` labelled
    `org.arkhai.wheelhouse-digest`;
 3. refuses, uploading nothing and naming what differs, unless the wheelhouse still has
    the digest step 1 took, every image labelled with a wheelhouse digest carries it,

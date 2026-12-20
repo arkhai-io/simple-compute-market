@@ -53,6 +53,7 @@ from build_inventory import (  # noqa: E402
     ChartPackage,
     Component,
     Ignored,
+    Names,
     PackageRefused,
     PackingBuild,
     PackingRefused,
@@ -67,9 +68,9 @@ from build_inventory.packing import run as run_command  # noqa: E402
 
 __all__ = [
     "LAYOUTS", "PATH", "PROFILE", "PUBLIC_VCS_URL", "SEMVER", "Bom", "BomError", "BomRefused",
-    "ChartPackage", "Component", "Ignored", "PackageRefused", "PackingBuild", "PackingRefused",
-    "Runner", "check_image", "content_digest", "dirhash", "files_digest", "ignored_under", "pack",
-    "parse", "read_chart_package", "run_command",
+    "ChartPackage", "Component", "Ignored", "Names", "PackageRefused", "PackingBuild",
+    "PackingRefused", "Runner", "check_image", "content_digest", "dirhash", "files_digest",
+    "ignored_under", "pack", "parse", "read_chart_package", "run_command",
 ]
 
 PATH = "manifests/release-bom.cdx.json"

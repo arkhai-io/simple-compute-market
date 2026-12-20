@@ -11,10 +11,9 @@ stored wheels to the images validated, in this order:
    packs), then take the wheelhouse's digest (`scripts/wheelhouse_digest.py`);
 2. remove each declared image's and development image's local revision tag, so
    that a tag an earlier build of this revision left cannot pass for this load's;
-   build the market binary, the chart's package and every declared image and
-   development image from that wheelhouse (`make build-candidate`, with no
-   image suffix, so each image's revision tag is written); and confirm each
-   declared component exists;
+   build the market binary and every declared image and development image from
+   that wheelhouse (`make build-candidate`, with no image suffix, so each
+   image's revision tag is written); and confirm each declared component exists;
 3. refuse, naming what differs, unless the wheelhouse's digest is still the one
    step 1 took and every image labelled with a wheelhouse digest carries it.
    An image whose build installs from the wheelhouse records the label

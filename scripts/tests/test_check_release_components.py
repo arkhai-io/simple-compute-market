@@ -273,7 +273,8 @@ def test_a_lane_target_naming_a_release_image_is_refused() -> None:
         "read it from the declaration instead"]
 
 
-@pytest.mark.parametrize("target", ["publish-images", "load-candidate"])
+@pytest.mark.parametrize("target", ["publish-images", "load-candidate", "load-build",
+                                    "load-wheels", "load-images", "load-charts", "load-cli"])
 def test_every_publish_target_name_is_a_publish_target(target: str) -> None:
     text = f"{target}:\n\tsave arkhai:registry\n"
 
@@ -288,6 +289,31 @@ def test_every_lane_target_name_is_a_lane_target(target: str) -> None:
 
     assert _makefile(text) == [
         f"Makefile: lane target {target} names image provisioning; "
+        "read it from the declaration instead"]
+
+
+def test_a_load_stage_listing_a_component_itself_is_refused() -> None:
+    """A publish target names its own list: a stage of the load that names what it
+    pushes is refused, naming the stage and each component it named."""
+    text = (
+        "load-images:\n"
+        "\tpython3 scripts/load.py images --only arkhai:registry\n"
+        "load-wheels:\n"
+        "\tpython3 scripts/load.py wheels --wheel .dist/arkhai_core-1.0.0-py3-none-any.whl\n")
+
+    assert _makefile(text) == [
+        "Makefile: publish target load-images names image registry; "
+        "read it from the declaration instead",
+        "Makefile: publish target load-wheels names distribution arkhai-core; "
+        "read it from the declaration instead",
+    ]
+
+
+def test_a_target_running_the_load_is_a_publish_target() -> None:
+    text = "ship:\n\tpython3 scripts/load.py images --only arkhai:compute-provisioning\n"
+
+    assert _makefile(text) == [
+        "Makefile: publish target ship names image provisioning; "
         "read it from the declaration instead"]
 
 
@@ -326,7 +352,11 @@ def test_a_publish_target_reading_the_declaration_passes() -> None:
         "push-cli:\n"
         "\tpython3 scripts/publish_artifacts.py binaries --suffix abc\n"
         "load-candidate:\n"
-        "\tpython3 scripts/load_candidate.py --revision abc\n")
+        "\tpython3 scripts/load_candidate.py --revision abc\n"
+        "load-build:\n"
+        "\tpython3 scripts/load.py --project p build --pack-image $(HELM_PACK_IMAGE)\n"
+        "load-cli:\n"
+        "\tpython3 scripts/load.py --project p cli\n")
 
     assert _makefile(text) == []
 

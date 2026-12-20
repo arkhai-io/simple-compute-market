@@ -111,10 +111,14 @@ alone, naming what it could not read.
 
 Its subject is one of two, and it never packs a chart:
 
-- **`PACKAGE=<chart package>`**, the package a load built, with the declared wheels in
+- **`PACKAGE=<chart package>`**, the package a load packed, with the declared wheels in
   the wheelhouse `.dist`. The package is judged from its own file: its members, below,
   give its content digest, and its bytes its SHA-256, so it is held to records of
-  either layout.
+  either layout. A load's build, `make load-build`, runs the check over its wheelhouse
+  and that package on every build, committed or not, before it builds an image: a
+  changed wheel at a released version is refused then, telling the developer to bump
+  it before committing, rather than at the next committed build, and an uncommitted
+  build's chart version, `<x.y.z>-dirty.g<rev9>`, is in no record and passes.
 - **`TAG=marketplace-v<semver>`**, at the cut, that tag's own bill of materials, with
   no build.
 

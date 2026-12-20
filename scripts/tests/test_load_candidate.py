@@ -68,9 +68,9 @@ def root(tmp_path: Path) -> Path:
 
 
 class Processes:
-    """The processes the load runs. The build writes the chart's package and the
-    binary and labels each image built from the wheelhouse with its digest;
-    `labels` overrides an image's labels, `failing` makes the first command
+    """The processes the load runs. The chart's packing writes its package; the
+    build writes the binary and labels each image built from the wheelhouse with
+    its digest; `labels` overrides an image's labels, `failing` makes the first command
     starting with it fail. `stored` maps each (repository, package) the store holds
     to its versions, as the listings print them; by default every package the load
     deletes holds the revision, as for a revision loaded before. A listing of a
@@ -95,9 +95,10 @@ class Processes:
         self.commands.append(command)
         if self.failing and tuple(command[:len(self.failing)]) == self.failing:
             raise subprocess.CalledProcessError(2, command)
+        if command[:3] == ["make", "--no-print-directory", "dist-helm"]:
+            (self.root / CHART).write_bytes(b"chart")
         if command[:3] == ["make", "--no-print-directory", "build-candidate"]:
             digest = wheelhouse_digest(self.root)
-            (self.root / CHART).write_bytes(b"chart")
             (self.root / ".dist" / "bin").mkdir(exist_ok=True)
             (self.root / ".dist" / "bin" / "market").write_bytes(b"binary")
             for image in (*DECLARATION["images"], *DECLARATION["development_images"]):
