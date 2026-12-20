@@ -2798,7 +2798,7 @@ Files:
     `CHECKOUT`.
   - The three `test_pack_chart.py` stand-in packing cases that errored once in a full
     run passed alone and in the pre-commit run. They were not diagnosed further.
-- [ ] 4a.8 The first real load into dev (D15), after 4a.7 passes, under the gate in
+- [x] 4a.8 The first real load into dev (D15), after 4a.7 passes, under the gate in
   "Readiness":
   - If the session has not been granted the mode, or its environment lacks the
     parameters, it stops and says so. It never asks for the values in a file.
@@ -2817,6 +2817,50 @@ Files:
   command is accepted on its own run's effects"), and the round's review and validation
   read what it recorded. A failed load is diagnosed like any failure, and stops the
   section.
+
+  Done, under the owner's grant for this load alone (workflow log seq 147). The
+  parameters came from the session's environment. The load ran on the clean tree at
+  `e78917dbf`, the section's commit, in one build:
+  - `make load` ran `load-build`, `load-wheels` and `load-images`: a committed build of
+    `e78917dbf`, 67 wheels, 5 images and 2 development images pushed. It stopped at
+    `load-charts`, where `helm push` got a 401 from the registry. Helm authenticates
+    with its own registry login, not gcloud's credential helper as Docker does, and
+    its stored login was refused. The owner renewed it. The first renewal was refused
+    too: its token got a 401 from the registry's token endpoint, while a token from
+    this environment's gcloud account got a 200. The second was accepted.
+  - With HEAD and the tree unchanged, the same build's remaining steps then ran alone,
+    as a resumed load: `make load-charts`, `make load-cli` and `make inventory`, each
+    passing. The session runs under a parent make (`MAKELEVEL=1`), so the two stages
+    run alone printed Make's directory lines; `make inventory` printed only its line.
+
+  The `OK:` line:
+  `OK: simple-compute-market inventory sha256:33b82235622b88b6051c9a51403c7e603afad1e5f57769d4e99dfda958b06fcc`.
+
+  The inventory, read back by its object name with `gcloud storage cat`, hashes to
+  that digest. It parses through `release_bom.parse` as an inventory: committed
+  (`arkhai:uncommitted` false), source revision
+  `e78917dbfa313130c20f87ef1554055a9940f283`, 76 components. Its chart, image and wheel
+  identities are the build record's.
+
+  This repository's own images, by manifest digest, each tagged `<name>-e78917dbf`:
+
+  | Image | Digest |
+  |---|---|
+  | `bare-metal-storefront` | `sha256:c6e240725b74452ffd370520699ad612e1dd221bcb11b981e47640d12614bae4` |
+  | `frp-grant-admission` | `sha256:256e758139720227e94b1ae93316f119afd6b9f5380e8595e0e11996a8836f3d` |
+  | `provisioning` | `sha256:4671776d47c4ff858542b3f6d44281ce8043756505a51485522f46c6ac6f11de` |
+  | `registry` | `sha256:864e9a37fe33720629e0a3e73be057a2d46c62265821095380665b964d23fedd` |
+  | `storefront` | `sha256:2421012e8133f8c8c7fe9970816652fc8f52f2b19fc34b9be803dfa60edf0f05` |
+  | `dev-env` (development) | `sha256:a3f0cfd418c7266bbcec32f011c4d821798afdd63f646b95466109cd10f539b6` |
+  | `e2e-tests` (development) | `sha256:60b1cb70fc1a24a91d369421b773ba3055da10d55ca3c044621e5bfa858bbc2a` |
+
+  The chart package, `arkhai-node-operator` 0.10.0, has SHA-256
+  `0795148fae011b1696dd0830abbb03aba2cadd11016e72f1cbdc3550a84d6bb5`.
+
+  Handoff: helm's registry login is an operator's prerequisite of `load-charts` that
+  the handbook's "Loading a release candidate" does not name beside gcloud's. A
+  troubleshooting line for a 401 from `helm push` is a candidate for the round's
+  triage.
 
 ## 5. Closeout
 
