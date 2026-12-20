@@ -835,9 +835,13 @@ that tag.
   characters for SHA-256 and 128 for npm's SHA-512; every field and purl is matched whole.
 - An image's purl is `pkg:oci/<namespace>@sha256%3A<digest>?tag=<tag>`, the namespace the
   profile's (`arkhai`), the tag the name the load writes, `<name>-<rev9>`; a wheel's is
-  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`, the file name the
+  `pkg:pypi/<distribution>@<version>?file_name=<its wheel file>`, the file name matched
+  whole in the binary distribution format's grammar,
+  `<distribution>-<version>[-<build tag>]-<python tag>-<abi tag>-<platform tag>.whl`: the
   distribution with each run of `-`, `_` and `.` as one `_`, compared without regard to
-  case, then `-<version>-`, its tags, and `.whl`. No registry host, project
+  case; the component's version exactly; a build tag beginning with a digit
+  (`[0-9][A-Za-z0-9_.]*`); and each tag a compressed set of one or more members joined by
+  `.` (`[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`, such as `py2.py3`). No registry host, project
   or path appears anywhere, so no purl carries a `repository_url`, and no URL appears but
   the vcs link.
 - A chart's identity is its package's SHA-256, a `hashes` entry.

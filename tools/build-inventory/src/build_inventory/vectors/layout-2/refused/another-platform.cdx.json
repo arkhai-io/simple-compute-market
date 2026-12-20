@@ -1,0 +1,129 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "marketplace",
+      "name": "marketplace",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/arkhai-io/simple-compute-market"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:bom-layout",
+          "value": "2"
+        },
+        {
+          "name": "arkhai:source-revision",
+          "value": "97f39de5e64198c66766d574eea6088ceea633f6"
+        },
+        {
+          "name": "arkhai:uncommitted",
+          "value": "false"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "binary/market",
+      "name": "market",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:platform",
+          "value": "darwin/arm64"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "chart/arkhai-node-operator",
+      "name": "arkhai-node-operator",
+      "version": "0.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ]
+    },
+    {
+      "type": "container",
+      "bom-ref": "dev-image/dev-env",
+      "name": "dev-env",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3Abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?tag=dev-env-97f39de5e"
+    },
+    {
+      "type": "file",
+      "bom-ref": "file/notes.txt",
+      "name": "notes.txt",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/registry",
+      "name": "registry",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "purl": "pkg:oci/arkhai@sha256%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tag=registry-97f39de5e"
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm/credits-middleware",
+      "group": "@arkhai",
+      "name": "credits-middleware",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-identity",
+      "name": "arkhai-kit-identity",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"
+    }
+  ]
+}

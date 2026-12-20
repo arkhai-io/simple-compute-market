@@ -732,7 +732,7 @@ Files:
   `.github/workflows/tests.yml`'s matrix;
 - `tools/README.md` and `docs/guidance/repository/package-layers.md`.
 
-- [ ] 3.1 The component's frame (D20, D22, D26). It is laid out as
+- [x] 3.1 The component's frame (D20, D22, D26). It is laid out as
   `tools/injected-time/` is.
   - `pyproject.toml`:
     - distribution `arkhai-build-inventory`, version `0.1.0`, license MIT;
@@ -755,7 +755,21 @@ Files:
 
   `make check-packaging` passes with the new project. Its project-layout, lock and
   build-requirements checks are among the checks it runs.
-- [ ] 3.2 The layout-2 reader, `parse(data, profile, source=)`, under `Profile(subject,
+
+  Done: `tools/build-inventory/` with `pyproject.toml` as planned, MIT `LICENSE`, the
+  `.gitignore` the other tools carry, and a `Makefile` of `build`, `test`, `test-unit`
+  and `typecheck`, exporting `UV_PYTHON`, `UV_BUILD_CONSTRAINT` and
+  `SOURCE_DATE_EPOCH := 1580601600` as `tools/injected-time/Makefile` does. The lock
+  was written by `make lock PROJECTS=tools/build-inventory`: mypy, pytest and their
+  dependencies from public PyPI, nothing from the wheelhouse. The root
+  `test-build-inventory` runs its `make test`, sits in `make test` after
+  `test-injected-time` and in `tests.yml`'s matrix beside it;
+  `scripts/tests/test_tests_workflow.py` passes, holding the matrix to `make test`. No
+  `dist-` target, no entry in `make dist`, `dist-release` or the declaration, and no
+  push target. `make check-packaging` passes: `check-uv-setup`, `check-locks`,
+  `check-python-version`, `check-build-requirements`, `check-project-layout` and the
+  rest, each `OK:`.
+- [x] 3.2 The layout-2 reader, `parse(data, profile, source=)`, under `Profile(subject,
   vcs, oci_namespace, npm_group, platforms)` (D19, "Layout 2 is read under a repository's
   profile"), as `design.md`'s "Layout 2" states it:
   - It returns a `Bom`: its layout, its version (none for an inventory), its source
@@ -782,7 +796,54 @@ Files:
   - each key a kind does not admit;
   - a registry URL;
   - a subject, vcs link, namespace, group or platform other than the profile's.
-- [ ] 3.3 The writer, the transform and `Names` (D19, D24, "The wheel writes an inventory
+
+  Done: `build_inventory/reader.py`'s `parse(data, profile, source=)`, `Bom`,
+  `Component` (with `tag` and `file_name`, defaulting to None so 3a's layout-1 reader
+  can build one), `Refusal`, `BomRefused` and `Code`, the reader's fifteen codes as a
+  `str` enum; `profile.py`'s `Profile`. It ports 2.1's layout-2 rules, imports nothing
+  from `scripts/`, and matches every field and purl with `fullmatch`. `where` names a
+  component by bom-ref (`components[<i>]` where the bom-ref is unreadable), a subject
+  property by its name, and otherwise the field's dotted path.
+
+  Beyond 2.1's reader, each a rule the layout states or CycloneDX requires, refused
+  rather than left to a check:
+  - a bom-ref named twice is refused (`duplicate-component`). CycloneDX holds a bom-ref
+    unique, and the deployer's lookup by bom-ref needs one component. Round 1's reader
+    kept a repeat for `check-release-record` to name; that stays so for layout 1, and
+    `Bom.by_ref()` still lists every component per bom-ref, so 3a's layout-1 reader can
+    build the wheel's `Bom`.
+  - A component with an unknown key is judged in its other fields too, so several
+    problems in one component are listed together.
+  - Where the subject's revision or uncommitted flag is refused, the components' names
+    are not judged, so the subject's one fault is one refusal.
+  - The purl patterns exclude whitespace from each part, so a trailing newline on a
+    wheel's purl is `purl`, not `file-name`.
+
+  A wheel's file name, on the coordinator's input (workflow log seq 123) that "its tags"
+  left two readers free to disagree: the grammar is the binary distribution format's,
+  matched whole: `<distribution>-<version>[-<build tag>]-<python tag>-<abi tag>-<platform
+  tag>.whl`, the build tag `[0-9][A-Za-z0-9_.]*`, each tag
+  `[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*` (`wheel_file_name_pattern`). It is the coordinator's
+  proposal but for one tightening: a member of a compressed set may not be empty, so
+  `py3.` and `.py3` are refused, where `[A-Za-z0-9_.]+` would admit them. The README, the
+  design's "Layout 2" bullet and the `build-inventory` delta state it, the delta with a
+  scenario "A wheel's file name has two tags"; the vectors hold the coordinator's cases.
+  This states the format the design already names; no decision moved.
+
+  Unit tests in `tests/unit/test_reader.py`, 81 with parametrization, over documents
+  the writer writes, each changed where its case says, and a few raw byte strings:
+  every scenario of "Layout 2 is read under
+  a repository's profile" (a committed dirty image tag and dirty chart version,
+  `dirty-name`; a file name naming another version, `file-name`; a deployer locating a
+  wheel; a newline on `arkhai:inventory`, a hash, an image's and a wheel's purl, the
+  revision and the flag; several problems at once); each key a kind does not admit or
+  requires; a registry URL and a URL elsewhere; the subject, vcs link, namespace, group
+  and platform against the profile, and another profile reading its own documents; the
+  file-name grammar admitted and refused, 7 and 15 names, through
+  `wheel_file_name_pattern` itself; `parse`'s `file-name` refusal is tested for a
+  wrong version here, and for two tags and an empty tag by their vectors (3.5). All
+  pass.
+- [x] 3.3 The writer, the transform and `Names` (D19, D24, "The wheel writes an inventory
   and derives a record"):
   - `write_inventory(profile, source_revision=, uncommitted=, components=)`:
     - it takes `Wheel`, `Image` (with `development=`), `Chart`, `Binary`, `File` and
@@ -806,7 +867,28 @@ Files:
     an inventory");
   - a record offered to the transform ("A record is offered to the transform");
   - `Names`, clean and dirty, a `<rev9>` of digits among them.
-- [ ] 3.4 The chart package's member checks, and the `git` helper (D18, D19, "A chart
+
+  Done: `writer.py`'s `write_inventory`, `record_from_inventory`, `serialize`,
+  `NOT_AN_INVENTORY` and the artifacts `Wheel`, `Image`, `Chart`, `Binary`, `File` and
+  `Npm` (`Artifact`); `names.py`'s `Names`, with `rev9` beside `revision`, `image_tag`
+  and `chart_version`, refusing a revision that is not 40 lowercase hex. The writer reads
+  what it wrote back under the profile and refuses (`BomRefused`) an artifact the layout
+  does not admit rather than write it. The transform writes the writer's form whatever
+  form its inventory came in (D19, D24): every object's keys in the writer's order,
+  components sorted, the subject's properties in their own order with
+  `arkhai:inventory` last; and it reads its result back, so a semver the layout does
+  not admit is the reader's `value` refusal at `metadata.component.version`; a document
+  that is no inventory is `not-an-inventory`, a code apart from the reader's.
+
+  Unit tests in `tests/unit/test_writer.py`, 21: the normative inventory's fields,
+  values and key order for its components; the one form; `file` and `npm` keys in the
+  table's order; "One build is written twice"; what it writes parses, clean and dirty;
+  the dirty names written; a malformed artifact refused; "A record is derived from an
+  inventory", nothing else changing, key for key; another producer's inventory, every
+  key and the components reversed and compact, giving the writer's record but for its
+  digest; "A record is offered to the transform"; a semver refused;
+  `Names` clean, dirty, a `<rev9>` of digits, and four revisions refused. All pass.
+- [x] 3.4 The chart package's member checks, and the `git` helper (D18, D19, "A chart
   package is judged by its own members"):
   - `read_chart_package(path, ignored=)` returns the package's name, version, SHA-256 and
     members, from the file alone. As 2.2's checks do, it refuses:
@@ -830,7 +912,25 @@ Files:
     packaged");
   - a tracked file an ignore rule matches passes;
   - a chart directory outside any repository is refused.
-- [ ] 3.5 Layout 2's vectors (D18, D23, "Test vectors hold every reader to the layout").
+
+  Done: `package.py`'s `read_chart_package(path, *, ignored)`, `ChartPackage(name,
+  version, sha256, members)`, `members` a read-only mapping of archive path to bytes, and
+  `PackageRefused`; `ignored` is required, so no caller skips the check. `Chart.yaml`'s
+  name and version are read by pattern, as `chart_field` in
+  `scripts/release_components.py` does, since the standard library has no YAML parser. A truncated package
+  (`EOFError`, `zlib.error`) is refused as unreadable, beside 2.2's refusals.
+  `git.py`'s `ignored_under(chart_dir)` is 2.2's `git_ignored_members` as a callable.
+
+  Unit tests in `tests/unit/test_package.py`, 14, over packages the tests write, through
+  the seam: each refusal, the member paths the answer is asked about, and the members
+  and SHA-256 of a fixed package by value (`4242b540…`, its bytes embedded as base64,
+  since a package compressed at run time carries the time and the zlib build).
+  External-process integration with `git` in `tests/integration/test_git.py`, 5, in a
+  scratch repository: "A package stores a path Git ignores", "A file is ignored on disk
+  but not packaged", a tracked file an ignore rule matches, paths judged by name, and a
+  directory outside any repository refused (`GIT_CEILING_DIRECTORIES` bounding Git's
+  search to the scratch directory). All pass.
+- [x] 3.5 Layout 2's vectors (D18, D23, "Test vectors hold every reader to the layout").
   They are package data under
   `tools/build-inventory/src/build_inventory/vectors/layout-2/`:
   - `manifest.json` states the profile, under D19's field names, and every case. Each
@@ -849,7 +949,28 @@ Files:
     reader gains a refusal").
 
   3b.1 adds the packing cases to the set.
-- [ ] 3.6 The structure test, `tests/unit/test_structure.py` (D29, "The tool wheel stands
+
+  Done: `vectors/layout-2/manifest.json` (`layout`, `profile`, `cases`) and 48 cases: 5
+  valid (an inventory and a record, clean and dirty, every kind, and
+  `wheel-file-names.cdx.json` with an uppercase distribution, a build tag and the
+  compressed sets `py2.py3` and `manylinux_2_17_x86_64.manylinux2014_x86_64`), and 43
+  refused, every one of the reader's codes among them. A valid case states its `expect`:
+  version, revision, flag, inventory digest, document digest, revision name and each
+  component's fields, `tag` and `file_name` included, in document order; a refused case
+  its `(code, where)` pairs exactly, each a single fault but the two-fault "several
+  problems" and the URL case, whose platform is also not the profile's. The documents
+  were written once by the writer and changed in one place by a script outside the
+  repository, which asserted each refusal; they are fixed data now. The coordinator's
+  refused cases are `wheel-file-name-with-two-tags`, `-with-an-empty-tag` and
+  `-naming-another-version`, beside `-with-an-empty-compressed-tag`, a build tag not
+  beginning with a digit, the distribution's dots kept, and a source archive.
+
+  `tests/unit/test_vectors.py`, 53 unit tests, reads them through
+  `importlib.resources.files("build_inventory") / "vectors" / "layout-2"`: every valid
+  case to its `expect`, every refused case to its refusals, the manifest naming every
+  file and each case one kind, and every `Code` with a case, `codes_without_a_case`
+  naming a planted code ("The reader gains a refusal"). All pass.
+- [x] 3.6 The structure test, `tests/unit/test_structure.py` (D29, "The tool wheel stands
   alone, and its core is pure"). It holds:
   - every module imports only the standard library and its own package;
   - no core module imports `subprocess` or `build_inventory.git`, nor
@@ -867,7 +988,38 @@ Files:
 
   The two built-wheel cases are external-process integration with `uv`, as
   `scripts/tests/test_wheel_timestamp.py` is. The rest are unit tests.
-- [ ] 3.7 Documentation, beside the behaviour:
+
+  Done, with a correction to the plan's placement: the structure test is
+  `test_structure.py` at two levels. A test starting a process is external-process
+  integration (`test-levels.md`, "Integration tests"), which `testing-python.md`'s
+  "Test layout" puts under `tests/integration/`.
+  - `tests/unit/test_structure.py`, 16 unit tests: the source imports only the
+    standard library and itself; no core module (every module but `git`) imports
+    `subprocess` or `build_inventory.git`, by any import form, relative imports
+    resolved, each with a planted case naming the module ("The core gains a subprocess
+    call"); no runtime dependency; the lock resolves nothing from the wheelhouse; and
+    `missing_from_wheel` naming a planted missing vector ("A vector is left out of the
+    built wheel"). `packing` joins the process modules when 3b.2 adds it.
+  - `tests/integration/test_structure.py`, 3 external-process integration tests, with
+    the Python, `make` and `uv` every runner has. A fresh `-I -S` interpreter, with a
+    finder refusing `subprocess` and an audit hook refusing every event that starts a
+    process, imports the core from the source and parses every valid vector ("A
+    document is read by a consumer with no Git or Docker"; checked by hand to fail on
+    importing `build_inventory.git` and on `os.system`). The component's `make build`,
+    run with `MAKEFLAGS` stripped, writes a wheel carrying every file under
+    `build_inventory/vectors/` ("A vector is left out of the built wheel", against the
+    real wheel). That wheel, installed by `uv pip install --offline --no-deps
+    --target` into a scratch directory, is read by a fresh `-I -S` interpreter outside
+    the checkout with that directory alone on `sys.path`: it imports `build_inventory`
+    from there and reads the manifest and every case through `importlib.resources`
+    ("The built wheel is installed with no checkout").
+
+  All pass. The external-process cases do not skip: Git, `make` and `uv` are on every
+  runner the suite runs on, as `scripts/tests/test_wheel_timestamp.py` already
+  relies on. The build may fetch Hatchling where uv's cache lacks it, as `make dist`
+  does.
+
+- [x] 3.7 Documentation, beside the behaviour:
   - The wheel's `README.md`, the component's interface (D23). It states:
     - layout 2 whole: the document; the subject, the inventory and the record; the
       kinds' table; the normative inventory; the dirty-name rule; a wheel's file name;
@@ -891,7 +1043,23 @@ Files:
 
   Each links `openspec/specs/build-inventory/spec.md`, the file the delta creates, which
   the citation check resolves.
-- [ ] 3.8 Verification:
+
+  Done:
+  - `tools/build-inventory/README.md`: layout 2 whole (the document and subject, the
+    inventory and the record with the transform, the kinds' table, a wheel's file name
+    in its exact grammar, the dirty names, the normative inventory with `file` and
+    `npm`); the profile; the operations with every refusal's code and `where`; the
+    writer's form; the vectors, what passing them means, and how a Python adopter and
+    one in another language run them; the wheel's version apart from the layout's.
+  - `tools/README.md`, "Standalone infrastructure components", has `build-inventory/`
+    with each point the task names.
+  - `package-layers.md`'s standalone paragraph names it with its capability.
+
+  Correction to the plan: `tools/README.md` and `package-layers.md` link
+  `openspec/specs/build-inventory/spec.md`; the wheel's README does not, as no other
+  standalone component's README links this repository's specifications, since it is
+  lifted as it stands.
+- [x] 3.8 Verification:
   - `make test-build-inventory` passes. That is `mypy --strict`, the unit tests with the
     vectors and the structure test, and the `git` helper's external-process integration
     tests.
@@ -905,6 +1073,59 @@ Files:
   no inventory.
   Owed by validation (ci tests.yml): job `test · test-build-inventory` ran the wheel's
   `make test` and passed.
+
+  Done:
+  - `make test-build-inventory` passes: `mypy --strict` on 7 source files, then 193
+    tests: 185 unit (reader 81, vectors 53, writer 21, structure 16, package 14) and 8
+    external-process integration (the `git` helper 5, the structure 3).
+  - Each scenario of `build-inventory`'s first four requirements, and of its vectors
+    requirement but the packing cases and one other, has a test named in 3.2–3.6. That
+    one, "A reader in another language is checked", no test here can run:
+    `test_vectors.py` runs the same check over this reader, and the README states how
+    another runs it.
+  - `make check-packaging` passes.
+  - `make test-release-tooling` passes within `change-workflow run pre-commit`'s `make
+    test`; nothing in `scripts/` uses the wheel yet.
+
+  `change-workflow run test-before … --test tools/build-inventory/tests/unit/test_reader.py`
+  at `46a83f685` fails at collection, `No module named 'build_inventory'`: every test
+  of the section is of a project the base does not hold, which shows less.
+
+  End-to-end: confirmed, none exercises the wheel, and none is owed. The `Owed by
+  validation` line above stands as planned.
+
+  Handoff for 3a:
+  - `release_bom.py`'s dispatch imports `parse`, `Bom`, `Component`, `BomRefused` and
+    `read_chart_package` from `build_inventory`. A `BomRefused`'s `str()` is the source
+    then one line per refusal, `  <where>: <message> (<code>)`; the checks' stderr can
+    print it as it stands. `PackageRefused` replaces `BomError` for packages.
+  - `read_chart_package` takes `ignored` as a required keyword, called with the member
+    paths alone: `ignored_under(chart_dir)` is 2.2's `git_ignored_members(chart_dir, …)`
+    bound. `members` holds archive paths, top directory included, so layout 1's content
+    digest is `dirhash(package.members.items())`, as 2.2's `dirhash(files.items())` was.
+  - `Bom.by_ref()` lists every component per bom-ref, as `scripts/release_bom.py`'s
+    does, so the record checks' repeat refusal reads a layout-1 `Bom` unchanged; the
+    layout-2 reader itself refuses a repeat as `duplicate-component`.
+  - `Component.tag` and `file_name` default to None; the layout-1 reader may leave them
+    so or fill them.
+  - The wheel reads `arkhai:uncommitted` as a `bool`; layout 1 has none, so its `Bom`
+    says `uncommitted=False`, `inventory=None`.
+  - The fixtures' `wheel()` builder writes `dist.replace('-', '_')`, which the grammar
+    admits; a fixture whose distribution has dots needs the runs-to-`_` rule.
+  - `tools/build-inventory/Makefile` exports the literal `SOURCE_DATE_EPOCH`; 3a.4 moves
+    it to `.source-date-epoch` with every other Makefile.
+
+  For the round's review, raised by the fresh-context check and declined here as the
+  design's: the vectors' manifest, the README's normative inventory and the tests name
+  this marketplace's profile and artifacts (`marketplace`, its vcs link,
+  `arkhai-node-operator`, `market`), as D19's example manifest and D23 have them. A
+  standalone component names no market concept (`tools/README.md`, "Standalone
+  infrastructure components"), and the other components' structure tests hold a list of
+  market terms; this one's does not, since its package data would fail it. A neutral
+  example profile for the vectors would be a design change of D19, and of every vector.
+  Also declined: a skip or gate for the external-process tests, whose Git, `make` and
+  `uv` every runner has; and `test-unit` running the integration tests, as its sibling
+  components' targets do.
 
 ## 3a. This repository's release checks on the tool wheel
 

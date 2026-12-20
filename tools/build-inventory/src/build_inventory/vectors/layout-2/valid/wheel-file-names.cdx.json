@@ -1,0 +1,78 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "marketplace",
+      "name": "marketplace",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/arkhai-io/simple-compute-market"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:bom-layout",
+          "value": "2"
+        },
+        {
+          "name": "arkhai:source-revision",
+          "value": "97f39de5e64198c66766d574eea6088ceea633f6"
+        },
+        {
+          "name": "arkhai:uncommitted",
+          "value": "false"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-config",
+      "name": "arkhai-kit-config",
+      "version": "0.4.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-config@0.4.1?file_name=arkhai_kit_config-0.4.1-1-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai-kit-identity",
+      "name": "arkhai-kit-identity",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=Arkhai_Kit_Identity-0.8.0-py3-none-any.whl"
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/arkhai.kit_site",
+      "name": "arkhai.kit_site",
+      "version": "1.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      ],
+      "purl": "pkg:pypi/arkhai.kit_site@1.2.0?file_name=arkhai_kit_site-1.2.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+    }
+  ]
+}

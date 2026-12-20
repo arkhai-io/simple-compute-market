@@ -36,9 +36,12 @@ a field, purl qualifier or URL layout 2 does not admit. When the subject states
 chart's version `<x.y.z>-dirty.g<rev9>`, `<rev9>` the first nine hex of
 `arkhai:source-revision`; when it states `false`, no image's tag may end `-dirty` and the
 chart's version MUST NOT carry `-dirty`; every other combination MUST be refused, in an
-inventory or a record. A wheel's purl `file_name` MUST be the distribution with each run of
-`-`, `_` and `.` as one `_`, compared without regard to case, then `-<version>-`, its tags
-and `.whl`, the version the component's own.
+inventory or a record. A wheel's purl `file_name` MUST match, whole, the binary distribution
+format's grammar `<distribution>-<version>[-<build tag>]-<python tag>-<abi tag>-<platform
+tag>.whl`: the distribution with each run of `-`, `_` and `.` as one `_`, compared without
+regard to case; the version the component's own, exactly; a build tag beginning with a
+digit (`[0-9][A-Za-z0-9_.]*`); and each tag a compressed set of one or more members joined
+by `.` (`[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`).
 
 #### Scenario: A committed document names a dirty image tag
 
@@ -57,6 +60,12 @@ and `.whl`, the version the component's own.
 - **WHEN** a wheel component versioned `0.8.0` has the purl `file_name`
   `arkhai_kit_identity-0.7.0-py3-none-any.whl`
 - **THEN** `parse` refuses, naming the wheel
+
+#### Scenario: A wheel's file name has two tags
+
+- **WHEN** a wheel component versioned `0.8.0` has the purl `file_name`
+  `arkhai_kit_identity-0.8.0-py3-any.whl`
+- **THEN** `parse` refuses with code `file-name`, naming the wheel
 
 #### Scenario: A deployer locates a wheel
 

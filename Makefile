@@ -38,6 +38,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
+.PHONY: test-build-inventory
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
 .PHONY: test-eventing dist-eventing
@@ -229,7 +230,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -303,6 +304,15 @@ test-frp-grant-admission-floor: ## Run the frps admission plugin's unit tests wi
 # the structure test holding its standard-library-only boundary among them.
 test-injected-time:
 	$(MAKE) -C tools/injected-time test
+
+# The standalone layout-2 component under tools/: its type check, its unit tests,
+# the vectors and the structure test holding its boundary among them, and the
+# external-process integration tests of its git helper, of its core where no
+# process can start, and of its built wheel installed with no checkout. It is
+# built here by its own `make build` and is no release component, so no dist-
+# target builds it.
+test-build-inventory:
+	$(MAKE) -C tools/build-inventory test
 
 # The standalone keyed-encryption component under tools/: its type check, then its
 # unit tests, the structure test holding its Tink-only boundary among them.

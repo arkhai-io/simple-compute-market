@@ -1,0 +1,735 @@
+{
+  "layout": "2",
+  "profile": {
+    "subject": "marketplace",
+    "vcs": "https://github.com/arkhai-io/simple-compute-market",
+    "oci_namespace": "arkhai",
+    "npm_group": "@arkhai",
+    "platforms": [
+      "linux/amd64"
+    ]
+  },
+  "cases": [
+    {
+      "file": "valid/inventory.cdx.json",
+      "expect": {
+        "version": null,
+        "source_revision": "97f39de5e64198c66766d574eea6088ceea633f6",
+        "uncommitted": false,
+        "inventory": null,
+        "digest": "82c01cacaa9baf3ed7dc70b378ed6d57814310f265aa5e6340cb980accd6ea6b",
+        "revision_name": "97f39de5e",
+        "components": [
+          {
+            "bom_ref": "binary/market",
+            "kind": "binary",
+            "name": "market",
+            "version": null,
+            "identity": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "chart/arkhai-node-operator",
+            "kind": "chart",
+            "name": "arkhai-node-operator",
+            "version": "0.9.0",
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "dev-image/dev-env",
+            "kind": "dev-image",
+            "name": "dev-env",
+            "version": null,
+            "identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "tag": "dev-env-97f39de5e",
+            "file_name": null
+          },
+          {
+            "bom_ref": "file/notes.txt",
+            "kind": "file",
+            "name": "notes.txt",
+            "version": null,
+            "identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "image/registry",
+            "kind": "image",
+            "name": "registry",
+            "version": null,
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tag": "registry-97f39de5e",
+            "file_name": null
+          },
+          {
+            "bom_ref": "npm/credits-middleware",
+            "kind": "npm",
+            "name": "credits-middleware",
+            "version": "0.2.0",
+            "identity": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "wheel/arkhai-kit-identity",
+            "kind": "wheel",
+            "name": "arkhai-kit-identity",
+            "version": "0.8.0",
+            "identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tag": null,
+            "file_name": "arkhai_kit_identity-0.8.0-py3-none-any.whl"
+          }
+        ]
+      }
+    },
+    {
+      "file": "valid/inventory-dirty.cdx.json",
+      "expect": {
+        "version": null,
+        "source_revision": "97f39de5e64198c66766d574eea6088ceea633f6",
+        "uncommitted": true,
+        "inventory": null,
+        "digest": "3be612a156482ed023395467fab7f0260e8a98c574741c494bbd7a52e63c80da",
+        "revision_name": "97f39de5e-dirty",
+        "components": [
+          {
+            "bom_ref": "binary/market",
+            "kind": "binary",
+            "name": "market",
+            "version": null,
+            "identity": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "chart/arkhai-node-operator",
+            "kind": "chart",
+            "name": "arkhai-node-operator",
+            "version": "0.9.0-dirty.g97f39de5e",
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "dev-image/dev-env",
+            "kind": "dev-image",
+            "name": "dev-env",
+            "version": null,
+            "identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "tag": "dev-env-97f39de5e-dirty",
+            "file_name": null
+          },
+          {
+            "bom_ref": "file/notes.txt",
+            "kind": "file",
+            "name": "notes.txt",
+            "version": null,
+            "identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "image/registry",
+            "kind": "image",
+            "name": "registry",
+            "version": null,
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tag": "registry-97f39de5e-dirty",
+            "file_name": null
+          },
+          {
+            "bom_ref": "npm/credits-middleware",
+            "kind": "npm",
+            "name": "credits-middleware",
+            "version": "0.2.0",
+            "identity": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "wheel/arkhai-kit-identity",
+            "kind": "wheel",
+            "name": "arkhai-kit-identity",
+            "version": "0.8.0",
+            "identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tag": null,
+            "file_name": "arkhai_kit_identity-0.8.0-py3-none-any.whl"
+          }
+        ]
+      }
+    },
+    {
+      "file": "valid/record.cdx.json",
+      "expect": {
+        "version": "0.6.0",
+        "source_revision": "97f39de5e64198c66766d574eea6088ceea633f6",
+        "uncommitted": false,
+        "inventory": "sha256:82c01cacaa9baf3ed7dc70b378ed6d57814310f265aa5e6340cb980accd6ea6b",
+        "digest": "4b6df5e79036cdc10b38a94bd5f62f8f715d92f7d6bab6a1bfcac4187eb5d5cb",
+        "revision_name": "97f39de5e",
+        "components": [
+          {
+            "bom_ref": "binary/market",
+            "kind": "binary",
+            "name": "market",
+            "version": null,
+            "identity": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "chart/arkhai-node-operator",
+            "kind": "chart",
+            "name": "arkhai-node-operator",
+            "version": "0.9.0",
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "file/notes.txt",
+            "kind": "file",
+            "name": "notes.txt",
+            "version": null,
+            "identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "image/registry",
+            "kind": "image",
+            "name": "registry",
+            "version": null,
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tag": "registry-97f39de5e",
+            "file_name": null
+          },
+          {
+            "bom_ref": "npm/credits-middleware",
+            "kind": "npm",
+            "name": "credits-middleware",
+            "version": "0.2.0",
+            "identity": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "wheel/arkhai-kit-identity",
+            "kind": "wheel",
+            "name": "arkhai-kit-identity",
+            "version": "0.8.0",
+            "identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tag": null,
+            "file_name": "arkhai_kit_identity-0.8.0-py3-none-any.whl"
+          }
+        ]
+      }
+    },
+    {
+      "file": "valid/record-dirty.cdx.json",
+      "expect": {
+        "version": "0.6.0",
+        "source_revision": "97f39de5e64198c66766d574eea6088ceea633f6",
+        "uncommitted": true,
+        "inventory": "sha256:3be612a156482ed023395467fab7f0260e8a98c574741c494bbd7a52e63c80da",
+        "digest": "340f03b35a2b99874cdc610d0c5c0a7f43d28a9b5ee8d98fd93a08514ec5806d",
+        "revision_name": "97f39de5e-dirty",
+        "components": [
+          {
+            "bom_ref": "binary/market",
+            "kind": "binary",
+            "name": "market",
+            "version": null,
+            "identity": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "chart/arkhai-node-operator",
+            "kind": "chart",
+            "name": "arkhai-node-operator",
+            "version": "0.9.0-dirty.g97f39de5e",
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "file/notes.txt",
+            "kind": "file",
+            "name": "notes.txt",
+            "version": null,
+            "identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "image/registry",
+            "kind": "image",
+            "name": "registry",
+            "version": null,
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "tag": "registry-97f39de5e-dirty",
+            "file_name": null
+          },
+          {
+            "bom_ref": "npm/credits-middleware",
+            "kind": "npm",
+            "name": "credits-middleware",
+            "version": "0.2.0",
+            "identity": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666",
+            "tag": null,
+            "file_name": null
+          },
+          {
+            "bom_ref": "wheel/arkhai-kit-identity",
+            "kind": "wheel",
+            "name": "arkhai-kit-identity",
+            "version": "0.8.0",
+            "identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "tag": null,
+            "file_name": "arkhai_kit_identity-0.8.0-py3-none-any.whl"
+          }
+        ]
+      }
+    },
+    {
+      "file": "valid/wheel-file-names.cdx.json",
+      "expect": {
+        "version": null,
+        "source_revision": "97f39de5e64198c66766d574eea6088ceea633f6",
+        "uncommitted": false,
+        "inventory": null,
+        "digest": "cc45e5ae230d1ee805e129c0d5bc8626457102d2b677b1f64e4e9fa9415e290e",
+        "revision_name": "97f39de5e",
+        "components": [
+          {
+            "bom_ref": "wheel/arkhai-kit-config",
+            "kind": "wheel",
+            "name": "arkhai-kit-config",
+            "version": "0.4.1",
+            "identity": "2222222222222222222222222222222222222222222222222222222222222222",
+            "tag": null,
+            "file_name": "arkhai_kit_config-0.4.1-1-py3-none-any.whl"
+          },
+          {
+            "bom_ref": "wheel/arkhai-kit-identity",
+            "kind": "wheel",
+            "name": "arkhai-kit-identity",
+            "version": "0.8.0",
+            "identity": "1111111111111111111111111111111111111111111111111111111111111111",
+            "tag": null,
+            "file_name": "Arkhai_Kit_Identity-0.8.0-py3-none-any.whl"
+          },
+          {
+            "bom_ref": "wheel/arkhai.kit_site",
+            "kind": "wheel",
+            "name": "arkhai.kit_site",
+            "version": "1.2.0",
+            "identity": "3333333333333333333333333333333333333333333333333333333333333333",
+            "tag": null,
+            "file_name": "arkhai_kit_site-1.2.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+          }
+        ]
+      }
+    },
+    {
+      "file": "refused/another-namespace.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/another-npm-group.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "npm/credits-middleware"
+        }
+      ]
+    },
+    {
+      "file": "refused/another-platform.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "binary/market"
+        }
+      ]
+    },
+    {
+      "file": "refused/another-spec-version.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "specVersion"
+        }
+      ]
+    },
+    {
+      "file": "refused/another-subject.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "metadata.component.name"
+        }
+      ]
+    },
+    {
+      "file": "refused/another-vcs-link.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "metadata.component.externalReferences"
+        }
+      ]
+    },
+    {
+      "file": "refused/chart-with-no-hash.cdx.json",
+      "refusals": [
+        {
+          "code": "missing-field",
+          "where": "chart/arkhai-node-operator"
+        }
+      ]
+    },
+    {
+      "file": "refused/committed-dirty-chart-version.cdx.json",
+      "refusals": [
+        {
+          "code": "dirty-name",
+          "where": "chart/arkhai-node-operator"
+        }
+      ]
+    },
+    {
+      "file": "refused/committed-dirty-image-tag.cdx.json",
+      "refusals": [
+        {
+          "code": "dirty-name",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/component-named-twice.cdx.json",
+      "refusals": [
+        {
+          "code": "duplicate-component",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/hash-ending-in-a-newline.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/image-purl-naming-another-digest.cdx.json",
+      "refusals": [
+        {
+          "code": "purl",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/image-tag-not-its-load-name.cdx.json",
+      "refusals": [
+        {
+          "code": "purl",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/inventory-digest-ending-in-a-newline.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "arkhai:inventory"
+        }
+      ]
+    },
+    {
+      "file": "refused/inventory-naming-an-inventory.cdx.json",
+      "refusals": [
+        {
+          "code": "unknown-field",
+          "where": "arkhai:inventory"
+        }
+      ]
+    },
+    {
+      "file": "refused/layout-1.cdx.json",
+      "refusals": [
+        {
+          "code": "layout",
+          "where": "arkhai:bom-layout"
+        }
+      ]
+    },
+    {
+      "file": "refused/not-an-object.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "document"
+        }
+      ]
+    },
+    {
+      "file": "refused/not-json.cdx.json",
+      "refusals": [
+        {
+          "code": "not-json",
+          "where": "document"
+        }
+      ]
+    },
+    {
+      "file": "refused/npm-hashed-by-sha256.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "npm/credits-middleware"
+        }
+      ]
+    },
+    {
+      "file": "refused/purl-ending-in-a-newline.cdx.json",
+      "refusals": [
+        {
+          "code": "purl",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/record-version-not-semver.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "metadata.component.version"
+        }
+      ]
+    },
+    {
+      "file": "refused/record-with-no-inventory.cdx.json",
+      "refusals": [
+        {
+          "code": "missing-field",
+          "where": "arkhai:inventory"
+        }
+      ]
+    },
+    {
+      "file": "refused/repeated-key.cdx.json",
+      "refusals": [
+        {
+          "code": "repeated-key",
+          "where": "purl"
+        }
+      ]
+    },
+    {
+      "file": "refused/repeated-property.cdx.json",
+      "refusals": [
+        {
+          "code": "repeated-property",
+          "where": "arkhai:uncommitted"
+        }
+      ]
+    },
+    {
+      "file": "refused/repository-url.cdx.json",
+      "refusals": [
+        {
+          "code": "repository-url",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/several-problems.cdx.json",
+      "refusals": [
+        {
+          "code": "repository-url",
+          "where": "dev-image/dev-env"
+        },
+        {
+          "code": "unknown-field",
+          "where": "file/notes.txt"
+        }
+      ]
+    },
+    {
+      "file": "refused/short-source-revision.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "arkhai:source-revision"
+        }
+      ]
+    },
+    {
+      "file": "refused/uncommitted-clean-chart-version.cdx.json",
+      "refusals": [
+        {
+          "code": "dirty-name",
+          "where": "chart/arkhai-node-operator"
+        }
+      ]
+    },
+    {
+      "file": "refused/uncommitted-clean-image-tag.cdx.json",
+      "refusals": [
+        {
+          "code": "dirty-name",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/uncommitted-neither-true-nor-false.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "arkhai:uncommitted"
+        }
+      ]
+    },
+    {
+      "file": "refused/unknown-component-field.cdx.json",
+      "refusals": [
+        {
+          "code": "unknown-field",
+          "where": "image/registry"
+        }
+      ]
+    },
+    {
+      "file": "refused/unknown-header-field.cdx.json",
+      "refusals": [
+        {
+          "code": "unknown-field",
+          "where": "serialNumber"
+        }
+      ]
+    },
+    {
+      "file": "refused/unknown-kind.cdx.json",
+      "refusals": [
+        {
+          "code": "kind",
+          "where": "components[0]"
+        }
+      ]
+    },
+    {
+      "file": "refused/url-in-a-component.cdx.json",
+      "refusals": [
+        {
+          "code": "profile",
+          "where": "binary/market"
+        },
+        {
+          "code": "url",
+          "where": "binary/market"
+        }
+      ]
+    },
+    {
+      "file": "refused/version-not-beginning-with-a-digit.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "chart/arkhai-node-operator"
+        }
+      ]
+    },
+    {
+      "file": "refused/version-true.cdx.json",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "version"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-keeping-the-distributions-dots.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-naming-another-version.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-of-a-source-archive.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-with-a-build-tag-not-beginning-with-a-digit.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-with-an-empty-compressed-tag.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-with-an-empty-tag.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    },
+    {
+      "file": "refused/wheel-file-name-with-two-tags.cdx.json",
+      "refusals": [
+        {
+          "code": "file-name",
+          "where": "wheel/arkhai-kit-identity"
+        }
+      ]
+    }
+  ]
+}

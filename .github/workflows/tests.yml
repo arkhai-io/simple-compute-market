@@ -67,6 +67,7 @@ jobs:
           - test-deployment-packaging
           - test-frp-grant-admission
           - test-injected-time
+          - test-build-inventory
           - test-keyset-aead
           - test-request-replay
           - test-eventing

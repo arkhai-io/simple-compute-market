@@ -244,6 +244,33 @@ interface, and its specification is
   `make test` and the Tests workflow's matrix; `make dist-eventing`, part of `make
   dist`, builds its wheel into `.dist/`.
 
+### `build-inventory/`
+
+Layout 2 of a build's CycloneDX inventory and of a release's record (distribution
+`arkhai-build-inventory`, import `build_inventory`): the reader, under the profile
+each repository sets, refusing every problem at once by a stable code; the
+deterministic writer, the record transform and the names a build's artifacts are
+stored under; a chart package's member checks, with the `git` helper answering
+which member paths Git ignores; and the layout's test vectors, package data the
+built wheel ships, which hold a reader in any language to the layout. It depends
+on the standard library alone, and its core starts no process. Its
+[README](build-inventory/README.md) is its interface, and its specification is
+[`build-inventory`](../openspec/specs/build-inventory/spec.md).
+
+It is built here, by its own `make build`, and is no release component: this
+repository distributes it nowhere, and no root target builds it into the
+wheelhouse or pushes it. The tools are to move to a repository of their own, which
+publishes them.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the vectors and the structure test holding its boundary among them, and the
+  external-process integration tests of its `git` helper, against real Git in a
+  scratch repository, of its core in an interpreter where no process can start, and
+  of its built wheel, built and installed with uv and read with no checkout.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-build-inventory` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix.
+
 ## Lane collaborators
 
 A lane collaborator is a stand-in for a service outside this repository, run by
