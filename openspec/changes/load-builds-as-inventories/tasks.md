@@ -1985,7 +1985,8 @@ Files:
     unchanged tree gives one SHA-256 ("An unchanged chart is packed twice").
     - The image's reference is read from the session's environment, which the coordinator
       supplies. Without it, the session stops and says so.
-    - The notes record the SHA-256 and the image's digest, never its reference (D1).
+    - The notes record the SHA-256 and the build the image reports, never its reference
+      or its digest (D1).
   - `make check-packaging` passes.
 
   End-to-end: none exercises the packing, and none is owed: the lanes build their images
@@ -2010,9 +2011,7 @@ Files:
     the coordinator supplied in the session's environment, `make pack-chart`, run
     twice on one tree, printed `OK: packed arkhai-node-operator 0.10.0 to …, SHA-256
     0795148fae011b1696dd0830abbb03aba2cadd11016e72f1cbdc3550a84d6bb5` both times. The
-    image's digest is
-    `sha256:f40c8b9741a35927ecd371c43a85548d1f310bb5e23f336858d81bf8ba8a512f`. It
-    reports `v4.3.3-pr32670`, `7dd2eb88…`, `clean`, `go1.27.5`, `helm-build.json`'s
+    image reported `v4.3.3-pr32670`, `7dd2eb88…`, `clean`, `go1.27.5`, `helm-build.json`'s
     build. The tree was this section's worktree before its commit; the package
     stores no file the commit changes but `.helmignore`, packed as the commit holds
     it.
@@ -2343,9 +2342,11 @@ Files:
     - the `OK:` line;
     - the inventory, read back by its object name and hashing to the digest the line
       names, and parsing through `release_bom.parse` as an inventory;
-    - the packing image's digest, beside the chart package's SHA-256 (D1).
+    - the digests of this repository's own images, beside the chart package's SHA-256
+      (D1).
 
-  The notes name no project, location, prefix, bucket, image reference or principal. The
+  The notes name no project, location, prefix, bucket, image reference or principal, and
+  neither the packing image's reference nor its digest. The
   load is accepted on its own run's effects (`operational-commands.md`, "An operational
   command is accepted on its own run's effects"), and the round's review and validation
   read what it recorded. A failed load is diagnosed like any failure, and stops the
@@ -2386,8 +2387,8 @@ change to implementation. The closeout's task numbers are kept from the plan of
     - a public-channel rule not scoped to the marketplace release components.
 - [ ] 5.4 **Narrative compression.** Compress the completed notes of sections 1–4a to
   final behaviour, material evidence, deferred work, and destinations. The material
-  evidence is the packing image's digest and the package SHA-256, and the first real
-  load's `OK:` line. Move any rationale not yet in `design.md` there first.
+  evidence is the package SHA-256 and the build the packing image reported, and the
+  first real load's `OK:` line; never the packing image's reference or digest (D1). Move any rationale not yet in `design.md` there first.
 - [ ] 5.5 **Roadmap currency.** Expected disposition: `docs/development/ROADMAP.md` owes
   nothing. The Package and release readiness campaign is not a roadmap goal, and no
   market behaviour changes; the tool wheel serves adopters of the release convention. Record
@@ -2410,7 +2411,8 @@ change to implementation. The closeout's task numbers are kept from the plan of
   - the `helm` kind's release of the bumped charts;
   - `tests.yml`'s job `test · test-build-inventory`, owed by section 3, and its job
     `test · test-deployment-packaging`, owed by section 3b;
-  - the packing image's digest beside the chart package's SHA-256, from 3b.7;
+  - the chart package's SHA-256, packed twice to the same bytes, and the build the
+    packing image reported, from 3b.7, never the packing image's reference or digest;
   - 4a.8's first real load and its `OK:` line.
 
   Or record an explicit blocker naming its cause.

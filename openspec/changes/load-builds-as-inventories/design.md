@@ -120,8 +120,10 @@ on a report it cannot parse; it refuses a `HELM_PACK_IMAGE` that is absent or ca
 `@sha256:` digest. The repository records no image digest and names no image reference:
 the digest's one source is the deployer, who supplies the parameter, so the repository's
 refusals confirm what the image reports of itself and the determinism rests on the
-digest supplied. The validation evidence records the digest that packed the chart beside
-the package's SHA-256. The build is Helm at upstream commit `7dd2eb88`, which carries
+digest supplied. The evidence a session or a validation records beside the package's
+SHA-256 is the build the image reports, never the image's reference or digest, which
+identify the deployer's private image and are part of the `HELM_PACK_IMAGE` value never
+written into this repository (D15). The build is Helm at upstream commit `7dd2eb88`, which carries
 #32670; at `97f39de5e` it packed the umbrella to
 `sha256:1a0336cd76a428dc4852764bf1a4a9dceaee073c860aeeb4c47d8de16398455e` on every run.
 When an official Helm release carries #32670's change, the image is rebuilt from it and
@@ -440,7 +442,10 @@ pre-production or production. The load's parameters, its destination and
 `HELM_PACK_IMAGE`, are supplied in the running session's environment by the coordinator
 when the owner grants the mode, and are never written into this change's files, tasks,
 evidence or commits. The session records only the `OK:` line, the inventory read back by
-its name, and the packing image's digest beside the chart package's SHA-256 (D1). The load
+its name, and the digests of this repository's own images beside the chart package's
+SHA-256, never the packing image's reference or digest (D1). Decided by the owner, on the
+coordinator's note in round 2's triage (workflow log seq 142): the packing image's digest
+identifies the deployer's private image, so it is held to the parameter's rule. The load
 is accepted on its own run's effects (`operational-commands.md`), and the round's review
 and validation read what it recorded; the coordinator reports the `OK:` line on to the
 deployer. Settled by the owner on planning's question, with the coordinator's condition.
@@ -921,8 +926,8 @@ changes. The deployer applies it, by `record_from_inventory` or by hand (D3, D24
   unchanged, unreleased chart version to `<prefix>-helm`, overwriting the chart an
   earlier load stored there; a released version is refused by the version check, which
   holds the package's SHA-256 to every layout-2 record. Preventing a second image that
-  reports the same build is the deployer's, who supplies one image by digest; validation
-  records the digest that packed.
+  reports the same build is the deployer's, who supplies one image by digest and alone
+  records which digest packed; this repository's evidence records the reported build.
 - **Two Helms.** `.helm-version`'s official Helm renders and tests; the packing build
   packs. A chart change that renders under one and packs differently under the other is
   caught only at validation.

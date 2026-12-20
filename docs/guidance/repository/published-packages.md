@@ -267,8 +267,9 @@ iterate and guarantee nothing. The chart's is its package's SHA-256, packed by t
 packing image the deployer supplies, named by its digest
 ([`package-versions.md`, "The version check"](package-versions.md#the-version-check)):
 that digest is the deployer's. The repository names no packing image, neither beside
-the packing build `helm/helm-build.json` declares nor in a record; a validation's
-evidence records the digest that packed the chart beside the package's SHA-256. Holding content identities only is also why `AGENTS.md`'s
+the packing build `helm/helm-build.json` declares nor in a record, and no evidence
+it records names the image's reference or digest: beside the package's SHA-256 it records
+the build the image reports. Holding content identities only is also why `AGENTS.md`'s
 exceptions admit the record to the public repository.
 
 A product version is distinct from a distribution version. Wheels and the chart keep
