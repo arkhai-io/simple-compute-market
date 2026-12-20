@@ -2049,7 +2049,8 @@ Files:
   - `chart-render-tests.md`'s paragraph, which described the tests and the system
     relative to a change, reduced to the rule and where the cases are;
   - `published-packages.md`'s "never committed", scoped to the repository naming no
-    image, beside a validation's evidence recording the digest;
+    image, beside a validation's evidence recording the digest (later narrowed by
+    round 2's triage, 73 O3: no evidence names the image's digest; D1);
   - `publish_artifacts.chart_package`'s docstring;
   - `pack-chart` and `dist-helm` on a `.PHONY` line of their own.
 
@@ -2861,6 +2862,25 @@ Files:
   the handbook's "Loading a release candidate" does not name beside gcloud's. A
   troubleshooting line for a 401 from `helm push` is a candidate for the round's
   triage.
+
+  Round 3's triage fixes (review 87, validation 88):
+  - 87 F1: D16's last paragraph no longer has validation record the packing image's
+    digest. It records the build the image reports beside the package's SHA-256, as D1
+    says. The 3b note on `published-packages.md`'s scope now points to 73 O3.
+  - 87 direction, this handoff: the release handbook's "Loading a release candidate"
+    says `make load-charts` needs Helm's own registry login, and "Troubleshooting" has
+    a line for `helm push` refused as unauthorized or denied, resumed by `make
+    load-charts`, `make load-cli` and `make inventory`. On the owner's word, both name
+    no vendor and no credential type, only a Helm login to the operator's registry.
+  - Checks: documentation only, under the inert paths, so no suite applies and no test
+    was written. `change-workflow run pre-commit` ran `pre-commit` alone:
+    `[change-workflow] pre-commit at 64190d041…: passed, exit 0`, every check of
+    `make check-repository` and the strict OpenSpec validation passing. A fresh-context check of the diff found the
+    edits as decided, no vendor named in the new text and no remaining instruction to
+    record the digest. It raised two wording nits, both taken: "keeps its own registry
+    login apart from Docker's", which the handbook never states, became "needs its own
+    registry login"; the symptom became "unauthorized or denied". It noted the
+    handbook's earlier mentions of gcloud and the `AR_` parameters, outside this fix.
 
 ## 5. Closeout
 

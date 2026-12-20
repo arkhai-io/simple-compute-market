@@ -478,10 +478,11 @@ other check reads a package, a record or git. CI tests:
   does not.
 
 The patched Helm is not built in CI, and CI does not verify that packing is
-deterministic; validation packs with the deployer's image and records its digest and the
-package's SHA-256. `.helm-version` stays beside `helm-build.json`, pinning the official Helm
-for CI, the render tests and every command but the packing, and its test holding
-`tests.yml`'s `azure/setup-helm` to it stays.
+deterministic; validation packs with the deployer's image and records the build the image
+reports beside the package's SHA-256, never the image's reference or digest (D1).
+`.helm-version` stays beside `helm-build.json`, pinning the official Helm for CI, the
+render tests and every command but the packing, and its test holding `tests.yml`'s
+`azure/setup-helm` to it stays.
 
 ### D17 — Every load moves the bare tags
 

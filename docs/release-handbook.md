@@ -159,6 +159,8 @@ repository. The chart is packed only by the packing image `HELM_PACK_IMAGE` name
 its digest: the image is the deployer's, and its reference is supplied only as this
 parameter, never written into this repository
 ([`package-versions.md`, "The version check"](guidance/repository/package-versions.md#the-version-check)).
+`make load-charts` pushes the chart with Helm, which needs its own registry login: log
+Helm in to the chart store's registry (`helm registry login <registry>`) before loading.
 
 `make load` runs six steps, in order, and stops at the first that refuses:
 
@@ -432,6 +434,10 @@ packages continue to register without change.
   `make load` again from the start, a new build.
 - **`make inventory` names an artifact with no pushed digest** — a stage did not
   finish. Run that stage, then `make inventory`.
+- **`make load-charts` is refused by the registry, `helm push` reporting it
+  unauthorized or denied** — Helm's registry login is missing or expired, or is one
+  the registry refuses. Log Helm in to the registry again, then resume the same build:
+  `make load-charts`, `make load-cli`, `make inventory`.
 - **`make inventory` cannot store the inventory and the object there hashes otherwise**
   — the bucket holds other bytes under the name, which no load writes. Stop and
   report it to the deployer; nothing was overwritten.
