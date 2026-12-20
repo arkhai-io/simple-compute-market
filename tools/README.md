@@ -4,7 +4,7 @@ This directory contains repo-owned developer and validation tools that are
 larger than a shell wrapper but are not part of the market runtime services,
 and standalone infrastructure components: software the market's deployments
 run beside them, which is not itself a market service, depends on no internal
-package, and is meant to move to a repository of its own (see
+package, and can be lifted into a repository of its own as it stands (see
 [Standalone infrastructure components](#standalone-infrastructure-components)).
 
 The main purpose of this namespace is to keep operational tooling versioned
@@ -268,8 +268,7 @@ and `scripts/pack_chart.py`, to pack the chart
 
 It is built here, by its own `make build`, and is no release component: this
 repository distributes it nowhere, and no root target builds it into the
-wheelhouse or pushes it. The tools are to move to a repository of their own, which
-publishes them.
+wheelhouse or pushes it.
 
 - `make test` (in its directory) type-checks the package and runs its unit tests,
   the vectors, the packing cases among them, the structure test holding its

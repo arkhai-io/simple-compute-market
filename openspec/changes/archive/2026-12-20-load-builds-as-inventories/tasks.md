@@ -2074,7 +2074,10 @@ change to implementation. The closeout's task numbers are kept from the plan of
   `release_bom.py`'s "the layout-1 reader kept here … frozen, since no layout-1 record is
   cut again" and "it serves only layout 1, so it stays here", and `tools/README.md`'s
   statement that the tools are to move to a repository of their own (D22's planned
-  destination). No fix round is owed.
+  destination). No fix round is owed. The closeout review's triage (99 F1) corrected the
+  last: the planned move is no current state, so the entry no longer states it, and the
+  README's introduction says a standalone component can be lifted into a repository of
+  its own as it stands.
 - [x] 5.2 **Import placement — confirm.** Check the imports added in the wheel, and in the
   scripts and tests the sections created or edited. Check also `release_bom.py`'s
   `sys.path` entry for the wheel's source (D21), which is placed as the scripts' entry for
