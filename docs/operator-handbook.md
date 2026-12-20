@@ -1500,10 +1500,11 @@ grants no listing or publisher write to an account: those need a write key whene
              - {kty: OKP, crv: Ed25519, kid: "2026-12-a", x: "<the current public key>"}
    ```
 
-   Upgrade the release. A refused entry — a plain-HTTP issuer, a key that is not
-   Ed25519, a repeated `kid`, a `max_lifetime_seconds` below 2100 — stops the registry
-   at startup naming the entry. The registry Deployment uses the `Recreate` strategy,
-   so that leaves no running pod: recover with `helm rollback` to the previous
+   Upgrade the release; the registry's descriptor then lists the issuer in its
+   `accountIssuers`. An entry the registry refuses
+   ([registry discovery configuration, "Account issuers"](../openspec/specs/registry-discovery/configuration.md#account-issuers))
+   stops it at startup naming the entry. The registry Deployment uses the `Recreate`
+   strategy, so that leaves no running pod: recover with `helm rollback` to the previous
    release, then correct the values before upgrading again.
 2. **Rotate by overlap.** When the issuer announces its next key, add it beside the
    current one and upgrade; certificates signed with either then verify. Once the

@@ -132,3 +132,42 @@ and a recorded retry older than the retention (a signed 410).
   wallet. Local controlled smoke evidence does not establish live ledger or
   physical access. Check readiness before a live run and report unavailable
   service or credential prerequisites rather than run against a down target.
+
+## The lane
+
+`e2e_account_login` (`e2e-tests/tests/e2e/roles/scenarios/vms/test_account_login.py`)
+runs in the pipeline's VM lane against the account double
+([`TESTING.md`, "Private Service Dependencies"](../../../docs/development/TESTING.md#private-service-dependencies)),
+and collects the observations
+[`test-compatibility`'s "The account login runs in the VM lane against the account double"](../test-compatibility/spec.md#requirement-the-account-login-runs-in-the-vm-lane-against-the-account-double)
+requires, a requirement of that capability: a code-grant and a device-grant
+login of one account, each holding the shared login assertion with its own sign-in
+grant certificate; the refresh token's rotation, and the refusal of a superseded token
+past the reuse grace, revoking the session; signed registry reads carrying the
+certificate, one with its signature broken refused; and logout's revoked token refused. This section states no
+requirement of its own.
+
+`e2e_account_login` programs a fresh account and reads the registry's descriptor
+listing the double's issuer, two stages of the lane's alone. Its other stages are
+those the live verification of the account login shares
+([`TESTING.md`, "Live verification"](../../../docs/development/TESTING.md#live-verification);
+`e2e-tests/tests/e2e/roles/helpers/account_login_stages.py`), whose bodies touch no
+double control. `market login` runs the code grant with `BROWSER` naming the harness
+browser command, `arkhai-e2e-account-browser` (`e2e_harness.account_browser`), which follows
+the authorization endpoint's redirects to the CLI's loopback listener; after each login
+the shared login assertion in `producer_assertions.py` holds the account-bound profile
+and the sign-in grant certificate login cached. On that session two refreshes through
+the CLI's own `AccountCertificateSource`, made in the harness's process since no
+`market` command refreshes without a registry, show a rotated token stored and
+refreshing again; then, with lane time past the rotating certificate's `iat` plus the
+grace and the clock bound, the superseded token and then the session's current token
+are refused `invalid_grant`, the reuse having revoked the session. A device-grant login
+of the same account, its code approved through the controls in a stage of the lane's
+alone, opens a fresh session on the same profile and key. A listing read then carries
+the certificate and, with the cached certificate's signature broken, shows the registry
+refuse it `account_certificate_refused` before a refreshed certificate is accepted
+again — the proof that the CLI's reads reach the real registry carrying a certificate
+the registry verifies. Last, `market logout` on the device-grant session leaves the key
+and binding and its revoked token refused.
+The Helm release runs no account double, so the scenario runs in the pipeline's VM lane
+alone.
