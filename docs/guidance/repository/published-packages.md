@@ -212,7 +212,8 @@ release is cut from a default-branch commit.
 
 The release checks — `check-release-bom`, `check-release-versions`,
 `check-release-record` and `chart-content-digest` — are commands a consumer runs, held
-to [`operational-commands.md`, "A repository offers its consumers commands, not internals"](../engineering/operational-commands.md#a-repository-offers-its-consumers-commands-not-internals).
+to [`operational-commands.md`, "A repository offers its consumers commands, not internals"](../engineering/operational-commands.md#a-repository-offers-its-consumers-commands-not-internals)
+([the deployment and state specification, "A release check is an offline command with one exit contract"](../../../openspec/specs/deployment-state/spec.md#requirement-a-release-check-is-an-offline-command-with-one-exit-contract)).
 Each reads git and the files it is given, and no store, and needs no credential. Each
 exits 0 with exactly one line beginning `OK:` on standard output, or non-zero with every
 refusal on standard error and nothing on standard output; run bare, each refuses,
@@ -221,8 +222,11 @@ fails, so through `make` a refusal and a bare run share a status, and the contra
 promises only zero and non-zero: a caller trusts the `OK:` line only with exit 0. Run
 with `make -C <checkout>` or under a parent make, a check prints no directory line, and
 a relative `BOM=` or `PACKAGE=` is read from the checkout's root.
-`scripts/tests/test_release_check_commands.py` runs each target and holds it to the
-contract.
+`make inventory`, the load's last step, holds to the same contract: one `OK:` line naming
+the stored inventory's digest, every refusal on standard error, and a bare run refused,
+naming the parameters it needs, with nothing written; it alone writes, to the
+environment's inventory store. `scripts/tests/test_release_check_commands.py` runs each
+target and holds it to the contract.
 
 The checks run under the host's plain `python3`, offline, with nothing built or
 installed first. Layout 2 is read by the build-inventory wheel, and

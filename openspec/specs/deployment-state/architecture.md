@@ -99,6 +99,8 @@ One root `.python-version` fixes the interpreter: uv does not read it from a nes
 
 The architectural purpose is reproducibility: package metadata and wheel contents, not checkout-relative imports, determine what a consumer receives. Pure-Python wheel checks prevent a host-built native artifact from being mistaken for a target-platform image dependency.
 
+The release checks and the load under `scripts/` stand apart, because they are no project and nothing consumes them: `scripts/` has no lock, and they import the build-inventory wheel's source from the checkout, so a deployer runs them under the host's plain `python3`, offline, with nothing built or installed first. The wheel's own suite and build cover its built form ([`published-packages.md`, "The release record"](../../../docs/guidance/repository/published-packages.md#the-release-record)).
+
 ## Configuration bootstrap boundary
 
 For compute provisioning and e2e, profile-based Dynaconf construction is a foundation concern where the mechanics are deterministic: trimming the ordered active-profile selector, resolving the base file before profile files, optionally filtering absent include paths, and creating the settings object from explicit options. `arkhai-kit-config` owns those shared mechanics for these two consumers. It deliberately does not read `CONFIG_DIRECTORY` or `ACTIVE_PROFILES`; each composition root remains responsible for process-environment lookup and passes the resulting values into the foundation layer.

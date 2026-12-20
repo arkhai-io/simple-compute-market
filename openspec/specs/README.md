@@ -15,6 +15,7 @@ An architecture companion does not replace a normative requirement. When explana
 | Capability | Normative contract | Architecture and rationale |
 |---|---|---|
 | API credits | [Spec](api-credits/spec.md) | [Architecture](api-credits/architecture.md) |
+| Build inventory (`build-inventory`) | [Spec](build-inventory/spec.md) | — |
 | Buyer orchestration | [Spec](buyer-orchestration/spec.md) | [Architecture](buyer-orchestration/architecture.md) |
 | Buyer compute RFQs | [Spec](buyer-compute-rfqs/spec.md) | [Architecture](buyer-compute-rfqs/architecture.md) |
 | CLI query language | [Spec](cli-query-language/spec.md) | [Architecture](cli-query-language/architecture.md) |

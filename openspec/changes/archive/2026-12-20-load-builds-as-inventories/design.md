@@ -17,15 +17,15 @@ implements: a build is described by its inventory and identified by the inventor
 digest; an uncommitted build is named distinctly and never promoted or released; one
 build per deployment; a load makes a build deployable and deploys nothing; only a load
 overwrites; an artifact is identified by its digest
-([`releasing.md`](../../../docs/guidance/engineering/releasing.md)); a deployment checks
+([`releasing.md`](../../../../docs/guidance/engineering/releasing.md)); a deployment checks
 each artifact against its inventory
-([`deployment.md`](../../../docs/guidance/engineering/deployment.md)); an artifact whose
+([`deployment.md`](../../../../docs/guidance/engineering/deployment.md)); an artifact whose
 name outlives a build is packed deterministically and checked by its own members
-([`packaging.md`](../../../docs/guidance/engineering/packaging.md)); a version moves on the
+([`packaging.md`](../../../../docs/guidance/engineering/packaging.md)); a version moves on the
 repository's own record of releases
-([`versioning.md`](../../../docs/guidance/engineering/versioning.md)); and a repository
+([`versioning.md`](../../../../docs/guidance/engineering/versioning.md)); and a repository
 offers its consumers commands
-([`operational-commands.md`](../../../docs/guidance/engineering/operational-commands.md)).
+([`operational-commands.md`](../../../../docs/guidance/engineering/operational-commands.md)).
 The repository guidance did not change with it: `published-packages.md` still says the
 deployment owns the bill of materials' format, and `release_bom.py` reads layout 1 only.
 Layout 2 enters the repository guidance through this change.
@@ -255,6 +255,15 @@ a rebuild; the push targets kept as developer pushes, which write artifacts no i
 describes and, from an edited tree, a clean build's names; stage targets that refuse to run
 alone, which name steps no one can call.
 
+As implemented, the build record keeps the development images in a map of their own,
+`development-images`, beside `images`, so `make inventory` marks them `dev-image` from the
+record alone, without reading the declaration. A stage reads each pushed identity from the
+store's state — an image's one repo digest in `<registry>/arkhai`, refused unless there is
+exactly one, and the chart package's SHA-256 — never from Helm's or Docker's push output;
+the repo-digest check runs after the push, since the digest exists only then. A record
+missing a key gets no named refusal: the record is the load's own file, and the guard would
+serve no case.
+
 The destination's binding and the retention by kind settle 24 F1 and 24 F2, decided by
 the owner. Rejected for 24 F1: a pushed state per destination, which loads one build into
 several environments, a promotion this change does not offer. Rejected for 24 F2: keeping
@@ -274,6 +283,11 @@ that declaration, as it refuses one without `UV_BUILD_CONSTRAINT`. No wheel's by
 change, so no bump is owed. A release-tooling test builds one wheel with another
 `SOURCE_DATE_EPOCH` in the outer environment and asserts its SHA-256 is unchanged; every
 load's version check holds each rebuilt wheel to every record.
+
+The root Makefile's export reaches every recipe it runs, its `docker build`s among them,
+which buildx passes it to as a build argument; nothing reads an image's member times, and
+the packing build sets its own `SOURCE_DATE_EPOCH=0` (D1), so the export is not scoped to
+the wheel targets. `python-version.md` states its reach.
 
 Rejected: `SOURCE_DATE_EPOCH=0`, which changes every wheel and bumps every distribution
 for nothing a user sees; clearing the variable and relying on Hatchling's default, which
@@ -323,6 +337,11 @@ refuse a record with `arkhai:uncommitted` = `true`.
 wheelhouse carries its digest, and the build record holds it, so a stage refuses once the
 wheelhouse has moved. The stored wheels are the ones the images installed, as
 `releasing.md`'s "built, deployed and validated together" requires.
+
+As implemented, `load-build` alone reads the wheelhouse digest: it refuses an image whose
+label is another digest, and a wheelhouse whose digest moved during the build. No stage
+reads the record's `wheelhouse`; the build record holds each wheel's SHA-256, and the
+wheels' stage refuses a wheel that is no longer it, which refuses the same moves.
 
 ### D11 — The release checks read layouts 1 and 2 and stay offline
 
@@ -404,7 +423,9 @@ global:
 
 Every workload pod a chart renders, the umbrella's own templates included, carries
 `global.podLabels` merged with the chart's own `podLabels`, the chart's own winning, after
-its selector labels. `global.podLabels` reaches a subchart under any parent, this
+its selector labels. The umbrella's own templates render no pod today — they are its Helm
+tests' shared ConfigMap, Secret and ExternalSecret — so its helper is included nowhere,
+and its comment says so. `global.podLabels` reaches a subchart under any parent, this
 repository's umbrella or a deployer's own chart taking it as a dependency, as Helm's
 globals do: no chart sets a default for `global.podLabels`, each reads it with an empty
 default, and each subchart's schema admits it. Rendering refuses a key that collides with
@@ -477,6 +498,12 @@ other check reads a package, a record or git. CI tests:
   declared build matching the stand-in, and the build check's refusal against one that
   does not.
 
+The stand-in test's registry is published on the port it listens on, so its `127.0.0.1`
+address is the same wherever the Docker daemon runs: Docker Desktop's daemon cannot reach a
+remapped host port. The stand-in covers the mounts, the emitted package's ownership and
+`--version`; `HOME=/tmp` is held by the argument list's unit tests and vectors, since no
+stand-in case would fail without it.
+
 The patched Helm is not built in CI, and CI does not verify that packing is
 deterministic; validation packs with the deployer's image and records the build the image
 reports beside the package's SHA-256, never the image's reference or digest (D1).
@@ -524,6 +551,10 @@ no credential, so a consumer that only reads documents imports nothing that runs
 process. The calls out are modules the core never imports: `git`, the ignore helper
 running `git check-ignore -z --stdin` over a package's member paths, and `packing`, the run
 through Docker.
+
+With no dependency, the member checks read `Chart.yaml`'s name and version by pattern, as
+`scripts/release_components.py`'s `chart_field` does, since the standard library has no
+YAML parser.
 
 Out of it: the layout-1 reader and the content digest (D25); the wheelhouse digest, D10's
 label, which is this repository's; the declaration of release components; and the store
@@ -611,6 +642,17 @@ deterministic: keys in the normative example's order, components sorted by bom-r
 one object name (D2). The transform writes in the same form: layout 2 promises its fields and
 values unchanged, not its bytes.
 
+How the reader groups its refusals: a component with an unknown key is still judged in its
+other fields, so every fault of one component is listed together, and a refused subject
+revision or flag stops the components' names being judged against it, so the subject's one
+fault is one refusal. A bom-ref named twice is refused (`duplicate-component`), since
+CycloneDX holds a bom-ref unique and a deployer's lookup by bom-ref needs one component; the
+frozen layout-1 reader keeps a repeat for `check-release-record` to name. `pack_arguments`
+takes `version` only for an uncommitted build, `<x.y.z>-dirty.g<rev9>`, and refuses any
+other: a committed build passes `None` and gets no `--version`, so a caller passes
+`names.chart_version(v)` only when the build is uncommitted, and the example above is the
+uncommitted case.
+
 Every caller uses these alone: this repository's release checks call `parse` through the
 dispatch (D25), whose layout-1 reader builds the wheel's own `Bom` and `Component`; the
 version check and `chart-content-digest` compute layout 1's content digest from
@@ -666,6 +708,15 @@ the built form. `scripts/` has no project and no lock, so `packaging.md`'s "Inte
 packages are consumed as built artifacts" does not reach it, and the scripts' import is
 stated where they are described.
 
+The scripts take the wheel's names from `release_bom`, which re-exports them, and never
+import `build_inventory` directly: such an import works only once `release_bom` has put the
+source on the path, an order no import sorter keeps. Importing the source runs nothing, so
+`tools/README.md`'s rule that a standalone component is not invoked through `scripts/`
+still holds, and its `build-inventory/` entry says so. `published-packages.md`'s "The
+release record" describes how the checks reach the wheel, since its rule that they run
+offline with nothing installed needs that how and why beside it, and states the promise
+rather than how the tests show it.
+
 Decided by the owner, who expects the checks eventually to install the published wheel at a
 pinned version (Open Questions). Rejected: the checks under `uv run --offline` with the
 built wheel from `.dist`, which fails offline on a fresh checkout without Hatchling cached
@@ -718,7 +769,8 @@ admits only the layout's own five `arkhai:` property names, which every reader r
 which only a new layout could rename, and the distribution's name. Decided by the owner in round 2's triage
 (73 O2, workflow log seq 130): the design for a tool is applicable as a standalone
 open-source library other companies could adopt. Rejected: this repository's profile in
-the vectors, as section 3 first wrote them.
+the vectors, as section 3 first wrote them; a structure test admitting any `arkhai:<word>`,
+which lets a market term pass as a property name.
 
 ### D24 — The record transform is a function of the wheel, and no command
 
@@ -765,7 +817,8 @@ export SOURCE_DATE_EPOCH := $(or $(shell cat ../../.source-date-epoch 2>/dev/nul
 `check-build-requirements` reads the value from the file, refusing a Makefile running `uv
 build` that does not export it from there and a file holding anything but a non-negative
 integer; `python-version.md`'s "Build requirements" names the file. Decided by the owner
-(37 O1). Rejected: the literal in every Makefile, which states one value 53 times; one
+(37 O1). Rejected: the literal in every Makefile, which states one value in each of the 52
+Makefiles that run `uv build`; one
 shared include for all three build pins, which rewrites how the other two reach every
 Makefile.
 
@@ -796,6 +849,14 @@ the dispatch's and the checks' tests, as tooling tests apart from the component'
 real-Helm cases over this repository's chart (D16). The stand-in packing image's end-to-end
 test stays in `tests.yml`, driving the wheel's `packing` module.
 
+A package's SHA-256 is tested over fixed bytes embedded in the test, since a package
+compressed at run time varies with the time and the zlib build. The external-process tests
+run unskipped, since Git, `make` and `uv` are on every runner, and the component's
+`test-unit` runs them, as its siblings' do. `test_load_stages.py` runs the load's six
+command lines in order and checks the inventory's identities against the build record,
+which shows that what the stages record is what the inventory lists; the
+`inventory_components` cases test the mapping alone.
+
 ### D30 — Implementation cadence after round 1
 
 Two more rounds, each reviewed before the next:
@@ -814,7 +875,8 @@ Two more rounds, each reviewed before the next:
   and the first real load into dev (D15).
 
 The wheel's interface, packing included, is reviewed whole before anything writes an
-inventory through it. Rejected: the packing moved into the load's round, which reviews the
+inventory through it, and the wheel's rounds come before the load's because a load written
+first against `release_bom.py` would then be moved into the wheel and tested again. Rejected: the packing moved into the load's round, which reviews the
 packing interface only once its first caller uses it; a round for the core alone, worth an
 extra cycle only if an adopter needed the core first; one round of all the rest, which
 reviews the interface only once the load depends on it.
@@ -860,7 +922,10 @@ that tag.
   distribution with each run of `-`, `_` and `.` as one `_`, compared without regard to
   case; the component's version exactly; a build tag beginning with a digit
   (`[0-9][A-Za-z0-9_.]*`); and each tag a compressed set of one or more members joined by
-  `.` (`[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`, such as `py2.py3`). No registry host, project
+  `.` (`[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`, such as `py2.py3`). The grammar settles the
+  coordinator's observation (workflow log seq 123) that "its tags" left two readers free
+  to disagree; it is the coordinator's proposal but for one tightening, a compressed set's
+  member never empty, where `[A-Za-z0-9_.]+` would admit `py3.` and `.py3`. No registry host, project
   or path appears anywhere, so no purl carries a `repository_url`, and no URL appears but
   the vcs link.
 - A chart's identity is its package's SHA-256, a `hashes` entry.

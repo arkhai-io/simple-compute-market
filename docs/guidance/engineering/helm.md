@@ -5,7 +5,7 @@ tags: [engineering, helm]
 # Helm
 
 How a chart delivers a service's configuration: switching an umbrella's components,
-what its defaults may hold, deriving what it mounts, toggling a profile, and the ways
+labelling its pods, what its defaults may hold, deriving what it mounts, toggling a profile, and the ways
 Helm's merge and encoding change a value on its way through.
 The Kubernetes rules a chart renders, among them how a workload names its image, are
 [Kubernetes](kubernetes.md); testing a
@@ -16,6 +16,20 @@ chart's output is [Helm chart render tests](helm-render-tests.md).
 Every component of an umbrella chart can be switched off on its own, so a deployment
 of fewer components is a values file that switches the others off, never a separate
 chart.
+
+## Every chart takes pod labels, its own and a global one
+
+Every chart takes `podLabels`, a map of strings defaulting to empty, and reads
+`global.podLabels`, for which no chart sets a default, so a deployer labels every
+workload pod with what it deploys — the source revision, say — whether it installs a
+chart alone or under any parent. A workload pod carries, after its selector labels,
+`global.podLabels` merged with the chart's own `podLabels`, the chart's own winning on a
+key both set. Each subchart reads the global with an empty default, and its values
+schema admits it, so a parent other than the chart's own umbrella reaches its pods the
+same way. A key naming one of the pod's selector labels fails the render, naming the
+key, since it would change which pods the selector matches. Helm test pods take none:
+an `orders` chart's worker pods carry an install's `global.podLabels`, and its test pod
+only its test labels.
 
 ## A chart's defaults carry no secret value
 
