@@ -5,8 +5,8 @@ The reader admits exactly what layout 2 states and the profile sets, and refuses
 everything else at once: every problem it finds is a `Refusal` with a stable code,
 the component or field it names, and a message, and `BomRefused` lists them all.
 A document is committed to public repositories and read by deployers, so it may
-carry content identities and nothing else; in particular it names no registry
-host, project or path, and no URL but the profile's vcs link.
+carry content identities and nothing else; in particular it names no registry's
+hostname, project or path, and no URL but the profile's vcs link.
 
 Every field and purl is matched whole (`re.fullmatch`), so no value carries a
 trailing newline or anything else past what its pattern admits. The document's
@@ -130,7 +130,7 @@ _HEX = {"SHA-256": re.compile(r"[0-9a-f]{64}"), "SHA-512": re.compile(r"[0-9a-f]
 _INVENTORY = re.compile(r"sha256:[0-9a-f]{64}")
 _UNCOMMITTED = re.compile(r"true|false")
 SEMVER = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
-# Every version a component records begins with a digit, so none can carry a host.
+# Every version a component records begins with a digit, so none can carry a hostname.
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.+!-]*")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
@@ -497,7 +497,7 @@ class _Reader:
 
 def parse(data: bytes, profile: Profile, source: str = "the document") -> Bom:
     """The layout-2 document in `data`, read under `profile`, or `BomRefused`
-    listing every refusal. `source` names the document in the refusal's text."""
+    naming every refusal. `source` names the document in the refusal's text."""
     reader = _Reader(profile)
     try:
         document = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys)

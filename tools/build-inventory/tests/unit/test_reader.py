@@ -60,12 +60,12 @@ def test_an_inventory_is_read_with_every_component() -> None:
     assert bom.digest == hashlib.sha256(data).hexdigest()
     assert bom.revision_name == "97f39de5e"
     assert [c.bom_ref for c in bom.components] == [
-        "binary/market", "chart/arkhai-node-operator", "dev-image/dev-env", "file/notes.txt",
-        "image/registry", "npm/credits-middleware", "wheel/arkhai-kit-identity"]
-    chart = bom.by_ref()["chart/arkhai-node-operator"][0]
+        "binary/example-cli", "chart/example-chart", "dev-image/dev-env", "file/notes.txt",
+        "image/server", "npm/example-widget", "wheel/example-lib"]
+    chart = bom.by_ref()["chart/example-chart"][0]
     assert (chart.kind, chart.name, chart.version, chart.identity) == (
-        "chart", "arkhai-node-operator", "0.9.0", digest("c"))
-    assert bom.by_ref()["npm/credits-middleware"][0].identity == digest("6", 128)
+        "chart", "example-chart", "0.9.0", digest("c"))
+    assert bom.by_ref()["npm/example-widget"][0].identity == digest("6", 128)
 
 
 def test_a_record_is_read_with_its_version_and_inventory_digest() -> None:
@@ -83,21 +83,21 @@ def test_an_uncommitted_build_is_read_with_its_dirty_names() -> None:
     assert bom.uncommitted is True
     assert bom.revision_name == "97f39de5e-dirty"
     by_ref = bom.by_ref()
-    assert by_ref["image/registry"][0].tag == "registry-97f39de5e-dirty"
-    assert by_ref["chart/arkhai-node-operator"][0].version == "0.9.0-dirty.g97f39de5e"
+    assert by_ref["image/server"][0].tag == "server-97f39de5e-dirty"
+    assert by_ref["chart/example-chart"][0].version == "0.9.0-dirty.g97f39de5e"
 
 
 def test_a_deployer_locates_a_wheel() -> None:
     bom = parse(inventory(), PROFILE)
 
-    wheel = bom.by_ref()["wheel/arkhai-kit-identity"][0]
+    wheel = bom.by_ref()["wheel/example-lib"][0]
     assert (wheel.name, wheel.version, wheel.file_name, wheel.identity) == (
-        "arkhai-kit-identity", "0.8.0", "arkhai_kit_identity-0.8.0-py3-none-any.whl",
+        "example-lib", "0.8.0", "example_lib-0.8.0-py3-none-any.whl",
         digest("d"))
     assert {c.bom_ref for c in bom.components if c.file_name is not None} == {
-        "wheel/arkhai-kit-identity"}
+        "wheel/example-lib"}
     assert {c.bom_ref: c.tag for c in bom.components if c.tag is not None} == {
-        "image/registry": "registry-97f39de5e", "dev-image/dev-env": "dev-env-97f39de5e"}
+        "image/server": "server-97f39de5e", "dev-image/dev-env": "dev-env-97f39de5e"}
 
 
 # The dirty-name rule
@@ -105,28 +105,28 @@ def test_a_deployer_locates_a_wheel() -> None:
 
 def test_a_committed_document_naming_a_dirty_image_tag_is_refused() -> None:
     document = loads(inventory())
-    component(document, "image/registry")["purl"] += "-dirty"
+    component(document, "image/server")["purl"] += "-dirty"
 
-    assert refused(document) == [("dirty-name", "image/registry")]
+    assert refused(document) == [("dirty-name", "image/server")]
 
 
 @pytest.mark.parametrize("version", ["0.9.0-dirty", "0.9.0-dirty.g97f39de5e",
                                      "0.9.0-dirty.gfffffffff"])
 def test_a_committed_document_naming_a_dirty_chart_version_is_refused(version: str) -> None:
     document = loads(inventory())
-    component(document, "chart/arkhai-node-operator")["version"] = version
+    component(document, "chart/example-chart")["version"] = version
 
-    assert refused(document) == [("dirty-name", "chart/arkhai-node-operator")]
+    assert refused(document) == [("dirty-name", "chart/example-chart")]
 
 
 def test_an_uncommitted_document_naming_clean_names_is_refused() -> None:
     document = loads(inventory(uncommitted=True))
-    image = component(document, "image/registry")
+    image = component(document, "image/server")
     image["purl"] = image["purl"].removesuffix("-dirty")
-    component(document, "chart/arkhai-node-operator")["version"] = "0.9.0-dirty.g012345678"
+    component(document, "chart/example-chart")["version"] = "0.9.0-dirty.g012345678"
 
-    assert refused(document) == [("dirty-name", "chart/arkhai-node-operator"),
-                                 ("dirty-name", "image/registry")]
+    assert refused(document) == [("dirty-name", "chart/example-chart"),
+                                 ("dirty-name", "image/server")]
 
 
 # A wheel's file name
@@ -134,52 +134,52 @@ def test_an_uncommitted_document_naming_clean_names_is_refused() -> None:
 
 def test_a_wheels_file_name_naming_another_version_is_refused() -> None:
     document = loads(inventory())
-    wheel = component(document, "wheel/arkhai-kit-identity")
-    wheel["purl"] = wheel["purl"].replace("identity-0.8.0-", "identity-0.7.0-")
+    wheel = component(document, "wheel/example-lib")
+    wheel["purl"] = wheel["purl"].replace("lib-0.8.0-", "lib-0.7.0-")
 
-    assert refused(document) == [("file-name", "wheel/arkhai-kit-identity")]
+    assert refused(document) == [("file-name", "wheel/example-lib")]
 
 
 @pytest.mark.parametrize("file_name", [
-    "arkhai_kit_identity-0.8.0-py3-none-any.whl",
-    "Arkhai_Kit_Identity-0.8.0-py3-none-any.whl",
-    "ARKHAI_KIT_IDENTITY-0.8.0-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-1-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-12b_2.x-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-py2.py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "example_lib-0.8.0-py3-none-any.whl",
+    "Example_Lib-0.8.0-py3-none-any.whl",
+    "EXAMPLE_LIB-0.8.0-py3-none-any.whl",
+    "example_lib-0.8.0-1-py3-none-any.whl",
+    "example_lib-0.8.0-12b_2.x-py3-none-any.whl",
+    "example_lib-0.8.0-py2.py3-none-any.whl",
+    "example_lib-0.8.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
 ])
 def test_a_wheel_file_name_in_the_binary_distribution_formats_grammar_is_admitted(
         file_name: str) -> None:
-    assert wheel_file_name_pattern("arkhai-kit-identity", "0.8.0").fullmatch(file_name)
+    assert wheel_file_name_pattern("example-lib", "0.8.0").fullmatch(file_name)
 
 
 @pytest.mark.parametrize("file_name", [
-    "arkhai_kit_identity-0.7.0-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-py3-any.whl",
-    "arkhai_kit_identity-0.8.0-any.whl",
-    "arkhai_kit_identity-0.8.0-1-2-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-py3--any.whl",
-    "arkhai_kit_identity-0.8.0--py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-py3.-none-any.whl",
-    "arkhai_kit_identity-0.8.0-.py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-a1-py3-none-any.whl",
-    "arkhai-kit-identity-0.8.0-py3-none-any.whl",
-    "arkhai.kit.identity-0.8.0-py3-none-any.whl",
-    "arkhai__kit_identity-0.8.0-py3-none-any.whl",
-    "arkhai_kit_identity-0.8.0-py3-none-any.WHL",
-    "arkhai_kit_identity-0.8.0.tar.gz",
-    "arkhai_kit_identity-0.8.0-py3-none-any.whl\n",
+    "example_lib-0.7.0-py3-none-any.whl",
+    "example_lib-0.8.0-py3-any.whl",
+    "example_lib-0.8.0-any.whl",
+    "example_lib-0.8.0-1-2-py3-none-any.whl",
+    "example_lib-0.8.0-py3--any.whl",
+    "example_lib-0.8.0--py3-none-any.whl",
+    "example_lib-0.8.0-py3.-none-any.whl",
+    "example_lib-0.8.0-.py3-none-any.whl",
+    "example_lib-0.8.0-a1-py3-none-any.whl",
+    "example-lib-0.8.0-py3-none-any.whl",
+    "example.lib-0.8.0-py3-none-any.whl",
+    "example__lib-0.8.0-py3-none-any.whl",
+    "example_lib-0.8.0-py3-none-any.WHL",
+    "example_lib-0.8.0.tar.gz",
+    "example_lib-0.8.0-py3-none-any.whl\n",
 ])
 def test_a_wheel_file_name_outside_the_grammar_is_refused(file_name: str) -> None:
-    assert not wheel_file_name_pattern("arkhai-kit-identity", "0.8.0").fullmatch(file_name)
+    assert not wheel_file_name_pattern("example-lib", "0.8.0").fullmatch(file_name)
 
 
 def test_a_distribution_spelled_with_dots_and_underscores_has_one_file_name() -> None:
-    pattern = wheel_file_name_pattern("Arkhai.Kit__Site", "1.2.0")
+    pattern = wheel_file_name_pattern("Example.Tool__Kit", "1.2.0")
 
-    assert pattern.fullmatch("arkhai_kit_site-1.2.0-py3-none-any.whl")
-    assert not pattern.fullmatch("arkhai_kit__site-1.2.0-py3-none-any.whl")
+    assert pattern.fullmatch("example_tool_kit-1.2.0-py3-none-any.whl")
+    assert not pattern.fullmatch("example_tool__kit-1.2.0-py3-none-any.whl")
 
 
 # A field matched whole
@@ -194,12 +194,12 @@ def test_a_records_inventory_digest_ending_in_a_newline_is_refused() -> None:
 
 def test_a_hash_ending_in_a_newline_is_refused() -> None:
     document = loads(inventory())
-    component(document, "image/registry")["hashes"][0]["content"] += "\n"
+    component(document, "image/server")["hashes"][0]["content"] += "\n"
 
-    assert refused(document) == [("value", "image/registry")]
+    assert refused(document) == [("value", "image/server")]
 
 
-@pytest.mark.parametrize("bom_ref", ["image/registry", "wheel/arkhai-kit-identity"])
+@pytest.mark.parametrize("bom_ref", ["image/server", "wheel/example-lib"])
 def test_a_purl_ending_in_a_newline_is_refused(bom_ref: str) -> None:
     document = loads(inventory())
     component(document, bom_ref)["purl"] += "\n"
@@ -223,7 +223,7 @@ def test_a_subject_property_ending_in_a_newline_is_refused(name: str, value: str
 
 def test_a_document_with_several_problems_is_refused_once_listing_each() -> None:
     document = loads(inventory())
-    component(document, "image/registry")["purl"] += (
+    component(document, "image/server")["purl"] += (
         "&repository_url=registry.example.invalid/project/docker")
     component(document, "file/notes.txt")["purl"] = "pkg:generic/notes.txt"
 
@@ -231,10 +231,10 @@ def test_a_document_with_several_problems_is_refused_once_listing_each() -> None
         parse(dumps(document), PROFILE, source="inventory.cdx.json")
 
     assert sorted((r.code, r.where) for r in refusal.value.refusals) == [
-        ("repository-url", "image/registry"), ("unknown-field", "file/notes.txt")]
+        ("repository-url", "image/server"), ("unknown-field", "file/notes.txt")]
     message = str(refusal.value)
     assert message.startswith("inventory.cdx.json:\n")
-    assert "image/registry's purl carries a repository_url" in message
+    assert "image/server's purl carries a repository_url" in message
     assert "file/notes.txt has field 'purl', which layout 2 does not admit" in message
 
 
@@ -242,14 +242,14 @@ def test_a_document_with_several_problems_is_refused_once_listing_each() -> None
 
 
 @pytest.mark.parametrize("bom_ref, key", [
-    ("image/registry", "version"),
+    ("image/server", "version"),
     ("dev-image/dev-env", "properties"),
-    ("chart/arkhai-node-operator", "properties"),
-    ("chart/arkhai-node-operator", "purl"),
-    ("wheel/arkhai-kit-identity", "properties"),
-    ("binary/market", "version"),
+    ("chart/example-chart", "properties"),
+    ("chart/example-chart", "purl"),
+    ("wheel/example-lib", "properties"),
+    ("binary/example-cli", "version"),
     ("file/notes.txt", "purl"),
-    ("npm/credits-middleware", "purl"),
+    ("npm/example-widget", "purl"),
 ])
 def test_a_key_a_kind_does_not_admit_is_refused_and_named(bom_ref: str, key: str) -> None:
     document = loads(inventory())
@@ -259,9 +259,9 @@ def test_a_key_a_kind_does_not_admit_is_refused_and_named(bom_ref: str, key: str
 
 
 @pytest.mark.parametrize("bom_ref, key", [
-    ("chart/arkhai-node-operator", "hashes"),
-    ("wheel/arkhai-kit-identity", "purl"),
-    ("npm/credits-middleware", "group"),
+    ("chart/example-chart", "hashes"),
+    ("wheel/example-lib", "purl"),
+    ("npm/example-widget", "group"),
 ])
 def test_a_key_a_kind_requires_is_refused_when_missing(bom_ref: str, key: str) -> None:
     document = loads(inventory())
@@ -272,20 +272,20 @@ def test_a_key_a_kind_requires_is_refused_when_missing(bom_ref: str, key: str) -
 
 def test_a_layout_1_chart_identity_is_refused() -> None:
     document = loads(inventory())
-    chart = component(document, "chart/arkhai-node-operator")
+    chart = component(document, "chart/example-chart")
     del chart["hashes"]
     chart["properties"] = [{"name": "arkhai:content-digest", "value": digest("c")}]
 
-    assert refused(document) == [("missing-field", "chart/arkhai-node-operator"),
-                                 ("unknown-field", "chart/arkhai-node-operator")]
+    assert refused(document) == [("missing-field", "chart/example-chart"),
+                                 ("unknown-field", "chart/example-chart")]
 
 
 def test_an_unknown_kind_and_a_component_named_twice_are_refused() -> None:
     document = loads(inventory())
-    document["components"][0]["bom-ref"] = "tarball/market"
-    document["components"].append(dict(component(document, "image/registry")))
+    document["components"][0]["bom-ref"] = "tarball/example-cli"
+    document["components"].append(dict(component(document, "image/server")))
 
-    assert refused(document) == [("duplicate-component", "image/registry"),
+    assert refused(document) == [("duplicate-component", "image/server"),
                                  ("kind", "components[0]")]
 
 
@@ -302,10 +302,10 @@ def test_a_registry_url_in_a_purl_is_refused_and_names_the_component() -> None:
 
 def test_a_url_anywhere_but_the_vcs_link_is_refused() -> None:
     document = loads(inventory())
-    component(document, "binary/market")["properties"][0]["value"] = "https://example.invalid"
+    component(document, "binary/example-cli")["properties"][0]["value"] = "https://example.invalid"
     document["metadata"]["lifecycles"] = [{"phase": "https://example.invalid"}]
 
-    assert refused(document) == [("profile", "binary/market"), ("url", "binary/market"),
+    assert refused(document) == [("profile", "binary/example-cli"), ("url", "binary/example-cli"),
                                  ("url", "metadata.lifecycles[0].phase"),
                                  ("value", "metadata.lifecycles")]
 
@@ -315,8 +315,8 @@ def test_a_url_anywhere_but_the_vcs_link_is_refused() -> None:
 
 def test_a_subject_other_than_the_profiles_is_refused() -> None:
     document = loads(inventory())
-    document["metadata"]["component"]["name"] = "market"
-    document["metadata"]["component"]["bom-ref"] = "market"
+    document["metadata"]["component"]["name"] = "other"
+    document["metadata"]["component"]["bom-ref"] = "other"
 
     assert refused(document) == [("profile", "metadata.component.bom-ref"),
                                  ("profile", "metadata.component.name")]
@@ -324,7 +324,7 @@ def test_a_subject_other_than_the_profiles_is_refused() -> None:
 
 @pytest.mark.parametrize("links", [
     [{"type": "vcs", "url": "https://example.invalid/fork"}],
-    [{"type": "vcs", "url": "https://github.com/arkhai-io/simple-compute-market"},
+    [{"type": "vcs", "url": "https://git.example.org/example/product"},
      {"type": "distribution", "url": "https://example.invalid/dist"}],
     [],
 ])
@@ -337,13 +337,13 @@ def test_a_vcs_link_other_than_the_profiles_is_refused(links: list[dict[str, str
 
 def test_a_namespace_group_or_platform_other_than_the_profiles_is_refused() -> None:
     document = loads(inventory())
-    image = component(document, "image/registry")
-    image["purl"] = image["purl"].replace("pkg:oci/arkhai@", "pkg:oci/someone@")
-    component(document, "npm/credits-middleware")["group"] = "@someone"
-    component(document, "binary/market")["properties"][0]["value"] = "darwin/arm64"
+    image = component(document, "image/server")
+    image["purl"] = image["purl"].replace("pkg:oci/example@", "pkg:oci/someone@")
+    component(document, "npm/example-widget")["group"] = "@someone"
+    component(document, "binary/example-cli")["properties"][0]["value"] = "darwin/arm64"
 
-    assert refused(document) == [("profile", "binary/market"), ("profile", "image/registry"),
-                                 ("profile", "npm/credits-middleware")]
+    assert refused(document) == [("profile", "binary/example-cli"), ("profile", "image/server"),
+                                 ("profile", "npm/example-widget")]
 
 
 def test_another_profile_reads_its_own_documents() -> None:
@@ -427,20 +427,20 @@ def test_a_property_stated_twice_or_missing_is_refused() -> None:
 
 def test_an_image_purl_names_its_own_digest_and_load_name() -> None:
     document = loads(inventory())
-    registry = component(document, "image/registry")
-    registry["purl"] = registry["purl"].replace("%3A" + digest("a"), "%3A" + digest("7"))
+    server = component(document, "image/server")
+    server["purl"] = server["purl"].replace("%3A" + digest("a"), "%3A" + digest("7"))
     dev_env = component(document, "dev-image/dev-env")
     dev_env["purl"] = dev_env["purl"].replace("tag=dev-env-97f39de5e", "tag=dev-env-latest")
 
-    assert refused(document) == [("purl", "dev-image/dev-env"), ("purl", "image/registry")]
+    assert refused(document) == [("purl", "dev-image/dev-env"), ("purl", "image/server")]
 
 
 def test_what_the_writer_names_is_read_back() -> None:
-    data = inventory(components=[Wheel("Arkhai.Kit_Site", "1.2.0",
-                                       "arkhai_kit_site-1.2.0-1-py2.py3-none-any.whl",
+    data = inventory(components=[Wheel("Example.Tool_Kit", "1.2.0",
+                                       "example_tool_kit-1.2.0-1-py2.py3-none-any.whl",
                                        digest("1"))])
 
     wheel = parse(data, PROFILE).components[0]
 
     assert (wheel.bom_ref, wheel.file_name) == (
-        "wheel/Arkhai.Kit_Site", "arkhai_kit_site-1.2.0-1-py2.py3-none-any.whl")
+        "wheel/Example.Tool_Kit", "example_tool_kit-1.2.0-1-py2.py3-none-any.whl")

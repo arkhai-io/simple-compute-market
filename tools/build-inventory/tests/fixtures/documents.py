@@ -21,9 +21,9 @@ from build_inventory import (
     write_inventory,
 )
 
-PROFILE = Profile(subject="marketplace",
-                  vcs="https://github.com/arkhai-io/simple-compute-market",
-                  oci_namespace="arkhai", npm_group="@arkhai", platforms=("linux/amd64",))
+PROFILE = Profile(subject="example",
+                  vcs="https://git.example.org/example/product",
+                  oci_namespace="example", npm_group="@example", platforms=("linux/amd64",))
 REVISION = "97f39de5e64198c66766d574eea6088ceea633f6"
 
 
@@ -36,14 +36,14 @@ def every_kind() -> list[Artifact]:
     """One artifact of every kind, as the normative inventory names them, with a
     file and an npm package beside them."""
     return [
-        Image("registry", digest("a")),
+        Image("server", digest("a")),
         Image("dev-env", digest("b"), development=True),
-        Chart("arkhai-node-operator", "0.9.0", digest("c")),
-        Wheel("arkhai-kit-identity", "0.8.0", "arkhai_kit_identity-0.8.0-py3-none-any.whl",
+        Chart("example-chart", "0.9.0", digest("c")),
+        Wheel("example-lib", "0.8.0", "example_lib-0.8.0-py3-none-any.whl",
               digest("d")),
-        Binary("market", digest("e"), "linux/amd64"),
+        Binary("example-cli", digest("e"), "linux/amd64"),
         File("notes.txt", digest("f")),
-        Npm("credits-middleware", "0.2.0", digest("6", 128)),
+        Npm("example-widget", "0.2.0", digest("6", 128)),
     ]
 
 

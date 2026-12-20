@@ -619,10 +619,10 @@ adopter in another language meets the vectors, whose manifest states each case's
 under the same field names:
 
 ```json
-{"profile": {"subject": "marketplace", "vcs": "https://github.com/arkhai-io/simple-compute-market",
-             "oci_namespace": "arkhai", "npm_group": "@arkhai", "platforms": ["linux/amd64"]},
+{"profile": {"subject": "example", "vcs": "https://git.example.org/example/product",
+             "oci_namespace": "example", "npm_group": "@example", "platforms": ["linux/amd64"]},
  "cases": [{"file": "refused/committed-dirty-image-tag.cdx.json",
-            "refusals": [{"code": "dirty-name", "where": "image/registry"}]}]}
+            "refusals": [{"code": "dirty-name", "where": "image/server"}]}]}
 ```
 
 Decided by the owner, settling 60 F1: a parsed component gives a wheel's `file_name`, which
@@ -700,6 +700,19 @@ check does not resolve. Rejected: the layout's requirements kept in `deployment-
 the README citing them, which puts an adopter's contract inside this repository's
 deployment capability; layout 1 described in full on this branch, where the release
 branches already hold it unchanging (37 O3).
+
+The vectors, the README's examples and normative inventory, and the wheel's tests are
+written under a neutral example profile — subject `example`, vcs link
+`https://git.example.org/example/product`, namespace `example`, group `@example` — with
+neutral artifacts (`server`, `example-chart`, `example-lib`, `example-cli`,
+`example-widget`), never this repository's profile or artifacts, which D19's `SCM` and
+`deployment-state` keep. The wheel's structure test holds its modules, its vectors, its
+README and its project to naming no market concept, as its siblings' hold their source; it
+admits only the layout's own five `arkhai:` property names, which every reader reads and
+which only a new layout could rename, and the distribution's name. Decided by the owner in round 2's triage
+(73 O2, workflow log seq 130): the design for a tool is applicable as a standalone
+open-source library other companies could adopt. Rejected: this repository's profile in
+the vectors, as section 3 first wrote them.
 
 ### D24 — The record transform is a function of the wheel, and no command
 
@@ -865,8 +878,9 @@ that tag.
 | `file` | `file` | `type`, `bom-ref`, `name`, `hashes` | none | SHA-256 of the file |
 | `npm` | `library` | `type`, `bom-ref`, `group` (the profile's), `name`, `version`, `hashes` | its own | SHA-512 of its tarball |
 
-An inventory of one build, its digests placeholders; its fields and values are normative,
-its whitespace not (the writer's form is D19's):
+An inventory of one build under this repository's profile, its digests placeholders; its
+fields and values are normative, its whitespace not (the writer's form is D19's). The
+wheel's README states the same inventory under its neutral example profile (D23):
 
 ```json
 {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,

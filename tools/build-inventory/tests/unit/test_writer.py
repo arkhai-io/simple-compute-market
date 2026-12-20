@@ -34,30 +34,30 @@ from tests.fixtures.documents import (
 NORMATIVE: dict[str, Any] = {
     "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
     "metadata": {"lifecycles": [{"phase": "post-build"}],
-                 "component": {"type": "application", "bom-ref": "marketplace",
-                               "name": "marketplace",
+                 "component": {"type": "application", "bom-ref": "example",
+                               "name": "example",
                                "externalReferences": [{
                                    "type": "vcs",
-                                   "url": "https://github.com/arkhai-io/simple-compute-market"}],
+                                   "url": "https://git.example.org/example/product"}],
                                "properties": [
                                    {"name": "arkhai:bom-layout", "value": "2"},
                                    {"name": "arkhai:source-revision", "value": REVISION},
                                    {"name": "arkhai:uncommitted", "value": "false"}]}},
     "components": [
-        {"type": "container", "bom-ref": "image/registry", "name": "registry",
+        {"type": "container", "bom-ref": "image/server", "name": "server",
          "hashes": [{"alg": "SHA-256", "content": digest("a")}],
-         "purl": f"pkg:oci/arkhai@sha256%3A{digest('a')}?tag=registry-97f39de5e"},
+         "purl": f"pkg:oci/example@sha256%3A{digest('a')}?tag=server-97f39de5e"},
         {"type": "container", "bom-ref": "dev-image/dev-env", "name": "dev-env",
          "hashes": [{"alg": "SHA-256", "content": digest("b")}],
-         "purl": f"pkg:oci/arkhai@sha256%3A{digest('b')}?tag=dev-env-97f39de5e"},
-        {"type": "application", "bom-ref": "chart/arkhai-node-operator",
-         "name": "arkhai-node-operator", "version": "0.9.0",
+         "purl": f"pkg:oci/example@sha256%3A{digest('b')}?tag=dev-env-97f39de5e"},
+        {"type": "application", "bom-ref": "chart/example-chart",
+         "name": "example-chart", "version": "0.9.0",
          "hashes": [{"alg": "SHA-256", "content": digest("c")}]},
-        {"type": "library", "bom-ref": "wheel/arkhai-kit-identity", "name": "arkhai-kit-identity",
+        {"type": "library", "bom-ref": "wheel/example-lib", "name": "example-lib",
          "version": "0.8.0", "hashes": [{"alg": "SHA-256", "content": digest("d")}],
-         "purl": "pkg:pypi/arkhai-kit-identity@0.8.0"
-                 "?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"},
-        {"type": "application", "bom-ref": "binary/market", "name": "market",
+         "purl": "pkg:pypi/example-lib@0.8.0"
+                 "?file_name=example_lib-0.8.0-py3-none-any.whl"},
+        {"type": "application", "bom-ref": "binary/example-cli", "name": "example-cli",
          "hashes": [{"alg": "SHA-256", "content": digest("e")}],
          "properties": [{"name": "arkhai:platform", "value": "linux/amd64"}]},
     ],
@@ -101,9 +101,9 @@ def test_the_writer_writes_a_file_and_an_npm_package_in_the_tables_order() -> No
     document = loads(inventory())
 
     assert list(component(document, "file/notes.txt")) == ["type", "bom-ref", "name", "hashes"]
-    assert list(component(document, "npm/credits-middleware")) == [
+    assert list(component(document, "npm/example-widget")) == [
         "type", "bom-ref", "group", "name", "version", "hashes"]
-    assert component(document, "npm/credits-middleware")["group"] == "@arkhai"
+    assert component(document, "npm/example-widget")["group"] == "@example"
 
 
 def test_one_build_written_twice_gives_the_same_bytes() -> None:
@@ -127,10 +127,10 @@ def test_what_the_writer_writes_parses(uncommitted: bool) -> None:
 def test_an_uncommitted_build_is_written_with_its_dirty_names() -> None:
     document = loads(inventory(uncommitted=True))
 
-    assert component(document, "image/registry")["purl"].endswith("?tag=registry-97f39de5e-dirty")
+    assert component(document, "image/server")["purl"].endswith("?tag=server-97f39de5e-dirty")
     assert component(document, "dev-image/dev-env")["purl"].endswith(
         "?tag=dev-env-97f39de5e-dirty")
-    assert component(document, "chart/arkhai-node-operator")["version"] == (
+    assert component(document, "chart/example-chart")["version"] == (
         "0.9.0-dirty.g97f39de5e")
     assert document["metadata"]["component"]["properties"][2] == {
         "name": "arkhai:uncommitted", "value": "true"}
@@ -138,12 +138,12 @@ def test_an_uncommitted_build_is_written_with_its_dirty_names() -> None:
 
 def test_an_artifact_the_layout_does_not_admit_is_refused_not_written() -> None:
     with pytest.raises(BomRefused) as refused:
-        inventory(components=[Image("registry", "sha256:" + digest("a")),
-                              Chart("arkhai-node-operator", "next", digest("c"))])
+        inventory(components=[Image("server", "sha256:" + digest("a")),
+                              Chart("example-chart", "next", digest("c"))])
 
     assert sorted((r.code, r.where) for r in refused.value.refusals) == [
-        ("purl", "image/registry"), ("value", "chart/arkhai-node-operator"),
-        ("value", "image/registry")]
+        ("purl", "image/server"), ("value", "chart/example-chart"),
+        ("value", "image/server")]
 
 
 def test_a_source_revision_that_is_no_full_commit_is_refused() -> None:
@@ -238,15 +238,15 @@ def test_an_inventory_the_reader_refuses_is_refused_by_the_transform() -> None:
 def test_a_committed_builds_names() -> None:
     names = Names(REVISION, uncommitted=False)
 
-    assert (names.revision, names.image_tag("registry"), names.chart_version("0.9.0")) == (
-        "97f39de5e", "registry-97f39de5e", "0.9.0")
+    assert (names.revision, names.image_tag("server"), names.chart_version("0.9.0")) == (
+        "97f39de5e", "server-97f39de5e", "0.9.0")
 
 
 def test_an_uncommitted_builds_names() -> None:
     names = Names(REVISION, uncommitted=True)
 
-    assert (names.revision, names.image_tag("registry"), names.chart_version("0.9.0")) == (
-        "97f39de5e-dirty", "registry-97f39de5e-dirty", "0.9.0-dirty.g97f39de5e")
+    assert (names.revision, names.image_tag("server"), names.chart_version("0.9.0")) == (
+        "97f39de5e-dirty", "server-97f39de5e-dirty", "0.9.0-dirty.g97f39de5e")
 
 
 def test_a_revision_of_digits_keeps_its_chart_version_a_valid_pre_release() -> None:

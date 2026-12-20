@@ -1127,6 +1127,60 @@ Files:
   `uv` every runner has; and `test-unit` running the integration tests, as its sibling
   components' targets do.
 
+  Fixed in round 2's triage (73 O2, the owner's decision at workflow log seq 130, which
+  reverses the market-names item declined above): the vectors, the README and the tests
+  are under a neutral example profile, and the structure test holds them to it (D23's
+  last paragraph).
+  - The profile is subject `example`, vcs link `https://git.example.org/example/product`,
+    namespace `example`, group `@example`, platform `linux/amd64`. Its artifacts are
+    image `server`, chart `example-chart`, wheels `example-lib`, `example-core` and
+    `example.tool_kit`, binary `example-cli` and npm package `example-widget`; the dev
+    image `dev-env` and the file `notes.txt` keep their names.
+  - A one-off script outside the repository rewrote the manifest and every vector document
+    naming the profile or an artifact, 46 of the 56; the packing build and reports,
+    `not-json` and `not-an-object` name neither and are unchanged. It replaced the names
+    textually, so each document keeps its form and its one planted fault. The new names sort as the old did, so every document stays in
+    the writer's form. It then recomputed every document digest the manifest and the
+    records state, a record's `arkhai:inventory` included. Every case keeps its codes; a
+    `where` changed only where it names a component's bom-ref. `another-subject`'s
+    subject is named `other`, its bom-ref the profile's.
+  - The README's normative inventory, its profile and its examples are under the same
+    profile. Its phrase "registry host" became "registry's hostname"; the reader's and
+    packing build's docstrings were reworded where plain English matched a listed term
+    (`listing`, `host`).
+  - `tests/unit/test_structure.py` gains the siblings' `MARKET_TERMS`.
+    `test_the_source_vectors_and_readme_name_no_market_concept` reads every file of the
+    package, its modules and its vectors, the README and `pyproject.toml`, whose
+    description an index shows. It admits only the layout's five property names
+    (`arkhai:bom-layout`, `source-revision`, `uncommitted`, `inventory` and `platform`),
+    which only a new layout could rename, and the distribution's name.
+    `test_a_planted_market_term_is_found` plants a term in a module, in a vector, as an
+    image namespace, as another `arkhai:` property, as a property name extended, in the
+    README and in the project.
+  - The `build-inventory` delta's scenario examples are unchanged, as the owner agreed:
+    the delta is this repository's specification of the component and does not ship with
+    it.
+  - Evidence:
+    - `make test-build-inventory`: `mypy --strict` passes on 9 source files, then 263 pass
+      (unit and external-process integration; 255 before, the eight new being the market
+      check and its seven planted cases).
+    - `change-workflow run test-before … --test
+      tools/build-inventory/tests/unit/test_structure.py --at 2a3ef968f` fails at the
+      round's head, on `test_the_source_vectors_and_readme_name_no_market_concept` alone,
+      naming the README, `packing_build.py`, `reader.py` and the vectors.
+    - The fresh-context check of the diff against `2a3ef968f` confirmed every manifest
+      digest, every record's `arkhai:inventory` and the writer's order, and found no
+      market name left and no real identifier. Fixed from it: the admitted names, first
+      any `arkhai:<word>`, narrowed to the layout's five, with planted cases; this note's
+      count of documents and `another-subject`'s wording; the structure test's
+      docstring, which described where the code came from. Taken from its remark: the
+      check reads `pyproject.toml` too.
+    - `change-workflow run pre-commit`, over 54 changed paths outside the inert paths:
+      `after-functional-change … passed, exit 0`, `pre-commit-functional … passed, exit 0`
+      (`make validate-local`, `make check-packaging` and the full `make test` among it),
+      `pre-commit … passed, exit 0`.
+    - End-to-end: none exercises the wheel's vectors, and none is owed.
+
 ## 3a. This repository's release checks on the tool wheel
 
 Delivers this repository onto the wheel. It implements:

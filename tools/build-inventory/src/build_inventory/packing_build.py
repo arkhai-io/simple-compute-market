@@ -87,7 +87,7 @@ class PackingBuild:
     @classmethod
     def parse(cls, data: bytes, *, source: str = "packing build") -> PackingBuild:
         """The declared build in `data`, a JSON object holding exactly `version`,
-        `commit`, `tree` and `go`, each a string; or `PackingRefused`, listing every
+        `commit`, `tree` and `go`, each a string; or `PackingRefused`, naming every
         problem."""
         def refuse(code: PackingCode, where: str, message: str) -> PackingRefused:
             return PackingRefused(source, [Refusal(code.value, where, message)])
@@ -173,7 +173,7 @@ def pack_arguments(*, image: str, chart_dir: PurePosixPath, out_dir: PurePosixPa
 
     The chart is mounted read-only, and the image writes only `/out` and its own
     `/tmp`, which is its `HOME`, so the package is the caller's and nothing else on
-    the host changes. `SOURCE_DATE_EPOCH=0` fixes the times Helm writes. The image
+    the machine changes. `SOURCE_DATE_EPOCH=0` fixes the times Helm writes. The image
     reference is followed directly by `package`, the entrypoint being `helm`.
     Refuses (`PackingRefused`) an image not named by its digest, a path that is
     relative or holds `:`, which `-v` reads as its separator, and a version that is

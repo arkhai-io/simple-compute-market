@@ -10,13 +10,13 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "marketplace",
-      "name": "marketplace",
+      "bom-ref": "example",
+      "name": "example",
       "version": "0.6.0",
       "externalReferences": [
         {
           "type": "vcs",
-          "url": "https://github.com/arkhai-io/simple-compute-market"
+          "url": "https://git.example.org/example/product"
         }
       ],
       "properties": [
@@ -34,7 +34,7 @@
         },
         {
           "name": "arkhai:inventory",
-          "value": "sha256:3be612a156482ed023395467fab7f0260e8a98c574741c494bbd7a52e63c80da"
+          "value": "sha256:7527f7c760b01a323f63002eb40713d46d1fc40e72055f5309a0b04d709c55d1"
         }
       ]
     }
@@ -42,8 +42,8 @@
   "components": [
     {
       "type": "application",
-      "bom-ref": "binary/market",
-      "name": "market",
+      "bom-ref": "binary/example-cli",
+      "name": "example-cli",
       "hashes": [
         {
           "alg": "SHA-256",
@@ -59,8 +59,8 @@
     },
     {
       "type": "application",
-      "bom-ref": "chart/arkhai-node-operator",
-      "name": "arkhai-node-operator",
+      "bom-ref": "chart/example-chart",
+      "name": "example-chart",
       "version": "0.9.0-dirty.g97f39de5e",
       "hashes": [
         {
@@ -82,21 +82,21 @@
     },
     {
       "type": "container",
-      "bom-ref": "image/registry",
-      "name": "registry",
+      "bom-ref": "image/server",
+      "name": "server",
       "hashes": [
         {
           "alg": "SHA-256",
           "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
       ],
-      "purl": "pkg:oci/arkhai@sha256%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tag=registry-97f39de5e-dirty"
+      "purl": "pkg:oci/example@sha256%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tag=server-97f39de5e-dirty"
     },
     {
       "type": "library",
-      "bom-ref": "npm/credits-middleware",
-      "group": "@arkhai",
-      "name": "credits-middleware",
+      "bom-ref": "npm/example-widget",
+      "group": "@example",
+      "name": "example-widget",
       "version": "0.2.0",
       "hashes": [
         {
@@ -107,8 +107,8 @@
     },
     {
       "type": "library",
-      "bom-ref": "wheel/arkhai-kit-identity",
-      "name": "arkhai-kit-identity",
+      "bom-ref": "wheel/example-lib",
+      "name": "example-lib",
       "version": "0.8.0",
       "hashes": [
         {
@@ -116,7 +116,7 @@
           "content": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
         }
       ],
-      "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"
+      "purl": "pkg:pypi/example-lib@0.8.0?file_name=example_lib-0.8.0-py3-none-any.whl"
     }
   ]
 }

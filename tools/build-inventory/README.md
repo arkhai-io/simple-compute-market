@@ -74,8 +74,8 @@ beginning with a letter or digit and holding only letters, digits, `.`, `_` and
   `<name>-<rev9>`, `<rev9>` the first nine hex of `arkhai:source-revision`.
 - A binary's `properties` are exactly `arkhai:platform`, one of the profile's
   platforms; an npm package's `group` is the profile's.
-- No purl carries a `repository_url`, and no value names a registry host, project
-  or path.
+- No purl carries a `repository_url`, and no value names a registry's hostname,
+  project or path.
 
 **A wheel's file name.** A wheel's purl is
 `pkg:pypi/<name>@<version>?file_name=<file name>`, its name and version the
@@ -87,8 +87,8 @@ whole:
 ```
 
 - `<distribution>` is the component's name with each run of `-`, `_` and `.` as one
-  `_`, compared without regard to case: `arkhai-kit-identity` is
-  `arkhai_kit_identity` or `Arkhai_Kit_Identity`, never `arkhai.kit.identity`.
+  `_`, compared without regard to case: `example-lib` is
+  `example_lib` or `Example_Lib`, never `example.lib`.
 - `<version>` is the component's version exactly.
 - `<build tag>`, when present, begins with a digit and holds only letters, digits,
   `_` and `.`: `[0-9][A-Za-z0-9_.]*`.
@@ -122,24 +122,24 @@ digests are placeholders. Its fields and values are normative, its whitespace no
 ```json
 {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
  "metadata": {"lifecycles": [{"phase": "post-build"}],
-   "component": {"type": "application", "bom-ref": "marketplace", "name": "marketplace",
-     "externalReferences": [{"type": "vcs", "url": "https://github.com/arkhai-io/simple-compute-market"}],
+   "component": {"type": "application", "bom-ref": "example", "name": "example",
+     "externalReferences": [{"type": "vcs", "url": "https://git.example.org/example/product"}],
      "properties": [{"name": "arkhai:bom-layout", "value": "2"},
                     {"name": "arkhai:source-revision", "value": "<40 hex>"},
                     {"name": "arkhai:uncommitted", "value": "false"}]}},
  "components": [
-   {"type": "container", "bom-ref": "image/registry", "name": "registry",
+   {"type": "container", "bom-ref": "image/server", "name": "server",
     "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
-    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=registry-<rev9>"},
+    "purl": "pkg:oci/example@sha256%3A<64 hex>?tag=server-<rev9>"},
    {"type": "container", "bom-ref": "dev-image/dev-env", "name": "dev-env",
     "hashes": [{"alg": "SHA-256", "content": "<64 hex: manifest digest>"}],
-    "purl": "pkg:oci/arkhai@sha256%3A<64 hex>?tag=dev-env-<rev9>"},
-   {"type": "application", "bom-ref": "chart/arkhai-node-operator", "name": "arkhai-node-operator",
+    "purl": "pkg:oci/example@sha256%3A<64 hex>?tag=dev-env-<rev9>"},
+   {"type": "application", "bom-ref": "chart/example-chart", "name": "example-chart",
     "version": "0.9.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: package SHA-256>"}]},
-   {"type": "library", "bom-ref": "wheel/arkhai-kit-identity", "name": "arkhai-kit-identity",
+   {"type": "library", "bom-ref": "wheel/example-lib", "name": "example-lib",
     "version": "0.8.0", "hashes": [{"alg": "SHA-256", "content": "<64 hex: wheel SHA-256>"}],
-    "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=arkhai_kit_identity-0.8.0-py3-none-any.whl"},
-   {"type": "application", "bom-ref": "binary/market", "name": "market",
+    "purl": "pkg:pypi/example-lib@0.8.0?file_name=example_lib-0.8.0-py3-none-any.whl"},
+   {"type": "application", "bom-ref": "binary/example-cli", "name": "example-cli",
     "hashes": [{"alg": "SHA-256", "content": "<64 hex: binary SHA-256>"}],
     "properties": [{"name": "arkhai:platform", "value": "linux/amd64"}]}]}
 ```
@@ -158,9 +158,9 @@ the normative inventory and the vectors are written under:
 ```python
 from build_inventory import Profile
 
-PROFILE = Profile(subject="marketplace",
-                  vcs="https://github.com/arkhai-io/simple-compute-market",
-                  oci_namespace="arkhai", npm_group="@arkhai",
+PROFILE = Profile(subject="example",
+                  vcs="https://git.example.org/example/product",
+                  oci_namespace="example", npm_group="@example",
                   platforms=("linux/amd64",))
 ```
 
@@ -188,24 +188,24 @@ bom = parse(data, PROFILE, source="inventory.cdx.json")  # a Bom, or BomRefused
 bom.layout, bom.version, bom.is_inventory          # "2"; None for an inventory
 bom.source_revision, bom.uncommitted, bom.inventory, bom.digest
 bom.revision_name                                  # "97f39de5e" or "97f39de5e-dirty"
-bom.by_ref()["wheel/arkhai-kit-identity"]          # every component of a bom-ref, a list
+bom.by_ref()["wheel/example-lib"]                  # every component of a bom-ref, a list
 for c in bom.components:                           # in document order
     c.bom_ref, c.kind, c.name, c.version, c.identity
     c.tag, c.file_name     # an image's purl tag, a wheel's file name; None otherwise
 
 names = Names(source_revision, uncommitted)
 names.revision                      # what bom.revision_name gives
-names.image_tag("registry")         # "registry-97f39de5e-dirty"
+names.image_tag("server")           # "server-97f39de5e-dirty"
 names.chart_version("0.9.0")        # "0.9.0-dirty.g97f39de5e"; "0.9.0" when committed
 
 data = write_inventory(PROFILE, source_revision="97f39de5e64198c6…", uncommitted=False,
                        components=[
-    Image("registry", digest="ab12…"), Image("dev-env", digest="cd34…", development=True),
-    Chart("arkhai-node-operator", version="0.9.0", sha256="ef56…"),
-    Wheel("arkhai-kit-identity", version="0.8.0",
-          file_name="arkhai_kit_identity-0.8.0-py3-none-any.whl", sha256="0a1b…"),
-    Binary("market", sha256="2c3d…", platform="linux/amd64"),
-    File("notes.txt", sha256="4e5f…"), Npm("credits-middleware", version="0.2.0",
+    Image("server", digest="ab12…"), Image("dev-env", digest="cd34…", development=True),
+    Chart("example-chart", version="0.9.0", sha256="ef56…"),
+    Wheel("example-lib", version="0.8.0",
+          file_name="example_lib-0.8.0-py3-none-any.whl", sha256="0a1b…"),
+    Binary("example-cli", sha256="2c3d…", platform="linux/amd64"),
+    File("notes.txt", sha256="4e5f…"), Npm("example-widget", version="0.2.0",
                                            sha512="6a7b…")])
 
 record = record_from_inventory(data, PROFILE, semver="0.6.0")
@@ -382,17 +382,17 @@ every case:
 
 ```json
 {"layout": "2",
- "profile": {"subject": "marketplace", "vcs": "https://github.com/arkhai-io/simple-compute-market",
-             "oci_namespace": "arkhai", "npm_group": "@arkhai", "platforms": ["linux/amd64"]},
+ "profile": {"subject": "example", "vcs": "https://git.example.org/example/product",
+             "oci_namespace": "example", "npm_group": "@example", "platforms": ["linux/amd64"]},
  "cases": [
    {"file": "valid/inventory.cdx.json",
     "expect": {"version": null, "source_revision": "…", "uncommitted": false, "inventory": null,
                "digest": "…", "revision_name": "97f39de5e",
-               "components": [{"bom_ref": "binary/market", "kind": "binary", "name": "market",
+               "components": [{"bom_ref": "binary/example-cli", "kind": "binary", "name": "example-cli",
                                "version": null, "identity": "…", "tag": null,
                                "file_name": null}, …]}},
    {"file": "refused/committed-dirty-image-tag.cdx.json",
-    "refusals": [{"code": "dirty-name", "where": "image/registry"}]}]}
+    "refusals": [{"code": "dirty-name", "where": "image/server"}]}]}
 ```
 
 A reader passes the vectors when, under the manifest's profile, it reads every

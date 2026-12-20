@@ -53,8 +53,8 @@ def _as_expected(bom: Bom) -> dict[str, Any]:
 def test_the_manifest_states_its_layout_and_profile() -> None:
     assert MANIFEST["layout"] == "2"
     assert profile(MANIFEST["profile"]) == Profile(
-        subject="marketplace", vcs="https://github.com/arkhai-io/simple-compute-market",
-        oci_namespace="arkhai", npm_group="@arkhai", platforms=("linux/amd64",))
+        subject="example", vcs="https://git.example.org/example/product",
+        oci_namespace="example", npm_group="@example", platforms=("linux/amd64",))
 
 
 def test_the_manifest_names_every_vector_and_each_case_one_kind() -> None:

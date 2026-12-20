@@ -10,12 +10,12 @@
     ],
     "component": {
       "type": "application",
-      "bom-ref": "marketplace",
-      "name": "marketplace",
+      "bom-ref": "example",
+      "name": "example",
       "externalReferences": [
         {
           "type": "vcs",
-          "url": "https://github.com/arkhai-io/simple-compute-market"
+          "url": "https://git.example.org/example/product"
         }
       ],
       "properties": [
@@ -37,8 +37,8 @@
   "components": [
     {
       "type": "library",
-      "bom-ref": "wheel/arkhai-kit-config",
-      "name": "arkhai-kit-config",
+      "bom-ref": "wheel/example-core",
+      "name": "example-core",
       "version": "0.4.1",
       "hashes": [
         {
@@ -46,12 +46,12 @@
           "content": "2222222222222222222222222222222222222222222222222222222222222222"
         }
       ],
-      "purl": "pkg:pypi/arkhai-kit-config@0.4.1?file_name=arkhai_kit_config-0.4.1-1-py3-none-any.whl"
+      "purl": "pkg:pypi/example-core@0.4.1?file_name=example_core-0.4.1-1-py3-none-any.whl"
     },
     {
       "type": "library",
-      "bom-ref": "wheel/arkhai-kit-identity",
-      "name": "arkhai-kit-identity",
+      "bom-ref": "wheel/example-lib",
+      "name": "example-lib",
       "version": "0.8.0",
       "hashes": [
         {
@@ -59,12 +59,12 @@
           "content": "1111111111111111111111111111111111111111111111111111111111111111"
         }
       ],
-      "purl": "pkg:pypi/arkhai-kit-identity@0.8.0?file_name=Arkhai_Kit_Identity-0.8.0-py3-none-any.whl"
+      "purl": "pkg:pypi/example-lib@0.8.0?file_name=Example_Lib-0.8.0-py3-none-any.whl"
     },
     {
       "type": "library",
-      "bom-ref": "wheel/arkhai.kit_site",
-      "name": "arkhai.kit_site",
+      "bom-ref": "wheel/example.tool_kit",
+      "name": "example.tool_kit",
       "version": "1.2.0",
       "hashes": [
         {
@@ -72,7 +72,7 @@
           "content": "3333333333333333333333333333333333333333333333333333333333333333"
         }
       ],
-      "purl": "pkg:pypi/arkhai.kit_site@1.2.0?file_name=arkhai_kit_site-1.2.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+      "purl": "pkg:pypi/example.tool_kit@1.2.0?file_name=example_tool_kit-1.2.0-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
     }
   ]
 }
