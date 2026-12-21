@@ -10,15 +10,17 @@
 # any definition at the role's first entry in a play, and, on a later entry, any
 # value that a set_fact cannot replace. frp_binary_entered marks that an entry has
 # completed preflight, since a later entry finds the earlier entry's facts defined.
-# An inventory that defines frp_binary_entered passes the first refusal. Inventory
-# values rank below set_fact, so the clearing task replaces each before the role
-# reads it, and the second refusal catches the command line and role parameters
-# as on any entry.
+# The marker's value is the role's own sentinel, so an inventory that defines
+# frp_binary_entered with any other value is refused with the rest. One that
+# writes the sentinel itself passes the first refusal; its values under these
+# names rank below set_fact, so the clearing task replaces each before the role
+# reads it, and no pin, version or digest check is skipped. The second refusal
+# catches the command line and role parameters as on any entry.
 - name: Refuse frp-binary's own names defined from outside it
   ansible.builtin.assert:
     that:
       - >-
-        frp_binary_entered is defined or
+        frp_binary_entered | default('') == 'frp-binary-entered' or
         query('ansible.builtin.varnames', '^(frp_binary_entered|frp_pinned_archives|frp_pinned_version|frp_selected_platform|frp_target_uname|frp_binary_digest|frp_binary_verdict|frp_binary_path|frp_workspace|frp_extracted_binary)$')
         | length == 0
     fail_msg: >-
@@ -173,4 +175,4 @@
 
 - name: Mark this entry's preflight complete
   ansible.builtin.set_fact:
-    frp_binary_entered: true
+    frp_binary_entered: frp-binary-entered

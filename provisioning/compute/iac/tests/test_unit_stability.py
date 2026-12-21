@@ -6,7 +6,10 @@ invocation IDs are synthetic.
 """
 
 import importlib.util
+import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "ansible/roles/relay-client/files/unit_stability.py"
@@ -93,3 +96,38 @@ def test_a_unit_with_no_invocation_or_entry_time_is_not_stable():
     for state in (running(invocation=""), running(entered=0), {**running(), "ActiveEnterTimestampMonotonic": ""}):
         unit = Unit(lambda clock, reads, state=state: state)
         assert unit.verdict(stable=1, bound=1)["stable"] is False
+
+
+def shown(stdout, returncode=0):
+    def run(argv, **kwargs):
+        run.kwargs = kwargs
+        return subprocess.CompletedProcess(argv, returncode, stdout, "")
+    return run
+
+
+def test_a_systemctl_read_that_does_not_answer_ends_the_run(monkeypatch):
+    def hang(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(unit_stability.subprocess, "run", hang)
+    with pytest.raises(SystemExit, match="did not answer within 60 s"):
+        unit_stability.read("frpc-buyers", timeout=60)
+
+
+def test_the_systemctl_read_is_given_its_bound(monkeypatch):
+    run = shown("ActiveState=active\nInvocationID=\nNRestarts=0\n")
+    monkeypatch.setattr(unit_stability.subprocess, "run", run)
+    unit_stability.read("frpc-buyers", timeout=60)
+    assert run.kwargs["timeout"] == 60
+
+
+def test_a_read_without_the_restart_count_ends_the_run(monkeypatch):
+    monkeypatch.setattr(unit_stability.subprocess, "run", shown("ActiveState=active\nInvocationID=" + "a" * 32 + "\n"))
+    with pytest.raises(SystemExit, match="did not report NRestarts"):
+        unit_stability.read("frpc-buyers", timeout=60)
+
+
+def test_a_read_without_the_invocation_ends_the_run(monkeypatch):
+    monkeypatch.setattr(unit_stability.subprocess, "run", shown("ActiveState=active\nNRestarts=1\n"))
+    with pytest.raises(SystemExit, match="did not report InvocationID"):
+        unit_stability.read("frpc-buyers", timeout=60)

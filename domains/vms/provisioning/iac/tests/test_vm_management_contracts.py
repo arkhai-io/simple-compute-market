@@ -85,6 +85,21 @@ class VmManagementContractTests(unittest.TestCase):
         self.assertIn("frp_server_addr is defined", proxy["when"])
         self.assertNotIn("uri", {key for task in tasks for key in task})
 
+    def test_vm_create_reads_the_buyer_client_before_it_writes_anything(self) -> None:
+        tasks = yaml.safe_load(_read(VM_CREATE))
+        (check,) = [index for index, task in enumerate(tasks)
+                    if task.get("include_role", {}).get("tasks_from") == "check"]
+        role = tasks[check]["include_role"]
+        self.assertEqual(role["name"], "relay-client")
+        self.assertEqual(role["apply"]["delegate_to"], "{{ target_host }}")
+        self.assertNotIn("no_log", role["apply"])
+        self.assertIn("frp_server_addr is defined", tasks[check]["when"])
+        # What precedes it only reads the host's devices or refuses.
+        for task in tasks[:check]:
+            self.assertTrue({"stat", "fail"} & set(task), task["name"])
+        later = [task["name"] for task in tasks[check + 1:]]
+        self.assertIn("Create VM with virt-install (without GPU)", later)
+
     def test_every_cleanup_script_uses_the_installed_family_library(self) -> None:
         tasks = yaml.safe_load(_read(VM_CREATE))
         installer = next(i for i, task in enumerate(tasks) if task.get("include_role", {}).get("tasks_from") == "helper")

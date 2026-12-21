@@ -82,18 +82,32 @@
     frp_unit_log: /var/log/frp/frpc-buyers.log
     frp_unit_outcome: Run host preparation for this host to recover the client, then retry. Nothing on the host was changed.
 
+# A grant reads these credentials through the installed client_config.py, so the
+# check does too: a host whose installed copy is missing or cannot run fails here
+# rather than after the check has passed. The read is no_log for the credentials;
+# its refusal names only the path and the host preparation that resolves it.
 - name: Read the root-only admin credentials for the status check
-  ansible.builtin.command:
-    argv:
-      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
-      - -c
-      - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
-      - credentials
-      - "{{ relay_client_config }}"
-  register: relay_admin_credentials
-  changed_when: false
-  check_mode: false
   no_log: true
+  block:
+    - name: Read the credentials through the installed client_config.py
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+          - "{{ frp_binary_path | dirname | dirname }}/client_config.py"
+          - credentials
+          - "{{ relay_client_config }}"
+      register: relay_admin_credentials
+      changed_when: false
+      check_mode: false
+  rescue:
+    - name: Refuse a host whose installed client_config.py cannot read the credentials
+      no_log: false
+      ansible.builtin.fail:
+        msg: >-
+          The installed {{ frp_binary_path | dirname | dirname }}/client_config.py
+          could not read the buyer client's admin credentials, and a grant reads
+          them through it. Run host preparation for this host, then retry. Nothing
+          on the host was changed.
 
 - name: Read the buyer client's authenticated status
   ansible.builtin.uri:

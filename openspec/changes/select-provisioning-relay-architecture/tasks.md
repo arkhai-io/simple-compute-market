@@ -215,6 +215,17 @@ Section 1 handoff:
 - `provisioning/compute/iac/README.md` and runbook §28 still describe the
   `linux_amd64` default and the operator override; section 8 rewrites them.
 
+Round 1 triage, section 1 (`reviews/30-implementation.triage.md`):
+
+- O5 (the entry marker): `preflight.yml` now sets `frp_binary_entered` to the
+  sentinel `frp-binary-entered` and the first-entry refusal passes only that value, so
+  an inventory defining the marker with any other value is refused with the other
+  names. D2 and the delta's requirement name the one residual, the sentinel written
+  deliberately, which skips no pin, version or digest check. `test_frp_binary.py`
+  gains `test_an_inventory_defining_the_entry_marker_is_refused_before_any_request`
+  and `test_a_forged_marker_skips_no_version_or_integrity_check`, native tests on
+  the loopback archive server.
+
 ## 2. Split the buyer-facing client into preparation and a read-only check
 
 Delivers the per-lease check, `relay-proxy` add using it, the bounded stability read
@@ -478,6 +489,32 @@ Section 2 handoff:
   section 8 and closeout's promotion rewrite them.
 
 
+Round 1 triage, section 2 (`reviews/30-implementation.triage.md`):
+
+- O1: `relay-client-check.yaml` opens with a `localhost` play that fails unless
+  `relay_client_check_group` is set and `inventory_hostnames` resolves it to at
+  least one host, so the check no longer exits 0 having checked nothing. The native
+  test runs it unset, empty and naming no host.
+- O2: `check.yml` reads the admin credentials through the installed
+  `client_config.py`, the script a grant runs, and refuses naming host preparation
+  when it cannot; the `check` action stays on the packaged copy, so a 0.5.0 host
+  still passes. A native test removes the installed script.
+- O3: `unit_stability.py` passes the run's bound as the `systemctl show` timeout and
+  ends the run, naming the unit, on a timeout or on a read lacking `InvocationID` or
+  `NRestarts`. Four unit tests.
+- O4: `bare-metal-access` and `vm-create` run `relay-client` `check` before their
+  first write (the account and key; the VM's disks and `virt-install`), and
+  `relay-proxy` keeps its own check. Static tests hold that every task before the
+  check only reads, refuses or records a fact.
+- F3: a native test runs the grant delegated through `relay-proxy`, `relay-client`
+  `check` and `frp-binary` `check` with the controller reporting another
+  architecture: the check reads the target. The harness gives the controller the
+  target's interpreter variable, since a delegated task takes variables from the
+  play's host.
+- F2: the delta's healthy-rerun scenario now says no client binary, baseline or
+  unit is written or restarted; a native test reruns preparation on the 0.5.0
+  fixture and shows only the installed editor replaced and only a daemon-reload.
+
 ## 3. Refuse an unproven relay architecture and check frps runs
 
 Delivers `relay-server`'s ARM64 refusal, digest reuse for frps, and its stability
@@ -619,6 +656,46 @@ Section 3 handoff:
   Each takes about 20–200 s under the gate's parallel run; the family gate now
   takes about 11 minutes, and `test_admission_installer`'s fixed 120 s timeouts
   fail under a heavily loaded host (3.4).
+
+Round 1 triage, checks of the fixes above (sections 1–3):
+
+- Native role tests, library and external-process integration, run through real
+  `ansible-playbook` (ansible-core 2.19, `ansible.posix` 2.2.2) as root in a Python
+  image so the faked admin API can bind low ports: `test_relay_client_check.py`,
+  `test_relay_assets.py`, `test_relay_server_preflight.py` and `test_frp_binary.py`,
+  33 passed with 42 subtests, and the final `check.yml` edit rerun on
+  `test_relay_client_check.py` and `test_relay_assets.py`, 26 passed. One test,
+  `test_an_arm64_relay_host_is_refused_before_any_package_plugin_or_binary_task`,
+  fails here and fails identically on the round's `HEAD` without these fixes
+  (this ansible-core prints no refusal for it); the gate's image runs it.
+- Unit and static tests: `test_unit_stability.py` 10 passed; the static order tests
+  in `test_vm_management_contracts.py` (18 passed, 1 skipped) and
+  `test_bare_metal_ansible_assets.py` (6 passed).
+- `change-workflow run pre-commit ... --base dev`: `after-functional-change` passed;
+  `pre-commit-functional` (`make validate-local`: dist-clean, check-packaging, `make
+  test`, tree check) passed; `pre-commit`'s OpenSpec strict validation passed and
+  `make check-repository` passed 7 of 8, the citation check failing on the
+  `/bin/sh` trampoline as in 1.7 and passing with `CHANGE_WORKFLOW_PYTHON` set to
+  the engine's interpreter.
+- `change-workflow run test-before` could not create its worktree (the sandbox
+  refuses writes under the main checkout's `.git`), so the new tests were not run at
+  the commit before; the validation's own run is the evidence they fail there. Each
+  fix's test asserts the behaviour the fix adds, which the round's `HEAD` lacks.
+- The fresh-context compliance check of the diff found no comment naming a change,
+  section or review and no logic fault. It asked that the frps refusal text be
+  rewrapped (done), that an empty group be reported as "is empty" rather than "is
+  not set" (done, and the test asserts it), and that the playbook test's "ready"
+  assertion be sharper (done). Its remark that the forged-marker test's final install
+  passes whether or not the sentinel is honoured is right: the two refusal cases
+  above it are the proof, and the install shows only that a forged marker does not
+  break a valid run.
+
+Round 1 triage, section 3 (`reviews/30-implementation.triage.md`):
+
+- F4: the gate's two refusals now say that frps was not changed and that the
+  admission program may have been updated and restarted earlier in the run, during
+  which frps admits no new proxy and no established session is cut. Section 8.8
+  documents it.
 
 ## 4. Reserve the new role names
 
@@ -824,7 +901,11 @@ task file for the read, and `iac/tests/`.
   file's bytes absent from the run's output and from the target's filesystem, and the
   read never delegated to the target. Verify: `make test-provisioning-iac-native` (no
   skip). (D3, D11, D13.)
-- [ ] 6.5 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
+- [ ] 6.5 Add a native test on a disposable fixture that rerunning preparation after
+  a failed first preparation refuses (the installed client's baseline differs, with
+  and without a window), and that after the documented reset of 8.7 the rerun
+  initializes the host (30 F1; D3).
+- [ ] 6.6 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
   then `make test-provisioning-iac-native` (no skip), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. Library and
   external-process integration. End-to-end: none in the pipeline's lanes; the
@@ -896,7 +977,18 @@ D12 places it in round 2). Touches only documents.
   refused. (D2, D3.)
 - [ ] 8.6 `tools/README.md`, "`frp-grant-admission/`": the gate runs on AMD64 and
   ARM64. (D5, D8.)
-- [ ] 8.7 Verify the section: `make check-doc-citations
+- [ ] 8.7 `docs/development/VALIDATION_RUNBOOK.md`, "28. Prepare And Operate Buyer
+  Relays": the reset of a host or relay whose first preparation failed partway (30
+  F1; D3). It applies only to a verified failed first preparation of a host with no
+  active workload, no proxy block and no customer or service obligation, says to stop
+  and ask when any of that is uncertain, and names what it removes (the unit, the
+  baseline and the versioned binary) so that the rerun is an initialization. It is
+  written, not run: no step resets a real host.
+- [ ] 8.8 The relay documents of 8.1–8.4 state that a relay run the frps gate
+  refuses may already have updated and restarted the admission program, and that
+  while it restarts frps admits no new proxy and cuts no established session (30
+  F4; D13).
+- [ ] 8.9 Verify the section: `make check-doc-citations
   CHANGE=select-provisioning-relay-architecture` and `change-workflow run pre-commit
   select-provisioning-relay-architecture` pass, and each documented command matches
   the playbook, variable and console-script names sections 1–7 shipped. End-to-end:

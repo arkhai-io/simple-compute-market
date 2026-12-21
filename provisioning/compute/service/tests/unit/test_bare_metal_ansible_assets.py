@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from bare_metal_provisioning_adapter.codec import BARE_METAL_RECLAIM_POLICIES
 
 
@@ -77,3 +79,25 @@ def test_bounded_assets_are_domain_owned_and_initialization_is_operator_only():
     assert (roles / "bare-metal-access/files/tenant_working_data.py").is_file()
     dockerfile = (REPO_ROOT / "provisioning/compute/service/Dockerfile").read_text()
     assert "domains/bare_metal/provisioning/iac /opt/domains/bare_metal/provisioning/iac" in dockerfile
+
+
+def test_a_grant_reads_the_buyer_client_before_it_changes_the_host():
+    tasks = yaml.safe_load(
+        (BARE_METAL_ANSIBLE_ROOT / "roles/bare-metal-access/tasks/main.yml").read_text(encoding="utf-8"))
+    (check,) = [index for index, task in enumerate(tasks)
+                if task.get("ansible.builtin.include_role", {}).get("tasks_from") == "check"]
+    assert tasks[check]["ansible.builtin.include_role"]["name"] == "relay-client"
+    assert tasks[check]["ansible.builtin.include_role"]["apply"]["delegate_to"] == "{{ target_host }}"
+    # Every task before it reads, refuses or records a fact, or removes a proxy on reclaim.
+    for task in tasks[:check]:
+        module = next(key for key in task if key not in {"name", "when", "no_log", "become", "delegate_to", "vars"})
+        reclaim = module == "ansible.builtin.include_role" and task[module]["name"] == "relay-proxy"
+        assert module in {"fail", "set_fact"} or reclaim, task["name"]
+        if reclaim:
+            assert task["vars"]["relay_proxy_action"] == "remove"
+            assert 'node_action == "node_reclaim_access"' in task["when"]
+    # The account, the key and the proxy block all come after it.
+    later = [task["name"] for task in tasks[check + 1:]]
+    for name in ("Ensure bare-metal tenant user exists", "Install bare-metal tenant SSH public key",
+                 "Add the leased bare-metal buyer proxy"):
+        assert name in later

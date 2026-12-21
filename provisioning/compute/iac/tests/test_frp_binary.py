@@ -387,6 +387,33 @@ class TestFrpBinary(unittest.TestCase):
                     run = self.host.run([entry], operator=operator)
                     self.assert_refused_before_any_request(run, message, INSTRUCTION, NOTHING)
 
+    def test_an_inventory_defining_the_entry_marker_is_refused_before_any_request(self):
+        self.host.report("Linux aarch64")
+        for entry in ({}, {"entry": "check"}):
+            with self.subTest(entry=entry):
+                run = self.host.run([entry], operator={"frp_binary_entered": True})
+                self.assert_refused_before_any_request(
+                    run, "frp-binary sets frp_binary_entered itself", INSTRUCTION, NOTHING)
+                run = self.host.run([entry], operator={"frp_binary_entered": True, "frp_binary_verdict": "match"})
+                self.assert_refused_before_any_request(
+                    run, "frp-binary sets frp_binary_entered, frp_binary_verdict itself", INSTRUCTION, NOTHING)
+
+    def test_a_forged_marker_skips_no_version_or_integrity_check(self):
+        self.host.report("Linux aarch64")
+        pins = self.releases.pins()["archives"]
+        forged = {"linux_arm64": {**pins["linux_arm64"], "sha256": "2" * 64}}
+        for case, operator, message in (
+            ("another version", {"frp_version": "0.62.0"}, "frp_version is 0.62.0 but frp-binary pins frp"),
+            ("another archive", {"frp_archives": forged}, "frp_archives names linux_arm64, which differs from its official pin"),
+        ):
+            for entry in ({}, {"entry": "check"}):
+                with self.subTest(case, entry=entry):
+                    run = self.host.run([entry], operator={"frp_binary_entered": "frp-binary-entered", **operator})
+                    self.assert_refused_before_any_request(run, message, INSTRUCTION, NOTHING)
+        run = self.host.run([{}], operator={"frp_binary_entered": "frp-binary-entered"})
+        self.assert_ok(run)
+        self.assertEqual(self.host.versioned().read_bytes(), binary("linux_arm64", "frpc"))
+
     def test_pins_supplied_on_the_command_line_are_refused_before_any_request(self):
         self.host.report("Linux aarch64")
         pins = self.releases.pins()["archives"]

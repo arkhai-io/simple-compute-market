@@ -381,15 +381,15 @@ class RelayRoleTest(unittest.TestCase):
         self.hosts[name] = host
         return host
 
-    def run_play(self, tasks, *, playbook=None, overrides=None, extra=()):
-        """Run ``tasks`` on every host, or the given playbook, and return the run."""
+    def run_play(self, tasks, *, playbook=None, overrides=None, extra=(), hosts="all"):
+        """Run ``tasks`` on ``hosts``, or the given playbook, and return the run."""
         inventory = {"all": {"hosts": {
             name: host.variables(**(overrides or {}).get(name, {})) for name, host in self.hosts.items()}}}
         (self.work / "inventory.yml").write_text(yaml.safe_dump(inventory))
         if playbook is None:
             playbook = self.work / "play.yml"
             playbook.write_text(yaml.safe_dump(
-                [{"hosts": "all", "gather_facts": False, "tasks": tasks}], sort_keys=False))
+                [{"hosts": hosts, "gather_facts": False, "tasks": tasks}], sort_keys=False))
         # An empty configuration and the default callback fix the output the tests read.
         (self.work / "ansible.cfg").write_text("")
         env = {**_ansible_env(), "ANSIBLE_CONFIG": str(self.work / "ansible.cfg"),
@@ -500,6 +500,53 @@ class TestTheBuyerClient(RelayRoleTest):
                 self.assertNotIn("login to server success", run.stdout)
                 self.assertNotIn("bm-buyer-one", host.config.read_text())
 
+    def test_a_grant_fails_when_the_installed_script_cannot_read_the_credentials(self):
+        host = self.host()
+        host.prepared_as_released()
+        (host.root / "install/client_config.py").unlink()
+        before = host.snapshot()
+        run = self.run_play(self.grant())
+        self.assert_failed_changing_nothing(
+            run, host, before,
+            f"The installed {host.root / 'install/client_config.py'} could not read the buyer client's admin "
+            "credentials", "Run host preparation for this host, then retry. Nothing on the host was changed.")
+        self.assertNotIn("bm-buyer-one", host.config.read_text())
+
+    def test_the_check_runs_on_the_target_when_a_grant_is_delegated_through_the_nested_roles(self):
+        target = self.host("target")
+        target.report("Linux aarch64")
+        target.prepared_as_released(platform="linux_arm64")
+        controller = self.host("controller")
+        controller.report("Linux riscv64")
+        before = target.snapshot()
+        # A delegated task runs its module through the target's connection but takes
+        # every variable, the interpreter its argv names included, from the host
+        # the play runs on, which therefore names the target's paths and interpreter.
+        # The architecture is read by a command run through the target's connection,
+        # so the controller's own report is never reached.
+        paths = {key: value for key, value in target.variables().items()
+                 if key in ("relay_test_root", "frp_install_root", "relay_client_config",
+                            "relay_proxy_library_path", "frp_admin_port", "ansible_python_interpreter")}
+        delegated = [{"name": "Add the buyer proxy for the target", "ansible.builtin.include_role": {
+            "name": "relay-proxy", "apply": {"delegate_to": "target"}},
+            "vars": {"relay_proxy_action": "add", "relay_proxy_name": "bm-buyer-one",
+                     "relay_proxy_local_ip": "127.0.0.1", "relay_proxy_remote_port": 7102,
+                     "relay_grant": "synthetic-grant"}}]
+        run = self.run_play(delegated, hosts="controller", overrides={"controller": paths})
+        self.assert_ok(run)
+        self.assertIn("bm-buyer-one", target.config.read_text())
+        self.assertEqual(controller.calls(), [])
+        self.assertEqual(len(target.property_reads()), 2)
+        self.assertEqual(target.mutations(), [])
+        self.assertEqual(self.releases.requests, [])
+        # The same play refuses a target the controller's architecture would have passed.
+        target.report("Linux riscv64")
+        controller.report("Linux aarch64")
+        run = self.run_play(delegated, hosts="controller", overrides={"controller": paths})
+        self.assertNotEqual(run.returncode, 0, run.stdout[-3000:])
+        self.assertIn("riscv64", " ".join(run.stdout.split()))
+        self.assertEqual(target.mutations(), [])
+
     def test_a_client_whose_status_does_not_answer_fails_the_grant(self):
         host = self.host()
         host.prepared_as_released()
@@ -573,6 +620,19 @@ class TestTheBuyerClient(RelayRoleTest):
         self.assertEqual(host.mutations()[calls:], ["daemon-reload"])
         self.assertEqual(self.releases.requests, [self.releases.path("linux_arm64")])
 
+    def test_preparation_rerun_on_a_released_host_writes_no_binary_baseline_or_unit_and_restarts_nothing(self):
+        host = self.host()
+        host.prepared_as_released()
+        before = host.snapshot()
+        self.assert_ok(self.run_play(self.entry()))
+        after = host.snapshot()
+        changed = sorted(path for path in after if after[path] != before.get(path))
+        # Only the installed editor is replaced, with the shipped one, which the grant reads.
+        self.assertEqual(changed, ["install/client_config.py"])
+        self.assertEqual(host.mutations(), ["daemon-reload"])
+        self.assertEqual(self.releases.requests, [])
+        self.assertIn("bm-other-tenant", host.config.read_text())
+
     def test_the_check_playbook_reports_a_never_prepared_host_and_changes_neither(self):
         prepared, empty = self.host("prepared"), self.host("empty")
         prepared.prepared_as_released()
@@ -592,7 +652,18 @@ class TestTheBuyerClient(RelayRoleTest):
         # Run bare, with no group named, it refuses and reads no host.
         bare = self.run_play(None, playbook=CHECK_PLAYBOOK)
         self.assertNotEqual(bare.returncode, 0)
-        self.assertIn("'relay_client_check_group' is undefined", bare.stdout + bare.stderr)
+        self.assertIn("relay_client_check_group is not set, so no host was checked",
+                      " ".join((bare.stdout + bare.stderr).split()))
+        # Named, but matching no host, it refuses too, rather than skipping its play.
+        for group in ("no_such_group", ""):
+            with self.subTest(group=group):
+                none = self.run_play(None, playbook=CHECK_PLAYBOOK, extra=("-e", f"relay_client_check_group={group}"))
+                self.assertNotEqual(none.returncode, 0, none.stdout[-3000:])
+                text = " ".join((none.stdout + none.stderr).split())
+                self.assertIn("so no host was checked and none is ready for an upgrade", text)
+                self.assertIn("relay_client_check_group " + ("is empty" if group == "" else "(no_such_group) matches no host"), text)
+                self.assertNotIn("is not ready for a grant", text)
+                self.assertNotIn(": ready", text)
         for name, host in self.hosts.items():
             self.assertEqual(host.snapshot(), before[name], name)
             self.assertEqual(host.mutations(), [], name)

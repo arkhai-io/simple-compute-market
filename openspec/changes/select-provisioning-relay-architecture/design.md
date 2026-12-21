@@ -125,6 +125,13 @@ have defined it.
   name, in `url` and `sha256` and in `binaries` where the entry gives them, is
   accepted as a documented no-op. That includes an entry for another platform, such
   as the 0.5.0 default written out in group vars that also reach an ARM64 host.
+- The role's entry marker, set when a preflight completes so the role can be entered
+  twice in one play, carries a fixed sentinel. An inventory that defines it with any
+  other value is refused with the other names; an inventory that writes the sentinel
+  itself is the one definition the first refusal does not name, and it skips no
+  pin, version or digest check, since the role replaces the inventory's values under
+  its own names before it reads them and refuses the command line and role
+  parameters on every entry.
 - A `frp_platform` naming another platform, an entry differing in any field, an
   entry under a name with no official pin, and any role-set name defined from outside
   fail in preflight, before any download,
@@ -191,6 +198,18 @@ run it, prepare every host it names, upgrade only when it passes everywhere. A h
 never prepared needs only initialization, which restarts nothing. A host prepared
 under 0.5.0 whose binary, baseline and unit match passes untouched, because this
 change alters neither the unit template nor the baseline's fields.
+
+**A first preparation that failed partway is recovered by a documented reset, never
+by an exemption.** A host counts as installed when its binary, baseline or unit file
+exists, so a first preparation that wrote some of them and then failed leaves a host
+that refuses a rerun, and the window needs the service to record the host. The rule
+for an installed client does not change. The recovery is a reset written in the
+runbook, limited to a host whose failed first preparation is verified, which carries
+no active workload, no proxy block and no customer or service obligation, and which
+stops and asks the operator when any of that is uncertain; the reset returns the host
+to initialization, and a rerun then needs no window. Round 2's section 8 writes it,
+and a native test on a disposable fixture shows that a rerun after a failed first
+preparation refuses and, after the reset, succeeds.
 
 The query that would let a grant initialize a never-prepared host is tracked as
 unowned work in the change index: the provisioning authority's proof, under an

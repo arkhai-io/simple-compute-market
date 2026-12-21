@@ -6,6 +6,26 @@
 # never prepared, its frpc not matching its pin, its baseline naming another
 # relay, its unit differing from its template, or the client not running stably —
 # is reported with the reason and fails, and the run checks every other host.
+# A play whose host pattern matches no host is skipped and the run exits 0, which
+# would report an upgrade as ready though no host was checked.
+- name: Refuse a host selection that matches no host
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require relay_client_check_group to name at least one host
+      ansible.builtin.assert:
+        that:
+          - relay_client_check_group is defined and relay_client_check_group | length > 0
+          - query('ansible.builtin.inventory_hostnames', relay_client_check_group) | length > 0
+        fail_msg: >-
+          relay_client_check_group
+          {{ 'is not set' if relay_client_check_group is not defined
+             else 'is empty' if relay_client_check_group | length == 0
+             else '(' ~ relay_client_check_group ~ ') matches no host of the inventory' }},
+          so no host was checked and none is ready for an upgrade: name the inventory
+          group of the relay-backed hosts to check.
+
 - name: Check each relay-backed host's buyer-facing client
   hosts: "{{ relay_client_check_group }}"
   gather_facts: false

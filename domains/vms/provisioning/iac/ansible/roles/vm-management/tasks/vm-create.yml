@@ -23,6 +23,19 @@
     - vm_action == "create"
     - not kvm_device.stat.exists
 
+# A relay-backed create reads the buyer-facing client before it writes anything
+# for the guest, so a host whose client a grant would refuse fails with the host
+# as it was. The check only reads; relay-proxy repeats it before the block.
+- name: Check the buyer-facing client before this create changes the host
+  include_role:
+    name: relay-client
+    tasks_from: check
+    apply:
+      delegate_to: "{{ target_host }}"
+  when:
+    - vm_action == "create"
+    - frp_server_addr is defined
+
 - name: Generate random string for unique filenames
   set_fact:
     random_string: "{{ lookup('password', '/dev/null chars=ascii_lowercase,digits length=8') }}"

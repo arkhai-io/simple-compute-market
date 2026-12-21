@@ -26,10 +26,12 @@ from test_relay_client_check import RelayRoleTest
 
 ARCHITECTURE = ("This relay host is linux_arm64. Only linux_amd64 relays are proven; ARM64 relay "
                 "preparation is not supported yet (see openspec/changes/README.md). Nothing was changed.")
+CHANGED = ("frps was not changed. The admission program may have been updated and restarted earlier in this "
+           "run; while it restarts, frps admits no new proxy, and no established session is cut.")
 GATE = "Relay preparation would replace, reconfigure or restart frps on this relay, because"
 WINDOW = ("A restart of frps ends every session through the relay, so it is made only inside a maintenance "
           "window: drain the relay, then rerun relay preparation with relay_maintenance_window naming it. "
-          "frps was not changed.")
+          + CHANGED)
 
 
 @unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
@@ -149,7 +151,7 @@ class TestRelayPreparation(RelayRoleTest):
             ({"relay_maintenance_window": "synthetic-relay"},
              ("relay_maintenance_window names synthetic-relay, but relay preparation cannot yet read the "
               "provisioning service to check that the relay is drained, so it restarts no installed frps. "
-              f"frps would be restarted because {causes}. frps was not changed.",)),
+              f"frps would be restarted because {causes}. {CHANGED}",)),
         ):
             with self.subTest(window=bool(window)):
                 run = self.prepare(frp_auth_token="public-fixture-rotated-token", **window)

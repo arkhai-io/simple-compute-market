@@ -17,6 +17,7 @@ would have been up long enough. An invocation or restart count that changed
 ends the read at once: the unit restarted while it was being read.
 """
 
+import functools
 import json
 import subprocess
 import sys
@@ -29,20 +30,28 @@ FIELDS = (
 SECOND = 1_000_000
 
 
-def read(unit):
+def read(unit, timeout=None):
     """The monotonic clock in microseconds, then the unit's fields.
 
     The clock is read first, so the time the unit has been up is never
-    overstated.
+    overstated. A read that does not answer within ``timeout`` seconds, or that
+    omits the invocation or the restart count, ends the run: a unit that cannot
+    be read is never reported stable.
     """
     now = time.monotonic_ns() // 1000
-    shown = subprocess.run(
-        ["systemctl", "show", unit, "--property=" + ",".join(FIELDS)],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        shown = subprocess.run(
+            ["systemctl", "show", unit, "--property=" + ",".join(FIELDS)],
+            capture_output=True, text=True, check=False, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"systemctl show {unit} did not answer within {timeout} s")
     if shown.returncode != 0:
         raise SystemExit(f"systemctl show {unit} failed: {shown.stderr.strip()}")
     values = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
+    missing = [field for field in ("InvocationID", "NRestarts") if field not in values]
+    if missing:
+        raise SystemExit(f"systemctl show {unit} did not report {', '.join(missing)}")
     return now, {field: values.get(field, "") for field in FIELDS}
 
 
@@ -83,4 +92,8 @@ def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep):
 
 
 if __name__ == "__main__":
-    print(json.dumps(verdict(*sys.argv[1:])))
+    unit, stable_seconds, bound_seconds = sys.argv[1:]
+    print(json.dumps(verdict(
+        unit, stable_seconds, bound_seconds,
+        read=functools.partial(read, timeout=int(bound_seconds)),
+    )))

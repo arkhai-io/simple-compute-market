@@ -63,7 +63,9 @@
       because {{ frp_server_restart_causes | join('; ') }}. A restart of frps ends
       every session through the relay, so it is made only inside a maintenance
       window: drain the relay, then rerun relay preparation with
-      relay_maintenance_window naming it. frps was not changed.
+      relay_maintenance_window naming it. frps was not changed. The admission
+      program may have been updated and restarted earlier in this run; while it
+      restarts, frps admits no new proxy, and no established session is cut.
   when:
     - frp_server_installed | bool
     - frp_server_restart_causes | length > 0
@@ -77,7 +79,10 @@
       relay_maintenance_window names {{ relay_maintenance_window }}, but relay
       preparation cannot yet read the provisioning service to check that the
       relay is drained, so it restarts no installed frps. frps would be restarted
-      because {{ frp_server_restart_causes | join('; ') }}. frps was not changed.
+      because {{ frp_server_restart_causes | join('; ') }}. frps was not
+      changed. The admission program may have been updated and restarted earlier
+      in this run; while it restarts, frps admits no new proxy, and no
+      established session is cut.
   when:
     - frp_server_installed | bool
     - frp_server_restart_causes | length > 0
