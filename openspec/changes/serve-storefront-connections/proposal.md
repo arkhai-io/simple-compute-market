@@ -31,6 +31,16 @@ Demonstrate consent-bound issuance, signer and client proof, denial and expiry, 
 
 External reviewed-publication gates, coordinated outside this change: the account service's own reviewed publication of an implementation of the consent and restricted paid-grant wire that SCM owns and publishes in the first section of round 1; Arkhai payments' signed read-only payout readiness; the registry issuance recovery of `recover-registry-key-issuance`; and the scoped registry issuer principal of `admit-registry-key-issuers`. Coordinate with the independent compute storefront CLI, whose second round waits for this change's reviewed publication. Do not couple design progress to an unfinished issuer or consumer implementation.
 
+## New paths
+
+The paths this change creates:
+
+- `domains/compute/storefront-connection-service/`
+- `kit/identity/src/market_identity/storefront_connection_consent.py`
+- `kit/identity/src/market_identity/fixtures/storefront_connection_consent/`
+- `helm/charts/storefront-connection-service/`
+- `compose/storefront-connection.yml`
+
 ## Impact
 
 The new service owns its public protocol and operational state. The independent CLI consumes the reviewed publication. Privileged actions remain at their owners. Reuse existing authority contracts and identify missing ones before relying on them.
