@@ -3,9 +3,10 @@
 A proposal lists them under the heading `## New paths`, one bullet each, the bullet's
 first code span the path; a trailing `/` marks a directory and is dropped. The list
 ends at the next `## ` heading. `scripts/check_citations.py` and
-`scripts/check_doc_citations.py` read it through `listed_paths`, so the two checks
-agree on what a change declared. Standard library only: the first runs under the
-change workflow's interpreter and the second under any `python3`.
+`scripts/check_doc_citations.py` parse it through `listed_paths`, so the two checks
+read one list alike from whichever proposal each reads. Standard library only: the
+first runs under the change workflow's interpreter and the second under any
+`python3`.
 """
 
 from __future__ import annotations

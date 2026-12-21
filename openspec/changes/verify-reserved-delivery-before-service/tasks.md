@@ -91,6 +91,100 @@ and `scripts/tests/test_check_doc_citations.py`.
       check-repository` as above, all passing, and `make validate-local` was not run
       again, since none touches a package.
 
+      Correction, on the owner's disposition (workflow log seq 121, of the
+      orchestrator's finding seq 120): the proposal's file is no longer spelled from
+      its artifact name.
+      - `scripts/openspec_command.py`'s `artifact_files` runs the pinned
+        `scripts/openspec status --change <change> --json` in the checkout, through
+        `scripts/workflow_command.py`'s `run`, and returns
+        `artifactPaths.proposal.existingOutputPaths`. Those are the artifact's files
+        that exist, as absolute paths, already expanded where the schema generates a
+        glob. The coordinator pointed to `outputPath`, which the same object carries,
+        but it is the schema's raw pattern and says nothing of whether the file
+        exists. OpenSpec's own instructions for that object
+        (`.agents/skills/openspec-update-change/SKILL.md`) direct a reader to the
+        concrete files in `existingOutputPaths`.
+      - `declared_paths(root, change_directory)` reads the files listed.
+        `unresolvable` asks only for a citation in an unarchived change's documents
+        that resolves no other way, once per change, so a run whose citations all
+        resolve never runs OpenSpec. A refusal ends the check with its reason.
+      - `PROPOSAL` is gone. `scripts/check_comment_hygiene.py` is back to its base
+        text, which this script no longer contradicts, and `scripts/new_paths.py`
+        says the two checks parse the list alike.
+      - The companion says the check runs `scripts/openspec status`, and needs
+        OpenSpec's runner for it.
+      - `scripts/check_citations.py`, older code that the disposition did not name,
+        still matches the proposal by its fixed file name. The two checks agreeing
+        on which file is the proposal is now an unowned row of the change index, as
+        is a repeatable live test of the stand-in.
+
+      Compatibility: the pinned 1.14.0 CLI builds `artifactPaths` in
+      `formatChangeStatus` (`core/artifact-graph/instruction-loader.js`), and
+      `existingOutputPaths` in `resolveArtifactOutputs` (`outputs.js`). As a
+      diagnostic, the CLI was run in place with `node` on its installed
+      `bin/openspec.js`, not through `scripts/openspec`'s bunx or npx:
+      - given as `artifact_files`'s `command`, it lists this change's proposal at
+        its absolute path;
+      - with it substituted for `command_of`, `declared_paths` reads
+        `openspec/specs/compute-delivery/configuration.md` and
+        `tools/ssh-access-probe`, and `unresolvable` finds no problem, scoped or
+        unscoped.
+
+      Once the pre-commit hook had run `scripts/openspec validate` itself,
+      `scripts/openspec status --change verify-reserved-delivery-before-service
+      --json`, run through the pinned runner, lists the same absolute path. `make
+      check-doc-citations CHANGE=verify-reserved-delivery-before-service`, which now
+      asks OpenSpec for the declarations this change's documents need, passes, and so
+      does the unscoped run (442 documents). Before that hook run, bunx could not
+      write its cache file under `~/.bun/install/cache` in this session, and the
+      runner failed with `EROFS`. The stand-in answers the same field in the same
+      form, an absolute path, but no repeatable test checks the two agree.
+      Checks, all rerun after the correction: `change-workflow run pre-commit
+      verify-reserved-delivery-before-service --base dev` on the tree `aa877a38`.
+      - `after-functional-change` (`make lock`) passed.
+      - `make validate-local` passed whole: `check-packaging`, and `make test` with
+        every suite, the chart render tests among them, `helm` now being on the path.
+      - Every engine default check passed, and the strict OpenSpec validation.
+      - `make check-repository` failed only on `check-citations`, the `Makefile`'s
+        interpreter defect recorded above: its own `CHANGE_WORKFLOW_PYTHON`
+        assignment overrides the variable the environment sets. With the pinned
+        engine's interpreter given on the command line, `make check-repository
+        CHANGE=verify-reserved-delivery-before-service CHANGE_BASE=dev` passes all
+        eight checks.
+      Tests, `make test-release-tooling TESTS="scripts/tests/test_check_doc_citations.py
+      scripts/tests/test_openspec_command.py"`, 30 passed. Both files now run their
+      script against a command at the subprocess boundary, so they are integration
+      tests against a double rather than the unit tests 1.2 names. The citation cases
+      answer through `scripts/tests/openspec_stand_in.py`, which keeps its answer and
+      call log outside the test's root, and which lists a proposal file of the test's
+      own name, `intent.md`, when it exists. Three citation cases are added:
+      - the listed file's declaration is admitted, and one only in another file is
+        refused;
+      - a refusal ends the check with its reason;
+      - OpenSpec is not asked while every citation resolves, by an existing path or
+        the local configuration's admission, and is asked once for unresolved
+        citations in two of the change's documents.
+
+      The reader's own cases mostly run inline programs through the stand-in's
+      `write_command`. They cover the files listed, absolute and relative; an
+      artifact with no file yet, and the checkout the command runs in, both through
+      the stand-in; a command given in the pinned one's place; a refusal; output that
+      is not JSON; a status lacking the list or holding an empty path; and a command
+      that cannot run.
+      `test-before` at `47fd5512`: both files fail at collection (`openspec_stand_in`
+      and `openspec_command` absent), which shows only that the modules are new. 1.2's
+      `test-before` note above describes the tests as they were before this
+      correction.
+      Two independent fresh-context reviews were run on the correction:
+      - the first's eleven points were all taken but one, sharing the process call
+        with `workflow_command`, which the second review raised again and which is
+        now taken;
+      - the second's twelve points are taken but two, both recorded as unowned rows:
+        a live test of the stand-in, whose skip gate is the owner's, and the second
+        check's proposal lookup;
+      - not taken from either: splitting the status parsing into a pure function with
+        unit tests.
+
 ## 2. Provisioning serves a fulfillment's endpoint identity
 
 Delivers the `compute.endpoint-identity` record, schema version 1, and its read (D25;

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import openspec_stand_in
 from workflow_stand_in import change as found_as, put_on_path
 
 ACTIVE = found_as("shape-bounds", "openspec/changes/shape-bounds")
@@ -31,6 +32,7 @@ def _workflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found=ACTIVE,
 @pytest.fixture(autouse=True)
 def _active(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _workflow(tmp_path, monkeypatch)
+    _openspec(tmp_path)
 
 
 def _change(root: Path) -> Path:
@@ -202,12 +204,22 @@ def test_the_architecture_and_a_handbook_name_no_change_but_may_name_the_directo
     ]
 
 
+#: The file the stand-in OpenSpec's schema generates for the `proposal` artifact: a
+#: name of the test's own, so a check that read any other file would find no
+#: declaration.
+DECLARING = "intent.md"
+
+
+def _openspec(root: Path, *, refusing: str | None = None) -> Path:
+    return openspec_stand_in.put(root, DECLARING, refusing=refusing)
+
+
 def _declaring(root: Path, directory: str = "openspec/changes/shape-bounds") -> Path:
-    """A change whose proposal declares `tools/new-probe/` and `docs/new.md` as paths it
-    creates, neither of which exists yet."""
+    """A change whose proposal, `DECLARING`, declares `tools/new-probe/` and
+    `docs/new.md` as paths it creates, neither of which exists yet."""
     change = root / directory
     change.mkdir(parents=True)
-    (change / checker.PROPOSAL).write_text(
+    (change / DECLARING).write_text(
         "## Why\n\n- `tools/listed-elsewhere/` is not under the heading\n\n"
         "## New paths\n\n- `tools/new-probe/`\n- `docs/new.md`\n\n## Impact\n\n"
         "- `tools/after-the-list/`\n", "utf-8")
@@ -259,4 +271,45 @@ def test_an_archived_change_citing_a_path_it_declared_is_refused(
     # exists.
     assert sorted((cited, Path(document).name)
                   for _, cited, document in checker.unresolvable(tmp_path, "shape-bounds")) == [
-        ("docs/new.md", "plan.md"), ("docs/new.md", checker.PROPOSAL)]
+        ("docs/new.md", DECLARING), ("docs/new.md", "plan.md")]
+
+
+def test_the_proposal_is_the_file_openspec_lists(tmp_path: Path) -> None:
+    change = _declaring(tmp_path)
+    (change / "notes.md").write_text("## New paths\n\n- `docs/other.md`\n", "utf-8")
+    (change / "plan.md").write_text("writes docs/new.md and docs/other.md\n", "utf-8")
+
+    # `docs/new.md` is declared in the file OpenSpec lists for the proposal, and
+    # admitted; `docs/other.md` only in a file it does not list, and refused.
+    assert sorted((cited, Path(document).name) for _, cited, document
+                  in checker.unresolvable(tmp_path, "shape-bounds")) == [
+        ("docs/other.md", "notes.md"), ("docs/other.md", "plan.md")]
+
+
+def test_openspec_refusing_ends_the_check_with_its_reason(tmp_path: Path) -> None:
+    change = _declaring(tmp_path)
+    _openspec(tmp_path, refusing="Error: change 'shape-bounds' not found")
+    (change / "plan.md").write_text("writes docs/new.md\n", "utf-8")
+
+    with pytest.raises(SystemExit, match="change 'shape-bounds' not found"):
+        checker.unresolvable(tmp_path, "shape-bounds")
+
+
+def test_openspec_is_asked_only_for_a_citation_nothing_else_resolves(tmp_path: Path) -> None:
+    calls = _openspec(tmp_path)
+    change = _declaring(tmp_path)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/here.md").write_text("x", "utf-8")
+    (change / DECLARING).write_text("## New paths\n\n- `docs/here.md`\n", "utf-8")
+    # A path that exists, and the checkout's local configuration, resolve without it.
+    (change / "plan.md").write_text(
+        "cites docs/here.md and `.agents/workflow.local.toml`\n", "utf-8")
+
+    assert checker.unresolvable(tmp_path, "shape-bounds") == []
+    assert not calls.exists()
+
+    # Unresolved citations in two of the change's documents: asked once for the change.
+    (change / "plan.md").write_text("cites docs/here.md and docs/gone.md\n", "utf-8")
+    (change / "notes.md").write_text("cites docs/gone2.md\n", "utf-8")
+    checker.unresolvable(tmp_path, "shape-bounds")
+    assert calls.read_text("utf-8").splitlines() == ["status --change shape-bounds --json"]
