@@ -222,6 +222,26 @@ the `sqlalchemy` extra. Its [README](request-replay/README.md) is its interface;
   part of `make test` and the Tests workflow's matrix; `make dist-request-replay`,
   part of `make dist`, builds its wheel into `.dist/`.
 
+### `ssh-access-probe/`
+
+An SSH access probe (distribution `arkhai-ssh-access-probe`, import
+`ssh_access_probe`): it checks the key a server presents against pinned keys and asks,
+without a signature, whether a public key would be accepted for a user (RFC 4252,
+section 7), then reports what it observed. It holds no private key, so it never
+authenticates or opens a session. It depends on asyncssh, an established SSH client.
+Its [README](ssh-access-probe/README.md) is its interface, and says what a probe
+proves and what it never does.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the structure test holding its boundary among them, then its integration tests
+  over loopback sockets and a real `sshd`, which skip where `sshd` is absent.
+- `make test-sshd` runs the real-`sshd` tests alone and fails if any skips or none
+  runs; the Tests workflow's `ssh-access-probe-gate` job runs it.
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-ssh-access-probe` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix; `make dist-ssh-access-probe`,
+  part of `make dist`, builds its wheel into `.dist/`.
+
 ### `eventing/`
 
 One eventing system per service (distribution `arkhai-eventing`, import

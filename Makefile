@@ -30,6 +30,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
+.PHONY: test-ssh-access-probe test-ssh-access-probe-sshd dist-ssh-access-probe
 .PHONY: test-eventing dist-eventing
 .PHONY: test-lane-double-controls dist-lane-double-controls dist-account-lane-double test-payments-lane-double test-mediation-lane-double test-account-lane-double build-tools
 .PHONY: dist-arkhai-core-registry dist-release-set dist-apicredits-sample-app
@@ -54,7 +55,7 @@ dist-release: ## Build the wheel set a release carries.
 
 # Every internal wheel but the lane doubles' control contract and the API-credit
 # sample app.
-dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
+dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-ssh-access-probe dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client
 
 # The release set and the wheels only tests depend on: the lane doubles' control
 # contract, which the lanes' images install from .dist, for the e2e runner image,
@@ -63,7 +64,7 @@ dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-ev
 # buyer CLI's login tests run in process.
 dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app
 
-dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
+dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-ssh-access-probe dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
 
 dist-domains: dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-storefront-client dist-registry-client dist-ci-kits dist-compute-provisioning dist-compute-provisioning-ansible ## Build every domains-scoped wheel the release set carries through the domain aggregate
 	cd domains && $(MAKE) dist-release DIST_DIR=$(DIST_DIR)
@@ -187,6 +188,12 @@ dist-request-replay: ## Build the standalone replay component's wheel into .dist
 	@ls $(DIST_DIR)/arkhai_request_replay-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-request-replay produced a platform-specific wheel" && exit 1)
 
+dist-ssh-access-probe: ## Build the standalone SSH access probe's wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd tools/ssh-access-probe && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_ssh_access_probe-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-ssh-access-probe produced a platform-specific wheel" && exit 1)
+
 dist-eventing: ## Build the standalone eventing component's wheel into .dist/
 	-mkdir -p $(DIST_DIR)
 	cd tools/eventing && $(MAKE) build DIST_DIR=$(DIST_DIR)
@@ -219,7 +226,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-keyset-aead test-request-replay test-ssh-access-probe test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -304,6 +311,15 @@ test-keyset-aead:
 # over real SQLite files through both of its stores.
 test-request-replay:
 	$(MAKE) -C tools/request-replay test
+
+# The standalone SSH access probe under tools/: its type check, its unit tests, the
+# structure test holding its boundary among them, and its tests against a real sshd,
+# which skip where sshd is absent.
+test-ssh-access-probe:
+	$(MAKE) -C tools/ssh-access-probe test
+
+test-ssh-access-probe-sshd: ## Run the SSH access probe against a real sshd; fails if any test skips or none runs
+	$(MAKE) -C tools/ssh-access-probe test-sshd
 
 # The standalone eventing component under tools/: its type check, then its unit
 # tests, the structure test holding its boundary among them, and its

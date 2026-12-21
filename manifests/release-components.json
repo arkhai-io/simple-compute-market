@@ -16,6 +16,11 @@
       "dist": "arkhai-request-replay"
     },
     {
+      "key": "ssh-access-probe",
+      "path": "tools/ssh-access-probe",
+      "dist": "arkhai-ssh-access-probe"
+    },
+    {
       "key": "eventing",
       "path": "tools/eventing",
       "dist": "arkhai-eventing"

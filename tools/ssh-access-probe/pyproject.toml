@@ -1,0 +1,29 @@
+[project]
+name = "arkhai-ssh-access-probe"
+version = "0.1.0"
+license = "MIT"
+description = "An SSH access probe: checks a server's key against pinned keys and asks, without a signature, whether a public key would be accepted for a user"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "asyncssh>=2.21.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15,<2",
+    "pytest>=8.3.4,<9",
+    "pytest-asyncio>=0.25,<2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ssh_access_probe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

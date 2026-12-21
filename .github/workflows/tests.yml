@@ -69,6 +69,7 @@ jobs:
           - test-injected-time
           - test-keyset-aead
           - test-request-replay
+          - test-ssh-access-probe
           - test-eventing
           - test-lane-double-controls
           - test-payments-lane-double
@@ -153,6 +154,22 @@ jobs:
       - name: make test-frp-grant-admission-floor
         if: ${{ !cancelled() }}
         run: make test-frp-grant-admission-floor
+
+  # The SSH access probe's gate: its tests against a real sshd, which fail rather than skip.
+  ssh-access-probe-gate:
+    name: ssh-access-probe · real-sshd gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the repository's declared Python version
+        run: echo "UV_PYTHON=$(cat .python-version)" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.12.22"
+      - name: Install sshd
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server
+      - name: make test-ssh-access-probe-sshd
+        run: make test-ssh-access-probe-sshd
 
   arkhai-payments-kit:
     name: build · kit-arkhai-payments

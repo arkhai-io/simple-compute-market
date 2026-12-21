@@ -582,7 +582,7 @@ session or holds a private key, so the delivery library gains no SSH dependency 
 Creates `tools/ssh-access-probe/` as a package laid out like the other tools: its
 `pyproject.toml`, `Makefile`, `README.md`, `LICENSE`, `src` and `tests`.
 
-- [ ] 4.1 Create `tools/ssh-access-probe/` with a typed API taking an endpoint (host,
+- [x] 4.1 Create `tools/ssh-access-probe/` with a typed API taking an endpoint (host,
       port, user), the pinned OpenSSH host keys, and a buyer's public key. It returns
       one of these observations:
       - the host key presented and its fingerprint, and whether it matched the pin;
@@ -592,7 +592,24 @@ Creates `tools/ssh-access-probe/` as a package laid out like the other tools: it
       Build it on an established SSH client library. It never sends a signature, opens
       a channel, or accepts an unpinned host key. Verify with unit tests of its result
       mapping.
-- [ ] 4.2 Add external-process integration tests that start a real `sshd` on loopback
+      Built on asyncssh, whose client sends the unsigned query first and signs only
+      after `USERAUTH_PK_OK`. The probe hands it a key pair holding the public half
+      alone, whose `sign` records that the server answered and refuses, so no
+      signature is ever produced; the server key is checked in the client's
+      key-validation callback against the pins, which refuses an unpinned key at key
+      exchange. The API is `probe`/`probe_blocking(Endpoint, pinned_server_keys,
+      public_key, timeout=)` returning an `Observation` (server key algorithm and
+      SHA-256 fingerprint, `pinned`, and a `KeyAnswer` of `ACCEPTED`, `REFUSED`,
+      `NO_ANSWER` or `NOT_ASKED`); an unreachable server is a `ProbeError`, a bad key
+      line a `KeyFormatError`. Evidence, unit level (`tests/unit`, 32 passed, the
+      structure test holding the boundary among them): `test_observe.py` maps what a
+      connection did to each observation; `test_unsigned_key_pair.py` shows the key
+      pair carries only the public half and that its `sign` records the server's
+      acceptance and refuses, so no signature exists to send; and `test_probe_input.py`
+      shows the refusals before connecting. Library integration over real loopback
+      sockets (`tests/integration`, 2 passed): a closed port, and a listener that
+      never speaks, each ending as a `ProbeError`.
+- [x] 4.2 Add external-process integration tests that start a real `sshd` on loopback
       with a known host key and an authorized key. They are skipped in the default
       suite where `sshd` is absent, and run in a gate that fails on a skip, as
       `docs/guidance/engineering/test-levels.md` requires of that form. Cover:
@@ -600,10 +617,46 @@ Creates `tools/ssh-access-probe/` as a package laid out like the other tools: it
       - another key refused;
       - another host key refused before any query;
       - `sshd`'s log shows no session opened and no authentication completed.
-- [ ] 4.3 Verification point: the tool's unit and external-process integration tests
+
+      Evidence, external-process integration (`tests/sshd/test_against_sshd.py`, 5
+      passed against the machine's OpenSSH `sshd` on loopback at `LogLevel DEBUG2`):
+      the authorized key `ACCEPTED`; another key and another user `REFUSED`; another
+      server key `NOT_ASKED`, its reported fingerprint the server's own and the log
+      holding no authentication request; a pin among several matching; and every test
+      but the unpinned one's own log check reads the log, once the server has logged
+      the connection's end, for no `Accepted` line and no session. Skipped where `sshd` is absent; `make test-ssh-access-probe-sshd`
+      (the tool's `make test-sshd`) sets `SSHD_GATE=1`, which makes a missing `sshd`,
+      a skip or no test a failure, and the Tests workflow's
+      `ssh-access-probe-gate` job runs it. That job runs only on a push, so it is
+      owed below.
+- [x] 4.3 Verification point: the tool's unit and external-process integration tests
       pass. Its README states what a probe proves and what it never does. The
       functional checks pass, `make check-packaging` covering the new package.
       End-to-end: none until section 21; none owed here.
+      `change-workflow run pre-commit --base dev`: the relock, `check-packaging`
+      (covering the new package) and `make test`, every suite, passed
+      (`pre-commit-functional` exit 0); the default checks and the strict OpenSpec
+      validation passed; `check-repository` failed `citations` (the `Makefile`'s
+      interpreter defect recorded in section 1) and `local imports` (an import
+      inside a test function, since moved to module level). The tool's tests were
+      reorganised after that run on the reviewer's findings (the unreachable-server
+      tests moved from `tests/unit` to `tests/integration`, the key pair's own unit
+      test and the log check's wait added), so they, the tool's `make test` and
+      `make test-sshd`, were run again, and `check-repository` with
+      `CHANGE_WORKFLOW_PYTHON` naming the engine's interpreter passed all 8; the
+      whole-suite run was not repeated for edits confined to the new package's tests,
+      Makefile and README.
+      Fresh-context check: one run found nine points, all taken but none declined: the
+      note counts, the log check's wait, a vacuous fingerprint assertion, the
+      unit-level socket test and the Makefile target's level.
+      Wiring beside the package: the root `Makefile` (`dist-ssh-access-probe` in the
+      release set and `dist-ci`, `test-ssh-access-probe` in `test`, and the
+      `test-ssh-access-probe-sshd` gate), the Tests workflow (the matrix and the gate
+      job), `manifests/release-components.json`, the published-packages table,
+      `tools/README.md` and `package-layers.md`.
+      Owed by validation (ci tests.yml): job `ssh-access-probe · real-sshd gate` —
+      `make test-ssh-access-probe-sshd` passed on the runner's `sshd`, its five tests
+      run and none skipped; and job `test · test-ssh-access-probe` passed.
 
 ## 5. Delivery is verified at the deal's endpoint and recorded as evidence
 
