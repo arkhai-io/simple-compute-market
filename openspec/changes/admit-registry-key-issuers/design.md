@@ -144,9 +144,11 @@ independent issuances. The administrator routes pass `''` and answer exactly as
 before.
 
 The revision also creates the durable issuer identity record (D11):
-`api_key_issuers` (`subject` primary key, `created_at`) and
+`api_key_issuers` (`subject` primary key, `created_at`),
 `api_key_issuer_principals` (`principal` primary key, `subject` referencing
-`api_key_issuers`, `first_admitted_at`). On SQLite it rebuilds the issuance table in
+`api_key_issuers`, `state` of active or retired, `bound_at`, `retire_at`), and
+`api_key_issuer_rotations` (`subject`, `nonce`, `intent_hash`, `applied_at`; unique
+on `subject` and `nonce`). On SQLite it rebuilds the issuance table in
 batch mode; existing rows need no backfill but the column's default. Its downgrade
 refuses, naming the backup to restore, as the producer's revision does: dropping the
 namespace would merge namespaces and let one issuer's id answer for another's.
@@ -210,13 +212,17 @@ against hash-only storage.
 The issuance's `201` `IssuedApiKey`, its `200` `ApiKeyIssuanceReceipt`, the
 withdrawal's `200`, and the revoke's bodyless `204` or its `404`, have exactly the
 producer's version 1 bodies, `registry_authority` included and no issuer field, and
-are signed. The refusals are, in the order a request meets them:
+are signed. The refusals are, in the order a request meets them, which is the admission
+core's own order:
 
-1. the core's signed refusals of admission: `401` for a failed signature, `421
-   audience_mismatch`, `403` for a role or principal not admitted, `409
-   request_in_progress`, `503 admission_unavailable`;
-2. `422` for a malformed issuance id, key id or body, scope included (D5);
-3. `403 issuer_identity_conflict` for an identity D11 refuses;
+1. the core's signed refusals before the handler: `400 operation_mismatch`, `421
+   audience_mismatch`, `401` for a failed signature or freshness, `403` for a role
+   or principal not admitted, `409 request_in_progress`, `503
+   admission_unavailable`;
+2. `422` for a malformed issuance id, key id or body, scope included (D5), before
+   any database work;
+3. `403 issuer_identity_conflict` for an identity D11 refuses, before any other
+   database read;
 4. the producer's `409 issuance_conflict` and `409 issuance_withdrawn` within the
    issuer's namespace, after an exact repeat is recognised;
 5. `409 issuer_key_limit` for a first issuance beyond the bound (D12);
@@ -239,10 +245,14 @@ carried in its profile and chart values, never in a Secret, as
 ```
 
 Absent or empty, no issuer is admitted and every issuer route refuses every signer.
+A rotation (D11) is delivered by a second public setting,
+`REGISTRY_KEY_ISSUER_ROTATIONS`, a JSON list of the identity kit's rotation requests
+(an intent and its two proofs), carried in the profile and chart values beside it;
+absent or empty, no rotation is applied. It holds signatures only, no secret.
 Startup refuses, naming the entry, a malformed entry or unknown member, a subject
 not matching D2's pattern, a duplicate subject, an empty or malformed principal
 list, a principal under two subjects, and a missing `max_live_keys` or one that is
-not an integer of at least 1. The configuration grants nothing beyond the three
+not an integer of at least 1, and the refusals of D11's binding and rotation. The configuration grants nothing beyond the three
 operations, and the number in it is the operator's.
 
 ### D10 — The administrator surface is unchanged
@@ -256,31 +266,81 @@ or identity record.
 
 ### D11 — An issuer's identity holds through rotation, removal and name reuse
 
-The registry records, in the same transaction as each issuer operation's effect,
-the subject and the principal that signed it (D3's identity record), and judges
-each issuer request against it before any other judgement of the handler:
+An issuer subject is a stable owned subject, so the identity specification's
+"Two-proof principal rotation" applies to it unchanged: this change grants no
+exception for operator-pinned subjects, adds no fourth operation, and the registry
+never replaces a subject's principal on the operator's word alone.
 
-- a principal recorded under one subject is never admitted under another, whatever
-  the configuration says, so a principal moved to another subject reaches none of
-  either's records;
-- a subject with recorded principals is admitted only while at least one of them is
-  still configured for it; a subject name reused with only principals it never
-  recorded is refused, so a new party given a former issuer's name reaches none of
-  its records.
+At startup, in one transaction, the registry binds each configured subject and
+principal, and applies each rotation artifact, before it serves (below). The
+durable record is D3's: the subject, each principal bound to it with a state, and
+each applied rotation. The rules:
 
-Both refusals are `403 issuer_identity_conflict`, writing nothing. A rotation is done
-in two configuration steps — the new principal pinned beside the old, then the old
-removed — and the new principal is recorded at its first operation while the old is
-still configured. A subject whose every recorded principal is lost cannot be
-resumed: the operator configures a new subject and retires the old one's keys
-through the administrator routes. A refusal transaction records nothing.
+- A subject's first principals are bound from `REGISTRY_KEY_ISSUERS` the first
+  time the subject is configured. After that the configuration alone never adds a
+  principal to a subject with bound principals: a configured principal the record
+  does not hold under that subject is a startup refusal naming the entry, unless
+  an applied rotation (below) bound it.
+- A principal bound under one subject is never admitted under another, whatever the
+  configuration says; configuring it under another subject is a startup refusal.
+- A request is admitted only for a principal that is both configured for the
+  subject now and bound and active under it; otherwise `403
+  issuer_identity_conflict`, writing nothing. A subject name reused with only
+  principals it never bound is therefore refused at startup, and a fresh
+  independent issuer never inherits another subject's records by name.
+- Removing a pin, or a subject, from the configuration refuses its later requests
+  and revokes nothing. The principal stays bound to its subject, so re-pinning it
+  under the same subject resumes the subject's records, and under any other
+  subject is refused. Removal never frees a principal for reassignment.
+- A rotation is an operator-delivered artifact, `REGISTRY_KEY_ISSUER_ROTATIONS`
+  (D9): the identity kit's rotation request, one intent naming the subject, its
+  current principal, the replacement principal and this registry as the authority,
+  with a nonce, a requested overlap and an expiry, signed by both principals. The
+  registry verifies it with the kit's `verify_rotation`; an artifact without both
+  valid proofs, over a current principal that is not active under the subject, over
+  a replacement bound under any subject, or past its expiry when first applied, is
+  a startup refusal naming it. Applied, the replacement is bound as primary and the
+  current principal stays active only for the intent's overlap, then retires; a
+  retired principal is never admitted again, even if re-pinned.
+- Without both proofs rotation is unavailable, a lost old key included. A subject
+  whose every active principal is lost is unusable, not resumed: no name, operator
+  configuration or administrator fallback reassigns it, and the operator retires
+  its keys through the administrator routes. Disabling a compromised principal
+  without a replacement, or recovering a lost subject, is wider authority than this
+  change grants; it is a future decision for the owner, not built here.
 
-Removing a subject from the configuration refuses its later requests and revokes
-nothing; its keys stay usable until the operator revokes them, and its records stay,
-so a later configuration with one of its recorded principals resumes them.
-Rejected: revoking an issuer's keys on its removal, a new effect of configuration
-the owner has not approved; trusting the configuration alone, which lets a reused
-name or a moved principal take over another issuer's ids and keys.
+Repeated startup. An artifact is identified by its subject, nonce and intent hash.
+One already recorded is a no-op at every later startup, whatever its expiry, and
+whether or not the configuration still carries it: applying is idempotent and
+never reopens authority, undoes the rotation, or rebinds a retired or removed
+principal. A different intent under a recorded nonce is a startup refusal.
+Removing an applied artifact from the configuration, before or after its expiry,
+changes nothing; the operator may keep or drop it once the log shows it applied. An
+unapplied artifact removed before its expiry is simply never applied.
+
+Concurrent startup and restart. The whole binding and rotation step is one
+all-or-nothing transaction, in subject order: on SQLite `BEGIN IMMEDIATE`; on
+PostgreSQL each subject's `api_key_issuers` row is inserted if absent and then
+locked with `SELECT … FOR UPDATE`, in subject order. Replicas starting together
+serialize; the later one re-reads the record, finds each artifact applied and each
+binding present, and changes nothing. A replica whose configuration conflicts with
+the record refuses to start and writes nothing, so a restart or a rolling start
+never leaves a half-applied rotation. The configuration is read at startup only; a
+change takes effect at the next restart.
+
+Each binding and each applied rotation is logged (D14), so the operator checks a
+rotation from the log. Since binding is at startup, no state-changing request is
+ever needed to enrol a principal, and a request refused for identity writes nothing.
+
+Alternatives considered, as the design review (05 F1) laid them out: keeping
+rotation by configuration with a MODIFIED `marketplace-identity` requirement that
+exempts operator-pinned subjects, rejected by the owner because it widens a
+cross-cutting rule; a fourth, signed rotation operation on the issuer surface,
+rejected because only three operations are approved and it needs a live key; and
+dropping the durable record and trusting the configuration alone, rejected because
+a reused name or a moved principal would take over another issuer's ids and keys.
+Rejected also: revoking an issuer's keys on its removal, a new effect of
+configuration the owner has not approved.
 
 ### D12 — Each issuer's live keys are bounded by the operator's number
 
@@ -296,8 +356,11 @@ until revocations bring the count under it, and touches no existing key.
 
 The count and the insert serialize per issuer: on SQLite the producer's bounded
 `BEGIN IMMEDIATE` already serializes every writer; on PostgreSQL the transaction
-locks the issuer's `api_key_issuers` row (`SELECT … FOR UPDATE`) before it counts, so
-two concurrent first issuances under different ids at one place below the bound mint
+locks the issuer's `api_key_issuers` row (`SELECT … FOR UPDATE`) before it counts.
+That row exists for every configured issuer, bound at startup (D11), so the lock
+target is never absent. Every issuer operation takes locks in one order, the issuer
+row and then the issuance row, so an issuance, a withdrawal and a revoke of one id
+never deadlock. Two concurrent first issuances under different ids at one place below the bound mint
 one key and refuse the other. A lock wait beyond its bound is the producer's `503
 issuance_busy`.
 
@@ -330,13 +393,18 @@ retired and replaced at the bound. Versioning follows the producer's: a breaking
 version adds its files and its own path beside v1. The artifacts are written only
 from the producer's reviewed publication.
 
-### D14 — The issuer's log lines are the producer's, naming the subject
+### D14 — The issuer's log lines are the producer's, naming the subject and the signer
 
 The issuer operations log the producer's `[API_KEY]` lines on its logger, each with
-`issuer=<subject>`, and an identity refusal as `[API_KEY] issuer refused issuer=…
-reason=identity_conflict` and the bound's as `reason=key_limit`, never a secret or
-hash. Write attribution is unchanged: a key an issuer minted is attributed by its id
-and name, as any key is.
+`issuer=<subject>` and `principal=<scheme>:<identifier>`, the principal that signed
+the request, so that after a rotation or a compromise the operator can tell which
+pinned key acted. An identity refusal is `[API_KEY] issuer refused issuer=…
+principal=… reason=identity_conflict` and the bound's `reason=key_limit`, never a
+secret or hash. Startup logs each binding as `[API_KEY] issuer principal bound
+issuer=… principal=…`, each applied rotation as `[API_KEY] issuer rotation applied
+issuer=… current=… replacement=… nonce=…`, and each artifact already recorded as
+`… rotation already applied …`. Write attribution is unchanged: a key an issuer
+minted is attributed by its id and name, as any key is.
 
 ### D15 — Planning waits for the producer's reviewed publication on `dev`
 
@@ -348,22 +416,39 @@ index cannot name until the producer's row reaches it. Until then the gate is st
 in the row's Notes and here. No operation is implemented against an unreviewed
 publication, and the live registry prerequisite stays gated.
 
+After `dev` is merged, planning also amends the delta with MODIFIED forms of the
+producer's two requirements this change's namespace qualifies: "Administrator keys
+are issued, listed and revoked behind the administrator key", scoped to the
+administrator's routes, and "A key issuance is recovered by its issuance id without a
+second key", qualified by namespace. The index row's Notes say so. The producer's
+publication is reverified against this design at that merge, and a second design
+review of this design, taken after its trust and startup mechanism changed (05 F1),
+precedes planning too. The consumer, `serve-storefront-connections`, is already in
+its own design review with its own gate; it re-verifies its D4 against D1, D2, D6
+and D11 and pins D13's artifacts, a note the coordinator relays, and this change
+edits none of its files.
+
 Rejected: planning now against files only the producer's branch holds, which may
 still change in its second round; ending the design blocked without its review.
 
-### D16 — Implementation cadence: two rounds
+### D16 — Implementation cadence: three rounds
 
-The change's implementation cadence is two rounds, one session each, then closeout.
+The change's implementation cadence is three rounds, one session each, then
+closeout.
 
-- **Round 1 — the authorization.** The role and its per-role trust,
-  `REGISTRY_KEY_ISSUERS` and its startup refusals, the revision of D3, the three
-  signed routes on the producer's machinery parameterized by namespace, the identity
-  record and its refusals, the ownership `404`, the bound and its serialization, the
-  logging, and the integration and race tests on SQLite and PostgreSQL.
-- **Round 2 — the frozen contract.** The issuer contract artifacts and their
+- **Round 1 — the identity and the setting.** The role and its per-role trust,
+  `REGISTRY_KEY_ISSUERS` and `REGISTRY_KEY_ISSUER_ROTATIONS` with their startup
+  refusals, binding and rotation verification (D11), the revision of D3, and the
+  registry chart's `keyIssuers` and rotations values, its ConfigMap rendering,
+  values schema and render test.
+- **Round 2 — the authorization.** The three signed routes on the producer's
+  machinery parameterized by namespace, the ownership `404`, the bound and its lock
+  order, the logging, and the integration and race tests on SQLite and PostgreSQL,
+  including two concurrent first issuances and concurrent startup.
+- **Round 3 — the frozen contract.** The issuer contract artifacts and their
   served-version entry, the drift and replay test, and the documentation: registry
   discovery's architecture and configuration reference, marketplace identity's
-  roles, and the operator handbook.
+  companion, and the operator handbook.
 
 The authorization semantics get an independent review before the artifacts freeze
 them for the connection service.
@@ -385,12 +470,13 @@ move them.
 
 - An issuer's keys outlive its removal from configuration until the operator revokes
   them (D11); revocation on removal is not approved.
-- A subject whose every recorded principal is lost is retired, not resumed (D11).
-- Mixed versions. `marketplace-v0.5.0` holds neither table, and an older image refuses
-  at startup a database this revision wrote. If the producer is released before this
-  change, a replica of that release still running while the revision applies reads
-  issuance rows by id alone; the operator handbook has every such replica stopped
-  before any issuer is configured, and no issuer row exists before then.
+- A subject whose every active principal is lost is unusable and is retired, not
+  resumed, unless both proofs of a rotation exist (D11); a wider remedy is a future
+  decision for the owner.
+- Mixed versions. The old version stops before the new one migrates, as the
+  registry chart's `Recreate` strategy enforces and the migration guidance requires
+  (no two versions share a database), so no replica reads issuance rows by id alone
+  while the revision applies.
 - The connection service relies on the registry for exactly the three operations,
   the isolation of its namespace, the bound and the signed answers; its approval to
   create a key and the custody of the keys it receives stay its own.

@@ -50,12 +50,17 @@ The registry MUST hold every issuer's issuance ids in a namespace of the issuer'
 
 ### Requirement: A key issuer's live keys are bounded by its configured limit
 
-The registry MUST refuse an issuer's first issuance that would leave its namespace holding more unrevoked keys than the entry's `max_live_keys` with `409` `issuer_key_limit`, writing nothing and leaving the issuance id unbound. It MUST recognise an exact repeat of an issuance that minted before judging the bound, answering its receipt; it MUST NOT refuse a withdrawal or an exact-key revoke for the bound; and revoked keys MUST NOT count. The count and the mint MUST be serialized per issuer, so that concurrent first issuances never leave more unrevoked keys than the bound: on SQLite by the issuance's bounded write lock, on PostgreSQL by locking the issuer's identity row before counting, a wait beyond its bound answered `503` `issuance_busy`.
+The registry MUST refuse an issuer's first issuance that would leave its namespace holding more unrevoked keys than the entry's `max_live_keys` with `409` `issuer_key_limit`, writing nothing and leaving the issuance id unbound. It MUST recognise an exact repeat of an issuance that minted before judging the bound, answering its receipt; it MUST NOT refuse a withdrawal or an exact-key revoke for the bound; and revoked keys MUST NOT count. The count and the mint MUST be serialized per issuer, so that concurrent first issuances never leave more unrevoked keys than the bound: on SQLite by the issuance's bounded write lock, on PostgreSQL by locking the issuer's identity row, bound at startup, before counting and always before the issuance row, a wait beyond its bound answered `503` `issuance_busy`.
 
 #### Scenario: Two first issuances race for the last place
 
 - **WHEN** an issuer one key below its bound sends two first issuances under different ids concurrently
 - **THEN** exactly one mints, the other is refused `409` `issuer_key_limit` and mints nothing, on SQLite and on PostgreSQL
+
+#### Scenario: An issuer's first two issuances race
+
+- **WHEN** a newly configured issuer with `max_live_keys` 1 that has never acted sends two first issuances under different ids concurrently
+- **THEN** exactly one mints and the other is refused `409` `issuer_key_limit`, on SQLite and on PostgreSQL
 
 #### Scenario: A lost secret is replaced at the bound
 
@@ -64,26 +69,46 @@ The registry MUST refuse an issuer's first issuance that would leave its namespa
 
 ### Requirement: A key issuer's identity holds through rotation, removal and name reuse
 
-The registry MUST record, in the transaction of each issuer operation's effect, the subject and the principal that signed it, and MUST judge each issuer request against that record before any other judgement of its handler: a principal recorded under one subject MUST NOT be admitted under another, and a subject with recorded principals MUST be admitted only while at least one of them is still pinned for it. Either refusal MUST be `403` `issuer_identity_conflict`, writing nothing. Removing a subject from `REGISTRY_KEY_ISSUERS` MUST refuse its later requests and MUST NOT revoke its keys or remove its records.
+The registry MUST treat an issuer subject as a stable owned subject whose principals change only by the identity capability's two-proof rotation. At startup, in one all-or-nothing transaction, it MUST bind each configured subject's principals the first time the subject is configured, and MUST refuse, naming the entry, a configured principal not bound under that subject unless an applied rotation bound it, and a principal bound under another subject. It MUST admit an issuer request only for a principal both configured for the subject and active under it, refusing any other with `403` `issuer_identity_conflict` after the request is validated and before any other database read, writing nothing. Removing a pin or a subject from the configuration MUST refuse its later requests, MUST NOT revoke its keys or free the principal for another subject, and MUST let re-pinning the principal under the same subject resume its records. A rotation MUST be delivered as a rotation request in `REGISTRY_KEY_ISSUER_ROTATIONS`, verified with both proofs over one intent naming the subject, its active current principal, a replacement bound nowhere, and this registry as the authority; one without both valid proofs, or past its expiry when first applied, MUST be refused at startup, naming it. An applied rotation MUST keep the current principal active only for the intent's overlap and then retire it permanently. An artifact already recorded by subject, nonce and intent hash MUST be a no-op at every later startup, whatever its expiry or presence in the configuration, MUST NOT reopen authority or rebind a retired or removed principal, and a different intent under a recorded nonce MUST be refused. Concurrent startups MUST serialize, the later changing nothing. The registry MUST NOT provide another operation, an administrator fallback or an automatic key revocation for rotation.
 
-#### Scenario: An issuer rotates its principal in two steps
+#### Scenario: An issuer rotates with both proofs
 
-- **WHEN** the operator pins a new principal beside an issuer's recorded one, the new principal withdraws one of the issuer's issuance ids, and the old principal is then unpinned
-- **THEN** the withdrawal succeeds, and the new principal goes on repeating, withdrawing and revoking the issuer's issuances and keys
+- **WHEN** the operator delivers a rotation request signed by an issuer's active principal and its replacement, and pins the replacement
+- **THEN** startup applies it once, logs it, the replacement serves the issuer's issuances and keys, and the current principal retires after the overlap
+
+#### Scenario: A rotation lacks a proof
+
+- **WHEN** the operator pins a new principal for a subject with bound principals, with no rotation request, or with one lacking a valid proof of either principal, including after the old key is lost
+- **THEN** startup refuses, naming the entry, and the subject's records are untouched
+
+#### Scenario: Startup repeats
+
+- **WHEN** the registry restarts with a rotation request it already applied, whether the request is still configured, expired, or removed
+- **THEN** nothing is applied again, no retired or removed principal is rebound, and a different intent under the same nonce is refused
+
+#### Scenario: Registries start concurrently
+
+- **WHEN** two replicas start together against one database with the same rotation request
+- **THEN** one applies it and the other finds it applied and changes nothing
 
 #### Scenario: A subject's name is reused by a new party
 
-- **WHEN** a subject with recorded principals is configured again with only principals it never recorded
-- **THEN** every request of the new principals is refused `403` `issuer_identity_conflict`, and the former issuer's ids and keys are untouched
+- **WHEN** a subject with bound principals is configured with only principals it never bound
+- **THEN** startup refuses and the former issuer's ids and keys are untouched
 
 #### Scenario: A principal is moved to another subject
 
-- **WHEN** a principal recorded under one subject is pinned under another
-- **THEN** its requests are refused `403` `issuer_identity_conflict`, and neither subject's records are reached
+- **WHEN** a principal bound under one subject is pinned under another
+- **THEN** startup refuses, and neither subject's records are reached
+
+#### Scenario: A pin is removed and re-pinned
+
+- **WHEN** an issuer's pin is removed and later pinned again under the same subject
+- **THEN** requests are refused while it is absent, and the principal resumes the subject's records once re-pinned, and under another subject it is refused
 
 ### Requirement: Key issuers are configured as public settings
 
-The registry MUST read `REGISTRY_KEY_ISSUERS` as a JSON list of entries, each naming a `subject` matching `^[a-z0-9][a-z0-9-]{0,62}$`, its pinned `principals` as complete principals, and an integer `max_live_keys` of at least 1 with no default, and MUST treat it as public configuration carried in its profile and chart values, never in a Secret. Startup MUST refuse, naming the entry, a malformed entry or an unknown member, a subject not matching the pattern, a duplicate subject, an empty or malformed principal list, a principal under two subjects, and a missing or invalid `max_live_keys`.
+The registry MUST read `REGISTRY_KEY_ISSUERS` as a JSON list of entries, each naming a `subject` matching `^[a-z0-9][a-z0-9-]{0,62}$`, its pinned `principals` as complete principals, and an integer `max_live_keys` of at least 1 with no default, and MUST treat it as public configuration carried in its profile and chart values, never in a Secret. The registry MUST read `REGISTRY_KEY_ISSUER_ROTATIONS` as a JSON list of rotation requests, also public configuration. Startup MUST refuse, naming the entry, a malformed entry or an unknown member, a subject not matching the pattern, a duplicate subject, an empty or malformed principal list, a principal under two subjects, a missing or invalid `max_live_keys`, and a binding or rotation the identity requirement refuses.
 
 #### Scenario: An entry has no bound
 
