@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 import pydantic
 import pytest
 import yaml
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed25519
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from arkhai_bare_metal import NODE_GRANT_ACCESS_ACTION, NODE_RECLAIM_ACCESS_ACTION
 from compute_provisioning.jobs import ConfigurationRefusedError, JobFailure
 from compute_provisioning.jobs.executor_mock import MockRule
@@ -178,6 +180,60 @@ def test_a_grant_reports_its_hosts_tenant_route_and_no_credential(render) -> Non
         },
         "detail": _DETAIL,
     }
+
+
+def _openssh(public_key) -> str:
+    return public_key.public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH).decode("ascii")
+
+
+#: Two synthetic host keys, generated for the test and never used on a network.
+_PINS = [
+    _openssh(ed25519.Ed25519PrivateKey.generate().public_key()),
+    _openssh(ec.generate_private_key(ec.SECP256R1()).public_key()),
+]
+
+
+def test_a_pinned_hosts_grant_reports_its_pin_on_its_delivered_endpoint() -> None:
+    """The identity repeats the delivery's endpoint exactly and binds it to the
+    connection's pinned keys, the source naming the pin."""
+    host = host_with(host_keys=_PINS)
+
+    outcome = _interpret(_grant(), shipped_output(_GRANT_FACT, _fact()), host)
+
+    (delivered,) = outcome.result.value["evidence"]["endpoints"]
+    (identified,) = outcome.endpoint_identity.endpoints
+    assert identified.model_dump(include={"protocol", "host", "port", "user"}) == delivered
+    assert identified.host_keys == tuple(_PINS)
+    assert identified.source == "host_connection_pin"
+    assert outcome.endpoint_identity.gate_public_key is None
+
+
+def test_an_unpinned_hosts_grant_reports_no_identity() -> None:
+    outcome = _interpret(_grant(), shipped_output(_GRANT_FACT, _fact()))
+
+    assert outcome.result.value["evidence"] is not None
+    assert outcome.endpoint_identity is None
+
+
+def test_a_grant_with_no_evidence_reports_no_identity_however_its_host_is_pinned() -> None:
+    host = host_with(host_keys=_PINS)
+
+    outcome = _interpret(
+        _grant(), shipped_output(_GRANT_FACT, _fact(ssh_user="another")), host
+    )
+
+    assert outcome.result.value["evidence"] is None
+    assert outcome.endpoint_identity is None
+
+
+def test_a_pin_of_a_type_the_record_does_not_carry_reports_no_identity() -> None:
+    dsa_pin = _openssh(dsa.generate_private_key(key_size=1024).public_key())
+    host = host_with(host_keys=[dsa_pin])
+
+    outcome = _interpret(_grant(), shipped_output(_GRANT_FACT, _fact()), host)
+
+    assert outcome.result.value["evidence"] is not None
+    assert outcome.endpoint_identity is None
 
 
 @pytest.mark.parametrize(

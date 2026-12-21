@@ -45,6 +45,7 @@ from .bare_metal_deal import (
     create_job_id,
     schedule,
 )
+from .reservation_state import activate
 
 
 @pytest.fixture
@@ -160,6 +161,31 @@ async def test_cancelling_a_held_grant_ends_its_execution_without_a_resume(
     # that late outcome does not replace it.
     job = _container_module.resolved_job_engine.get_job(grant_job_id)
     assert job.status == "cancelled"
+
+
+#: A synthetic host key, never used on a network.
+_PIN = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC"
+
+
+async def test_a_mocked_grant_of_a_pinned_host_serves_no_identity(
+    test_client, bare_metal_runner, client_and_queue
+) -> None:
+    """The mock executor reads no pin, so a mocked grant records no identity,
+    and its active fulfillment answers that none is recorded."""
+    clients, _ = client_and_queue
+    await bare_metal_capacity(clients, host_keys=[_PIN])
+    capacity_reservation_id = committed_reservation("escrow-bm-mock-identity")
+    await schedule(clients, capacity_reservation_id)
+    fulfillment_id = await begin(clients, capacity_reservation_id, "escrow-bm-mock-identity")
+    finished = await test_client.wait_for_job(create_job_id(capacity_reservation_id), timeout=5.0)
+    assert finished["status"] == "succeeded", finished
+    activate(capacity_reservation_id, "provisioned-escrow-bm-mock-identity")
+
+    with pytest.raises(ComputeProvisioningError) as refused:
+        await clients.family.get_fulfillment_endpoint_identity(fulfillment_id)
+    assert refused.value.status_code == 404
+    assert "endpoint_identity_not_recorded" in str(refused.value)
+
 
 async def test_a_bare_metal_rule_can_fail_a_grant(test_client, client_and_queue) -> None:
     clients, _ = client_and_queue

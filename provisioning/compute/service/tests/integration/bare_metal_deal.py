@@ -25,6 +25,9 @@ from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE
 
 from compute_provisioning_service import container as _container_module
 
+# Re-exported: the bare-metal modules read a grant's job id from here.
+from .reservation_state import create_job_id as create_job_id
+
 HOST_ID = "bm-node-1"
 SSH_HOST = "192.0.2.10"
 PHYSICAL_HOST_ID = "host-physical-1"
@@ -32,11 +35,13 @@ POOL_ID = "bare-metal-pool"
 
 
 async def bare_metal_capacity(
-    clients, *, public_host: str | None = None, public_port: int | None = None
+    clients, *, public_host: str | None = None, public_port: int | None = None,
+    host_keys: list[str] | None = None,
 ) -> None:
     """The pool, host, and declaration one bare-metal machine is sold from.
 
-    ``public_host`` and ``public_port`` give the host a tenant-facing route.
+    ``public_host`` and ``public_port`` give the host a tenant-facing route, and
+    ``host_keys`` pin its connection.
     """
     await clients.pools.create_pool(
         PoolCreate(
@@ -60,6 +65,7 @@ async def bare_metal_capacity(
                 public_host=public_host,
                 public_port=public_port,
                 key_path="/fake/id_ed25519",
+                host_keys=host_keys,
             ),
         )
     )
@@ -145,13 +151,3 @@ async def begun_bare_metal_deal(clients, escrow_uid: str) -> tuple[str, str]:
     capacity_reservation_id = committed_reservation(escrow_uid)
     await schedule(clients, capacity_reservation_id)
     return capacity_reservation_id, await begin(clients, capacity_reservation_id, escrow_uid)
-
-
-def create_job_id(capacity_reservation_id: str) -> str:
-    """The grant job the dispatch recorded on the reservation."""
-    reservation = _container_module.resolved_capacity_ledger_service.get_reservation(
-        capacity_reservation_id
-    )
-    job_id = reservation.get("create_job_id")
-    assert job_id, "the dispatch recorded no create handle on the reservation"
-    return job_id

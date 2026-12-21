@@ -63,8 +63,8 @@ dependencies = [
 [project.optional-dependencies]
 adapters = [
     # Both codecs classify their failures for the executor.
-    "arkhai-vms-provisioning-adapter>=0.22.0",
-    "arkhai-bare-metal-provisioning-adapter>=0.16.0",
+    "arkhai-vms-provisioning-adapter>=0.23.0",
+    "arkhai-bare-metal-provisioning-adapter>=0.17.0",
 ]
 
 [project.scripts]
@@ -86,11 +86,11 @@ asyncio_mode = "auto"
 
 [dependency-groups]
 dev = [
-    "arkhai-vms-provisioning-adapter>=0.22.0",
+    "arkhai-vms-provisioning-adapter>=0.23.0",
     # VM's typed operator client, which the integration suite drives VM's
     # routes with.
     "arkhai-vms-provisioning-operator-client>=0.13.0",
-    "arkhai-bare-metal-provisioning-adapter>=0.16.0",
+    "arkhai-bare-metal-provisioning-adapter>=0.17.0",
     # The bare-metal view's contract fixture, which the producer test validates
     # its projected views against.
     "arkhai-bare-metal>=0.13.0",

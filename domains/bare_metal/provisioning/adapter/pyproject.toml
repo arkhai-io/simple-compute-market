@@ -1,17 +1,18 @@
 [project]
 name = "arkhai-bare-metal-provisioning-adapter"
-version = "0.16.0"
+version = "0.17.0"
 license = "MIT"
 description = "Bare-metal adapter for the compute provisioning service"
 requires-python = ">=3.12"
 dependencies = [
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    "arkhai-compute-provisioning-contracts>=0.20.0",
     "arkhai-core>=0.4.0",
     "arkhai-bare-metal>=0.13.0",
     # ConfigurationRefusedError, which the codec refuses a preparation with.
     "arkhai-compute-provisioning>=0.31.0",
-    # The codec protocol's classify and the failure record it reads.
-    "arkhai-compute-provisioning-ansible>=0.10.0",
+    # The codec protocol's classify, the failure record it reads, and the
+    # endpoint identity an interpretation carries.
+    "arkhai-compute-provisioning-ansible>=0.11.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-fulfillment>=0.9.1",
     "arkhai-kit-resource-pools>=0.3.0",
@@ -32,7 +33,8 @@ dev = [
     # The backing delegates and pool declarations the view tests build pool
     # contexts from.
     "arkhai-kit-resource-pools-contracts>=0.5.0",
-    # The tests generate throwaway Fernet keys.
+    # The tests generate throwaway Fernet keys, and the host keys a grant's
+    # identity is pinned to.
     "cryptography>=42.0",
     "pytest>=9.0.2",
     # The role's task files are read as YAML, as Ansible reads them.

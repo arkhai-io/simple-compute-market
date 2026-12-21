@@ -46,6 +46,7 @@ from vm_provisioning_adapter.codec import (
     VmAnsibleCodec,
     VmPlaybookOutput,
     build_result_payload,
+    create_endpoint_identity,
     create_fact_mismatch,
     create_result,
     extract_vm_fact,
@@ -55,7 +56,12 @@ from vm_provisioning_adapter.codec import (
     vm_result_kind,
 )
 from vm_provisioning_adapter.models.jobs_model import VmJobParams
-from compute_provisioning_contracts import CREATE_JOB_RESULT_KIND, CreateJobResult
+from compute_provisioning_contracts import (
+    CREATE_JOB_RESULT_KIND,
+    AccessEndpoint,
+    CreateJobResult,
+    DeliveryEvidence,
+)
 
 _ANSIBLE_ROOT = (
     Path(__file__).resolve().parents[6] / "domains/vms/provisioning/iac/ansible"
@@ -782,7 +788,7 @@ def test_a_run_reports_the_vm_result_and_credentials() -> None:
     assert runner.write_inventory.call_args.kwargs["group"] == VM_INVENTORY_GROUP
 
 
-def _create_fact_output(*, relay: dict | None) -> str:
+def _create_fact_output(*, relay: dict | None, guest_host_key: str | None = None) -> str:
     """Output carrying the fact ``vm-create.yml`` sets for a create with a
     buyer-provided key, printed as ``json-output.yml`` prints it under the YAML
     result format both ``ansible.cfg`` files select: the ``debug: var:`` task
@@ -792,7 +798,9 @@ def _create_fact_output(*, relay: dict | None) -> str:
     Without ``relay`` the guest is reached through the port forwarded on its
     host, and the relay block is reported disabled with ``N/A`` placeholders, as
     the playbook reports it then. With ``relay`` (its address and leased port)
-    the guest is reached through the relay.
+    the guest is reached through the relay. ``guest_host_key`` is the public
+    host key a scratch create generated for the guest; without it the fact
+    carries no such field.
     """
     user = "tenant1"
     if relay is None:
@@ -856,6 +864,8 @@ def _create_fact_output(*, relay: dict | None) -> str:
         },
         "system": {"random_string": "abc123", "cloud_init_method": "basic-networking-only"},
     }
+    if guest_host_key is not None:
+        fact["guest_host_key"] = guest_host_key
     printed_var = yaml.safe_dump({"vm_creation_data": fact}, sort_keys=False)
     printed_json = json.dumps(fact, indent=4, sort_keys=True)
     return (
@@ -889,6 +899,63 @@ def test_a_relayed_create_reports_the_relay_and_its_leased_port() -> None:
     (endpoint,) = created.evidence.endpoints
     assert (endpoint.host, endpoint.port, endpoint.user) == ("198.51.100.7", 40001, "tenant1")
     assert created.detail["ssh_port"] == 40001
+
+
+#: A synthetic guest host key, never used on a network.
+_GUEST_HOST_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+)
+
+
+@pytest.mark.parametrize(
+    "relay,parameters",
+    [
+        (None, {}),
+        ({"address": "198.51.100.7", "port": 40001}, {"relay_id": "r1", "vm_remote_port": 40001}),
+    ],
+    ids=["direct", "relayed"],
+)
+def test_a_create_reports_its_guests_key_on_its_delivered_endpoint(relay, parameters) -> None:
+    """The identity repeats the delivery's endpoint exactly, bound to the key the
+    create generated for the guest."""
+    outcome, _ = _executed(
+        _create_fact_output(relay=relay, guest_host_key=_GUEST_HOST_KEY),
+        {**_CREATE_PARAMETERS, "vm_target": "tenant-1", **parameters},
+    )
+
+    (delivered,) = CreateJobResult.model_validate(outcome.result.value).evidence.endpoints
+    (identified,) = outcome.endpoint_identity.endpoints
+    assert identified.model_dump(include={"protocol", "host", "port", "user"}) == delivered.model_dump()
+    assert identified.host_keys == (_GUEST_HOST_KEY,)
+    assert identified.source == "guest_generated_at_create"
+    assert outcome.endpoint_identity.gate_public_key is None
+    assert "guest_host_key" not in outcome.result.value["detail"]
+
+
+def _delivered() -> DeliveryEvidence:
+    return DeliveryEvidence(
+        endpoints=(AccessEndpoint(protocol="ssh", host="203.0.113.1", port=2222, user="tenant1"),),
+        ready_at="2030-01-01T00:00:01Z",
+    )
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        {},
+        {"guest_host_key": ""},
+        {"guest_host_key": "SHA256:AAAAfingerprint"},
+        {"guest_host_key": "ssh-ed25519 AAAA"},
+        None,
+    ],
+    ids=["no key field", "a golden image's empty key", "a fingerprint", "a truncated key", "no fact"],
+)
+def test_a_create_without_a_public_host_key_reports_no_identity(fact) -> None:
+    assert create_endpoint_identity(fact, _delivered()) is None
+
+
+def test_a_create_with_no_evidence_reports_no_identity() -> None:
+    assert create_endpoint_identity({"guest_host_key": _GUEST_HOST_KEY}, None) is None
 
 
 _DIRECT = {

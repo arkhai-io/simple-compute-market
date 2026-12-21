@@ -33,7 +33,7 @@ calls into.
 """
 
 from __future__ import annotations
-from compute_provisioning_ansible import ssh_connection
+from compute_provisioning_ansible import MockAnsibleRunner, ssh_connection
 from compute_provisioning_ansible.runner import AnsibleResult
 
 import uuid
@@ -60,7 +60,7 @@ from compute_provisioning_contracts import (
     LeaseTermination,
 )
 from compute_provisioning_service.main import api, app
-from . import bare_metal_deal
+from . import bare_metal_deal, reservation_state
 from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, fake_create_stdout
 from market_fulfillment import (
     CREATE_COMPENSATION,
@@ -86,7 +86,11 @@ from compute_provisioning.relays import (
 )
 from vm_provisioning_adapter.guest_names import fulfillment_guest_name
 from vm_provisioning_adapter.codec import VM_RESULT_FACTS
-from vm_provisioning_adapter.services.mock_output import shipped_output
+from vm_provisioning_adapter.services.mock_output import (
+    mock_guest_host_key,
+    shipped_output,
+    vm_mock_output,
+)
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from compute_provisioning_contracts import HostCreate, RelayCreate
 
@@ -891,49 +895,58 @@ class TestEndpointIdentityQuery:
         assert refused.value.status_code == 404
         assert "endpoint_identity_not_recorded" in str(refused.value)
 
-    async def test_an_active_fulfillment_serves_the_identity_its_create_recorded(
-        self, fulfillment: FulfillmentApi, client_and_queue, fake_ansible
+
+class TestEndpointIdentityFromTheVmMock:
+    """A VM create run by the mock Ansible runner, whose default output is the
+    VM adapter's: the create fact the role prints, guest host key included."""
+
+    @pytest.fixture
+    def fake_ansible(self):
+        return MockAnsibleRunner(default_output=vm_mock_output)
+
+    async def test_a_vm_create_serves_its_guests_identity_on_its_delivered_endpoint(
+        self, fulfillment: FulfillmentApi, client_and_queue, test_client
     ):
-        """The identity is the one the create recorded, bound to the endpoint its
-        access delivery names, with the instant the create succeeded."""
-        fulfillment_id, capacity_reservation_id = await _active_vm_fulfillment(
-            fulfillment, client_and_queue, fake_ansible, "pool-endpoint-identity-recorded"
+        """The identity repeats the access delivery's endpoint exactly, bound to
+        the guest's key, with the instant the create succeeded."""
+        await client_and_queue[0].family.register_host(HostCreate(
+            host_id="kvm-fulfillment-1",
+            connection=ssh_connection(ssh_host="10.0.0.1", ssh_user="root", key_path="/tmp/test-key"),
+        ))
+        capacity_reservation_id = await _scheduled_reservation(
+            pool_id="pool-endpoint-identity-mock"
         )
+        begun = await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
+        fulfillment_id = begun["fulfillment_id"]
+        finished = await test_client.wait_for_job(
+            reservation_state.create_job_id(capacity_reservation_id), timeout=5.0
+        )
+        assert finished["status"] == "succeeded", finished
+        reservation_state.activate(
+            capacity_reservation_id, "provisioned-pool-endpoint-identity-mock"
+        )
+
         delivery = (await fulfillment.result(fulfillment_id)).payload["domain_result"]
         (endpoint,) = delivery["payload"]["endpoints"]
-        # Service-internal state setup: no fake run reports an identity, so the
-        # create's row is given the one its run would have reported.
+        identity = await fulfillment.endpoint_identity(fulfillment_id)
         with _container_module.resolved_session_factory() as db:
             (create,) = (
                 db.query(JobRecord)
                 .filter_by(capacity_reservation_id=capacity_reservation_id, action_kind="create")
                 .all()
             )
-            create.endpoint_identity = {
-                "endpoints": [
-                    {**endpoint, "host_keys": [_GUEST_HOST_KEY], "source": "guest_generated_at_create"}
-                ],
-                "gate_public_key": None,
-            }
             finished_at = create.finished_at
-            db.commit()
-
-        identity = await fulfillment.endpoint_identity(fulfillment_id)
 
         assert (identity.kind, identity.schema_version) == ("compute.endpoint-identity", 1)
         assert identity.payload.fulfillment_id == fulfillment_id
         assert identity.payload.capacity_reservation_id == capacity_reservation_id
         (identified,) = identity.payload.endpoints
         assert identified.model_dump(include={"protocol", "host", "port", "user"}) == endpoint
-        assert identified.host_keys == (_GUEST_HOST_KEY,)
+        guest = fulfillment_guest_name(capacity_reservation_id)
+        assert identified.host_keys == (mock_guest_host_key(guest),)
         assert identified.source == "guest_generated_at_create"
         assert identity.payload.gate_public_key is None
         assert identity.payload.recorded_at.replace(tzinfo=None) == finished_at
-
-
-_GUEST_HOST_KEY = (
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
-)
 
 
 async def _active_vm_fulfillment(
@@ -952,14 +965,7 @@ async def _active_vm_fulfillment(
         process_id=99999,
     )
     begun = await fulfillment.begin(capacity_reservation_id, "vms", _fulfillment_request())
-    with _container_module.resolved_session_factory() as db:
-        SettlementRepository().add_provisioned_resource(
-            db,
-            capacity_reservation_id=capacity_reservation_id,
-            provisioned_resource_id=f"provisioned-{pool_id}",
-        )
-        SettlementRepository().transition(db, capacity_reservation_id, "active")
-        db.commit()
+    reservation_state.activate(capacity_reservation_id, f"provisioned-{pool_id}")
     return begun["fulfillment_id"], capacity_reservation_id
 
 

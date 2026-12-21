@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import os
 import re
 import shlex
@@ -390,6 +391,173 @@ class VmCreateForwardingTests(unittest.TestCase):
         self.assertIn("--dport 22", inbound)
         self.assertIn("--sport 22", reply)
         self.assertIn("-m conntrack --ctstate ESTABLISHED ", reply)
+
+
+def _task_index(tasks: list[dict], name: str) -> int:
+    return next(index for index, task in enumerate(tasks) if task.get("name") == name)
+
+
+class VmGuestSeedRemovalTests(unittest.TestCase):
+    """The seed holding the guest's private host key is removed once the guest
+    has booted from it, and before the create reports anything."""
+
+    def test_the_seed_is_ejected_and_deleted_after_the_first_boot(self) -> None:
+        tasks = yaml.safe_load(_read(VM_CREATE))
+        removal = _task_index(tasks, "Detach and remove the guest's seed after its first boot")
+        self.assertLess(_task_index(tasks, "Wait for VM to boot and be SSH-ready"), removal)
+        self.assertLess(_task_index(tasks, "Set VM IP from readiness check"), removal)
+        for fact in ("Create JSON data structure for VM creation (generated tenant key)",
+                     "Create JSON data structure for VM creation (provided tenant key)"):
+            self.assertLess(removal, _task_index(tasks, fact))
+        script = tasks[removal]["shell"]
+        self.assertIn('virsh change-media {{ vm_name }} "$SEED" --eject --live --config', script)
+        self.assertIn('rm -f "$SEED"', script)
+        self.assertIn('test ! -e "$SEED"', script)
+        self.assertIn("vm_ip is defined", tasks[removal]["when"])
+
+    def test_the_seed_is_private_and_its_working_files_go_once_it_is_built(self) -> None:
+        tasks = yaml.safe_load(_read(VM_CREATE))
+        script = tasks[_task_index(tasks, "Create cloud-init ISO")]["shell"]
+        self.assertIn('chmod 600 "$SEED"', script)
+        self.assertIn("rm -rf /tmp/cloudinit_{{ vm_name }}_{{ random_string }}", script)
+
+
+def _host_key_vars(random_string: str) -> dict:
+    return {
+        "vm_action": "create", "vm_image_type": "scratch", "vm_name": "guest-example",
+        "random_string": random_string, "target_host": "localhost",
+        "ssh_keypair_root": {"public_key": "ssh-ed25519 AAAAfixture-root"},
+        "root_password": "synthetic-root", "tenant_password": "synthetic-tenant",
+        "vm_tenant_pubkey": "", "vm_create_result": {}, "vm_ip": "192.0.2.10",
+        "tenant_ssh_host": "198.51.100.10", "external_ssh_port": "2222",
+        "creation_timestamp": {"stdout": "2026-11-01T12:00:00Z"},
+        "vm_root_ssh_filename": "example-root",
+    }
+
+
+@unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
+@unittest.skipIf(shutil.which("ssh-keygen") is None, "the guest key tests require ssh-keygen")
+class VmGuestHostKeyNativeTests(unittest.TestCase):
+    """The shipped tasks that write the guest's seed and its create fact, run by
+    ansible-playbook against this host: the seed carries the guest's whole host
+    key pair, nothing else keeps the private half, and the fact reports only
+    the public half."""
+
+    def test_the_seed_holds_the_pair_and_the_fact_only_its_public_half(self) -> None:
+        random_string = f"native{os.getpid()}"
+        seed_dir = Path(f"/tmp/cloudinit_guest-example_{random_string}")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            seed_copy = work / "user-data"
+            keep_seed = {"name": "Keep the seed's user-data", "copy": {
+                "src": str(seed_dir / "user-data"), "dest": str(seed_copy), "mode": "0600"}}
+            try:
+                run, fact_text = _run_shipped(
+                    work, _GENERATED_KEY_FACT, _host_key_vars(random_string), [keep_seed]
+                )
+                left = sorted(entry.name for entry in seed_dir.iterdir())
+                seed_mode = (seed_dir / "user-data").stat().st_mode
+            finally:
+                shutil.rmtree(seed_dir, ignore_errors=True)
+            seed = yaml.safe_load(seed_copy.read_text(encoding="utf-8"))
+
+        fact = json.loads(fact_text)
+        public = fact["guest_host_key"]
+        self.assertRegex(public, r"^ssh-ed25519 [A-Za-z0-9+/]+=*$")
+        self.assertEqual(seed["ssh_keys"]["ed25519_public"], public)
+        self.assertEqual(seed["ssh_genkeytypes"], [])
+        private = seed["ssh_keys"]["ed25519_private"]
+        self.assertTrue(private.startswith("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        self.assertEqual(_public_half(private), public)
+        # Only the seed's own files are left: no key file beside them.
+        self.assertEqual(left, ["user-data"])
+        self.assertEqual(seed_mode & 0o077, 0)
+        self.assertNotIn("PRIVATE KEY", fact_text)
+        self.assertNotIn("PRIVATE KEY", run.stdout + run.stderr)
+        self.assertNotIn(private.splitlines()[1], fact_text + run.stdout + run.stderr)
+
+    def test_a_create_with_the_buyers_key_reports_the_guests_public_key(self) -> None:
+        fact = _rendered_fact(_PROVIDED_KEY_FACT, vm_tenant_pubkey="ssh-ed25519 AAAAfixture-tenant")
+
+        self.assertRegex(fact["guest_host_key"], r"^ssh-ed25519 [A-Za-z0-9+/]+=*$")
+
+    def test_a_golden_image_create_reports_no_host_key(self) -> None:
+        """A golden image's guest keeps the keys its image gave it: no pair is
+        generated, and either fact reports an empty key."""
+        for fact_task, tenant_key in ((_GENERATED_KEY_FACT, ""),
+                                      (_PROVIDED_KEY_FACT, "ssh-ed25519 AAAAfixture-tenant")):
+            with self.subTest(fact_task):
+                fact = _rendered_fact(fact_task, vm_image_type="golden", vm_tenant_pubkey=tenant_key)
+
+                self.assertEqual(fact["guest_host_key"], "")
+
+
+_GENERATED_KEY_FACT = "Create JSON data structure for VM creation (generated tenant key)"
+_PROVIDED_KEY_FACT = "Create JSON data structure for VM creation (provided tenant key)"
+
+
+def _rendered_fact(fact_task: str, **overrides) -> dict:
+    """The create fact ``fact_task`` renders after the shipped seed and key
+    tasks, with ``overrides``."""
+    random_string = f"fact{os.getpid()}"
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            _, fact_text = _run_shipped(
+                Path(directory), fact_task, {**_host_key_vars(random_string), **overrides}
+            )
+    finally:
+        shutil.rmtree(f"/tmp/cloudinit_guest-example_{random_string}", ignore_errors=True)
+    return json.loads(fact_text)
+
+
+def _run_shipped(
+    work: Path, fact_task: str, variables: dict, extra_tasks: list | None = None
+) -> tuple[subprocess.CompletedProcess, str]:
+    """Run the shipped tasks that write the guest's seed, generate its key and
+    render ``fact_task``, then ``extra_tasks``, by ansible-playbook against this
+    host; the run and the rendered fact's JSON."""
+    tasks = yaml.safe_load(_read(VM_CREATE))
+    names = (
+        "Create cloud-init working directory",
+        "Create cloud-init user-data file (basic SSH and networking only)",
+        "Add network configuration and packages, including GPU drivers, to cloud-init",
+        "Generate the guest's host key pair into its seed",
+        "Set the guest's public host key",
+        fact_task,
+    )
+    fact_path = work / "fact.json"
+    play = [{
+        "hosts": "localhost", "connection": "local", "gather_facts": False,
+        "vars": variables,
+        "tasks": [tasks[_task_index(tasks, name)] for name in names] + [
+            {"name": "Export the rendered fact", "copy": {
+                "content": "{{ vm_creation_data | to_json }}", "dest": str(fact_path),
+                "mode": "0600"}},
+            *(extra_tasks or []),
+        ],
+    }]
+    path = work / "play.yml"
+    path.write_text(yaml.safe_dump(play, sort_keys=False), encoding="utf-8")
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("ANSIBLE_")}
+    environment.update(ANSIBLE_NOCOLOR="true", ANSIBLE_LOG_PATH="/dev/null")
+    run = subprocess.run(
+        [ANSIBLE_PLAYBOOK, "-i", "localhost,", str(path)],
+        cwd=work, env=environment, capture_output=True, text=True, timeout=120, check=False,
+    )
+    if run.returncode != 0:
+        raise AssertionError(run.stdout + run.stderr)
+    return run, fact_path.read_text(encoding="utf-8")
+
+
+def _public_half(private: str) -> str:
+    with tempfile.TemporaryDirectory() as directory:
+        key = Path(directory) / "key"
+        key.write_text(private, encoding="utf-8")
+        key.chmod(0o600)
+        derived = subprocess.run(
+            ["ssh-keygen", "-y", "-f", str(key)], capture_output=True, text=True, check=True
+        )
+    return " ".join(derived.stdout.split()[:2])
 
 
 if __name__ == "__main__":

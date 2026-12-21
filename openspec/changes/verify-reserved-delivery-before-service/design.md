@@ -746,10 +746,26 @@ read of its own: each endpoint repeated, bound to its host keys, naming the sour
   reports only the public half in the create fact (`source: guest_generated_at_create`). The
   private half stays in the execution host's authorized custody, only in the seed, which is
   detached and removed after first boot; only non-secret verification evidence is kept for a
-  case. The guest's identity stays apart from the execution host's pin.
+  case. The guest's identity stays apart from the execution host's pin. This holds of a
+  create from the scratch cloud image, the one every market fulfillment creates from. A
+  create from a golden or other prebuilt image boots with no seed, generates no key and
+  records no identity, so a paid-term deal on it fails closed: no paid service without a
+  verified identity, until that path is qualified separately, an unowned row of the change
+  index. Decided by the owner, relayed by the coordinator, during implementation.
+  That the guest presents the seeded key rests on cloud-init: its SSH module adds host keys
+  given as `ssh_keys`, generates only the types `ssh_genkeytypes` lists, removes an image's
+  keys by default, and runs once per instance
+  ([modules, "SSH"](https://docs.cloud-init.io/en/latest/reference/modules.html)), and its
+  network stage blocks SSH until it completes
+  ([boot stages](https://docs.cloud-init.io/en/latest/explanation/boot.html#network)). That
+  an empty `ssh_genkeytypes` generates none, and that a later boot with the seed gone keeps
+  the key, the documentation does not state: no test shows them, and a guest presenting
+  another key fails the probe below, so either failing would deny service, never serve an
+  unverified identity.
 - **Bare metal.** The buyer reaches the host's own sshd, whose connection `host_keys` are its
   pin; they are copied into the record when access is granted (`source:
-  host_connection_pin`), so a later pin change does not change the deal's record.
+  host_connection_pin`), so a later pin change does not change the deal's record. A grant
+  the mock executor runs reads no pin, so it records none.
 - **The gate key.** For a scheduled deal's gated fulfillment the record also carries the
   public half of D24's gate key, so the storefront reads one record for both (design review
   35 F6).

@@ -29,6 +29,16 @@ result is its fact, or only the mismatch when the fact does not match
 its job. No result carries a credential: the buyer already holds the private
 half of the key that was installed.
 
+A grant that yields evidence also reports the endpoint identity when its host
+connection is pinned: the buyer reaches the host's own sshd, so each delivered
+endpoint, built from the very values of its ``AccessEndpoint``, is bound to the
+connection's ``host_keys`` with the source ``host_connection_pin``. The keys are
+copied from the host the job ran against as the run saw it, which for a real run
+is the pin its host key was just verified against, and the service records the
+copy with the grant's success, so a pin replaced later leaves the deal's record
+as it was. The pin is read here rather than passed through the playbook, which
+needs no knowledge of it. A host with no pin reports no identity.
+
 A failed task is classified from its record by the tags the role puts on the
 tasks that can raise a domain class: the bounded working-data helper's tasks
 carry ``failure_class:cleanup_refused``, the one class an operator can repair —
@@ -56,6 +66,8 @@ from compute_provisioning_contracts import (
     AccessEndpoint,
     CreateJobResult,
     DeliveryEvidence,
+    EndpointIdentityReport,
+    IdentifiedEndpoint,
     ResultEnvelope,
 )
 from compute_provisioning.jobs import ConfigurationRefusedError, JobRun
@@ -226,6 +238,32 @@ def grant_evidence(
         return None
 
 
+def grant_endpoint_identity(
+    evidence: DeliveryEvidence | None, host: InventoryTarget
+) -> EndpointIdentityReport | None:
+    """The granted host's endpoint identity, its connection's pin, or ``None``
+    for a grant with no evidence or a host with no pin.
+
+    A connection may pin a key of a type the identity record does not carry,
+    such as DSA; such a pin binds no endpoint, and the grant reports none.
+    """
+    if evidence is None or not host.host_keys:
+        return None
+    try:
+        return EndpointIdentityReport(
+            endpoints=tuple(
+                IdentifiedEndpoint(
+                    **endpoint.model_dump(),
+                    host_keys=host.host_keys,
+                    source="host_connection_pin",
+                )
+                for endpoint in evidence.endpoints
+            )
+        )
+    except ValidationError:
+        return None
+
+
 class BareMetalAnsibleCodec:
     """The bare-metal domain's ``AnsibleJobCodec``; see the module docstring."""
 
@@ -287,7 +325,8 @@ class BareMetalAnsibleCodec:
                     offering_mode=run.offering_mode,
                     result_kind=CREATE_JOB_RESULT_KIND,
                     value=created.model_dump(mode="json"),
-                )
+                ),
+                endpoint_identity=grant_endpoint_identity(created.evidence, host),
             )
         return AnsibleJobInterpretation(
             result=ResultEnvelope(
@@ -370,6 +409,7 @@ __all__ = [
     "CLEANUP_REFUSED",
     "DEFAULT_BARE_METAL_RECLAIM_POLICY",
     "fact_mismatch",
+    "grant_endpoint_identity",
     "grant_evidence",
     "helper_refusal",
     "reclaim_policy_from",

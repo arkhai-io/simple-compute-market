@@ -12,13 +12,14 @@ from compute_provisioning.hosts import ConnectionEnvelope, ExecutionHost
 from compute_provisioning.jobs import JobRun
 from compute_provisioning_ansible import MockPlaybook, read_fact
 from compute_provisioning_ansible.runner import AnsibleResult, extract_fact, inventory_target
-from compute_provisioning_contracts import CreateJobResult
+from compute_provisioning_contracts import CreateJobResult, openssh_public_key
 from vm_provisioning_operator.models import HostDiagnostics
 
 from vm_provisioning_adapter.codec import VmAnsibleCodec
 from vm_provisioning_adapter.services.mock_output import (
     MOCK_BOOT_ID,
     MOCK_FORWARDED_PORT,
+    mock_guest_host_key,
     tenant_account,
     vm_mock_output,
 )
@@ -111,6 +112,29 @@ def test_the_mocked_create_yields_evidence_through_the_codec() -> None:
     assert "mismatch" not in created.detail
     assert [c.credential_kind for c in interpretation.credentials] == ["root", "tenant"]
     assert "mock-tenant-password" not in str(interpretation.result.value)
+
+
+def test_a_scratch_create_prints_its_guests_public_host_key_and_the_codec_binds_it() -> None:
+    """As the role prints the public half of the key it generated for the guest;
+    one guest's creates name the same key, another guest's another."""
+    interpretation = _interpreted(_parameters(ssh_pubkey=_KEY))
+
+    key = mock_guest_host_key(_GUEST)
+    assert openssh_public_key(key) == key
+    assert mock_guest_host_key("another-guest") != key
+    created = CreateJobResult.model_validate(interpretation.result.value)
+    (delivered,) = created.evidence.endpoints
+    (identified,) = interpretation.endpoint_identity.endpoints
+    assert identified.model_dump(include={"protocol", "host", "port", "user"}) == delivered.model_dump()
+    assert (identified.host_keys, identified.source) == ((key,), "guest_generated_at_create")
+
+
+def test_a_golden_image_create_prints_no_host_key_as_the_role_does() -> None:
+    parameters = _parameters(ssh_pubkey=_KEY, image_setup_type="golden")
+    fact = read_fact(_rendered(parameters), "vm_creation_data", action="create")
+
+    assert fact["guest_host_key"] == ""
+    assert _interpreted(parameters).endpoint_identity is None
 
 
 def test_a_remove_prints_the_remove_fact_naming_the_jobs_guest() -> None:

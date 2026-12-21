@@ -347,6 +347,48 @@
     - vm_action == "create" and vm_image_type == "scratch"
   delegate_to: "{{ target_host }}"
 
+# The guest's SSH identity is generated here, on the execution host, so the
+# create can report the key a buyer's client must see, which the service records
+# as the fulfillment's endpoint identity. cloud-init installs
+# the pair from the seed's `ssh_keys` and generates no other type, so the guest
+# presents only this key. The private half is written into the seed alone: its
+# file is removed as soon as the seed holds it, only the public half is printed,
+# and the seed itself is removed once the guest has booted from it. The guest's
+# key is its own, never the execution host's pin. See the physical-provisioning
+# specification, "A VM guest's host key is generated at create and only its
+# public half reported".
+- name: Generate the guest's host key pair into its seed
+  shell: |
+    set -eu
+    SEED_DIR="/tmp/cloudinit_{{ vm_name }}_{{ random_string }}"
+    KEY="$SEED_DIR/guest_host_ed25519"
+    umask 077
+    rm -f "$KEY" "$KEY.pub"
+    ssh-keygen -q -t ed25519 -N '' -C '' -f "$KEY"
+    PUBLIC="$(cut -d' ' -f1,2 "$KEY.pub")"
+    chmod 600 "$SEED_DIR/user-data"
+    {
+      echo "ssh_genkeytypes: []"
+      echo "ssh_keys:"
+      echo "  ed25519_private: |"
+      sed 's/^/    /' "$KEY"
+      echo "  ed25519_public: $PUBLIC"
+    } >> "$SEED_DIR/user-data"
+    rm -f "$KEY" "$KEY.pub"
+    echo "$PUBLIC"
+  args:
+    executable: /bin/bash
+  register: guest_host_key_result
+  when:
+    - vm_action == "create" and vm_image_type == "scratch"
+  delegate_to: "{{ target_host }}"
+
+- name: Set the guest's public host key
+  set_fact:
+    guest_host_key: "{{ guest_host_key_result.stdout_lines[-1] }}"
+  when:
+    - vm_action == "create" and vm_image_type == "scratch"
+
 - name: Create cloud-init meta-data file
   copy:
     dest: "/tmp/cloudinit_{{ vm_name }}_{{ random_string }}/meta-data"
@@ -366,8 +408,19 @@
     - vm_action == "create" and vm_image_type == "scratch"
   delegate_to: "{{ target_host }}"
 
+# The seed holds the guest's private host key, so it is readable only by the
+# account QEMU runs as, and the working files it was built from are removed
+# as soon as it exists.
 - name: Create cloud-init ISO
-  shell: genisoimage -output /var/lib/libvirt/images/{{ vm_name }}-init.iso -V cidata -r -J /tmp/cloudinit_{{ vm_name }}_{{ random_string }}/user-data /tmp/cloudinit_{{ vm_name }}_{{ random_string }}/meta-data
+  shell: |
+    set -eu
+    SEED="/var/lib/libvirt/images/{{ vm_name }}-init.iso"
+    (umask 077 && genisoimage -output "$SEED" -V cidata -r -J /tmp/cloudinit_{{ vm_name }}_{{ random_string }}/user-data /tmp/cloudinit_{{ vm_name }}_{{ random_string }}/meta-data)
+    chown libvirt-qemu:kvm "$SEED"
+    chmod 600 "$SEED"
+    rm -rf /tmp/cloudinit_{{ vm_name }}_{{ random_string }}
+  args:
+    executable: /bin/bash
   when:
     - vm_action == "create" and vm_image_type == "scratch"
   delegate_to: "{{ target_host }}"
@@ -1716,6 +1769,27 @@
     vm_ip: "{{ vm_ready_result.stdout_lines[-1] }}"
   when: vm_action == "create" and vm_ready_result is defined and vm_ready_result.rc == 0
 
+# cloud-init reads its seed in its first, local stage, before sshd starts, so a
+# guest answering SSH on the seed's root key has its host key installed and
+# needs the seed no more. The seed is the only copy of the guest's private host
+# key outside the guest: it is ejected from the domain, live and in its
+# definition, and deleted. A seed that cannot be removed fails the create.
+- name: Detach and remove the guest's seed after its first boot
+  shell: |
+    set -eu
+    SEED="/var/lib/libvirt/images/{{ vm_name }}-init.iso"
+    if virsh domblklist {{ vm_name }} --details | awk '{print $4}' | grep -qxF "$SEED"; then
+      virsh change-media {{ vm_name }} "$SEED" --eject --live --config
+    fi
+    rm -f "$SEED"
+    test ! -e "$SEED"
+  args:
+    executable: /bin/bash
+  when:
+    - vm_action == "create" and vm_image_type == "scratch"
+    - vm_ip is defined
+  delegate_to: "{{ target_host }}"
+
 - name: Install the shared proxy teardown library for VM cleanup
   include_role:
     name: relay-proxy
@@ -2318,6 +2392,7 @@
       external_ssh_port: "{{ external_ssh_port | default('N/A - Using FRP') }}"
       tenant_user: "{{ vm_name | regex_replace('[^a-zA-Z0-9]', '') | lower }}"
       tenant_user_creation_method: "post-boot-ssh"
+      guest_host_key: "{{ guest_host_key | default('') }}"
       authentication:
         root:
           password: "{{ root_password }}"
@@ -2391,6 +2466,7 @@
       external_ssh_port: "{{ external_ssh_port | default('N/A - Using FRP') }}"
       tenant_user: "{{ vm_name | regex_replace('[^a-zA-Z0-9]', '') | lower }}"
       tenant_user_creation_method: "post-boot-ssh"
+      guest_host_key: "{{ guest_host_key | default('') }}"
       authentication:
         root:
           password: "{{ root_password }}"

@@ -12,7 +12,10 @@ A create prints the fact for the key the job carries: the buyer's own key when
 the job names one, as every marketplace create does, else a key generated on
 the host. It reports a forwarded port and no relay: a relay's address is filled
 in only when a job runs and is not among its stored parameters, so a
-relay-backed case states its output in a rule.
+relay-backed case states its output in a rule. A create from scratch prints the
+public half of the host key the role generates for its guest, here one derived
+from the guest's name, so every read of one guest's create names the same key;
+a golden-image create prints none, as the role does.
 
 A host diagnostics job prints a host with no guest whose units have each run
 once since boot, the management unit among them when the job names one.
@@ -20,6 +23,8 @@ once since boot, the management unit among them when the job names one.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import re
 import uuid
@@ -51,7 +56,10 @@ def vm_mock_output(playbook: MockPlaybook) -> str:
     tenant_host = (host.public_host or host.ssh_host) if host is not None else playbook.limit
     timestamp = injected_time.now_datetime().strftime("%Y-%m-%dT%H:%M:%SZ")
     if params.vm_action == "create":
-        fact = _create_fact(guest, tenant_host, timestamp, provided_key=params.ssh_pubkey)
+        fact = _create_fact(
+            guest, tenant_host, timestamp, provided_key=params.ssh_pubkey,
+            guest_host_key=mock_guest_host_key(guest) if params.image_setup_type == "scratch" else "",
+        )
     elif params.vm_action == "diagnose":
         fact = _diagnostics_fact(playbook.limit, timestamp, management_unit=params.management_unit)
     else:
@@ -82,8 +90,20 @@ def tenant_account(guest: str) -> str:
     return re.sub(r"[^a-zA-Z0-9]", "", guest).lower()
 
 
+def mock_guest_host_key(guest: str) -> str:
+    """The public host key a mocked create reports for ``guest``: an ed25519 key
+    whose 32 bytes are the SHA-256 of the guest's name. It names a mock's guest
+    only, and no one holds its private half."""
+    def field(value: bytes) -> bytes:
+        return len(value).to_bytes(4, "big") + value
+
+    blob = field(b"ssh-ed25519") + field(hashlib.sha256(guest.encode("utf-8")).digest())
+    return "ssh-ed25519 " + base64.b64encode(blob).decode("ascii")
+
+
 def _create_fact(
-    guest: str, tenant_host: str, timestamp: str, *, provided_key: str | None
+    guest: str, tenant_host: str, timestamp: str, *, provided_key: str | None,
+    guest_host_key: str,
 ) -> dict[str, Any]:
     user = tenant_account(guest)
     port = MOCK_FORWARDED_PORT
@@ -118,6 +138,7 @@ def _create_fact(
         "vm_ip_internal": MOCK_GUEST_ADDRESS,
         "external_ssh_port": port,
         "tenant_user": user,
+        "guest_host_key": guest_host_key,
         "authentication": {
             "root": {
                 "password": "mock-root-password",
@@ -229,6 +250,7 @@ __all__ = [
     "MOCK_BOOT_ID",
     "MOCK_FORWARDED_PORT",
     "MOCK_GUEST_ADDRESS",
+    "mock_guest_host_key",
     "shipped_output",
     "tenant_account",
     "vm_mock_output",

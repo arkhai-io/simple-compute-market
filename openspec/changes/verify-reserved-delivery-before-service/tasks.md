@@ -363,7 +363,7 @@ The codecs carry both into the record section 2 serves. Touches:
   and `domains/bare_metal/provisioning/adapter/src/bare_metal_provisioning_adapter/codec.py`;
 - the mock profile's default create and grant facts.
 
-- [ ] 3.1 In the VM create role, generate an ed25519 host key pair per guest on the
+- [x] 3.1 In the VM create role, generate an ed25519 host key pair per guest on the
       execution host, beside the tenant pairs it already generates. Write it into the
       guest's cloud-init `ssh_keys`, and report only its public half in the create
       fact. The private half stays only in the guest's seed, which is detached and
@@ -373,14 +373,109 @@ The codecs carry both into the record section 2 serves. Touches:
       private key; the seed's removal task follows first boot. Also run
       `make -C domains/vms/provisioning/iac validate-playbooks` and
       `make test-provisioning-iac-native`.
-- [ ] 3.2 In the bare-metal grant, copy the host connection's `host_keys` into the grant
+      Done in `vm-create.yml`, on the scratch path, the only one with a seed:
+      - "Generate the guest's host key pair into its seed" runs `ssh-keygen` on the
+        execution host into the seed's working directory, appends `ssh_genkeytypes:
+        []` and `ssh_keys` (the pair) to the user-data, made `0600`, removes both key
+        files, and prints only the public line, which "Set the guest's public host
+        key" keeps as `guest_host_key`. By design the private half never reaches the
+        controller: the task is delegated to the execution host, whose shell reads
+        the file into the user-data there. The native tests run with a local
+        connection, so they cannot tell the two apart and do not show this.
+      - "Create cloud-init ISO" builds the seed under `umask 077`, gives it to
+        `libvirt-qemu:kvm` at `0600`, and removes the working directory at once,
+        rather than at the play's end.
+      - "Detach and remove the guest's seed after its first boot", after "Set VM IP
+        from readiness check": cloud-init reads the seed at its local stage, before
+        sshd, so a guest answering SSH on the seed's root key no longer needs it.
+        It ejects the seed live and from the definition (`virsh change-media
+        --eject --live --config`) when the domain lists it, deletes it, and fails
+        the create if it remains.
+      - Both `vm_creation_data` variants carry `guest_host_key`, empty on the golden
+        path.
+      Not as planned: a golden-image create has no seed and no cloud-init run, so it
+      generates no key and reports none; its fulfillment records no identity, which
+      fails closed under the new rule. Recorded as an unowned row of the change
+      index. The owner kept it so (workflow log seq 130, relayed by the coordinator):
+      paid rentals only where the VM's identity can be verified, the golden path
+      failing closed until it is qualified separately; D25 and the
+      `physical-provisioning` delta now state the requirement of scratch creates,
+      with a scenario for a golden create recording none. The design's "beside the tenant pairs" holds of where (the execution
+      host), not how: the tenant pair is `openssh_keypair` under `~/.ssh`, which
+      would leave the guest's private half on the host past the seed.
+      Evidence, library integration through real `ansible-playbook`:
+      `test_vm_management_contracts.py`'s `VmGuestHostKeyNativeTests` runs the
+      shipped tasks that write the user-data, generate the pair and render the fact
+      against this host. The seed's user-data holds the pair (its private half derives
+      the fact's public key), `ssh_genkeytypes` is empty, it is owner-only, no key
+      file is left beside it, and neither the fact nor the play's output holds the
+      private key. The same class renders the "provided tenant key" fact, the one
+      market creates print, with the guest's public key, and both facts of a golden
+      create with an empty key. `VmGuestSeedRemovalTests` (structure) holds the removal task after
+      the first-boot wait and before both facts, with its eject, delete and check,
+      and the seed's mode and the working directory's removal. The VM IaC default
+      suite here: 235 passed, 18 skipped (the native ones, without Ansible here).
+      `make build-provisioning IMAGE_SUFFIX=-delivery-sec3-final` then `make
+      test-provisioning-iac-native` with the same suffix, under the scoped BuildKit
+      the coordinator provided, on this section's final tree: the VM gate, which
+      runs `validate_playbooks.sh` first (6 playbooks syntax-checked), ran 97 tests,
+      OK, the three host-key native tests among them; the family gate 19 run, 0
+      failed, 0 skipped. That gate's syntax check stands for `make -C
+      domains/vms/provisioning/iac validate-playbooks`, which needs
+      `ansible-playbook` on the path, absent here. Earlier in the section, before
+      BuildKit was provided, the same gate scripts ran in an earlier change's image
+      with this checkout's trees mounted, and the coordinator reported a passing
+      build on an earlier tree (workflow log seq 130); the run above supersedes both.
+      That the guest presents the seeded key, on its first boot and after, rests on
+      cloud-init's documented SSH module and boot stages, which D25 now cites, with
+      what they leave unstated; no test here boots a guest.
+      `test-before`: the native and structure tests name tasks only this section
+      adds, so they fail at the base as tasks absent; not run.
+- [x] 3.2 In the bare-metal grant, copy the host connection's `host_keys` into the grant
       fact as the endpoint identity, with the source `host_connection_pin`. A host with
       no pin records no identity. Verify with the bare-metal provisioning adapter's
       tests:
       - a pinned host's grant records its keys;
       - a pin replaced after the grant leaves the deal's recorded keys unchanged;
       - an unpinned host records none.
-- [ ] 3.3 Make both codecs read the identity facts and hand them to the service's
+      Done in the codec, not the grant fact, as section 2's handoff proposed: the
+      bare-metal codec's `grant_endpoint_identity` copies `InventoryTarget.host_keys`,
+      the pin the executor verified the host against for this run, onto each
+      delivered endpoint with the source `host_connection_pin`; the role and its fact
+      are unchanged, so the pin never enters the playbook. The service records the
+      copy with the grant's success, so a later pin change cannot reach it. A pin of
+      a type the record does not carry (DSA) records none.
+      The mock executor reads no pin (`physical-provisioning`, "The Ansible
+      executor reaches only hosts matching their pinned key"), so a grant under the
+      mock records no identity, whatever the host's pin, and fails closed. An
+      earlier draft of this section had the mock keep a valid pin; the second
+      fresh-context check (its second run) found that against the requirement, and it was reverted,
+      the Ansible package unchanged by this section.
+      Evidence:
+      - unit, `domains/bare_metal/provisioning/adapter/tests/test_bare_metal_codec.py`
+        (adapter suite 150 passed): a pinned host's grant reports its keys on its
+        delivered endpoint; an unpinned host, a grant with no evidence, and a DSA pin
+        report none. `test-before` at `47fd5512`: the pinned case fails, the three
+        absent cases pass there, as the base codec reports none.
+      - application integration, `provisioning/compute/service/tests/integration/test_bare_metal_endpoint_identity.py`:
+        the grant runs through the real executor and the bare-metal codec over an
+        `AnsibleRunner` subclass, so the executor reads the registered pin and checks
+        the host against it as for a real run; only the SSH connection that check
+        makes (`observe_host_key`, answered as a host presenting the pin) and the
+        playbook (no process; it prints the bare-metal mock's grant fact) stand in.
+        Each deal is made active by service-internal state setup
+        (`reservation_state.activate`), as no storefront settlement runs here, and
+        each identity is read through the typed client: a pinned host's grant serves
+        its pin on the delivered endpoint; a pin replaced through `update_host` after
+        the grant leaves the served identity on the old pin while the host now holds
+        the new one; an unpinned host's grant is refused before it runs ("pinned:
+        none") and its fulfillment answers 404 `endpoint_identity_not_recorded`.
+        The replaced-pin case is at this level, not
+        the adapter's as planned: the copy is kept by the service's record, which no
+        adapter test reaches. `test_bare_metal_mock_profile.py`'s
+        `test_a_mocked_grant_of_a_pinned_host_serves_no_identity` shows a pinned
+        host's grant under the mock serving none.
+- [x] 3.3 Make both codecs read the identity facts and hand them to the service's
       record (section 2), each endpoint built from the same values as the version 1
       `AccessEndpoint`. Make the mock profile's default facts carry the identity its
       role would print ("A mock's default output",
@@ -388,7 +483,46 @@ The codecs carry both into the record section 2 serves. Touches:
       domain's facts yield an identity whose endpoints equal its delivery's, byte for
       byte. Verify with a service application-integration test: a VM create and a
       bare-metal grant through the mock profile serve their identity.
-- [ ] 3.4 Verification point: the VM IaC native tests and playbook syntax checks, both
+      Done. The VM codec's `create_endpoint_identity` reads the fact's
+      `guest_host_key` and binds it to each delivered endpoint with the source
+      `guest_generated_at_create`; a create with no evidence, or whose key is empty
+      (golden), absent (a role printing no key) or not one OpenSSH public key line, reports
+      none. Both codecs build each identified endpoint from the delivery's own
+      `AccessEndpoint` (`endpoint.model_dump()`), so the two cannot differ. The VM
+      mock's default create fact carries `guest_host_key` for a scratch create, an
+      ed25519 key whose 32 bytes are the SHA-256 of the guest's name
+      (`mock_guest_host_key`), and an empty one for a golden create, as the role
+      prints. Bare metal's mock output is unchanged: its role prints no identity.
+      Evidence:
+      - `test_vm_codec.py`, under `tests/unit/`: direct and relayed creates, run
+        through the executor and the codec over a stand-in runner, as the file's
+        other executor cases are, so the report reaches `JobSuccess`, report
+        the key on an endpoint equal to the delivery's, and no `guest_host_key` in
+        the detail; `create_endpoint_identity` itself reports none for a fact with
+        no key field, a golden image's empty key, a fingerprint, a truncated key, no
+        fact, and no evidence. `test_vm_mock_output.py`: a scratch create's mocked
+        fact is bound by the codec to the delivered endpoint, one guest's key is
+        stable and another's differs; a golden create prints an empty key and
+        records none. VM adapter suite 312 passed. `test-before` at `47fd5512`, run
+        before the absent cases moved to direct calls: the two reporting cases fail
+        there, the rest pass.
+      - application integration, `test_fulfillment_api.py`'s
+        `TestEndpointIdentityFromTheVmMock`: a VM create run by the mock runner with the
+        VM adapter's default output, its job awaited through the test controller, serves a
+        `compute.endpoint-identity` version 1 whose endpoint equals the access
+        delivery's, with the guest's mocked key, the source, no gate key and the
+        create's finish as `recorded_at`; the deal is made active by
+        `reservation_state.activate`, as 3.2's are. It replaces section 2's
+        `test_an_active_fulfillment_serves_the_identity_its_create_recorded`, which
+        wrote the row itself because no run reported an identity then. The planned
+        bare-metal case through the mock profile is not done as planned: the mock
+        executor reads no pin, so a mocked grant records none
+        (`test_a_mocked_grant_of_a_pinned_host_serves_no_identity`), and a pinned
+        grant's identity is shown over 3.2's pin-checking runner instead.
+      The service's `pyproject.toml` raises its adapters' lower bounds to the new
+      versions (VM adapter 0.23.0, bare-metal adapter 0.17.0, each raising its own
+      bounds to contracts 0.20.0 and the Ansible package 0.11.0).
+- [x] 3.4 Verification point: the VM IaC native tests and playbook syntax checks, both
       adapters' tests, the codec tests and the service's identity tests pass. The
       functional checks pass.
       End-to-end: `e2e_deal` and `e2e_bare_metal_deal` run the mock create and grant
@@ -396,6 +530,48 @@ The codecs carry both into the record section 2 serves. Touches:
       lane, would exercise the role's real guest key; none of the pipeline's scenarios
       does, and none is owed. The pipeline's `native-ansible-gate` job runs the native
       tests.
+      Done. The native gates and the playbook syntax check pass (3.1); the suites
+      on the final tree: VM adapter 306 passed, bare-metal adapter 150 passed, VM
+      IaC default suite 235 passed and 18 skipped (the native ones, run in the
+      gate), and the service's identity modules (`test_bare_metal_endpoint_identity.py`,
+      `test_bare_metal_mock_profile.py`, `test_fulfillment_api.py`) 55 passed with
+      `ACTIVE_PROFILES=mock`. The functional checks: `change-workflow run
+      pre-commit verify-reserved-delivery-before-service --base dev` on this tree:
+      the relock, `check-packaging` and `make test` passed (the whole suite, chart
+      render tests included now that `helm` is provided, 2898 s, none failing),
+      every engine default check and the strict OpenSpec validation passed, and
+      `make check-repository` failed only on `check-citations`, the `Makefile`'s
+      interpreter defect recorded in section 1; run again with
+      `CHANGE_WORKFLOW_PYTHON` naming the engine's interpreter, it passed all 8.
+      End-to-end, corrected: the VM lanes create from the scratch image through the
+      VM mock, whose default create fact carries `mock_guest_host_key`, so
+      `e2e_deal` records an identity; `e2e_bare_metal_deal` records none, since
+      the mock executor reads no pin, so the plan's statement that both carry the
+      identity holds of the VM lane only. Neither lane reads the identity yet; no
+      scenario changes here.
+      The fresh-context check ran three times. The first's findings were taken,
+      its golden-path one by the owner's decision (workflow log seq 130). The
+      second found the mock executor reading pins against the current
+      requirement, so that was reverted (3.2), and its test-level, naming,
+      shared-helper, comment and evidence findings were taken. The third's were
+      taken: the delta and D25 now say a mocked grant records no identity, with a
+      scenario; D25 cites cloud-init for the guest's key and says what it leaves
+      unstated; the bare-metal identity test checks the pin through the executor
+      rather than skipping the check; the notes' level and count claims, the
+      adapters' dependency comments and the native tests' duplicated play runner
+      were fixed. One finding is handed on, below; one was left: it read the
+      addition to `docs/guidance/repository/ansible-gates.md`'s list of what the
+      VM native suite runs as description in a rules file, but the list was there
+      already and the first check asked for the addition, so the list stays whole.
+      Handoff to section 4 and on: the record is served for every VM create from
+      the scratch image and every pinned bare-metal grant run by a real executor.
+      For section 21: neither mock gives the lane's SSH double a key to present.
+      The VM mock's key (`mock_guest_host_key`) is a digest, with no private half
+      anyone holds, and a bare-metal grant under the mock records no identity. So
+      21.1's double needs the lane's mock to report its key, for instance by a mock
+      rule or by a mock key derived from a private seed the double also holds;
+      that session decides which, within the mock executor's rule that it reads no
+      pin.
 
 ## 4. An SSH access probe
 
@@ -1267,6 +1443,8 @@ lanes, and no scenario runs a real host (D2, D17, D19).
       and document it in `docs/development/TESTING.md`, "Private Service
       Dependencies", beside the other doubles. Verify with the double's own
       external-process tests.
+      Section 3's handoff (3.4): neither mock yet gives this double a key to
+      present.
 - [ ] 21.2 Add the VM lane scenario module, marked `e2e_vm_paid_term`, and the
       bare-metal lane's, marked `e2e_bare_metal_paid_term`. Each runs on lane time
       with the rule switched on only in its lane configuration and the doubles'
@@ -1429,7 +1607,12 @@ paths; any part that would change code returns the change to implementation.
       - `openspec/specs/physical-provisioning/architecture.md`, "Buyer access to
         provisioned hosts": D25's sources and D24's installed gate; and, beside the
         job's structured failure, D25's record kept on the create's job row,
-        `ansible_jobs.endpoint_identity`, and its read and 404 codes.
+        `ansible_jobs.endpoint_identity`, and its read and 404 codes. Section 3
+        also makes the guest-isolation passage's "cloud-init reads a seed ISO" stale
+        (the seed now holds the guest's host key pair, is readable only by QEMU's
+        account, and is ejected and deleted once the guest answers SSH). A
+        golden-image create has no seed and records no identity, and a grant under
+        the mock, which reads no pin, records none.
       - `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup": the
         migration `20261219_001_ansible_jobs_endpoint_identity`, nullable and not
         backfilled, beside `20261126_001_ansible_jobs_failure`.
