@@ -30,7 +30,7 @@ A start MUST request the account service's consent to the exact connection, stor
 
 ### Requirement: A connection's set is delivered once, all or nothing
 
-The first poll proven by both the storefront principal and the connection's client key, after every consented credential is issued, MUST deliver the whole set, and a poll MUST NOT deliver part of it. Only an exact repeat of that poll, with both proofs, within 600 seconds of the recorded issue instant and before an acknowledgement moves the connection, MUST recover the same sealed outcome; every other poll after delivery MUST be refused `410 redemption_closed`. No recovery, repeat or later issuance MUST restart the window or widen the set.
+The first poll proven by both the storefront principal and the connection's client key, after every consented credential is issued, MUST deliver the whole set, and a poll MUST NOT deliver part of it. Only an exact repeat of that poll, with both proofs, within 600 seconds of the recorded issue instant and before an acknowledgement moves the connection, MUST recover the same sealed outcome; every other poll after delivery MUST be refused `410 redemption_closed`. No recovery, repeat or later issuance MUST restart the window or widen the set. The window MUST be counted from the earliest possible mint, no later than the first issuance attempt and no later than the consent's validity, and no mint or delayed grant MUST happen beyond it.
 
 #### Scenario: The redeem reply is lost
 
@@ -49,7 +49,7 @@ The first poll proven by both the storefront principal and the connection's clie
 
 ### Requirement: Issuance is recovered without a duplicate grant
 
-Every issuer attempt MUST be recorded under an issuer-owned identity before its call. A lost or failed reply MUST be resolved only by the identical repeat while the consent holds, and by withdrawal once it lapses, never by a timer or a list of keys. A receipt with no secret MUST NOT be delivered, and its key MUST be revoked by exact id, confirmed, before another attempt for that credential. At most one live key MUST exist per consented credential.
+Every issuer attempt MUST be recorded under an issuer-owned identity before its call. A lost or failed reply MUST be resolved only by the identical repeat while the consent holds, and by withdrawal once it lapses, never by a timer or a list of keys. A receipt with no secret MUST NOT be delivered, and its key MUST be revoked by exact id, confirmed, before another attempt for that credential. At most one live key MUST exist per consented credential. A new attempt after the window MUST require proof of revocation or of terminal non-issuance and a valid authority, and after the consent expires MUST require a fresh approval; absence from an issuer's key list and the passing of a timer MUST NOT resolve an uncertain operation.
 
 #### Scenario: A registry mint's reply is lost
 
@@ -60,6 +60,11 @@ Every issuer attempt MUST be recorded under an issuer-owned identity before its 
 
 - **WHEN** a repeated issuance answers a receipt without a secret
 - **THEN** the service revokes that key by exact id and starts a new attempt only after the revocation is confirmed
+
+#### Scenario: A set cannot complete within the window
+
+- **WHEN** one credential is still unresolved when the window from the earliest mint ends
+- **THEN** every partial grant is revoked by exact id and confirmed, no copy of a secret is kept, polls answer `503 issuance_unresolved`, and nothing is minted by retrying without a fresh approval
 
 #### Scenario: The service restarts between an issuer's answer and the poll
 
@@ -86,12 +91,17 @@ A `paid` connection MUST receive the account service's restricted key for the co
 
 ### Requirement: Payout status fails closed on anything but a verified ready answer
 
-For a current `paid` connection, `payout-status` MUST answer from Arkhai payments' signed read-only readiness answer for the connection's payee, verified under the Payments signer the service pins, with a `valid_until` no later than Payments' own. An answer it cannot verify, an unreachable Payments or no readiness publication MUST be answered `error`. An `introductions` connection MUST be refused `409 payout_status_not_applicable`. Nothing MUST be recorded.
+For a current `paid` connection, `payout-status` MUST answer from Arkhai payments' signed read-only readiness answer for the connection's payee, verified under the Payments signer the service pins, with a `valid_until` no later than Payments' own, and MUST refuse a stale answer. Only Payments' own signed state MUST be relayed as a state. An answer it cannot verify, a stale one, an unreachable Payments or no readiness publication MUST be answered with a signed `503 storefront_connection_unavailable`, never as a state. An `introductions` connection MUST be refused `409 payout_status_not_applicable`. The service MUST NOT record a payout answer.
 
 #### Scenario: Payments cannot be reached
 
 - **WHEN** a paid connection asks its payout status and Payments does not answer
-- **THEN** the service answers a signed `error` status, never `ready`
+- **THEN** the service answers a signed `503 storefront_connection_unavailable`, never `ready` and never a state
+
+#### Scenario: Payments' answer is stale
+
+- **WHEN** Payments' signed answer is past its `validUntil`
+- **THEN** the service refuses it and never extends its validity
 
 ### Requirement: Installation, replacement and disconnect follow the consumed contract
 
@@ -114,7 +124,7 @@ An acknowledgement MUST name exactly the delivered credentials, each `installed`
 
 ### Requirement: The delivered set is sealed only for the window
 
-The delivered set MUST be sealed under `keyset-aead` only until the first acknowledgement that moves the connection, a disconnect, or the window's lapse, and destroyed then. Outside the window no copy of an issued secret MUST be kept.
+The set MUST be sealed under `keyset-aead` from its first mint only until the first acknowledgement that moves the connection, a disconnect, or the window's lapse, and every copy MUST be destroyed then. Outside the window the service MUST NOT keep a copy of an issued secret.
 
 #### Scenario: The connection is acknowledged
 
@@ -123,7 +133,7 @@ The delivered set MUST be sealed under `keyset-aead` only until the first acknow
 
 ### Requirement: The seller-services document is signed, sequenced and expiring
 
-The service MUST serve `arkhai.seller-services.v1` at `/.well-known/arkhai/seller-services.json` as the exact signed bytes it is configured with, carrying a required increasing `sequence` and a required `validUntil`, and MUST answer `503` with no body for a document that does not verify under its configured pins. The document MUST be signed offline by a key the service does not hold. The producer publication MUST state that a reader trusts only principals its configuration pins, never on first use, persists the highest sequence it accepted, and refuses a lower sequence, the same sequence with other content, or an expired document; and that a key rotates only by overlapping pins.
+The service MUST serve `arkhai.seller-services.v1` at `/.well-known/arkhai/seller-services.json` as the exact signed bytes it is configured with, carrying a required increasing `sequence`, a required `validUntil` and, for a paid connect, a `payments` entry naming the Payments and Mediation origins per environment, and MUST answer `503` with no body for a document that does not verify under its configured pins. The document MUST be signed offline by a key the service does not hold. The producer publication MUST state that a reader trusts only principals its configuration pins, never on first use, persists the highest sequence it accepted, and refuses a lower sequence, the same sequence with other content, or an expired document; and that a key rotates only by overlapping pins.
 
 #### Scenario: A document fails its pins
 
@@ -137,7 +147,7 @@ The service MUST serve `arkhai.seller-services.v1` at `/.well-known/arkhai/selle
 
 ### Requirement: Connecting never publishes
 
-No route of the connection service MUST write a listing, approve an offer or enable paid acceptance.
+A route of the connection service MUST NOT write a listing, approve an offer or enable paid acceptance.
 
 #### Scenario: A connection verifies
 
@@ -152,3 +162,58 @@ The service MUST carry a versioned `storefront-connection.v1` schema with synthe
 
 - **WHEN** a route's served answer differs from the committed schema
 - **THEN** the producer's contract test fails
+
+### Requirement: Each route declares its exact-retry resolution and holds no secret for replay
+
+The service MUST declare each route as `marketplace-identity` requires: the start, the poll and the payout status `RERUN`, and the acknowledgement, the checks and the disconnect `RECORDED`. The poll MUST answer a re-run from the connection's sealed set, a domain record, and MUST NOT record a response carrying a secret for replay. A start's exact repeat MUST be refused `409 start_repeated`. An exact retry of a `RECORDED` route past retention MUST be answered `410 exact_retry_expired`, and an acknowledgement or disconnect sent anew whose body names what the connection already is MUST be answered, signed and without a secret, with the recorded state. The connection rows and the issuers' attempt identities MUST be kept as domain records apart from the bounded replay state.
+
+#### Scenario: A lost acknowledgement is resumed past retention
+
+- **WHEN** a storefront repeats an acknowledgement exactly after the retention has passed
+- **THEN** the service answers `410 exact_retry_expired`, and the same body sent anew is answered with the connection's recorded state and no secret
+
+#### Scenario: A start is repeated
+
+- **WHEN** a storefront repeats its start exactly
+- **THEN** the service answers `409 start_repeated` and creates no second connection
+
+### Requirement: Starts are bounded globally
+
+The service MUST bound pending connections per principal and, beside that, MUST apply an operator-configured global cap on pending connections and rate of starts, refusing a start beyond either with a signed `429 starts_limited`. It MUST bound a start's registries to 1–8, its body to 16 KiB and the poll interval through `slow_down`.
+
+#### Scenario: A caller starts with a fresh principal each time
+
+- **WHEN** starts arrive under fresh principals beyond the global rate
+- **THEN** the service refuses the excess `429 starts_limited` and calls the account service for none of them
+
+### Requirement: Consent state ends or refuses a connection
+
+The service MUST take `expiresIn` and `interval` from the account service's consent answer. It MUST ask the account service for the consent's state on each storefront poll and on its recovery duty's interval. It MUST deliver only while the consent holds at the first successful poll, and a consent withdrawn or lapsed after the set completed, or after verification, MUST end the connection with every key revoked by exact id and counted only on its issuer's confirmation.
+
+#### Scenario: The consent is withdrawn after verification
+
+- **WHEN** the account service reports a verified connection's consent withdrawn
+- **THEN** the connection moves to `revoking` and then `disconnected` once every issuer confirms
+
+#### Scenario: The set completes and the consent lapses before the first poll
+
+- **WHEN** a set completed while the consent held and the consent lapses before the storefront's first poll
+- **THEN** nothing is delivered and every minted key is revoked by exact id
+
+### Requirement: An unconfirmed revocation leaves the connection revoking
+
+A disconnect whose revocation an issuer has not confirmed MUST answer `revoking` and the service MUST repeat the revocation until the issuer confirms, never treating a timer or a missing key as confirmation. A request signed too long ago MUST be refused `request_stale`.
+
+#### Scenario: An issuer does not confirm
+
+- **WHEN** a disconnect is recorded and an issuer's revocation is unconfirmed
+- **THEN** the connection answers `revoking` and a recovery duty repeats the revocation
+
+### Requirement: The checks route is a claim that gates nothing
+
+The service MUST keep a storefront's `arkhai.storefront-connection-checks.v1` as the storefront's claim, and no other route's answer MUST depend on it.
+
+#### Scenario: Checks are stored
+
+- **WHEN** a storefront puts its checks
+- **THEN** they are kept as its claim and no issuance, delivery or payout answer changes

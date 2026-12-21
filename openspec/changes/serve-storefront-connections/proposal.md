@@ -17,7 +17,7 @@ A compute seller needs to connect a VM or bare-metal storefront directly from th
 
 ### Modified Capabilities
 
-- No change to existing buyer login, registry administrator authority or storefront publishing policy is requested.
+- `marketplace-identity`: the account service's consent and paid-grant obligations and their producer vectors are written there as SCM's publication, and the signing-credential file requirement names the connection service. No change to the buyer certificate, the account key, a buyer login or BFF grant, registry administrator authority or storefront publishing policy is requested.
 
 ## Non-goals
 
@@ -29,7 +29,7 @@ Demonstrate consent-bound issuance, signer and client proof, denial and expiry, 
 
 ## Dependencies
 
-External reviewed-publication gates, coordinated outside this change: the account service's storefront-connection consent and restricted paid grant; Arkhai payments' signed read-only payout readiness; the registry issuance recovery of `recover-registry-key-issuance`; and the scoped registry issuer principal of `admit-registry-key-issuers`. Coordinate with the independent compute storefront CLI, whose second round waits for this change's reviewed publication. Do not couple design progress to an unfinished issuer or consumer implementation.
+External reviewed-publication gates, coordinated outside this change: the account service's own reviewed publication of an implementation of the consent and restricted paid-grant wire that SCM owns and publishes in the first section of round 1; Arkhai payments' signed read-only payout readiness; the registry issuance recovery of `recover-registry-key-issuance`; and the scoped registry issuer principal of `admit-registry-key-issuers`. Coordinate with the independent compute storefront CLI, whose second round waits for this change's reviewed publication. Do not couple design progress to an unfinished issuer or consumer implementation.
 
 ## Impact
 
@@ -38,7 +38,7 @@ The new service owns its public protocol and operational state. The independent 
 ## Permanent documentation impact
 
 - [x] The repository's architecture document
-- [ ] Existing subsystem specification
+- [x] Existing subsystem specification
 - [x] New subsystem specification
 - [ ] No permanent documentation change
 
@@ -46,7 +46,7 @@ The new service owns its public protocol and operational state. The independent 
 
 Provisional destinations, for planning and review to confirm:
 
-- D1: the account service's consent as the only approval, to the `storefront-connection-service` specification and its companion; the account service's added obligation, to `docs/development/ARCHITECTURE.md`'s authority boundaries.
+- D1: the account service's consent as the only approval, to the `storefront-connection-service` specification and its companion; the consent and paid-grant wire as the account service's obligations, to `marketplace-identity`; the account service's added obligation, to `docs/development/ARCHITECTURE.md`'s authority boundaries.
 - D2: the restricted paid grant and its permission set, to the `storefront-connection-service` specification.
 - D3: payout readiness as Arkhai payments' signed answer, failing closed, to the `storefront-connection-service` specification.
 - D4: minting through the scoped registry issuer principal and its caller rules, to the `storefront-connection-service` specification and its companion.
@@ -59,7 +59,7 @@ Provisional destinations, for planning and review to confirm:
 - D11: the bounds and kept records, to the `storefront-connection-service` specification.
 - D12: connecting never publishes and dedicated is not bound, to the `storefront-connection-service` specification.
 - D13: the producer publication and its vectors, to the `storefront-connection-service` companion.
-- D14: the service, its database and chart, to `docs/development/ARCHITECTURE.md`'s runtime service map and `docs/development/DEPLOYMENT_AND_CONFIG.md`; compatibility against the last release is this change's reasoning.
+- D14: the signing-credential exception naming the connection service, to the `AGENTS.md` exception row and `marketplace-identity`; the service, its database and chart, to `docs/development/ARCHITECTURE.md`'s runtime service map and `docs/development/DEPLOYMENT_AND_CONFIG.md`; compatibility against the last release is this change's reasoning.
 - D15: the service's doubles and test levels, to the capability's `testing.md` and `docs/development/TESTING.md`.
 - D16: no permanent destination — the implementation cadence is temporary sequencing.
 - The responsibility allocation the owner stated — SCM owns the protocols, seller CLI and storefront lifecycle; the account service owns identity, scoped authorization and credential custody and recovery; Arkhai payments owns proceeds; the dispute authority owns cases — to `docs/development/ARCHITECTURE.md`'s authority boundaries.
