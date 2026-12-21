@@ -807,22 +807,75 @@ boundary
 Touches `core/buyer` only: `src/core_buyer/deal_helpers.py`, `pyproject.toml` and
 `tests/unit/test_resume_helpers.py`.
 
-- [ ] 6.1 In `deal_helpers.py`, give `DealContext` the latest recorded settlement operation
+- [x] 6.1 In `deal_helpers.py`, give `DealContext` the latest recorded settlement operation
   request, a mapping opaque to core, and have `load_deal_context` capture it from its run-log event
   as it captures `settlement_data`. Two different recorded requests for one negotiation are refused
   as a conflicting run log. Core names no mechanism, and imports nothing of the payments kit. (D5.)
-- [ ] 6.2 Extend `tests/unit/test_resume_helpers.py` (unit):
+
+  Done: `DealContext.settlement_request` (a mapping or `None`) and the event name
+  `SETTLEMENT_REQUEST_PREPARED = "settlement_request_prepared"`. The event's fields are
+  `negotiation_id` and `settlement_request`; `load_deal_context` keys the recorded requests by the
+  event's own `negotiation_id` and returns the one for the deal's final negotiation, so a request
+  recorded for an earlier negotiation of a `market buy` log is not the deal's. A repeated
+  identical record is accepted; a different one for the same negotiation is refused as
+  "conflicting recorded settlement requests", and a record missing either field as "malformed".
+  Named `settlement_request`, not "settlement operation", because `settlement_operation_identities`
+  already names the plan's operation identities. Core reads only those two fields: `settlement_data`
+  or Agreement bytes in this event are not captured from it (core reads them from the acceptance
+  events), which section 7's writers rely on.
+- [x] 6.2 Extend `tests/unit/test_resume_helpers.py` (unit):
   - a run log holding the event yields its mapping unchanged;
   - one holding none yields none;
   - two conflicting events are refused.
-- [ ] 6.3 Bump `arkhai-core-buyer`'s version
+
+  Done: the file is new, not extended; none existed. Unit over a real run log under a temporary
+  `XDG_STATE_HOME`, as `test_identity_recovery.py` builds one (6 passed). It covers:
+  - a neutral nested mapping read back unchanged, an identical repeat included;
+  - none recorded;
+  - a request recorded for an earlier negotiation not being the deal's;
+  - two different requests refused;
+  - a record with no negotiation, or a request that is not a mapping, refused.
+
+  `change-workflow run test-before` at `ccc29e65` fails as collected (no
+  `SETTLEMENT_OPERATION_PREPARED`, the name before the rename this section made), which shows less
+  than a behavioural failure.
+- [x] 6.3 Bump `arkhai-core-buyer`'s version
   ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
-- [ ] 6.4 Verify:
+
+  Done: 0.11.1 → 0.12.0, a new public field and constant. Its dependants' lower bounds stay as they
+  are until section 7, whose buyers read the field. The relock moves every lock that resolves it,
+  outside this section's file list.
+- [x] 6.4 Verify:
   - `core/buyer`'s unit and integration suites pass;
   - `make check-architecture` passes;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: none exercises the field before section 7 writes the event, and none is owed.
+
+  Done:
+  - `make -C core/buyer test`: unit and integration, 361 passed.
+  - `make check-architecture` passes; core imports nothing new.
+  - `change-workflow run pre-commit` (with `--base feat/improve-seller-quickstarts`): the lock
+    hook relocked the nine projects that resolve `arkhai-core-buyer`, committed with this section.
+    `check-packaging` and the whole `make test` (50 minutes) passed, as did every change check and
+    the strict OpenSpec validation. `make check-repository`'s citation check failed only on its
+    interpreter, as in sections 1 to 5, and passes with the workflow's Python. The history-wording,
+    local-import and version-bump checks pass.
+  - The end-to-end paragraph above is confirmed.
+
+  Handoff:
+  - **Fresh-context check.** Fixed:
+    - the comments, which stated the payments invariant ("none recorded, so nothing was sent") as
+      core's;
+    - the name, `settlement_operation` → `settlement_request`;
+    - payments-shaped test data, now a neutral mapping.
+
+    The stale downstream locks it named were the lock hook's to rebuild, and it did.
+  - **For section 7.** A buyer appends `SETTLEMENT_REQUEST_PREPARED` with `negotiation_id=<the
+    deal's>` and `settlement_request=prepared.to_wire()`. D5 asks for `settlement_data` and the
+    Agreement bytes beside it; those fields may sit in the same event, but core reads them only
+    from the acceptance events. A resume reads `deal.settlement_request`. The VM and API-credit
+    buyers' `>=` bounds on `arkhai-core-buyer` move to `>=0.12.0` when they read it.
 
 ## 7. Record each buyer's approval before sending, and resume it to its authority
 

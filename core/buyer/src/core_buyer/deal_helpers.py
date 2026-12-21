@@ -59,6 +59,11 @@ class DealContext:
     settlement_data: dict[str, Any] | None = None
     settlement_operation_identities: tuple[str, ...] = ()
     funding_authorizations: tuple[tuple[str, str], ...] = ()
+    # The settlement request a mechanism recorded before first sending it,
+    # opaque to core; a resumed run sends that request again rather than
+    # building another. None when the run recorded none: for a mechanism that
+    # records its request, that means it never sent one.
+    settlement_request: dict[str, Any] | None = None
 
     def funding_authorization_ref(self, obligation_ref: str) -> str | None:
         return dict(self.funding_authorizations).get(obligation_ref)
@@ -265,6 +270,12 @@ def _refresh_publisher_trust(
     return current
 
 
+#: The run-log event a settlement mechanism may append before its first send,
+#: with the deal's ``negotiation_id`` and the request it will send as
+#: ``settlement_request``; ``load_deal_context`` reads it back.
+SETTLEMENT_REQUEST_PREPARED = "settlement_request_prepared"
+
+
 def load_deal_context(
     run_id: str,
     *,
@@ -310,6 +321,7 @@ def load_deal_context(
     settlement_data: dict[str, Any] | None = None
     settlement_operation_identities: tuple[str, ...] = ()
     funding_authorizations: dict[str, str] = {}
+    prepared_requests: dict[str, dict[str, Any]] = {}
     last_status: str | None = None
 
     def _capture_accepted_terms(ev: dict[str, Any]) -> None:
@@ -507,6 +519,22 @@ def load_deal_context(
                 negotiation_id = str(ev["negotiation_id"])
             if ev.get("listing_id"):
                 listing_id = str(ev["listing_id"])
+        if ev_type == SETTLEMENT_REQUEST_PREPARED:
+            prepared_for = ev.get("negotiation_id")
+            prepared = ev.get("settlement_request")
+            if not isinstance(prepared_for, str) or not prepared_for or not isinstance(prepared, dict):
+                raise typer.BadParameter(
+                    f"Run-log {run_id!r} has a malformed recorded settlement request."
+                )
+            # Every send of a negotiation repeats the request recorded first, so
+            # a different one means the log is inconsistent, and sending either
+            # could start a second operation.
+            earlier = prepared_requests.get(prepared_for)
+            if earlier is not None and earlier != prepared:
+                raise typer.BadParameter(
+                    f"Run-log {run_id!r} has conflicting recorded settlement requests."
+                )
+            prepared_requests[prepared_for] = prepared
         if ev_type == "funding_authorized":
             operation_ref = ev.get("obligation_ref")
             authorization_ref = ev.get("funding_authorization_ref")
@@ -646,6 +674,7 @@ def load_deal_context(
         settlement_data=settlement_data,
         settlement_operation_identities=settlement_operation_identities,
         funding_authorizations=tuple(sorted(funding_authorizations.items())),
+        settlement_request=prepared_requests.get(negotiation_id),  # type: ignore[arg-type]
     )
 
 
