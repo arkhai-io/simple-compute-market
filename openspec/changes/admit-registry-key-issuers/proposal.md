@@ -8,6 +8,7 @@ A storefront connection service needs to issue and revoke dedicated publisher ke
 - Give every issuer its own namespace on `recover-registry-key-issuance`'s issuance record, apart from the administrator's reserved namespace, which keeps every existing row; an issuer reaches no other namespace's ids, outcomes or keys, through rotation, removal or name reuse included (D3, D4, D11).
 - Reuse the producer's issuance machinery and its recovery and refusal semantics: one key per issuance id, the secret only in the minting reply, a secret-free receipt on every repeat, serialization through each engine's lock, busy answers, permanent ids and a revoke keeping its first time; the signed audience is the expected registry authority, and every answer is signed (D6, D7, D8).
 - Bound each issuer's live keys by a number the operator configures, with no default, without blocking recovery (D9, D12).
+- Hold a subject whose configuration and record are ambiguous, a restore included, unreconciled and refused while every other subject and route serves, never rebinding or overwriting the record, and never resuming a subject whose record is lost (D11).
 - Keep the administrator surface unchanged, with no fallback from an issuer route to it (D10).
 - Publish the issuer contract in versioned, synthetic artifacts the connection service pins, written from the producer's reviewed publication (D13).
 
@@ -23,7 +24,7 @@ No general account access, administrator access, list, read, other delete or unr
 
 ## Acceptance
 
-Demonstrate allowed and denied operations, isolation across issuers and registries, exact key ownership, retries and recovery, wrong authority rejection, missing proof, concurrency at the bound, recovery at the bound, identity through rotation, removal and name reuse, the migration of existing rows into the reserved namespace, and compatibility. No manual administrator fallback, broad list, read, delete or unrelated mint access.
+Demonstrate allowed and denied operations, isolation across issuers and registries, exact key ownership, retries and recovery, wrong authority rejection, missing proof, concurrency at the bound, recovery at the bound, identity through rotation, removal and name reuse, the combined restart, a stale or restored artifact, the artifact's expiry bound, a lost record, a retired principal still pinned, the held subject and the restore gate, the migration of existing rows into the reserved namespace, and compatibility. No manual administrator fallback, broad list, read, delete or unrelated mint access.
 
 ## Dependencies
 

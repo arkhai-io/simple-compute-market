@@ -311,12 +311,13 @@ each applied rotation. The rules:
   same 86 400 seconds; at most one overlap is active per subject; and the current
   principal must be the subject's `primary`. An artifact without both valid proofs,
   naming another authority, over a current principal that is not the subject's
-  primary, over a replacement bound under any subject, or beyond the overlap bound
-  or with a second overlap open, is a defect in the configured value and a startup
+  primary, over a replacement bound under any subject, beyond the overlap bound, with an expiry more than 86 400 seconds ahead of the
+  registry's clock when it would apply, or with a second overlap open, is a defect in the configured value and a startup
   refusal naming it. An unapplied artifact past its expiry is not a refusal: it is
   skipped, logged (D14) and never applied. Applied, the replacement is bound as
-  `primary` and the current principal becomes `overlap` until the intent's
-  `retire_at`, then `retired`. A retired principal never serves, even if re-pinned,
+  `primary` and the current principal becomes `overlap` until its
+  `retire_at`, the earlier of the application time plus the overlap and the
+  artifact's expiry, then `retired`. A retired principal never serves, even if re-pinned,
   but its pin alone does not disable a reconciled replacement: startup accepts it
   and the request refuses it, so removing it is housekeeping. `disabled` is not a
   state here; disabling is the wider authority below.
@@ -351,16 +352,33 @@ current principal that is not pinned. Absent restored state is never treated as
 first provisioning for such a subject: first binding applies only to a subject the
 configuration shows with its original principals and no artifact, and the
 operator's handbook says to keep applied artifacts configured until a later
-rotation supersedes them, so the configuration holds the evidence. A held subject
-resumes only through a valid unexpired two-proof artifact whose succession is
-unambiguous, never by startup rebinding or overwriting. A backup cannot prove its
+rotation supersedes them, so the configuration holds the evidence. A subject with no record is
+never resumed: two proofs show only that someone holds both keys, and the
+registry cannot verify that the current principal was ever the subject's, so
+resuming it would be the name-reuse takeover this decision refuses. Its keys are
+retired through the administrator routes, and a new party is provisioned under a
+new subject name by the operator's explicit configuration, never implicitly. A
+held subject with a record resumes only through a valid unexpired two-proof
+artifact, under the rotation's own rules: the current principal is bound under the
+subject and is its `primary`, never a stale `overlap` principal, so no overlap
+promotes itself and at most one overlap stays open. Never by startup rebinding or
+overwriting. A backup cannot prove its
 own freshness, so after a restore the operator's handbook requires, before issuer
 traffic is allowed, the check of the independent current pins and the retained
 applied-rotation records against the restored record, and the log lines of every
 subject reconciled. That a restore can drop a recorded retirement while
 configuration and retained artifacts agree with the older state is a limit no
 startup mechanism can close, since nothing independent says which state is newer;
-the handbook states it and the restore gate is the operator's.
+the handbook states it and the restore gate is the operator's. The artifact bound
+above limits what a restore can do and cannot prevent it: a restored record plus
+an unexpired artifact it never applied applies again, and nothing at startup says
+the record is older, so the operator's gate, before issuer traffic, removes from
+the pins and the configured artifacts every principal a trusted current record,
+independent of the restored database, shows retired, and delivers an artifact
+again only when that record shows it unapplied; an issuer not so reconciled stays
+held, by removing its pins, and resumes only through a fresh two-proof artifact
+with a new expiry. Startup opens no new or restarted overlap that the operator's
+gate has not cleared. The registry adds no restore marker or mechanism for this.
 
 Repeated startup. An artifact is identified by its subject, nonce and intent hash.
 One already recorded is a no-op at every later startup, whatever its expiry, and
