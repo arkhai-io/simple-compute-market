@@ -486,6 +486,11 @@ class ListingService:
             "holds this one."
         )
 
+    def settlement_composition(self) -> Any | None:
+        """The settlement composition this service derives listings through, or
+        ``None`` before one is composed."""
+        return self._settlement_composition_provider()
+
     def admissible_mechanisms(
         self, mechanisms: Sequence[str], *, backing: CapacityBacking
     ) -> tuple[str, ...]:

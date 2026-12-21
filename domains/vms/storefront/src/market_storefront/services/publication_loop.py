@@ -49,12 +49,16 @@ from arkhai_vms_listings.reconciler import (
 from market_capability_admissibility import Declaration
 from market_capacity_publication import (
     BoundListing,
+    GateAction,
+    PublicationApprovalMode,
     PublicationCycleDriver,
     PublicationCycleReport,
+    PublicationGate,
     ReconciliationPlan,
     RefusedCandidates,
     SiteDerivationLog,
     SiteProjectionState,
+    SQLitePublicationApprovalStore,
     converge_registries,
     retire_unheld_listings,
 )
@@ -74,6 +78,7 @@ from market_storefront.services.capacity_client import (
     site_capacity_buckets,
     site_pool_projection,
 )
+from market_storefront.services.publication_approval import VmPublicationApproval
 from market_storefront.services.publication_service import (
     _candidate,
     _make_registry_client,
@@ -92,6 +97,8 @@ from market_storefront.services.publication_terms import (
 )
 from market_storefront.utils.config import (
     BASE_URL_OVERRIDE,
+    publication_approval_mode,
+    publication_approval_retention_seconds,
     settings,
     settlement_publication_defaults,
     storefront_domain_registry,
@@ -168,12 +175,18 @@ class VmPublicationCycle:
         shape_feasible: ShapeFeasibility | None = None,
         enter_stage: Callable[[str], None] | None = None,
         derivation: SiteDerivationLog | None = None,
+        approval_mode: PublicationApprovalMode = PublicationApprovalMode.AUTOMATIC,
+        approval_retention_seconds: int | None = None,
     ) -> None:
         """``enter_stage`` names each stage the cycle reaches -- ``compose``,
         ``run``, ``converge`` -- so a failure is recorded in the stage it
         happened in; the loop controller's, when a cycle runs under it.
         ``derivation`` receives each configured site's holds and reports once
-        the cycle has derived them."""
+        the cycle has derived them. In ``operator`` ``approval_mode`` a new
+        listing is published, and a changed term of sale applied, only once
+        the storefront's approval record holds an approval of its exact terms;
+        the record's rows older than ``approval_retention_seconds`` past their withdrawal
+        are pruned when the cycle ends."""
         self._db = sqlite_client
         self._derivation = derivation
         self._enter_stage = enter_stage or (lambda _stage: None)
@@ -186,6 +199,30 @@ class VmPublicationCycle:
         self._storefront_url = storefront_url
         self.report = PublicationCycleReport(dry_run=dry_run)
         self._driver = PublicationCycleDriver()
+        # The record is read only where a mode or a retention limit needs it:
+        # automatic mode with no limit never touches it.
+        needs_record = (
+            approval_mode is PublicationApprovalMode.OPERATOR
+            or approval_retention_seconds is not None
+        )
+        self._gate = PublicationGate(
+            mode=approval_mode,
+            store=(
+                SQLitePublicationApprovalStore(sqlite_client.db_path)
+                if needs_record
+                else None
+            ),
+            report=self.report,
+            retention_seconds=approval_retention_seconds,
+        )
+        self._approval = VmPublicationApproval(
+            composition=lambda: self._listings.settlement_composition(),
+            sqlite_client=sqlite_client,
+            republish=self._publish_stored,
+        )
+        # The derivation keys the gate let through to a new listing's
+        # persistence, so no listing is created that the gate did not decide.
+        self._cleared: set[str] = set()
         self._refusals = RefusedCandidates(
             self.report,
             call=self._await,
@@ -193,6 +230,8 @@ class VmPublicationCycle:
             derivation_key=vm_candidate_derivation_key,
             derivation_source=_derivation_source,
             reconciliation_close=self._reconciliation_close,
+            gate=self._gate,
+            approval=self._approval,
         )
         self._projection: Mapping[str, list[dict[str, Any]]] = {}
         self._buckets: Mapping[str, list[dict[str, Any]]] | None = None
@@ -258,6 +297,7 @@ class VmPublicationCycle:
             )
         self._enter_stage("converge")
         await self._converge_registries()
+        await self._gate.prune()
         return self._report()
 
     async def _converge_registries(self) -> None:
@@ -472,6 +512,10 @@ class VmPublicationCycle:
         **_kwargs: Any,
     ) -> dict[str, Any]:
         derived = self._derived[id(listing_resource)]
+        if derived.binding.derivation_key not in self._cleared:
+            raise RuntimeError(
+                "a new listing reached persistence without the publication gate's decision"
+            )
         source = {
             "derivation_key": derived.binding.derivation_key,
             "capacity_backing": derived.binding.capacity_backing,
@@ -514,18 +558,56 @@ class VmPublicationCycle:
             self.report.record("fail", source=_source_of(candidate), reason=str(exc))
             raise
 
+    async def _gate_new_candidate(
+        self, candidate: dict[str, Any], derived: Any
+    ) -> dict[str, Any] | None:
+        """Ask the gate about a candidate no listing holds: ``None`` lets the
+        runner publish it, and a held candidate is skipped, never failed."""
+        key = derived.binding.derivation_key
+        if self._gate.gates:
+            decision = await self._gate.candidate(
+                key,
+                await self._approval.candidate_terms(derived),
+                source=_derivation_source(candidate),
+            )
+            if decision.action is GateAction.HOLD:
+                return {"status": REOPEN_UNCHANGED}
+        self._cleared.add(key)
+        return None
+
+    async def _held_locally(self, record: Mapping[str, Any]) -> bool:
+        """Whether a listing is paused and no registry holds it: its seller
+        withheld it, so only its seller's resume publishes it."""
+        if not record.get("paused"):
+            return False
+        publications = await self._db.load_publications(listing_id=record["listing_id"])
+        return not any(row.get("status") == "published" for row in publications)
+
+    async def _publish_stored(self, listing_id: str) -> dict[str, Any]:
+        """Publish, or reopen, a listing at the terms it stores, unless it is
+        held locally."""
+        stored = await self._db.load_listing(listing_id=listing_id)
+        if await self._held_locally(stored):
+            return {"status": REOPEN_UNCHANGED}
+        publication = await _candidate(self._db, stored)
+        runtime = self._runtime()
+        if stored.get("status") == "open":
+            return await runtime.publish(publication)
+        return await runtime.reopen(publication, reopened_by="reconciliation")
+
     async def _reconcile_existing(
         self, candidate: dict[str, Any], derived: Any
     ) -> dict[str, Any] | None:
-        existing = await self._db.load_listing_binding_by_derivation(
-            derivation_key=derived.binding.derivation_key
+        key = derived.binding.derivation_key
+        existing = await self._db.load_listing_binding_by_derivation(derivation_key=key)
+        stored = (
+            await self._db.load_listing(listing_id=existing.listing_id)
+            if existing is not None
+            else None
         )
-        if existing is None:
-            return None
+        if existing is None or stored is None:
+            return await self._gate_new_candidate(candidate, derived)
         listing_id = existing.listing_id
-        stored = await self._db.load_listing(listing_id=listing_id)
-        if stored is None:
-            return None
         if stored.get("closed_by") == "seller":
             self.report.record(
                 "skip", listing_id=listing_id, reason="closed_by_seller"
@@ -537,12 +619,13 @@ class VmPublicationCycle:
             "rate_structure": derived.rate_structure,
         }
         stored_resource = stored_listing_resource(stored)
+        binding_backing = capacity_backing(existing.capacity_backing)
         comparison = compare_listing(
             stored_resource=stored_resource,
             stored_terms=_terms_of(stored),
             fresh_resource=fresh["listing_resource"],
             fresh_terms=_terms_of(fresh),
-            binding_backing=capacity_backing(existing.capacity_backing),
+            binding_backing=binding_backing,
             source_backing=capacity_backing(candidate.get("capacity_backing")),
         )
         is_open = stored.get("status") == "open"
@@ -578,6 +661,13 @@ class VmPublicationCycle:
         if is_open and comparison.outcome == UNCHANGED:
             return {"status": REOPEN_UNCHANGED}
 
+        if self._gate.gates:
+            decided = await self._gated_listing(
+                candidate, derived, stored, existing, is_open=is_open
+            )
+            if decided is not None:
+                return decided
+
         action = "refresh" if is_open else "reopen"
         self.report.record(
             action,
@@ -593,7 +683,7 @@ class VmPublicationCycle:
             listing_resource=refreshed_listing_resource(
                 stored_resource=stored_resource,
                 fresh_resource=fresh["listing_resource"],
-                binding_backing=capacity_backing(existing.capacity_backing),
+                binding_backing=binding_backing,
             ),
             accepted_escrows=fresh.get("accepted_escrows"),
             settlement_options=fresh.get("settlement_options"),
@@ -603,12 +693,75 @@ class VmPublicationCycle:
             available_until_utc=fresh.get("available_until_utc"),
             rate_structure=derived.rate_structure,
         )
-        refreshed = await self._db.load_listing(listing_id=listing_id)
-        publication = await _candidate(self._db, refreshed)
-        runtime = self._runtime()
+        result = await self._publish_stored(listing_id)
+        if not is_open and result.get("status") != REOPEN_UNCHANGED:
+            await self._gate.reopened(key)
+        return result
+
+    async def _gated_listing(
+        self,
+        candidate: dict[str, Any],
+        derived: Any,
+        stored: dict[str, Any],
+        existing: Any,
+        *,
+        is_open: bool,
+    ) -> dict[str, Any] | None:
+        """Act on the gate's decision for a listing whose terms the cycle would
+        change: ``None`` applies the fresh terms, anything else is the result."""
+        key = derived.binding.derivation_key
+        listing_id = existing.listing_id
+        approved = await self._approval.approved_terms(stored)
+        fresh = await self._approval.candidate_terms(
+            derived,
+            stored=stored,
+            binding_backing=capacity_backing(existing.capacity_backing),
+        )
+        decision = await self._gate.listing(
+            key,
+            listing_id=listing_id,
+            is_open=is_open,
+            approved=approved,
+            fresh=fresh,
+            source=_derivation_source(candidate),
+        )
+        unchanged = {"status": REOPEN_UNCHANGED}
+        if decision.action is GateAction.APPLY:
+            return None
+        if decision.action is GateAction.HOLD:
+            return unchanged
+        if decision.action is GateAction.CLOSE:
+            if is_open:
+                self.report.record(
+                    "close", listing_id=listing_id, reason=decision.reason
+                )
+                if not self.dry_run:
+                    await self._reconciliation_close([listing_id])
+            return unchanged
+        if decision.action is GateAction.NARROW:
+            assert decision.terms is not None
+            self.report.record(
+                "refresh" if is_open else "reopen",
+                listing_id=listing_id,
+                reason="settlement_option_withdrawn",
+                options=list(decision.terms.ruled_out),
+            )
+            if self.dry_run:
+                return unchanged
+            result = await self._approval.write_narrowed(listing_id, decision.terms)
+            if not is_open and result.get("status") != REOPEN_UNCHANGED:
+                await self._gate.reopened(key)
+            return result
+        # KEEP: the approved terms stay; a listing reconciliation closed reopens at them.
         if is_open:
-            return await runtime.publish(publication)
-        return await runtime.reopen(publication, reopened_by="reconciliation")
+            return unchanged
+        self.report.record("reopen", listing_id=listing_id, reason="approved_terms")
+        if self.dry_run:
+            return unchanged
+        result = await self._publish_stored(listing_id)
+        if result.get("status") != REOPEN_UNCHANGED:
+            await self._gate.reopened(key)
+        return result
 
     def _runtime(self) -> Any:
         return build_publication_runtime(
@@ -646,6 +799,8 @@ async def run_publication_cycle_once(
         admissibility_default=container.resolved_admissibility_default,
         enter_stage=enter_stage,
         derivation=container.resolved_site_derivation_log,
+        approval_mode=publication_approval_mode(),
+        approval_retention_seconds=publication_approval_retention_seconds(),
     )
     return await cycle.run()
 

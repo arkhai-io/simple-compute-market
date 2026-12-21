@@ -218,7 +218,7 @@ approval", "A cycle never publishes a paused VM listing no registry holds", and 
 operator-mode scenarios of the modified requirements). Touches
 `domains/vms/listings` and `domains/vms/storefront`.
 
-- [ ] 2.1 Read `[capacity].publication_approval` (absent: `automatic`) and
+- [x] 2.1 Read `[capacity].publication_approval` (absent: `automatic`) and
   `[capacity].publication_approval_retention_seconds` (absent: no limit) beside
   `publication_interval_seconds` in
   `domains/vms/storefront/src/market_storefront/services/publication_loop.py`, and refuse
@@ -230,12 +230,28 @@ operator-mode scenarios of the modified requirements). Touches
   `domains/vms/storefront/tests/integration/test_publishable_startup.py` and
   `test_lifecycle_status.py`: no key reports `automatic`, `"manual"` and a retention of
   zero each refuse startup naming the key.
-- [ ] 2.2 Append the kit's migration to the VM chain
+  - Done: `publication_approval_mode` and `publication_approval_retention_seconds` in
+    `utils/config.py` (the refusal names the key, as `site_projection_poll_interval`'s
+    does), read per cycle by `run_publication_cycle_once` beside
+    `publication_interval_seconds`'s sibling readers, and reported in system status as
+    `publication_approval` (`VmSystemStatusResponse`; the typed client's status model
+    does not declare it yet, so the test reads it from the response's extra members). The startup refusal
+    is `_approval_problems` under the "cannot publish" heading. Application integration
+    (`test_publishable_startup.py`: `"manual"`, a retention of zero and of 1.5 each
+    refuse startup naming the key; `test_lifecycle_status.py`, through the typed client: no key
+    reports `automatic`, `operator` reports `operator`): passed.
+- [x] 2.2 Append the kit's migration to the VM chain
   (`domains/vms/storefront/src/market_storefront/utils/migrations.py`) (D3). Verify with
   `domains/vms/storefront/tests/integration/test_migration_chain.py`: a fresh database
   and the floor database `domains/vms/storefront/tests/floor_database.py` builds both
   reach the head with both tables, and a database's published listings are untouched.
-- [ ] 2.3 Build VM's identity-and-terms document in
+  - Done: the kit's `PUBLICATION_APPROVALS` appended after the chain's head. Library
+    integration (`test_migration_chain.py`): a fresh database and the floor database
+    reach the head with both tables, empty, columns as D3 shows them, nothing
+    backfilled; the chain tests' own fresh-versus-adopted comparison passes. The floor
+    fixture holds no listing, so "published listings untouched" is shown only by the
+    migration creating tables and nothing else.
+- [x] 2.3 Build VM's identity-and-terms document in
   `domains/vms/listings/src/arkhai_vms_listings/listing_comparison.py` from its
   `IDENTITY_FIELDS`, `TERM_RESOURCE_FIELDS` and `TERM_LISTING_FIELDS`, so the comparison
   and the document name one set of fields (D2), and the VM hook in
@@ -254,7 +270,28 @@ operator-mode scenarios of the modified requirements). Touches
   `domains/vms/storefront/tests/unit/test_publication_approval_hook.py` (classification
   with one unknown and one ruled-out mechanism, a withdrawn rate treatment, an unread
   registry).
-- [ ] 2.4 Call the gate from VM's cycle (`services/publication_loop.py`):
+  - Done: `terms_fields` in `listing_comparison.py` (so `arkhai-vms-listings` is
+    0.12.0 and the storefront's pin is `>=0.12.0`), and `VmPublicationApproval` in
+    `services/publication_approval.py`: `candidate_terms` (a fresh derivation, held for
+    an unknown mechanism or an unread registry), `approved_terms` (each stored option
+    classified, the narrowed terms and the `NarrowedWrite` the kit hands back), and
+    `write_narrowed` (write, then republish). The document of a published listing's
+    fresh terms is built from `refreshed_listing_resource`, as the handoff said. The
+    hook reads the composition through the listing service
+    (`ListingService.settlement_composition`) so one provider serves derivation and
+    approval. Unit (`test_listing_comparison.py`: the document holds exactly the
+    comparison's fields, `rate_structure` among them; a principal rotation leaves the
+    digest unchanged; `test_publication_approval_hook.py`, 11 tests: one unknown and
+    one ruled-out mechanism, a mechanism not composed, no option left, an Alkahest
+    escrow withdrawn with its demands, a rate treatment withdrawn while its mechanism
+    is ready and beside an unknown one, an unread registry holding only options that
+    carry a dispute authority and only while the setting is on, the narrowed write):
+    passed. An option "carries a dispute authority" when its terms hold a `dispute`
+    object (`_carries_dispute_authority`); Alkahest's escrows carry none.
+  - Outside the plan: the harness's `SettlementCompositionDouble` gained `disputes`
+    and reports an Alkahest blocker in `readiness()` as it already did in
+    `publication_artifacts`, and the cycle report fixture admits `awaiting_approval`.
+- [x] 2.4 Call the gate from VM's cycle (`services/publication_loop.py`):
   `_publish_listing` before `_persist_new` persists a candidate no listing holds;
   `_reconcile_existing` after `compare_listing` and before it writes fresh terms,
   refreshes or reopens; and the refusal path, by giving `RefusedCandidates` the hook
@@ -277,7 +314,43 @@ operator-mode scenarios of the modified requirements). Touches
   candidate with an unknown mechanism is held; an unbuildable candidate is held and no
   approval is consumed; automatic mode publishes as before; and prune follows the
   retention rule at a cycle's end.
-- [ ] 2.5 Refresh a paused VM listing no registry holds locally in `_reconcile_existing`,
+  - Done: `VmPublicationCycle` builds the gate and the hook from `approval_mode`,
+    `approval_store` and `approval_retention_seconds` (read in
+    `run_publication_cycle_once`) and passes both to `RefusedCandidates`. The new-
+    candidate gate is called from `_reconcile_existing`'s no-listing branch, which the
+    runner calls before `_publish_listing`: a held candidate answers
+    `REOPEN_UNCHANGED`, so it is skipped rather than failed, and `_publish_listing`
+    refuses a key the gate did not clear. A listing's gate (`_gated_listing`) runs
+    for every outcome but an open listing's `unchanged`, so a backing disclosure and
+    a reconciliation-closed reopen at unchanged terms go through it and pass without
+    approval. `KEEP` on a closed listing reopens at stored terms; `NARROW` writes the
+    narrowed terms and republishes or reopens; `CLOSE` closes through reconciliation;
+    `gate.reopened` is awaited only when a reopen acted, so a listing held locally
+    keeps its `closed` mark. The gate's prune runs after convergence in a cycle that is
+    not a preview. Library integration (`test_publication_approval.py`, 18 tests over
+    the cycle's world through the typed client): a new candidate awaits and publishes
+    once, repeated and after a restart; a preview of a new candidate records nothing (a
+    preview of a listing's change and a preview's prune are the kit's unit tests'); an
+    approval of terms that then changed publishes nothing (the stale and the racing
+    approval are one case here, since the cycle's check is the same); a price change
+    keeps the approved price until its digest is approved; a withdrawn source closes
+    without approval; a listing without disclosed backing is refreshed without
+    approval; a closed listing reopens at unchanged terms, and at its approved terms
+    though its source's changed; another pool's listing is maintained while a candidate
+    awaits; a ruled-out option closes its listing and its return needs a fresh approval
+    even of the digest approved before; an unknown mechanism holds a pending change
+    with no awaiting entry, and a new candidate with one is refused, offered no
+    approval; an unbuildable candidate is refused as `no_settlement_option` and records
+    no approval; automatic mode publishes and records nothing; prune follows the
+    retention rule in its three cases. An approval is recorded through the store at the
+    digest an `awaiting_approval` entry reports, as the approve route will record it.
+    Not covered at this level, covered by the hook's unit tests instead: a listing with
+    one unknown and one ruled-out mechanism, a withdrawn rate treatment, and an unread
+    registry (the harness's single-mechanism double narrows a listing to none); the
+    delta's override and shape-edit scenarios, which reach the gate through the same
+    comparison outcomes as a rate change (`terms_differ`) or a close (`identity_differs`,
+    a new key).
+- [x] 2.5 Refresh a paused VM listing no registry holds locally in `_reconcile_existing`,
   in either mode, whether its seller created it paused
   (`services/listing_service.py`) or the carry-over bound it
   (`services/listing_identity_carryover.py`): its refreshed or narrowed terms are written
@@ -288,14 +361,37 @@ operator-mode scenarios of the modified requirements). Touches
   are refreshed before its resume" in both modes, and the carried paused and seller-closed
   successors published at their carried terms only on the seller's resume or reopen, a
   changed term of either awaiting approval.
-- [ ] 2.6 Make a seller's reopen of a listing they closed reopen it at its stored,
+  - Done: `_held_locally` (paused, and no `publications` row `published`) and
+    `_publish_stored` in `publication_loop.py`: a refresh, a narrowed write and a
+    reopen write the listing and tell no registry while it is held locally, in either
+    mode; the seller's resume publishes its stored terms. Library integration
+    (`test_publication_approval.py`): in both modes, a listing created paused is
+    refreshed before its resume and published at its refreshed terms, and a carried
+    paused successor publishes only on its seller's resume, at its carried terms; in
+    `operator` mode, a carried successor whose term changed publishes its carried
+    terms on the resume and awaits approval of the change, and a carried seller-closed
+    successor is left alone by every cycle and reopens on its seller's reopen at its
+    stored terms, the change then reported.
+    The listings are put in the carried state by direct setup (paused, no publication
+    row; closed by the seller through the client): the carry-over's own binding is
+    `test_listing_identity_carryover.py`'s and `test_publication_loop.py`'s upgrade
+    test, and the creation of a paused listing is `test_listings_api.py`'s. The
+    refresh test was shown to fail with `_held_locally` made always false (by hand;
+    `test-before` cannot build the round's base here).
+- [x] 2.6 Make a seller's reopen of a listing they closed reopen it at its stored,
   approved terms in operator mode (`reopen_order` in `services/publication_service.py`,
   `resume_listing` in `controllers/listings_controller.py`), leaving a pending change to
   the next cycle's report; a seller's create publishes as today in either mode (D8).
   Verify with application-integration tests through the storefront client in
   `domains/vms/storefront/tests/integration/test_listings_api.py`: "A seller reopens a
   listing whose terms changed", and a seller's create in operator mode publishing at once.
-- [ ] 2.7 Verification point: `make -C domains/vms/storefront test` and the VM listings
+  - Done: no code change; `resume_listing` already reopens from the stored row through
+    `reopen_order`. Application integration through the typed client
+    (`test_publication_approval.py`: "A seller reopens a listing whose terms changed",
+    and a seller's create in operator mode publishing at once with no approval
+    recorded), run in the cycle's world rather than `test_listings_api.py`'s, whose
+    fixtures mock the registries a publish needs.
+- [x] 2.7 Verification point: `make -C domains/vms/storefront test` and the VM listings
   package's tests pass (unit, library integration over the cycle, application
   integration for the seller's routes), and `change-workflow run pre-commit` reports no
   failure.
@@ -304,7 +400,37 @@ operator-mode scenarios of the modified requirements). Touches
   section keeps, a paused listing's local refresh aside; no end-to-end scenario runs
   operator mode, and none is owed, since D14 proves it at application integration with
   the in-process registry and site doubles.
-- Handoff, read before 2.1 (nothing in this section is implemented yet):
+  - Done: `make -C domains/vms/storefront test-unit test-integration` (1185 unit and
+    801 integration passed; the VM listings package has no tests of its own, its
+    comparison is tested in the storefront's unit tests), and `change-workflow run
+    pre-commit --base origin/dev` ran every hook on the tree: the relock,
+    `check-packaging`, every suite (`make test`) and the repository's checks passed,
+    but for citations, which this sandbox runs under `/bin/sh` and which passes run
+    as `make check-citations CHANGE_WORKFLOW_PYTHON=<the engine's interpreter>`.
+    End-to-end scenarios: confirmed, none runs operator mode, and none is owed;
+    `e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry` and
+    `storefront` run VM publication in `automatic` mode, whose only change is a paused
+    listing no registry holds being refreshed locally. No `Owed by validation:` lines.
+  - Handoff to section 3: the gate and hook are built per cycle in `VmPublicationCycle`
+    (`_gate`, `_approval`); an approval is recorded through
+    `SQLitePublicationApprovalStore(db_path)`, and the cycle reads the mode and
+    retention in `run_publication_cycle_once`. The approve route's derivation hook
+    needs each site's derived candidates, listings and holds: the cycle already
+    records an `awaiting_approval` entry (with `terms_digest` or `approved_digest` and
+    `pending_digest`) and `hold` entries per site in its report, and the hold reasons
+    `settlement_mechanism_unknown` and `dispute_authorities_unread`. A preview of a
+    listing's change reports its entry through the gate in `dry_run` with no epoch
+    raised. The typed client's status model does not declare `publication_approval`
+    (read from `extra`). Bare metal (section 4) can follow `publication_approval.py`'s
+    shape: `candidate_terms`, `approved_terms`, `write_narrowed`, a held-locally
+    rule only for VM.
+  - Outside the plan: the cycle report fixture
+    (`tests/fixtures/publication_cycle.py`) admits `awaiting_approval`, which the
+    `publish` command's report parsing (section 3) must handle; the harness's
+    composition double gained `disputes` and a readiness that reports its Alkahest
+    blocker; `ListingService.settlement_composition` is a new public accessor.
+    `arkhai-vms-listings` is 0.12.0 and the storefront's pin `>=0.12.0`.
+- Handoff, written before 2.1 from the VM code read (kept as the plan's reasoning; the notes above say what was built):
   - A seller's reopen already reopens at stored terms: `resume_listing` calls
     `reopen_order`, which builds the publication from the stored row through
     `_candidate` and derives nothing, so 2.6 may need tests only.

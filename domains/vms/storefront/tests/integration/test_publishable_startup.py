@@ -109,6 +109,18 @@ _CASES = {
         ),
         [CANNOT_PUBLISH_HEADING, "site 'default' is bound to 2 service peers"],
     ),
+    "a publication approval mode other than the two": (
+        {"capacity.publication_approval": "manual"},
+        [CANNOT_PUBLISH_HEADING, "[capacity.publication_approval]", "'manual'"],
+    ),
+    "a retention of zero": (
+        {"capacity.publication_approval_retention_seconds": 0},
+        [CANNOT_PUBLISH_HEADING, "[capacity.publication_approval_retention_seconds]"],
+    ),
+    "a retention that is not a whole number": (
+        {"capacity.publication_approval_retention_seconds": 1.5},
+        [CANNOT_PUBLISH_HEADING, "[capacity.publication_approval_retention_seconds]"],
+    ),
     "the renamed servicing interval": (
         {"claims_sweep_interval": 30},
         [

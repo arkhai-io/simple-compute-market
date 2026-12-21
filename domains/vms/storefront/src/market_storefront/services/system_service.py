@@ -30,6 +30,7 @@ from market_storefront.utils.config import (
     AGENT_ID,
     CHAINS,
     get_evm_wallet_address,
+    publication_approval_mode,
     settings,
 )
 
@@ -309,6 +310,10 @@ class SystemService:
                 )
             except Exception:
                 result["publication_derivation"] = None
+            try:
+                result["publication_approval"] = publication_approval_mode().value
+            except Exception:
+                result["publication_approval"] = None
             try:
                 result["listing_identity_carryover"] = (
                     self._listing_identity_carryover_provider()

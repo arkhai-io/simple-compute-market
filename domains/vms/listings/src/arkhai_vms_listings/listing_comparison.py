@@ -135,6 +135,19 @@ def compare_listing(
     return ListingComparison(UNCHANGED)
 
 
+def terms_fields(
+    resource: Mapping[str, Any], terms: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The listing's identity and terms of sale as one flat mapping: exactly the
+    fields :func:`compare_listing` compares, so what a publication approval
+    binds and what a refresh calls a change are one set. Capacity backing and
+    the principal publishing are in neither."""
+    return {
+        **{name: resource.get(name) for name in (*IDENTITY_FIELDS, *TERM_RESOURCE_FIELDS)},
+        **{name: terms.get(name) for name in TERM_LISTING_FIELDS},
+    }
+
+
 def refreshed_listing_resource(
     *,
     stored_resource: Mapping[str, Any],
@@ -173,4 +186,5 @@ __all__ = [
     "ListingComparison",
     "compare_listing",
     "refreshed_listing_resource",
+    "terms_fields",
 ]

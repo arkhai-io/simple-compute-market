@@ -29,7 +29,7 @@ from market_deal_servicing.evidence import transaction
 
 import market_storefront.container as container
 from market_storefront import lifecycle, lifecycle_steps, startup
-from tests._settings_overrides import settings_overrides
+from tests._settings_overrides import replaced_setting, settings_overrides
 from tests.integration.test_rate_delivery import accepted_recurring_deal, approve
 from tests.publication_app import SITE, publication_app
 from tests.recurring_world import recurring_world, settlement
@@ -325,3 +325,13 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
     assert ready["ready"] is True
     assert ready["blockers"] == []
     assert ready["public_details"]["chain_probe"]["anvil"]["result"] == "reachable"
+
+
+async def test_system_status_reports_the_publication_approval_mode_in_force(world):
+    """With no key the mode is `automatic`; `operator` once the storefront sets it."""
+    assert (await world.client.get_system_status()).extra["publication_approval"] == "automatic"
+
+    with replaced_setting("capacity.publication_approval", "operator"):
+        operator = await world.client.get_system_status()
+
+    assert operator.extra["publication_approval"] == "operator"

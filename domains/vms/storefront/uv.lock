@@ -956,7 +956,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-listings"
-version = "0.11.1"
+version = "0.12.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-alkahest" },
@@ -967,7 +967,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_vms_listings-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_vms_listings-0.12.0-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]
@@ -1140,7 +1140,7 @@ requires-dist = [
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
     { name = "arkhai-kit-storefront", specifier = "==0.13.2" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
-    { name = "arkhai-vms-listings", extras = ["overrides"], specifier = ">=0.11.0" },
+    { name = "arkhai-vms-listings", extras = ["overrides"], specifier = ">=0.12.0" },
     { name = "arkhai-vms-negotiation", specifier = ">=0.7.0" },
     { name = "arkhai-vms-settlement", specifier = ">=0.5.0" },
     { name = "codespell", marker = "extra == 'lint'", specifier = ">=2.2.0,<3.0.0" },

@@ -45,6 +45,7 @@ from core_storefront.service_peers import ServicePeerTrust
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from market_policy.identity import Identity as PolicyIdentity
 from market_settlement_runtime.rate_servicing import RateServicing
+from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_settlement_runtime import (
     MechanismReadiness,
     ReadinessBlocker,
@@ -217,6 +218,8 @@ class SettlementCompositionDouble:
 
     def __init__(self, mechanism_fulfillment: Mapping[str, bool]) -> None:
         self.rate_servicing = RateServicing()
+        # Every registry read: none unread, so no dispute authority is withheld.
+        self.disputes = RegistryDisputePolicy.from_document({})
         self.rate_term_projections = {}
         self.configuration_registry = build_storefront_settlement_registry()
         self.settlement_config = self.configuration_registry.resolve(
@@ -284,8 +287,27 @@ class SettlementCompositionDouble:
         }
         if container.resolved_alkahest_chain_probe is not None:
             resources["chain_probe"] = container.resolved_alkahest_chain_probe
-        return await self.configuration_registry.ordered_readiness(
+        statuses = await self.configuration_registry.ordered_readiness(
             self.settlement_config, role="seller", resources=resources
+        )
+        blockers = self.alkahest_blockers or (
+            (self.alkahest_blocker,) if self.alkahest_blocker is not None else ()
+        )
+        if not blockers:
+            return statuses
+        # The blocker a test sets is what publication reports, so readiness
+        # reports it too.
+        return tuple(
+            MechanismReadiness(
+                mechanism=status.mechanism,
+                configured=True,
+                enabled=True,
+                ready=False,
+                blockers=blockers,
+            )
+            if status.mechanism == "alkahest.v1"
+            else status
+            for status in statuses
         )
 
     async def publication_artifacts(self, resources, clauses=None):

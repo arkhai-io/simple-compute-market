@@ -8,11 +8,16 @@ from arkhai_vms_listings.listing_comparison import (
     BACKING_DISAGREES,
     BACKING_UNDISCLOSED,
     IDENTITY_DIFFERS,
+    IDENTITY_FIELDS,
+    TERM_LISTING_FIELDS,
+    TERM_RESOURCE_FIELDS,
     TERMS_DIFFER,
     UNCHANGED,
     compare_listing,
     refreshed_listing_resource,
+    terms_fields,
 )
+from market_capacity_publication import TermsDocument
 
 _RESOURCE = {
     "offering_mode": "vm",
@@ -138,3 +143,33 @@ def test_a_listing_becoming_flat_priced_is_a_term_change():
     )
 
     assert comparison.outcome == TERMS_DIFFER
+
+
+def test_a_terms_document_holds_exactly_the_fields_the_comparison_names():
+    fields = terms_fields(
+        {**_RESOURCE, "asking_rate": {"amount": "1"}},
+        {**_TERMS, "rate_structure": {"gpu": "2"}},
+    )
+
+    assert set(fields) == {*IDENTITY_FIELDS, *TERM_RESOURCE_FIELDS, *TERM_LISTING_FIELDS}
+    assert "rate_structure" in fields
+    assert "capacity_backing" not in fields
+
+
+def test_a_principal_rotation_leaves_the_terms_digest_unchanged():
+    rotated = {**_RESOURCE, "publisher_principal": "new-principal"}
+
+    assert (
+        TermsDocument.of(terms_fields(_RESOURCE, _TERMS)).digest
+        == TermsDocument.of(terms_fields(rotated, _TERMS)).digest
+    )
+
+
+def test_a_digest_moves_exactly_where_the_comparison_reports_a_term():
+    changed = {**_TERMS, "max_duration_seconds": 7200}
+
+    assert _compare(fresh_terms=changed).outcome == TERMS_DIFFER
+    assert (
+        TermsDocument.of(terms_fields(_RESOURCE, _TERMS)).digest
+        != TermsDocument.of(terms_fields(_RESOURCE, changed)).digest
+    )

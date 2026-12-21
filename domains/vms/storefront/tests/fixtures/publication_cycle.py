@@ -25,6 +25,7 @@ ACTIONS = frozenset(
         "report",
         "skip",
         "converge",
+        "awaiting_approval",
         "fail",
     }
 )

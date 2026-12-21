@@ -16,6 +16,8 @@ from core_storefront.models.system_models import SystemStatusResponse
 class VmSystemStatusResponse(SystemStatusResponse):
     """``GET /api/v1/system/status`` for the VM storefront."""
 
+    #: `[capacity].publication_approval` in force: `automatic` or `operator`.
+    publication_approval: str | None = None
     #: Which listings bound before shapes carried a seller's close or pause,
     #: and to which shape-bearing successor.
     listing_identity_carryover: dict[str, Any] | None = None

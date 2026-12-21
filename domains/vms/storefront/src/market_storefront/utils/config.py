@@ -40,6 +40,7 @@ from market_alkahest import (
     retired_address_book_refusal,
     wallet_account_address,
 )
+from market_capacity_publication import PublicationApprovalMode
 from market_config.config_loader import (  # type: ignore[import-not-found]
     ChainConfig,
     chains_from_config,
@@ -442,6 +443,42 @@ def configured_capacity_sites(source: Dynaconf | None = None) -> dict[str, str]:
             raise RuntimeError(f"[capacity.sites.{site_id}] {reason}")
         sites[site_id] = url
     return sites
+
+
+def publication_approval_mode(source: Dynaconf | None = None) -> PublicationApprovalMode:
+    """`[capacity].publication_approval`: `automatic` unless stated, or `operator`.
+
+    Any other value is refused by key rather than defaulted, so a misspelled
+    mode never silently publishes without the approval it was meant to require.
+    """
+
+    active = settings if source is None else source
+    stated = active.get("capacity.publication_approval")
+    if stated is None:
+        return PublicationApprovalMode.AUTOMATIC
+    try:
+        return PublicationApprovalMode(stated)
+    except ValueError:
+        modes = ", ".join(repr(mode.value) for mode in PublicationApprovalMode)
+        raise ValueError(
+            f"[capacity.publication_approval] must be one of {modes}, not {stated!r}"
+        ) from None
+
+
+def publication_approval_retention_seconds(source: Dynaconf | None = None) -> int | None:
+    """`[capacity].publication_approval_retention_seconds`: a positive whole
+    number of seconds, or `None`, which keeps every recorded approval."""
+
+    active = settings if source is None else source
+    stated = active.get("capacity.publication_approval_retention_seconds")
+    if stated is None:
+        return None
+    if isinstance(stated, bool) or not isinstance(stated, int) or stated <= 0:
+        raise ValueError(
+            "[capacity.publication_approval_retention_seconds] must be a positive "
+            f"whole number of seconds, not {stated!r}"
+        )
+    return stated
 
 
 #: The site-projection poller's interval when `[capacity].poll_interval` is unset.
