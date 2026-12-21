@@ -35,7 +35,7 @@ import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
-from market_core import RegistryDescriptor
+from market_core import RegistryDescriptor, format_utc_instant
 from market_identity import Ed25519Signer, principal_text
 from registry_client import RegistryClient
 from sqlalchemy import create_engine, event, text
@@ -377,6 +377,33 @@ async def test_the_administrator_key_then_the_form_then_the_authority_each_befor
     }
 
 
+@pytest.mark.parametrize("route", ["issuance", "manual"])
+async def test_a_body_that_is_not_json_is_refused_422_before_the_administrator_key(
+    client, authority, no_database_work, route
+):
+    """The framework parses a JSON body before any dependency runs, so a body
+    that is not JSON is refused 422 whether or not the administrator key is
+    sent; the same request with a JSON body, and no key, is refused 401."""
+    unparsable = {"content": b"{not json", "headers": {"content-type": "application/json"}}
+
+    async def send(**request):
+        if route == "issuance":
+            return await client.put(
+                _issuance("case-order-02"),
+                headers={**_headers(authority, admin=None), **request.pop("headers", {})},
+                **request,
+            )
+        return await client.post(
+            "/admin/api-keys", headers=request.pop("headers", {}), **request
+        )
+
+    without_key = await send(**unparsable)
+    with_json = await send(json={"name": "storefront-a"})
+
+    assert without_key.status_code == 422
+    assert with_json.status_code == 401
+
+
 @pytest.mark.parametrize(
     "stated",
     [
@@ -446,6 +473,27 @@ def clock():
     injected_time.install(installed)
     yield installed
     injected_time.install(before)
+
+
+async def test_an_answers_instants_are_canonical_utc_text(
+    client, authority, clock
+):
+    clock.set(1_797_000_000)
+    instant = datetime.fromtimestamp(clock.now(), timezone.utc)
+
+    minted = (
+        await client.put(
+            _issuance("case-instant-01"), json=WRITE, headers=_headers(authority)
+        )
+    ).json()
+    withdrawn = (
+        await client.delete(_issuance("case-instant-01"), headers=_headers(authority))
+    ).json()
+
+    assert minted["created_at"] == format_utc_instant(instant)
+    assert minted["created_at"].endswith("Z")
+    assert withdrawn["withdrawn_at"] == format_utc_instant(instant)
+    assert "+00:00" not in minted["created_at"] + withdrawn["withdrawn_at"]
 
 
 async def test_a_withdrawal_reports_the_key_minted_and_leaves_it_usable(

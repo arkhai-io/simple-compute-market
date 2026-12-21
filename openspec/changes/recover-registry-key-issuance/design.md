@@ -159,6 +159,14 @@ stays: a registry built before this change ignores the header, so a `DELETE` mis
 to such a registry that accepts the same administrator key would revoke there. It
 serves no issuance routes, so the `PUT` and the withdrawal are refused there before
 any handler runs; R5's credential rule is the exact-key revoke's only guard against it.
+A second limit: the registry's authority principal comes from its configured signing
+credential, so replacing that credential changes it, and every open issuance's repeat,
+withdrawal and authority-stating revoke is then refused `412 authority_mismatch`
+naming the new principal. A caller re-verifies the new descriptor before it rebinds an
+issuance. One that lost its 201 is recovered by the operator, who lists the keys and
+revokes the orphan through the manual routes, which are unchanged; an operator
+replacing the credential has callers withdraw or retire their open issuances first
+where it can. The registry honours no former principal.
 
 The registry cannot see a caller's approval or its configuration; it states the
 behaviour that makes R1 to R5 sufficient, and the rules are stated for callers where
@@ -174,12 +182,12 @@ has no secret field:
 PUT /admin/api-keys/issuances/setup-7f3c9a2e-01   → 201 Created
 {"registry_authority": "ed25519:<synthetic>", "issuance_id": "setup-7f3c9a2e-01", "id": 42,
  "name": "storefront-acme-eu", "scope": "write",
- "created_at": "2026-12-17T16:50:02+00:00", "revoked_at": null, "key": "<43 characters>"}
+ "created_at": "2026-12-17T16:50:02Z", "revoked_at": null, "key": "<43 characters>"}
 
 PUT /admin/api-keys/issuances/setup-7f3c9a2e-01   → 200 OK
 {"registry_authority": "ed25519:<synthetic>", "issuance_id": "setup-7f3c9a2e-01", "id": 42,
  "name": "storefront-acme-eu", "scope": "write",
- "created_at": "2026-12-17T16:50:02+00:00", "revoked_at": "2026-12-17T17:05:11+00:00"}
+ "created_at": "2026-12-17T16:50:02Z", "revoked_at": "2026-12-17T17:05:11Z"}
 ```
 
 The status says whether the caller holds the only copy of the secret; the receipt
@@ -256,8 +264,13 @@ withdrawal serializes the same way. Each engine serializes with the lock it supp
   database's write lock and then reads the committed record; it never reaches a
   unique violation, nor shares another request's transaction.
 
-A lock wait that exceeds its bound — SQLite's busy timeout, or a lock timeout on
-PostgreSQL — rolls back only its own transaction and is answered
+The issuance engine's pool holds at most five connections on either engine, with no
+overflow, and a request that finds none within the same bound is answered as a lock
+wait that expires is; a replica's recovery requests never hold more than five
+connections, beside the application's own pool.
+
+A lock wait that exceeds its bound — SQLite's busy timeout, a lock timeout on
+PostgreSQL, or the wait for a pooled connection — rolls back only its own transaction and is answered
 `503 {"code": "issuance_busy", "detail": …, "issuance_id": …}` with `Retry-After`. The
 caller treats it as an uncertain outcome for that issuance id, as it treats a lost
 reply: it resolves it only by repeating the same request under the same id (R1, R4),
@@ -345,11 +358,12 @@ sent only while the caller's approval holds. An atomic replace was rejected: it 
 give revocation a second path.
 
 The revocation time a caller reads back is definitive: once set, it never changes
-(09 F5). `revoke_api_key` writes it through one conditional update,
+(09 F5). The route revokes through the issuance service, whose write,
+`set_revocation_time`, is one conditional update,
 `UPDATE api_keys SET revoked_at = :now WHERE id = :id AND revoked_at IS NULL`; only the
 request whose update changed the row logs the revocation, and one whose update
-changed none answers 204 when the key exists and 404 when it does not. The function
-keeps its signature, so its existing callers are unchanged, and the route keeps its
+changed none answers 204 when the key exists and 404 when it does not. No other path
+revokes a key, and the route keeps its
 minimal answers, a bodyless 204 or a 404, beside the precondition's 412 (D1) and the
 busy answer below.
 
@@ -401,13 +415,13 @@ later withdrawn still answers its 200 receipt, as the repeat is recognised first
 ```http
 DELETE /admin/api-keys/issuances/setup-7f3c9a2e-01   → 200   (nothing was minted)
 {"registry_authority": "ed25519:<synthetic>", "issuance_id": "setup-7f3c9a2e-01",
- "withdrawn_at": "2026-12-17T17:20:00+00:00", "key": null}
+ "withdrawn_at": "2026-12-17T17:20:00Z", "key": null}
 
 DELETE /admin/api-keys/issuances/setup-7f3c9a2e-02   → 200   (a key was minted)
 {"registry_authority": "ed25519:<synthetic>", "issuance_id": "setup-7f3c9a2e-02",
- "withdrawn_at": "2026-12-17T17:20:00+00:00",
+ "withdrawn_at": "2026-12-17T17:20:00Z",
  "key": {"id": 43, "name": "storefront-acme-eu", "scope": "write",
-         "created_at": "2026-12-17T16:58:40+00:00", "revoked_at": null}}
+         "created_at": "2026-12-17T16:58:40Z", "revoked_at": null}}
 ```
 
 A caller whose approval lapsed thus reaches a certain answer without a `PUT`, and
@@ -493,7 +507,9 @@ never equality
 ([`contract-fixtures.md`](../../../docs/guidance/engineering/contract-fixtures.md)).
 Tests on the real wire hold that no repeat answer carries a secret field, and cover
 the unauthorized statuses, the authority precondition's order — 401, then 422, then
-412, before any database work — and its cross-registry refusal on all three
+412, before any database work, a body that is not JSON being refused 422 before the
+administrator key is checked, as the framework parses a JSON body ahead of its
+dependencies — and its cross-registry refusal on all three
 operations, and the malformed and busy answers; the busy answers, which no sequential
 step produces, are D5's and D11's paused-writer tests over HTTP.
 

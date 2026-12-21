@@ -45,7 +45,7 @@ from typing import TypeVar
 import injected_time
 from psycopg2 import errors as postgres_errors
 from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from core_registry.db.models import ApiKey, ApiKeyIssuance
@@ -122,8 +122,9 @@ class KeyIssuanceRefused(Exception):
 
 
 class LockWaitExpired(Exception):
-    """The operation waited beyond its bound for another's lock; its own
-    transaction rolled back, so it wrote nothing."""
+    """The operation waited beyond its bound for another's lock, or for a
+    connection of the issuance pool; its own transaction rolled back or never
+    began, so it wrote nothing."""
 
 
 def lock_wait_expired(error: OperationalError) -> bool:
@@ -326,6 +327,8 @@ class KeyIssuance:
                 if lock_wait_expired(error):
                     raise LockWaitExpired() from error
                 raise
+            except PoolTimeout as error:
+                raise LockWaitExpired() from error
         raise AssertionError("unreachable")
 
     def _find(self, issuance_id: str) -> tuple[ApiKeyIssuance, ApiKey | None] | None:

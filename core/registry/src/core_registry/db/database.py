@@ -27,6 +27,7 @@ from core_registry.db.models import Base
 __all__ = [
     "Base",
     "ISSUANCE_LOCK_WAIT_SECONDS",
+    "ISSUANCE_POOL_SIZE",
     "SessionLocal",
     "close_issuance_database",
     "engine",
@@ -67,7 +68,12 @@ ISSUANCE_LOCK_WAIT_SECONDS = 5.0
 before it rolls back and is answered busy: SQLite's busy timeout, PostgreSQL's
 ``lock_timeout``. One mint or revocation holds the lock for a few statements, so a wait this
 long means the database is stalled, and the caller, told the outcome is
-uncertain, repeats the same request rather than holding its connection."""
+uncertain, repeats the same request rather than holding its connection. The
+wait for a pooled connection is bounded by the same figure."""
+
+ISSUANCE_POOL_SIZE = 5
+"""The connections the issuance engine holds at most, with no overflow: beside
+the application's own pool, a replica's recovery requests never hold more."""
 
 
 def issuance_engine(
@@ -75,7 +81,8 @@ def issuance_engine(
 ) -> Engine:
     """An engine on the registry's database whose every transaction holds the
     lock that serializes key issuance and the exact-key revoke, waiting at most
-    ``lock_wait_seconds``.
+    ``lock_wait_seconds``. A session waits at most as long for a connection of
+    the engine's pool of :data:`ISSUANCE_POOL_SIZE`.
 
     On SQLite each session takes a connection of its own to the database file,
     never the application's shared one, and opens its transaction with
@@ -95,7 +102,12 @@ def issuance_engine(
 
     url = make_url(database_url)
     if url.get_backend_name() != "sqlite":
-        made = create_engine(url)
+        made = create_engine(
+            url,
+            pool_size=ISSUANCE_POOL_SIZE,
+            max_overflow=0,
+            pool_timeout=lock_wait_seconds,
+        )
         timeout_ms = round(lock_wait_seconds * 1000)
 
         @event.listens_for(made, "begin")
@@ -108,6 +120,9 @@ def issuance_engine(
         url,
         connect_args={"check_same_thread": False, "timeout": lock_wait_seconds},
         poolclass=QueuePool,
+        pool_size=ISSUANCE_POOL_SIZE,
+        max_overflow=0,
+        pool_timeout=lock_wait_seconds,
     )
 
     @event.listens_for(made, "connect")

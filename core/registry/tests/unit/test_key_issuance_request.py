@@ -7,10 +7,16 @@ malformed request per refusal.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from core_registry.api.key_issuance_routes import ApiKeyIssuanceRequest, IssuanceId
+from core_registry.api.key_issuance_routes import (
+    ApiKeyIssuanceRequest,
+    IssuanceId,
+    _instant,
+)
 
 ISSUANCE_ID = TypeAdapter(IssuanceId)
 
@@ -87,3 +93,15 @@ def test_a_bounded_path_safe_issuance_id_is_admitted(issuance_id: str) -> None:
 def test_any_other_issuance_id_is_refused(issuance_id: str) -> None:
     with pytest.raises(ValidationError):
         ISSUANCE_ID.validate_python(issuance_id)
+
+
+def test_an_instant_is_written_as_canonical_utc_text_keeping_its_microseconds() -> None:
+    assert _instant(None) is None
+    assert (
+        _instant(datetime(2026, 12, 17, 16, 50, 2, 250000, tzinfo=UTC))
+        == "2026-12-17T16:50:02.250000Z"
+    )
+    assert (
+        _instant(datetime(2026, 12, 17, 18, 50, 2, tzinfo=timezone(timedelta(hours=2))))
+        == "2026-12-17T16:50:02Z"
+    )

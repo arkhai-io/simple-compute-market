@@ -340,6 +340,88 @@ async def test_a_lock_wait_that_expires_is_answered_busy_and_a_repeat_answers_th
     )
 
 
+def test_the_issuance_engine_holds_five_connections_at_most_waiting_the_lock_bound(
+    registry_database,
+):
+    engine = issuance_engine(registry_database, lock_wait_seconds=2.5)
+    try:
+        assert (engine.pool.size(), engine.pool._max_overflow) == (5, 0)
+        assert engine.pool.timeout() == 2.5
+    finally:
+        engine.dispose()
+
+
+async def test_a_wait_for_a_pooled_connection_that_expires_is_answered_busy(
+    client, headers, pause, db_session, registry_database, monkeypatch
+):
+    """With the issuance pool's one connection held by the first writer, an
+    issuance and a withdrawal find none to take within the bound and are
+    refused busy, as a lock wait that expires is, writing nothing."""
+    monkeypatch.setattr("core_registry.db.database.ISSUANCE_POOL_SIZE", 1)
+    open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
+    first = pause.start(client.put(_path("race-06"), json=WRITE, headers=headers))
+    await _held_after_its_write(pause, first)
+
+    issuance = await asyncio.wait_for(
+        client.put(_path("race-06"), json=WRITE, headers=headers), BOUND
+    )
+    withdrawal = await asyncio.wait_for(
+        client.delete(_path("race-06"), headers=headers), BOUND
+    )
+
+    for busy in (issuance, withdrawal):
+        assert busy.status_code == 503, busy.text
+        assert busy.json()["code"] == "issuance_busy"
+        assert busy.json()["issuance_id"] == "race-06"
+        assert busy.headers["Retry-After"] == "1"
+    assert not first.done()
+    pause.release.set()
+    minted = await asyncio.wait_for(first, BOUND)
+    repeat = await client.put(_path("race-06"), json=WRITE, headers=headers)
+    assert minted.status_code == 201
+    assert repeat.status_code == 200 and repeat.json()["id"] == minted.json()["id"]
+    assert _count(db_session, "api_keys") == 1
+
+
+async def test_a_revocations_wait_for_a_pooled_connection_that_expires_is_answered_busy(
+    client,
+    headers,
+    authority,
+    pause,
+    clock,
+    db_session,
+    registry_database,
+    serve_issuances_from_the_test_database,
+    monkeypatch,
+):
+    key_id = _issued_key(
+        serve_issuances_from_the_test_database, authority, "race-revoke-04"
+    )
+    monkeypatch.setattr("core_registry.db.database.ISSUANCE_POOL_SIZE", 1)
+    open_issuance_database(registry_database, lock_wait_seconds=NO_WAIT)
+    first_time = clock.now()
+    first = pause.start(client.delete(f"/admin/api-keys/{key_id}", headers=headers))
+    await _held_after_its_write(pause, first)
+
+    busy = await asyncio.wait_for(
+        client.delete(f"/admin/api-keys/{key_id}", headers=headers), BOUND
+    )
+
+    assert busy.status_code == 503, busy.text
+    assert busy.json()["code"] == "revocation_busy"
+    assert busy.json()["key_id"] == key_id
+    assert busy.headers["Retry-After"] == "1"
+    assert not first.done()
+    pause.release.set()
+    committed = await asyncio.wait_for(first, BOUND)
+    repeat = await client.delete(f"/admin/api-keys/{key_id}", headers=headers)
+    assert committed.status_code == 204 and repeat.status_code == 204
+    assert (
+        await _revocation_times(client, headers, "race-revoke-04")
+        == (_at(first_time),) * 2
+    )
+
+
 class Transactions:
     """The transactions one session begins and rolls back, as the session's
     own events report them."""

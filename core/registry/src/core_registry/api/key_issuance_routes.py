@@ -27,6 +27,7 @@ from typing import Annotated, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, Path
 from fastapi.responses import JSONResponse
+from market_core import format_utc_instant
 from market_identity import principal_text
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
@@ -174,7 +175,10 @@ def refusal(refused: KeyIssuanceRefused) -> JSONResponse:
 
 
 def _instant(instant: datetime | None) -> str | None:
-    return None if instant is None else instant.isoformat()
+    """``instant`` in the marketplace's canonical text, UTC suffixed ``Z``. The
+    service hands the routes aware times; a naive one would be read as local."""
+
+    return None if instant is None else format_utc_instant(instant)
 
 
 def _key_fields(key: IssuedKey) -> dict:

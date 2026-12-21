@@ -89,7 +89,7 @@ what it set up; rules R1 to R5 (design D1) are what it relies on the registry fo
 
 - `core/registry`: an Alembic revision and the `api_key_issuances` model, the
   issuance and withdrawal routes, the mint function they share and their SQLite
-  pool, the authority precondition, the conditional write of `revoke_api_key` on
+  pool, the authority precondition, the conditional write of `set_revocation_time` on
   that pool, their entries in
   the admission core's unauthenticated mark (`core_registry.main`), the key lines'
   logging, `core_registry/contract_data/`, and integration tests on SQLite and

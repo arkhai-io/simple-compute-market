@@ -31,9 +31,7 @@ from core_registry.db.models import ApiKey
 from core_registry.key_records import (
     Scope,
     key_secret,
-    log_revocation,
     logger,
-    set_revocation_time,
 )
 from core_registry.key_records import hash_key as _hash_key
 
@@ -58,18 +56,6 @@ def mint_api_key(db: Session, *, name: str, scope: Scope = "read") -> tuple[str,
     db.refresh(row)
     logger.info("[API_KEY] minted key id=%s name=%s scope=%s", row.id, name, scope)
     return raw, row
-
-
-def revoke_api_key(db: Session, *, key_id: int) -> bool:
-    """Revoke the key, keeping its first revocation time, and commit. Returns
-    True iff the key exists, revoked now or before. The first time holds
-    against a concurrent revocation only on a session whose connection no other
-    shares (:func:`core_registry.key_records.set_revocation_time`); the route's
-    revocation runs on the issuance engine's for that reason."""
-    revocation = set_revocation_time(db, key_id=key_id)
-    db.commit()
-    log_revocation(revocation)
-    return revocation.exists
 
 
 def seed_bootstrap_key(db: Session, raw: str) -> None:
