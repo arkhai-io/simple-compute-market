@@ -86,9 +86,12 @@ Non-goals:
 A connection's scope is approved only at the account service. At a start the service asks
 the account service for consent to a typed authorization detail naming exactly what the
 connection would receive, and relays the code and verification URI the account service
-answers; the seller signs in through the existing login, sees those details and approves or
-denies there. The account service answers a signed consent record the service verifies under
-the account issuer keys it pins, and the service issues nothing without one that holds.
+answers; the seller signs in through the existing login on the account service's `/connect`
+page, sees those details, compares the storefront's principal fingerprint with the one the CLI
+printed, and approves or denies there. The account service answers a signed consent record the
+service verifies under a dedicated connection-consent signer it pins, a purpose-bound key
+distinct from the login issuer keys that sign account certificates, and the service issues
+nothing without a record that holds.
 
 ```json
 {"type": "arkhai.storefront-connection.v1",
@@ -104,23 +107,55 @@ the account issuer keys it pins, and the service issues nothing without one that
 ```
 
 The consent's account is the connection's approver and its payee. The service keeps the
-consent record as evidence beside the connection, and the consent's validity bounds every
-issuance under it (D8).
+consent record as evidence beside the connection.
+
+**Two records, two lifetimes (design review 12 N2).** The consent is two records, and only the
+first is ever authority to issue:
+
+- **The approval** is short-lived and bounds the original issuance and delivery alone: every
+  mint, the 10-minute window (D8) and the first successful poll happen within its validity,
+  and no mint authority outlives it. It is never renewed, extended or reused.
+- **The standing record** is the seller's approval and its provenance for a storefront that is
+  already connected, and carries its withdrawal. It is not a continuing consent to issue: it
+  authorizes no later mint, replacement or credential. Credentials already issued stay subject
+  to their issuers' own expiry and revocation, to the seller's withdrawal and to disconnect.
+
+No renewal flow, no scope expansion and no replacement exists without a fresh, explicit
+approval, which is a new start; no credential lifetime is chosen here.
 
 SCM owns the market-facing wire, as `docs/development/ARCHITECTURE.md` makes the account
-service's contract SCM's publication: the consent request above, the signed consent record
-and its refusals, the withdrawal signal and the start's `expiresIn` and `interval`, which the
-consent's answer gives and this service relays. They are written as account-service
-obligations in `marketplace-identity` and published as reviewed producer vectors through the
-identity kit, in an early section of round 1 that depends on no other part of this change
+service's contract SCM's publication, and decides it here, as these obligations of the account
+service, written in `marketplace-identity` and published as reviewed producer vectors through
+the identity kit in an early section of round 1 that depends on no other part of this change
 (D16), so the account service has a wire to implement against and neither side waits on the
-other. The account service owns the behaviour: authorization, scope, custody and the bound on
-the consent requests it accepts. The wire puts no account certificate on the storefront and
-changes neither the buyer certificate, the account key nor a buyer login or BFF grant. The
-original authenticated seller's express approval at the account service binds the payee, the
-storefront and the exact request, and, for a replacement, the account that owns the replaced
-connection. The consent adapter still waits for the account service's own reviewed
-publication of an implementation that replays those vectors (D6).
+other (design review 12 N1):
+
+- **The request** is the example above, signed by the service's own relying role at the account
+  service, a role and audience dedicated to this service, never the BFF caller and never a
+  buyer or account key. Every exchange runs over an authenticated, encrypted channel, and every
+  answer is signed.
+- **The consent record** carries the connection, the storefront's name, base URL and principal
+  fingerprint, the payee account, the case, the registries, the credentials and permissions,
+  any replacement, its approval validity and the standing record's identity, signed by the
+  dedicated connection-consent signer. A record that names anything the request did not is
+  refused.
+- **The state read** is one authoritative, signed read the service polls (D10): the approval's
+  state (`pending`, `approved`, `denied`, `expired`) with the `expiresIn` and `interval` this
+  service relays, and the standing record's state (`active`, `withdrawn`). It carries the
+  withdrawal; there is no second signal.
+- **The paid grant's hand-off** is in D2.
+- **The device code's supersession**: a repeated start is answered with a fresh device code
+  that invalidates the old one, and only while the same start is pending (D7).
+
+The account service owns the behaviour: authorization, scope, custody and the bound on the
+consent requests it accepts. The wire puts no account certificate on the storefront and changes
+neither the buyer certificate, the account key nor a buyer login or BFF grant, and the account
+service keeps no extra copy of a secret for it. The original authenticated seller's express
+approval at the account service binds the payee, the storefront and the exact request, and, for
+a replacement, the account that owns the replaced connection. The consent adapter still waits
+for the account service's own reviewed publication of an implementation that replays those
+vectors (D6); the account service's device-code supersession is recorded there as its
+dependency.
 
 Rejected:
 
@@ -136,7 +171,10 @@ Rejected:
 Decided by the owner, relayed by the coordinator (workflow log seq 9–10), as the narrow
 consent prerequisite through the existing login, which the coordinator opens at the account
 service. The ownership of the wire is the owner's answer to design review 07 F1, taking the
-first alternative.
+first alternative. The wire's content, the dedicated signer, the two lifetimes and the hand-off
+are the owner's answers to design review 12 N1 and N2 (first alternatives, with the stated
+constraints), taken as delegated technical dispositions within the original seller approval and
+credential custody, not a new authority grant.
 
 ### D2 — A paid connection's Payments and Mediation key is the account service's restricted grant
 
@@ -151,10 +189,33 @@ work needs:
 
 An empty permission list is never requested, since an empty list grants full access at
 Arkhai payments. The key acts for the account it belongs to, so every surface calls it
-restricted by permission, never limited to one storefront. The grant's attempt identity,
-recovery of a lost reply, withdrawal and exact revocation are the account service's
-obligations, which SCM writes with the consent's (D1) and the account service implements;
-this service holds no credential that can mint for another account. A
+restricted by permission, never limited to one storefront. The hand-off is decided here as the
+account service's obligations (D1; design review 12 N1), within the account service's present
+custody, which keeps no copy of a secret it has handed over:
+
+- **The attempt** is identified by an attempt id this service chooses and records before the
+  call, and the account service records it before it mints. The hand-off answers the secret
+  once, over the authenticated, encrypted channel, to this service, which seals it for the
+  window (D9) and delivers it, if at all, to the original proven recipient only.
+- **A lost or ambiguous hand-off is never re-minted automatically.** A repeat of the hand-off
+  under the same attempt id answers a receipt without a secret, never the secret and never a
+  second key: it states the key's id and that the secret was handed over. This service revokes
+  that key by exact id, authoritatively confirmed, and the connection ends. A replacement
+  needs a new start and a new seller approval. No empty list, timeout, name or other uncertain
+  evidence reissues or resolves anything.
+- **A lost reply between this service and the storefront** is recovered only by D8's same-outcome
+  delivery, from the sealed set, to the original proven recipient within the window.
+- **Revocation** is by exact id, confirmed by the account service, and counts only on that
+  confirmation. No name alone revokes.
+- The receipt is a different operation from an issuer's recovery before client delivery: a
+  receipt without a secret is never delivered and is revoked, where a recovered success is
+  delivered once.
+
+Whether a secret-bearing route that can neither answer its secret again nor supersede it
+conforms to `marketplace-identity` ("A secret is never recorded for replay") is not decided
+here: it is carried to the owner as an unresolved matter (Open Questions), and no adapter for
+the hand-off is built before it is settled. This service holds no credential that can mint for
+another account. A
 revocation at Arkhai payments takes effect within its stated validation cache, and the
 service reports the connection `revoking` until the account service confirms it.
 
@@ -175,12 +236,14 @@ publication sets to 60 seconds from before its evidence read. The service verifi
 under the Payments signer it pins and refuses a stale one, and answers the storefront signed,
 carrying the state and `read_at`, with a `valid_until` never later than Payments' own: it never
 extends upstream validity. It holds no key that can start onboarding. Only Payments' own
-signed state is relayed as a state, `ready`, `not_ready` or Payments' own signed `error`. An
+signed state is relayed as a state, under the names Payments' own reviewed publication gives
+(this design names none but `ready`, the one state a paid connection acts on; design review
+12 N7). An
 answer it cannot verify, a stale one, an unreachable Payments or an absent readiness
 publication is answered with a signed refusal, `503 storefront_connection_unavailable`, never
 as a state, so the storefront's payout hold stays closed and the CLI classes the answer as
 `reachability`, holding a listing on its last-published terms as its design settled, while a
-signed `error` or `not_ready` remains Payments' verdict: a paid connection is never treated as
+signed state other than `ready` remains Payments' verdict: a paid connection is never treated as
 ready on anything but a verified `ready`. Nothing is recorded, so a retry reads afresh. The
 readiness credential, where the publication needs one, is held as the account service's
 custody and that publication give it, and the adapter waits for the reviewed publication, not
@@ -305,7 +368,7 @@ another's wire waits for that wire's reviewed publication (D13), and the rest go
 
 | Gate | Owner | Waits on it |
 |---|---|---|
-| The consent and restricted paid grant (D1, D2) | The account service | The consent and paid-grant adapters |
+| The consent, its device-code supersession and the restricted paid grant (D1, D2) | The account service | The consent and paid-grant adapters |
 | The signed read-only payout readiness (D3) | Arkhai payments | The readiness adapter |
 | The registry issuance recovery's reviewed publication | `recover-registry-key-issuance` | The registry issuer adapter |
 | The scoped registry issuer principal (D4) | `admit-registry-key-issuers` | The registry issuer adapter |
@@ -319,9 +382,14 @@ a timer or by an absence from an issuer list.
 The CLI's round 2 waits on this change's reviewed publication, never on an unreviewed one.
 When it returns to its own design it takes: this service as its producer; the sequence rule
 and where a storefront persists the highest sequence it accepted; the offline signer in place
-of the registry directory key; the `payments` entry; a state read after `exact_retry_expired`
-(D7); and `reachability` for a `503 storefront_connection_unavailable` payout answer. It is a
-named, reviewed return to design that resolves these before any coupling.
+of the registry directory key; the `payments` entry; a state read both after
+`exact_retry_expired` and whenever a recorded answer arrives past its `validUntil` (D7; design
+review 12 N4); a repeated start answered with the same connection and a fresh device code, no
+longer refused (D7; N3); the mapping of Payments' published payout states to its own
+vocabulary, `pending`, `incomplete` and `error` today (D3; N7); `expired_token` for a set that
+could not complete; and `reachability` for a `503 storefront_connection_unavailable` payout
+answer. It is a named, reviewed return to design that resolves these before any coupling, and
+this service's publication is not vendored by the CLI until it has.
 The prerequisites are coordinated outside this change; this change records no dependency
 on a change its branch's index does not list, and claims none landed.
 
@@ -332,7 +400,7 @@ technical decisions, and amended by design review 07 F1, F4 and F5.
 
 | Route | Operation | Client proof | Exact retry (`marketplace-identity`) |
 |---|---|---|---|
-| `POST /v1/storefront-connections` | `storefront-connection.start` | no | `RERUN`: the connection's stored request id recognises the repeat, answered `409 start_repeated` |
+| `POST /v1/storefront-connections` | `storefront-connection.start` | no | `RERUN`: the connection's stored request id recognises the repeat; while that start is pending the re-run supersedes the device code (below), and otherwise answers the connection as applied, without a code |
 | `POST /v1/storefront-connections/token` | `storefront-connection.poll` | yes | `RERUN`: within the window the re-run answers the connection's sealed set again; the sealed set is a domain record, never a recorded outcome |
 | `POST /v1/storefront-connections/{c}/installation` | `storefront-connection.acknowledge` | yes | `RECORDED`, standard retention |
 | `PUT /v1/storefront-connections/{c}/checks` | `storefront-connection.checks` | no | `RECORDED`, standard retention |
@@ -347,7 +415,9 @@ Current-state recovery is a non-secret answer from those records: an acknowledge
 disconnect sent under a new request id whose body names what the connection already is, is
 answered signed with the recorded state and a fresh `validUntil`, never with a secret and never
 a second change; one naming something else is `409 connection_moved`. The CLI therefore reads
-the connection's state by sending the same body anew after `exact_retry_expired`. This recovery
+the connection's state by sending the same body anew after `exact_retry_expired`, and also when
+a recorded answer arrives past its `validUntil`, since a recorded outcome keeps the
+`validUntil` it first carried and is refused by a client past it (design review 12 N4). This recovery
 is a requirement on the CLI's named return to design (D6): it confirms the form in its reviewed
 design before coupling, or the form changes here first.
 
@@ -361,11 +431,20 @@ request, carries `validUntil`, and is sent `no-store`; the service is assigned n
   baseUrl}}`, signed by the principal it names. Answered `201 {connection, deviceCode,
   userCode, verificationUri, expiresIn, interval, validUntil}`, the user code, verification
   URI, `expiresIn` and `interval` being the account service's consent's (D1), relayed and never
-  fixed here. Codes are kept only as hashes.
+  fixed here. Codes are kept only as hashes. **A repeated start** by the same principal under the
+same request id and body, while that connection is still pending, is the only supersession: the
+re-run answers the same connection with a fresh device code and invalidates the earlier one,
+asking the account service to supersede its own. It restarts no deadline (`expiresIn`, the
+approval's validity and `validUntil` stay the first start's), and it touches no approval, no
+grant issued and no `verified` connection. Once the start is no longer pending, the repeat is
+answered as applied from the connection's record, without a device code. The account service's
+supersession is recorded as its dependency (D1, D6) and `start_repeated` is no longer a refusal
+(design review 12 N3).
 - **Poll.** `{connection, deviceCode}` with both proofs; RFC 8628's `authorization_pending`,
-  `slow_down`, `access_denied` and `expired_token` while no set is delivered; the first
+  `slow_down`, `access_denied` and `expired_token` while no set is delivered, `expired_token`
+also answering a connection that ended `expired` because its set could not complete; the first
   approved poll delivers the whole set (D8) as `200 {connection, credentials, payee,
-  validUntil}`, `validUntil` being the issue instant plus 600 seconds.
+  validUntil}`, `validUntil` being the window's start plus 600 seconds (D8).
 - **Acknowledge.** Names exactly the delivered credentials, each `installed` or `verified`;
   all `verified` moves the connection to `verified`, otherwise `installed`, and the move
   destroys the sealed values. A `verified` replacement retires the connection it replaces
@@ -380,7 +459,7 @@ within retention is recognised before the freshness check and answered as its ro
 resolution says, a recorded outcome keeping the `validUntil` it first carried; another body
 under it is `409 request_identity_reused`. The refusal vocabulary is the CLI's consumed one,
 with the identity specification's `request_in_progress`, `exact_retry_expired` and
-`exact_retry_outcome_unknown`: `malformed_request`, `start_repeated`, `starts_limited`, `connection_not_found` (also for a
+`exact_retry_outcome_unknown`: `malformed_request`, `starts_limited`, `connection_not_found` (also for a
 wrong principal, a foreign connection or a wrong device code, consuming nothing),
 `request_stale`, `request_identity_reused`, `registry_not_issuable`, `registry_unavailable`,
 `payments_not_issuable`, `issuance_unresolved`, `issuance_unavailable`, `redemption_closed`,
@@ -403,35 +482,43 @@ design consumes.
   mint, so a credential minted while another is pending is destroyed or revoked by the window's
   end, never kept pending past it (design review 07 F3, alternative 2 with alternative 3's
   ordering; no extension of custody). The set is minted in one short sequence with the paid
-  grant last, and minting does not begin until every issuer is reachable. A set that is not
-  complete within the window has every partial grant revoked by exact id, each confirmed by
-  its issuer, and no sealed copy kept; the connection waits, `issuance_uncertain`, for any
-  operation still unresolved.
+  grant last, after a probe of every issuer. The probe can only delay minting and guarantees
+  nothing, since reachability cannot be known before a call. A set that is not complete within
+  the window has every partial grant revoked by exact id, each confirmed by its issuer, and
+  no sealed copy kept. Until every revocation is confirmed the connection stays `revoking`
+  (or `issuance_uncertain` for an operation whose outcome is unknown), polls answering `503
+  issuance_unresolved`; once each is confirmed it ends `expired`, a terminal state, and polls
+  answer `expired_token`. A replacement needs a fresh start and a fresh approval (design
+  review 12 N5).
 - **Each attempt is recorded before its call.** Under an issuer-owned identity — the
   registry's issuance id, the account service's grant attempt — written before the issuer is
-  called. A lost or failed reply is an unknown outcome: while the consent holds, it is
-  resolved by the identical repeat; once it lapses, by withdrawal. A receipt never carries a
+  called. A lost or failed reply is an unknown outcome: while the approval holds, a registry
+  mint is resolved by the identical repeat; once it lapses, by withdrawal. The paid grant is
+  never repeated for its secret: its repeat answers a receipt (D2). A receipt never carries a
   secret, so its key is revoked by exact id, confirmed, before another attempt for that
-  credential. No outcome is ever inferred from a timer or a list of keys.
+  credential. No outcome is ever inferred from a timer, a list of keys, a name or an empty
+  answer.
 - **No duplicate grant.** At most one live key exists per consented credential: a new attempt
   starts only after the earlier one resolved to nothing minted, terminal non-issuance, or a key
   whose revocation its issuer confirmed, and only while the authority is valid. An unresolved
   attempt holds only its own connection, `issuance_uncertain`, answered `503
   issuance_unresolved`, and mints nothing new. Absence from an issuer's key list and the
   passing of a timer never resolve an uncertain operation.
-- **Nothing widens the grant or the window.** Issuance happens only while the consent's
-  validity holds, judged against the account service's stated expiry less the clock
+- **Nothing widens the grant or the window.** Issuance happens only while the approval's
+  validity holds (D1), judged against the account service's stated expiry less the clock
   tolerance the service covers; recovering or completing an issuance issues nothing the
-  consent does not name. The 10-minute window is counted from the earliest possible mint, no
-  later than the first issuance attempt, and ends no later than the consent's validity. It is
+  consent does not name, and no mint authority outlives the approval. The 10-minute window is
+  counted from one instant, the window's start, recorded at the first issuance attempt as the
+  earliest possible mint, and ends no later than the approval's validity. Every deadline, the
+  poll's `validUntil` and the acknowledgement's lapse among them, counts from that instant. It is
   never restarted by a recovery, a repeat or a later issuance, and no fresh mint or delayed
   grant happens beyond it. After it ends, a new attempt needs proof that the earlier one's
-  revocation is confirmed or that nothing was issued, a valid authority and, once the consent
-  has expired, a fresh approval: retrying never opens a new window. A consent that lapses
-  before the set completes delivers nothing: the service withdraws every open attempt,
-  revokes every minted key by exact id, and ends the connection `expired` once each issuer
-  confirms. Delivery needs the consent to hold at the first successful poll; a set completed
-  while it held but first polled after it lapsed is revoked in the same way.
+  revocation is confirmed or that nothing was issued, a valid authority and, once the approval
+  has expired, a fresh start with a fresh approval: retrying never opens a new window. An
+  approval that lapses before the set completes delivers nothing: the service withdraws every
+  open attempt, revokes every minted key by exact id, and ends the connection `expired` once
+  each issuer confirms. Delivery needs the approval to hold at the first successful poll; a set
+  completed while it held but first polled after it lapsed is revoked in the same way.
 - **Lapse.** With no acknowledgement within the window, the service destroys every copy of the
   sealed values, revokes every delivered key, and ends the connection `install_unconfirmed`,
   releasing any replacement binding; the boundary lapses at 600 seconds.
@@ -459,7 +546,9 @@ window by design review 07 F3: no custody is extended.
 
 - **Replacement.** A start's `replaces` is a request; the consent names it, and approval binds
   it only to a current, `installed` or `verified` connection of the consenting account that
-  no other replacement holds, by one compare-and-set recording a fence on both rows. A
+  no other replacement holds, by one compare-and-set recording a fence on both rows; the
+  replacement needs its own fresh, explicit approval. The prior connection stays active until
+  the replacement is `verified`, which is its running verification, apart from `installed`. A
   replacement denied, expired or ended `install_unconfirmed` releases the binding, and the
   replaced connection keeps its keys. Only the replacement's `verified` acknowledgement,
   rechecking the binding and fence, retires the replaced connection: `revoking`, each key
@@ -467,11 +556,14 @@ window by design review 07 F3: no custody is extended.
 - **Disconnect.** A storefront-signed disconnect moves an `issued`, `installed` or `verified`
   connection to `revoking`, then `disconnected` once every issuer confirms; an exact repeat
   answers the recorded outcome and revokes nothing; a new one resumes any revocation left.
-  The service learns of a withdrawn consent by asking the account service for the consent's
-  state on each storefront poll and on its recovery duty's interval, accepting that interval
-  as the detection lag (design review 07 F9, alternative 1); a connection whose consent is
-  withdrawn, `verified` ones included, is ended the same way, each key revoked by exact id
-  and counted only on confirmation.
+  The service learns of a withdrawal by asking the account service for the consent's state
+  (D1) on each storefront poll and on its recovery duty's interval, accepting that interval
+  as the detection lag (design review 07 F9, alternative 1); a connection whose standing
+  record is withdrawn, `verified` ones included, is ended the same way, each key revoked by
+  exact id and counted only on confirmation. An approval's expiry after the set was delivered
+  ends nothing. An account service that does not answer has said nothing: silence grants
+  nothing and never revokes by itself, so the last verified state stands, while delivery and
+  issuance wait for a fresh verified one (design review 12 N8).
 - **Delayed revocation.** A revocation counts only on its issuer's confirmation; until then
   the connection stays `revoking` and a recovery duty repeats it.
 - **Isolation.** Every read and write is keyed by the connection's principal, and every
@@ -550,14 +642,14 @@ Provisional, for planning and review to confirm:
   proof, the bounds, the seller-services verifier's sequence, expiry and environment
   refusals.
 - **Integration, on SQLite and PostgreSQL:** each route against doubles of the issuers built
-  from their vectors — one redemption, the exact repeat within and after the window, all or
+  from their vectors — one redemption, the exact repeat within and after the window, a repeated start superseding a pending device code and answered as applied after it, all or
   nothing with one issuer unresolved, a lost reply resolved by repeat and after a consent
   lapse by withdrawal, a receipt revoked before another attempt, a restart between an
   issuer's answer and the poll, lapse at 600 seconds, replacement and its release, disconnect
   with a revocation unconfirmed, seller isolation, payout status failing closed, and
   concurrent polls minting once, a late exact retry of an acknowledgement and a disconnect
   past retention answered `exact_retry_expired` and recovered by current state, a pending
-  credential never held past the window across a long uncertain attempt, a global start cap
+  credential never held past the window across a long uncertain attempt, a lost paid-grant hand-off answered by a receipt and its key revoked by exact id, a silent account service revoking nothing, an approval that lapses after delivery ending nothing, a recorded answer arriving past its `validUntil` read as current state, a global start cap
   and rate, a consent withdrawn or lapsed after completion, and a payout answer refused as
   stale.
 - **Contract:** the producer vectors replayed against the served service (D13), and the consent
@@ -612,5 +704,13 @@ their issuers' own routes.
 
 - **Purging records.** Revisit when the service's records' size needs it, in a change the owner
   approves, with a retention bounded by the longest replay that must still be judged (D11).
+- **The paid grant's hand-off against the identity rule.** D2 decides a one-time hand-off the
+  account service cannot answer again, because it keeps no secret copy, and may not supersede
+  automatically, because a lost hand-off is never re-minted. `marketplace-identity` requires a
+  secret-bearing route to answer its secret again or supersede it. No compliant wire exists
+  within the owner's limit; the owner decides between a MODIFIED requirement admitting an
+  explicitly unrecoverable one-time hand-off, a hand-off shape the rule admits, or an
+  introductions-only first release. Until then no hand-off adapter is built, and the rest of
+  the change does not wait on it.
 - **A signed trust update for the seller-services key.** Revisit if controlled overlap cannot
   meet an operator's rotation, with the checks D5's rejection names (D5).

@@ -2,7 +2,12 @@
 
 ### Requirement: Every connection request and answer is signed
 
-The connection service MUST admit a storefront route only when the request is signed under the version 3 profile by the storefront principal its connection names, as `Market-Role: seller`, with the service's principal in its audience. Every answer, a refusal of an identified request included, MUST be signed by the service's principal under the version 3 response profile, bound to its request, carry `validUntil` and be sent `no-store`. The service MUST NOT be assigned a market role.
+The connection service MUST admit a storefront route only when the request is signed under the version 3 profile by the storefront principal its connection names, as `Market-Role: seller`, with the service's principal in its audience. Every answer, a refusal of an identified request included, MUST be signed by the service's principal under the version 3 response profile, bound to its request, carry `validUntil` and be sent `no-store`. The service MUST NOT be assigned a market role. A request signed too long ago MUST be refused `request_stale`.
+
+#### Scenario: A request is signed too long ago
+
+- **WHEN** a request's signature is older than the configured freshness allows
+- **THEN** the service answers a signed `request_stale` and changes nothing
 
 #### Scenario: Another principal polls a connection
 
@@ -16,21 +21,26 @@ The connection service MUST admit a storefront route only when the request is si
 
 ### Requirement: A connection issues only what the account service's consent names
 
-A start MUST request the account service's consent to the exact connection, storefront name, base URL and principal fingerprint, case, registries, credentials and any replacement, and MUST answer the consent's user code and verification URI. The service MUST issue nothing without a consent record it verifies under the account issuer keys it pins, MUST issue only while that consent's validity holds, and MUST issue nothing the consent does not name. The consent's account MUST be the connection's approver and payee.
+A start MUST request the account service's consent to the exact connection, storefront name, base URL and principal fingerprint, case, registries, credentials and any replacement, and MUST answer the consent's user code and verification URI. The service MUST issue nothing without a consent record it verifies under the dedicated connection-consent signer it pins, a key distinct from the account login issuer keys, MUST issue only while the approval's validity holds, and MUST issue nothing the consent does not name. The approval MUST bound the original issuance and delivery alone and MUST NOT be renewed or reused; the standing record MUST be the seller's approval and provenance for an already-connected storefront and its withdrawal, and MUST NOT authorize a later mint, replacement or credential. The consent's account MUST be the connection's approver and payee.
 
 #### Scenario: The seller denies
 
 - **WHEN** the account service reports the consent denied
 - **THEN** the next poll answers `access_denied` and nothing is issued
 
-#### Scenario: The consent lapses before the set is complete
+#### Scenario: The approval lapses before the set is complete
 
-- **WHEN** a consent's validity ends while one credential of its set is still unissued
+- **WHEN** an approval's validity ends while one credential of its set is still unissued
 - **THEN** nothing is delivered, every open attempt is withdrawn, every minted key is revoked by exact id, and the connection ends `expired` once each issuer confirms
+
+#### Scenario: A verified connection's approval has expired
+
+- **WHEN** the approval's validity has ended and the connection is `verified`
+- **THEN** the connection keeps working, nothing new is minted under it, and only a withdrawal of the standing record, a disconnect or an issuer's own expiry or revocation ends its credentials
 
 ### Requirement: A connection's set is delivered once, all or nothing
 
-The first poll proven by both the storefront principal and the connection's client key, after every consented credential is issued, MUST deliver the whole set, and a poll MUST NOT deliver part of it. Only an exact repeat of that poll, with both proofs, within 600 seconds of the recorded issue instant and before an acknowledgement moves the connection, MUST recover the same sealed outcome; every other poll after delivery MUST be refused `410 redemption_closed`. No recovery, repeat or later issuance MUST restart the window or widen the set. The window MUST be counted from the earliest possible mint, no later than the first issuance attempt and no later than the consent's validity, and no mint or delayed grant MUST happen beyond it.
+The first poll proven by both the storefront principal and the connection's client key, after every consented credential is issued, MUST deliver the whole set, and a poll MUST NOT deliver part of it. Only an exact repeat of that poll, with both proofs, within 600 seconds of the window's start and before an acknowledgement moves the connection, MUST recover the same sealed outcome; every other poll after delivery MUST be refused `410 redemption_closed`. A recovery, a repeat or a later issuance MUST NOT restart the window or widen the set. The window's start MUST be one instant, recorded at the first issuance attempt as the earliest possible mint, and the window MUST end no later than the approval's validity; a mint or delayed grant MUST NOT happen beyond it.
 
 #### Scenario: The redeem reply is lost
 
@@ -49,7 +59,7 @@ The first poll proven by both the storefront principal and the connection's clie
 
 ### Requirement: Issuance is recovered without a duplicate grant
 
-Every issuer attempt MUST be recorded under an issuer-owned identity before its call. A lost or failed reply MUST be resolved only by the identical repeat while the consent holds, and by withdrawal once it lapses, never by a timer or a list of keys. A receipt with no secret MUST NOT be delivered, and its key MUST be revoked by exact id, confirmed, before another attempt for that credential. At most one live key MUST exist per consented credential. A new attempt after the window MUST require proof of revocation or of terminal non-issuance and a valid authority, and after the consent expires MUST require a fresh approval; absence from an issuer's key list and the passing of a timer MUST NOT resolve an uncertain operation.
+Every issuer attempt MUST be recorded under an issuer-owned identity before its call. A lost or failed reply MUST be resolved only by the identical repeat while the approval holds, and by withdrawal once it lapses, never by a timer, a name, an empty answer or a list of keys, and a lost or ambiguous hand-off of the restricted payments key MUST NOT be repeated for its secret. A receipt with no secret MUST NOT be delivered, and its key MUST be revoked by exact id, confirmed, before another attempt for that credential. At most one live key MUST exist per consented credential. A new attempt after the window MUST require proof of revocation or of terminal non-issuance and a valid authority, and after the approval expires MUST require a new start and a fresh approval; absence from an issuer's key list and the passing of a timer MUST NOT resolve an uncertain operation.
 
 #### Scenario: A registry mint's reply is lost
 
@@ -64,7 +74,12 @@ Every issuer attempt MUST be recorded under an issuer-owned identity before its 
 #### Scenario: A set cannot complete within the window
 
 - **WHEN** one credential is still unresolved when the window from the earliest mint ends
-- **THEN** every partial grant is revoked by exact id and confirmed, no copy of a secret is kept, polls answer `503 issuance_unresolved`, and nothing is minted by retrying without a fresh approval
+- **THEN** every partial grant is revoked by exact id, no copy of a secret is kept, polls answer `503 issuance_unresolved` while a revocation is unconfirmed, and nothing is minted by retrying without a new start and a fresh approval
+
+#### Scenario: An incomplete set's revocations are confirmed
+
+- **WHEN** every partial grant's revocation is confirmed by its issuer
+- **THEN** the connection ends `expired` and polls answer `expired_token`
 
 #### Scenario: The service restarts between an issuer's answer and the poll
 
@@ -82,7 +97,12 @@ The service MUST mint a dedicated write key per connection per consented registr
 
 ### Requirement: Only a paid connection receives the restricted payments grant
 
-A `paid` connection MUST receive the account service's restricted key for the consenting account, with exactly `transactions:read`, `transactions:attach`, `events:start`, `events:stop`, `events:reverse`, `balances:read`, `cases:read`, `cases:file` and `cases:append`, and an empty permission list MUST never be requested. An `introductions` connection MUST receive no payments or mediation key. The service MUST NOT hold a credential able to mint a key for another account.
+A lost or ambiguous hand-off of the restricted key MUST NOT be re-minted automatically: a repeat under the same attempt id MUST answer a receipt without a secret, the key MUST be revoked by exact id and confirmed, and a replacement MUST need a new start and a fresh approval. A `paid` connection MUST receive the account service's restricted key for the consenting account, with exactly `transactions:read`, `transactions:attach`, `events:start`, `events:stop`, `events:reverse`, `balances:read`, `cases:read`, `cases:file` and `cases:append`, and an empty permission list MUST never be requested. An `introductions` connection MUST receive no payments or mediation key. The service MUST NOT hold a credential able to mint a key for another account.
+
+#### Scenario: The paid grant's hand-off reply is lost
+
+- **WHEN** the hand-off's reply is lost and the attempt is repeated
+- **THEN** the answer is a receipt without a secret, no second key is minted, the key is revoked by exact id, and the connection ends until a new start is approved
 
 #### Scenario: An introductions connection redeems
 
@@ -105,11 +125,11 @@ For a current `paid` connection, `payout-status` MUST answer from Arkhai payment
 
 ### Requirement: Installation, replacement and disconnect follow the consumed contract
 
-An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its move MUST destroy the sealed set in the same transaction. Without an acknowledgement within 600 seconds of issue the service MUST revoke every delivered key and end the connection `install_unconfirmed`. A replacement MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
+An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its move MUST destroy the sealed set in the same transaction. Without an acknowledgement within 600 seconds of the window's start the service MUST revoke every delivered key and end the connection `install_unconfirmed`. A replacement MUST need its own fresh, explicit approval, MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement, its running verification apart from `installed`; the prior connection MUST stay active until then. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
 
 #### Scenario: No acknowledgement arrives
 
-- **WHEN** 600 seconds pass after issue with no acknowledgement
+- **WHEN** 600 seconds pass after the window's start with no acknowledgement
 - **THEN** the sealed set is destroyed, every delivered key is revoked, and the connection ends `install_unconfirmed`
 
 #### Scenario: A replacement verifies
@@ -165,17 +185,27 @@ The service MUST carry a versioned `storefront-connection.v1` schema with synthe
 
 ### Requirement: Each route declares its exact-retry resolution and holds no secret for replay
 
-The service MUST declare each route as `marketplace-identity` requires: the start, the poll and the payout status `RERUN`, and the acknowledgement, the checks and the disconnect `RECORDED`. The poll MUST answer a re-run from the connection's sealed set, a domain record, and MUST NOT record a response carrying a secret for replay. A start's exact repeat MUST be refused `409 start_repeated`. An exact retry of a `RECORDED` route past retention MUST be answered `410 exact_retry_expired`, and an acknowledgement or disconnect sent anew whose body names what the connection already is MUST be answered, signed and without a secret, with the recorded state. The connection rows and the issuers' attempt identities MUST be kept as domain records apart from the bounded replay state.
+The service MUST declare each route as `marketplace-identity` requires: the start, the poll and the payout status `RERUN`, and the acknowledgement, the checks and the disconnect `RECORDED`. The poll MUST answer a re-run from the connection's sealed set, a domain record, and MUST NOT record a response carrying a secret for replay. A start's exact repeat by the same principal under the same request id and body, while that connection is pending, MUST be answered with the same connection and a fresh device code that invalidates the earlier one, without restarting any deadline or touching an approval, a grant issued or a `verified` connection; once the start is no longer pending, the repeat MUST be answered as applied, without a device code. An exact retry of a `RECORDED` route past retention MUST be answered `410 exact_retry_expired`, and an acknowledgement or disconnect sent anew whose body names what the connection already is MUST be answered, signed and without a secret, with the recorded state. A client that receives a recorded answer past its `validUntil` MUST be able to read the current state the same way. The connection rows and the issuers' attempt identities MUST be kept as domain records apart from the bounded replay state.
 
 #### Scenario: A lost acknowledgement is resumed past retention
 
 - **WHEN** a storefront repeats an acknowledgement exactly after the retention has passed
 - **THEN** the service answers `410 exact_retry_expired`, and the same body sent anew is answered with the connection's recorded state and no secret
 
-#### Scenario: A start is repeated
+#### Scenario: A pending start is repeated
 
-- **WHEN** a storefront repeats its start exactly
-- **THEN** the service answers `409 start_repeated` and creates no second connection
+- **WHEN** a storefront repeats its start exactly while the connection is pending
+- **THEN** the service answers the same connection with a fresh device code, the earlier code is invalid, no deadline is restarted, and no second connection exists
+
+#### Scenario: A start is repeated after approval
+
+- **WHEN** a storefront repeats its start exactly after the approval, or after any grant was issued
+- **THEN** the service answers the connection as applied, with no device code, and changes nothing
+
+#### Scenario: A recorded acknowledgement answer arrives past its validity
+
+- **WHEN** a recorded answer to a repeated acknowledgement arrives after its `validUntil`
+- **THEN** a client reads the connection's current state by sending the same body anew, and the answer is signed, without a secret, with a fresh `validUntil`
 
 ### Requirement: Starts are bounded globally
 
@@ -188,21 +218,26 @@ The service MUST bound pending connections per principal and, beside that, MUST 
 
 ### Requirement: Consent state ends or refuses a connection
 
-The service MUST take `expiresIn` and `interval` from the account service's consent answer. It MUST ask the account service for the consent's state on each storefront poll and on its recovery duty's interval. It MUST deliver only while the consent holds at the first successful poll, and a consent withdrawn or lapsed after the set completed, or after verification, MUST end the connection with every key revoked by exact id and counted only on its issuer's confirmation.
+The service MUST take `expiresIn` and `interval` from the account service's consent answer. It MUST ask the account service for the consent's state, one signed read carrying the approval's state and the standing record's, on each storefront poll and on its recovery duty's interval. It MUST deliver only while the approval holds at the first successful poll. A standing record withdrawn after the set completed, or after verification, MUST end the connection with every key revoked by exact id and counted only on its issuer's confirmation, and an approval that expired after delivery MUST end nothing. An account service that does not answer MUST be taken to have said nothing: the last verified state MUST stand, delivery and issuance MUST wait for a fresh verified state, and silence MUST NOT revoke or grant anything.
 
-#### Scenario: The consent is withdrawn after verification
+#### Scenario: The account service does not answer
 
-- **WHEN** the account service reports a verified connection's consent withdrawn
+- **WHEN** the consent-state read gets no answer for a verified connection
+- **THEN** the connection stays as it was, nothing is revoked or issued, and delivery waits for a verified answer
+
+#### Scenario: The standing record is withdrawn after verification
+
+- **WHEN** the account service reports a verified connection's standing record withdrawn
 - **THEN** the connection moves to `revoking` and then `disconnected` once every issuer confirms
 
-#### Scenario: The set completes and the consent lapses before the first poll
+#### Scenario: The set completes and the approval lapses before the first poll
 
-- **WHEN** a set completed while the consent held and the consent lapses before the storefront's first poll
+- **WHEN** a set completed while the approval held and the approval lapses before the storefront's first poll
 - **THEN** nothing is delivered and every minted key is revoked by exact id
 
 ### Requirement: An unconfirmed revocation leaves the connection revoking
 
-A disconnect whose revocation an issuer has not confirmed MUST answer `revoking` and the service MUST repeat the revocation until the issuer confirms, never treating a timer or a missing key as confirmation. A request signed too long ago MUST be refused `request_stale`.
+A disconnect whose revocation an issuer has not confirmed MUST answer `revoking` and the service MUST repeat the revocation until the issuer confirms, never treating a timer or a missing key as confirmation.
 
 #### Scenario: An issuer does not confirm
 
@@ -211,7 +246,7 @@ A disconnect whose revocation an issuer has not confirmed MUST answer `revoking`
 
 ### Requirement: The checks route is a claim that gates nothing
 
-The service MUST keep a storefront's `arkhai.storefront-connection-checks.v1` as the storefront's claim, and no other route's answer MUST depend on it.
+The service MUST keep a storefront's `arkhai.storefront-connection-checks.v1` as the storefront's claim, and every other route's answer MUST NOT depend on it.
 
 #### Scenario: Checks are stored
 

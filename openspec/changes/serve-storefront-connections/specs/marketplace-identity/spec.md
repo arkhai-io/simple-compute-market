@@ -1,8 +1,8 @@
 ## ADDED Requirements
 
-### Requirement: The storefront-connection consent and paid-grant wire is published as the account service's obligations
+### Requirement: The account service's storefront-connection consent and paid-grant wire is decided by SCM
 
-SCM MUST publish, through the identity kit, the account service's market-facing obligations for a storefront connection as versioned, reviewed producer vectors: the consent request naming exactly the connection, storefront, payee, credentials, registries, permissions and any replacement; the signed consent record and its refusals; the withdrawal signal; and the restricted paid grant's hand-off, recovery and exact revocation. The vectors MUST be synthetic. The wire MUST put no account certificate on the storefront, MUST NOT widen the buyer certificate, the account key or a buyer login or BFF grant, and MUST bind the original authenticated seller's express approval to the payee, the storefront and the exact request, including the account that approves a replacement. The account service MUST remain the authority for authorization, scope and custody, and a service consuming the wire MUST adopt it only through the account service's reviewed publication of an implementation that replays those vectors. The account service MUST bound the consent requests it accepts from a caller.
+The account service MUST answer a storefront connection's consent request over an authenticated, encrypted channel, to a relying role and audience dedicated to the connection service, never the BFF caller, a buyer certificate or an account key. It MUST answer a consent record signed by a dedicated connection-consent signer, distinct from the login issuer keys, naming exactly the connection, storefront name, base URL and principal fingerprint, payee, credentials and permissions, registries, any replacement and the approval's validity, and MUST refuse a record that names more than the request. It MUST let the seller approve only on its `/connect` page behind the existing login, showing the storefront's principal fingerprint for comparison with the CLI's, and MUST put no account certificate on the storefront. It MUST answer one signed consent-state read carrying the approval's state and the standing record's, and the withdrawal. It MUST hand the restricted paid grant to the connection service once, keep no copy of its secret, never re-mint it automatically on a lost or ambiguous hand-off, answer a repeat of the hand-off with a receipt without a secret, and revoke by exact id with confirmation. It MUST supersede a pending start's device code on that start's repeat. The approval MUST bound original issuance and delivery alone, and the standing record MUST authorize no later issuance. The account service MUST bound the consent requests it accepts from a caller. SCM publishes these obligations as synthetic, reviewed producer vectors through the identity kit, and a service consuming the wire MUST adopt it only through the account service's reviewed publication of an implementation that replays them. The wire MUST NOT widen the buyer certificate, the account key or a buyer login or BFF grant.
 
 #### Scenario: A consent names more than the request
 
@@ -13,6 +13,16 @@ SCM MUST publish, through the identity kit, the account service's market-facing 
 
 - **WHEN** a consent for a replacement is approved by an account other than the one that owns the replaced connection
 - **THEN** the producer's vectors show the replacement refused
+
+#### Scenario: A record is signed by a login issuer key
+
+- **WHEN** a consent record is signed by a key that signs account certificates
+- **THEN** the producer's vectors show the record refused
+
+#### Scenario: The paid grant's hand-off is repeated
+
+- **WHEN** the hand-off of a paid grant is repeated under the same attempt id
+- **THEN** the producer's vectors show a receipt without a secret, no second key, and the exact-id revocation confirmed
 
 ## MODIFIED Requirements
 
