@@ -149,6 +149,40 @@ A `paid` connection MUST receive the account service's restricted key for the co
 - **WHEN** an `introductions` connection is redeemed
 - **THEN** it receives only its registry write keys
 
+### Requirement: The custody state, the mint request and the delivery principal are decided and read
+
+The service MUST answer an attempt's custody state, `awaiting`, `sealed`, `fenced`, `acknowledged` or `withdrawn`, to the delivery principal it pins alone, as a `RERUN` read without a secret. It MUST admit a delivery only from that pinned delivery principal as the role `connection-delivery`, a key distinct from the consent signer and from the login issuer keys, and MUST refuse a delivery signed by another signer or under another role. It MUST repeat a lost mint request under the same attempt id and take the attempt's state as the answer, mint nothing new after an uncertain outcome, and take the key's id for comparison from the account service's key-state read where the mint answer was lost. It MUST relay only a verification URI equal to the `/connect` page the signed seller-services document names, and MUST refuse a consent answer naming another with a signed `503 storefront_connection_unavailable`, issuing nothing.
+
+#### Scenario: The custody state is read
+
+- **WHEN** the delivery principal reads an attempt's custody state
+- **THEN** the service answers one of the five states, signed and without a secret, and answers no other caller
+
+#### Scenario: A lost mint request is repeated
+
+- **WHEN** a mint request is lost and repeated under the same attempt id
+- **THEN** the attempt's state answers it, and no second mint is requested
+
+#### Scenario: A delivery comes from another signer or role
+
+- **WHEN** a delivery is signed by a key other than the pinned delivery principal, or under another role
+- **THEN** the service refuses it, seals nothing and keeps no copy of its secret
+
+#### Scenario: A consent answer names another verification page
+
+- **WHEN** the account service's consent answer names a verification URI other than the document's `/connect`
+- **THEN** the service answers a signed `503 storefront_connection_unavailable` and issues nothing
+
+#### Scenario: A mint answer was lost
+
+- **WHEN** the mint answer was lost and a delivery arrives naming the key's id
+- **THEN** the service compares it with the id the account service's key-state read states for the attempt
+
+#### Scenario: A first delivery attempt crashed
+
+- **WHEN** an exact repeat of a delivery is answered `exact_retry_outcome_unknown` and the custody state is `awaiting` within the window
+- **THEN** the same payload is accepted under a new request id and the same attempt, and sealed once, and when the custody state is `sealed` no second copy is sealed
+
 ### Requirement: Payout status fails closed on anything but a verified ready answer
 
 For a current `paid` connection, `payout-status` MUST answer from Arkhai payments' signed read-only readiness answer for the connection's payee, verified under the Payments signer the service pins, with a `valid_until` no later than Payments' own, and MUST refuse a stale answer. Only Payments' own signed state MUST be relayed as a state. An answer it cannot verify, a stale one, an unreachable Payments or no readiness publication MUST be answered with a signed `503 storefront_connection_unavailable`, never as a state. An `introductions` connection MUST be refused `409 payout_status_not_applicable`. The service MUST NOT record a payout answer.
@@ -165,7 +199,7 @@ For a current `paid` connection, `payout-status` MUST answer from Arkhai payment
 
 ### Requirement: Installation, replacement and disconnect follow the consumed contract
 
-An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its first move MUST destroy the sealed set in the same transaction. Without a first acknowledgement before 600 seconds after the window's start the service MUST revoke every delivered key and end the connection `install_unconfirmed`; that deadline MUST govern the first acknowledgement alone, a later acknowledgement moving `installed` to `verified` MUST need the storefront's proof of the running connection and no secret and MUST have no deadline here, and an acknowledgement naming what the connection already is MUST move nothing. A replacement MUST need its own fresh, explicit approval, MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement, its running verification apart from `installed`; the prior connection MUST stay active until then. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
+An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its first move MUST destroy the sealed set in the same transaction. Without a first acknowledgement before 600 seconds after the window's start the service MUST revoke every delivered key and end the connection `install_unconfirmed`; that deadline MUST govern the first acknowledgement alone, a later acknowledgement moving `installed` to `verified` MUST need no secret and MUST have no deadline here, and the service MUST verify the acknowledgement's two bound proofs, the storefront principal's signature and the connection's client key's, and record the storefront's attestation as its claim, never as the service's own observation of a running storefront, and an acknowledgement naming what the connection already is MUST move nothing. A replacement MUST need its own fresh, explicit approval, MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement, its running verification apart from `installed`; the prior connection MUST stay active until then. A replacement's binding MUST be released only on authoritative terminal evidence that it will not be `verified`: denied, expired, `install_unconfirmed`, disconnected, withdrawn or replaced, each once its own revocations are confirmed; while it is `installed`, `revoking` or `issuance_uncertain` the binding MUST stand, and a failed replacement MUST NOT revoke the prior connection. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
 
 #### Scenario: No acknowledgement arrives
 
@@ -186,6 +220,26 @@ An acknowledgement MUST name exactly the delivered credentials, each `installed`
 
 - **WHEN** a replacement ends `install_unconfirmed`
 - **THEN** its binding is released and the replaced connection keeps its keys
+
+#### Scenario: An installed replacement holds its predecessor
+
+- **WHEN** a replacement is `installed` and not yet `verified`, and another replacement of the same connection is started
+- **THEN** the second is refused while the first holds the binding, and the predecessor keeps its keys
+
+#### Scenario: An installed replacement is disconnected
+
+- **WHEN** the seller disconnects an `installed` replacement and its revocations are confirmed
+- **THEN** its binding on the predecessor is released, the predecessor is not revoked, and a new replacement may bind it
+
+#### Scenario: A replacement's end is unresolved
+
+- **WHEN** a replacement is `revoking` or `issuance_uncertain`
+- **THEN** its binding stands until authoritative terminal evidence, and the predecessor is neither released for another replacement nor revoked
+
+#### Scenario: A later verified acknowledgement is attested
+
+- **WHEN** a connection acknowledged `installed` is acknowledged `verified` with both bound proofs
+- **THEN** the service records the storefront's attestation and moves the connection, and never states that it observed the storefront running
 
 ### Requirement: The delivered set is sealed only for the window
 
