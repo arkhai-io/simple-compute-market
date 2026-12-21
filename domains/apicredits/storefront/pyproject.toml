@@ -52,7 +52,7 @@ dev = [
     # The production `market credits negotiate` and `market credits buy`
     # commands, which the negotiation integration tests drive against the
     # served storefront. Test-only; production code never imports it.
-    "arkhai-apicredits-buyer>=0.9.0",
+    "arkhai-apicredits-buyer>=0.11.0",
     # Buyer orchestration and identity types the same tests drive and stand in
     # for directly: run results and the run log, the publisher-trust refresh,
     # the resolved buyer identity, and registry authorities. Test-only.

@@ -188,7 +188,7 @@ requires-dist = [
     { name = "arkhai-bare-metal", specifier = ">=0.16.0" },
     { name = "arkhai-compute", specifier = ">=0.3.0" },
     { name = "arkhai-core", specifier = ">=0.8.0" },
-    { name = "arkhai-core-buyer", specifier = ">=0.10.1" },
+    { name = "arkhai-core-buyer", specifier = ">=0.12.0" },
     { name = "arkhai-core-registry-client", specifier = "==0.16.1" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.31.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },

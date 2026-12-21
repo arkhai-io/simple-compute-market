@@ -32,7 +32,9 @@ from market_alkahest.schemas import (
     accepted_recipient_address,
     accepted_token_address,
 )
-from market_arkhai_payments import PaymentSettlementData
+from market_arkhai_payments import (
+    PaymentSettlementData, PaymentsAuthorityMismatch, PreparedApproval,
+)
 from market_alkahest.token import TokenResolutionError, resolve_token
 from market_deal_lifecycle_buyer import WaitClock
 from rich.console import Console
@@ -316,6 +318,7 @@ class PaymentsBuyerStage:
         deal, log = context.deal, context.log
         if deal.agreement_bytes is None or deal.settlement_data is None:
             raise ValueError("run has no accepted Agreement and payment mandate")
+        recorded = recorded_approval(deal)
         try:
             final = settle_payment(
                 buyer=payment_buyer(context.resolve_policy()),
@@ -326,8 +329,15 @@ class PaymentsBuyerStage:
                 negotiation_id=deal.negotiation_id, timeout=context.timeout,
                 interval=context.poll_interval,
                 on_event=lambda stage, body: log.event(stage, **body),
-                clock=context.clock,
+                clock=context.clock, recorded=recorded,
             )
+        except PaymentsAuthorityMismatch as exc:
+            # Nothing was sent: the recorded key is known only to the recorded
+            # service, so the run waits for its configuration to name it again.
+            error = f"Run {context.run_id}: {exc}"
+            log.end("error", error=error)
+            typer.secho(error, err=True, fg=typer.colors.RED)
+            raise typer.Exit(2) from exc
         except TimeoutError as exc:
             # A wait that runs out ends the resumed run ``timeout``, as a fresh
             # buy's does; the run stays resumable from its log.
@@ -337,6 +347,19 @@ class PaymentsBuyerStage:
         if final.get("status") != "ready":
             raise typer.Exit(7)
         return final
+
+
+def recorded_approval(deal) -> PreparedApproval | None:
+    """The approval request the run recorded before first sending it, if any.
+
+    A run with none sent nothing, and approves anew.
+    """
+    if deal.settlement_request is None:
+        return None
+    try:
+        return PreparedApproval.from_wire(deal.settlement_request)
+    except ValueError as exc:
+        raise typer.BadParameter(f"run-log has a malformed recorded approval request: {exc}") from exc
 
 
 def _buyer_lifecycle(context, *, payment=False, approval=None):

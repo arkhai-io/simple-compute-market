@@ -26,6 +26,7 @@ from core_buyer.orchestrator import BuyConfig
 from core_buyer.run_log import read_run
 from market_alkahest.proposals import derive_accepted_escrow_terms
 from market_alkahest.settlement_config import alkahest_billing_basis
+from market_arkhai_payments import PaymentsAuthorityMismatch, PreparedApproval
 from market_identity import Signer
 from rich.console import Console
 from rich.panel import Panel
@@ -170,6 +171,15 @@ def run_settle_from_log(
             )
             raise typer.Exit(2)
 
+        recorded = None
+        if deal.settlement_request is not None:
+            # A run with no recorded request sent nothing, and approves anew.
+            try:
+                recorded = PreparedApproval.from_wire(deal.settlement_request)
+            except ValueError as exc:
+                raise typer.BadParameter(
+                    f"run-log has a malformed recorded approval request: {exc}"
+                ) from exc
         log = open_run_log(run_id, signer=signer, profile_id=identity.profile_id)
         log.event("settle_resumed")
         registry_urls = resolve_indexer_urls()
@@ -220,7 +230,15 @@ def run_settle_from_log(
                 poll_interval=poll_interval,
                 total_timeout=settlement_timeout,
                 on_event=lambda event, body: log.event(event, **body),
+                recorded=recorded,
             )
+        except PaymentsAuthorityMismatch as exc:
+            # Nothing was sent: the recorded key is known only to the recorded
+            # service, so the run waits for its configuration to name it again.
+            error = f"Run {run_id}: {exc}"
+            log.end("error", error=error)
+            typer.secho(error, err=True, fg=typer.colors.RED)
+            raise typer.Exit(2) from exc
         except Exception as exc:
             log.event("settlement_failed", error=str(exc))
             log.end("error", error=str(exc))

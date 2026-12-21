@@ -39,11 +39,12 @@ from typing import Any
 import pytest
 from arkhai_bare_metal_buyer import cli
 from core_buyer import ResolvedBuyerIdentity
-from core_buyer.run_log import read_run
+from core_buyer.run_log import list_runs, read_run
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
     ArkhaiPaymentsConfig,
     PaymentApproval,
+    PreparedApproval,
 )
 from market_arkhai_payments.fixtures.payments_client import FakePaymentsClient
 from market_arkhai_payments.seller import PaymentSellerStage
@@ -306,6 +307,23 @@ def _identity(source: str) -> ResolvedBuyerIdentity:
     )
 
 
+class _LogReadingPayments(FakePaymentsClient):
+    """The kit's fake, reading the buyer's run log as each approval arrives.
+
+    What the log holds when a request reaches the service is what a run that
+    crashed then could resume from.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.logged_at_send: list[list[dict[str, Any]]] = []
+
+    def send_prepared(self, prepared: PreparedApproval) -> Any:
+        (run,) = list_runs()
+        self.logged_at_send.append(list(read_run(run.run_id, signer=_BUYER, profile_id=_PROFILE_ID)))
+        return super().send_prepared(prepared)
+
+
 def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -316,7 +334,7 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     config = _config_file(tmp_path / "bare-metal-buyer.toml")
     seller = _Seller()
-    payments = FakePaymentsClient(signer=_PAYMENTS_SERVICE)
+    payments = _LogReadingPayments(signer=_PAYMENTS_SERVICE)
     listing_reads: list[str] = []
 
     with _served(seller) as seller_url:
@@ -406,10 +424,27 @@ def test_a_deal_bought_is_recovered_from_the_run_log_buy_wrote(
         assert [event["event"] for event in events] == [
             "run_started",
             "negotiation_completed",
+            "settlement_request_prepared",
             "payment_approved",
             "run_ended",
         ]
         assert events[-1]["status"] == "agreed"
+        # The approval request was in the log when it reached the service: the
+        # body sent, under its key, for the configured service, beside the
+        # Agreement bytes and settlement data it approves.
+        ([*_, logged],) = payments.logged_at_send
+        assert logged["event"] == "settlement_request_prepared"
+        assert logged == next(event for event in events if event["event"] == "settlement_request_prepared")
+        recorded = PreparedApproval.from_wire(logged["settlement_request"])
+        assert payments.sent_bodies == [recorded.body]
+        assert recorded.operation_key == f"approve-{seller.transaction_id}"
+        assert recorded.authority.origin == _PAYMENTS["service_url"]
+        assert recorded.authority.service_identity == _PAYMENTS_SERVICE.identity
+        assert recorded.authority.livemode is False
+        completed = next(event for event in events if event["event"] == "negotiation_completed")
+        assert logged["negotiation_id"] == _NEGOTIATION_ID
+        assert logged["agreement_bytes"] == completed["agreement_bytes"]
+        assert logged["settlement_data"] == completed["settlement_data"]
 
         accessed = CliRunner().invoke(cli.bare_metal_app, [
             "access", "--run-id", run_id, "--config", str(config),

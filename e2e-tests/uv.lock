@@ -131,7 +131,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-buyer"
-version = "0.10.1"
+version = "0.11.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -152,7 +152,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_apicredits_buyer-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1073,7 +1073,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.1"
+version = "0.16.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1103,7 +1103,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.1-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]

@@ -921,7 +921,7 @@ Touches the three buyers:
 - each buyer's `pyproject.toml` and tests;
 - the storefront-side buyer recovery suites named in 7.3.
 
-- [ ] 7.1 In each buyer, give `PaymentApproval.approve` a recording callback that appends the run
+- [x] 7.1 In each buyer, give `PaymentApproval.approve` a recording callback that appends the run
   log's prepared-approval event, holding:
   - the operation key, the exact body and the authority;
   - beside them, the `settlement_data` and Agreement bytes the run log already holds.
@@ -929,14 +929,47 @@ Touches the three buyers:
   The event is appended before the first send: through `on_event` for the VM and API-credit
   buyers, and through `run_log.event` for the bare-metal buyer. The bare-metal buyer gains no
   resume. (D4, D5, D7.)
-- [ ] 7.2 In the VM buyer's payment `resume` (`settlement_stages.py`) and the API-credit buyer's
+
+  Done: each buyer appends core's `SETTLEMENT_REQUEST_PREPARED` with `negotiation_id`,
+  `settlement_request` (`prepared.to_wire()`), `agreement_bytes` (base64, as the acceptance events
+  hold it) and `settlement_data`, from `approve(..., record=...)`:
+  - VM: `settle_payment` in `arkhai_payments.py`, through `on_event`. The event body is built by
+    the new `prepared_approval_event`.
+  - API credits: `settle_api_credit_payment` in `payments.py`, through `on_event`.
+  - Bare metal: `PaymentStage.settle`, through `run_log.event`.
+- [x] 7.2 In the VM buyer's payment `resume` (`settlement_stages.py`) and the API-credit buyer's
   `_payment` resume (`settle_cli.py`): a deal context holding a recorded request re-sends it
   through 5.2's re-send, whatever the configuration now states of the request. When the configured
   service origin, service identity or mode differs, it refuses before any send, naming the
   recorded authority and the run, and exits non-zero. A context with none approves as a new
   approval. The deal-context wrappers in each buyer's `deal_helpers.py` pass the recorded request
   through. (D4.)
-- [ ] 7.3 Add application-integration cases, each driving the buyer against the storefront through
+
+  Done:
+  - `settle_payment` and `settle_api_credit_payment` take `recorded: PreparedApproval | None`.
+    Given one, they call `PaymentApproval.resend`; given none, `approve` with the recording
+    callback.
+  - Both resumes read `deal.settlement_request` with `PreparedApproval.from_wire`. VM does this in
+    the new `recorded_approval` in `settlement_stages.py`. A malformed record is refused as
+    `typer.BadParameter`. `domains/vms/buyer/tests/test_recorded_approval.py` (unit, 4 passed)
+    covers VM's none and malformed records. API credits' inline refusal has no test.
+  - `PaymentsAuthorityMismatch` is caught before any other error. The run ends `error` with `Run
+    <run_id>: <the kit's message>`, which names the recorded and configured authorities, and the
+    command exits 2.
+  - Both `deal_helpers.py` wrappers already return core's `DealContext` unchanged, so
+    `settlement_request` passes through with no edit.
+
+  Differs from the plan:
+  - The API-credit resend path skips `validate_payment_lifecycle`. That is the buyer's check of
+    the option's dispute authorities against its current `[[Dispute]]` configuration. As the
+    kit's `resend` runs no `check`, a resume of an operation that may already have charged is
+    not refused under a changed configuration. The structural checks stay: the Agreement bytes
+    against the recorded Agreement, the listing and the selected option.
+  - Outside the plan's file list, `payments.py` gains `payment_approval(config, payer_account)`.
+    It is the command's factory for its payments service, which the 7.3 cases replace, as the
+    bare-metal CLI's `payment_approval` is replaced. Before, `PaymentApproval` was built inline
+    and could not be reached.
+- [x] 7.3 Add application-integration cases, each driving the buyer against the storefront through
   its typed client and the kit's fixture authority:
   - in `domains/vms/storefront/tests/integration/test_payment_settlement.py` and
     `domains/apicredits/storefront/tests/integration/test_payment_recovery.py`, an approval whose
@@ -951,9 +984,73 @@ Touches the three buyers:
   (Scenarios "A quoted approval's response is lost", here quote-less; "A run is resumed after its
   configuration changed"; "A run is resumed after its payments service changed"; "The payments
   service changed before a resume"; "A retry recovers the original operation".)
-- [ ] 7.4 Bump the three buyer packages' versions
+
+  Done. Application integration: the production buyer command against the storefront served on
+  loopback. Each storefront's case sets the kit fake's `lose_approval_responses` to
+  `APPROVAL_SEND_ATTEMPTS`, so the buy's three sends of one request each lose their answer and the
+  fake approves once. The buy fails; the case then resumes the run with `settle --from`.
+  - `domains/vms/storefront/tests/integration/test_payment_approval_recovery.py` (3 passed): the
+    composed storefront (`recurring_world`, `settlement`), with its payments settle path and
+    lifecycle routes.
+  - `domains/apicredits/storefront/tests/integration/test_payment_approval_recovery.py`
+    (3 passed): the negotiation and settle routes, the admission core, the API-credit runtime,
+    SQLite and the payment settlement service.
+
+  Each of the two files covers:
+  - the lost answer recovered: the recorded body re-sent, one approval at the engine and one
+    operation key, then one rate start (VM) or one credit issuance with its
+    `credentials_delivered` (API credits);
+  - `attach_agreement` turned on before the resume: the recorded attachment-less body sent, one
+    approval;
+  - the origin moved: exit 2, naming the run, the recorded authority and the configured one,
+    nothing sent, and the run ended `error`. With the origin restored, the resume recovers with
+    one approval.
+
+  Only an origin change is driven here. A changed service identity or mode reaches the same
+  `PaymentApproval.resend` check, which is shown for all three at kit level (5.3,
+  `tests/test_buyer.py`).
+
+  Bare metal: `test_run_log_recovery.py` now expects `settlement_request_prepared` between
+  `negotiation_completed` and `payment_approved`. A fake reading the run log at
+  `send_prepared` shows the event was there when the request was sent. That event's body is
+  the body sent, under `approve-<transaction_id>`, for the configured service, beside the
+  acceptance's Agreement bytes and settlement data.
+
+  Differs from the plan:
+  - The cases are in a new file in each storefront, not in `test_payment_settlement.py` /
+    `test_payment_recovery.py`. Those files drive the storefront's settlement directly and run no
+    buyer, as section 6's handoff found.
+  - The VM served-buyer harness moved from `test_watchdog_buy.py` into
+    `domains/vms/storefront/tests/buyer_command.py`. It gained a rewritable `buyer.toml` (origin,
+    `attach_agreement`), and the watchdog test now uses it.
+  - The API-credit case composes `test_credits_buy_selection.py`'s served negotiation routes
+    with `test_payment_settlement.py`'s settle routes. The fake issuer returns no secret, because
+    the private result store needs the canonical issuance identity only the real credits
+    authority gives.
+
+  `change-workflow run test-before` at `40892743`, with `TEST_BEFORE_DIST=dist-domains`:
+  - bare metal fails on the event order;
+  - VM fails behaviourally under `arkhai-vms-buyer` 0.15.1: no recorded event;
+  - API credits fails at setup, since 0.10.1 has no `payment_approval` factory, which shows less.
+
+  The throwaway wheelhouse is seeded from the checkout's `.dist`. While it still held the new
+  buyer wheels, those were installed and the storefront cases passed. The first run did that;
+  the reported runs had the new wheels set aside.
+- [x] 7.4 Bump the three buyer packages' versions
   ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
-- [ ] 7.5 Verify:
+
+  Done:
+  - `arkhai-vms-buyer` 0.15.1 → 0.16.0 and `arkhai-apicredits-buyer` 0.10.1 → 0.11.0. A resume
+    may now refuse.
+  - `arkhai-bare-metal-buyer` stays at 0.12.0, which this branch already bumped.
+  - The three buyers' bounds move to `arkhai-core-buyer>=0.12.0`, whose event constant and
+    `settlement_request` they read. VM's and API credits' move to
+    `arkhai-kit-arkhai-payments>=0.11.0`, for `record` and `resend`; bare metal pins 0.11.0
+    already.
+  - The storefronts' test dependencies move to `arkhai-vms-buyer>=0.16.0` and
+    `arkhai-apicredits-buyer>=0.11.0`, since their new cases drive the new buyers. Both
+    storefronts' versions were already bumped on this branch.
+- [x] 7.5 Verify:
   - the cases of 7.3 pass (application integration through the typed client);
   - each buyer's suite passes, among them `domains/vms/buyer/tests/test_buy_resume_cli.py`,
     `domains/apicredits/buyer/tests/test_settle_credentials.py` and
@@ -964,6 +1061,74 @@ Touches the three buyers:
   `e2e_credits_payment_deal` approve through the recorded request, and `e2e_credits_payment_deal`'s
   run-log re-drive resumes from it. None loses a response or changes the authority; the lane's
   lost-response recovery is owed to section 15.
+
+  Done:
+  - The 7.3 cases pass: VM 3, API credits 3, bare metal's recovery file 3. They run at
+    application integration. The production buyer command drives the storefront served on
+    loopback through the buyer's own clients, not the storefront's typed client over
+    `ASGITransport`. The plan's "through its typed client" overstates that.
+  - Each buyer's suite passes: `make -C domains/vms/buyer test` 353, apicredits 35, bare metal
+    88. `test_buy_resume_cli.py`, `test_settle_credentials.py` and `test_run_log_recovery.py` are
+    among them. The storefronts' suites pass too: VM 1173 unit and 778 integration, API credits
+    331.
+  - `change-workflow run pre-commit` (with `--base feat/improve-seller-quickstarts`): the lock
+    hook relocked the projects resolving the bumped buyers, committed with this section. So did
+    `check-packaging` and the whole `make test` (53 minutes). Every change check and the strict
+    OpenSpec validation passed. So did `make check-repository`'s other seven checks, the
+    history-wording, local-import and version-bump checks among them.
+  - `make check-repository`'s citation check failed only on its interpreter, as in sections 1 to 6.
+    `make check-citations CHANGE=… CHANGE_BASE=… CHANGE_WORKFLOW_PYTHON=<the workflow's
+    bin/python3>` passes. `change-workflow`'s first line is a `/bin/sh` trampoline, which the
+    target's `sed` reads as the interpreter.
+  - The end-to-end paragraph above is confirmed from the code; no lane ran here. The credits
+    re-drive's `settle --from` reads the event the buy recorded and re-sends that body, which the
+    lanes' double accepts as it accepted the earlier keyless repeat.
+
+  Outside the plan, a fix: the first pre-commit run failed one test that this section does not
+  touch, `provisioning/compute/service/tests/integration/test_fulfillment_convergence.py::
+  test_converge_teardowns_leaves_claim_intact_while_status_is_pending`. Its claim lease was the
+  1 s initial backoff on the wall clock, and a loaded run let it lapse between two back-to-back
+  cycles. Alone it passed three times. It now takes a 60 s initial backoff, so the lease outlasts
+  the cycles. The rerun passed.
+
+  Handoff:
+  - **Fresh-context check.** Fixed:
+    - the refusal's configured authority, now asserted;
+    - a unit test for VM's malformed record;
+    - the bare-metal mode assertion;
+    - the notes' claims: identity and mode changes are shown at kit level only, API credits'
+      malformed-record refusal has no test, and the cases do not use the typed client.
+
+    Declined:
+    - Patching the buyer CLI's imported names (`common.resolve_*`, `load_user_config`,
+      `fetch_listing_dict`, VM's `payment_buyer`), which `testing-python.md` rules out for new
+      tests. The VM harness is `test_watchdog_buy.py`'s, moved into `tests/buyer_command.py`,
+      and the API-credit one follows `test_credits_buy_selection.py`. The buyer commands own no
+      factories for these yet; that is the ROADMAP's gap for `buyers-use-the-storefront-client`.
+      Where this section needed a seam it added a real factory, `payments.payment_approval`.
+    - The resumes' settlement wait runs on real time, polling every 0.1 s within a 60 s or 30 s
+      bound. `settle` has no wait-clock factory, unlike `buy`'s `wait_clock`, so it cannot be
+      given a fake clock. Each poll waits only for a delivery task the storefront has already
+      started.
+  - **For section 9 / 11.** The recorded event is built in three places:
+    - VM: `prepared_approval_event` in `arkhai_payments.py`;
+    - API credits: inline in `settle_api_credit_payment`;
+    - bare metal: inline in `PaymentStage.settle`.
+
+    D5's quote fields (the signed quote, its status, the terms hash, or the finding that none
+    exists) go beside `settlement_request` in each. A resume reads `deal.settlement_request` only,
+    and must keep not re-reading a quote.
+  - **For section 15.** The storefront cases' lost answer is the kit fake's
+    `lose_approval_responses`. The lane's double still ignores the key, so the lane's
+    lost-response recovery needs the double to keep each key's answer (section 14).
+  - **The API-credit resend skips `validate_payment_lifecycle`** (7.2). If the triage wants the
+    current dispute configuration checked on a resume, the spec's "whatever its configuration now
+    states of the request" is the line to weigh it against.
+  - **`test-before` and the wheelhouse.** Its throwaway `.dist` is a copy of the checkout's.
+    Before a run, move aside the new wheels of the package under test, then restore them, or it
+    installs the new code and passes. See 7.3.
+  - **Session size.** This session implemented one section, with three storefront harnesses and
+    two full pre-commit runs; it did not compact.
 
 ## 8. Vendor the published fee-quote contract and verify quotes against its vectors
 

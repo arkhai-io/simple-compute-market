@@ -6,6 +6,7 @@ import base64
 from dataclasses import dataclass
 from typing import Any
 
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED
 from market_arkhai_payments import PaymentApproval, create_arkhai_payments_registration
 from market_core.schemas import AgreedPrice, rate_scales_by_time
 from market_settlement_runtime.buyer_terms import option_quote
@@ -130,11 +131,20 @@ class PaymentStage:
     ) -> tuple[str, dict[str, Any]]:
         """Approve the exact mandate, then commit through the buyer half.
 
+        The prepared approval request is appended to the run log before it is
+        first sent, beside the Agreement bytes and settlement data it approves.
         A commit the seller answers pending is retried on ``clock`` until
         ``timeout``, which then raises ``TimeoutError``.
         """
         transaction = approval.approve(
             _agreement_bytes(outcome), outcome.settlement_data, timeout=timeout,
+            record=lambda prepared: run_log.event(
+                SETTLEMENT_REQUEST_PREPARED,
+                negotiation_id=outcome.negotiation_id,
+                settlement_request=prepared.to_wire(),
+                agreement_bytes=outcome.agreement_bytes,
+                settlement_data=outcome.settlement_data,
+            ),
         )
         evidence_store().remember_commitment(outcome.negotiation_id, transaction)
         run_log.event("payment_approved", transaction_id=transaction)

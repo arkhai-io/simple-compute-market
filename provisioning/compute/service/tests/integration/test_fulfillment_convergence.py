@@ -680,7 +680,9 @@ async def test_converge_teardowns_leaves_claim_intact_while_status_is_pending(
         session_factory=session_factory,
         repository=repo,
         provider_registry=ProviderRegistry({"vm.ansible": provider}),
-        settings=_settings(),
+        # The pending poll's lease is the backoff's first delay, on the wall
+        # clock; a minute outlasts the two cycles however loaded the run is.
+        settings=_settings(fulfillment_convergence_backoff_initial_seconds=60.0),
     )
     await watchdog.converge_teardowns()
 

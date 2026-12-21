@@ -7,8 +7,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from core_buyer import BuyResult
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED
 from core_buyer.orchestration import make_publisher_trust_resolver, wait_for_settlement
-from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval
+from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval, PreparedApproval
 from market_arkhai_payments.models import AccountId
 from market_config.config_loader import load_user_config
 from market_core.schemas import AgreedPrice, Agreement
@@ -78,8 +79,14 @@ def settle_payment(
     interval,
     on_event,
     clock: WaitClock = WaitClock(),
+    recorded: PreparedApproval | None = None,
 ):
     """Approve the mandate, commit it to the seller, and wait for its delivery.
+
+    With no ``recorded`` approval request, the approval is new: its prepared
+    request is appended to the run log, through ``on_event``, before it is first
+    sent. A ``recorded`` request, read back from the run log, is sent again
+    exactly, and only to the service it was prepared for.
 
     The commit's retries and the settlement wait run on ``clock``, the
     command's wait clock, and ``timeout`` bounds both together on its
@@ -96,12 +103,21 @@ def settle_payment(
         or agreement.buyer != principal.model_dump(mode="json")
     ):
         raise ValueError("accepted payment Agreement has another owner")
-    transaction = buyer.approve(
-        raw,
-        settlement_data,
-        timeout=timeout,
-        interval=interval,
-    )
+    if recorded is not None:
+        transaction = buyer.resend(
+            recorded, raw, settlement_data, timeout=timeout, interval=interval,
+        )
+    else:
+        transaction = buyer.approve(
+            raw,
+            settlement_data,
+            record=lambda prepared: on_event(
+                SETTLEMENT_REQUEST_PREPARED,
+                prepared_approval_event(negotiation_id, prepared, raw, settlement_data),
+            ),
+            timeout=timeout,
+            interval=interval,
+        )
     evidence_store().remember_commitment(negotiation_id, transaction)
     on_event(
         "payment_approved",
@@ -148,6 +164,24 @@ def settle_payment(
         sleep=sync_sleep(clock),
         monotonic=clock.monotonic,
     )
+
+
+def prepared_approval_event(
+    negotiation_id: str, prepared: PreparedApproval, agreement_bytes: bytes, settlement_data,
+) -> dict:
+    """The run-log event recording an approval request before its first send.
+
+    It holds the request as it will be sent, its key, body and authority, beside
+    the accepted Agreement bytes and settlement data it approves. A resume reads
+    the request back and sends it again; the acceptance's own events remain
+    where the Agreement and settlement data are read from.
+    """
+    return {
+        "negotiation_id": negotiation_id,
+        "settlement_request": prepared.to_wire(),
+        "agreement_bytes": base64.b64encode(agreement_bytes).decode("ascii"),
+        "settlement_data": settlement_data,
+    }
 
 
 def sync_sleep(clock: WaitClock) -> Callable[[float], None]:
@@ -233,4 +267,4 @@ def make_payment_settle_hook(
     return settle
 
 
-__all__ = ["payment_buyer", "settle_payment", "sync_sleep"]
+__all__ = ["payment_buyer", "prepared_approval_event", "settle_payment", "sync_sleep"]

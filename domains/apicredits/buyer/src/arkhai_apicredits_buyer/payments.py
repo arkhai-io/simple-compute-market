@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from core_buyer.buyer_config import ResolvedBuyerIdentity
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED
 from core_buyer.orchestration import (
     make_publisher_trust_resolver,
     submit_settlement_request,
@@ -19,6 +20,7 @@ from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
     PaymentApproval,
     PaymentApprovalDeclined,
+    PreparedApproval,
 )
 from market_config.config_loader import load_user_config
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
@@ -39,6 +41,15 @@ def configured_payer_account() -> str:
     if not isinstance(settings, Mapping):
         raise ValueError("[apicredits] must be a table")
     return validate_payer_account(settings.get("payer_account"))
+
+
+def payment_approval(config: Any, payer_account: str) -> PaymentApproval:
+    """The approval of one buyer account's payments under ``config``.
+
+    The command's factory for its payments service, which a test replaces to
+    approve at an in-process one.
+    """
+    return PaymentApproval(config, payer_account)
 
 
 def payment_selection_for_listing(
@@ -104,8 +115,17 @@ def settle_api_credit_payment(
     total_timeout: float,
     on_event: Callable[[str, dict[str, Any]], None],
     confirm_payment: Callable[[Any, str], bool] | None = None,
+    recorded: PreparedApproval | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """Approve the seller mandate, then ask the seller to provision from its own poll."""
+    """Approve the seller mandate, then ask the seller to provision from its own poll.
+
+    With no ``recorded`` approval request, the approval is new: its prepared
+    request is appended to the run log, through ``on_event``, before it is first
+    sent. A ``recorded`` request, read back from the run log, is sent again
+    exactly, and only to the service it was prepared for, with no check under
+    the current configuration's approval policy: the service answers it from the
+    original operation, which may already have charged the payer.
+    """
     if settlement_selection is None:
         raise ValueError("buyer settlement selection is missing for payment approval")
     selected = None
@@ -166,23 +186,39 @@ def settle_api_credit_payment(
     config = settlement_config.mechanism_config(ARKHAI_PAYMENTS_CONFIG_KEY)
     if config is None or not getattr(config, "enabled", False):
         raise ValueError("buyer Arkhai payments is not enabled")
-    registry = str(listing.get("source_registry_url") or "").rstrip("/")
-    by_registry = buyer_dispute_authorities(load_user_config(), buyer, (registry,) if registry else ())
-    validate_payment_lifecycle(
-        advertised, authorities=by_registry.get(registry, by_registry.get("", ())),
-        dispute_interfaces=frozenset({MEDIATION_INTERFACE}),
-    )
-    # The kit re-derives the mandate under this buyer's policy, checks the
-    # seller's transaction ID, attaches only under the buyer's own
-    # attach_agreement, and verifies every receipt. Acceptance already bound
-    # the Agreement to the advertised option.
-    expected_transaction = PaymentApproval(config, payer_account).approve(
-        raw_agreement,
-        settlement_data,
-        confirm=confirm_payment,
-        timeout=total_timeout,
-        interval=poll_interval,
-    )
+    approval = payment_approval(config, payer_account)
+    if recorded is not None:
+        expected_transaction = approval.resend(
+            recorded, raw_agreement, settlement_data,
+            timeout=total_timeout, interval=poll_interval,
+        )
+    else:
+        registry = str(listing.get("source_registry_url") or "").rstrip("/")
+        by_registry = buyer_dispute_authorities(load_user_config(), buyer, (registry,) if registry else ())
+        validate_payment_lifecycle(
+            advertised, authorities=by_registry.get(registry, by_registry.get("", ())),
+            dispute_interfaces=frozenset({MEDIATION_INTERFACE}),
+        )
+        # The kit re-derives the mandate under this buyer's policy, checks the
+        # seller's transaction ID, attaches only under the buyer's own
+        # attach_agreement, and verifies every receipt. Acceptance already bound
+        # the Agreement to the advertised option.
+        expected_transaction = approval.approve(
+            raw_agreement,
+            settlement_data,
+            confirm=confirm_payment,
+            record=lambda prepared: on_event(
+                SETTLEMENT_REQUEST_PREPARED,
+                {
+                    "negotiation_id": negotiation_id,
+                    "settlement_request": prepared.to_wire(),
+                    "agreement_bytes": agreement_bytes,
+                    "settlement_data": settlement_data,
+                },
+            ),
+            timeout=total_timeout,
+            interval=poll_interval,
+        )
 
     on_event(
         "payment_approved",
@@ -319,6 +355,7 @@ def settle_api_credit_negotiation(
 
 __all__ = [
     "configured_payer_account",
+    "payment_approval",
     "payment_selection_for_listing",
     "settle_api_credit_negotiation",
     "settle_api_credit_payment",
