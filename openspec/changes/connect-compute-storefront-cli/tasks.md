@@ -305,13 +305,36 @@ credentials are installed into the existing secret overlay only", "A manually ow
 is never overwritten silently", "An interrupted connection resumes from its state record").
 Touches `core/storefront` only: new modules under `core/storefront/src/core_storefront/connection/`.
 
-- [ ] 4.1 Explicit inputs and refusals before the start (D1): `--config`,
+- [x] 4.1 Explicit inputs and refusals before the start (D1): `--config`,
   `--secrets-file` and the credential (`[Identity] credential_file` or
   `--credential-file`); refuse, naming each, an unreadable configuration, an overlay or a
   directory beside it the CLI cannot write, and any path-valued setting the run reads, such
   as a `ca_bundle_path`, that names no readable file where the CLI runs. Verify with unit
   tests of each refusal, each changing nothing.
-- [ ] 4.2 The overlay merge (D1): with `tomlkit`, write only the connection's values —
+  Done: `core_storefront/connection/inputs.py`, `check_connection_inputs(config=,
+  secrets_file=, credential=, path_settings=, resuming=None)`, the credential and the
+  `(setting, path)` pairs taken as resolved input from the caller, raising
+  `ConnectionInputError` with every problem at once (`problems`). A configuration that is
+  not a readable file or does not parse — JSON for a `.json` file, TOML otherwise — is
+  refused without the parser's text; the overlay must be a regular file (by `lstat`, so a
+  symlink is refused, as the installation refuses it) that is readable and writable
+  where it exists, and its directory writable and searchable, a missing overlay accepted;
+  a missing directory is refused. Outside the plan, it also refuses another operation not yet ended,
+  as the install does at write time: an operation backup beside the overlay, or a state
+  record, unless `resuming` is that operation's record, whose own record and the backup it
+  names refuse nothing. It returns `ConnectionInputs` with the public configuration's own
+  settings, which 4.3 uses to tell a public value from a lower layer's. The flags
+  themselves are section 8's. Evidence:
+  `core/storefront/tests/unit/test_connection_inputs.py`, unit on real files, 16 passed:
+  TOML and rendered JSON accepted, a missing overlay accepted, and each refusal — an
+  unreadable, a missing and an unparseable configuration (its text not repeated), a
+  read-only overlay, a symlinked overlay, an unwritable and a missing overlay directory, an unreadable
+  credential, a path setting naming a missing path, another operation's backup and
+  another operation's state record — each asserting the tree's names, modes and bytes
+  unchanged; four problems named at once; and a resumption accepted beside its own record
+  and backup, then refused for another operation's backup. The five cases that rely on a
+  file's mode refusing access are skipped when run as root.
+- [x] 4.2 The overlay merge (D1): with `tomlkit`, write only the connection's values —
   `[registry.auth]` entries, `[Settlement.arkhai_payments].api_key`, the matching
   `[[DisputeCredential]]`'s `api_key`, and `[StorefrontConnection.installed]` with its
   `owns` digests — keeping every other value and comment; create a missing overlay
@@ -319,7 +342,44 @@ Touches `core/storefront` only: new modules under `core/storefront/src/core_stor
   3.1; refuse a new operation while another connection's backup exists, naming it. Verify
   with unit tests: first installation, an existing overlay with a wallet key and comments
   kept byte-for-byte, another operation's backup refusing, and no secret in any output.
-- [ ] 4.3 The ownership mark and the judgement of manual values (D12): build the candidate
+  Done: the typed input is `ConnectionValues(connection, case, registry_keys,
+  payments_key, dispute, dispute_key)` in `connection/settings.py`, its secrets out of its
+  `repr`, with `DisputeBinding` and one class per installed setting
+  (`RegistryKeySetting`, `PaymentsKeySetting`, `DisputeKeySetting`), each giving its
+  ownership path, the forms another layer may state it in, and where it is written;
+  `owns()` is the mark, the SHA-256 hex of each value. `connection/overlay.py`:
+  `merge_connection_values` (tomlkit), `read_overlay` (its `OverlaySnapshot` keeping the
+  bytes out of its `repr`), `intended_write`, `write_overlay` (a missing overlay created
+  whole, with no backup: staged at 0600 in a private file beside it, then linked into
+  place, which refuses a path already taken, so a stop never leaves a partial overlay;
+  otherwise
+  `atomic_write_with_backup(…, backup_path=<overlay>.<connection>.bak)`), `backup_path`,
+  `operation_backups`, `open_operation_backups`, `refuse_open_operations(overlay,
+  own_backup=)`, `overlay_sha256` and `content_sha256`. `connection/installation.py`
+  splits the install so its write is recorded ahead (4.5): `prepare_installation` reads,
+  judges (4.3) and states the write — `OverlayWrite(written_sha256, created, backup)`,
+  `.recorded()` its record form — and `install_prepared` makes it. A section is found in
+  any case and written into under the seller's spelling rather than doubled; a replaced
+  value keeps its trailing comment; a `[[DisputeCredential]]` for the same authority has
+  its `api_key` set in place, else one is appended. Another operation's backup refuses;
+  the operation's own, `<overlay>.<connection>.bak`, refuses nothing when it is an exact
+  copy of the overlay, a write that never landed, which is discarded before writing
+  again, and is refused, named, when it differs; the migration's `<overlay>.bak` is no
+  operation's. A parse failure of the overlay is refused without the parser's text.
+  Evidence: `core/storefront/tests/unit/test_connection_overlay.py`, unit on real files
+  and the explicit-layers resolution, 10 passed: a first paid installation (0600, no
+  backup, the three values, the marker valid under `storefront_connection_config` with
+  each digest); an existing 0640 overlay with a wallet key and comments kept as a byte
+  prefix, its backup at `<overlay>.<connection>.bak` holding the original at 0600; a
+  section spelled `[REGISTRY.auth]` written into with its comment; a replaced registry key
+  keeping its trailing comment, asserted byte for byte; a listed dispute credential
+  replaced in its entry; another operation's backup refusing, naming it, nothing changed;
+  an own backup that differs refusing, naming it; a migration's `.bak` not refusing; an
+  overlay edited between read and write refused `StaleConfigurationError` with nothing
+  written; and a sentinel secret absent from the values' `repr`, the write's `repr`, the
+  overlay snapshot's `repr`, a manual-value refusal and a malformed overlay's refusal;
+  nothing under `connection/` logs.
+- [x] 4.3 The ownership mark and the judgement of manual values (D12): build the candidate
   overlay in memory, resolve it through 3.3 with the public file and the environment, and
   refuse, naming the setting, its layer and its form, never its value: a failed validation
   (an `api_key` beside a public `api_key_env`); a credential already stated in another
@@ -328,13 +388,68 @@ Touches `core/storefront` only: new modules under `core/storefront/src/core_stor
   unless `--replace-manual`, whose old value goes to the backup. Verify with unit tests of
   each refusal and of a listed value whose digest matches, one the seller changed, and one
   not listed.
-- [ ] 4.4 The guarded rollback (D1): compare the overlay with the digest the state record
+  Done: `connection/judgement.py`, `judge_candidate(current, values, overlay_path=,
+  public=, resolve=, replace_manual=False) -> bytes`, over the port
+  `ConfigurationResolver`, a Protocol `(overlay: bytes | None, *, validate: bool) ->
+  Mapping[str, Any]` the composition supplies; with `validate` it raises
+  `ConfigurationRefused` (its message names settings, never values) when the storefront's
+  validation fails. The layers below the overlay are resolved without validation, since
+  they need not be valid alone (a wallet key may live only in the overlay); only the
+  candidate is validated. The overlay's own other form of a credential the connection
+  would install — `[Settlement.arkhai_payments].api_key_env`, or `api_key_env` on a
+  same-authority `[[DisputeCredential]]` — is refused naming the setting, `secret
+  overlay` and the form, whatever `replace_manual` says. `ManualValueRefusal` gathers every `ManualValueProblem(setting,
+  layer, form, reason)` before it is raised. Lookups are case-insensitive on section and
+  key names; a registry URL is matched exactly. The layers named: `secret overlay`,
+  `public configuration` where the public file states it, `packaged defaults or
+  environment` where only the resolution below the overlay does (the resolution does not
+  tell those two apart), and `resolved configuration` for a validation failure, whose
+  setting is the storefront's message. The list refusal compares every list the
+  resolution below the overlay gives with the candidate's resolution and refuses one
+  missing an entry, naming it and its layer. Evidence:
+  `core/storefront/tests/unit/test_connection_judgement.py`, unit, 17 passed, over
+  `market_config.explicit_layers.storefront_settings` with a packaged-defaults file and a
+  validator double refusing both Payments forms: a listed value with a matching digest
+  replaced; one the seller changed and one not listed each refused naming
+  `registry.auth."<url>"`, `secret overlay`, `key`; `replace_manual` installing with the
+  old value in the backup; a public `api_key_env` refused as `public configuration`,
+  `api_key_env`, beside the validator's refusal; the same form in the environment refused
+  as `packaged defaults or environment`; a public `[[DisputeCredential]]` for the same
+  authority in either form refused with both files unchanged; the overlay's own
+  `api_key_env` for Payments and for the same authority's dispute credential each refused
+  as `secret overlay`, `api_key_env`, with and without `replace_manual`; one for another authority
+  accepted; a public registry key refused; a validator's refusal carried by name; lower
+  layers that fail a validator alone (no wallet below the overlay) accepted; a list
+  dropped under a list-replacing resolver double refused naming `DisputeCredential` and
+  the same inputs accepted under the real concatenating resolution; and two problems named
+  at once, the sentinel absent.
+- [x] 4.4 The guarded rollback (D1): compare the overlay with the digest the state record
   keeps; on a match restore the backup through 3.1's no-backup mode, or remove a created
   file through 3.2; on a difference roll nothing back, keep the backup, report the conflict
   naming the overlay, the backup and the connection's values, exit non-zero and leave the
   phase. Verify with unit tests: an unchanged overlay restored with no other backup, a
   created file removed, an edited overlay refused with its backup kept.
-- [ ] 4.5 The write-ahead state record and custody (D8): an owner-only JSON record beside
+  Done: `connection/rollback.py`, `roll_back_overlay(overlay, written_sha256=, created=,
+  backup=, settings=) -> RolledBack(overlay, outcome)`: an overlay still holding exactly
+  its backup's bytes was never replaced — stopped after the backup, before the write — so
+  the backup is discarded and nothing else changes (`not_written`); on a match, a restore through
+  `atomic_write_with_backup(…, backup_path=None)` then the backup's removal, or
+  `guarded_remove` for a created file (`restored`, `removed`); otherwise `RollbackConflict(overlay, backup,
+  settings, kept_at)`, its message naming the overlay, the backup and the settings by
+  path. A `StaleConfigurationError` during the restore, a guarded removal that keeps the
+  file, a missing overlay, a missing backup and no backup named for an overlay the
+  operation did not create are each a conflict. It touches no state record, so the phase
+  stays. Evidence: `core/storefront/tests/unit/test_connection_rollback.py`, unit on real
+  files, 7 passed: an overlay that was 0640 before installation restored to its original
+  bytes, at the 0600 the installation wrote it, with only the overlay left; a created
+  overlay removed; an edited overlay refused, as the seller left it, its backup kept, the
+  conflict naming both files and the setting and not the sentinel; an edited created
+  overlay kept; a removed overlay a conflict with its backup kept; a removed backup a
+  conflict naming it missing, the overlay unchanged; an overlay never replaced, its
+  backup discarded and the overlay alone left. Not exercised: a change between the
+  comparison and the restore, which the atomic replacement offers no seam for, and an edit
+  during the guarded removal, which `kit/config`'s suite exercises.
+- [x] 4.5 The write-ahead state record and custody (D8): an owner-only JSON record beside
   the overlay with the connection id, service origin, environment, case, registries,
   `replaces`, phase (`starting`, `started`, `redeeming`, `installed`, `acknowledging`,
   `acknowledged`, `verifying`, `verified`, `disconnecting`), the request in flight (its
@@ -348,10 +463,109 @@ Touches `core/storefront` only: new modules under `core/storefront/src/core_stor
   flight is re-sent as its exact retry; `acknowledged` and `verifying` never lapse;
   `disconnecting` re-sends its disconnect; the case is kept. Verify with unit tests of the
   record's atomic writes and modes and of every resume rule, with an injected clock.
-- [ ] 4.6 Verify the section: 4.1–4.5's suites pass, `make check-architecture` passes,
+  Done: `connection/state.py`, `ConnectionState` (closed pydantic: `connection`,
+  `service_origin`, `environment`, `case`, `registries`, `replaces`, `phase`, `request`,
+  `issued_at`, `overlay`) with `RequestInFlight(operation, request_id, body, written_at)`
+  and `OverlayWritten(written_sha256, created, backup)`; transitions `sending(…, now=,
+  phase=)`, `installing(intended)`, which records the overlay write ahead of it keeping
+  the phase and request, `advanced(phase, …)` and `with_installation(written)`; a phase a
+  request opens (`redeeming`, `acknowledging`, `disconnecting`) refused without it, as is
+  a write recorded in `started` without the request whose answer issued it, and
+  `installed` without its issue instant and write. The record is
+  `<overlay>.connection.json`: `create_state_record` links a staged 0600 file into place,
+  refusing while a record exists; `write_state_record` renames one over it; each fsyncs
+  file and directory. `connection/custody.py`: `create_client_key` generates an Ed25519
+  `secret_file.v1` key exclusively at `<overlay>.connection-client-key` through the
+  identity kit's providers, returning its principal; `keep_device_code` stores the code
+  exclusively, owner-only, at `<overlay>.connection-device-code`; `discard_custody`
+  deletes both. `connection/resume.py`: `resume_step(state, now=, answer=None,
+  overlay_sha256=None, backup_present=False)`, pure, with `ProviderAnswer(kind)` and the
+  steps `StartNew`, `Poll`, `Resend`, `SendAcknowledgement`, `Install`, `Installed`,
+  `ContinueVerification`, `Advance`, `Lapse(case, roll_back)`, `Ended(case, reason)`,
+  `Unchanged` and `Done`; `REDEMPTION_WINDOW` is ten minutes. Differs from the plan: the
+  window is judged from the instant the issuing request was written ahead, which precedes
+  the issue on any clock, so the CLI's window never outlasts the provider's: `issued_at`
+  is that instant, and a redeem whose reply was lost, whose issue is unknown, is judged
+  from its own `written_at`; an instant at or after the anchor plus the window is past it.
+  The overlay write is recorded ahead in `started` or `redeeming`, and a record holding
+  one was issued credentials whatever its phase, so it is judged by the window from its
+  request in flight, `started` included: within the window, a write the overlay's digest
+  shows landed is `Installed` with nothing written again, and otherwise the request is
+  re-sent exactly; past it nothing more is sent and the operation lapses, rolling back a
+  write that may have landed (the overlay at the digest, the own backup there, or a
+  created overlay present at other bytes) — the rollback then tells a write that never
+  replaced the overlay, or one edited since, apart — and rolling nothing back for one that
+  certainly never landed; a re-sent request refused as lapsed lapses the same way.
+  `started` with no write recorded keeps polling with no window, a poll in flight re-sent
+  exactly. Differs from the plan: D8 has an acknowledgement in flight refused as lapsed
+  take the lapse, while the `seller-connection` delta says an operation in `verifying`
+  must not lapse and a lost `verified` acknowledgement never restores the replaced
+  connection's values; the code follows the delta, so a `verified` acknowledgement
+  refused as lapsed ends the operation, `Ended(case, "refused")`, with nothing rolled
+  back, while an `installed` one refused as lapsed lapses and rolls back. Evidence:
+  `core/storefront/tests/unit/test_connection_state.py`, unit on real files, 13 passed:
+  the record's path, 0600 mode and round trip; a second operation refused with the first
+  record unchanged; a replacement at 0600 leaving no staged file; no record, and a
+  malformed one refused without its content; the transitions, `with_installation` taking
+  the issuing request's `written_at` as `issued_at`; the phase invariants; an undefined
+  field refused; the client key 0600, its principal the kept key's, a second generation
+  refused with the key unchanged; the device code 0600, exclusive, and both deleted.
+  `tests/unit/test_connection_resume.py`, unit on an injected instant, 37 passed, which
+  judge the window's anchor and close: every phase without an answer and with each answer
+  it can have — `started` polling days later and ended only by `denied` or `expired`,
+  `redeeming` re-sent a second before the close and lapsed at the close and days after,
+  `installed` acknowledged before the close and lapsed with a rollback at it and after, an
+  `installed` acknowledgement in flight re-sent days later and advancing on `recorded`,
+  lapsing with a rollback on `lapsed` and unchanged when unanswered, a `verified` one
+  re-sent, advancing on `recorded`, unchanged when unanswered and ended `refused` with no
+  rollback on `lapsed`, `acknowledged` and `verifying` continuing days later,
+  `disconnecting` re-sent until recorded, `verified` done, the case kept in a lapse of
+  either case, an answer a phase cannot have refused; and an overlay write recorded ahead
+  found landed (`Installed` within, a rolled-back lapse past), not landed (re-sent within,
+  nothing rolled back past), possibly landed and edited (rolled back past), a re-sent
+  redeem refused as lapsed lapsing, and a write recorded while polling judged by the same
+  window (`Installed` or a poll re-sent within, a lapse with and without a rollback days
+  later, a lapse on `lapsed`). `tests/integration/test_connection_interrupted_install.py`,
+  library integration — the preparation, the state record, the write, the resumption's
+  rules and the rollback composed on real files, the candidate resolved through Dynaconf's
+  explicit layers — 5 passed: an install stopped after its write, resumed within the
+  window and found installed with the overlay unwritten, and past it lapsed and restored
+  by `roll_back_overlay`; an install stopped after its backup and before the replacement,
+  resumed within the window, re-sent and written again, its own backup refusing nothing,
+  and past the window rolled back as `not_written`, its backup discarded and the overlay
+  untouched; and one stopped before its write, past the window, rolling nothing back.
+  `make test` in `core/storefront`, 432 passed. Versions: `arkhai-core-storefront` stays 0.23.0; its
+  requirement on `arkhai-kit-config` is now `>=0.7.0` and `tomlkit` a direct dependency,
+  relocked with `make lock`.
+  Handoff for section 8: judging before the start needs `ConnectionValues` with
+  placeholder values of the issued shapes, since the keys and the connection id are issued
+  only at redeem; `prepare_installation` judges again with the real values. The record
+  keeps the canonical body of the request in flight, which carries the device code if the
+  provider's token request does, beside the code's own owner-only file; that is to be
+  decided once the provider's wire is published. An `issued` answer in `started` installs
+  with no window judged before the write is recorded, which holds only if every poll is
+  the redeem; that too waits on the wire. The composition's resolver must raise
+  `ConfigurationRefused` with a message naming settings and never values: Pydantic's
+  `ValidationError` text carries `input_value=…`, so the adapter builds its message from
+  the errors' locations and messages, as the storefronts' loaders do. A replacement rewrites `owns` with its own settings alone, so a predecessor's
+  value it does not overwrite then reads as manual, which 8.4 must settle. The install's
+  order is `prepare_installation`, then `write_state_record(…, state.installing(
+  prepared.intended.recorded()))`, then `install_prepared`, then `with_installation`; a
+  resume reads `overlay_sha256(overlay)` and whether the recorded backup exists for
+  `resume_step`, and passes its record to `check_connection_inputs(resuming=)`.
+- [x] 4.6 Verify the section: 4.1–4.5's suites pass, `make check-architecture` passes,
   and `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
   End-to-end: none; the lifecycle runs only through the CLI, proven at application
   integration in section 8 (D15).
+  Done: `make test` in `core/storefront`, 432 passed; `make check-architecture` passed;
+  `change-workflow run pre-commit connect-compute-storefront-cli --base origin/dev`: the
+  relock, the packaging check, the whole of `make test` and the workflow's default checks
+  passed, strict validation among them; `check-citations` failed only for running under
+  `/bin/sh`, as in 1.3, and run with the workflow's Python reports every citation
+  resolving. The section's tests import only modules it adds, so `test-before` would fail
+  them at collection. Two fresh-context checks ran over the section; what they found is
+  fixed in the notes above, but for two points left to section 8 in the handoff: an
+  `issued` answer in `started` before any write is recorded, and a replacement's `owns`.
 
 ## 5. `check`, read-only when run bare
 

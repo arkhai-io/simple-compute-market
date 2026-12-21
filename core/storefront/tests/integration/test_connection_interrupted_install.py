@@ -1,0 +1,192 @@
+"""An installation interrupted around its overlay write and resumed.
+
+Library integration: the installation's preparation, the state record, the write,
+the resumption's rules and the rollback composed on real files, the candidate
+resolved through Dynaconf's explicit layers. The write recorded ahead is found by
+its digest within the window and rolled back past it; a write stopped after its
+backup is made again within the window, its own backup refusing nothing, and past
+it ends with that backup discarded and the overlay untouched.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from connection_layers import storefront_resolver, write_defaults
+from core_storefront.connection.installation import install_prepared, prepare_installation
+from core_storefront.connection.overlay import backup_path, overlay_sha256
+from core_storefront.connection.resume import (
+    REDEMPTION_WINDOW,
+    Installed,
+    Lapse,
+    Resend,
+    resume_step,
+)
+from core_storefront.connection.rollback import roll_back_overlay
+from core_storefront.connection.settings import ConnectionValues
+from core_storefront.connection.state import (
+    ConnectionState,
+    create_state_record,
+    read_state_record,
+    state_record_path,
+    write_state_record,
+)
+
+CONNECTION = "sc_01JF8Q2W7KEXAMPLE"
+REGISTRY = "https://registry.example.test"
+WRITTEN = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+ORIGINAL = b"# The operator's overlay.\n[Wallet]\nprivate_key = \"0x01\"\n"
+
+
+@pytest.fixture
+def layout(tmp_path: Path) -> dict[str, Path]:
+    secrets = tmp_path / "secrets"
+    secrets.mkdir(mode=0o700)
+    public = tmp_path / "storefront.toml"
+    public.write_text('agent_id = "operator"\n', encoding="utf-8")
+    overlay = secrets / "storefront.secrets.toml"
+    overlay.write_bytes(ORIGINAL)
+    return {"overlay": overlay, "public": public, "defaults": write_defaults(tmp_path)}
+
+
+def _prepare(layout):
+    values = ConnectionValues(
+        connection=CONNECTION, case="paid", registry_keys={REGISTRY: "rk_issued_example"}
+    )
+    return prepare_installation(
+        layout["overlay"],
+        values,
+        public=tomllib.loads(layout["public"].read_text()),
+        resolve=storefront_resolver(defaults=layout["defaults"], public=layout["public"]),
+    )
+
+
+def _redeeming(layout) -> tuple[Path, ConnectionState]:
+    record = state_record_path(layout["overlay"])
+    state = (
+        ConnectionState(
+            service_origin="https://connect.example.test",
+            environment="prod",
+            case="paid",
+            registries=("arkhai",),
+            phase="starting",
+        )
+        .advanced("started", connection=CONNECTION)
+        .sending(operation="token", request_id="req_1", body="{}", now=WRITTEN, phase="redeeming")
+    )
+    create_state_record(record, state)
+    return record, state
+
+
+def _resume(layout, record: Path, now: datetime):
+    state = read_state_record(record)
+    assert state is not None and state.overlay is not None
+    backup = state.overlay.backup
+    return state, resume_step(
+        state,
+        now=now,
+        overlay_sha256=overlay_sha256(layout["overlay"]),
+        backup_present=backup is not None and Path(backup).exists(),
+    )
+
+
+def _interrupted_after_the_write(layout) -> Path:
+    record, state = _redeeming(layout)
+    prepared = _prepare(layout)
+    write_state_record(record, state.installing(prepared.intended.recorded()))
+    install_prepared(prepared)
+    return record
+
+
+def test_within_the_window_a_landed_write_is_installed_without_writing_again(layout) -> None:
+    record = _interrupted_after_the_write(layout)
+    written = layout["overlay"].read_bytes()
+
+    state, step = _resume(layout, record, WRITTEN + REDEMPTION_WINDOW - timedelta(seconds=1))
+
+    assert step == Installed()
+    assert state.overlay is not None
+    installed = state.with_installation(state.overlay)
+    assert installed.phase == "installed" and installed.issued_at == WRITTEN
+    assert layout["overlay"].read_bytes() == written
+
+
+def test_past_the_window_a_landed_write_is_rolled_back(layout) -> None:
+    record = _interrupted_after_the_write(layout)
+
+    state, step = _resume(layout, record, WRITTEN + REDEMPTION_WINDOW)
+
+    assert step == Lapse(case="paid", roll_back=True)
+    assert state.overlay is not None and state.overlay.backup is not None
+    roll_back_overlay(
+        layout["overlay"],
+        written_sha256=state.overlay.written_sha256,
+        created=state.overlay.created,
+        backup=Path(state.overlay.backup),
+        settings=(f'registry.auth."{REGISTRY}"',),
+    )
+    assert layout["overlay"].read_bytes() == ORIGINAL
+    assert sorted(path.name for path in layout["overlay"].parent.iterdir()) == [
+        "storefront.secrets.toml",
+        "storefront.secrets.toml.connection.json",
+    ]
+
+
+def test_a_write_that_never_landed_is_made_again_its_own_backup_refusing_nothing(layout) -> None:
+    record, state = _redeeming(layout)
+    prepared = _prepare(layout)
+    write_state_record(record, state.installing(prepared.intended.recorded()))
+    # Stopped after the backup was made and before the overlay was replaced.
+    own = backup_path(layout["overlay"], CONNECTION)
+    own.write_bytes(ORIGINAL)
+
+    resumed, step = _resume(layout, record, WRITTEN + timedelta(minutes=1))
+    assert step == Resend(request=resumed.request)
+    written = install_prepared(_prepare(layout))
+
+    assert written.written_sha256 == prepared.intended.written_sha256
+    assert overlay_sha256(layout["overlay"]) == written.written_sha256
+    assert own.read_bytes() == ORIGINAL
+
+
+def test_past_the_window_a_write_that_never_landed_rolls_nothing_back(layout) -> None:
+    record, state = _redeeming(layout)
+    prepared = _prepare(layout)
+    write_state_record(record, state.installing(prepared.intended.recorded()))
+
+    _, step = _resume(layout, record, WRITTEN + REDEMPTION_WINDOW)
+
+    assert step == Lapse(case="paid", roll_back=False)
+    assert layout["overlay"].read_bytes() == ORIGINAL
+
+
+def test_past_the_window_a_write_stopped_after_its_backup_discards_it_and_nothing_else(
+    layout,
+) -> None:
+    record, state = _redeeming(layout)
+    prepared = _prepare(layout)
+    write_state_record(record, state.installing(prepared.intended.recorded()))
+    # Stopped after the backup was made and before the overlay was replaced.
+    backup_path(layout["overlay"], CONNECTION).write_bytes(ORIGINAL)
+
+    resumed, step = _resume(layout, record, WRITTEN + REDEMPTION_WINDOW)
+
+    assert step == Lapse(case="paid", roll_back=True)
+    assert resumed.overlay is not None and resumed.overlay.backup is not None
+    rolled = roll_back_overlay(
+        layout["overlay"],
+        written_sha256=resumed.overlay.written_sha256,
+        created=resumed.overlay.created,
+        backup=Path(resumed.overlay.backup),
+        settings=(f'registry.auth."{REGISTRY}"',),
+    )
+    assert rolled.outcome == "not_written"
+    assert layout["overlay"].read_bytes() == ORIGINAL
+    assert sorted(path.name for path in layout["overlay"].parent.iterdir()) == [
+        "storefront.secrets.toml",
+        "storefront.secrets.toml.connection.json",
+    ]

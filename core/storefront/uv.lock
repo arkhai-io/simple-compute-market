@@ -74,6 +74,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "tomlkit" },
     { name = "typing-extensions" },
 ]
 
@@ -90,13 +91,14 @@ requires-dist = [
     { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-authenticated-requests", specifier = ">=0.2.0" },
-    { name = "arkhai-kit-config" },
+    { name = "arkhai-kit-config", specifier = ">=0.7.0" },
     { name = "arkhai-kit-identity", specifier = "==0.9.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.2.0" },
     { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2" },
+    { name = "tomlkit", specifier = ">=0.13,<1" },
     { name = "typing-extensions", specifier = ">=4.12" },
 ]
 

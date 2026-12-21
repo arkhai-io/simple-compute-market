@@ -9,13 +9,14 @@ dependencies = [
     "arkhai-core-registry-client>=0.15.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-authenticated-requests>=0.2.0",
-    "arkhai-kit-config",
+    "arkhai-kit-config>=0.7.0",
     "arkhai-kit-identity==0.9.0",
     "arkhai-kit-resource-pools-contracts>=0.2.0",
     "arkhai-kit-schema-migrations>=0.1.0",
     "fastapi>=0.115.0",
     "httpx>=0.27",
     "pydantic>=2",
+    "tomlkit>=0.13,<1",
     "typing-extensions>=4.12",
 ]
 

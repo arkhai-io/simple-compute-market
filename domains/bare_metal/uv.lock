@@ -127,6 +127,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "tomlkit" },
     { name = "typing-extensions" },
 ]
 wheels = [
