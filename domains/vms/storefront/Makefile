@@ -19,7 +19,7 @@ DIST_DIR ?= ../../../.dist
 # missing declared wheel refuses.
 WHEELHOUSE_DIGEST_COMMAND = python3 ../../../scripts/wheelhouse_digest.py
 
-.PHONY: build build-images build-no-cache deploy deploy-storefront init reinit migrate test test-unit test-integration
+.PHONY: build build-images build-no-cache deploy deploy-storefront init reinit migrate test test-unit test-integration test-seller-stack
 
 init: reinit ## Resolve deps from verified wheels and create .venv.
 
@@ -59,6 +59,13 @@ test-integration: ## Run integration tests (no real infrastructure required — 
 	ENABLE_EVENT_QUEUE=true \
 	AGENT_WALLET_ADDRESS="" \
 	uv run --find-links $(DIST_DIR) pytest tests/integration/ -v
+
+# Starts compose/seller.yml's storefront container from the image SELLER_STACK_IMAGE
+# names, a build of this checkout's storefront; outside `test`, since it needs Docker
+# and that image. Fails, rather than skips, without either, and when any test skips.
+test-seller-stack: ## Run the seller Compose stack's storefront tests against SELLER_STACK_IMAGE; fails if any skips
+	SELLER_STACK_REQUIRED=1 SELLER_STACK_IMAGE="$(SELLER_STACK_IMAGE)" \
+	uv run --find-links $(DIST_DIR) pytest tests/seller_stack/ -v -rs
 
 deploy: deploy-storefront
 

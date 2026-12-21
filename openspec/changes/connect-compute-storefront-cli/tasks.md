@@ -868,7 +868,7 @@ Delivers the secret overlay's read-only mount for the VM Compose seller's storef
 a gitignored copy of a committed `.example` (D1, D14). Touches `compose/seller.yml`, the
 stack's configuration directory and `.gitignore`.
 
-- [ ] 6.1 Commit `storefront.secrets.toml.example` beside the stack's configuration,
+- [x] 6.1 Commit `storefront.secrets.toml.example` beside the stack's configuration,
   naming every field the overlay may hold, with no value; gitignore its copy; mount the
   copy read-only at `/etc/arkhai/storefront.secrets.toml` in `compose/seller.yml` through a
   long-form bind with `create_host_path: false`, its source a variable that must be set
@@ -877,13 +877,80 @@ stack's configuration directory and `.gitignore`.
   directory. Verify with a static configuration test rendering `docker compose config`:
   the mount is read-only, a missing variable is refused naming it, and the `.example`
   holds no value.
-- [ ] 6.2 Verify the stack's storefront reads the mounted overlay: an integration case
+  Done: `storefront.secrets.toml.example` at the repository root, beside
+  `config.registry.env.example`, since the stack's own configuration,
+  `config.seller.toml`, is an operator's file there (`../config.seller.toml` from
+  `compose/`) with no committed example; its copy, `/storefront.secrets.toml`, is
+  gitignored. Every field is commented out with an empty value, so the file parses as an
+  empty document: `[registry.auth]`, `[Wallet] private_key`, `[Settlement.arkhai_payments]
+  api_key`, `[[DisputeCredential]]` with its four binding fields, `api_key` and
+  `ca_bundle_path`, and `[StorefrontConnection.installed]`'s `connection`, `case` and
+  `owns`; beyond the plan, the VM storefront's other secret-marked settings,
+  `[introduction_custody] keyset`, with the Tinkey command that makes one (the
+  repository has no keyset command of its own), and a `[Delivery.<sink name>]`'s
+  `password`, `url`, `headers` and `urls`. Its header gives the copy's owner and mode,
+  uid 1000 (the image's `appuser`) at 0600, and `ca_bundle_path`'s note says the stack
+  mounts no CA bundle, so using one needs a read-only bind of it into the container,
+  named by its path there. The image sets `XDG_CONFIG_HOME=/etc`, so the mount at
+  `/etc/arkhai/storefront.secrets.toml` is the overlay the loader layers last. The
+  stack's header documents the file and `SELLER_SECRETS_FILE`. Until the seller
+  quickstart is updated in section 12, its bring-up command, which sets no
+  `SELLER_SECRETS_FILE`, is refused for want of it, as D14 accepts. Evidence:
+  `scripts/tests/test_seller_compose.py`, static configuration (`docker compose config`
+  and `tomllib`), 4 passed through `make test-release-tooling TESTS=…`: the overlay a
+  read-only bind of `SELLER_SECRETS_FILE`'s file at the target; `create_host_path` false,
+  shown by reading the committed YAML, since the render leaves the key out whether it is
+  false or unset; a render without the variable refused naming it and the `.example`;
+  the `.example` an empty document; and each field it names empty once uncommented, the
+  fields checked against the test's own list of the settings the storefront marks
+  secret as of now, so a setting newly marked secret does not fail it. Of "a missing
+  variable or file refuses the stack's start", the variable half is this test's; the
+  file half is 6.2's gated second case, run locally only, as the unowned row in
+  `openspec/changes/README.md` records. The whole scripts suite: 1548 passed, 1 skipped.
+- [x] 6.2 Verify the stack's storefront reads the mounted overlay: an integration case
   starting the stack's storefront service alone, with a synthetic overlay holding an
   installed marker and the stack's other services absent or doubled, reads its status
   through the administrator client and finds the connection id. It starts no VM.
-- [ ] 6.3 Verify the section: 6.1–6.2's tests pass, and `change-workflow run pre-commit
+  Done: `domains/vms/storefront/tests/seller_stack/test_seller_stack_secret_overlay.py`,
+  in a directory of its own outside `make test`'s `unit/` and `integration/`, gated as
+  the real-frp tests are: its `conftest.py` takes the image from `SELLER_STACK_IMAGE`,
+  which nothing defaults, and skips without it, Docker or the image, and
+  `SELLER_STACK_REQUIRED=1`, set by `make test-seller-stack` (root and the storefront's
+  Makefile), turns each skip into a failure and fails a run in which any test skipped or
+  none ran. It runs `compose/seller.yml`'s `seller-storefront` with its volume's init
+  container, under a project of its own, provisioning never started, from public
+  configuration, a credential and an overlay it generates, every dependency a refused
+  loopback port. A test override replaces only the image, the published port (a loopback
+  port Compose chooses, read back with `docker compose port`) and the ZeroTier device and
+  capabilities, which this host lacks; every mount is the stack's. Its status, read
+  through `StorefrontClient` signed as the administrator the configuration lists, names
+  the connection the overlay's marker holds. A second case, beyond the plan: a
+  `SELLER_SECRETS_FILE` naming no file refuses `up`, naming the path, and creates nothing
+  there. Each case takes its project down with `down -v`. No CI gate builds the image, an
+  unowned row in `openspec/changes/README.md`. Evidence: external-process integration (it
+  starts Docker Compose and the storefront's container), `make test-seller-stack
+  SELLER_STACK_IMAGE=arkhai:storefront-connect-compute-storefront-cli`, 2 passed; the
+  target without `SELLER_STACK_IMAGE` fails, naming it, and the directory run bare skips
+  both. Run once from this branch's image against a temporary copy of
+  `compose/seller.yml` without the overlay's mount, outside the worktree, the status case
+  fails at its connection assertion: the marker reaches the storefront only through the
+  mount. The evidence image was built with the legacy builder from this checkout's
+  wheelhouse (`make dist-release-set`) by a copy of the Dockerfile without its BuildKit
+  cache mount, since this host's Docker has no buildx and `make build-storefront` fails
+  on that mount. The VM storefront's `make test-integration`, which no longer holds it:
+  791 passed.
+- [x] 6.3 Verify the section: 6.1–6.2's tests pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
   End-to-end: none; the pipeline's lanes do not run `compose/seller.yml`.
+  Done: `make test-release-tooling TESTS=scripts/tests/test_seller_compose.py`, 4 passed;
+  `make test-seller-stack SELLER_STACK_IMAGE=arkhai:storefront-connect-compute-storefront-cli`,
+  2 passed, locally only; `change-workflow run pre-commit connect-compute-storefront-cli
+  --base origin/dev`: the relock, the packaging check, the whole of `make test` and the
+  workflow's default checks passed, strict validation among them; `check-citations` failed
+  only for running under `/bin/sh`, and run with the workflow's Python reports every
+  citation resolving. Two points are the owner's: the gated `tests/seller_stack/` directory
+  is not yet named in `test-placement.md` or `TESTING.md`, and no CI gate builds the image
+  its tests need (the unowned row).
 
 ## 7. The connection service's client kit
 

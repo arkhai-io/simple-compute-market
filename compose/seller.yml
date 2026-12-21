@@ -30,6 +30,14 @@
 #                              /var/run/secrets/arkhai/provisioning-identity/credential,
 #                              which the seller profile's identity.credential_file
 #                              names.
+#   ./storefront.secrets.toml — the storefront's secret overlay: its registry
+#                              write keys, wallet key, payments and dispute
+#                              credentials. Copy storefront.secrets.toml.example,
+#                              which holds no value, and fill what your
+#                              config.seller.toml uses; Git ignores the copy.
+#                              Mounted read-only at
+#                              /etc/arkhai/storefront.secrets.toml, which the
+#                              storefront layers over config.seller.toml.
 #
 # Required images (run `make build-seller` from the repo root):
 #   arkhai:storefront
@@ -54,6 +62,11 @@
 #   SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE
 #                            — required: path to the provisioning authority's
 #                              credential file, for the same reason.
+#   SELLER_SECRETS_FILE      — required: path to the storefront's secret overlay,
+#                              the copy of storefront.secrets.toml.example. Its
+#                              mount never creates a missing source, so a path
+#                              naming no file refuses the start rather than
+#                              mounting an empty directory.
 #   SELLER_CONFIG_PATH       — optional: path to seller TOML (default: ../config.seller.toml,
 #                              i.e. ./config.seller.toml relative to the project root)
 
@@ -110,6 +123,15 @@ services:
     volumes:
       - ${SELLER_CONFIG_PATH:-../config.seller.toml}:/etc/arkhai/storefront.toml:ro
       - ${SELLER_IDENTITY_CREDENTIAL_FILE:?set the path to the storefront's signing credential file}:/var/run/secrets/arkhai/storefront-identity/credential:ro
+      # The secret overlay, read-only: the storefront never writes its own
+      # configuration. A copy of storefront.secrets.toml.example holding no value
+      # starts the storefront as no overlay would.
+      - type: bind
+        source: ${SELLER_SECRETS_FILE:?set SELLER_SECRETS_FILE to the storefront's secret overlay, a copy of storefront.secrets.toml.example}
+        target: /etc/arkhai/storefront.secrets.toml
+        read_only: true
+        bind:
+          create_host_path: false
       - seller-storefront-data:/app/src/market_storefront/data/storefront
       - zerotier-seller:/var/lib/zerotier-one
     restart: unless-stopped

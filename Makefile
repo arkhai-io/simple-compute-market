@@ -26,7 +26,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry push-runtime-artifacts push-images push-dev-image check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
 .PHONY: test-release-tooling test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
-.PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
+.PHONY: test-seller-stack test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
@@ -282,6 +282,9 @@ test-registry-client:
 # network and skips the real-frp tests, which its gate runs with the floor run.
 test-frp-grant-admission:
 	$(MAKE) -C tools/frp-grant-admission test
+
+test-seller-stack: ## Run the seller Compose stack's storefront tests against the image SELLER_STACK_IMAGE names; fails if any skips
+	$(MAKE) -C domains/vms/storefront test-seller-stack SELLER_STACK_IMAGE="$(SELLER_STACK_IMAGE)"
 
 test-frp-grant-admission-frp: ## Run the frps admission plugin against the real frp its pins file names; fetches frp
 	$(MAKE) -C tools/frp-grant-admission test-frp
