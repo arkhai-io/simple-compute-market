@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import re
 import ssl
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -24,6 +25,7 @@ from market_arkhai_payments.errors import (
     PaymentsPollTimeout,
     PaymentsProtocolError,
     PaymentsTransportError,
+    RecordedApprovalMalformed,
 )
 from market_arkhai_payments.mandates import PaymentsOptionParams
 from market_arkhai_payments.models import (
@@ -67,11 +69,29 @@ class ServiceAuthority:
     the mode, and is sent only to a client of that same service. A client built
     without a service identity has ``None`` here, and prepares and sends only
     for itself.
+
+    The origin and the mode must match exactly. The identity names the service
+    by its receipt key, which the operator rotates while the service stays one:
+    a recorded identity is the same service while it is still among the receipt
+    identities the configuration trusts, current or retiring, and another
+    service when the configuration does not list it.
     """
 
     origin: str
     service_identity: Identity | None
     livemode: bool
+
+    def admits(self, recorded: ServiceAuthority, trusted: Sequence[Identity] = ()) -> bool:
+        """Whether ``recorded`` names this service, the receipt key it was prepared under included.
+
+        ``trusted`` is every receipt identity this service's configuration lists.
+        """
+
+        if recorded.origin != self.origin or recorded.livemode != self.livemode:
+            return False
+        if recorded.service_identity == self.service_identity:
+            return True
+        return recorded.service_identity is not None and recorded.service_identity in trusted
 
     def describe(self) -> str:
         identity = self.service_identity.identifier if self.service_identity is not None else "none"
@@ -150,6 +170,46 @@ class PreparedApproval:
         return prepared
 
 
+def approval_event_fields(
+    negotiation_id: str,
+    prepared: PreparedApproval,
+    agreement_bytes: bytes,
+    settlement_data: Any,
+) -> dict[str, Any]:
+    """The fields of the run-log event that records an approval request before its first send.
+
+    It holds the request as it will be sent, its key, body and authority, beside
+    the accepted Agreement bytes and settlement data it approves. A resume reads
+    the request back with :func:`prepared_from_event` and sends it again; the
+    acceptance's own events remain where the Agreement and settlement data are
+    read from.
+    """
+
+    return {
+        "negotiation_id": negotiation_id,
+        "settlement_request": prepared.to_wire(),
+        "agreement_bytes": base64.b64encode(agreement_bytes).decode("ascii"),
+        "settlement_data": settlement_data,
+    }
+
+
+def prepared_from_event(settlement_request: Mapping[str, Any] | None) -> PreparedApproval | None:
+    """The approval request an event recorded, or ``None`` when the run recorded none.
+
+    A run with none sent nothing, and approves anew. A record that is not the
+    request it was, in any field, raises :class:`RecordedApprovalMalformed`.
+    """
+
+    if settlement_request is None:
+        return None
+    try:
+        return PreparedApproval.from_wire(settlement_request)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise RecordedApprovalMalformed(
+            f"malformed recorded approval request: {exc}"
+        ) from exc
+
+
 def approval_key(transaction: str) -> str:
     """The operation key of every approval of one mandate: ``approve-<transaction_id>``."""
 
@@ -192,7 +252,9 @@ class PaymentsClient:
 
     ``service_identity`` and ``livemode`` are the service this client is
     configured to reach, beside its origin: together its ``authority``, which an
-    approval is prepared for and sent only to.
+    approval is prepared for and sent only to. ``trusted_identities`` are the
+    service's other receipt identities the configuration lists, the retiring
+    ones included, whose recorded approvals this client still sends.
     """
 
     def __init__(
@@ -206,6 +268,7 @@ class PaymentsClient:
         ca_bundle: str | None = None,
         service_identity: Identity | None = None,
         livemode: bool = False,
+        trusted_identities: Sequence[Identity] = (),
     ) -> None:
         if (api_key is None) == (development_account is None):
             raise ValueError("provide exactly one of api_key or development_account")
@@ -227,6 +290,7 @@ class PaymentsClient:
         self.authority = ServiceAuthority(
             origin=service_origin(service_url), service_identity=service_identity, livemode=livemode,
         )
+        self.trusted_identities = tuple(trusted_identities)
         headers: dict[str, str] = {}
         if api_key is not None:
             if not api_key.strip() or "\r" in api_key or "\n" in api_key:
@@ -286,7 +350,7 @@ class PaymentsClient:
         the conflict; it is never answered by sending under another key.
         """
 
-        if prepared.authority != self.authority:
+        if not self.authority.admits(prepared.authority, self.trusted_identities):
             raise PaymentsAuthorityMismatch(prepared.authority.describe(), self.authority.describe())
         try:
             payload = self._request(

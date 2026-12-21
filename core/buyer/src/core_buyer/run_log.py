@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import shutil
 import tempfile
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -76,6 +78,10 @@ class RunLogError(ValueError):
     """Raised when a run log is unsafe, unknown, or internally inconsistent."""
 
 
+class RunLogBusy(RunLogError):
+    """Another process holds the run's exclusive lock."""
+
+
 class RunLogMigrationIncomplete(RunLogError):
     """Raised until an interrupted coordinated migration is explicitly recovered."""
 
@@ -109,6 +115,37 @@ def runs_dir(environ: Mapping[str, str] | None = None) -> Path:
     xdg = values.get("XDG_STATE_HOME")
     base = Path(xdg) if xdg else Path.home() / ".local" / "state"
     return (base / "arkhai" / "buy-runs").absolute()
+
+
+@contextmanager
+def exclusive_run(run_id: str) -> Iterator[None]:
+    """Hold the run's exclusive lock, or raise :class:`RunLogBusy` naming the run.
+
+    A command that reads what a run recorded and then records and sends on it
+    holds this across all three, so two overlapping commands never each find
+    nothing recorded and prepare their own request. The lock is advisory, on a
+    file beside the log, and the operating system releases it with the process,
+    so a crash leaves nothing to clear. It does not wait: the second command
+    refuses at once and is run again once the first ends.
+    """
+
+    root = runs_dir()
+    if not (root / f"{run_id}.jsonl").exists():
+        # No such run: nothing recorded to guard, and the caller's read of it
+        # states the absence.
+        yield
+        return
+    descriptor = os.open(root / f"{run_id}.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RunLogBusy(
+                f"run {run_id} is in use by another command; run it again once that ends"
+            ) from exc
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def _new_run_id() -> str:

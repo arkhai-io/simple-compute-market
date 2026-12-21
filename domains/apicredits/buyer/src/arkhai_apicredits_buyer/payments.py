@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from core_buyer.buyer_config import ResolvedBuyerIdentity
@@ -21,6 +23,7 @@ from market_arkhai_payments import (
     PaymentApproval,
     PaymentApprovalDeclined,
     PreparedApproval,
+    approval_event_fields,
 )
 from market_config.config_loader import load_user_config
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
@@ -41,6 +44,18 @@ def configured_payer_account() -> str:
     if not isinstance(settings, Mapping):
         raise ValueError("[apicredits] must be a table")
     return validate_payer_account(settings.get("payer_account"))
+
+
+@dataclass(frozen=True)
+class WaitClock:
+    """The clock a resumed settlement's wait runs on: its polls and their bound.
+
+    ``sleep`` paces the polls and ``monotonic`` measures the bound, so a test
+    drives the wait in fake time.
+    """
+
+    sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
 
 
 def payment_approval(config: Any, payer_account: str) -> PaymentApproval:
@@ -116,6 +131,7 @@ def settle_api_credit_payment(
     on_event: Callable[[str, dict[str, Any]], None],
     confirm_payment: Callable[[Any, str], bool] | None = None,
     recorded: PreparedApproval | None = None,
+    clock: WaitClock = WaitClock(),
 ) -> tuple[str, dict[str, Any]]:
     """Approve the seller mandate, then ask the seller to provision from its own poll.
 
@@ -209,12 +225,7 @@ def settle_api_credit_payment(
             confirm=confirm_payment,
             record=lambda prepared: on_event(
                 SETTLEMENT_REQUEST_PREPARED,
-                {
-                    "negotiation_id": negotiation_id,
-                    "settlement_request": prepared.to_wire(),
-                    "agreement_bytes": agreement_bytes,
-                    "settlement_data": settlement_data,
-                },
+                approval_event_fields(negotiation_id, prepared, raw_agreement, settlement_data),
             ),
             timeout=total_timeout,
             interval=poll_interval,
@@ -261,6 +272,8 @@ def settle_api_credit_payment(
                 "body": body,
             },
         ),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
         resolve_seller_principals=resolve_seller_principals,
     )
     return expected_transaction, final

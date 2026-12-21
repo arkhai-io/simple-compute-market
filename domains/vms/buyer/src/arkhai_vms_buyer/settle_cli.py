@@ -7,6 +7,7 @@ import base64
 import typer
 from market_core.schemas import Agreement
 from core_buyer.buyer_config import ResolvedBuyerIdentity
+from core_buyer.deal_helpers import hold_run
 from market_deal_lifecycle_buyer import WaitClock
 from rich.console import Console
 
@@ -35,6 +36,11 @@ def chain_address_book(chain_name: str) -> str | None:
     return common.chain_address_book(chain_name)
 
 
+def wait_clock() -> WaitClock:
+    """The clock a resumed settlement's waits run on: its commit and settlement polls."""
+    return WaitClock()
+
+
 def run_settle_from_log(
     *, run_id: str, poll_interval: float, settlement_timeout: float,
     console: Console | None = None, identity: ResolvedBuyerIdentity | None = None,
@@ -42,30 +48,33 @@ def run_settle_from_log(
 ) -> dict:
     """Resolve accepted support before any mechanism resources or seller effects.
 
-    ``clock`` paces the resumed commit and settlement wait.
+    ``clock`` paces the resumed commit and settlement wait. The run is held for
+    the whole command, from reading what it recorded through the last send, so
+    that no other resume of it reads the same record and sends another request.
     """
     identity = identity or common.resolve_recovery_buyer_identity(run_id)
     signer = identity.signer
-    try:
-        deal = load_deal_context(run_id, signer=signer)
-        stage = buyer_stage(accepted_settlement_mechanism(deal))
-        waivers = recorded_waivers(run_id, signer=signer)
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    log = open_run_log(run_id, signer=signer, profile_id=identity.profile_id)
-    if getattr(deal, "agreement_bytes", None) is not None:
-        disclose_accepted_agreement(Agreement.model_validate_json(
-            base64.b64decode(deal.agreement_bytes, validate=True),
-        ), waivers=waivers)
-    log.event("settle_resumed", resumed_from=run_id)
-    return stage.resume(BuyerResumeContext(
-        run_id=run_id, deal=deal, log=log, signer=signer,
-        resolve_seller_principals=make_deal_publisher_trust_resolver(run_id, deal, signer),
-        resolve_policy=resolve_buyer_settlement_policy,
-        resolve_address_book=chain_address_book,
-        poll_interval=poll_interval, timeout=settlement_timeout,
-        console=console or Console(), clock=clock,
-    ))
+    with hold_run(run_id):
+        try:
+            deal = load_deal_context(run_id, signer=signer)
+            stage = buyer_stage(accepted_settlement_mechanism(deal))
+            waivers = recorded_waivers(run_id, signer=signer)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        log = open_run_log(run_id, signer=signer, profile_id=identity.profile_id)
+        if getattr(deal, "agreement_bytes", None) is not None:
+            disclose_accepted_agreement(Agreement.model_validate_json(
+                base64.b64decode(deal.agreement_bytes, validate=True),
+            ), waivers=waivers)
+        log.event("settle_resumed", resumed_from=run_id)
+        return stage.resume(BuyerResumeContext(
+            run_id=run_id, deal=deal, log=log, signer=signer,
+            resolve_seller_principals=make_deal_publisher_trust_resolver(run_id, deal, signer),
+            resolve_policy=resolve_buyer_settlement_policy,
+            resolve_address_book=chain_address_book,
+            poll_interval=poll_interval, timeout=settlement_timeout,
+            console=console or Console(), clock=clock,
+        ))
 
 
 def register(app: typer.Typer) -> None:
@@ -104,4 +113,5 @@ def register(app: typer.Typer) -> None:
             run_id=run_id,
             poll_interval=poll_interval,
             settlement_timeout=settlement_timeout,
+            clock=wait_clock(),
         )

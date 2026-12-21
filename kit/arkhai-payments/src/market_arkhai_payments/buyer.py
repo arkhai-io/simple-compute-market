@@ -184,11 +184,16 @@ class PaymentApproval:
 
         Nothing is rebuilt or re-derived under the current configuration: the
         service answers from the original operation. A configured service other
-        than the recorded one is refused before anything is sent. The receipt and
+        than the recorded one is refused before anything is sent: the origin and
+        the mode match exactly, and the recorded identity must still be one of the
+        configured receipt identities, a retiring one included, so a receipt-key
+        switch does not strand a recorded approval. The mandate must be the one
+        the accepted Agreement binds. The receipt and
         snapshot are verified against the settlement data the run accepted.
         """
 
-        if prepared.authority != self.authority:
+        trusted = tuple(item.identity for item in self.config.receipt_trust)
+        if not self.authority.admits(prepared.authority, trusted):
             raise PaymentsAuthorityMismatch(prepared.authority.describe(), self.authority.describe())
         agreement = agreement_from_bytes(agreement_bytes)
         data = PaymentSettlementData.parse(settlement_data)
@@ -197,6 +202,9 @@ class PaymentApproval:
             or prepared.request.mandate != data.mandate
         ):
             raise MandatePolicyError("the recorded approval request is not for the accepted mandate")
+        # The accepted Agreement binds the mandate, under the fee it was accepted
+        # with, whatever the configuration says now.
+        data.require_bound_to(agreement)
         with self._client_for_owner(self.payer_account) as client:
             return self._send(client, prepared, agreement, data, timeout=timeout, interval=interval)
 

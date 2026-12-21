@@ -32,12 +32,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from arkhai_apicredits_buyer import buy_cli, common, payments, settlement_composition
+from arkhai_apicredits_buyer import buy_cli, common, payments, settle_cli, settlement_composition
 from arkhai_apicredits_buyer.cli import app as buyer_app
 from core_buyer import orchestration, orchestrator
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import RegistryAuthority
-from core_buyer.run_log import list_runs, read_run
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED, open_run_log
+from core_buyer.run_log import exclusive_run, list_runs, read_run
 from fastapi import FastAPI
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_MECHANISM,
@@ -108,6 +109,21 @@ class WallClockPayments(FakePaymentsClient):
         self.engine.fund(PAYER_ACCOUNT, "USD/2", 10**12)
         self.receipt = self.engine.approve(mandate, account=PAYER_ACCOUNT)
         return self.receipt
+
+
+class FakeWaitClock:
+    """The resume's wait clock in fake time: each pause advances ``monotonic`` and returns at once."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+    def wait_clock(self) -> payments.WaitClock:
+        return payments.WaitClock(sleep=self.sleep, monotonic=lambda: self.now)
 
 
 class Issuer:
@@ -225,7 +241,14 @@ def buyer(storefront, monkeypatch, tmp_path):
         payments, "payment_approval",
         lambda settings, payer: PaymentApproval(settings, payer, client_for_owner=storefront.engine),
     )
+    # The resume's settlement wait runs in fake time: its bound is never spent.
+    monkeypatch.setattr(settle_cli, "wait_clock", FakeWaitClock().wait_clock)
     return config
+
+
+def _message(result) -> str:
+    """The command's output with its error panel's border removed and its lines joined."""
+    return " ".join(result.output.translate(str.maketrans("", "", "│╭╮╰╯─")).split())
 
 
 def _events(run_id: str) -> list[dict]:
@@ -235,7 +258,7 @@ def _events(run_id: str) -> list[dict]:
 def _resume(run_id: str) -> list[str]:
     return [
         "credits", "settle", "--from", run_id,
-        "--poll-interval", "0.1", "--settlement-timeout", "30",
+        "--poll-interval", "5", "--settlement-timeout", "600",
     ]
 
 
@@ -340,3 +363,54 @@ async def test_a_resume_to_another_payments_origin_sends_nothing_until_it_is_res
 
     assert resumed.exit_code == 0, resumed.output
     _issued_once(storefront, run_id, recorded)
+
+
+async def test_overlapping_resumes_send_one_request_and_the_second_refuses(storefront, buyer) -> None:
+    run_id, recorded = await _lost_approval(storefront)
+    sent = len(storefront.engine.sent_bodies)
+
+    # Another process is resuming the run.
+    with exclusive_run(run_id):
+        refused = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+    assert refused.exit_code != 0
+    assert f"run {run_id} is in use by another command" in _message(refused)
+    assert len(storefront.engine.sent_bodies) == sent
+    assert storefront.issuer.issued == []
+
+    # Once that ends, the resume sends the one recorded request.
+    resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+    assert resumed.exit_code == 0, resumed.output
+    assert storefront.engine.sent_bodies[sent:] == [recorded.body]
+    _issued_once(storefront, run_id, recorded)
+
+
+@pytest.mark.parametrize(
+    ("damage", "refusal"),
+    [
+        (lambda wire: {**wire, "body": "{}"}, "conflicting recorded settlement requests"),
+        (lambda wire: "not a request", "malformed recorded settlement request"),
+    ],
+    ids=["conflicting", "malformed"],
+)
+async def test_a_run_whose_recorded_requests_are_unsound_sends_nothing_on_resume(
+    storefront, buyer, damage, refusal,
+) -> None:
+    run_id, _ = await _lost_approval(storefront)
+    sent = len(storefront.engine.sent_bodies)
+    [prepared] = [event for event in _events(run_id) if event["event"] == "settlement_request_prepared"]
+    # A second record for the negotiation that is not the first: a different
+    # request, as a racing resume would have left, or one that is no request at all.
+    open_run_log(run_id, signer=BUYER_SIGNER, profile_id=_IDENTITY.profile_id).event(
+        SETTLEMENT_REQUEST_PREPARED,
+        negotiation_id=prepared["negotiation_id"],
+        settlement_request=damage(prepared["settlement_request"]),
+    )
+
+    refused = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+    assert refused.exit_code != 0
+    assert refusal in _message(refused)
+    assert len(storefront.engine.sent_bodies) == sent
+    assert storefront.issuer.issued == []

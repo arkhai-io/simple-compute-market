@@ -24,10 +24,12 @@ from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_rec
 from payment_terms import BUYER, IMPOSTOR, SERVICE, agreement, agreement_bytes, config
 
 
-def _service_client(handler, *, origin="http://127.0.0.1:9", identity=SERVICE.identity, livemode=False):
+def _service_client(
+    handler, *, origin="http://127.0.0.1:9", identity=SERVICE.identity, livemode=False, trusted=(),
+):
     return PaymentsClient(
         origin, development_account=BUYER, transport=httpx.MockTransport(handler),
-        service_identity=identity, livemode=livemode,
+        service_identity=identity, livemode=livemode, trusted_identities=trusted,
     )
 
 
@@ -128,3 +130,24 @@ def test_a_buyer_approval_reaches_the_client_the_configuration_builds():
     assert recorded[0].authority == approval.authority
     assert seen[0].content == recorded[0].body
     assert seen[0].headers["Idempotency-Key"] == f"approve-{data.transaction_id}"
+
+
+def test_a_client_sends_a_request_prepared_under_a_key_it_still_trusts_and_refuses_one_it_does_not():
+    data = PaymentSettlementData.for_agreement(agreement(), config())
+    receipt = build_signed_receipt(signer=SERVICE, mandate=data.mandate)
+    prepared = _service_client(lambda request: httpx.Response(500)).prepare(data.mandate)
+    seen: list[httpx.Request] = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(201, json=receipt.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+    after_switch = _service_client(handler, identity=IMPOSTOR.identity, trusted=(SERVICE.identity,))
+    assert after_switch.send_prepared(prepared) == receipt
+    assert seen[0].content == prepared.body
+
+    seen.clear()
+    removed = _service_client(handler, identity=IMPOSTOR.identity)
+    with pytest.raises(PaymentsAuthorityMismatch):
+        removed.send_prepared(prepared)
+    assert seen == []

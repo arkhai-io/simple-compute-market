@@ -14,6 +14,14 @@ class MandatePolicyError(PaymentsError, ValueError):
     """The proposed mandate does not satisfy the accepted payment policy."""
 
 
+class RecordedApprovalMalformed(PaymentsError, ValueError):
+    """A recorded approval request cannot be read back as the request it was.
+
+    A resume that cannot read its recorded request must not approve anew: the
+    service may already hold an operation under its key.
+    """
+
+
 class PaymentsAPIError(PaymentsError):
     """An HTTP error returned by the payments service."""
 

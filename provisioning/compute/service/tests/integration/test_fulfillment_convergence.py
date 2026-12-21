@@ -647,7 +647,7 @@ async def test_converge_teardowns_success_updates_resources_and_transitions_to_t
 
 
 async def test_converge_teardowns_leaves_claim_intact_while_status_is_pending(
-    session_factory, repo
+    session_factory, repo, source
 ):
     """The teardown twin of the create-path pending test above.
 
@@ -680,9 +680,7 @@ async def test_converge_teardowns_leaves_claim_intact_while_status_is_pending(
         session_factory=session_factory,
         repository=repo,
         provider_registry=ProviderRegistry({"vm.ansible": provider}),
-        # The pending poll's lease is the backoff's first delay, on the wall
-        # clock; a minute outlasts the two cycles however loaded the run is.
-        settings=_settings(fulfillment_convergence_backoff_initial_seconds=60.0),
+        settings=_settings(),
     )
     await watchdog.converge_teardowns()
 
@@ -709,12 +707,9 @@ async def test_converge_teardowns_leaves_claim_intact_while_status_is_pending(
         assert record.claim_expires_at == held_until
 
     # Once the lease lapses the very next cycle converges it, with no
-    # operator action and no change other than the passage of time.
-    with session_factory() as db:
-        repo.get(db, "cr-1").claim_expires_at = datetime.now(
-            timezone.utc
-        ) - timedelta(seconds=1)
-        db.commit()
+    # operator action and no change other than the passage of time: the held
+    # source moves past the lease.
+    source.set(source.now() + 2)
 
     await watchdog.converge_teardowns()
 

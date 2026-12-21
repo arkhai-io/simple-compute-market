@@ -936,6 +936,34 @@ async def test_a_refused_preparation_leaves_the_thread_open_and_a_retry_fixes_a_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", _CONTINUATION_PATHS)
+async def test_a_retry_in_the_same_second_fixes_the_same_time_and_prepares_again(path) -> None:
+    repository = OrderedRepository()
+    harness = HookHarness()
+    step = PreparationStep(repository)
+    harness.prepare_acceptance = step
+    clock = [datetime(2026, 8, 15, tzinfo=UTC)]
+    runtime = runtime_for(repository, harness, now=lambda: clock[0])
+    await _open(runtime, repository)
+    step.refusal = NegotiationUnavailableError("preparation_unavailable")
+    harness.next_decision = NegotiationDecision(action="accept", proposal={"price": 14})
+
+    with pytest.raises(NegotiationUnavailableError, match="preparation_unavailable"):
+        await _accept_by(path, runtime, repository)
+
+    step.refusal = None
+    # The clock reads whole seconds: the retry is at the same instant, so it
+    # addresses the same deal, and the preparation runs again and is what the
+    # acceptance is recorded under.
+    await _accept_by(path, runtime, repository)
+
+    assert [call[0].accepted_at for call in step.calls] == [clock[0], clock[0]]
+    assert len(repository.agreements) == 1
+    assert repository.agreements[0]["accepted_at"] == "2026-08-15T00:00:00Z"
+    assert repository.threads["neg-fixed"]["terminal_state"] == "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", _CONTINUATION_PATHS)
 async def test_a_domain_with_no_preparation_step_builds_its_artifacts_unprepared(
     path,
 ) -> None:

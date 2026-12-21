@@ -25,6 +25,14 @@ import injected_time
 from .migrations import FEE_QUOTE_TABLE
 
 
+class FeeQuoteConflict(Exception):
+    """A different quote is already recorded for a negotiation and terms hash.
+
+    The first quote recorded is the evidence of the fee the acceptance rests on,
+    so a later one never replaces it and is never taken for it.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class RecordedFeeQuote:
     """One verified fee quote as the storefront recorded it.
@@ -63,7 +71,8 @@ class SQLiteFeeQuoteStore:
         try:
             # An identical quote request answers the quote first issued, so a
             # second record under one key holds the same quote: the first row
-            # stands, with when it was first recorded.
+            # stands, with when it was first recorded. A second record that
+            # differs from it is a different quote, which is refused.
             conn.execute(
                 f"INSERT INTO {FEE_QUOTE_TABLE} "
                 "(negotiation_id, terms_hash, transaction_id, signed_quote, deadline, recorded_at) "
@@ -75,8 +84,15 @@ class SQLiteFeeQuoteStore:
                 ),
             )
             conn.commit()
+            stored = self._select(conn, negotiation_id, terms_hash)
         finally:
             conn.close()
+        if stored is None or (stored.transaction_id, stored.signed_quote, stored.deadline) != (
+            transaction_id, signed_quote, deadline,
+        ):
+            raise FeeQuoteConflict(
+                "a different fee quote is already recorded for this negotiation and terms"
+            )
 
     @staticmethod
     def _select(
@@ -157,4 +173,4 @@ class SQLiteFeeQuoteStore:
         return await asyncio.to_thread(self._delete_deadlines_before, cutoff)
 
 
-__all__ = ["RecordedFeeQuote", "SQLiteFeeQuoteStore"]
+__all__ = ["FeeQuoteConflict", "RecordedFeeQuote", "SQLiteFeeQuoteStore"]

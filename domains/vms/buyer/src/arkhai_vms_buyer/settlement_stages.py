@@ -11,7 +11,7 @@ from typing import Any
 import typer
 from arkhai_vms import normalize_vm_provision_terms
 from core_buyer import BuyConfig
-from core_buyer.deal_helpers import exact_agreed_amount
+from core_buyer.deal_helpers import exact_agreed_amount, require_settlement_request
 from core_buyer.negotiation_client import display_to_base_units
 from core_buyer.orchestration import (
     AgreedTerms as CoreAgreedTerms,
@@ -34,6 +34,7 @@ from market_alkahest.schemas import (
 )
 from market_arkhai_payments import (
     PaymentSettlementData, PaymentsAuthorityMismatch, PreparedApproval,
+    RecordedApprovalMalformed, prepared_from_event,
 )
 from market_alkahest.token import TokenResolutionError, resolve_token
 from market_deal_lifecycle_buyer import WaitClock
@@ -352,14 +353,15 @@ class PaymentsBuyerStage:
 def recorded_approval(deal) -> PreparedApproval | None:
     """The approval request the run recorded before first sending it, if any.
 
-    A run with none sent nothing, and approves anew.
+    A run with none sent nothing, and approves anew. A run whose records are
+    malformed or in conflict is refused: a send of any request could start a
+    second operation.
     """
-    if deal.settlement_request is None:
-        return None
+    request = require_settlement_request(deal)
     try:
-        return PreparedApproval.from_wire(deal.settlement_request)
-    except ValueError as exc:
-        raise typer.BadParameter(f"run-log has a malformed recorded approval request: {exc}") from exc
+        return prepared_from_event(request)
+    except RecordedApprovalMalformed as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
 
 def _buyer_lifecycle(context, *, payment=False, approval=None):

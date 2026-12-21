@@ -16,7 +16,7 @@ from arkhai_vms_buyer.settlement_stages import recorded_approval
 
 
 def test_a_run_with_no_recorded_request_has_none() -> None:
-    assert recorded_approval(SimpleNamespace(settlement_request=None)) is None
+    assert recorded_approval(SimpleNamespace(settlement_request=None, settlement_request_fault=None)) is None
 
 
 @pytest.mark.parametrize(
@@ -32,4 +32,12 @@ def test_a_run_with_no_recorded_request_has_none() -> None:
 )
 def test_a_malformed_recorded_request_is_refused(record) -> None:
     with pytest.raises(typer.BadParameter, match="malformed recorded approval request"):
-        recorded_approval(SimpleNamespace(settlement_request=record))
+        recorded_approval(SimpleNamespace(settlement_request=record, settlement_request_fault=None))
+
+
+def test_a_run_whose_records_conflict_is_refused_before_any_request_is_read() -> None:
+    deal = SimpleNamespace(
+        settlement_request=None, settlement_request_fault="Run-log 'r' has conflicting recorded settlement requests.",
+    )
+    with pytest.raises(typer.BadParameter, match="conflicting recorded settlement requests"):
+        recorded_approval(deal)

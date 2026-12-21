@@ -162,3 +162,29 @@ def test_an_answer_that_is_not_a_quote_is_refused_with_its_reason(body: bytes, r
 
     assert isinstance(refused, FeeQuoteRefused)
     assert reason in refused.reason
+
+
+def _signed_answer_body(mandate, **fee_changes: Any) -> bytes:
+    signed = _altered_signature(mandate)
+    signed["quote"]["fee"] = fee_changes
+    return json.dumps({"status": "active", "quote": signed}).encode()
+
+
+def test_a_fee_read_from_its_string_form_is_refused() -> None:
+    mandate = _mandate()
+
+    refused = parse_fee_quote_answer(_signed_answer_body(mandate, bps=str(mandate.fee.bps)))
+
+    assert isinstance(refused, FeeQuoteRefused)
+    assert "malformed quote" in refused.reason
+
+
+def test_a_fee_read_from_its_float_form_is_refused() -> None:
+    mandate = _mandate()
+    body = json.loads(_signed_answer_body(mandate, bps=mandate.fee.bps))
+    body["quote"]["quote"]["fee"]["bps"] = float(mandate.fee.bps)
+
+    refused = parse_fee_quote_answer(json.dumps(body).encode())
+
+    assert isinstance(refused, FeeQuoteRefused)
+    assert "malformed quote" in refused.reason

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import base64
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,7 +18,7 @@ import typer
 from market_identity import Identity, Signer, TrustedIdentitySet
 from market_core.schemas import Agreement, BillingProjection, SettlementPlan, agreed_price
 
-from .run_log import RunLog, read_run, read_run_identity
+from .run_log import RunLog, RunLogBusy, exclusive_run, read_run, read_run_identity
 
 
 @dataclass
@@ -64,6 +65,12 @@ class DealContext:
     # building another. None when the run recorded none: for a mechanism that
     # records its request, that means it never sent one.
     settlement_request: dict[str, Any] | None = None
+    # Why the run's recorded settlement requests cannot be trusted: one is
+    # malformed, or two differ for one negotiation. It is held here, not raised,
+    # because only a send is endangered by it; ``require_settlement_request``
+    # is what a command that would send calls. Commands that only read the deal
+    # or end the run load it as they would any run.
+    settlement_request_fault: str | None = None
 
     def funding_authorization_ref(self, obligation_ref: str) -> str | None:
         return dict(self.funding_authorizations).get(obligation_ref)
@@ -276,6 +283,20 @@ def _refresh_publisher_trust(
 SETTLEMENT_REQUEST_PREPARED = "settlement_request_prepared"
 
 
+def require_settlement_request(deal: DealContext) -> dict[str, Any] | None:
+    """The settlement request the run recorded, or ``None`` when it recorded none.
+
+    A command that would send, for a mechanism that records its request, calls
+    this before it sends anything: a run whose records are malformed or in
+    conflict must not send a request, new or recorded, since either could start
+    a second operation.
+    """
+
+    if deal.settlement_request_fault is not None:
+        raise typer.BadParameter(deal.settlement_request_fault)
+    return deal.settlement_request
+
+
 def load_deal_context(
     run_id: str,
     *,
@@ -322,6 +343,7 @@ def load_deal_context(
     settlement_operation_identities: tuple[str, ...] = ()
     funding_authorizations: dict[str, str] = {}
     prepared_requests: dict[str, dict[str, Any]] = {}
+    request_fault: str | None = None
     last_status: str | None = None
 
     def _capture_accepted_terms(ev: dict[str, Any]) -> None:
@@ -523,18 +545,20 @@ def load_deal_context(
             prepared_for = ev.get("negotiation_id")
             prepared = ev.get("settlement_request")
             if not isinstance(prepared_for, str) or not prepared_for or not isinstance(prepared, dict):
-                raise typer.BadParameter(
+                request_fault = request_fault or (
                     f"Run-log {run_id!r} has a malformed recorded settlement request."
                 )
-            # Every send of a negotiation repeats the request recorded first, so
-            # a different one means the log is inconsistent, and sending either
-            # could start a second operation.
-            earlier = prepared_requests.get(prepared_for)
-            if earlier is not None and earlier != prepared:
-                raise typer.BadParameter(
-                    f"Run-log {run_id!r} has conflicting recorded settlement requests."
-                )
-            prepared_requests[prepared_for] = prepared
+            else:
+                # Every send of a negotiation repeats the request recorded first,
+                # so a different one means the log is inconsistent, and sending
+                # either could start a second operation.
+                earlier = prepared_requests.get(prepared_for)
+                if earlier is not None and earlier != prepared:
+                    request_fault = request_fault or (
+                        f"Run-log {run_id!r} has conflicting recorded settlement requests."
+                    )
+                else:
+                    prepared_requests[prepared_for] = prepared
         if ev_type == "funding_authorized":
             operation_ref = ev.get("obligation_ref")
             authorization_ref = ev.get("funding_authorization_ref")
@@ -674,8 +698,28 @@ def load_deal_context(
         settlement_data=settlement_data,
         settlement_operation_identities=settlement_operation_identities,
         funding_authorizations=tuple(sorted(funding_authorizations.items())),
-        settlement_request=prepared_requests.get(negotiation_id),  # type: ignore[arg-type]
+        settlement_request=(
+            None if request_fault is not None
+            else prepared_requests.get(negotiation_id)  # type: ignore[arg-type]
+        ),
+        settlement_request_fault=request_fault,
     )
+
+
+@contextmanager
+def hold_run(run_id: str) -> Iterator[None]:
+    """Hold a run's exclusive lock for a command; a run in use is refused as a bad parameter.
+
+    A buyer command that reads the run's recorded settlement request, then
+    records and sends, holds this across the three, so only one such command is
+    working on a run at once.
+    """
+
+    try:
+        with exclusive_run(run_id):
+            yield
+    except RunLogBusy as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
 
 def open_run_log(

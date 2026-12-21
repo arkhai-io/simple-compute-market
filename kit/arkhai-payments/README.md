@@ -98,7 +98,8 @@ service, under the operation key `approve-<transaction_id>`. `approve` hands it 
 a `record` callback before the first send, and every send, a retry within the
 call included, sends those bytes again. `resend` sends a recorded request to the
 service it was prepared for, and refuses before sending when the configured
-service origin, identity or mode differs. Against a local service that takes the caller's account
+service origin or mode differs, or the recorded service identity is no longer a configured receipt
+identity (a retiring one still is). Against a local service that takes the caller's account
 from a header, use the explicit `development_account` authentication option; it
 sends `X-Account-ID` in place of a credential, and only a service that admits
 header identity accepts it.

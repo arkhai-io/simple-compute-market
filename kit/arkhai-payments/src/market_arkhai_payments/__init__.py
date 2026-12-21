@@ -25,8 +25,10 @@ from market_arkhai_payments.client import (
     PaymentsClient,
     PreparedApproval,
     ServiceAuthority,
+    approval_event_fields,
     approval_key,
     prepare_approval,
+    prepared_from_event,
 )
 from market_arkhai_payments.errors import (
     MandatePolicyError,
@@ -43,6 +45,7 @@ from market_arkhai_payments.errors import (
     PaymentsTransportError,
     PaymentsUnavailable,
     ReceiptVerificationError,
+    RecordedApprovalMalformed,
 )
 from market_arkhai_payments.fee_quotes import (
     FeeQuotePort,
@@ -79,7 +82,7 @@ from market_arkhai_payments.quote_retention import (
     preview_fee_quote_retention,
     run_fee_quote_retention,
 )
-from market_arkhai_payments.quote_store import RecordedFeeQuote, SQLiteFeeQuoteStore
+from market_arkhai_payments.quote_store import FeeQuoteConflict, RecordedFeeQuote, SQLiteFeeQuoteStore
 from market_arkhai_payments.receipts import (
     agreement_hash,
     receipt_message,
@@ -134,6 +137,7 @@ __all__ = [
     "ClientForOwner",
     "ConfirmPayment",
     "DealAttachment",
+    "FeeQuoteConflict",
     "FeeQuotePort",
     "FeeQuoteRefused",
     "FeeQuoteRetention",
@@ -171,6 +175,7 @@ __all__ = [
     "ReceiptPending",
     "ReceiptUnavailable",
     "ReceiptVerificationError",
+    "RecordedApprovalMalformed",
     "ReceiptVerified",
     "ReconciliationPass",
     "RecordedFeeQuote",
@@ -221,6 +226,8 @@ __all__ = [
     "PreparedApproval",
     "RecordApproval",
     "ServiceAuthority",
+    "approval_event_fields",
     "approval_key",
     "prepare_approval",
+    "prepared_from_event",
 ]

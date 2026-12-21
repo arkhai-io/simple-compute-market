@@ -24,7 +24,7 @@ from market_arkhai_payments.quote_retention import (
     preview_fee_quote_retention,
     run_fee_quote_retention,
 )
-from market_arkhai_payments.quote_store import RecordedFeeQuote, SQLiteFeeQuoteStore
+from market_arkhai_payments.quote_store import FeeQuoteConflict, RecordedFeeQuote, SQLiteFeeQuoteStore
 from market_arkhai_payments.settlement_config import ArkhaiPaymentsConfig
 from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 
@@ -131,6 +131,38 @@ def test_a_repeated_record_keeps_the_first(
         recorded = await store.read("neg-accepted", "neg-accepted-terms")
         assert recorded is not None and recorded.recorded_at == NOW
         assert _negotiations(db_path) == ["neg-accepted"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("changed", ["transaction", "quote", "deadline"])
+def test_a_different_quote_under_a_recorded_key_is_refused_and_the_first_stands(
+    db_path: Path, changed: str
+) -> None:
+    async def scenario() -> None:
+        store = SQLiteFeeQuoteStore(db_path)
+        await _record(store, "neg-accepted", NOW + 600)
+        values = {
+            "negotiation_id": "neg-accepted",
+            "terms_hash": "neg-accepted-terms",
+            "transaction_id": "neg-accepted-transaction",
+            "signed_quote": _signed_quote("neg-accepted-terms"),
+            "deadline": NOW + 600,
+        }
+        values.update({
+            "transaction": {"transaction_id": "another-transaction"},
+            "quote": {"signed_quote": _signed_quote("another-terms")},
+            "deadline": {"deadline": NOW + 700},
+        }[changed])
+
+        with pytest.raises(FeeQuoteConflict):
+            await store.record(**values)
+
+        recorded = await store.read("neg-accepted", "neg-accepted-terms")
+        assert recorded is not None
+        assert recorded.transaction_id == "neg-accepted-transaction"
+        assert recorded.signed_quote == _signed_quote("neg-accepted-terms")
+        assert recorded.deadline == NOW + 600
 
     asyncio.run(scenario())
 

@@ -336,6 +336,7 @@ def payments_client_for_owner(
         "ca_bundle": config.ca_bundle_path,
         "service_identity": config.service_identity,
         "livemode": config.livemode,
+        "trusted_identities": tuple(item.identity for item in config.receipt_trust),
     }
     if config.development_auth:
         return PaymentsClient(

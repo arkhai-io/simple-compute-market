@@ -1118,6 +1118,48 @@ Touches the three buyers:
     D5's quote fields (the signed quote, its status, the terms hash, or the finding that none
     exists) go beside `settlement_request` in each. A resume reads `deal.settlement_request` only,
     and must keep not re-reading a quote.
+  - **Round-1 triage fixes (27 F1–F5, 25 O1–O6, triaged in `27-implementation.triage.md`).**
+    - 27 F3: the event body and its read-back are now the kit's `approval_event_fields` and
+      `prepared_from_event`, which refuses a malformed record with `RecordedApprovalMalformed`;
+      the three buyers call them, so section 11 extends the event once, in the kit, and the note
+      above naming three copies no longer holds.
+    - 25 O2: `PaymentApproval.resend` binds the recorded settlement data to the accepted
+      Agreement with `require_bound_to` before it sends.
+    - 27 F1: a resume matches the recorded origin and mode exactly and the recorded identity
+      against any configured receipt identity, retiring included (`ServiceAuthority.admits`);
+      `PaymentsClient` takes the trusted identities for the same check.
+    - 25 O1: a resume holds the run's exclusive lock (`exclusive_run`, an advisory lock beside the
+      log) across reading, recording and sending, and a contender is refused at once naming the
+      run. Bare metal has no resume, so its lock covers a new buy's prepare, record and send.
+    - 27 F5: the loader records a conflicting or malformed record as
+      `DealContext.settlement_request_fault`, and the VM and API-credit resumes refuse it through core's
+      `require_settlement_request`, so `end` and the read verbs still load such a run.
+    - 25 O3: the quote's `fee` is a strict subclass of the generated `Fee`, and a parse
+      round-trip must reproduce the signed bytes.
+    - 25 O4: a different quote under a recorded key is refused as an integration fault, and
+      an identical repeat is still accepted.
+    - 25 O5: D1 now says an identical retry at the identical whole-second instant may adopt the
+      same verified quote; a runtime case covers it.
+    - 25 O6 (outside the plan): `test_fulfillment_convergence.py`'s pending-poll case uses the
+      held time source at the default backoff and advances it past the lease.
+    - 27 F2: both settle command modules have a `wait_clock()` factory, and the six recovery
+      cases wait in fake time; the fake payments service still stamps its approval with the wall
+      clock, because the served storefront world runs on it.
+    - Evidence: kit unit and library integration 469 passed with mypy clean; core buyer 364
+      passed; negotiation runtime unit 77; the three buyers' unit suites 354, 35 and 88; the VM
+      storefront application-integration suite 1953 passed (1 skipped) and the API-credit one
+      334; `test_fulfillment_convergence.py` 48; `make check-version-bumps` OK. Thirteen new kit
+      tests and the new core test fail against `HEAD`'s sources; the storefront cases could not
+      be set against `HEAD` here. `change-workflow run pre-commit` passed `make check-packaging`,
+      the whole `make test` (3098 s) and the change checks; `make check-repository` failed its
+      citation check only through the `/bin/sh` interpreter fault of sections 1–7 (it passes with
+      the workflow's Python) and one history-wording hit in a new docstring, fixed and rechecked
+      directly. A fresh-context review of the diff found a dead `directory` parameter on
+      `exclusive_run` (removed: the log is always in `runs_dir()`), a busy message naming a
+      resume where bare metal's new buy also holds the lock (reworded), a stale README sentence,
+      this note's count of resumes, and an import; all fixed. It also noted a second
+      `WaitClock` type in the API-credit buyer, left as is, and a constant `UNTIL` in a kit test
+      that `resend` never compares to the clock.
   - **For section 15.** The storefront cases' lost answer is the kit fake's
     `lose_approval_responses`. The lane's double still ignores the key, so the lane's
     lost-response recovery needs the double to keep each key's answer (section 14).

@@ -97,9 +97,10 @@ acceptance is refused with one retryable refusal, `payments_fee_quote_unavailabl
 storefronts, nothing is recorded and the thread stays open. A quote that fails verification, and
 an empty, malformed, unknown-status or wrong-kind answer, is refused the same way and reported as a
 payments integration fault; no answer other than a verified quote yields an acceptance. A later
-attempt has a new
-`accepted_at` and so a new deal and quote; a quote left by a failed attempt is never adopted and
-expires. Servicing, other mechanisms and contact-only listings are untouched.
+attempt at a later instant has a new `accepted_at` and so a new deal and quote, and a quote left
+by a failed attempt is never adopted and expires; an identical retry at the identical whole-second
+instant addresses the same deal and the same request, so it may adopt the same quote, which is
+verified afresh before anything is recorded and is still within its own deadline. Servicing, other mechanisms and contact-only listings are untouched.
 
 **The opening preview runs no preparation step.** `NegotiationRuntime.preview_opening` shares
 `_plan_opening` with `start`, so on an accepting decision it fixes the acceptance time and builds
@@ -191,12 +192,19 @@ no other path that sends an approval.
   provides — its receipt, pending state or terminal outcome, even after the quote expired — or, if
   no send ever reached it, judges it afresh, an expired quote then refused by Payments and never
   renewed. The buyer never answers an uncertain outcome by starting another operation.
-- **A resume whose configured authority differs** from the recorded one — another service origin,
-  service identity or mode — is refused before any send, naming the recorded authority and the
-  run: a key the configured service never received would start a second operation there. The
+- **A resume whose configured authority differs** from the recorded one — another service origin
+  or mode, or a recorded service identity the configuration no longer lists among its receipt
+  identities — is refused before any send, naming the recorded authority and the run: a key the
+  configured service never received would start a second operation there. The origin and mode
+  must match exactly. The identity matches while it is any configured receipt identity, current
+  or retiring, since the configuration models a receipt-key switch as one service whose old key
+  keeps overlapping, so a switch never strands a recorded approval; a removed key is refused. The
   operator restores the configuration naming the recorded authority and resumes, which recovers
   the original operation. Moving to another origin of the same service is not inferred, since SCM
-  has no proof before sending that two origins are one authority.
+  has no proof before sending that two origins are one authority. Resuming also takes the run's
+  exclusive lock across reading, recording and sending, so two overlapping resumes cannot prepare
+  or send two requests, and checks the recorded settlement data against the accepted Agreement
+  before it sends.
 - **A run with no recorded request** has sent nothing, and approves as a new approval through
   D3's checks.
 
@@ -229,7 +237,8 @@ reconcile, against the owner's decision that a retry reconciles with the origina
 - **Storefront.** A kit-owned table holds the signed quote, keyed by negotiation id and terms hash,
   with its transaction id, its deadline and when it was recorded. It is written in D1's
   preparation step only once the quote has verified, before the acceptance commits, so a committed
-  acceptance always has its quote. An acceptance that fails after the row is written — a hold lost
+  acceptance always has its quote. A second record under one key holds the same quote or none:
+  a different quote is refused as a payments integration fault, and the first stands. An acceptance that fails after the row is written — a hold lost
   to another buyer, a failed commit; acceptance is several commits — leaves a row that records no
   acceptance: an orphan row never establishes an accepted checkout, and no reader treats it as one.
   A checkout's quote is the row matching an acceptance the runtime recorded, whose record and

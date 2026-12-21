@@ -99,7 +99,9 @@ production promotion, live rental or credential action follows from this change.
 
 - D1: `openspec/specs/settlement-servicing/spec.md` (the quote at acceptance and the fail-closed
   refusal); `openspec/specs/settlement-servicing/architecture.md` (the preparation step);
-  `docs/development/ARCHITECTURE.md` (the fee's authority and the checkout flow).
+  `docs/development/ARCHITECTURE.md` (the fee's authority and the checkout flow);
+  `openspec/specs/market-composition/architecture.md`, "Negotiation runtime composition" (the
+  awaited preparation step).
 - D2: `openspec/specs/settlement-servicing/spec.md` (the buyer reads the quote by its terms hash);
   `kit/arkhai-payments/README.md`.
 - D3: `openspec/specs/settlement-servicing/spec.md` (adoption, the quote-less path, refusals).
@@ -112,7 +114,9 @@ production promotion, live rental or credential action follows from this change.
   (retention); `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment
   settlement" (the quote table); `openspec/specs/settlement-configuration/spec.md` and
   `openspec/specs/settlement-configuration/configuration.md` (the retention setting);
-  `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup").
+  `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup"); the operator handbook's
+  lifecycle loops and routes and payments keys (`fee_quote_retention`, the `fee-quote-retention`
+  loop and its two settings).
 - D6: `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/settlement-configuration/configuration.md`,
   `openspec/specs/deployment-state/spec.md`; the release handbook's "Compatibility to retire" row;
   the operator handbook's "Upgrading a deployment" (upgrade steps) and "Payments access"

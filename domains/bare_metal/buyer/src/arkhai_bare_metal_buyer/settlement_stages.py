@@ -6,8 +6,12 @@ import base64
 from dataclasses import dataclass
 from typing import Any
 
-from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED
-from market_arkhai_payments import PaymentApproval, create_arkhai_payments_registration
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED, hold_run
+from market_arkhai_payments import (
+    PaymentApproval,
+    approval_event_fields,
+    create_arkhai_payments_registration,
+)
 from market_core.schemas import AgreedPrice, rate_scales_by_time
 from market_settlement_runtime.buyer_terms import option_quote
 from market_settlement_runtime import SettlementConfigurationRegistry
@@ -136,16 +140,19 @@ class PaymentStage:
         A commit the seller answers pending is retried on ``clock`` until
         ``timeout``, which then raises ``TimeoutError``.
         """
-        transaction = approval.approve(
-            _agreement_bytes(outcome), outcome.settlement_data, timeout=timeout,
-            record=lambda prepared: run_log.event(
-                SETTLEMENT_REQUEST_PREPARED,
-                negotiation_id=outcome.negotiation_id,
-                settlement_request=prepared.to_wire(),
-                agreement_bytes=outcome.agreement_bytes,
-                settlement_data=outcome.settlement_data,
-            ),
-        )
+        agreement_bytes = _agreement_bytes(outcome)
+        # The run is held from preparing the approval through its last send, so
+        # no other command on the run sends another request under the same key.
+        with hold_run(run_log.run_id):
+            transaction = approval.approve(
+                agreement_bytes, outcome.settlement_data, timeout=timeout,
+                record=lambda prepared: run_log.event(
+                    SETTLEMENT_REQUEST_PREPARED,
+                    **approval_event_fields(
+                        outcome.negotiation_id, prepared, agreement_bytes, outcome.settlement_data,
+                    ),
+                ),
+            )
         evidence_store().remember_commitment(outcome.negotiation_id, transaction)
         run_log.event("payment_approved", transaction_id=transaction)
 

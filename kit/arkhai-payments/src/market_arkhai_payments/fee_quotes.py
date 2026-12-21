@@ -56,6 +56,16 @@ def terms_hash(mandate: Mandate | Mapping[str, Any]) -> str:
     return jcs_sha256(pre_fee_terms(mandate))
 
 
+class _StrictFee(Fee):
+    """The quote's fee read as signed: a number, never its string form.
+
+    The generated :class:`Fee` carries no strictness, and a strict outer model
+    does not reach into it, so the quote's own field states it.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
 class FeeQuote(BaseModel):
     """What the payments service signs for one quote."""
 
@@ -63,7 +73,7 @@ class FeeQuote(BaseModel):
 
     terms: str = Field(pattern=_SHA256_HEX)
     transaction: str = Field(pattern=_SHA256_HEX)
-    fee: Fee
+    fee: _StrictFee
     at: int = Field(ge=0, le=_MAX_SAFE_INTEGER)
     termSeconds: int = Field(gt=0, le=_MAX_SAFE_INTEGER)
     expires: int = Field(ge=0, le=_MAX_SAFE_INTEGER)
@@ -184,6 +194,12 @@ def parse_fee_quote_answer(body: bytes) -> FeeQuoteAnswer | FeeQuoteRefused:
     try:
         parsed = SignedFeeQuote.model_validate_json(json.dumps(signed))
     except ValidationError:
+        return FeeQuoteRefused("the payments service answered with a malformed quote")
+    # The signature is checked over the parsed quote, and the evidence kept is the
+    # answer as read, so the two must be one document: a value the model read
+    # loosely, or filled in, would otherwise verify as something the service did
+    # not send.
+    if jcs_bytes(wire_json(parsed)) != jcs_bytes(signed):
         return FeeQuoteRefused("the payments service answered with a malformed quote")
     return FeeQuoteAnswer(
         status=status,

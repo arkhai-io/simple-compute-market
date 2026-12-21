@@ -15,6 +15,7 @@ from market_arkhai_payments import (
     PaymentsAuthorityMismatch,
     PaymentsTransportError,
     PreparedApproval,
+    ReceiptIdentity,
     ReceiptVerificationError,
     ServiceAuthority,
     derive_mandate,
@@ -22,6 +23,7 @@ from market_arkhai_payments import (
     transaction_id,
 )
 from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_receipt
+from market_identity import Ed25519Signer
 
 from payment_terms import (
     BUYER,
@@ -263,3 +265,71 @@ def test_another_body_under_a_recorded_key_is_refused_as_a_conflict():
     with pytest.raises(PaymentsApprovalKeyConflict):
         _approval(fake).resend(altered, agreement_bytes(terms), _seller_data(terms))
     assert fake.count("approve") == 1
+
+
+NEXT = Ed25519Signer(b"\x09" * 32)
+UNTIL = 2_000_000_000
+
+
+def _switched(*, keep_old):
+    """The configuration after a receipt-key switch: the new key current, the old retiring or removed."""
+
+    identities = [ReceiptIdentity(identity=NEXT.identity)]
+    if keep_old:
+        identities.append(
+            ReceiptIdentity(identity=SERVICE.identity, valid_until=UNTIL, retiring=True)
+        )
+    return {"service_identity": NEXT.identity, "receipt_identities": identities}
+
+
+def test_a_resend_after_a_receipt_key_switch_goes_to_the_service_whose_old_key_is_retiring():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    fake.calls.clear()
+    txid = _approval(fake, **_switched(keep_old=True)).resend(
+        prepared, agreement_bytes(terms), _seller_data(terms),
+    )
+    assert txid == _seller_data(terms)["transaction_id"]
+    assert fake.sent_bodies[-1] == prepared.body
+
+
+def test_a_resend_under_a_key_the_configuration_no_longer_lists_sends_nothing():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    fake.calls.clear()
+    with pytest.raises(PaymentsAuthorityMismatch):
+        _approval(fake, **_switched(keep_old=False)).resend(
+            prepared, agreement_bytes(terms), _seller_data(terms),
+        )
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"service_url": "http://127.0.0.2:9"}, {"livemode": True}],
+    ids=["origin", "mode"],
+)
+def test_a_retiring_key_never_admits_another_origin_or_mode(change):
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    fake.calls.clear()
+    with pytest.raises(PaymentsAuthorityMismatch):
+        _approval(fake, **_switched(keep_old=True), **change).resend(
+            prepared, agreement_bytes(terms), _seller_data(terms),
+        )
+    assert fake.calls == []
+
+
+def test_a_resend_against_another_agreement_sends_nothing():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    fake.calls.clear()
+    other = agreement(accepted_at="2026-10-07T12:00:01.250000Z")
+    assert other != terms
+    with pytest.raises(MandatePolicyError):
+        _approval(fake).resend(prepared, agreement_bytes(other), _seller_data(terms))
+    assert fake.calls == []

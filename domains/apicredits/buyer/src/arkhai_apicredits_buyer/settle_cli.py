@@ -14,7 +14,12 @@ from typing import Optional
 
 import typer
 from core_buyer.buyer_config import ResolvedBuyerIdentity
-from core_buyer.deal_helpers import exact_agreed_amount, open_run_log
+from core_buyer.deal_helpers import (
+    exact_agreed_amount,
+    hold_run,
+    open_run_log,
+    require_settlement_request,
+)
 from core_buyer.orchestration import (
     DEFAULT_SETTLEMENT_POLL_INTERVAL,
     DEFAULT_SETTLEMENT_TIMEOUT,
@@ -26,7 +31,11 @@ from core_buyer.orchestrator import BuyConfig
 from core_buyer.run_log import read_run
 from market_alkahest.proposals import derive_accepted_escrow_terms
 from market_alkahest.settlement_config import alkahest_billing_basis
-from market_arkhai_payments import PaymentsAuthorityMismatch, PreparedApproval
+from market_arkhai_payments import (
+    PaymentsAuthorityMismatch,
+    RecordedApprovalMalformed,
+    prepared_from_event,
+)
 from market_identity import Signer
 from rich.console import Console
 from rich.panel import Panel
@@ -38,13 +47,18 @@ from .escrow_client import (
     looks_like_propagation_lag,
     make_create_escrow_fn,
 )
-from .payments import configured_payer_account, settle_api_credit_payment
+from .payments import WaitClock, configured_payer_account, settle_api_credit_payment
 from .settlement_composition import buyer_stage, resolve_buyer_settlement_policy
 
 
 def chain_address_book(chain_name: str) -> str | None:
     """The Alkahest address book the buyer names for ``chain_name``."""
     return common.chain_address_book(chain_name)
+
+
+def wait_clock() -> WaitClock:
+    """The clock a resumed settlement's wait runs on."""
+    return WaitClock()
 
 
 def _chain_name_from_run_log(run_id: str, *, signer: Signer) -> Optional[str]:
@@ -129,6 +143,41 @@ def run_settle_from_log(
     poll_interval: float,
     settlement_timeout: float,
     console: Optional[Console] = None,
+    clock: WaitClock = WaitClock(),
+) -> dict:
+    """Resume settlement from a buyer run-log, holding the run while it works.
+
+    The run is held from reading what it recorded through the last send, so no
+    other resume of it reads the same record and sends another request. See
+    :func:`_settle_from_log`.
+    """
+    with hold_run(run_id):
+        return _settle_from_log(
+            run_id=run_id,
+            escrow_uid=escrow_uid,
+            identity=identity,
+            evm_address=evm_address,
+            evm_private_key=evm_private_key,
+            chain_name=chain_name,
+            poll_interval=poll_interval,
+            settlement_timeout=settlement_timeout,
+            console=console,
+            clock=clock,
+        )
+
+
+def _settle_from_log(
+    *,
+    run_id: str,
+    escrow_uid: Optional[str],
+    identity: ResolvedBuyerIdentity,
+    evm_address: Optional[str],
+    evm_private_key: Optional[str],
+    chain_name: Optional[str],
+    poll_interval: float,
+    settlement_timeout: float,
+    console: Optional[Console] = None,
+    clock: WaitClock = WaitClock(),
 ) -> dict:
     """Resume settlement from a buyer run-log.
 
@@ -171,15 +220,13 @@ def run_settle_from_log(
             )
             raise typer.Exit(2)
 
-        recorded = None
-        if deal.settlement_request is not None:
-            # A run with no recorded request sent nothing, and approves anew.
-            try:
-                recorded = PreparedApproval.from_wire(deal.settlement_request)
-            except ValueError as exc:
-                raise typer.BadParameter(
-                    f"run-log has a malformed recorded approval request: {exc}"
-                ) from exc
+        # A run with no recorded request sent nothing, and approves anew; one
+        # whose records are malformed or in conflict sends nothing.
+        request = require_settlement_request(deal)
+        try:
+            recorded = prepared_from_event(request)
+        except RecordedApprovalMalformed as exc:
+            raise typer.BadParameter(str(exc)) from exc
         log = open_run_log(run_id, signer=signer, profile_id=identity.profile_id)
         log.event("settle_resumed")
         registry_urls = resolve_indexer_urls()
@@ -231,6 +278,7 @@ def run_settle_from_log(
                 total_timeout=settlement_timeout,
                 on_event=lambda event, body: log.event(event, **body),
                 recorded=recorded,
+                clock=clock,
             )
         except PaymentsAuthorityMismatch as exc:
             # Nothing was sent: the recorded key is known only to the recorded
@@ -535,4 +583,5 @@ def register(credits_app: typer.Typer) -> None:
             chain_name=chain_name,
             poll_interval=poll_interval,
             settlement_timeout=settlement_timeout,
+            clock=wait_clock(),
         )

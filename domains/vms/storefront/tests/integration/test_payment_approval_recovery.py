@@ -18,15 +18,18 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
+from arkhai_vms_buyer import settle_cli
 from arkhai_vms_buyer.cli import app as buyer_app
 from arkhai_vms_buyer.run_log import list_runs
+from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED, open_run_log
+from core_buyer.run_log import exclusive_run
 from market_arkhai_payments import PreparedApproval
 from market_arkhai_payments.buyer import APPROVAL_SEND_ATTEMPTS
 from typer.testing import CliRunner
 
 from tests.buyer_command import (
-    PAYMENTS_URL, WallClockPayments, buy_arguments, events, install_buyer, registry_listing,
-    write_buyer_config,
+    IDENTITY, PAYMENTS_URL, FakeWaitClock, WallClockPayments, buy_arguments, events,
+    install_buyer, on_test_loop, registry_listing, write_buyer_config,
 )
 from tests.loopback import served
 from tests.recurring_world import PAYMENTS_SERVICE, recurring_world, settlement
@@ -36,7 +39,31 @@ MOVED_PAYMENTS_URL = "http://127.0.0.1:10"
 
 
 def _resume(run_id: str) -> list[str]:
-    return ["settle", "--from", run_id, "--poll-interval", "0.1", "--settlement-timeout", "60"]
+    # The wait runs in fake time (``_resume_clock``): its bound is never spent.
+    return ["settle", "--from", run_id, "--poll-interval", "30", "--settlement-timeout", "600"]
+
+
+def _message(result) -> str:
+    """The command's output with its error panel's border removed and its lines joined."""
+    return " ".join(result.output.translate(str.maketrans("", "", "│╭╮╰╯─")).split())
+
+
+def _resume_clock(monkeypatch, settled) -> FakeWaitClock:
+    """The resume's wait clock in fake time, each pause awaiting the deliveries the storefront has begun.
+
+    A resumed settlement polls until its deal is delivered; the storefront
+    drives that delivery on the test's loop, so a pause waits for it to return,
+    as the watchdog tests' pauses do.
+    """
+    loop = asyncio.get_running_loop()
+
+    async def delivered() -> None:
+        for task in list(settled.coordinator.tasks.values()):
+            await task
+
+    clock = FakeWaitClock(on_sleep=lambda: on_test_loop(loop, delivered()))
+    monkeypatch.setattr(settle_cli, "wait_clock", clock.wait_clock)
+    return clock
 
 
 async def _lost_approval(tmp_path, monkeypatch, world, url, payments) -> tuple[str, PreparedApproval]:
@@ -77,6 +104,7 @@ async def test_a_lost_approval_is_recovered_from_the_run_log(tmp_path, monkeypat
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
             served(world.app.app) as url:
         run_id, recorded = await _lost_approval(tmp_path, monkeypatch, world, url, payments)
+        _resume_clock(monkeypatch, settled)
 
         resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
 
@@ -99,6 +127,7 @@ async def test_a_resume_after_attach_agreement_changed_sends_the_recorded_reques
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
             served(world.app.app) as url:
         run_id, recorded = await _lost_approval(tmp_path, monkeypatch, world, url, payments)
+        _resume_clock(monkeypatch, settled)
         assert recorded.request.attachments is None
         # The operator turns on attaching the Agreement to approvals.
         write_buyer_config(tmp_path, attach_agreement=True)
@@ -120,6 +149,7 @@ async def test_a_resume_to_another_payments_origin_sends_nothing_until_it_is_res
     async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
             served(world.app.app) as url:
         run_id, recorded = await _lost_approval(tmp_path, monkeypatch, world, url, payments)
+        _resume_clock(monkeypatch, settled)
         sent = len(payments.sent_bodies)
         # The operator points the buyer at another payments origin.
         write_buyer_config(tmp_path, service_url=MOVED_PAYMENTS_URL)
@@ -149,3 +179,54 @@ async def test_a_resume_to_another_payments_origin_sends_nothing_until_it_is_res
         [approved] = [event for event in events(run_id) if event["event"] == "payment_approved"]
         await settled.delivered(approved["negotiation_id"])
         assert payments.count("submit_event") == 1
+
+
+async def test_overlapping_resumes_send_one_request_and_the_second_refuses(tmp_path, monkeypatch):
+    payments = WallClockPayments(signer=PAYMENTS_SERVICE)
+    async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
+            served(world.app.app) as url:
+        run_id, recorded = await _lost_approval(tmp_path, monkeypatch, world, url, payments)
+        _resume_clock(monkeypatch, settled)
+        sent = len(payments.sent_bodies)
+
+        # Another process is resuming the run.
+        with exclusive_run(run_id):
+            refused = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+        assert refused.exit_code != 0
+        assert f"run {run_id} is in use by another command" in _message(refused)
+        assert len(payments.sent_bodies) == sent
+        assert [event["event"] for event in events(run_id)].count("settlement_request_prepared") == 1
+
+        # Once that ends, the resume sends the one recorded request.
+        resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+        _ready(resumed)
+        assert payments.sent_bodies[sent:] == [recorded.body]
+        assert payments.count("approve") == 1 and list(payments.operations) == [recorded.operation_key]
+        [approved] = [event for event in events(run_id) if event["event"] == "payment_approved"]
+        await settled.delivered(approved["negotiation_id"])
+
+
+async def test_a_run_whose_recorded_requests_conflict_sends_nothing_on_resume(tmp_path, monkeypatch):
+    payments = WallClockPayments(signer=PAYMENTS_SERVICE)
+    async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
+            served(world.app.app) as url:
+        run_id, recorded = await _lost_approval(tmp_path, monkeypatch, world, url, payments)
+        _resume_clock(monkeypatch, settled)
+        sent = len(payments.sent_bodies)
+        [prepared] = [
+            event for event in events(run_id) if event["event"] == "settlement_request_prepared"
+        ]
+        # A second, different request for the negotiation, as a racing resume would have left.
+        open_run_log(run_id, signer=IDENTITY.signer, profile_id=IDENTITY.profile_id).event(
+            SETTLEMENT_REQUEST_PREPARED,
+            negotiation_id=prepared["negotiation_id"],
+            settlement_request={**prepared["settlement_request"], "body": "{}"},
+        )
+
+        refused = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+        assert refused.exit_code != 0
+        assert "conflicting recorded settlement requests" in _message(refused)
+        assert len(payments.sent_bodies) == sent

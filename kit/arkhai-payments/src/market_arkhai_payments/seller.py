@@ -41,7 +41,7 @@ from market_arkhai_payments.fee_quotes import (
     verify_fee_quote,
 )
 from market_arkhai_payments.models import SignedReceipt, StoredEvent
-from market_arkhai_payments.quote_store import SQLiteFeeQuoteStore
+from market_arkhai_payments.quote_store import FeeQuoteConflict, SQLiteFeeQuoteStore
 from market_arkhai_payments.receipts import SnapshotVerifier, verify_receipt
 from market_arkhai_payments.settlement_config import (
     ArkhaiPaymentsConfig,
@@ -306,13 +306,18 @@ class PaymentSellerStage:
         )
         if isinstance(verified, FeeQuoteRefused):
             raise _integration_fault(verified.reason)
-        await store.record(
-            negotiation_id=negotiation_id,
-            terms_hash=verified.terms_hash,
-            transaction_id=verified.transaction_id,
-            signed_quote=verified.signed_json,
-            deadline=verified.deadline,
-        )
+        try:
+            await store.record(
+                negotiation_id=negotiation_id,
+                terms_hash=verified.terms_hash,
+                transaction_id=verified.transaction_id,
+                signed_quote=verified.signed_json,
+                deadline=verified.deadline,
+            )
+        except FeeQuoteConflict:
+            raise _integration_fault(
+                "the payments service answered another quote for terms it already quoted"
+            ) from None
         return PreparedPayment(quote=verified, settlement_data=data)
 
     def accepted(

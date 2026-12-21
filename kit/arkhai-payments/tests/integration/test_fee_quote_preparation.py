@@ -204,3 +204,20 @@ def test_the_create_call_runs_off_the_event_loop(
     loop_thread = asyncio.run(scenario())
 
     assert double.create_calls[0].thread_id != loop_thread
+
+
+def test_another_quote_for_terms_already_quoted_is_an_integration_fault_and_the_first_stands(
+    store: SQLiteFeeQuoteStore, db_path: Path, double: FeeQuoteDouble
+) -> None:
+    first = _prepare(store, double)
+    double.issued.clear()
+    double.fee_bps = RATE_BPS + 50
+
+    with pytest.raises(PaymentsFeeQuoteUnavailable) as refused:
+        _prepare(store, double)
+
+    assert isinstance(refused.value.fault, PaymentsIntegrationFault)
+    recorded = asyncio.run(store.read("neg-1", first.quote.terms_hash))
+    assert recorded is not None
+    assert json.loads(recorded.signed_quote) == json.loads(first.quote.signed_json)
+    assert len(_rows(db_path)) == 1
