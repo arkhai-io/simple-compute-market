@@ -1,0 +1,100 @@
+## ADDED Requirements
+
+### Requirement: A key issuer is admitted only to its own write-key operations
+
+The registry MUST admit a key issuer, a principal `REGISTRY_KEY_ISSUERS` pins under a subject, only to three operations, each admitted through its admission core under the version 3 profile in the role `key-issuer`, resource-bound and resolving an exact retry by re-running its handler: `PUT /key-issuer/api-keys/issuances/{issuance_id}` (`api_key.issuance.issue`), `DELETE /key-issuer/api-keys/issuances/{issuance_id}` (`api_key.issuance.withdraw`) and `DELETE /key-issuer/api-keys/{key_id}` (`api_key.revoke`). The role `key-issuer` MUST admit only principals `REGISTRY_KEY_ISSUERS` pins, refusing any other with the admission core's signed `403`, and no other route MUST admit it; every other role's trust MUST be unchanged. These routes MUST NOT read `Authorization` or accept the administrator key, and the administrator routes MUST NOT admit a signed issuer, so neither path falls back to the other. A request whose `Market-Audience` does not name the registry's own principal MUST be refused with the signed `421` `audience_mismatch` before admission, reading and writing nothing. The issuance MUST accept only the body `{"name", "scope"}`, `name` of 1 to 128 characters after stripping and `scope` exactly `write`, refusing any other scope, a missing one, an unknown field or a malformed issuance id with `422` before any database work. The operations MUST run on the same issuance, withdrawal, serialization and conditional revocation the administrator's key issuance runs on, within the issuer's own namespace, with its answers and refusals: the `201` carrying the secret answering only the request that minted, every repeat answering the `200` receipt that has no secret field, `409` `issuance_conflict` and `issuance_withdrawn`, and `503` `issuance_busy` and `revocation_busy` with `Retry-After`. Every answer MUST be signed by the registry, and the replay store MUST NOT record any of their bodies. The administrator's key routes, their answers and the rows they wrote MUST be unchanged. With `REGISTRY_KEY_ISSUERS` absent or empty, every request to these routes MUST be refused as not trusted.
+
+#### Scenario: An issuer mints a write key and recovers a lost reply
+
+- **WHEN** a pinned issuer signs `PUT /key-issuer/api-keys/issuances/conn-01` with `{"name": "storefront-a", "scope": "write"}`, loses the `201`, and repeats the request under the same request id and again under a new one
+- **THEN** the registry mints one write key, answers the first request `201` with its secret, answers both repeats `200` with a receipt naming the same key and carrying no secret field, and records no answer body in the replay store
+
+#### Scenario: An issuer asks for a read key
+
+- **WHEN** a pinned issuer signs an issuance with `"scope": "read"`
+- **THEN** the registry refuses it `422`, mints nothing, and leaves the issuance id unbound
+
+#### Scenario: An unpinned principal or the administrator key reaches an issuer route
+
+- **WHEN** a principal `REGISTRY_KEY_ISSUERS` does not pin signs an issuer operation, or a request carries the administrator key and no signature
+- **THEN** the registry refuses it, the first with its signed `403`, and mints, withdraws and revokes nothing
+
+#### Scenario: An issuer's request is meant for another registry
+
+- **WHEN** a pinned issuer's request names another registry's principal in `Market-Audience`
+- **THEN** the registry refuses it with the signed `421` `audience_mismatch` before admission, reading and writing nothing
+
+#### Scenario: A signed issuer reaches an administrator route
+
+- **WHEN** a pinned issuer signs a request to `GET /admin/api-keys`, `POST /admin/api-keys` or `PUT /admin/api-keys/issuances/{issuance_id}` without the administrator key
+- **THEN** the registry refuses it `401` as it refuses any request without the administrator key, and the administrator route is otherwise unchanged
+
+### Requirement: A key issuer's issuances are isolated in its own namespace
+
+The registry MUST hold every issuer's issuance ids in a namespace of the issuer's subject, taken from its authenticated identity and never from the request, and every administrator issuance, with every issuance row written before this change, in a reserved namespace no subject can name. One issuance id in two namespaces MUST be two independent issuances. An issuer's withdrawal and repeat MUST reach only its own namespace. An issuer's exact-key revoke MUST revoke a key only when an issuance in its namespace minted it, keeping its first revocation time, and MUST answer any other key id — a manually minted key, the bootstrap seed, an administrator issuance's key, another issuer's key, or no key — with the same `404` an unknown id gets, after the same one query, changing nothing. The revision adding the namespace MUST keep every existing issuance's id, key and withdrawal in the reserved namespace, and its downgrade MUST refuse, naming the backup to restore.
+
+#### Scenario: Two issuers use one issuance id
+
+- **WHEN** issuer A mints under `conn-01`, then issuer B issues under `conn-01` with other input, and the administrator issues under `conn-01`
+- **THEN** B and the administrator each mint their own key, none is answered `issuance_conflict`, and none learns anything of another's issuance
+
+#### Scenario: An issuer revokes a key it did not issue
+
+- **WHEN** an issuer revokes the id of a manually minted key, of an administrator issuance's key, or of another issuer's key
+- **THEN** the registry answers `404` exactly as for an unknown id, and the key stays as it was
+
+#### Scenario: Existing issuances survive the upgrade
+
+- **WHEN** a registry holding administrator issuances, one withdrawn with no key, upgrades through the revision
+- **THEN** every repeat and withdrawal of those ids answers as before, and the withdrawn id still mints nothing
+
+### Requirement: A key issuer's live keys are bounded by its configured limit
+
+The registry MUST refuse an issuer's first issuance that would leave its namespace holding more unrevoked keys than the entry's `max_live_keys` with `409` `issuer_key_limit`, writing nothing and leaving the issuance id unbound. It MUST recognise an exact repeat of an issuance that minted before judging the bound, answering its receipt; it MUST NOT refuse a withdrawal or an exact-key revoke for the bound; and revoked keys MUST NOT count. The count and the mint MUST be serialized per issuer, so that concurrent first issuances never leave more unrevoked keys than the bound: on SQLite by the issuance's bounded write lock, on PostgreSQL by locking the issuer's identity row before counting, a wait beyond its bound answered `503` `issuance_busy`.
+
+#### Scenario: Two first issuances race for the last place
+
+- **WHEN** an issuer one key below its bound sends two first issuances under different ids concurrently
+- **THEN** exactly one mints, the other is refused `409` `issuer_key_limit` and mints nothing, on SQLite and on PostgreSQL
+
+#### Scenario: A lost secret is replaced at the bound
+
+- **WHEN** an issuer at its bound lost the secret of one key, repeats its issuance, revokes the key the receipt names, and issues under a new id
+- **THEN** the repeat answers its receipt, the revoke answers `204`, and the new issuance mints, never exceeding the bound
+
+### Requirement: A key issuer's identity holds through rotation, removal and name reuse
+
+The registry MUST record, in the transaction of each issuer operation's effect, the subject and the principal that signed it, and MUST judge each issuer request against that record before any other judgement of its handler: a principal recorded under one subject MUST NOT be admitted under another, and a subject with recorded principals MUST be admitted only while at least one of them is still pinned for it. Either refusal MUST be `403` `issuer_identity_conflict`, writing nothing. Removing a subject from `REGISTRY_KEY_ISSUERS` MUST refuse its later requests and MUST NOT revoke its keys or remove its records.
+
+#### Scenario: An issuer rotates its principal in two steps
+
+- **WHEN** the operator pins a new principal beside an issuer's recorded one, the new principal withdraws one of the issuer's issuance ids, and the old principal is then unpinned
+- **THEN** the withdrawal succeeds, and the new principal goes on repeating, withdrawing and revoking the issuer's issuances and keys
+
+#### Scenario: A subject's name is reused by a new party
+
+- **WHEN** a subject with recorded principals is configured again with only principals it never recorded
+- **THEN** every request of the new principals is refused `403` `issuer_identity_conflict`, and the former issuer's ids and keys are untouched
+
+#### Scenario: A principal is moved to another subject
+
+- **WHEN** a principal recorded under one subject is pinned under another
+- **THEN** its requests are refused `403` `issuer_identity_conflict`, and neither subject's records are reached
+
+### Requirement: Key issuers are configured as public settings
+
+The registry MUST read `REGISTRY_KEY_ISSUERS` as a JSON list of entries, each naming a `subject` matching `^[a-z0-9][a-z0-9-]{0,62}$`, its pinned `principals` as complete principals, and an integer `max_live_keys` of at least 1 with no default, and MUST treat it as public configuration carried in its profile and chart values, never in a Secret. Startup MUST refuse, naming the entry, a malformed entry or an unknown member, a subject not matching the pattern, a duplicate subject, an empty or malformed principal list, a principal under two subjects, and a missing or invalid `max_live_keys`.
+
+#### Scenario: An entry has no bound
+
+- **WHEN** the registry starts with an entry naming a subject and principals but no `max_live_keys`
+- **THEN** startup refuses, naming the entry, and the registry does not serve
+
+### Requirement: The key issuer contract is recorded in versioned artifacts
+
+The registry package MUST carry `core_registry/contract_data/api-key-issuer.v1.openapi.json`, the three issuer operations' OpenAPI with `info.version` `"1"`, their signed security, bodies and every refusal, and `api-key-issuer.v1.cases.json`, recorded cases replayed over HTTP with every principal and signer a named binding and no secret recorded, and MUST declare the version it serves. A registry test on both dialects MUST fail when the served OpenAPI of these operations differs from the committed document, and MUST replay every case against the served registry. A breaking version MUST add its own files and its own path beside v1.
+
+#### Scenario: The served contract drifts
+
+- **WHEN** an issuer route's answer schema changes without the committed document changing
+- **THEN** the contract test fails, naming the difference
