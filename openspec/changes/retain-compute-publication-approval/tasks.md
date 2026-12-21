@@ -304,6 +304,30 @@ operator-mode scenarios of the modified requirements). Touches
   section keeps, a paused listing's local refresh aside; no end-to-end scenario runs
   operator mode, and none is owed, since D14 proves it at application integration with
   the in-process registry and site doubles.
+- Handoff, read before 2.1 (nothing in this section is implemented yet):
+  - A seller's reopen already reopens at stored terms: `resume_listing` calls
+    `reopen_order`, which builds the publication from the stored row through
+    `_candidate` and derives nothing, so 2.6 may need tests only.
+  - Build a published listing's fresh document from `refreshed_listing_resource`
+    (stored identity, fresh terms) rather than the fresh resource: the comparison
+    ignores an identity field only one side publishes, and a document built from
+    the fresh resource would differ from the stored one where the comparison says
+    `unchanged`.
+  - A VM listing's options take two forms: Alkahest's `accepted_escrows` with their
+    `demands` (mechanism `alkahest.v1`) and `settlement_options` (mechanism
+    `settlement.schema`); the narrowed write drops ruled-out ones from both, and
+    from `publication_clauses`.
+  - The hook's inputs: `container.resolved_settlement_composition`'s `readiness()`
+    (already merges `disputes.readiness_resources()`), `rate_servicing.require_option`
+    as the per-option check, and `disputes.unread_registries()` for the unread
+    registry; `composition.disputes.reread()` runs before each non-preview cycle.
+  - "No registry holds" a paused listing: `sqlite_client.load_publications` returns no
+    row with status `published` for it; `_reconcile_existing` today calls
+    `runtime.publish` on a paused listing's refresh, which is the defect 2.5 fixes.
+  - The cycle world is `tests.publication_app.publication_app` driven through the
+    typed client (`_cycle`, `_listings` in `test_publication_loop.py`);
+    `world.composition.alkahest_blocker` sets a mechanism's readiness blocker,
+    `world.set_settlement_clauses` and `replaced_setting` change terms.
 
 ## 3. The VM storefront's operator surface
 
