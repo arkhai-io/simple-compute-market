@@ -10,6 +10,7 @@ operation, whose request carries only a request identity.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -205,9 +206,30 @@ class RegistryClientError(Exception):
         self.body = body
         super().__init__(f"{method} {url} → HTTP {status_code}\n{body}")
 
+    @property
+    def code(self) -> str | None:
+        """The ``code`` the registry's refusal body states, or ``None`` where the
+        body is no JSON object or states none: the admission's proof refusals
+        state a ``detail`` alone."""
+
+        try:
+            parsed = json.loads(self.body)
+        except ValueError:
+            return None
+        code = parsed.get("code") if isinstance(parsed, dict) else None
+        return code if isinstance(code, str) else None
+
 
 #: The body code of a gated write the registry refused for want of a grant.
 ADMISSION_REQUIRED = "admission_required"
+#: The body code of a presented key the registry's write rule refused: it matches no
+#: stored key, or a revoked one, answered alike (401).
+KEY_REFUSED = "key_refused"
+#: The body code of a presented key the write rule refused for its scope: it grants
+#: reads only (403).
+KEY_NOT_WRITE_SCOPED = "key_not_write_scoped"
+#: The body code of a write-key check presenting no key (401).
+KEY_REQUIRED = "key_required"
 
 
 class AdmissionRequiredError(RegistryClientError):

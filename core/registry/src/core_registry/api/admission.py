@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.responses import JSONResponse
 from market_authenticated_requests import Admitted, AdmissionCore, AuthenticatedRequestsSettings
 from market_identity import AccountIssuer, AccountView, Identity, Signer, principal_text
@@ -137,6 +137,13 @@ class RegistryRefusalCode(str, Enum):
 
     #: A gated write presented no grant its route accepts; ``accepts`` names them.
     ADMISSION_REQUIRED = "admission_required"
+    #: The write rule refused the presented key: it matches no stored key, or a
+    #: revoked one, answered alike.
+    KEY_REFUSED = "key_refused"
+    #: The write rule refused the presented key for its scope: it grants reads only.
+    KEY_NOT_WRITE_SCOPED = "key_not_write_scoped"
+    #: The write-key check was sent no key to judge.
+    KEY_REQUIRED = "key_required"
 
 
 #: What granted a write: the open gate, an operator's write key, or an account.
@@ -219,6 +226,33 @@ class AdmissionRequired(Exception):
         self.accepts = accepts
 
 
+class KeyRefused(Exception):
+    """The write rule's judgement against a presented key, or the write-key check's
+    refusal of a request presenting none.
+
+    Answered with its status, its code and its detail
+    (:func:`key_refused_response`), so a caller tells a refusal of the key itself
+    from the request admission's refusals, which answer the same statuses.
+    """
+
+    def __init__(self, status_code: int, code: RegistryRefusalCode, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.code = code
+        self.detail = detail
+
+
+def key_refused_response(request: Request, refusal: Exception) -> JSONResponse:
+    """The registry's answer to :class:`KeyRefused`, which the admission core signs
+    as it signs everything a route answers."""
+
+    assert isinstance(refusal, KeyRefused)
+    return JSONResponse(
+        status_code=refusal.status_code,
+        content={"code": refusal.code.value, "detail": refusal.detail},
+    )
+
+
 def admission_required_response(request: Request, refusal: Exception) -> JSONResponse:
     """The registry's answer to :class:`AdmissionRequired`, which the admission
     core signs as it signs everything a route answers."""
@@ -278,39 +312,44 @@ def presented_key(request: Request) -> str | None:
     return authorization.removeprefix("Bearer ").strip()
 
 
+_INVALID_KEY_DETAIL = "Invalid or revoked API key"
+
+
 def judge_key(admitted: Admitted, request: Request, db: Session, raw: str) -> WriteAdmission:
     """Judge a presented key by the write rule, and record the judgement.
 
     A valid write-scoped key is granted, naming it; an unknown or revoked key is
-    refused 401 and a read-scoped one 403. A revoked key and an unknown one are
-    answered alike, after the same one query, so a caller cannot tell them apart;
-    only the recorded judgement names the revoked key. The judgement names a key
-    by its id and name, never its secret or hash.
+    refused 401 ``key_refused`` and a read-scoped one 403
+    ``key_not_write_scoped``. A revoked key and an unknown one are answered
+    alike, after the same one query, so a caller cannot tell them apart; only
+    the recorded judgement names the revoked key. The judgement names a key by
+    its id and name, never its secret or hash.
     """
 
     row = find_api_key(db, raw) if raw else None
     if row is None:
         _refuse(admitted, request, "unknown_key", None)
-        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+        raise KeyRefused(401, RegistryRefusalCode.KEY_REFUSED, _INVALID_KEY_DETAIL)
     key = WriteKey(id=row.id, name=row.name)
     if row.revoked_at is not None:
         _refuse(admitted, request, "revoked_key", key)
-        raise HTTPException(status_code=401, detail="Invalid or revoked API key")
+        raise KeyRefused(401, RegistryRefusalCode.KEY_REFUSED, _INVALID_KEY_DETAIL)
     if row.scope != "write":
         _refuse(admitted, request, "read_scoped_key", key)
-        raise HTTPException(status_code=403, detail="Write access requires a write-scoped API key")
+        raise KeyRefused(403, RegistryRefusalCode.KEY_NOT_WRITE_SCOPED, "Write access requires a write-scoped API key")
     return _admit(admitted, request, WriteAdmission(granted_by="write_key", account=admitted.account, key=key))
 
 
-def refuse_missing_key(admitted: Admitted, request: Request) -> HTTPException:
-    """Record a request that needed a key and presented none, and give its 401.
+def refuse_missing_key(admitted: Admitted, request: Request) -> KeyRefused:
+    """Record a request that needed a key and presented none, and give its 401
+    ``key_required``.
 
     Recorded as ``no_grant``, the refusal of a request presenting no grant, so the
     registry's write attribution logs it as it logs any gated write without one.
     """
 
     _refuse(admitted, request, "no_grant", None)
-    return HTTPException(status_code=401, detail="A bearer key is required")
+    return KeyRefused(401, RegistryRefusalCode.KEY_REQUIRED, "A bearer key is required")
 
 
 def _record(

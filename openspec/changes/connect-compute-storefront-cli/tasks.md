@@ -575,20 +575,157 @@ the check vocabulary and `not_run` for a check not supplied (D9, D11; `seller-co
 cases; "A registry write key is verified without a write"). The `--report` write is
 section 11's. Touches `core/storefront`, `core/registry-client`, and both seller CLIs.
 
-- [ ] 5.1 The checks port in `core_storefront/connection/checks.py`: each check name
+- [x] 5.1 The checks port in `core_storefront/connection/checks.py`: each check name
   (`payments`, `mediation`, `settlement`, `registry_write`, `endpoint`, `payout`) maps to an
   operation returning its name, `ok`, `failed` or `not_run`, its code and action, and no
   secret; a check not supplied, or not applicable, is `not_run`. The JSON document carries
   every check and a `report` entry, `not_requested` when run bare; exit 1 on any failed
   check. Verify with unit tests of the document, the vocabulary and `not_run`.
-- [ ] 5.2 The `registry_write` check: a typed call of section 1's route in
+  Done: `CheckName`, `CHECK_NAMES` (the document's fixed order), `CheckResult(name,
+  status, code, action, definitive, registries)` with `ok`, `failed` and `not_run`
+  constructors, `RegistryCheck`, `CheckOperation`, `CheckRun` (`failed`, `result(name)`,
+  `document()`), `run_checks(checks, not_applicable=())` and `REPORT_NOT_REQUESTED`. The
+  vocabulary, each code stated where it is defined: `ok`; for `not_run`, `not_supplied`,
+  `not_applicable`, `input_not_given` and `registry_check_unavailable`; for `failed`,
+  `configuration`, `credential`, `key_refused`, `key_not_write_scoped`, `refused` (the
+  authority refused the request without judging the credential), `service_error`,
+  `unreachable`, `not_ready` and `check_error`. An operation that raises is `failed`
+  `check_error` with a fixed action and none of the exception's text; a name that is no
+  check's, or an operation answering as another check, raises `ValueError`, the
+  composition's mistake; `definitive` is refused on any but a failed result. The document
+  is `{"checks": [...], "report": {"status": "not_requested"}}`, each entry `name`,
+  `status`, `code` and `action`, `registry_write`'s also `registries`; `definitive` is a
+  typed field and is not printed. Outside the plan, the parts both compositions share:
+  `not_applicable_checks(installed, takes_payments=)`, the checks a run skips — the
+  Payments and Mediation checks (`PAID_CHECKS`) are skipped for an `introductions`
+  marker, or with no marker on a storefront taking no Arkhai payments (a storefront with
+  no marker judged by its configuration), and apply to a `paid` marker; `payout` applies
+  only where the marker's case is `paid` — and `run_storefront_checks(checks,
+  installed=, takes_payments=)`, the run both CLIs make with that applicability, which
+  fails `payments` and `mediation` as `configuration`, unrun, for a `paid` marker on a
+  storefront taking no Arkhai payments, the action saying a paid connection needs Arkhai
+  payments configured; `AccessOutcome`, a port the Payments and Mediation kits' access outcomes satisfy
+  structurally, with `access_result` mapping a failed step to its code; `combined_result`
+  for one check run at several targets; and, in `connection/endpoint.py`,
+  `endpoint_check(url, read_health, errors=)`, the `endpoint` operation both CLIs supply
+  over their own health reading, which returns the health response — no answer
+  (`httpx.TransportError`) `unreachable`; an answer the CLI's client refuses (`errors`),
+  or one that is not JSON or not the response's shape (a `status` string and a `checks`
+  mapping), `service_error`; anything else raised the runner's `check_error`. `access_result` reports no refusal definitive: the kits'
+  outcomes carry the service's code but not its HTTP status, so D2's Payments and
+  Mediation rows are left to section 8 (see the section's handoff). Differs from the
+  plan: D9's bare `report` entry is `not_requested` "with the report it would send"; the
+  report's wire body is the provider's `arkhai.storefront-connection-checks.v1`, which
+  sections 7 and 11 add, so the entry is `{"status": "not_requested"}` alone here and the
+  report it would send is added with section 11's report.
+  Evidence: `core/storefront/tests/unit/test_connection_checks.py`, unit, 54 passed, of
+  which 33 are this task's: every check reported in order with `not_requested`; every
+  check `not_run` `not_supplied` with none supplied; the paid checks named not applicable
+  `not_run` and never called; an entry's four fields; a failed check failing the run with
+  every check still run and printed; a raising check `check_error` with a sentinel absent
+  from the document; an unknown name and a mismatched answer refused; `definitive` refused
+  on `ok`; `not_applicable_checks` for a manual storefront with and without payments (with
+  payments, `payout` alone skipped), `paid` with and without payments (nothing skipped)
+  and `introductions`; `run_storefront_checks` failing the paid checks as `configuration`
+  unrun for a `paid` marker taking no Arkhai payments, and otherwise skipping or running
+  `payments` as `not_applicable_checks` says (`paid` with payments, `introductions`, no
+  marker without payments);
+  each access step's code, never definitive; an access check that passed;
+  `combined_result`'s first failure, `ok` and no target; and the endpoint check answered,
+  refused a connection and timed out (`unreachable`), refused as an error
+  (`service_error`) with a sentinel in the error absent from the result; an answer not
+  JSON, not an object, its status not text, its checks not a mapping, or without the
+  fields, each `service_error`; and raising outside its errors `check_error` with the
+  sentinel absent from the document.
+- [x] 5.2 The `registry_write` check: a typed call of section 1's route in
   `core/registry-client`, its 401 and 403 told apart from an unknown route (reported
   `installed`, naming the registry) and from any other failure (D2's table, D3). Verify
   with library integration cases against the composed registry in both write-key modes.
   Amended by section 1: the typed call itself, `check_write_access` on both registry
   clients, landed with the route in 1.2; this task is the check over it and the
   classification of its answers.
-- [ ] 5.3 Register `check` in `market-storefront`
+  Done: `core_storefront/connection/registry_write.py`: `check_registry_write(keys,
+  authorities, client=)`, presenting each non-empty `[registry.auth]` key to its pinned
+  registry through `client`, a `RegistryClientFactory` `(url, key, trust) ->
+  SyncRegistryClient`, which `seller_registry_clients(signer, transport=, timeout=)`
+  builds signed as the storefront in the `seller` role (10 seconds per registry,
+  `REGISTRY_CHECK_TIMEOUT_SECONDS`); and `classify_write_access(registry, check) ->
+  RegistryCheck`: granted `ok` with the registry's `write_key_required`; a refusal is
+  definitive only where the registry states it judged the key, by its body code — 401
+  `key_refused` `failed` `key_refused`, 403 `key_not_write_scoped` `failed`
+  `key_not_write_scoped`; every other 401 or 403, the request admission's refusal of the
+  request's proof, clock, role or principal (and a key code under the other status),
+  `failed` `refused`, not definitive, its action naming the status and the storefront's
+  signing identity, clock and role; 404 or 405 `not_run` `registry_check_unavailable`,
+  its action naming the registry and saying its key is installed and cannot be verified
+  there; any other status, an answer failing its signature (the client's 502) included,
+  `failed` `service_error`; any httpx error `failed` `unreachable`; each action names the
+  registry, never the key or the answer's text. A key for a registry
+  `[registry.authorities]` does not pin fails as `configuration`, unsent. The check is
+  `failed` when any registry's is, else `not_run` when any is, else `ok`; when any
+  failure is definitive the check is definitive with that failure's code, else its code
+  is the first failure's (or the first `not_run`'s), and its action every registry's
+  joined, led by the registry whose answer gives the code; with no key it is `not_run`
+  `not_applicable`. Outside the plan, so
+  the key's refusal is the registry's word and not the status alone: section 1's route,
+  and the write rule's judgement of a key it shares with ordinary writes, now answer
+  each key refusal with a body code beside the unchanged `detail` — `key_refused` for an
+  unknown or revoked key (401), `key_not_write_scoped` for a read key (403),
+  `key_required` for a check presenting none (401) — through `admission.KeyRefused` and
+  its handler `key_refused_response` in `core/registry`, the codes `RegistryRefusalCode`
+  members; `core/registry-client` gains `KEY_REFUSED`, `KEY_NOT_WRITE_SCOPED` and
+  `KEY_REQUIRED` beside `ADMISSION_REQUIRED`, and `RegistryClientError.code`, the code a
+  refusal's body states or `None`. An ordinary gated write's key refusal gains the same
+  code; its status and `detail` are unchanged. Placement: the cases run in
+  `core/storefront`, which takes `arkhai-core-registry>=0.11.0` as a development
+  dependency to compose the registry in process, as `core/buyer` does; a dev group is
+  outside `make check-architecture`'s layer rule, and the check itself imports only the
+  registry client. Its runtime floor on `arkhai-core-registry-client` rises to
+  `>=0.17.0`, the first with `check_write_access`; `make lock` relocked.
+  Evidence: `core/storefront/tests/integration/test_connection_registry_write.py`,
+  library integration, 13 passed, the registry's served application over a SQLite
+  database its chain migrated, its admission core bound as startup binds it (the replay
+  store over its own engine, the configured account issuers) and its earlier binding
+  restored after each case, reached through the production client over a synchronous
+  transport to it, the keys minted and revoked through its administrator key routes. Six
+  cases in each write-key mode: a write key `ok` with the mode it runs in; an unknown, a
+  revoked and a read key each `failed` definitively with their codes; a request whose
+  signature was altered in transit refused 401 by the real admission, and one signed in
+  the `buyer` role refused 403 by it, each `failed` `refused`, not definitive — the
+  registry named and the key absent from the result's JSON and `repr` in each refusal.
+  Each refusal's action also names the registry.
+  Once, since that registry reads no write-key mode: a registry serving no check,
+  answered by the admission core's own signed 404, `not_run`
+  `registry_check_unavailable` naming it. Differs from the plan: the registry's key
+  refusals now carry a body `code` — `key_refused`, `key_not_write_scoped`,
+  `key_required` — ordinary gated writes' too, status and `detail` unchanged; only a
+  refusal carrying one of the first two is definitive, so an admission-level 401 or 403
+  is not. That is narrower than D2's table and the `seller-connection` delta's "the
+  write-key check's 401 or 403", and the `registry-discovery` delta and
+  `openspec/specs/registry-discovery/architecture.md` do not yet describe the codes,
+  which closeout's promotion of D3 must carry. The registry serving no check is the
+  admission core over the listing validation route alone, since the served
+  application's included routes cannot be removed for one case; not exercised on
+  PostgreSQL. Unit, in `tests/unit/test_connection_checks.py`, its 21 other cases: each
+  answer classified (401 `key_refused` and 403 `key_not_write_scoped` definitive; an
+  admission 401 and 403 stating no key code, a key code under the other status and
+  `key_required` each `refused`; 404 `operation_not_served`, 405, 429, 500 and the
+  client's 502), a transport error, a granted key's mode, no key, an unpinned key unsent,
+  each key presented to its own registry, a key whose URL has a trailing slash found by
+  the pin lookup's normalization (the test's client factory strips the slash itself, so
+  the client's own path is not exercised), a definitive refusal beside an unavailable
+  check with the sentinel key absent from the result's JSON and `repr`, a definitive
+  refusal after an earlier unreachable registry giving the check's code and leading its
+  action, the first failure's code with no definitive one, an unavailable check beside a
+  granted one, and the production client
+  refusing an unsigned answer as `service_error` with the sentinel absent from its JSON.
+  In `core/registry`: `tests/integration/test_write_access_check.py` and
+  `test_write_admission.py` assert each key refusal's body with its code, and a new case
+  shows a check signed in the `buyer` role refused 403 by the admission with no code,
+  logging no write line and writing nothing. In `core/registry-client`,
+  `tests/test_auth.py`: `RegistryClientError.code` for a stated code, a `detail` alone, a
+  code that is not a name, a body that is no object, and one that is no JSON.
+- [x] 5.3 Register `check` in `market-storefront`
   (`domains/vms/storefront/src/market_storefront/cli.py`) and `bare-metal-storefront`
   (`arkhai_bare_metal_storefront/cli.py`), each composition supplying the adapters over
   the calls its CLI already makes — the Payments and Mediation access checks, the
@@ -597,10 +734,133 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   storefront's `payments`, `mediation` and `payout` `not_run`; a refused Payments check
   exiting 1 with no credential printed; a composition supplying no Mediation check
   reporting it `not_run`; and nothing written anywhere.
-- [ ] 5.4 Verify the section: 5.1–5.3's suites pass, and `change-workflow run pre-commit
+  Done: `check` in each CLI's `cli.py`, with `--account`, the payee account the Payments
+  check reads, and `--storefront-url`, the endpoint checked, defaulting as `status` does
+  (bare metal's configured `base_url`; the VM's `base_url` from `storefront.toml`, else
+  `http://localhost:8001`); without `--account` the Payments check is `not_run`
+  `input_not_given`, a malformed one a usage error, exit 2, before anything is sent. It
+  prints the document indented and exits 1 when the run failed; a configuration that does
+  not validate — bare metal's settings, or the VM's `[StorefrontConnection]` — is a usage
+  error, exit 2, before any check. Input choice: `check` reads the storefront's
+  configuration as `check-payments` does — bare metal's fixed files, the VM's settings
+  with the root `--config` — not `--config` and `--secrets-file` through
+  `StorefrontLayers` (see the handoff). Each CLI's supplied checks are its
+  `check_operations(...)`, the mapping `check` runs, and beside `payments_transport` and
+  `mediation_transport` the new factories `registry_transport` and
+  `storefront_transport` (and bare metal's `mediation_transport`): `payments` over
+  `check_configured_payments_access`; `mediation`, the access check over
+  `check_configured_mediation_access` at each origin an `arkhai.mediation.v1`
+  `[[DisputeCredential]]` names, read as each storefront's server reads them (bare metal's
+  through `dispute_config` over its settings, as its runtime does), none or unreadable
+  `failed` `configuration`; `registry_write` over 5.2 with `[registry.auth]`, the pinned
+  authorities and the storefront's signer, resolved only when a key is held, a
+  configuration or identity that cannot be read `failed` `configuration`; and `endpoint`,
+  5.1's `endpoint_check` over `GET /health` through `SyncStorefrontClient` unsigned.
+  `registry_write`'s configuration failure includes an `OSError`; the credential loader
+  itself already refuses a missing or unreadable file as a `ValueError`, which is what the
+  cases below exercise. Each CLI runs its checks through `run_storefront_checks`. The
+  VM also supplies `settlement`, `settlement status`'s preflight — `_readiness` in
+  `groups/settlement.py` is now the public `settlement_readiness`, and its unit tests name
+  it — `ok` with every enabled mechanism ready, `not_ready` naming each unready one and
+  its blocker codes, `not_applicable` with none enabled, and a section that does not
+  resolve `configuration`. Differs from the plan, for the owner: bare metal supplies no
+  `settlement` check, its settlement preflight reading the runtime's settlement
+  composition over the storefront's database, which `check` does not open; so it is
+  `not_supplied` there. Neither supplies `payout` (section 9): it is `not_supplied` for a
+  `paid` connection and `not_applicable` otherwise. The paid checks are skipped by
+  `not_applicable_checks`, a section that does not validate counted as taking payments so
+  the Payments check reports it. Evidence: application integration, the command run in
+  process through `CliRunner`, only its transport factories replaced, a signing registry
+  double answering the check as the pinned registry signs (verifying the request's
+  signature and bearer), the mediation client's transport answering the respondent
+  listing, and `GET /health` answered as the storefront's health route, recorded by the
+  URL reached; every case asserts every request each service received against the
+  requests expected (Mediation's being its one `GET /respondent`), and every case run
+  through the command a watched tree unchanged, path by path, mode and bytes. In both
+  CLIs' cases `HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point at
+  directories inside the watched tree, beside the `XDG_CONFIG_HOME` the configuration is
+  read from, so "nothing written" is shown over that tree: the home and XDG directories,
+  the configuration files and the credential file (and bare metal's database path). Bare
+  metal's `tests/integration/test_check_command.py`, 19 passed, its configuration files
+  under a temporary `XDG_CONFIG_HOME` with the registry key, the Payments key, the dispute
+  credential and the marker in the overlay; the watched tree is the temporary directory
+  holding those files, the credential file and the database path the configuration
+  names: an `introductions` storefront with payments configured, `payments`, `mediation`
+  and `payout` `not_applicable`, `settlement` `not_supplied`, nothing sent to Payments or
+  Mediation, exit 0; a `paid` storefront, every supplied check `ok`, `settlement` and
+  `payout` `not_supplied`; a storefront configured by hand for payments, `payments` and
+  `mediation` `ok` and `payout` `not_applicable`; a composition supplying no Mediation
+  check — the CLI's own `check_operations` without `mediation`, run by `run_checks` —
+  reporting it `not_run` `not_supplied`, nothing sent to Mediation; paid checks with no
+  dispute credential, `mediation` alone `failed` `configuration`, exit 1; a `paid`
+  storefront's Payments refusal (403), `payments` alone `failed` `refused`, exit 1, no key
+  in the output; a registry's `key_refused` 401, `key_not_write_scoped` 403 and an
+  admission 401 with no code, `failed` `key_refused`, `key_not_write_scoped` and `refused`,
+  each naming the registry, exit 1; an endpoint with no answer `unreachable`, and one
+  answering 503, 200 with a body that is not JSON, a JSON array, or a status that is not
+  text, each `service_error`, naming the configured `base_url`, exit 1; `--storefront-url`
+  naming the endpoint reached; a `paid` marker with no Arkhai payments, `payments` and
+  `mediation` alone `failed` `configuration`, nothing sent to either, exit 1; a credential
+  file removed, `registry_write` alone `failed` `configuration`, nothing sent to the
+  registry, exit 1; a malformed `--account`, exit 2, nothing sent; and a
+  marker whose case does not validate, exit 2, nothing sent. The VM's
+  `tests/integration/test_check_command.py`, 15 passed, its sections replaced in memory on
+  the settings object the command reads, its credential a file, and a real
+  `storefront.toml` stating `base_url` under a temporary `XDG_CONFIG_HOME`; the watched
+  tree is the temporary directory holding that file and the credential file, no file
+  holding the in-memory sections: the `introductions` case, `settlement` `ok` over contact
+  exchange and Arkhai payments; a `paid` storefront with every supplied check `ok` and
+  `payout` `not_supplied`; the Payments refusal, `payments` alone failed, exit 1, no key
+  printed; a settlement section that does not resolve, `settlement` alone `failed`
+  `configuration` (Mediation `ok`, Payments `input_not_given`), exit 1; no `--account`
+  `input_not_given`, nothing sent to Payments; the same five endpoint answers, exit 1;
+  without `--storefront-url` the `storefront.toml` `base_url` reached; a malformed
+  `--account`, exit 2, nothing sent; a `[StorefrontConnection]` that does not validate,
+  exit 2, nothing sent; a `paid` marker with no Arkhai payments, `payments` and
+  `mediation` alone `failed` `configuration`; and a credential file removed,
+  `registry_write` alone `failed` `configuration`, the registry sent nothing. Secrets: every
+  case of both that runs the command asserts the Payments, Mediation and registry keys
+  absent from its output.
+  Full suites: `core/storefront` 499, `core/registry-client` 179, `core/registry` 422
+  unit and 412 integration (388 PostgreSQL cases skipped, no server here), bare metal 836,
+  the VM storefront 1176 unit and 791 integration passed; `make check-architecture`
+  passed. The `core/registry-client`, `core/registry`, `core/storefront` and bare-metal
+  storefront wheels were rebuilt; no dependency changed beyond 5.2's.
+  The registry write-key check's signed request is claimed in the registry's replay
+  store, a row, which the registry's own snapshot excludes, so "writes nothing at any
+  authority" holds of the registry's state but for that replay claim.
+  Handoff for section 8: `check` reads configuration as `check-payments` does today, not
+  through `--config`/`--secrets-file` and `StorefrontLayers`, which D1 gives `check` too:
+  the VM's settlement preflight, its Payments, Mediation and registry readers and its
+  signer all read the settings object loaded at import, so explicit layers mean threading
+  a source through each. Section 8, which adds the explicit inputs to `connect`, gives
+  them to `check` as well. `CheckResult.definitive` is set only by `registry_write`: the
+  Payments and Mediation outcomes carry no HTTP status (`PaymentsAccessOutcome` and
+  `MediationAccessOutcome` keep the service's `code`, the status only in their `detail`
+  text), so D2's definitive Payments or Mediation refusal needs the kits to expose it;
+  `access_result` is where the classification belongs once they do. `connect verify` also
+  needs the payee account the Payments check reads, which `check` takes as `--account`
+  and the configuration does not name in one place (each `[pricing]` clause's
+  `mechanism_input.payee_account`). Bare metal's commands, `check` among them, refuse a
+  configuration that does not validate as a usage error, but a configuration file that
+  is not TOML reaches them as the loader's own `TOMLDecodeError`, exit 1 with a
+  traceback; that predates this change.
+- [x] 5.4 Verify the section: 5.1–5.3's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
   End-to-end: none; the existing `check-payments` and `check-mediation` commands are
   unchanged.
+  Done: `make test` in `core/storefront` (499), `core/registry-client` (179),
+  `core/registry` (422 unit, 412 integration), bare metal (836) and the VM storefront
+  (1176 unit, 791 integration) passed, and `make check-architecture`; `change-workflow run
+  pre-commit connect-compute-storefront-cli --base origin/dev`: the relock, the packaging
+  check, the whole of `make test` (the registry's PostgreSQL variants among it) and the
+  workflow's default checks passed, strict validation among them; `check-citations` failed
+  only for running under `/bin/sh`, and run with the workflow's Python reports every
+  citation resolving. Two fresh-context checks ran; what they found is fixed in the notes
+  above, but for points left to the owner and to later sections: the registry-discovery
+  delta and D2's table not yet stating the key-refusal codes, bare metal's `settlement`
+  check `not_supplied`, `--account` as the Payments check's input, which neither D9 nor the
+  delta names, and the adapters both CLIs carry alike, which D11 leaves to review.
 
 ## 6. The VM Compose stack's secret overlay
 

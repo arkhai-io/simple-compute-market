@@ -59,7 +59,9 @@ def _settlement_context() -> tuple[Any, SettlementConfig, dict[str, Any]]:
     return registry, config, resources
 
 
-def _readiness() -> tuple[SettlementConfig, tuple[MechanismReadiness, ...]]:
+def settlement_readiness() -> tuple[SettlementConfig, tuple[MechanismReadiness, ...]]:
+    """The settlement preflight: every installed mechanism's readiness, as the
+    storefront's configuration states it, observed without mutation."""
     registry, config, resources = _settlement_context()
     statuses = asyncio.run(
         registry.ordered_readiness(config, role="seller", resources=resources)
@@ -110,7 +112,7 @@ def settlement_status(
     as_json: bool = typer.Option(False, "--json", help="Emit sanitized JSON."),
 ) -> None:
     """Observe every installed settlement mechanism without mutation."""
-    config, statuses = _readiness()
+    config, statuses = settlement_readiness()
     if as_json:
         typer.echo(
             json.dumps(
@@ -131,7 +133,7 @@ def alkahest_check(
     as_json: bool = typer.Option(False, "--json", help="Emit sanitized JSON."),
 ) -> None:
     """Observe configured Alkahest wallet, chain, and deployment readiness."""
-    _config, statuses = _readiness()
+    _config, statuses = settlement_readiness()
     _finish_status(_select_status(statuses, "alkahest.v1"), as_json=as_json)
 
 

@@ -205,6 +205,10 @@ api.include_router(router)
 # ``admission_required``, naming what the route grants on; the admission core
 # signs the answer as it signs every answer a route gives.
 api.add_exception_handler(admission.AdmissionRequired, admission.admission_required_response)
+# A key the write rule refuses, or a write-key check presenting none, answers its
+# status, its code and its detail, so a caller tells a refusal of the key from the
+# request admission's refusals of the same statuses.
+api.add_exception_handler(admission.KeyRefused, admission.key_refused_response)
 # An RFQ operation the registry refuses answers its code and detail, signed as
 # every answer is.
 api.add_exception_handler(RfqRefused, rfq_refusal_response)

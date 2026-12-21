@@ -1,0 +1,470 @@
+"""`market-storefront check` reports every readiness check and writes nothing.
+
+Application integration: the command runs in process over the storefront's
+settings as loaded, each section a case states replaced whole, in memory, on the
+settings object the command reads, its credential a file as a deployment mounts
+it. Only the command module's factories are replaced: ``payments_transport`` and
+``mediation_transport``, the network under the real payments and mediation
+clients; ``registry_transport``, a registry that signs its answer to the
+write-key check as the registry the configuration pins; and
+``storefront_transport``, the running storefront's health route, recorded by the
+URL it was reached at. The settlement preflight runs as ``settlement status``
+runs it, over contact exchange and Arkhai payments, which need no chain. The
+endpoint's URL, where no ``--storefront-url`` is given, is the ``base_url`` of a
+real ``storefront.toml`` under a temporary ``XDG_CONFIG_HOME``, as the command
+reads it. The watched tree is the temporary directory holding that
+configuration file, the credential file, and the home and XDG data, state and
+cache directories the case points there: the sections the settings object
+carries are in memory, so no file holds them. After every case that tree is
+exactly as it was, file by file and mode by mode, and every request each service
+received is asserted, so nothing was sent but the checks' own reads.
+
+Every key, principal and URL here is a development fixture, never used on a
+public network.
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+import httpx
+import injected_time
+import pytest
+from market_arkhai_mediation.fixtures.authority import MediationContractFake
+from market_identity import Ed25519Signer, sign_market_response, stated_request_binding, verify_market_request
+from typer.testing import CliRunner
+
+import market_storefront.cli as cli
+from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
+
+_SEED = b"\x81" * 32
+SELLER = Ed25519Signer(_SEED)
+REGISTRY = Ed25519Signer(b"\x82" * 32)
+SERVICE = Ed25519Signer(b"\x83" * 32)
+REGISTRY_URL = "http://registry.test:8080"
+STOREFRONT_URL = "http://seller.test:8001"
+#: The ``base_url`` the configuration file states.
+BASE_URL = "http://seller-configured.test:8001"
+PAYMENTS_URL = "https://127.0.0.1:8443"
+MEDIATION_ORIGIN = "https://127.0.0.1:8444"
+PAYMENTS_KEY = "sk_test_vm_check_canary"
+MEDIATION_KEY = "vm-check-mediation-canary"
+REGISTRY_KEY = "rk_test_vm_check_canary"
+ACCOUNT = "00000000-0000-4000-8000-0000000000b2"
+CONNECTION = "sc_01JF8Q2W7KEXAMPLE"
+CONTACT = {
+    "enabled": True,
+    "contact_payload": {"email": "seller@vm-check-test.invalid"},
+    "profiles": {"default": {"channel": "email", "terms": "Test introduction."}},
+    "retention_seconds": 60,
+    "retention_sweep_interval_seconds": 3600,
+}
+
+runner = CliRunner()
+
+
+def _principal(signer: Ed25519Signer) -> dict[str, str]:
+    return signer.identity.model_dump(mode="json")
+
+
+def _payments() -> dict[str, Any]:
+    return {
+        "enabled": True, "service_url": PAYMENTS_URL,
+        "service_identity": _principal(SERVICE),
+        "fee_bps": 250, "livemode": False, "api_key": PAYMENTS_KEY,
+    }
+
+
+def _dispute_credential() -> dict[str, Any]:
+    authority = MediationContractFake().authority
+    return {
+        "interface": authority["interface"], "origin": MEDIATION_ORIGIN,
+        "account": authority["account"], "record_key": authority["record_key"],
+        "api_key": MEDIATION_KEY,
+    }
+
+
+def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
+    """Every path under ``root`` with its mode and, for a file, its bytes."""
+    return {
+        str(path.relative_to(root)): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+        for path in sorted(root.rglob("*"))
+    }
+
+
+class _World:
+    """What the command reached: each service's requests, by service."""
+
+    def __init__(self) -> None:
+        self.sent: dict[str, list[tuple[str, str]]] = {
+            "payments": [], "mediation": [], "registry": [], "storefront": [],
+        }
+
+    def registry(self, status: int = 200, body: dict[str, Any] | None = None):
+        """The pinned registry, answering the write-key check as a test programs
+        it, signed over the request as the registry signs every answer."""
+        body = body or {"granted": True, "scope": "write", "key_id": 7, "write_key_required": False}
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            self.sent["registry"].append((request.method, request.url.path))
+            assert verify_market_request(
+                method=request.method, headers=request.headers, body=request.content
+            ).request is not None
+            assert request.headers["Authorization"] == f"Bearer {REGISTRY_KEY}"
+            content = json.dumps(body).encode()
+            signature = sign_market_response(
+                signer=REGISTRY, status=status, body=content,
+                request=stated_request_binding(method=request.method, headers=request.headers),
+                created=injected_time.now(),
+            )
+            return httpx.Response(
+                status, content=content,
+                headers={"content-type": "application/json", **signature.headers},
+            )
+
+        return answer
+
+    def payments(self, status: int = 200):
+        def answer(request: httpx.Request) -> httpx.Response:
+            self.sent["payments"].append((request.method, request.url.path))
+            if status == 200:
+                return httpx.Response(200, json={"available": {"USD/6": "0"}, "held": []})
+            # The refusal's text carries the key, to show it never reaches the output.
+            return httpx.Response(status, json={"code": "caller_not_authorized", "message": PAYMENTS_KEY})
+
+        return answer
+
+    def mediation(self, request: httpx.Request) -> httpx.Response:
+        self.sent["mediation"].append((request.method, request.url.path))
+        return httpx.Response(200, json={"cases": [], "next_after": "", "has_more": False})
+
+    def storefront(self, status: int | None = 200, content: bytes | None = None):
+        """The storefront's health route, answering ``status`` with ``content``,
+        or its health response where none is given, or no answer at all where
+        ``status`` is ``None``."""
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            url = request.url
+            self.sent["storefront"].append((request.method, f"{url.scheme}://{url.netloc.decode()}{url.path}"))
+            if status is None:
+                raise httpx.ConnectError("connection refused", request=request)
+            if content is not None:
+                return httpx.Response(status, content=content, headers={"content-type": "application/json"})
+            if status == 200:
+                return httpx.Response(200, json={"status": "ok", "checks": {}})
+            return httpx.Response(status, json={"detail": "starting"})
+
+        return answer
+
+
+def _home_in(monkeypatch, root: Path) -> None:
+    """Point the home directory and the XDG data, state and cache directories
+    under ``root``, so anything written to them is in the watched tree."""
+    for variable, name in (
+        ("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
+    ):
+        (root / name).mkdir()
+        monkeypatch.setenv(variable, str(root / name))
+
+
+@pytest.fixture
+def configured(tmp_path, monkeypatch):
+    """State the storefront's sections on the settings the command reads, write
+    the configuration file stating its ``base_url``, and answer the directory
+    holding that file and the credential."""
+
+    _home_in(monkeypatch, tmp_path)
+    directory = tmp_path / "xdg" / "arkhai"
+    directory.mkdir(parents=True)
+    (directory / "storefront.toml").write_text(f'base_url = "{BASE_URL}"\n', encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(directory.parent))
+    with ExitStack() as stack:
+
+        def configure(*, payments: bool, case: str | None) -> Path:
+            settlement: dict[str, Any] = {
+                "schema_version": 1, "priority": ["contact-exchange.v1"], "contact": CONTACT,
+            }
+            if payments:
+                settlement["priority"].append("arkhai.payments.v1")
+                settlement["arkhai_payments"] = _payments()
+            sections: dict[str, Any] = {
+                "settlement": settlement,
+                "DisputeCredential": [_dispute_credential()] if payments else [],
+                "registry": {
+                    "urls": [REGISTRY_URL],
+                    "authorities": {REGISTRY_URL: {"authority": "registry", "principals": [_principal(REGISTRY)]}},
+                    "auth": {REGISTRY_URL: REGISTRY_KEY},
+                },
+                "identity": {
+                    "principal": _principal(SELLER),
+                    "credential_file": credential_file(tmp_path, _SEED),
+                },
+                "StorefrontConnection": (
+                    {"installed": {"connection": CONNECTION, "case": case}} if case else {}
+                ),
+            }
+            for key, value in sections.items():
+                stack.enter_context(replaced_setting(key, value))
+            return tmp_path
+
+        yield configure
+
+
+def _invoke(
+    monkeypatch, world: _World, *, registry=None, payments=None, storefront=None,
+    arguments=(), storefront_url: str | None = STOREFRONT_URL,
+):
+    monkeypatch.setattr(cli, "payments_transport", lambda: httpx.MockTransport(payments or world.payments()))
+    monkeypatch.setattr(cli, "mediation_transport", lambda: httpx.MockTransport(world.mediation))
+    monkeypatch.setattr(cli, "registry_transport", lambda: httpx.MockTransport(registry or world.registry()))
+    monkeypatch.setattr(
+        cli, "storefront_transport", lambda: httpx.MockTransport(storefront or world.storefront())
+    )
+    url = ["--storefront-url", storefront_url] if storefront_url else []
+    return runner.invoke(cli.app, ["check", *url, *arguments])
+
+
+def _checks(result) -> dict[str, dict[str, Any]]:
+    document = json.loads(result.stdout)
+    assert [entry["name"] for entry in document["checks"]] == [
+        "payments", "mediation", "settlement", "registry_write", "endpoint", "payout",
+    ]
+    assert document["report"] == {"status": "not_requested"}
+    return {entry["name"]: entry for entry in document["checks"]}
+
+
+def _outcome(entry: dict[str, Any]) -> tuple[str, str]:
+    return entry["status"], entry["code"]
+
+
+def _secrets_absent(output: str) -> None:
+    for secret in (PAYMENTS_KEY, MEDIATION_KEY, REGISTRY_KEY):
+        assert secret not in output
+
+
+CHECK = ("POST", "/api/v1/write-access/check")
+HEALTH = ("GET", f"{STOREFRONT_URL}/health")
+BALANCE = ("GET", f"/balances/{ACCOUNT}")
+#: The Mediation access check's one read: the respondent listing.
+RESPONDENT = ("GET", "/respondent")
+
+
+def _sent(*, payments=(), mediation=(), registry=(CHECK,), storefront=(HEALTH,)) -> dict[str, list]:
+    return {
+        "payments": list(payments), "mediation": list(mediation),
+        "registry": list(registry), "storefront": list(storefront),
+    }
+
+
+def test_an_introductions_storefront_runs_no_paid_check_and_writes_nothing(monkeypatch, configured):
+    root = configured(payments=True, case="introductions")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+
+    assert result.exit_code == 0, result.output
+    checks = _checks(result)
+    for name in ("payments", "mediation", "payout"):
+        assert (checks[name]["status"], checks[name]["code"]) == ("not_run", "not_applicable")
+    assert checks["settlement"]["status"] == "ok"
+    assert checks["registry_write"]["status"] == "ok"
+    assert checks["registry_write"]["registries"] == [
+        {"registry": REGISTRY_URL, "status": "ok", "code": "ok", "action": None, "write_key_required": False}
+    ]
+    assert checks["endpoint"]["status"] == "ok"
+    assert world.sent == _sent()
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_a_paid_storefront_runs_every_check_it_supplies(monkeypatch, configured):
+    root = configured(payments=True, case="paid")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+
+    assert result.exit_code == 0, result.output
+    checks = _checks(result)
+    for name in ("payments", "mediation", "settlement", "registry_write", "endpoint"):
+        assert (checks[name]["status"], checks[name]["code"]) == ("ok", "ok"), name
+    # The payout check is the connection service's, which this composition
+    # does not supply.
+    assert (checks["payout"]["status"], checks["payout"]["code"]) == ("not_run", "not_supplied")
+    assert world.sent == _sent(payments=[BALANCE], mediation=[RESPONDENT])
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_a_refused_payments_check_exits_one_printing_every_check_and_no_credential(
+    monkeypatch, configured
+):
+    root = configured(payments=True, case="paid")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, payments=world.payments(403), arguments=["--account", ACCOUNT])
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert (checks["payments"]["status"], checks["payments"]["code"]) == ("failed", "refused")
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["payments"]
+    _secrets_absent(result.output)
+    assert world.sent == _sent(payments=[BALANCE], mediation=[RESPONDENT])
+    assert _tree(root) == before
+
+
+def test_a_settlement_section_that_does_not_resolve_fails_as_configuration(monkeypatch, configured):
+    """Arkhai payments configured but absent from the priority, and no
+    connection: the settlement preflight cannot resolve the section, and is the
+    only check that fails, the Payments check waiting on its account."""
+    root = configured(payments=True, case=None)
+    before = _tree(root)
+    world = _World()
+
+    with replaced_setting(
+        "settlement",
+        {"schema_version": 1, "priority": ["contact-exchange.v1"], "contact": CONTACT,
+         "arkhai_payments": _payments()},
+    ):
+        result = _invoke(monkeypatch, world)
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert _outcome(checks["settlement"]) == ("failed", "configuration")
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["settlement"]
+    assert _outcome(checks["mediation"]) == ("ok", "ok")
+    assert _outcome(checks["payments"]) == ("not_run", "input_not_given")
+    _secrets_absent(result.output)
+    assert world.sent == _sent(mediation=[RESPONDENT])
+    assert _tree(root) == before
+
+
+def test_a_payments_check_without_its_account_is_not_run(monkeypatch, configured):
+    root = configured(payments=True, case="paid")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world)
+
+    assert result.exit_code == 0, result.output
+    checks = _checks(result)
+    assert _outcome(checks["payments"]) == ("not_run", "input_not_given")
+    assert world.sent == _sent(mediation=[RESPONDENT])
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+@pytest.mark.parametrize(
+    "status, content, code",
+    [
+        (None, None, "unreachable"),
+        (503, None, "service_error"),
+        (200, b"<html>not the storefront</html>", "service_error"),
+        (200, b'["ok"]', "service_error"),
+        (200, b'{"status": 7, "checks": {}}', "service_error"),
+    ],
+    ids=["no-answer", "error-answer", "not-json", "not-an-object", "not-the-shape"],
+)
+def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
+    monkeypatch, configured, status, content, code
+):
+    root = configured(payments=False, case=None)
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, storefront=world.storefront(status, content))
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert _outcome(checks["endpoint"]) == ("failed", code)
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["endpoint"]
+    assert STOREFRONT_URL in checks["endpoint"]["action"]
+    assert world.sent == _sent()
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_without_the_storefront_url_flag_the_configured_base_url_is_checked(monkeypatch, configured):
+    root = configured(payments=False, case=None)
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, storefront_url=None)
+
+    assert result.exit_code == 0, result.output
+    assert world.sent == _sent(storefront=[("GET", f"{BASE_URL}/health")])
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_a_malformed_account_is_refused_before_anything_is_sent(monkeypatch, configured):
+    root = configured(payments=True, case="paid")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, arguments=["--account", "not-an-account"])
+
+    assert result.exit_code == 2, result.output
+    assert "--account" in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_a_connection_section_that_does_not_validate_exits_two_before_anything_is_sent(
+    monkeypatch, configured
+):
+    root = configured(payments=False, case=None)
+    before = _tree(root)
+    world = _World()
+
+    with replaced_setting("StorefrontConnection", {"installed": {"connection": CONNECTION, "case": "not-a-case"}}):
+        result = _invoke(monkeypatch, world)
+
+    assert result.exit_code == 2, result.output
+    _secrets_absent(result.output)
+    assert world.sent == _sent(registry=(), storefront=())
+    assert _tree(root) == before
+
+
+def test_a_paid_connection_taking_no_arkhai_payments_fails_payments_and_mediation(monkeypatch, configured):
+    root = configured(payments=False, case="paid")
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    for name in ("payments", "mediation"):
+        assert _outcome(checks[name]) == ("failed", "configuration"), name
+        assert "Arkhai payments" in checks[name]["action"]
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["payments", "mediation"]
+    assert world.sent == _sent()
+    _secrets_absent(result.output)
+    assert _tree(root) == before
+
+
+def test_a_credential_file_that_cannot_be_read_fails_the_registry_check_as_configuration(
+    monkeypatch, configured
+):
+    root = configured(payments=False, case=None)
+    (root / "storefront.credential").unlink()
+    before = _tree(root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world)
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert _outcome(checks["registry_write"]) == ("failed", "configuration")
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["registry_write"]
+    assert world.sent == _sent(registry=())
+    _secrets_absent(result.output)
+    assert _tree(root) == before

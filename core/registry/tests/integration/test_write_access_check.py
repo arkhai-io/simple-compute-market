@@ -160,7 +160,7 @@ async def test_an_unknown_key_is_refused_401_naming_no_key(
     refused = await _refused_check(registry_authority, "not-a-key")
 
     assert refused.status_code == 401
-    assert json.loads(refused.body) == {"detail": "Invalid or revoked API key"}
+    assert json.loads(refused.body) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
     assert snapshot() == before
     assert writes() == [
         ("WARNING", _line(event="refused", reason="unknown_key", status=401, request_id=_request_id(writes)))
@@ -178,7 +178,7 @@ async def test_a_revoked_key_is_refused_with_the_unknown_key_s_answer_and_logged
     refused = await _refused_check(registry_authority, key)
 
     assert refused.status_code == 401
-    assert json.loads(refused.body) == {"detail": "Invalid or revoked API key"}
+    assert json.loads(refused.body) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
     assert snapshot() == before
     assert writes() == [
         (
@@ -205,7 +205,10 @@ async def test_a_read_scoped_key_is_refused_403_and_logged_naming_it(
     refused = await _refused_check(registry_authority, key)
 
     assert refused.status_code == 403
-    assert json.loads(refused.body) == {"detail": "Write access requires a write-scoped API key"}
+    assert json.loads(refused.body) == {
+        "code": "key_not_write_scoped",
+        "detail": "Write access requires a write-scoped API key",
+    }
     assert snapshot() == before
     assert writes() == [
         (
@@ -230,11 +233,36 @@ async def test_a_check_presenting_no_key_is_refused_401(
     refused = await _refused_check(registry_authority, None)
 
     assert refused.status_code == 401
-    assert json.loads(refused.body) == {"detail": "A bearer key is required"}
+    assert json.loads(refused.body) == {"code": "key_required", "detail": "A bearer key is required"}
     assert snapshot() == before
     assert writes() == [
         ("INFO", _line(event="refused", reason="no_grant", status=401, request_id=_request_id(writes)))
     ]
+
+
+async def test_a_role_the_check_does_not_admit_is_refused_by_the_admission_stating_no_key_code(
+    write_key_required, registry_authority, registry_database, writes
+):
+    key, _ = await _mint("write")
+    snapshot = database_snapshot(registry_database)
+    before = snapshot()
+
+    async with RegistryClient(
+        "http://test",
+        signer=CALLER,
+        caller_role="buyer",
+        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
+        registry_authority="test-registry",
+        transport=httpx.ASGITransport(app=app),
+        api_key=key,
+    ) as client:
+        with pytest.raises(RegistryClientError) as refused:
+            await client.check_write_access()
+
+    assert refused.value.status_code == 403
+    assert refused.value.code is None
+    assert snapshot() == before
+    assert writes() == []
 
 
 async def test_an_ordinary_write_with_a_revoked_key_is_still_admitted_where_write_keys_are_not_required(

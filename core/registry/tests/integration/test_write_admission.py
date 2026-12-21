@@ -349,7 +349,7 @@ async def test_a_revoked_key_beside_an_account_is_refused_without_falling_back(
         await _create(registry_authority, _certificate(), api_key=key, request_id="revoked-1")
 
     assert refused.value.status_code == 401
-    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    assert _refusal(refused) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
     # The answer is an unknown key's; only the line names the revoked key, and who
     # still presents it.
     assert writes() == [
@@ -379,7 +379,7 @@ async def test_an_unknown_key_is_refused_with_the_revoked_key_s_answer_and_logge
         await _create(registry_authority, _certificate(), api_key="not-a-key")
 
     assert refused.value.status_code == 401
-    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    assert _refusal(refused) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
     ((level, line),) = writes()
     assert (level, line["event"], line["reason"], line["key"]) == ("WARNING", "refused", "unknown_key", None)
 
@@ -393,7 +393,7 @@ async def test_a_read_scoped_key_beside_an_account_is_refused_without_falling_ba
         await _create(registry_authority, _certificate(), api_key=key)
 
     assert refused.value.status_code == 403
-    assert _refusal(refused) == {"detail": "Write access requires a write-scoped API key"}
+    assert _refusal(refused) == {"code": "key_not_write_scoped", "detail": "Write access requires a write-scoped API key"}
     ((level, line),) = writes()
     assert (level, line["event"], line["reason"], line["status"]) == ("WARNING", "refused", "read_scoped_key", 403)
     assert line["key"] == {"id": key_id, "name": "read"}
@@ -409,7 +409,7 @@ async def test_a_revoked_read_scoped_key_is_refused_as_a_revoked_key(gated, rfqs
         await _create(registry_authority, _certificate(), api_key=key)
 
     assert refused.value.status_code == 401
-    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    assert _refusal(refused) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
     ((_, line),) = writes()
     assert (line["reason"], line["key"]) == ("revoked_key", {"id": key_id, "name": "read"})
 
@@ -444,7 +444,7 @@ async def test_an_empty_bearer_key_is_refused_as_an_invalid_key(gated, rfqs_offe
         await _create(registry_authority, _certificate(), transport=_Authorization("Bearer "))
 
     assert refused.value.status_code == 401
-    assert _refusal(refused) == {"detail": "Invalid or revoked API key"}
+    assert _refusal(refused) == {"code": "key_refused", "detail": "Invalid or revoked API key"}
 
 
 # -- The listing and publisher write routes, which grant to no account ---------------------

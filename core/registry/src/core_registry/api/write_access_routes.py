@@ -37,7 +37,8 @@ router = APIRouter(prefix="/api/v1/write-access", tags=["write-access"])
     description=(
         "Judges the key presented as ``Authorization: Bearer`` as a write presenting it "
         "would be judged where the registry requires write keys: an unknown or revoked "
-        "key is refused 401, a read-scoped key 403, and a request presenting no key 401. "
+        "key is refused 401 ``key_refused``, a read-scoped key 403 ``key_not_write_scoped``, "
+        "and a request presenting no key 401 ``key_required``. "
         "Writes nothing."
     ),
 )

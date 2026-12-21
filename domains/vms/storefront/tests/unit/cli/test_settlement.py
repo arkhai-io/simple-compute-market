@@ -41,7 +41,7 @@ def test_common_status_json_is_sanitized_and_side_effect_free(monkeypatch, runne
 
     monkeypatch.setattr(
         group,
-        "_readiness",
+        "settlement_readiness",
         lambda: (
             SettlementConfig(priority=("example.payment.v1",)),
             (_ready("example.payment.v1"), _unready("alkahest.v1")),
@@ -65,7 +65,7 @@ def test_common_status_exits_nonzero_when_none_are_ready(monkeypatch, runner, ap
 
     monkeypatch.setattr(
         group,
-        "_readiness",
+        "settlement_readiness",
         lambda: (SettlementConfig(), (_unready("example.payment.v1"),)),
     )
 
@@ -80,7 +80,7 @@ def test_mechanism_status_and_check_use_common_exit_contract(monkeypatch, runner
 
     monkeypatch.setattr(
         group,
-        "_readiness",
+        "settlement_readiness",
         lambda: (
             SettlementConfig(),
             (_ready("example.payment.v1"), _unready("alkahest.v1")),

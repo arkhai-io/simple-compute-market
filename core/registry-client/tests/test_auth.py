@@ -336,6 +336,26 @@ def test_another_403_is_no_admission_refusal(body: bytes) -> None:
     assert refused.value.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (b'{"code":"key_refused","detail":"Invalid or revoked API key"}', "key_refused"),
+        (b'{"detail":"Invalid request proof"}', None),
+        (b'{"code":7}', None),
+        (b'["key_refused"]', None),
+        (b"not json", None),
+    ],
+    ids=["stated", "detail-only", "not-a-name", "not-an-object", "not-json"],
+)
+def test_a_refusal_names_the_code_its_body_states_and_none_otherwise(body: bytes, code: str | None) -> None:
+    client = _sync_client(_registry(401, body, []))
+
+    with pytest.raises(RegistryClientError) as refused:
+        client.get_filter_spec()
+
+    assert refused.value.code == code
+
+
 def test_the_async_client_carries_the_source_s_certificate_and_explains_a_refusal() -> None:
     reason = NoCertificate("no session; run market login")
     certificate = build_account_certificate(development_signer("ed25519").identity, now=injected_time.now())

@@ -10,12 +10,39 @@ from typing import Any
 
 import httpx
 import typer
-from market_arkhai_payments import check_configured_payments_access
+from core_storefront.connection.checks import (
+    CONFIGURATION,
+    INPUT_NOT_GIVEN,
+    NOT_APPLICABLE,
+    CheckName,
+    CheckOperation,
+    CheckResult,
+    access_result,
+    combined_result,
+    run_storefront_checks,
+)
+from core_storefront.connection.endpoint import endpoint_check
+from core_storefront.connection.registry_write import (
+    check_registry_write,
+    seller_registry_clients,
+)
+from market_arkhai_mediation.access_check import check_configured_mediation_access
+from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
+from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
+from market_arkhai_payments.models import AccountId
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
+from market_deal_lifecycle.configuration import dispute_config
+from pydantic import ValidationError
+from storefront_client import StorefrontClientError, SyncStorefrontClient
+from storefront_client.models import HealthResponse
 
-from .admin_cli import refuse_in_operator_mode, reporting_failures
+from .admin_cli import refuse_in_operator_mode, reporting_failures, storefront_url
 from .administrator_cli import administrator_app, status
-from .config import load_storefront_settings
+from .config import (
+    BareMetalConfigurationError,
+    BareMetalStorefrontSettings,
+    load_storefront_settings,
+)
 from .config_migration import config_app
 from .deals_cli import deals_app
 from .pool_override_cli import pool_override_app
@@ -169,6 +196,192 @@ def check_payments_cmd(
         raise typer.BadParameter("not a payments account id", param_hint="--account") from exc
     typer.echo(outcome.json_line())
     if not outcome.ok:
+        raise typer.Exit(code=1)
+
+
+def registry_transport() -> httpx.BaseTransport | None:
+    """The transport ``check`` reaches each registry through; ``None`` gives
+    the registry client its own."""
+    return None
+
+
+def storefront_transport() -> httpx.BaseTransport | None:
+    """The transport ``check`` reaches the storefront's endpoint through;
+    ``None`` gives the storefront client its own."""
+    return None
+
+
+def mediation_transport() -> httpx.AsyncBaseTransport | None:
+    """The transport ``check`` reaches each dispute authority through; ``None``
+    gives the mediation client its own."""
+    return None
+
+
+def _takes_payments(section: Any) -> bool:
+    """Whether ``[Settlement.arkhai_payments]`` is configured and enabled. A
+    section that does not validate is taken as configured, so the Payments
+    check runs and reports it."""
+    if section is None:
+        return False
+    try:
+        return ArkhaiPaymentsConfig.model_validate(section).enabled
+    except ValidationError:
+        return True
+
+
+def _payments_check(account: str | None) -> CheckOperation:
+    def run() -> CheckResult:
+        if account is None:
+            return CheckResult.not_run(
+                "payments", INPUT_NOT_GIVEN,
+                "pass --account, the payee account the storefront's Arkhai payments "
+                "options name",
+            )
+        return access_result(
+            "payments",
+            check_configured_payments_access(
+                payments_section, account, transport=payments_transport()
+            ),
+        )
+
+    return run
+
+
+def _mediation_check(settings: BareMetalStorefrontSettings) -> CheckOperation:
+    """The Mediation access check at each origin an ``arkhai.mediation.v1``
+    dispute credential names, read as ``serve`` reads them."""
+
+    def run() -> CheckResult:
+        try:
+            credentials = dispute_config(settings.model_dump(), role="seller").credentials
+        except ValueError:
+            return CheckResult.failed(
+                "mediation", CONFIGURATION,
+                "the storefront's [[DisputeCredential]] entries cannot be read: correct them",
+            )
+        origins = list(
+            dict.fromkeys(
+                credential.origin
+                for credential in credentials
+                if credential.interface == MEDIATION_INTERFACE
+            )
+        )
+        if not origins:
+            return CheckResult.failed(
+                "mediation", CONFIGURATION,
+                f"no {MEDIATION_INTERFACE} [[DisputeCredential]] is configured: configure the "
+                "credential of the storefront's dispute authority",
+            )
+        return combined_result(
+            "mediation",
+            [
+                access_result(
+                    "mediation",
+                    check_configured_mediation_access(
+                        lambda: credentials, origin, transport=mediation_transport()
+                    ),
+                )
+                for origin in origins
+            ],
+        )
+
+    return run
+
+
+def _registry_write_check(settings: BareMetalStorefrontSettings) -> CheckOperation:
+    def run() -> CheckResult:
+        try:
+            keys = settings.registry_auth()
+            authorities = settings.registry_authorities()
+            signer = settings.signer() if keys else None
+        except (KeyError, TypeError, ValueError, OSError):
+            # The credential loader refuses a missing or unreadable file as a
+            # ValueError; an OSError from any other read is configuration too. No
+            # refusal's text is reported, which may quote a value.
+            return CheckResult.failed(
+                "registry_write", CONFIGURATION,
+                "correct [registry] and [Identity] in the storefront's configuration, "
+                "and make the credential file it names readable here",
+            )
+        if signer is None:
+            return CheckResult.not_run("registry_write", NOT_APPLICABLE)
+        return check_registry_write(
+            keys,
+            authorities,
+            client=seller_registry_clients(signer, transport=registry_transport()),
+        )
+
+    return run
+
+
+def _endpoint_check(url: str) -> CheckOperation:
+    def read_health() -> HealthResponse:
+        with SyncStorefrontClient(url, transport=storefront_transport()) as client:
+            return client.get_health()
+
+    return endpoint_check(url, read_health, errors=(StorefrontClientError,))
+
+
+def check_operations(
+    settings: BareMetalStorefrontSettings, *, account: str | None, storefront_url_option: str | None
+) -> dict[CheckName, CheckOperation]:
+    """The checks this storefront's ``check`` supplies. Its settlement preflight
+    is not among them: it reads the runtime's settlement composition over its
+    database, which ``check`` does not open."""
+    return {
+        "payments": _payments_check(account),
+        "mediation": _mediation_check(settings),
+        "registry_write": _registry_write_check(settings),
+        "endpoint": _endpoint_check(storefront_url(storefront_url_option, settings.base_url)),
+    }
+
+
+@app.command("check")
+def check_cmd(
+    account: str | None = typer.Option(
+        None,
+        "--account",
+        help="The seller's payee account, whose balance the Payments check reads: "
+        "the service answers only for the credential's own account.",
+    ),
+    storefront_url_option: str | None = typer.Option(
+        None,
+        "--storefront-url",
+        "-a",
+        help="Storefront base URL whose endpoint is checked; defaults to the "
+        "configured base_url.",
+    ),
+) -> None:
+    """Check the storefront's readiness from its configuration, writing nothing.
+
+    Runs the Payments and Mediation access checks, the registry write-key check
+    of each [registry.auth] key and the endpoint's reachability, and prints one
+    JSON document with every check and no secret: a check this command does not
+    run, the settlement preflight among them, or that does not apply, is
+    not_run. The Payments and Mediation checks do not apply to a storefront
+    connected for introductions, or unconnected and taking no Arkhai payments; a
+    paid connection taking none fails them as configuration. The payout check
+    applies only to a paid connection. Exits 1 on any failed check, having
+    printed every one. Nothing is written: no file, listing or storefront state,
+    and at a registry only the replay record its admission keeps of the signed
+    check.
+    """
+    if account is not None:
+        try:
+            AccountId.model_validate(account)
+        except ValidationError as exc:
+            raise typer.BadParameter("not a payments account id", param_hint="--account") from exc
+    try:
+        settings = load_storefront_settings()
+    except BareMetalConfigurationError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    run = run_storefront_checks(
+        check_operations(settings, account=account, storefront_url_option=storefront_url_option),
+        installed=settings.storefrontconnection.installed,
+        takes_payments=_takes_payments(settings.settlement.get("arkhai_payments")),
+    )
+    typer.echo(json.dumps(run.document(), indent=2))
+    if run.failed:
         raise typer.Exit(code=1)
 
 
