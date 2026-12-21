@@ -876,6 +876,29 @@ Touches `core/buyer` only: `src/core_buyer/deal_helpers.py`, `pyproject.toml` an
     Agreement bytes beside it; those fields may sit in the same event, but core reads them only
     from the acceptance events. A resume reads `deal.settlement_request`. The VM and API-credit
     buyers' `>=` bounds on `arkhai-core-buyer` move to `>=0.12.0` when they read it.
+  - **What section 7's session will meet, read but not started here.**
+    - *Where each buyer approves.* VM: `settle_payment` in `arkhai_payments.py` calls
+      `buyer.approve`, a fresh buy logging through `buy_cli._observe` (`run_log.event(stage,
+      **body)`) and a resume (`PaymentsBuyerStage.resume` in `settlement_stages.py`) through
+      `log.event`, so `settle_payment` gains the recorded request and chooses `approve(...,
+      record=...)` or `resend`. API credits: `settle_api_credit_payment` in `payments.py`, called
+      by `settle_cli._payment`. That catches every exception as exit 5, so a
+      `PaymentsAuthorityMismatch` needs its own message naming the run. Bare metal:
+      `PaymentStage.settle` in `settlement_stages.py`, through `run_log.event`.
+    - *Tests that pin the event order.*
+      `domains/bare_metal/buyer/tests/test_run_log_recovery.py`'s first test asserts the exact
+      events of a purchase; the new event goes between `negotiation_completed` and
+      `payment_approved`. Tests whose `FakePaymentsClient` subclass overrides `approve` still work,
+      since the fake's `send_prepared` approves through `approve`.
+    - *The harnesses 7.3 names drive no buyer.* `domains/vms/storefront/tests/integration/test_payment_settlement.py`
+      drives the storefront through `StorefrontClient` directly. `domains/apicredits/storefront/tests/integration/test_payment_recovery.py`
+      drives the storefront's settlement service. Neither runs a buyer's approval or resume. The VM
+      storefront's `test_watchdog_buy.py` does run the production buyer command against the served
+      storefront: `recurring_world`, `settlement` and `served`, with its `_buyer` seams and
+      `WallClockPayments`. It is the nearest harness for a buy whose approval answer is lost, then a
+      `settle --from` / `buy --from` resume. API credits has `test_credits_buy_selection.py`, the
+      buyer command against the served negotiation routes. Its settlement is stubbed, so a resume
+      case needs its settle routes mounted too.
 
 ## 7. Record each buyer's approval before sending, and resume it to its authority
 
