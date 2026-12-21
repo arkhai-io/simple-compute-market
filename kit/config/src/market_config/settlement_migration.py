@@ -1,13 +1,20 @@
-"""Explicit, comment-preserving migration of legacy settlement configuration."""
+"""Explicit, comment-preserving migration of legacy settlement configuration.
+
+Also the guarded file operations configuration writers share: the atomic
+replacement of an unchanged file with an exact backup, and the removal of a
+file only while it holds the bytes written to it.
+"""
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import stat
 import tempfile
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
@@ -96,6 +103,10 @@ class SettlementMigrationConflict(SettlementMigrationError):
 
 class SettlementMigrationValidationError(SettlementMigrationError):
     """Raised when the complete candidate document is invalid."""
+
+
+class StaleConfigurationError(SettlementMigrationError):
+    """A file changed between its read and its atomic replacement."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -819,35 +830,67 @@ def _source_is_unchanged(
     return signature == expected and path.read_bytes() == original
 
 
-def _atomic_write_with_backup(
+class _BackupBesideFile(Enum):
+    """The backup a migration writes: an exact copy at ``<file>.bak``."""
+
+    BESIDE = "beside"
+
+
+#: ``atomic_write_with_backup``'s default backup, ``<file>.bak`` beside the file.
+BACKUP_BESIDE_FILE = _BackupBesideFile.BESIDE
+
+
+def _private_mode(original_stat: os.stat_result) -> int:
+    source_mode = stat.S_IMODE(original_stat.st_mode)
+    return source_mode if source_mode & 0o077 == 0 else source_mode & ~0o077
+
+
+def _refuse_if_changed(path: Path, original: bytes, original_stat: os.stat_result) -> None:
+    if not _source_is_unchanged(path, original, original_stat):
+        raise StaleConfigurationError(
+            "configuration changed while its replacement was being prepared; retry"
+        )
+
+
+def atomic_write_with_backup(
     path: Path,
     *,
     original: bytes,
     candidate: bytes,
     original_stat: os.stat_result,
-) -> Path:
-    source_mode = stat.S_IMODE(original_stat.st_mode)
-    mode = source_mode if source_mode & 0o077 == 0 else source_mode & ~0o077
-    backup_path = path.with_name(f"{path.name}.bak")
+    backup_path: Path | None | _BackupBesideFile = BACKUP_BESIDE_FILE,
+) -> Path | None:
+    """Atomically replace one unchanged file, first backing up its exact bytes.
+
+    The backup is created exclusively, so an existing backup refuses the
+    replacement, at the file's mode with group and other access removed:
+    ``<file>.bak`` by default, ``backup_path`` where the caller names one, and
+    none when ``backup_path`` is ``None``. The file is compared with
+    ``original`` and ``original_stat`` before the backup and again before the
+    replacement, so a change made meanwhile refuses it with
+    ``StaleConfigurationError`` and nothing written. Returns the backup's path,
+    or ``None`` when none was written.
+    """
+
+    mode = _private_mode(original_stat)
+    if backup_path is BACKUP_BESIDE_FILE:
+        backup: Path | None = path.with_name(f"{path.name}.bak")
+    else:
+        backup = backup_path
     temporary = _write_temp(path.parent, path.name, candidate, mode)
     backup_created = False
     replaced = False
     try:
-        if not _source_is_unchanged(path, original, original_stat):
-            raise SettlementMigrationError(
-                "configuration changed while migration was being prepared; retry"
-            )
-        _create_file(backup_path, original, mode)
-        backup_created = True
-        _fsync_directory(path.parent)
-        if not _source_is_unchanged(path, original, original_stat):
-            raise SettlementMigrationError(
-                "configuration changed while migration was being prepared; retry"
-            )
+        _refuse_if_changed(path, original, original_stat)
+        if backup is not None:
+            _create_file(backup, original, mode)
+            backup_created = True
+            _fsync_directory(backup.parent)
+            _refuse_if_changed(path, original, original_stat)
         os.replace(temporary, path)
         replaced = True
         _fsync_directory(path.parent)
-        return backup_path
+        return backup
     except BaseException:
         temporary.unlink(missing_ok=True)
         if replaced:
@@ -857,27 +900,87 @@ def _atomic_write_with_backup(
                 _fsync_directory(path.parent)
             finally:
                 rollback.unlink(missing_ok=True)
-        if backup_created:
-            backup_path.unlink(missing_ok=True)
-            _fsync_directory(path.parent)
+        if backup_created and backup is not None:
+            backup.unlink(missing_ok=True)
+            _fsync_directory(backup.parent)
         raise
 
 
-def atomic_write_with_backup(
+@dataclass(frozen=True, slots=True)
+class GuardedRemoval:
+    """What a guarded removal did, naming paths and never content.
+
+    ``removed`` is true when the file held the written bytes and is gone.
+    Otherwise the file had changed and nothing was deleted: ``kept_at`` is the
+    file's path when it is back there, or its private name beside it when a
+    new file had taken the path meanwhile.
+    """
+
+    removed: bool
+    kept_at: Path | None = None
+
+
+def guarded_remove(
     path: Path,
     *,
-    original: bytes,
-    candidate: bytes,
-    original_stat: os.stat_result,
-) -> Path:
-    """Atomically replace one unchanged restrictive file after exact backup."""
+    written_sha256: str,
+    rename: Callable[[Path, Path], object] = os.rename,
+) -> GuardedRemoval:
+    """Remove ``path`` only while it holds the bytes whose SHA-256 is given.
 
-    return _atomic_write_with_backup(
-        path,
-        original=original,
-        candidate=candidate,
-        original_stat=original_stat,
-    )
+    The file is first renamed to a private name in its own directory, so an
+    edit either lands in the renamed file, where the comparison finds it, or
+    makes a new file at the path, which the removal never touches. A renamed
+    file whose bytes differ, that is not a regular file, or that cannot be
+    read is linked back to the path, which replaces nothing there; when a new
+    file has taken the path, the renamed file stays under its private name. A
+    missing file raises ``FileNotFoundError``. ``rename`` makes the move to the
+    private name; whatever happens at the path after it is what the removal
+    must survive.
+    """
+
+    directory = path.parent
+    holding = Path(tempfile.mkdtemp(prefix=f".{path.name}.", suffix=".removing", dir=directory))
+    held = holding / path.name
+    try:
+        rename(path, held)
+    except BaseException:
+        holding.rmdir()
+        raise
+    try:
+        _fsync_directory(directory)
+        held_stat = held.lstat()
+        unchanged = (
+            stat.S_ISREG(held_stat.st_mode)
+            and hashlib.sha256(held.read_bytes()).hexdigest() == written_sha256
+        )
+    except BaseException:
+        # An unjudged file is not the writer's to delete: put it back.
+        _restore_held(held, path)
+        raise
+    if unchanged:
+        held.unlink()
+        holding.rmdir()
+        _fsync_directory(directory)
+        return GuardedRemoval(removed=True)
+    return GuardedRemoval(removed=False, kept_at=_restore_held(held, path))
+
+
+def _restore_held(held: Path, path: Path) -> Path:
+    """Link a held file back to ``path`` without replacing a file there.
+
+    Returns where the file is now: ``path``, or its private name when a new
+    file has taken the path.
+    """
+
+    try:
+        os.link(held, path, follow_symlinks=False)
+    except FileExistsError:
+        return held
+    held.unlink()
+    held.parent.rmdir()
+    _fsync_directory(path.parent)
+    return path
 
 
 def migrate_settlement_config(
@@ -954,7 +1057,7 @@ def migrate_settlement_config(
             "write mode requires a typed settlement candidate validator"
         )
 
-    backup_path = _atomic_write_with_backup(
+    backup_path = atomic_write_with_backup(
         config_path,
         original=original,
         candidate=candidate,

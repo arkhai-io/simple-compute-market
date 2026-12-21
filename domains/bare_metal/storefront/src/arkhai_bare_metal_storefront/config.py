@@ -57,7 +57,7 @@ from core_storefront.service_peers import ServicePeerConfigs
 from dynaconf import Dynaconf
 from market_alkahest import retired_address_book_keys, retired_address_book_refusal
 from market_authenticated_requests import AuthenticatedRequestsSettings
-from market_config.config_loader import storefront_config_files
+from market_config.explicit_layers import StorefrontLayers, storefront_settings
 from market_config.registry_url import normalize_registry_url
 from market_config.setting_types import PositiveSeconds, positive_seconds
 from market_contact_exchange_storefront import INTRODUCTION_REKEY_INTERVAL_SECONDS
@@ -583,21 +583,20 @@ class BareMetalStorefrontSettings(_Section):
         return {url: token for url, token in tokens.items() if token}
 
 
-def settings_source() -> Dynaconf:
+def settings_source(layers: StorefrontLayers | None = None) -> Dynaconf:
     """The layered settings as Dynaconf merges them, read from disk now.
 
     Built afresh on each call, so a process or a test reads the files present
-    when it asks rather than when this module was imported.
+    when it asks rather than when this module was imported. ``layers`` names
+    the configuration files, and may hold the secret overlay in memory, in
+    place of the fixed files a running storefront reads; they merge as the
+    fixed files do.
     """
-    layers = [str(path) for path in storefront_config_files() if Path(path).exists()]
-    return Dynaconf(
-        settings_file=[str(_DEFAULTS_FILE)],
-        includes=layers,
+    return storefront_settings(
+        defaults_file=_DEFAULTS_FILE,
         envvar_prefix=ENVVAR_PREFIX,
         envvar_separator=ENVVAR_SEPARATOR,
-        load_dotenv=False,
-        environments=False,
-        merge_enabled=True,
+        layers=layers,
     )
 
 

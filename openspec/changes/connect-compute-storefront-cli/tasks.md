@@ -183,19 +183,45 @@ replacement's caller-chosen backup path and its mode with no backup, the guarded
 and the explicit-layers resolution both storefronts' settings sources accept (D1, D11, D12,
 D14). Touches `kit/config` and both storefronts' settings sources.
 
-- [ ] 3.1 Give `atomic_write_with_backup`
+- [x] 3.1 Give `atomic_write_with_backup`
   (`kit/config/src/market_config/settlement_migration.py`) a caller-chosen backup path and
   a mode that writes no backup, keeping its stale-original checks; the migration's calls
   keep `<file>.bak` as their default. Verify with unit tests: a per-connection backup
   written exclusively at 0600, no backup in the no-backup mode, a changed original refused
   in both, and the migration's existing tests unchanged.
-- [ ] 3.2 Add the guarded removal beside it: rename to a private name in the same
+  Done: `backup_path` defaults to `BACKUP_BESIDE_FILE` (`<file>.bak`), takes a path, or
+  `None` for no backup, and the function returns the backup's path or `None`; the private
+  `_atomic_write_with_backup` it wrapped is gone, the migration calling the public one. A
+  changed original is now `StaleConfigurationError`, a `SettlementMigrationError`, so the
+  CLIs that catch the latter around both migrations are unchanged and a caller can tell a
+  stale file apart. The backup's directory is the one fsynced after it is created, which
+  matters once it may differ from the file's. Evidence: `kit/config`'s
+  `tests/unit/test_guarded_file_operations.py`, unit on real files: a chosen backup at
+  0600 from a 0640 file, an existing backup at the chosen path refusing with nothing
+  changed, no backup in the mode with none, the default beside the file, and an original
+  changed before the call refused in both modes — the first staleness check; the second,
+  after the backup is created, and that backup's removal on refusal are not exercised;
+  `make test` in `kit/config`, 291 passed, the migration's tests among them unchanged.
+  `change-workflow run test-before` at 67b9a6da, the round's base: the file fails at
+  collection there, importing names only this section adds.
+- [x] 3.2 Add the guarded removal beside it: rename to a private name in the same
   directory, compare with the written digest, delete only on a match, otherwise link back
   to the overlay's path without replacing a file there, keeping the private copy when the
   path is taken, and report the conflict (D1). Verify with unit tests: an unchanged file
   removed; an edit landing before the rename refused with the file back in place; a new
   file at the path after the rename left untouched with the private copy kept.
-- [ ] 3.3 Add the explicit-layers resolution to `market_config` (`config_loader.py` or a
+  Done: `guarded_remove(path, written_sha256=…, rename=os.rename)` returns
+  `GuardedRemoval(removed, kept_at)`; the private name is the file's own name inside a
+  fresh `mkdtemp` directory beside it, so the rename replaces nothing, and a symlink or a
+  file that cannot be read is never deleted: it is linked back, the read's error raised.
+  `kept_at` is the path when the file is back there, or the private copy when a new file
+  took the path; the caller reports the conflict from it. A missing file raises
+  `FileNotFoundError`. `rename` is the injected move to the private name, the seam a test
+  lands an edit through in the window after it. Evidence: the same unit file, the three
+  cases planned (the new file after the rename made through an injected `rename`), a
+  symlink linked back unfollowed, an unreadable file put back with its `PermissionError`,
+  and a missing file.
+- [x] 3.3 Add the explicit-layers resolution to `market_config` (`config_loader.py` or a
   new module beside it): the storefront's layer files named as paths, the secret overlay
   as one of them or held in memory, and the environment, with the layers' precedence and a
   higher list replacing a lower one whole (`market_config.resolution`). Make the VM
@@ -203,10 +229,70 @@ D14). Touches `kit/config` and both storefronts' settings sources.
   storefront's `settings_source` accept it beside their fixed XDG files. Verify with unit
   tests: for each storefront, resolving named files and an in-memory overlay gives the
   same settings as its own loader reads from the fixed files holding the same bytes.
-- [ ] 3.4 Verify the section: 3.1–3.3's suites pass, `make check-architecture` passes,
+  Done: `market_config/explicit_layers.py`: `StorefrontLayers(public, overlay)`, the
+  overlay a path, its TOML bytes held in memory, or none, and `storefront_settings`, the
+  one Dynaconf construction both storefronts' `settings_source` now call, taking
+  `layers=None` for the fixed XDG files present, as before. The VM storefront's seam is
+  `market_storefront.settings_source.settings_source(layers)`, which
+  `utils/config.py`'s accessors already take as `source`; bare metal's is its
+  `config.settings_source(layers)`, which `load_storefront_settings(source)` takes. A
+  named file that is not a readable file is refused, `StorefrontLayerError`, naming its
+  path. An in-memory overlay goes through Dynaconf's own TOML loader as text, then the
+  environment is loaded again, as Dynaconf does after its includes, so it stays last
+  over a key the overlay also sets.
+  Differs from the plan: the storefronts' loaders do not replace a lower layer's list
+  whole — Dynaconf with `merge_enabled` concatenates a list stated in two layers, the
+  packaged defaults included — and this resolution merges as they do, since the verify
+  clause, D12 and the `seller-connection` delta all ask for what the storefront's own
+  loader reads; `market_config.resolution`'s replacement is not what either storefront
+  reads. The loaders' concatenation, against `settlement-configuration`'s "Uniform
+  configuration precedence and secret placement", is recorded as unowned work in
+  `openspec/changes/README.md`, "Unowned work with no campaign", under its own found-by
+  line. For 4.3, a list the
+  overlay would drop from a lower layer therefore cannot arise under today's loaders; see
+  the section's handoff. Evidence: unit, over real files and Dynaconf: `kit/config`'s
+  `tests/unit/test_explicit_layers.py`, 6 passed, the shared construction's own cases — an
+  in-memory overlay winning over the public layers and writing no file, lists
+  concatenating with the packaged defaults', the environment winning over a key the
+  overlay sets in either form, the fixed files read with no layers, and a missing and an
+  unreadable named layer refused naming its path; and each storefront's parity with its
+  own loader, bare metal's `tests/unit/test_explicit_layers.py`, 3 passed (the overlay in
+  memory and as a file each giving the fixed files' `as_dict()`, a `[[DisputeCredential]]`
+  in two layers and an environment value among them, and the validated
+  `BareMetalStorefrontSettings` equal, marker and `[registry.auth]` read), and the VM's
+  `tests/unit/test_explicit_layers.py`, 2 passed (both overlay forms giving the fixed
+  files' `as_dict()` and `storefront_connection()`). The storefront test files import
+  only what this section adds, so `test-before` would fail them at collection.
+  Versions: `arkhai-kit-config` 0.7.0, both storefronts' floor on it raised to `>=0.7.0`, their own
+  versions already bumped in section 2; `make lock` relocked the projects.
+- [x] 3.4 Verify the section: 3.1–3.3's suites pass, `make check-architecture` passes,
   and `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
   End-to-end: none; the storefronts' loading from their fixed files is exercised by every
   lane, unchanged.
+  Done: `make test` in `kit/config` (291), `domains/bare_metal/storefront` (818) and
+  `domains/vms/storefront` (1177 unit, 776 integration) passed, the publication
+  migration's tests, which call the atomic write, among them; `make check-architecture`
+  passed. `change-workflow run pre-commit
+  connect-compute-storefront-cli --base origin/dev`: the relock, the packaging check and
+  the workflow's default checks but one passed. `make test` stopped at
+  `test-deployment-packaging` for want of a `helm` binary, every suite before it passing
+  (`scripts/tests` 1540 passed), and the targets after it, run alone with `make -k`, all
+  passed; `check-citations` ran under `/bin/sh`, and run with the workflow's Python reports
+  every citation resolving, as in 1.3 and 2.4. New to this session's sandbox, `scripts/openspec
+  validate --strict` could not start: `bunx` found its package cache read-only (EROFS), so
+  the strict validation is owed to the next run that can open it; this section changes no
+  spec delta.
+  Handoff for section 4: the install calls `atomic_write_with_backup(…,
+  backup_path=<overlay>.<connection>.bak)` and the restore `backup_path=None`, catching
+  `StaleConfigurationError` for a file changed meanwhile; a rollback of a created overlay
+  calls `guarded_remove` and reports from `kept_at`. D12's judgement resolves the
+  candidate through each storefront's `settings_source(StorefrontLayers(public=(config,),
+  overlay=candidate_bytes))`, which `core/storefront` cannot import: the compositions
+  supply it, as they supply the checks. A list the overlay would drop from a lower layer
+  cannot arise while the loaders concatenate, so 4.3's refusal is best written as a
+  comparison of each lower layer's list entries with the resolved candidate's, which holds
+  whatever the loaders do, and its unit test drives it through a resolution that drops
+  one.
 
 ## 4. The install machinery and its custody
 
