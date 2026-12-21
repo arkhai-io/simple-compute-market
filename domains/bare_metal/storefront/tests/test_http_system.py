@@ -785,7 +785,7 @@ async def test_status_reports_a_running_loop_whose_timer_cycles_fail(
     assert outcome["error"] == {"type": "OperationalError", "message": None}
     # The failed cycles derived nothing, so the first cycle's clean derivation stands.
     assert status.publication_derivation == {
-        "site-a": {"holds": [], "refusals": [], "reports": []}
+        "site-a": {"holds": [], "refusals": [], "reports": [], "awaiting_approval": []}
     }
 
 
@@ -838,7 +838,9 @@ async def test_status_reports_a_refused_generation_as_loaded_with_the_sites_hold
     (hold,) = derivation["site-a"]["holds"]
     assert hold["reason"] == "site_projection_refused"
     assert hold["error"]
-    assert derivation["site-b"] == {"holds": [], "refusals": [], "reports": []}
+    assert derivation["site-b"] == {
+        "holds": [], "refusals": [], "reports": [], "awaiting_approval": [],
+    }
 
 
 async def test_status_reports_a_held_pools_reason_from_the_latest_cycle_only(

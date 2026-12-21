@@ -8,16 +8,24 @@ import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from approval_doubles import MemoryStore
 from core_storefront.publication_runner import NoSettlementOption, PublicationPayload
 from core_storefront.publication_sources import PublicationSource
 
 from market_capacity_publication import (
+    APPROVAL_UNREADABLE,
+    AWAITING_APPROVAL,
+    DISPUTE_AUTHORITIES_UNREAD,
     PAYLOAD_UNBUILDABLE,
     SETTLEMENT_MECHANISM_UNKNOWN,
+    ApprovedTerms,
+    PublicationApprovalMode,
     PublicationCycleDriver,
     PublicationCycleStopped,
     PublicationCycleReport,
+    PublicationGate,
     RefusedCandidates,
+    TermsDocument,
     RegistryDivergence,
     SiteDerivationLog,
     converge_registries,
@@ -73,13 +81,15 @@ class TestSiteDerivations:
                 "holds": [{"pool_id": "p1", "reason": "pool_region_missing"}],
                 "refusals": [{"pool_id": "p2", "reason": "no_settlement_option"}],
                 "reports": [],
+                "awaiting_approval": [],
             },
             "site-b": {
                 "holds": [],
                 "refusals": [],
                 "reports": [{"pool_id": "p3", "reason": "listing_shapes_not_applicable"}],
+                "awaiting_approval": [],
             },
-            "site-c": {"holds": [], "refusals": [], "reports": []},
+            "site-c": {"holds": [], "refusals": [], "reports": [], "awaiting_approval": []},
         }
 
 
@@ -98,7 +108,9 @@ class TestSiteDerivationLog:
 
         assert log.latest() == {}
         log.record("vm", _cycle_report(), ["site-a"])
-        assert log.latest() == {"site-a": {"holds": [], "refusals": [], "reports": []}}
+        assert log.latest() == {
+            "site-a": {"holds": [], "refusals": [], "reports": [], "awaiting_approval": []}
+        }
 
     def test_a_preview_records_and_logs_nothing(self, caplog):
         caplog.set_level(logging.INFO, logger=self.LOGGER)
@@ -115,6 +127,7 @@ class TestSiteDerivationLog:
                 "holds": [{"pool_id": "p1", "reason": "pool_region_missing"}],
                 "refusals": [],
                 "reports": [],
+                "awaiting_approval": [],
             }
         }
 
@@ -164,6 +177,7 @@ class TestSiteDerivationLog:
             "holds": [{"pool_id": "p1", "reason": "pool_region_missing"}],
             "refusals": [{"pool_id": "p2", "reason": "no_settlement_option"}],
             "reports": [],
+            "awaiting_approval": [],
         }
 
     def test_a_site_held_whole_keeps_its_pool_entries_and_logs_no_clearing(self, caplog):
@@ -190,6 +204,7 @@ class TestSiteDerivationLog:
             ],
             "refusals": [],
             "reports": [{"reason": "legacy_producer_backing"}],
+            "awaiting_approval": [],
         }
         ((level, message),) = held
         assert level == "WARNING" and "site_projection_unknown" in message
@@ -199,6 +214,7 @@ class TestSiteDerivationLog:
             "holds": [{"pool_id": "p1", "reason": "pool_region_missing"}],
             "refusals": [],
             "reports": [{"reason": "legacy_producer_backing"}],
+            "awaiting_approval": [],
         }
 
     def test_a_standing_entry_whose_error_text_changes_is_not_logged_again(self, caplog):
@@ -684,3 +700,230 @@ def test_a_close_that_raises_is_reported_and_raised():
     assert report.actions == [
         {"action": "fail", "source": _SOURCE, "reason": "close failed: database locked"}
     ]
+
+
+# -- refused candidates under the publication gate ------------------------------
+
+
+class _ApprovalHook:
+    """A domain's approval hook: the stored listing's approved terms, classified
+    as ``keep`` says, and its narrowed write."""
+
+    def __init__(self, keep, *, hold=None):
+        self.keep = keep
+        self.hold = hold
+        self.written: list[tuple[str, object]] = []
+
+    async def approved_terms(self, listing):
+        options = ["escrow", "payments"]
+        kept = [option for option in options if option in self.keep]
+        approved = TermsDocument.of({"settlement_options": options})
+        narrowed = approved if kept == options else TermsDocument.of({"settlement_options": kept})
+        return ApprovedTerms(
+            approved=approved, narrowed=narrowed, remaining_options=len(kept),
+            ruled_out=tuple(option for option in options if option not in kept),
+            hold=self.hold, detail={"mechanisms": ["payments"]} if self.hold else {},
+        )
+
+    async def write_narrowed(self, listing_id, terms):
+        self.written.append((listing_id, terms.narrowed.document["settlement_options"]))
+
+
+def _gated(report, hook, store, mode=PublicationApprovalMode.OPERATOR, listings=_OPEN):
+    closed: list[list[str]] = []
+
+    async def reconciliation_close(listing_ids):
+        closed.append(listing_ids)
+        return {"closed": tuple(listing_ids), "failed_closes": ()}
+
+    refusals = RefusedCandidates(
+        report,
+        call=asyncio.run,
+        listings=listings,
+        derivation_key=lambda candidate: candidate["key"],
+        derivation_source=lambda candidate: {
+            key: candidate[key] for key in ("site_id", "pool_id", "physical_resource_id")
+        },
+        reconciliation_close=reconciliation_close,
+        gate=PublicationGate(mode=mode, store=store, report=report),
+        approval=hook,
+    )
+    return refusals, closed
+
+
+_RULED_OUT = NoSettlementOption("ruled out", mechanisms=("payments.v1",))
+_UNKNOWN = NoSettlementOption("unreached", mechanisms=("payments.v1",), unknown=("payments.v1",))
+
+
+def test_a_gating_refusal_path_needs_the_domains_hook():
+    report = PublicationCycleReport()
+    with pytest.raises(ValueError):
+        RefusedCandidates(
+            report, call=asyncio.run, listings=_OPEN, derivation_key=str,
+            derivation_source=dict, reconciliation_close=AsyncMock(),
+            gate=PublicationGate(
+                mode=PublicationApprovalMode.OPERATOR, store=MemoryStore(), report=report
+            ),
+        )
+
+
+@pytest.mark.parametrize("refusal", [_RULED_OUT, _UNKNOWN], ids=["ruled-out", "unknown"])
+def test_operator_mode_narrows_a_listing_whose_approved_terms_keep_an_option(refusal):
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=("escrow",))
+    refusals, closed = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, refusal)
+
+    # A string is a failed candidate to the runner, which leaves its listing.
+    assert isinstance(returned, str)
+    assert hook.written == [("L1", ["escrow"])]
+    assert store.raises == [("key-1", False)]
+    assert report.of("refresh") == [{
+        "action": "refresh", "listing_id": "L1", "reason": "settlement_option_withdrawn",
+        "options": ["payments"],
+    }]
+    assert closed == []
+
+
+def test_operator_mode_closes_a_listing_with_no_option_left_and_marks_its_key():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=())
+    refusals, closed = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, _UNKNOWN)
+    # The runner closes a refusal configuration rules out through the hook.
+    assert isinstance(returned, NoSettlementOption) and returned.ruled_out_by_configuration
+    refusals.close_candidate_listing("db", "url", _CANDIDATE, "no_settlement_option")
+
+    assert store.raises == [("key-1", True)] and store.states["key-1"].closed
+    assert closed == [["L1"]]
+    assert hook.written == []
+    assert [item["action"] for item in report.actions] == ["refuse", "close"]
+
+
+@pytest.mark.parametrize(
+    "hold", [SETTLEMENT_MECHANISM_UNKNOWN, DISPUTE_AUTHORITIES_UNREAD], ids=["unknown", "unread"]
+)
+def test_operator_mode_holds_a_listing_whose_approved_options_are_unknown_or_unread(hold):
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=("escrow", "payments"), hold=hold)
+    refusals, closed = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, _UNKNOWN)
+
+    assert isinstance(returned, str)
+    assert [(item["action"], item["reason"]) for item in report.actions] == [("hold", hold)]
+    assert report.actions[0]["site_id"] == "site-a"
+    assert hook.written == [] and store.raises == [] and closed == []
+
+
+def test_a_previewed_refusal_records_the_narrowing_and_writes_no_listing_and_no_epoch():
+    report = PublicationCycleReport(dry_run=True)
+    store, hook = MemoryStore(), _ApprovalHook(keep=("escrow",))
+    refusals, _ = _gated(report, hook, store)
+
+    refusals.refuse(_CANDIDATE, _RULED_OUT)
+
+    assert report.of("refresh")[0]["options"] == ["payments"]
+    assert hook.written == [] and store.raises == []
+
+
+def test_automatic_mode_refuses_as_without_the_gate():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=("escrow",))
+    refusals, _ = _gated(report, hook, store, mode=PublicationApprovalMode.AUTOMATIC)
+
+    assert refusals.refuse(_CANDIDATE, _RULED_OUT) is _RULED_OUT
+    assert refusals.refuse(dict(_CANDIDATE), _UNKNOWN) is _UNKNOWN
+    assert [(item["action"], item["reason"]) for item in report.actions] == [
+        ("refuse", "no_settlement_option"), ("hold", SETTLEMENT_MECHANISM_UNKNOWN),
+    ]
+    assert hook.written == [] and store.raises == []
+
+
+def test_a_refused_candidate_with_no_open_listing_is_refused_as_without_the_gate():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=())
+    refusals, _ = _gated(report, hook, store, listings=_Listings())
+
+    assert refusals.refuse(_CANDIDATE, _RULED_OUT) is _RULED_OUT
+    assert store.raises == []
+
+
+def test_an_awaiting_entry_appears_in_and_clears_from_a_sites_derivation(caplog):
+    caplog.set_level(logging.INFO, logger="market_capacity_publication.cycle")
+    log = SiteDerivationLog()
+    awaiting = (AWAITING_APPROVAL, {
+        "site_id": "site-a", "pool_id": "p1", "derivation_key": "key-1",
+        "terms_digest": "sha256:" + "a" * 64, "reason": AWAITING_APPROVAL,
+    })
+
+    log.record("vm", _cycle_report(awaiting), ["site-a"])
+    (entry,) = log.latest()["site-a"]["awaiting_approval"]
+    assert entry == {key: value for key, value in awaiting[1].items() if key != "site_id"}
+    log.record("vm", _cycle_report(awaiting, dry_run=True), ["site-a"])
+    log.record("vm", _cycle_report(), ["site-a"])
+
+    assert log.latest()["site-a"]["awaiting_approval"] == []
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("awaiting_approval:" in message for message in messages)
+    assert any("awaiting_approval cleared" in message for message in messages)
+
+
+def test_a_previewed_close_records_it_and_raises_no_epoch_and_closes_nothing():
+    report = PublicationCycleReport(dry_run=True)
+    store, hook = MemoryStore(), _ApprovalHook(keep=())
+    refusals, closed = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, _RULED_OUT)
+    refusals.close_candidate_listing("db", "url", _CANDIDATE, "no_settlement_option")
+
+    assert isinstance(returned, NoSettlementOption)
+    assert report.of("close") == [
+        {"action": "close", "listing_id": "L1", "reason": "no_settlement_option"}
+    ]
+    assert store.raises == [] and closed == []
+
+
+class _BrokenHook(_ApprovalHook):
+    async def approved_terms(self, listing):
+        raise RuntimeError("stored terms unreadable")
+
+
+def test_approved_terms_that_cannot_be_read_hold_the_listing_as_it_is():
+    report = PublicationCycleReport()
+    store = MemoryStore()
+    refusals, closed = _gated(report, _BrokenHook(keep=()), store)
+
+    returned = refusals.refuse(_CANDIDATE, _RULED_OUT)
+
+    # Not a refusal configuration rules out, so the runner closes nothing.
+    assert isinstance(returned, str)
+    ((action, reason, error),) = [
+        (item["action"], item["reason"], item["error"]) for item in report.actions
+    ]
+    assert (action, reason) == ("hold", APPROVAL_UNREADABLE)
+    assert "stored terms unreadable" in error
+    assert store.raises == [] and closed == []
+
+
+class _FailingWrite(_ApprovalHook):
+    async def write_narrowed(self, listing_id, terms):
+        raise RuntimeError("database is locked")
+
+
+def test_a_narrowed_write_that_fails_is_reported_after_the_raise():
+    report = PublicationCycleReport()
+    store = MemoryStore()
+    refusals, _ = _gated(report, _FailingWrite(keep=("escrow",)), store)
+
+    assert isinstance(refusals.refuse(_CANDIDATE, _RULED_OUT), str)
+
+    # The raise committed first, so no earlier approval re-adds the option the
+    # next cycle withdraws again.
+    assert store.raises == [("key-1", False)]
+    assert report.of("fail") == [{
+        "action": "fail", "listing_id": "L1",
+        "reason": "narrowed write failed: database is locked",
+    }]

@@ -399,6 +399,7 @@ async def test_only_a_publication_cycle_records_a_sites_derivation(world):
             "holds": [{"pool_id": "broker-a", "reason": "pool_region_missing"}],
             "refusals": [],
             "reports": [],
+            "awaiting_approval": [],
         }
     }
 

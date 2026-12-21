@@ -38,6 +38,12 @@ from core_storefront.publication_runner import (
 )
 from core_storefront.publication_sources import PublicationSource
 
+from .approvals import (
+    AWAITING_APPROVAL,
+    GateAction,
+    PublicationApprovalHook,
+    PublicationGate,
+)
 from .publication import PublicationRuntime
 
 T = TypeVar("T")
@@ -80,6 +86,9 @@ SETTLEMENT_MECHANISM_UNKNOWN = "settlement_mechanism_unknown"
 #: Why a candidate is refused when its payload fails to build for any other
 #: reason; the error's text is detail, not part of the reason.
 PAYLOAD_UNBUILDABLE = "payload_unbuildable"
+#: Why a refused candidate's open listing is held when its approved terms or
+#: the gate's decision for them could not be read.
+APPROVAL_UNREADABLE = "publication_approval_unreadable"
 
 
 def record_payload_refusal(
@@ -156,6 +165,16 @@ class RefusedCandidates:
     ``reconciliation_close`` closes listings through its publication runtime.
     Both methods run on the runner's worker thread and reach the storefront's
     async services through ``call``, the cycle driver's.
+
+    Given a ``gate`` that gates (``operator`` mode) and the domain's
+    ``approval`` hook, a candidate refused for having no settlement option
+    whose open listing's approved terms the gate decides is handled by that
+    decision rather than closed outright: a listing whose approved terms keep
+    an option is narrowed to them through the hook's write, one with none left
+    closes with its key's epoch raised and marked, and one held for an unknown
+    mechanism or an unread registry is left as it is. The gate raises the
+    epoch before the close or the narrowed write, and a preview raises and
+    writes nothing.
     """
 
     def __init__(
@@ -169,8 +188,14 @@ class RefusedCandidates:
         reconciliation_close: Callable[
             [list[str]], Awaitable[Mapping[str, Sequence[str]]]
         ],
+        gate: PublicationGate | None = None,
+        approval: PublicationApprovalHook | None = None,
     ) -> None:
+        if gate is not None and gate.gates and approval is None:
+            raise ValueError("a gating refusal path needs the domain's approval hook")
         self._report = report
+        self._gate = gate
+        self._approval = approval
         self._call = call
         self._listings = listings
         self._derivation_key = derivation_key
@@ -184,6 +209,14 @@ class RefusedCandidates:
         """Record ``refusal`` under the candidate's site and return what the
         runner takes in place of a payload."""
         self._refused.add(id(candidate))
+        if (
+            isinstance(refusal, NoSettlementOption)
+            and self._gate is not None
+            and self._gate.gates
+        ):
+            gated = self._gated_refusal(candidate, refusal)
+            if gated is not None:
+                return gated
         unknown = isinstance(refusal, NoSettlementOption) and not (
             refusal.ruled_out_by_configuration
         )
@@ -210,6 +243,70 @@ class RefusedCandidates:
             listing_open=listing_open,
         )
         return refusal if isinstance(refusal, NoSettlementOption) else str(refusal)
+
+    def _gated_refusal(
+        self, candidate: Mapping[str, Any], refusal: NoSettlementOption
+    ) -> NoSettlementOption | str | None:
+        """The gate's handling of a refused candidate's open listing, or
+        ``None`` when it has none to decide and the refusal is recorded as
+        without the gate."""
+        source = dict(self._derivation_source(candidate))
+        try:
+            found = self._open_listing(candidate)
+            if found is None:
+                return None
+            listing_id, stored = found
+            assert self._gate is not None and self._approval is not None
+            approved = self._call(self._approval.approved_terms(stored))
+            decision = self._call(
+                self._gate.listing(
+                    self._derivation_key(candidate),
+                    listing_id=listing_id,
+                    is_open=True,
+                    approved=approved,
+                    fresh=None,
+                    source=source,
+                )
+            )
+        except Exception as exc:
+            # As an unknown mechanism's lookup failure is: the listing is left
+            # as it is, and the failure reported beside the hold.
+            self._report.record(
+                "hold", **source, reason=APPROVAL_UNREADABLE, error=f"{exc}: {refusal}"
+            )
+            return str(refusal)
+        if decision.action is GateAction.CLOSE:
+            closing = NoSettlementOption(str(refusal), mechanisms=refusal.mechanisms)
+            record_payload_refusal(self._report, source, closing, listing_open=True)
+            return closing
+        if decision.action is GateAction.NARROW:
+            assert decision.terms is not None
+            self._report.record(
+                "refresh",
+                listing_id=listing_id,
+                reason="settlement_option_withdrawn",
+                options=list(decision.terms.ruled_out),
+            )
+            if not self._report.dry_run:
+                try:
+                    self._call(self._approval.write_narrowed(listing_id, decision.terms))
+                except Exception as exc:
+                    self._report.record(
+                        "fail", listing_id=listing_id, reason=f"narrowed write failed: {exc}"
+                    )
+            return str(refusal)
+        if decision.reason is None:
+            # Nothing the storefront rules out, yet nothing derivable: the
+            # listing keeps its approved terms and the refusal stands beside it.
+            self._report.record(
+                "hold",
+                **source,
+                listing_id=listing_id,
+                reason=NO_SETTLEMENT_OPTION,
+                mechanisms=list(refusal.mechanisms),
+                error=str(refusal),
+            )
+        return str(refusal)
 
     def refused(self, candidate: Mapping[str, Any]) -> bool:
         """Whether this cycle refused ``candidate``'s payload, and so recorded it
@@ -244,8 +341,11 @@ class RefusedCandidates:
         else:
             self._report.record("fail", listing_id=listing_id, reason="local_close_failed")
 
-    def _open_listing_id(self, candidate: Mapping[str, Any]) -> str | None:
-        """The open listing bound under a candidate's derivation key, if any."""
+    def _open_listing(
+        self, candidate: Mapping[str, Any]
+    ) -> tuple[str, dict[str, Any]] | None:
+        """The open listing bound under a candidate's derivation key, if any,
+        and its stored record."""
         existing = self._call(
             self._listings.load_listing_binding_by_derivation(
                 derivation_key=self._derivation_key(candidate)
@@ -256,15 +356,25 @@ class RefusedCandidates:
         stored = self._call(self._listings.load_listing(listing_id=existing.listing_id))
         if stored is None or stored.get("status") != "open":
             return None
-        return existing.listing_id
+        return existing.listing_id, stored
+
+    def _open_listing_id(self, candidate: Mapping[str, Any]) -> str | None:
+        found = self._open_listing(candidate)
+        return None if found is None else found[0]
 
 
-#: One site's derivation: its ``holds``, ``refusals``, and ``reports``, each
-#: entry a reason code with the pool or resource it concerns and any detail.
+#: One site's derivation: its ``holds``, ``refusals``, ``reports``, and
+#: ``awaiting_approval``, each entry a reason code with the pool or resource it
+#: concerns and any detail.
 SiteDerivation = dict[str, list[dict[str, Any]]]
 
 # Each derivation action a site's summary lists, by the summary's name for it.
-_DERIVATION_ACTIONS = {"hold": "holds", "refuse": "refusals", "report": "reports"}
+_DERIVATION_ACTIONS = {
+    "hold": "holds",
+    "refuse": "refusals",
+    "report": "reports",
+    AWAITING_APPROVAL: AWAITING_APPROVAL,
+}
 
 
 def site_derivations(
@@ -272,10 +382,10 @@ def site_derivations(
 ) -> dict[str, SiteDerivation]:
     """Each of ``site_ids``' derivation from one cycle's report.
 
-    Every hold, refusal, and report action naming one of the sites, without
-    its action and site, in the order the cycle took them. A site the cycle
-    derived cleanly has empty lists, so it is told apart from one no cycle
-    has derived.
+    Every hold, refusal, report, and awaiting-approval action naming one of
+    the sites, without its action and site, in the order the cycle took them.
+    A site the cycle derived cleanly has empty lists, so it is told apart from
+    one no cycle has derived.
     """
     summary: dict[str, SiteDerivation] = {
         site_id: {name: [] for name in _DERIVATION_ACTIONS.values()}
@@ -566,6 +676,7 @@ async def retire_unheld_listings(
 
 
 __all__ = [
+    "APPROVAL_UNREADABLE",
     "NOT_HELD",
     "PAYLOAD_UNBUILDABLE",
     "SETTLEMENT_MECHANISM_UNKNOWN",

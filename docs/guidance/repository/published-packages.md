@@ -110,7 +110,7 @@ uninstallable. Each package's version is the one its `pyproject.toml` declares.
 | `arkhai-kit-capability-admissibility` | `kit/capability-admissibility/` | `arkhai-kit-capability-shape` |
 | `arkhai-kit-capability-pricing` | `kit/capability-pricing/` | `arkhai-kit-capability-shape` |
 | `arkhai-kit-schema-migrations` | `kit/schema-migrations/` | none |
-| `arkhai-kit-capacity-publication` | `kit/capacity-publication/` | `arkhai-core-storefront`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-site-client` |
+| `arkhai-kit-capacity-publication` | `kit/capacity-publication/` | `arkhai-core-storefront`, `arkhai-injected-time`, `arkhai-kit-identity`, `arkhai-kit-resource-pools-contracts`, `arkhai-kit-schema-migrations`, `arkhai-kit-site-client` |
 | `arkhai-kit-introduction-custody-contracts` | `kit/introduction-custody-contracts/` | none |
 | `arkhai-kit-introduction-custody` | `kit/introduction-custody/` | `arkhai-injected-time`, `arkhai-keyset-aead`, `arkhai-kit-introduction-custody-contracts` |
 | `arkhai-core-registry` | `core/registry/` | `arkhai-core`, `arkhai-injected-time`, `arkhai-kit-authenticated-requests`, `arkhai-kit-deal-lifecycle`, `arkhai-kit-identity`, `arkhai-kit-introduction-custody`, `arkhai-kit-introduction-custody-contracts`, `arkhai-kit-schema-migrations`, `arkhai-request-replay` |

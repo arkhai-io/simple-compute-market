@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -216,12 +216,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.0"
+version = "0.35.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -265,7 +265,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.34.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -340,7 +340,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -357,7 +357,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -599,7 +599,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.10.4"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -613,7 +613,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.3-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.10.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -665,20 +665,24 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-capacity-publication"
-version = "0.14.1"
+version = "0.15.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core-storefront" },
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-resource-pools-contracts" },
+    { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-site-client" },
+    { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_capacity_publication-0.14.1-py3-none-any.whl" },
+    { path = "arkhai_kit_capacity_publication-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.5"
+version = "0.6.6"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -689,12 +693,12 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.5-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-contact-exchange"
-version = "0.6.3"
+version = "0.6.4"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -705,7 +709,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.3-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange-0.6.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -977,7 +981,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.10.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -988,7 +992,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1072,7 +1076,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.1"
+version = "0.15.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1102,7 +1106,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.1-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.15.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1169,7 +1173,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.33.0"
+version = "0.34.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1229,7 +1233,7 @@ dependencies = [
     { name = "websockets" },
 ]
 wheels = [
-    { path = "arkhai_vms_storefront-0.33.0-py3-none-any.whl" },
+    { path = "arkhai_vms_storefront-0.34.0-py3-none-any.whl" },
 ]
 
 [[package]]

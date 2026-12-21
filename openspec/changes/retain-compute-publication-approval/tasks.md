@@ -17,7 +17,7 @@ of sale", "Publication approvals are durable and idempotent", "An operator previ
 approves publication"). Touches `kit/capacity-publication` and, for the per-option
 classification both domains' hooks share, `kit/settlement-runtime`.
 
-- [ ] 1.1 Add the terms document's version and digest to the kit
+- [x] 1.1 Add the terms document's version and digest to the kit
   (`kit/capacity-publication/src/market_capacity_publication/approvals.py`):
   `TERMS_DOCUMENT_VERSION = 1`, a function adding `"terms_document": 1` to a domain's
   identity-and-terms mapping and digesting its RFC 8785 canonical JSON through
@@ -28,7 +28,12 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   `kit/capacity-publication/tests/unit/test_publication_gate.py`: key order and number
   encoding do not change a digest, a changed term does, and a digest of any other form
   fails the check.
-- [ ] 1.2 Add the kit's migration (`kit/capacity-publication/src/market_capacity_publication/migrations.py`),
+  - Done: `TermsDocument.of`, `terms_digest`, `is_terms_digest` and
+    `TERMS_DOCUMENT_VERSION` in `approvals.py`; `arkhai-kit-identity` added. Unit
+    (`test_publication_gate.py`, the digest tests): passed. `TermsDocument` also
+    computes the differing members of two documents generically, which the gate's
+    `awaiting_approval` entries report as `fields`, so the kit names no field.
+- [x] 1.2 Add the kit's migration (`kit/capacity-publication/src/market_capacity_publication/migrations.py`),
   one `Migration` creating `publication_approvals` and `publication_withdrawals` as D3
   shows them, for the VM and bare-metal chains to append (D3, as planning settled it);
   add `arkhai-kit-schema-migrations` to the kit's dependencies, as `kit/pool-overrides`
@@ -36,7 +41,11 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   `kit/capacity-publication/tests/integration/test_approval_store.py` that applies the
   migration to a fresh SQLite database and reads both tables' columns and keys; add
   `tests/integration` to the kit's `testpaths` in `kit/capacity-publication/pyproject.toml`.
-- [ ] 1.3 Implement the approval store in `approvals.py` over the storefront's SQLite
+  - Done: `PUBLICATION_APPROVALS` (ID `capacity_publication_approvals`) in
+    `migrations.py`; `arkhai-kit-schema-migrations` added, with `tests/integration` in
+    `testpaths`. Library integration (`test_approval_store.py`, the migration test):
+    passed.
+- [x] 1.3 Implement the approval store in `approvals.py` over the storefront's SQLite
   database: a key's current epoch (0 with no withdrawal row) and `closed` mark; raising
   the epoch, with or without the mark, committed in its own transaction before the
   caller's listing write (D3, as planning settled it); clearing the mark on reopen;
@@ -51,7 +60,15 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   epoch's row behind an old withdrawal, keeps one behind a recent withdrawal however old
   its `approved_at`, and keeps every current-epoch row and every withdrawal row; with no
   limit nothing is pruned.
-- [ ] 1.4 Implement the gate in `approvals.py`: the mode (`automatic`, `operator`), the
+  - Done: `SQLitePublicationApprovalStore`: the raise and the approval each in its
+    own `BEGIN IMMEDIATE` transaction, the mark's clear and the prune each a single
+    autocommitted statement, with an injected clock (`injected_time` by default, so
+    `arkhai-injected-time` is a dependency). Library integration
+    (`test_approval_store.py`): passed, every case the task names, the crash case as
+    a raise read back through a second store over the same file. The gate takes the
+    store through an `ApprovalStore` protocol, so its unit tests use an in-memory
+    double (`tests/unit/approval_doubles.py`).
+- [x] 1.4 Implement the gate in `approvals.py`: the mode (`automatic`, `operator`), the
   domain hook protocol D6 names — the identity-and-terms document of a candidate and of a
   listing's approved terms less its ruled-out options, with each approved option's
   classification and whether a mechanism is unknown or a registry whose authorities the
@@ -68,7 +85,18 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   store, one per row of D2's table and per D4 case: the ruled-out option beside an
   unknown one, a returning option needing a fresh approval at a digest approved before,
   the held change reporting no awaiting entry, and the decisions automatic mode makes.
-- [ ] 1.5 Route refused candidates through the gate in `RefusedCandidates`
+  - Done: `PublicationApprovalMode`, `CandidateTerms`, `ApprovedTerms` (with an
+    opaque `payload` the domain's narrowed write reads back), `PublicationApprovalHook`
+    (the refusal path's needs: `approved_terms`, `write_narrowed`) and
+    `PublicationGate` with `candidate`, `listing`, `reopened` and `prune`. The answers
+    are `APPLY`, `KEEP` (the approved terms: an open listing left as it is, a closed
+    one reopened at them), `NARROW`, `CLOSE` and `HOLD`; the gate records its
+    `awaiting_approval` and `hold` entries into the cycle's report itself. A `closed`
+    mark is cleared only by `gate.reopened(key)`, which the domain calls after its
+    reopen succeeds, so a failed reopen keeps the key closed. When a withdrawal is due
+    and the fresh digest is approved in the current epoch, the gate raises the epoch
+    and answers `APPLY`. Unit (`test_publication_gate.py`, 35 tests): passed.
+- [x] 1.5 Route refused candidates through the gate in `RefusedCandidates`
   (`kit/capacity-publication/src/market_capacity_publication/cycle.py`): in operator
   mode a refused candidate whose listing's approved terms keep an option is narrowed, one
   with none left closes with the epoch raised and marked, and one with an unknown
@@ -79,7 +107,23 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   others are. Verify with unit tests in `kit/capacity-publication/tests/unit/test_cycle.py`:
   each refusal outcome in each mode, a preview recording no write and no epoch, and an
   awaiting entry appearing in and clearing from a site's derivation.
-- [ ] 1.6 Add the approve and list route service, its contract and its typed client, on
+  - Done: `RefusedCandidates` takes `gate` and `approval`; in operator mode a
+    `NoSettlementOption` whose candidate has an open listing goes through
+    `gate.listing(..., fresh=None)`. `NARROW` writes through the hook and returns the
+    refusal as a string, which core's runner records as a failed candidate without
+    closing; `CLOSE` returns a configuration-ruled-out `NoSettlementOption`, which the
+    runner answers by calling `close_candidate_listing`, as today. A hook or store
+    failure holds the listing as `publication_approval_unreadable`, and a failed
+    narrowed write is reported after the committed raise. `SiteDerivationLog` and
+    `site_derivations` carry `awaiting_approval` beside the other three lists, which
+    adds that key to every site's `publication_derivation` in status. Unit
+    (`test_cycle.py`): passed; the tests call `refuse` and `close_candidate_listing`
+    as the runner would, with no runner, and check what each returns. The existing
+    derivation tests' expected shapes, and the two storefronts' status assertions
+    (`domains/vms/storefront/tests/integration/test_publication_loop.py`,
+    `domains/bare_metal/storefront/tests/test_http_system.py`), are given the new
+    list in this section, since its pin moves reach them.
+- [x] 1.6 Add the approve and list route service, its contract and its typed client, on
   the pool-override kit's pattern (`kit/pool-overrides/src/market_pool_overrides/`):
   `approval_contract.py` (paths, signed operations, resources),
   `approval_routes.py` (framework-free, over a derivation hook returning, per configured
@@ -96,7 +140,18 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   and a failed site as failed (D10; 09 F3, 18 F1, 36 F2). Verify with unit tests in
   `kit/capacity-publication/tests/unit/test_approval_routes.py`, one per outcome, each
   refusal recording nothing, and the client's requests checked against the contract.
-- [ ] 1.7 Add the per-option classification both domains' hooks share to
+  - Done: `approval_contract.py` (path `/api/v1/admin/publication-approvals`; `POST`
+    `admin_approve_publication`, exact retry `recorded`, resource the percent-encoded
+    key; `GET` `admin_list_publication_approvals`, `rerun`, no resource; the pydantic
+    wire models, so `pydantic` is a declared dependency), `approval_routes.py`
+    (`PublicationApprovalRouteService` over an `ApprovalDerivationHook` returning
+    `SiteApprovalDerivation`s of `DerivedKey`s; HTTP 404, 503, 422 and 409 for the four
+    codes) and `approval_client.py`. The digest's form is checked before deriving.
+    The service takes the record through an `ApprovalRecordStore` protocol. Unit
+    (`test_approval_routes.py`): passed; the client's requests are checked against
+    the contract's binding over a recording transport, and the client against a
+    real route is application integration in sections 3 and 5.
+- [x] 1.7 Add the per-option classification both domains' hooks share to
   `kit/settlement-runtime/src/market_settlement_runtime/option_classification.py`: an
   approved option's mechanism is ruled out when not composed, configured or enabled, or
   unready with any blocker but a reachability one; unknown when unready with
@@ -108,13 +163,46 @@ classification both domains' hooks share, `kit/settlement-runtime`.
   `kit/settlement-runtime/tests/unit/test_option_classification.py`: each mechanism state,
   a configuration blocker beside a reachability one, and a rate option whose treatment
   the declaration no longer services ruled out while its mechanism is ready or unknown.
-- [ ] 1.8 Verification point: `make -C kit/capacity-publication test` and
+  - Done: `classify_option`, `classify_options` and `mechanism_standing`; a check is
+    any callable raising `ValueError`, as `RateServicing.require_option` does. Unit
+    (`test_option_classification.py`): passed.
+- [x] 1.8 Verification point: `make -C kit/capacity-publication test` and
   `make -C kit/settlement-runtime test` pass (unit, and library integration for the
   store and migration), and `change-workflow run pre-commit` reports no failure,
   `make check-packaging` and `make check-architecture` among its functional checks.
   End-to-end: none exercises the kit alone; the end-to-end lanes run the default
   `automatic` mode, whose behaviour sections 2 and 4 keep, and none is owed for this
   section.
+  - Done: `make -C kit/capacity-publication test` (unit and library integration,
+    217 passed) and `make -C kit/settlement-runtime test` (unit, 331 passed).
+    `change-workflow run pre-commit --base origin/dev` ran every hook: the relock,
+    `check-packaging` and every suite passed but for
+    `scripts/tests/test_publish_matrix.py`, whose published-package table
+    (`docs/guidance/repository/published-packages.md`) is now given the kit's three
+    new internal dependencies; the history-wording check's two findings are
+    reworded. Both then pass when run alone (`make test-release-tooling
+    TESTS=scripts/tests/test_publish_matrix.py`, `make check-history-wording`), and
+    `make check-repository` passes every check but citations. Two failures are
+    environmental: `make check-citations` runs `scripts/check_citations.py` under
+    `/bin/sh` (run directly, `python3 scripts/check_citations.py
+    retain-compute-publication-approval --base origin/dev`, every citation
+    resolves), and `scripts/openspec validate --strict` cannot write the read-only
+    bun cache in this sandbox. End-to-end scenarios: confirmed, none.
+  - Outside the plan: the bumped kits are pinned exactly (`==`) by their dependents,
+    so this section moves those pins and patch-bumps each dependent whose shipped
+    pins moved (`arkhai-core-buyer`, `arkhai-vms-buyer`, `arkhai-bare-metal-buyer`,
+    `arkhai-kit-config`, `arkhai-kit-arkhai-payments`, `arkhai-kit-contact-exchange`,
+    `arkhai-apicredits-storefront`), and takes the VM and bare-metal storefronts'
+    minor bumps their later sections need (0.34.0, 0.35.0); the provisioning
+    service's pin is in its dev group and takes no bump.
+  - Handoff to sections 2 and 4: a domain builds `CandidateTerms` and `ApprovedTerms`
+    itself and calls `PublicationGate.candidate` before persisting a new candidate
+    and `PublicationGate.listing` after its comparison, then acts on the
+    `GateAction`: `KEEP` on a closed listing is the reopen at stored terms, `NARROW`
+    writes `decision.terms` (its `payload` is the domain's own), and after any reopen
+    of a key the domain awaits `gate.reopened(key)`. The refusal path needs only the
+    `gate` and an `approval` hook passed to `RefusedCandidates`. The full pre-commit
+    run takes about an hour, almost all of it `make test`.
 
 ## 2. The VM storefront's configuration, persistence and gated cycle
 

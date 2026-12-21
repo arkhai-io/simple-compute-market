@@ -126,12 +126,16 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-capacity-publication"
-version = "0.14.1"
+version = "0.15.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-core-storefront" },
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-resource-pools-contracts" },
+    { name = "arkhai-kit-schema-migrations" },
     { name = "arkhai-kit-site-client" },
+    { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
@@ -143,8 +147,12 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-core-storefront", specifier = "==0.22.0" },
+    { name = "arkhai-injected-time", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-identity", specifier = "==0.9.0" },
     { name = "arkhai-kit-resource-pools-contracts", specifier = ">=0.6.0" },
+    { name = "arkhai-kit-schema-migrations", specifier = ">=0.1.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
+    { name = "pydantic", specifier = ">=2.7" },
 ]
 
 [package.metadata.requires-dev]
@@ -155,7 +163,7 @@ dev = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.5"
+version = "0.6.6"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -166,7 +174,7 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.5-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -236,7 +244,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.10.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -247,7 +255,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]
