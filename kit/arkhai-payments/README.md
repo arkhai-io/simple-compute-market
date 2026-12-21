@@ -93,8 +93,12 @@ transaction = PaymentApproval(config, payer_account).approve(
 )
 ```
 
-Approval retries send the identical mandate and therefore retain the same
-transaction identity. Against a local service that takes the caller's account
+An approval is prepared once, as the exact request for the configured payments
+service, under the operation key `approve-<transaction_id>`. `approve` hands it to
+a `record` callback before the first send, and every send, a retry within the
+call included, sends those bytes again. `resend` sends a recorded request to the
+service it was prepared for, and refuses before sending when the configured
+service origin, identity or mode differs. Against a local service that takes the caller's account
 from a header, use the explicit `development_account` authentication option; it
 sends `X-Account-ID` in place of a credential, and only a service that admits
 header identity accepts it.

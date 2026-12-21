@@ -20,12 +20,20 @@ from market_arkhai_payments.agreement import (
     mandate_policy_for_agreement,
     selected_payment_option,
 )
-from market_arkhai_payments.buyer import ConfirmPayment, PaymentApproval
-from market_arkhai_payments.client import PaymentsClient
+from market_arkhai_payments.buyer import ConfirmPayment, PaymentApproval, RecordApproval
+from market_arkhai_payments.client import (
+    PaymentsClient,
+    PreparedApproval,
+    ServiceAuthority,
+    approval_key,
+    prepare_approval,
+)
 from market_arkhai_payments.errors import (
     MandatePolicyError,
     PaymentApprovalDeclined, PaymentApprovalInsufficientFunds,
     PaymentsAPIError,
+    PaymentsApprovalKeyConflict,
+    PaymentsAuthorityMismatch,
     PaymentsBlocked,
     PaymentsError,
     PaymentsFeeQuoteUnavailable,
@@ -208,4 +216,11 @@ __all__ = [
     "transaction_id",
     "verify_fee_quote",
     "verify_receipt",
+    "PaymentsApprovalKeyConflict",
+    "PaymentsAuthorityMismatch",
+    "PreparedApproval",
+    "RecordApproval",
+    "ServiceAuthority",
+    "approval_key",
+    "prepare_approval",
 ]

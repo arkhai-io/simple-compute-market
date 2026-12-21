@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+#: The service's refusal of an operation key it already holds for another request.
+KEY_REUSED_CODE = "request_id_reused"
+
 
 class PaymentsError(Exception):
     """Base class for errors safe to handle at a payments boundary."""
@@ -29,6 +32,41 @@ class PaymentApprovalInsufficientFunds(PaymentsAPIError):
     def __str__(self) -> str:
         return ("payment approval refused (insufficient_funds): payer balance cannot cover "
                 "the initial reservation; fund the payer account and retry approval")
+
+
+class PaymentsApprovalKeyConflict(PaymentsAPIError):
+    """The service holds this approval's operation key for another request.
+
+    A prepared request is sent unchanged under its key, so the service should
+    never meet this; it is reported and never answered by sending under another
+    key, which would start a second operation.
+    """
+
+    def __init__(self, operation_key: str, status_code: int = 409) -> None:
+        self.operation_key = operation_key
+        super().__init__(status_code, KEY_REUSED_CODE)
+
+    def __str__(self) -> str:
+        return (f"payment approval refused ({KEY_REUSED_CODE}): the payments service holds "
+                f"operation key {self.operation_key} for another request; nothing was re-sent")
+
+
+class PaymentsAuthorityMismatch(PaymentsError):
+    """An approval prepared for one payments service was about to go to another.
+
+    Raised before anything is sent: the recorded key is known only to the
+    service the request was prepared for. Restoring the configuration that names
+    ``recorded`` and resuming recovers the original operation.
+    """
+
+    def __init__(self, recorded: str, configured: str) -> None:
+        self.recorded = recorded
+        self.configured = configured
+        super().__init__(
+            f"the approval was prepared for payments service {recorded}, but the configured "
+            f"service is {configured}; nothing was sent. Restore the configuration naming "
+            f"{recorded} and resume"
+        )
 
 
 class PaymentsTransportError(PaymentsError):

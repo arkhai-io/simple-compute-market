@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from market_arkhai_payments import (
@@ -9,7 +11,12 @@ from market_arkhai_payments import (
     PaymentApproval,
     PaymentApprovalDeclined,
     PaymentSettlementData,
+    PaymentsApprovalKeyConflict,
+    PaymentsAuthorityMismatch,
+    PaymentsTransportError,
+    PreparedApproval,
     ReceiptVerificationError,
+    ServiceAuthority,
     derive_mandate,
     mandate_policy_for_agreement,
     transaction_id,
@@ -51,7 +58,7 @@ def test_attachment_follows_only_the_buyer_policy(attach, deposit):
     fake = FakePaymentsClient(signer=SERVICE)
     terms = agreement(deposit=deposit)
     _approval(fake, attach_agreement=attach).approve(agreement_bytes(terms), _seller_data(terms))
-    assert fake.calls[0] == ("approve", attach)
+    assert [call for call in fake.calls if call[0] == "approve"] == [("approve", attach)]
 
 
 def test_a_seller_transaction_id_for_another_mandate_is_refused():
@@ -145,3 +152,114 @@ def test_an_approval_receipt_from_another_key_is_refused():
     terms = agreement()
     with pytest.raises(ReceiptVerificationError):
         _approval(fake).approve(agreement_bytes(terms), _seller_data(terms))
+
+
+def _recorded_approval(fake, terms, **overrides):
+    """Approve once, returning the prepared request as the caller recorded it."""
+
+    recorded: list[PreparedApproval] = []
+
+    def record(prepared):
+        # The record happens before anything reaches the service.
+        assert fake.count("send_prepared") == 0
+        recorded.append(prepared)
+
+    _approval(fake, **overrides).approve(agreement_bytes(terms), _seller_data(terms), record=record)
+    assert len(recorded) == 1
+    return recorded[0]
+
+
+def test_the_request_is_recorded_before_its_first_send_and_sent_as_recorded():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    data = _seller_data(terms)
+    assert prepared.operation_key == f"approve-{data['transaction_id']}"
+    assert prepared.authority == ServiceAuthority(
+        origin="http://127.0.0.1:9", service_identity=SERVICE.identity, livemode=False,
+    )
+    assert fake.operations[prepared.operation_key][0] == prepared.body
+    assert json.loads(prepared.body)["mandate"] == data["mandate"]
+
+
+def test_a_lost_answer_is_retried_with_the_same_request_and_one_operation():
+    fake = FakePaymentsClient(signer=SERVICE)
+    fake.lose_approval_responses = 1
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    assert fake.calls.count(("send_prepared", prepared.operation_key)) == 2
+    assert fake.count("approve") == 1
+    assert list(fake.operations) == [prepared.operation_key]
+
+
+def test_answers_lost_past_the_bound_raise_with_one_operation():
+    fake = FakePaymentsClient(signer=SERVICE)
+    fake.lose_approval_responses = 10
+    terms = agreement()
+    with pytest.raises(PaymentsTransportError):
+        _approval(fake).approve(agreement_bytes(terms), _seller_data(terms))
+    assert fake.count("send_prepared") == 3
+    assert fake.count("approve") == 1
+
+
+def test_a_resend_sends_the_recorded_request_after_the_attachment_policy_changed():
+    fake = FakePaymentsClient(signer=SERVICE)
+    fake.lose_approval_responses = 3
+    terms = agreement()
+    recorded: list[PreparedApproval] = []
+    with pytest.raises(PaymentsTransportError):
+        _approval(fake, attach_agreement=False).approve(
+            agreement_bytes(terms), _seller_data(terms), record=recorded.append,
+        )
+    restored = PreparedApproval.from_wire(json.loads(json.dumps(recorded[0].to_wire())))
+    txid = _approval(fake, attach_agreement=True).resend(
+        restored, agreement_bytes(terms), _seller_data(terms),
+    )
+    assert txid == _seller_data(terms)["transaction_id"]
+    assert fake.sent_bodies[-1] == recorded[0].body
+    assert "attachments" not in json.loads(fake.sent_bodies[-1])
+    assert fake.count("approve") == 1
+    assert fake.attachments == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"service_url": "http://127.0.0.2:9"}, {"service_identity": IMPOSTOR.identity},
+     {"livemode": True}],
+    ids=["origin", "identity", "mode"],
+)
+def test_a_resend_to_another_authority_sends_nothing(change):
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    fake.calls.clear()
+    with pytest.raises(PaymentsAuthorityMismatch) as refused:
+        _approval(fake, **change).resend(prepared, agreement_bytes(terms), _seller_data(terms))
+    assert refused.value.recorded == prepared.authority.describe()
+    assert "http://127.0.0.1:9" in str(refused.value)
+    assert fake.calls == [] and fake.owners == [BUYER]
+
+
+def test_a_resend_of_a_request_for_another_mandate_sends_nothing():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms, other = agreement(), agreement(amount="20000")
+    prepared = _recorded_approval(fake, other)
+    fake.calls.clear()
+    with pytest.raises(MandatePolicyError):
+        _approval(fake).resend(prepared, agreement_bytes(terms), _seller_data(terms))
+    assert fake.calls == []
+
+
+def test_another_body_under_a_recorded_key_is_refused_as_a_conflict():
+    fake = FakePaymentsClient(signer=SERVICE)
+    terms = agreement()
+    prepared = _recorded_approval(fake, terms)
+    altered = PreparedApproval(
+        operation_key=prepared.operation_key,
+        body=json.dumps(json.loads(prepared.body)).encode(),
+        authority=prepared.authority,
+    )
+    assert altered.body != prepared.body
+    with pytest.raises(PaymentsApprovalKeyConflict):
+        _approval(fake).resend(altered, agreement_bytes(terms), _seller_data(terms))
+    assert fake.count("approve") == 1

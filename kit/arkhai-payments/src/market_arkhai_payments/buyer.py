@@ -3,6 +3,11 @@
 The buyer re-derives the mandate from the exact accepted Agreement bytes under its
 own trusted policy and approves only an identical one. It never deposits the
 Agreement on the seller's behalf; attachment at approval is the buyer's own policy.
+
+An approval is prepared once, as the exact request for the configured payments
+service, and handed to the caller to record before it is first sent. Every send,
+a retry or a resume included, sends that recorded request, so the service
+answers from one operation.
 """
 
 from __future__ import annotations
@@ -23,10 +28,13 @@ from market_arkhai_payments.agreement import (
     mandate_policy_for_agreement,
     selected_payment_option,
 )
+from market_arkhai_payments.client import (
+    PaymentsClient, PreparedApproval, ServiceAuthority, prepare_approval, service_origin,
+)
 from market_arkhai_payments.errors import (
     MandatePolicyError,
     PaymentApprovalDeclined, PaymentApprovalInsufficientFunds, PaymentsAPIError,
-    ReceiptVerificationError,
+    PaymentsAuthorityMismatch, PaymentsTransportError, ReceiptVerificationError,
 )
 from market_arkhai_payments.mandates import SUPPORTED_PARTIAL_PERIODS, check
 from market_arkhai_payments.models import AccountId, Mandate
@@ -40,6 +48,12 @@ from market_arkhai_payments.settlement_config import (
 )
 
 ConfirmPayment = Callable[[Mandate, str], bool]
+#: Called with the prepared request before its first send; a caller records it
+#: there, so a resume can send it again.
+RecordApproval = Callable[[PreparedApproval], None]
+#: Sends of one prepared request within one call, the first included, while the
+#: service's answer is unknown.
+APPROVAL_SEND_ATTEMPTS = 3
 
 
 def approvable_terms(context: TermContext) -> TermContext:
@@ -118,34 +132,100 @@ class PaymentApproval:
                 raise MandatePolicyError("; ".join(default_buyer_refusal(term) for term in refused))
         return agreement, data
 
+    @property
+    def authority(self) -> ServiceAuthority:
+        """The configured payments service: its origin, its identity and its mode."""
+
+        if self.config.service_url is None:
+            raise ArkhaiPaymentsConfigurationError("payments service_url is not configured")
+        return ServiceAuthority(
+            origin=service_origin(self.config.service_url),
+            service_identity=self.config.service_identity,
+            livemode=self.config.livemode,
+        )
+
     def approve(
         self,
         agreement_bytes: bytes | str,
         settlement_data: Any,
         *,
         confirm: ConfirmPayment | None = None,
+        record: RecordApproval | None = None,
         timeout: float = 300.0,
         interval: float = 1.0,
     ) -> str:
-        """Approve an identical mandate, then wait for its verified receipt; return its ID."""
+        """Approve an identical mandate, then wait for its verified receipt; return its ID.
+
+        The request is prepared for the configured service and given to
+        ``record`` before the first send; a send whose answer is lost is retried
+        with that same request.
+        """
 
         agreement, data = self.check(agreement_bytes, settlement_data)
         if confirm is not None and not confirm(data.mandate, data.transaction_id):
             raise PaymentApprovalDeclined("buyer declined payment approval")
-        assert self.config.service_identity is not None
         attachment = agreement if self.config.attach_agreement else None
+        prepared = prepare_approval(data.mandate, agreement=attachment, authority=self.authority)
+        if record is not None:
+            record(prepared)
         with self._client_for_owner(self.payer_account) as client:
+            return self._send(client, prepared, agreement, data, timeout=timeout, interval=interval)
+
+    def resend(
+        self,
+        prepared: PreparedApproval,
+        agreement_bytes: bytes | str,
+        settlement_data: Any,
+        *,
+        timeout: float = 300.0,
+        interval: float = 1.0,
+    ) -> str:
+        """Send a recorded approval request again, exactly, to the service it was prepared for.
+
+        Nothing is rebuilt or re-derived under the current configuration: the
+        service answers from the original operation. A configured service other
+        than the recorded one is refused before anything is sent. The receipt and
+        snapshot are verified against the settlement data the run accepted.
+        """
+
+        if prepared.authority != self.authority:
+            raise PaymentsAuthorityMismatch(prepared.authority.describe(), self.authority.describe())
+        agreement = agreement_from_bytes(agreement_bytes)
+        data = PaymentSettlementData.parse(settlement_data)
+        if (
+            prepared.transaction_id != data.transaction_id
+            or prepared.request.mandate != data.mandate
+        ):
+            raise MandatePolicyError("the recorded approval request is not for the accepted mandate")
+        with self._client_for_owner(self.payer_account) as client:
+            return self._send(client, prepared, agreement, data, timeout=timeout, interval=interval)
+
+    def _send(
+        self,
+        client: PaymentsClient,
+        prepared: PreparedApproval,
+        agreement: Mapping[str, Any],
+        data: PaymentSettlementData,
+        *,
+        timeout: float,
+        interval: float,
+    ) -> str:
+        for attempt in range(1, APPROVAL_SEND_ATTEMPTS + 1):
             try:
-                approved = client.approve(data.mandate, agreement=attachment)
+                approved = client.send_prepared(prepared)
+                break
+            except PaymentsTransportError:
+                if attempt == APPROVAL_SEND_ATTEMPTS:
+                    raise
             except PaymentsAPIError as exc:
                 if exc.status_code == 409 and exc.code == "insufficient_funds":
                     raise PaymentApprovalInsufficientFunds() from exc
                 raise
-            self._require_proof(approved, agreement, data, "approval")
-            snapshot = client.poll(data.transaction_id, timeout=timeout, interval=interval)
+        self._require_proof(approved, agreement, data, "approval")
+        snapshot = client.poll(data.transaction_id, timeout=timeout, interval=interval)
         if not verify_snapshot(
             snapshot, self.config.receipt_trust, mandate=data.mandate,
-            agreement_json=agreement, livemode=self.config.livemode,
+            agreement_json=dict(agreement), livemode=self.config.livemode,
         ):
             raise ReceiptVerificationError("payments transaction receipt/snapshot does not prove the accepted Agreement")
         return data.transaction_id
@@ -170,4 +250,4 @@ class PaymentApproval:
             )
 
 
-__all__ = ["ConfirmPayment", "PaymentApproval"]
+__all__ = ["APPROVAL_SEND_ATTEMPTS", "ConfirmPayment", "PaymentApproval", "RecordApproval"]

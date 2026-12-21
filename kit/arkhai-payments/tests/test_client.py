@@ -265,3 +265,4 @@ def test_deposit_accepts_duplicate_matching_attachments_without_posting():
         PaymentsOptionParams.model_validate(option(deposit=True).settlement_params),
     )
     assert stored is not None and methods == ["GET"]
+

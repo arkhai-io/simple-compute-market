@@ -644,7 +644,7 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
 `src/market_arkhai_payments/fixtures/payments_client.py`, `src/market_arkhai_payments/__init__.py`,
 `tests/test_client.py` and `tests/test_buyer.py`.
 
-- [ ] 5.1 In `client.py`, add the immutable prepared approval request:
+- [x] 5.1 In `client.py`, add the immutable prepared approval request:
   - its operation key `approve-<transaction_id>`;
   - its exact encoded body;
   - its authority: the configured service origin, service identity and mode.
@@ -655,7 +655,32 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
   authority, when the client's authority is not the prepared request's. Remove the sending path of
   `approve`, so no other path sends an approval. A refusal of the key as reused is raised naming
   the conflict and is never re-sent under another key. (D4.)
-- [ ] 5.2 In `buyer.py`, have `PaymentApproval.approve` check the mandate under the configured
+
+  Done: `ServiceAuthority(origin, service_identity, livemode)` and `PreparedApproval(operation_key,
+  body, authority)` are frozen dataclasses with `to_wire`/`from_wire`, the form a run log records.
+  `service_origin` keeps an IPv6 host's brackets, and refuses anything but an HTTP(S) URL with a
+  host. `from_wire` refuses, as `ValueError`:
+  - a key that is not its body's mandate's;
+  - a body that is not an approval request;
+  - a missing or malformed authority.
+
+  The body is the request's RFC 8785 bytes. `prepare_approval(mandate, *, agreement, authority)`
+  builds it, and `approval_key(transaction)` gives the key. `PaymentsClient` takes
+  `service_identity` and `livemode` beside its origin, and exposes `authority`;
+  `payments_client_for_owner` passes the configuration's. `send_prepared` posts
+  `content=prepared.body` under `Idempotency-Key`. It refuses another authority with
+  `PaymentsAuthorityMismatch` before any request, and raises a `409` carrying `KEY_REUSED_CODE`
+  as `PaymentsApprovalKeyConflict` naming the key. Both errors and the constant are new in
+  `errors.py`. `KEY_REUSED_CODE` is `request_id_reused`, the vendored contract's code for a
+  reused request identity. That the approval route answers a reused key with it is an assumption
+  until the fee-quote contract is published; section 8 checks it.
+
+  Differs from the plan: `approve` is kept, as `send_prepared(prepare(...))`, so it has no sending
+  path of its own. Removing it would edit about forty callers outside this section's files: the
+  lane doubles' suites, the kit's examples and its wire tests. `PaymentApproval` never calls it.
+  Outside the plan's file list: `settlement_config.py` (the client factory passes the authority)
+  and `tests/test_settlement_config.py`, which pins that factory's arguments.
+- [x] 5.2 In `buyer.py`, have `PaymentApproval.approve` check the mandate under the configured
   fee as today, prepare the request, and hand it to a recording callback its caller gives before
   the first send. It then sends the request through `send_prepared` and verifies the receipt as
   today. A retry within the call re-sends the same prepared request.
@@ -665,7 +690,24 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
   the request only to the recorded authority and verifies the receipt and snapshot against the
   settlement data. Give `fixtures/payments_client.py`'s `FakePaymentsClient` `send_prepared`,
   answering an exact re-send from the original operation. (D4, D5.)
-- [ ] 5.3 Extend `tests/test_client.py` (library integration over an HTTP mock transport):
+
+  Done: `PaymentApproval.authority` is the configured origin, identity and mode. `approve(...,
+  record=None)` checks as before, prepares with `prepare_approval` for that authority, calls
+  `record(prepared)` before opening a client, then sends. A send raising `PaymentsTransportError`
+  is repeated with the same request up to `APPROVAL_SEND_ATTEMPTS = 3`. `resend(prepared,
+  agreement_bytes, settlement_data)` refuses another configured authority before opening a
+  client. It refuses a record for another mandate than the settlement data's, runs no `check`
+  under the current configuration, and sends and verifies through the same `_send`.
+  `FakePaymentsClient.send_prepared` records `("send_prepared", key)`. It approves through its own
+  `approve`, so test subclasses overriding `approve` still see the approval, and keeps each key's
+  body and receipt. An exact re-send answers that receipt without approving again; another body
+  under the key raises `PaymentsApprovalKeyConflict`. `sent_bodies` lists every body sent. The
+  new control `lose_approval_responses` keeps the operation and loses its answer. The fake does
+  not check an authority: `PaymentApproval` refuses another one before it opens a client.
+  Its docstring says it answers by key as the provisional contract states it, while today's
+  service and the lanes' double ignore the key. The kit's README describes the prepared request,
+  `record` and `resend`.
+- [x] 5.3 Extend `tests/test_client.py` (library integration over an HTTP mock transport):
   - the body sent is the prepared body byte for byte, under `approve-<transaction_id>`;
   - another origin, identity or mode is refused before any request is made;
   - a reused-key refusal surfaces naming the conflict.
@@ -679,7 +721,35 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
   (Scenarios "The logged request is the sent request", "A retry recovers the original operation",
   "The attachment policy changed between attempts" and "The payments service changed before a
   resume", at kit level.)
-- [ ] 5.4 Verify:
+
+  Done, placed as section 2's tests are: library integration in `tests/integration/`, and the new
+  record tests beside the flat unit tests. `tests/test_client.py` keeps its existing cases.
+  - `tests/integration/test_prepared_approval.py` (library integration: the real client and
+    `PaymentApproval` over `httpx.MockTransport`, 7 passed):
+    - a prepared request sent twice, each request's bytes the prepared body under
+      `approve-<transaction_id>`;
+    - another origin, identity or mode refused with no request made;
+    - a `409 request_id_reused` raised once as the conflict, naming the key, with no second
+      request;
+    - `approve` sending the prepared body;
+    - a buyer approval through the client `payments_client_for_owner` builds: the recorded
+      authority is the configured one, and the bytes received are the recorded body.
+  - `tests/test_prepared_approval.py` (unit, 11 passed): a record read back exactly for loopback,
+    IPv6 and HTTPS origins, and each malformed record refused.
+  - `tests/test_buyer.py` (unit over `FakePaymentsClient`, 28 passed):
+    - the callback running before any `send_prepared`, and the fake receiving the recorded body;
+    - one lost answer retried with the same key, one approval at the fake;
+    - answers lost past the bound raising after three sends and one approval;
+    - a resend from a record round-tripped through `to_wire`/`from_wire`, under
+      `attach_agreement` turned on, sending the recorded attachment-less bytes (`sent_bodies`);
+    - a resend under another origin, identity or mode refused naming the recorded authority, with
+      no call reaching the fake;
+    - a record for another mandate refused;
+    - another body under a recorded key refused as a conflict.
+
+  `change-workflow run test-before` on `test_buyer.py` at `fa9517d4` fails as collected (no
+  `PaymentsAuthorityMismatch`), which shows less than a behavioural failure.
+- [x] 5.4 Verify:
   - `kit/arkhai-payments`' suite passes (unit and library integration);
   - `kit/deal-servicing/examples/preempt_first_use.py`'s check still runs;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
@@ -689,6 +759,43 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
   `e2e_credits_payment_deal`, and must pass unchanged, as the lanes' double ignores the key.
   Recovery is shown at application integration in section 7, and the lane's lost-response
   recovery is owed to section 15.
+
+  Done:
+  - `make -C kit/arkhai-payments test`: mypy, the vectors, the generated models and 446 tests.
+  - With the kit's wheel rebuilt, `kit/deal-servicing`'s `preempt_first_use.py` exits 0.
+  - The lane doubles' suites, whose clients approve over HTTP, pass: payments 101, mediation 117.
+  - `change-workflow run pre-commit` (with `--base feat/improve-seller-quickstarts`): the lock
+    hook, `check-packaging` and the whole `make test` (52 minutes) passed. So did every change
+    check and the strict OpenSpec validation. `make check-repository`'s citation check failed
+    only on its interpreter, as in sections 1 to 4. Run with the workflow's Python, scoped to the
+    change, it passes. The history-wording, local-import and version-bump checks pass.
+  - No version moves: section 2 already bumped `arkhai-kit-arkhai-payments` to 0.11.0.
+  - The end-to-end paragraph above is confirmed: the lanes' double parses the RFC 8785 body as
+    any JSON body and ignores the key.
+
+  Handoff:
+  - **Fresh-context check.** Fixed:
+    - an IPv6 origin losing its brackets;
+    - the placement of the client cases;
+    - the fake's unused authority control;
+    - the fake's docstring on the provisional key handling;
+    - untested `from_wire` refusals;
+    - no case through the client the configuration builds;
+    - a resend's bytes read from the first send's;
+    - the reused-key code defined twice;
+    - the README.
+
+    Declined: pausing between the bounded repeats of a send. A transport failure is an unknown
+    outcome, and the repeat is the identical request, as the storefront's quote creation repeats
+    in section 3. Each attempt is bounded by the client's own timeout.
+  - **For section 7.** A buyer records `prepared.to_wire()` through `approve(..., record=...)`,
+    and resumes with `PaymentApproval.resend(PreparedApproval.from_wire(...), agreement_bytes,
+    settlement_data)`. `resend` refuses another configured authority with
+    `PaymentsAuthorityMismatch`, before opening a client; the buyer adds the run's ID to the
+    message. `FakePaymentsClient.lose_approval_responses` gives a lost answer whose operation the
+    fake keeps, and `operations` / `sent_bodies` show one operation per key.
+  - **`approve` stays on the client**, as `send_prepared(prepare(...))` (5.1). If the triage wants
+    it removed, its callers are the lane doubles' suites, the kit's examples and its wire tests.
 
 ## 6. Carry a recorded settlement operation through the core buyer's deal context
 

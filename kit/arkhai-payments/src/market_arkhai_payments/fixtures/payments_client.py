@@ -4,19 +4,28 @@ Integration tests inject it through a stage's or approval's ``client_for_owner``
 factory, so everything above the HTTP boundary runs for real. One instance plays
 the whole service for a test: it serves at most one receipt, records every call,
 and can simulate an unreachable service or a service error code.
+
+A prepared approval is answered by its operation key, as the fee-quote
+contract's provisional statement of keyed approval has the service do: the
+first send approves, an exact re-send under the same key answers from that
+original operation without approving again, and another body under the key is
+refused. Today's payments service, and the lanes' double, ignore the key.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from typing import Any
 
 from market_identity import Ed25519Signer, Signer
 
 from market_arkhai_payments.canonical import jcs_bytes, wire_json
+from market_arkhai_payments.client import PreparedApproval
 from market_arkhai_payments.errors import (
     PaymentsAPIError,
+    PaymentsApprovalKeyConflict,
     PaymentsProtocolError,
     PaymentsTransportError,
 )
@@ -60,6 +69,12 @@ class FakePaymentsClient:
         self.reverse_error: str | None = None
         self.read_error: tuple[int, str] | None = None
         self.reversed = False
+        # Approvals whose operation was recorded and whose answer is then lost.
+        self.lose_approval_responses = 0
+        # Each operation key's prepared body and the receipt it was answered with.
+        self.operations: dict[str, tuple[bytes, SignedReceipt]] = {}
+        # The body of every prepared approval sent, in order.
+        self.sent_bodies: list[bytes] = []
         self.engine = PaymentsAuthority(
             signer=signer or _FIXTURE_SIGNER, clock=lambda: self.observed_at,
             livemode=livemode,
@@ -118,6 +133,28 @@ class FakePaymentsClient:
             self._store_attachment(agreement)
         assert self.receipt is not None
         return self.receipt
+
+    def send_prepared(self, prepared: PreparedApproval) -> SignedReceipt:
+        self.calls.append(("send_prepared", prepared.operation_key))
+        self._require_available()
+        self.sent_bodies.append(prepared.body)
+        original = self.operations.get(prepared.operation_key)
+        if original is not None:
+            body, receipt = original
+            if body != prepared.body:
+                raise PaymentsApprovalKeyConflict(prepared.operation_key)
+        else:
+            request = json.loads(prepared.body)
+            attachments = request.get("attachments") or []
+            receipt = self.approve(
+                request["mandate"],
+                agreement=attachments[0]["content"] if attachments else None,
+            )
+            self.operations[prepared.operation_key] = (prepared.body, receipt)
+        if self.lose_approval_responses:
+            self.lose_approval_responses -= 1
+            raise PaymentsTransportError("payments service request failed")
+        return receipt
 
     def get_transaction(self, transaction: str) -> SignedTransactionSnapshot:
         self.calls.append(("get_transaction", transaction))

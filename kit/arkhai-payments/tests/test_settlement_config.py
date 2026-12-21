@@ -434,6 +434,8 @@ def test_owner_client_provider_uses_configured_key_or_development_account(
         "transport": None,
         "ca_bundle": None,
         "api_key": "owner-scoped-key",
+        "service_identity": Ed25519Signer(bytes(range(32))).identity,
+        "livemode": False,
     }
 
     dev_config = _config(
@@ -447,6 +449,8 @@ def test_owner_client_provider_uses_configured_key_or_development_account(
         "transport": None,
         "ca_bundle": None,
         "development_account": BUYER,
+        "service_identity": Ed25519Signer(bytes(range(32))).identity,
+        "livemode": False,
     }
     stated = payments_client_for_owner(
         _config(api_key_env=None, api_key=OVERLAY_KEY, ca_bundle_path="/run/ca/lane-ca.pem"),
@@ -458,6 +462,8 @@ def test_owner_client_provider_uses_configured_key_or_development_account(
         "transport": None,
         "ca_bundle": "/run/ca/lane-ca.pem",
         "api_key": OVERLAY_KEY,
+        "service_identity": Ed25519Signer(bytes(range(32))).identity,
+        "livemode": False,
     }
     assert calls == [
         ("https://payments.example", prod),

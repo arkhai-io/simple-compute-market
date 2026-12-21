@@ -8,14 +8,19 @@ import re
 import ssl
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import httpx
+from market_identity import Identity
 from pydantic import BaseModel, ValidationError
 
-from market_arkhai_payments.canonical import agreement_hash, wire_json
+from market_arkhai_payments.canonical import agreement_hash, jcs_bytes, wire_json
 from market_arkhai_payments.errors import (
+    KEY_REUSED_CODE,
     PaymentsAPIError,
+    PaymentsApprovalKeyConflict,
+    PaymentsAuthorityMismatch,
     PaymentsPollTimeout,
     PaymentsProtocolError,
     PaymentsTransportError,
@@ -34,9 +39,143 @@ from market_arkhai_payments.models import (
     StoredEvent,
     AccountId,
 )
+from market_arkhai_payments.receipts import transaction_id
 
 _TRANSACTION_ID = re.compile(r"^[0-9a-f]{64}$")
 _ModelT = TypeVar("_ModelT", bound=BaseModel)
+
+
+def service_origin(service_url: str) -> str:
+    """The origin a service URL names, as an authority records it: no trailing slash."""
+
+    try:
+        url = httpx.URL(service_url)
+    except httpx.InvalidURL as exc:
+        raise ValueError("a payments service origin must be a URL") from exc
+    if url.scheme not in {"http", "https"} or not url.host:
+        raise ValueError("a payments service origin must be an HTTP(S) URL with a host")
+    # ``netloc`` keeps an IPv6 host's brackets, which ``host`` drops.
+    return f"{url.scheme}://{url.netloc.decode('ascii')}"
+
+
+@dataclass(frozen=True)
+class ServiceAuthority:
+    """The payments service an approval is prepared for.
+
+    A key is known only to the service that received it, so a prepared approval
+    names the service origin, the service identity that signs its receipts, and
+    the mode, and is sent only to a client of that same service. A client built
+    without a service identity has ``None`` here, and prepares and sends only
+    for itself.
+    """
+
+    origin: str
+    service_identity: Identity | None
+    livemode: bool
+
+    def describe(self) -> str:
+        identity = self.service_identity.identifier if self.service_identity is not None else "none"
+        return f"{self.origin} (service identity {identity}, livemode {str(self.livemode).lower()})"
+
+    def to_wire(self) -> dict[str, Any]:
+        return {
+            "origin": self.origin,
+            "service_identity": (
+                self.service_identity.model_dump(mode="json")
+                if self.service_identity is not None else None
+            ),
+            "livemode": self.livemode,
+        }
+
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> ServiceAuthority:
+        identity = value.get("service_identity")
+        livemode = value.get("livemode")
+        origin = value.get("origin")
+        if not isinstance(origin, str) or not isinstance(livemode, bool):
+            raise ValueError("a recorded payments authority names an origin and a mode")
+        return cls(
+            origin=service_origin(origin),
+            service_identity=Identity.model_validate(identity) if identity is not None else None,
+            livemode=livemode,
+        )
+
+
+@dataclass(frozen=True)
+class PreparedApproval:
+    """One approval request, fixed before its first send.
+
+    ``body`` is the exact encoded request every send transmits, under
+    ``operation_key``, and only to ``authority``. Nothing rebuilds it: a retry or
+    a resume sends these bytes again, so the service answers from the original
+    operation whatever the sender's configuration now says of the request.
+    """
+
+    operation_key: str
+    body: bytes
+    authority: ServiceAuthority
+
+    @property
+    def request(self) -> ApprovalRequest:
+        return ApprovalRequest.model_validate_json(self.body)
+
+    @property
+    def transaction_id(self) -> str:
+        return self.operation_key.removeprefix("approve-")
+
+    def to_wire(self) -> dict[str, Any]:
+        return {
+            "operation_key": self.operation_key,
+            "body": self.body.decode("utf-8"),
+            "authority": self.authority.to_wire(),
+        }
+
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> PreparedApproval:
+        key = value.get("operation_key")
+        body = value.get("body")
+        authority = value.get("authority")
+        if not isinstance(key, str) or not isinstance(body, str) or not isinstance(authority, Mapping):
+            raise ValueError("a recorded approval request names its key, body and authority")
+        prepared = cls(
+            operation_key=key, body=body.encode("utf-8"),
+            authority=ServiceAuthority.from_wire(authority),
+        )
+        try:
+            request = prepared.request
+        except ValidationError as exc:
+            raise ValueError("a recorded approval request's body is not an approval request") from exc
+        if key != approval_key(transaction_id(request.mandate)):
+            raise ValueError("a recorded approval request's key is not its mandate's")
+        return prepared
+
+
+def approval_key(transaction: str) -> str:
+    """The operation key of every approval of one mandate: ``approve-<transaction_id>``."""
+
+    return f"approve-{_transaction_id(transaction)}"
+
+
+def prepare_approval(
+    mandate: Mandate | Mapping[str, Any],
+    *,
+    agreement: dict[str, Any] | None,
+    authority: ServiceAuthority,
+) -> PreparedApproval:
+    """Fix one approval request for ``authority``; the Agreement, if attached, must be the mandate's."""
+
+    parsed = Mandate.model_validate(mandate)
+    attachments = None
+    if agreement is not None:
+        if agreement_hash(agreement) != wire_json(parsed.deal):
+            raise ValueError("agreement hash does not match mandate.deal")
+        attachments = [DealAttachment.model_validate({"kind": "deal", "content": agreement})]
+    body = ApprovalRequest(mandate=parsed, attachments=attachments)
+    return PreparedApproval(
+        operation_key=approval_key(transaction_id(parsed)),
+        body=jcs_bytes(_json(body)),
+        authority=authority,
+    )
 
 
 class PaymentsClient:
@@ -50,6 +189,10 @@ class PaymentsClient:
     ``ca_bundle`` names a PEM file the client verifies the service against,
     instead of the default trust store; the bundle is loaded here, so one that is
     missing, unreadable or malformed raises ``OSError`` before any request.
+
+    ``service_identity`` and ``livemode`` are the service this client is
+    configured to reach, beside its origin: together its ``authority``, which an
+    approval is prepared for and sent only to.
     """
 
     def __init__(
@@ -61,6 +204,8 @@ class PaymentsClient:
         timeout: float = 10.0,
         transport: httpx.BaseTransport | None = None,
         ca_bundle: str | None = None,
+        service_identity: Identity | None = None,
+        livemode: bool = False,
     ) -> None:
         if (api_key is None) == (development_account is None):
             raise ValueError("provide exactly one of api_key or development_account")
@@ -79,6 +224,9 @@ class PaymentsClient:
             raise ValueError("service_url must not embed credentials")
         if url.scheme != "https" and not _is_loopback(url.host):
             raise ValueError("WorkOS credentials require HTTPS outside loopback")
+        self.authority = ServiceAuthority(
+            origin=service_origin(service_url), service_identity=service_identity, livemode=livemode,
+        )
         headers: dict[str, str] = {}
         if api_key is not None:
             if not api_key.strip() or "\r" in api_key or "\n" in api_key:
@@ -119,22 +267,48 @@ class PaymentsClient:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def prepare(
+        self,
+        mandate: Mandate | Mapping[str, Any],
+        agreement: dict[str, Any] | None = None,
+    ) -> PreparedApproval:
+        """Fix the approval request for this client's service, sending nothing."""
+
+        return prepare_approval(mandate, agreement=agreement, authority=self.authority)
+
+    def send_prepared(self, prepared: PreparedApproval) -> SignedReceipt:
+        """Send a prepared approval's exact body under its operation key.
+
+        The one path that sends an approval. It refuses before sending when this
+        client's service is not the one the request was prepared for, since the
+        key would start a second operation at a service that never received it.
+        A refusal of the key as already used for another body is raised naming
+        the conflict; it is never answered by sending under another key.
+        """
+
+        if prepared.authority != self.authority:
+            raise PaymentsAuthorityMismatch(prepared.authority.describe(), self.authority.describe())
+        try:
+            payload = self._request(
+                "POST", "/transactions",
+                headers={"Idempotency-Key": prepared.operation_key, "Content-Type": "application/json"},
+                content=prepared.body,
+            )
+        except PaymentsAPIError as exc:
+            if exc.code == KEY_REUSED_CODE:
+                raise PaymentsApprovalKeyConflict(prepared.operation_key, exc.status_code) from exc
+            raise
+        return _validated(SignedReceipt, payload)
+
     def approve(
         self,
         mandate: Mandate | Mapping[str, Any],
         *,
         agreement: dict[str, Any] | None = None,
     ) -> SignedReceipt:
-        """Approve the same deterministic mandate; exact retries reuse its ID."""
+        """Prepare and send one approval; a caller that must retry or resume keeps the prepared request."""
 
-        parsed = Mandate.model_validate(mandate)
-        attachments = None
-        if agreement is not None:
-            if agreement_hash(agreement) != wire_json(parsed.deal):
-                raise ValueError("agreement hash does not match mandate.deal")
-            attachments = [DealAttachment.model_validate({"kind": "deal", "content": agreement})]
-        body = ApprovalRequest(mandate=parsed, attachments=attachments)
-        return _validated(SignedReceipt, self._request("POST", "/transactions", json=_json(body)))
+        return self.send_prepared(self.prepare(mandate, agreement))
 
     def get_transaction(self, transaction: str) -> SignedTransactionSnapshot:
         """Read one signed point-in-time transaction snapshot by its mandate ID."""
