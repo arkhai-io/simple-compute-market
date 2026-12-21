@@ -69,17 +69,37 @@ The registry MUST refuse an issuer's first issuance that would leave its namespa
 
 ### Requirement: A key issuer's identity holds through rotation, removal and name reuse
 
-The registry MUST treat an issuer subject as a stable owned subject whose principals change only by the identity capability's two-proof rotation. At startup, in one all-or-nothing transaction, it MUST bind each configured subject's principals the first time the subject is configured, and MUST refuse, naming the entry, a configured principal not bound under that subject unless an applied rotation bound it, and a principal bound under another subject. It MUST admit an issuer request only for a principal both configured for the subject and active under it, refusing any other with `403` `issuer_identity_conflict` after the request is validated and before any other database read, writing nothing. Removing a pin or a subject from the configuration MUST refuse its later requests, MUST NOT revoke its keys or free the principal for another subject, and MUST let re-pinning the principal under the same subject resume its records. A rotation MUST be delivered as a rotation request in `REGISTRY_KEY_ISSUER_ROTATIONS`, verified with both proofs over one intent naming the subject, its active current principal, a replacement bound nowhere, and this registry as the authority; one without both valid proofs, or past its expiry when first applied, MUST be refused at startup, naming it. An applied rotation MUST keep the current principal active only for the intent's overlap and then retire it permanently. An artifact already recorded by subject, nonce and intent hash MUST be a no-op at every later startup, whatever its expiry or presence in the configuration, MUST NOT reopen authority or rebind a retired or removed principal, and a different intent under a recorded nonce MUST be refused. Concurrent startups MUST serialize, the later changing nothing. The registry MUST NOT provide another operation, an administrator fallback or an automatic key revocation for rotation.
+The registry MUST treat an issuer subject as a stable owned subject whose principals change only by the identity capability's two-proof rotation. At startup, in one all-or-nothing transaction, it MUST apply each valid rotation first, in subject and nonce order, then bind each configured subject's principals as primary the first time the subject is configured, MUST refuse at startup, naming the entry, a principal bound under another subject and any other defect in the configured values, and MUST hold a subject unreconciled, refusing all its requests and logging its cause at every startup while serving every other subject and route, when the configuration and the record are ambiguous, including a configured principal the record does not bind, a subject with recorded principals and none pinned, and a valid unapplied expired artifact whose current principal the record still holds; it MUST NOT overwrite durable state to reconcile, MUST NOT treat absent restored state as first provisioning, and MUST resume a held subject only through a valid unexpired two-proof rotation with unambiguous succession. It MUST admit an issuer request only for a principal both pinned in the current configuration and, at the request's time, primary or in an overlap that has not reached its end, never judged by stored state alone, refusing any other with `403` `issuer_identity_conflict` after the request is validated and before any other database read, writing nothing. Removing a pin or a subject from the configuration MUST refuse its later requests, MUST NOT revoke its keys or free the principal for another subject, and MUST let re-pinning a principal that is still primary or in overlap resume its records, and MUST NOT admit a retired principal even when pinned, although its pin alone MUST NOT disable a reconciled replacement. A rotation MUST be delivered as a rotation request in `REGISTRY_KEY_ISSUER_ROTATIONS`, verified with both proofs over one intent naming the subject, its active current principal, a replacement bound nowhere, and this registry's `REGISTRY_AUTHORITY_ID` as the authority, with an overlap of at most 86 400 seconds and no other overlap open; one without both valid proofs, naming another authority, or beyond those bounds MUST be refused at startup, naming it, and one unapplied past its expiry MUST be skipped and logged, never applied. An applied rotation MUST record the current principal as an overlap until its end and then as retired permanently. An artifact already recorded by subject, nonce and intent hash MUST be a no-op at every later startup, whatever its expiry or presence in the configuration, MUST NOT reopen authority or rebind a retired or removed principal, and a different intent under a recorded nonce MUST be refused. Concurrent startups MUST serialize, the later changing nothing. The registry MUST NOT provide another operation, an administrator fallback or an automatic key revocation for rotation.
 
 #### Scenario: An issuer rotates with both proofs
 
 - **WHEN** the operator delivers a rotation request signed by an issuer's active principal and its replacement, and pins the replacement
 - **THEN** startup applies it once, logs it, the replacement serves the issuer's issuances and keys, and the current principal retires after the overlap
 
+#### Scenario: A rotation and its replacement arrive in one restart
+
+- **WHEN** the operator pins the replacement and delivers its valid artifact in one restart
+- **THEN** startup applies the rotation before checking the pins, reconciles the subject, and the replacement serves
+
+#### Scenario: A stale or restored artifact
+
+- **WHEN** the registry starts with a valid artifact past its expiry that the record never applied, or after a restore that left the record holding its current principal active
+- **THEN** the artifact is skipped and logged, the subject is held unreconciled and refused, every other route and subject serves, and nothing is rebound or overwritten
+
+#### Scenario: A retired principal is still pinned
+
+- **WHEN** a retired principal remains pinned beside a reconciled primary
+- **THEN** startup accepts, the retired principal is refused by request, and the primary serves
+
+#### Scenario: A lost record is not first provisioning
+
+- **WHEN** a restore leaves no record for a subject whose configuration shows a rotation
+- **THEN** the subject is held unreconciled, not bound again, until a valid unexpired two-proof artifact resumes it
+
 #### Scenario: A rotation lacks a proof
 
 - **WHEN** the operator pins a new principal for a subject with bound principals, with no rotation request, or with one lacking a valid proof of either principal, including after the old key is lost
-- **THEN** startup refuses, naming the entry, and the subject's records are untouched
+- **THEN** the subject is held unreconciled and its requests refused, naming the entry in the log, and its records are untouched
 
 #### Scenario: Startup repeats
 
@@ -94,7 +114,7 @@ The registry MUST treat an issuer subject as a stable owned subject whose princi
 #### Scenario: A subject's name is reused by a new party
 
 - **WHEN** a subject with bound principals is configured with only principals it never bound
-- **THEN** startup refuses and the former issuer's ids and keys are untouched
+- **THEN** the subject is held unreconciled and refused and the former issuer's ids and keys are untouched
 
 #### Scenario: A principal is moved to another subject
 
@@ -108,7 +128,7 @@ The registry MUST treat an issuer subject as a stable owned subject whose princi
 
 ### Requirement: Key issuers are configured as public settings
 
-The registry MUST read `REGISTRY_KEY_ISSUERS` as a JSON list of entries, each naming a `subject` matching `^[a-z0-9][a-z0-9-]{0,62}$`, its pinned `principals` as complete principals, and an integer `max_live_keys` of at least 1 with no default, and MUST treat it as public configuration carried in its profile and chart values, never in a Secret. The registry MUST read `REGISTRY_KEY_ISSUER_ROTATIONS` as a JSON list of rotation requests, also public configuration. Startup MUST refuse, naming the entry, a malformed entry or an unknown member, a subject not matching the pattern, a duplicate subject, an empty or malformed principal list, a principal under two subjects, a missing or invalid `max_live_keys`, and a binding or rotation the identity requirement refuses.
+The registry MUST read `REGISTRY_KEY_ISSUERS` as a JSON list of entries, each naming a `subject` matching `^[a-z0-9][a-z0-9-]{0,62}$`, its pinned `principals` as complete principals, and an integer `max_live_keys` of at least 1 with no default, and MUST treat it as public configuration carried in its profile and chart values, never in a Secret. The registry MUST read `REGISTRY_KEY_ISSUER_ROTATIONS` as a JSON list of rotation requests, also public configuration. Startup MUST refuse, naming the entry, a malformed entry or an unknown member, a subject not matching the pattern, a duplicate subject, an empty or malformed principal list, a principal under two subjects, a missing or invalid `max_live_keys`, a rotation configured while `REGISTRY_AUTHORITY_ID` is unset, and a defect in the configured values that the identity requirement refuses.
 
 #### Scenario: An entry has no bound
 
