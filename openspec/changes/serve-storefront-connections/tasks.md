@@ -1,390 +1,541 @@
 # Tasks
 
+Sections 1–10 are replanned against the reviewed design (D1–D19); no task of the earlier plan
+had been started.
+
 The service is the compute family's composition
 `domains/compute/storefront-connection-service` (distribution
 `arkhai-compute-storefront-connection-service`, import
 `compute_storefront_connection_service`): an executable, because its last path word is
-`service`, scoped to the compute family it serves, as `package-layers.md`, "Kind", reads
-the path, and composing the Arkhai payments readiness adapter in section 9. Every value in a
-test, vector or example is synthetic, and no section performs a live account, payment,
-registry or credential operation (D15).
+`service`, scoped to the compute family it serves, as `package-layers.md`, "Kind", reads the
+path. Every value in a test, vector or example is synthetic, and no section performs a live
+account, payment, registry or credential operation (D15). No task creates a key for use outside
+a test, publishes a package, deploys, releases or lands anything: each is the owner's separate
+decision.
 
-Sections 1–7 depend on no prerequisite. Sections 8 and 9 each start only once the
-producer publications they consume are reviewed, and each opens with an alignment task that
-stops for design on any difference (D6, D13).
+Sections 1–1b depend on nothing outside this repository, and sections 2–7 on nothing but them.
+Sections 8, 9 and 9a each start only once the publications they consume are reviewed, and each
+opens with an alignment task that stops for design on any difference (D6, D13).
 
-## 1. The account service's consent and paid-grant obligations, with producer vectors
+In every section, "both engines" is SQLite and PostgreSQL, time is read from the process's one
+time source and stepped in tests, and "the service delta" and "the identity delta" are this
+change's `storefront-connection-service` and `marketplace-identity` specifications.
 
-Delivers SCM's publication of the wire the account service implements: consent request and
-record, consent-state read, device-code supersession, the paid grant's mint request and its
-delivery in a request, the key-state and custody-state reads, with synthetic producer vectors
-the identity kit's tests replay (D1, D2, D16; `marketplace-identity` ADDED requirements:
-"The account service's storefront-connection consent request and record are decided by SCM",
-"The account service answers one signed consent-state read", "The account service supersedes
-a pending start's device code only", "The account service mints a restricted paid grant once
-per attempt, bound to the exact grant", "The account service delivers the paid key in a
-request to one fixed peer"). Touches `kit/identity` only.
+## 1. The consent and paid-grant wire's forms in the identity kit
 
-- [ ] 1.1 Add the wire models to `kit/identity/src/market_identity/storefront_connection_consent.py`:
-  the `arkhai.storefront-connection.v1` authorization detail (D1's example, with the
-  principal fingerprint and client-key digest), the consent record with its approval
-  validity and origin and the standing record's identity, the consent-state read
-  (`pending`/`approved`/`denied`/`expired`; `active`/`withdrawn`), the mint request and its
-  secretless answer, the delivery request and its secretless receipt, the key-state read
-  (`not_minted`/`minted`/`revoking`/`revoked`) and the custody-state read
-  (`awaiting`/`sealed`/`fenced`/`acknowledged`/`withdrawn`), and the roles
-  `connection-service` and `connection-delivery`. Each model forbids unknown fields and
-  refuses a record naming anything its request did not. Verify with unit tests of each
-  model's refusals.
-- [ ] 1.2 Write the synthetic producer vectors under
-  `kit/identity/src/market_identity/fixtures/storefront_connection_consent/vectors.json`,
-  as `fixtures/account_service/vectors.json` is written: a consent request and its record,
-  a record naming more than the request, a replacement approved by another account, a
-  record signed by a login issuer key, the state read with a withdrawal, a pending start's
-  supersession leaving the user code, URI and deadlines unchanged, a mint request repeated
-  under the same attempt id, a mint outside the approval or the window, a delivery and its
-  exact repeat, a delivery addressed elsewhere, a lost delivery memory revoked by exact id,
-  a crashed first delivery resent only on a confirmed `awaiting` custody state, and a lost
-  mint answer whose key id is taken from the key-state read. Verify with unit tests in
-  `kit/identity/tests/` that replay every vector, verify every signature under its
-  synthetic signer, the consent signer distinct from the login issuer keys and the delivery
-  principal distinct from both, and refuse each refused case.
-- [ ] 1.3 Verify the section: 1.1–1.2's suites pass (unit), and `change-workflow run
-  pre-commit serve-storefront-connections` reports no failure.
+Delivers the one definition of every body, answer, record and digest the account service and
+this service exchange (D1, D2, D3, D17, D19). Identity delta: "The account service's
+storefront-connection consent request binds whole identities", "The account service serves seven
+named operations with defined retries and refusals", "The consent record and the transfers are
+signed by separate, purpose-bound keys", "The account service answers one signed consent-state
+read", "The connection service ends a connection by one withdrawal with its cause", "A key
+fingerprint is computed for display and authorizes nothing". Touches `kit/identity` only.
+
+- [ ] 1.1 In `kit/identity/src/market_identity/storefront_connection_consent.py`, write the
+  typed details with their one spelling (sorted unique registries, one `registry-write` each,
+  then `payments`, permissions in D2's order, `retained`), the details digest over
+  `canonical_json`, the permission digest, the client-key digest, and one fingerprint function
+  for a principal and a client key over `frame_fields` (D1, D19). Verify with unit tests: an
+  unsorted or repeated registry, an undefined member, an empty permission list and a
+  fingerprint in place of an identity are each refused; two details differing only in
+  `retained` have different digests; and the digest and fingerprint D19 states are reproduced.
+- [ ] 1.2 In the same module, write the request and answer forms of the seven operations as
+  D1's table gives them, the consent answer, the state read, the binding, the delivery, the
+  fence, the custody status, and the readiness relay's envelope carrying the payments service's
+  answer as opaque bytes; the roles `connection-service` and `connection-delivery`; each
+  operation's name, path, resource and exact-retry kind; and the refusal codes with their HTTP
+  status and whether each is final. Verify with unit tests: every form refuses an undefined or
+  missing member; `key_id`, `cause` and `first_acknowledgement` are present exactly when D1 and
+  D2 say; `withdraw` alone is `RECORDED`; the two non-final codes are on `RERUN` operations
+  only; and no form of an answer has a member for a secret.
+- [ ] 1.3 In the same module, sign and verify the consent record as D1's compact JWS under a
+  pinned consent signer, comparing its details whole with the request's, its audience and its
+  exclusive 600-second end. Verify with unit tests: a record differing in any one member,
+  addressed to another audience, of another `typ`, or signed by a login issuer key or the
+  transfer signer is refused.
+- [ ] 1.4 Verify the section: 1.1–1.3's suites pass (unit), and `change-workflow run pre-commit
+  serve-storefront-connections` reports no failure.
   End-to-end: none; no lane runs the account service's consent, and none is owed (D15).
+
+## 1a. The wire's producer vectors, replayed by the kit
+
+Delivers the synthetic vectors a service implements its side against (D1–D3, D13, D16–D19).
+Identity delta: every ADDED requirement; beyond section 1's, "The account service commits a
+consent request only within its bound", "A pending consent answers its first user code again and
+issues no device code", "The account service mints a restricted paid grant once per attempt,
+bound to the exact grant", "The account service states an attempt's key state only from
+authority", "The account service delivers the paid key in a request to one fixed peer", "A
+possibly delivered key is revoked only on authoritative evidence", "The account service orders
+acknowledgement reports against a withdrawal", the verbatim readiness relay, and "A switched-off
+account service still ends the connections it holds". A vector shows what the account service
+owes; it claims no implementation. Touches `kit/identity` only.
+
+- [ ] 1a.1 Write
+  `kit/identity/src/market_identity/fixtures/storefront_connection_consent/vectors.json`, as
+  `fixtures/account_service/vectors.json` is written, with well-known development keys marked
+  as such. It holds the message vectors: each operation's signed request and answer, the
+  delivery, fence and status, the record, the digests and fingerprints, and each refused form,
+  signer, role and audience. No vector signs or verifies a payments message (D16). Verify with
+  unit tests in `kit/identity/tests/unit/` that verify every accepted signature and refuse
+  every refused case for the reason it names.
+- [ ] 1a.2 Add the sequence vectors, each stating the prior state, the instants, the messages in
+  order, and the answer and state after each. They cover, by requirement of the identity
+  delta: a pending consent repeated, another caller or body, a decided consent repeated, and a
+  request past its 600-second commit bound; a mint repeated, refused at each bound and after a
+  withdrawal in D2's order, repeated after such a refusal, and asked under another attempt; the
+  key state of an unrecorded attempt and of an unknown outcome; a delivery repeated, resent only
+  on a confirmed `awaiting`, and overtaking its mint answer; the fence winning, losing and
+  repeated; revocation only on `fenced`, `withdrawn` or a withdrawal, with silence clearing
+  nothing; a lost receipt reconciled by a status read; each step of D17's report order, a late
+  `installed`, and a report repeated after an end; each withdrawal cause; the readiness relay
+  and its refusal; and what is served while switched off. Verify with unit tests that parse
+  every message by section 1's forms, verify its signature, hold one attempt's binding equal
+  across its sequence, and admit only refusal codes the operation has. Confirm by
+  reading, and list in the section's handoff, the vector showing each scenario of the identity
+  delta's ADDED requirements that a message can show; no test reads the change's documents.
+- [ ] 1a.3 Prove the kit stands alone: from its built wheel, installed with only its declared
+  dependencies in an empty environment, load the vectors as package data and replay them.
+  Verify with an integration test in `kit/identity/tests/integration/`, and `make
+  check-architecture` finding no new dependency in the kit's allowlist.
+- [ ] 1a.4 Verify the section: 1a.1–1a.3's suites pass (unit; library integration), and
+  `change-workflow run pre-commit serve-storefront-connections` reports no failure. The vectors
+  are called a reviewed publication only once this round's implementation review is triaged and
+  the round advances (D13, D16).
+  End-to-end: none, and none is owed (D15).
+
+## 1b. The identity kit's version and its exact pins
+
+Delivers the kit's new minor version, which its new public forms owe (`versioning.md`,
+"Semantic versioning"), and every package that pins it exactly moved with it. Mechanical and
+wide: twenty-five `pyproject.toml` files outside the kit pin `arkhai-kit-identity==0.9.0`.
+
+- [ ] 1b.1 Move `kit/identity/pyproject.toml` to 0.10.0, and every exact pin found by searching
+  the tracked `pyproject.toml` files for `arkhai-kit-identity==`; bump each package whose
+  metadata that changes by one patch, and run `make lock`. Change no code. Verify: the search
+  finds no pin of 0.9.0, `make check-version-bumps` and `make check-locks` pass, and `make
+  check-packaging` passes.
+- [ ] 1b.2 Verify the section: every suite passes on the relocked tree through the functional
+  checks `change-workflow run pre-commit serve-storefront-connections` runs.
+  End-to-end: none adds evidence for the wire; the existing lanes show the repinned packages
+  still work together, and no new scenario is owed (D15).
 
 ## 2. The service package, its configuration, database and credential files
 
-Delivers the executable, its settings, its own database with a forward-only migration chain
-run at startup, its signing credential and `keyset-aead` keyset read from files its
-configuration names, and the global bounds' settings (D11, D14; `marketplace-identity`
-MODIFIED "A signing service reads its credential from a file its configuration names";
-`storefront-connection-service` "Starts are bounded globally"). Touches
-`domains/compute/storefront-connection-service`, `docs/development/ARCHITECTURE.toml`
-only if the check needs a row, and the workspace locks.
+Delivers the executable, its settings and pins, its database with a forward-only migration chain
+run at startup, and its credential and keyset files (D11, D14, D18, D19). Identity delta: MODIFIED
+"A signing service reads its credential from a file its configuration names". Service delta:
+"Each signer is pinned for its one use". Touches `domains/compute/storefront-connection-service`,
+the build and package declarations, and the locks.
 
 - [ ] 2.1 Create the project — `pyproject.toml`, `src/compute_storefront_connection_service/`,
   `tests/unit/`, `tests/integration/`, `Dockerfile`, `Makefile` — modelled on
-  `domains/apicredits/service`, depending on `kit/identity`, `kit/authenticated-requests` and
-  `tools/keyset-aead`, and add it to the workspace and locks (`make lock`). Verify `make
-  check-architecture` reads it as a compute composition executable with no override row,
-  and `make check-packaging` passes.
-- [ ] 2.2 Settings over the repository's profile loader (`service-configuration.md`): the
-  service's principal and `credential_file`, the keyset file, the pinned account-service
-  consent signer and delivery principal, the account service's origin, the pinned Payments
-  signer, the seller-services document file and its pins, the pending-connection caps per
-  principal and globally, the start rate, the recovery duty's interval, and replay
-  retention (24 hours by default). Startup refuses an unreadable credential file or keyset
-  file, naming the setting and never the value. Verify with unit tests of each refusal and
-  of the scenario "The connection service's keyset is unreadable".
+  `domains/apicredits/service`, depending on `kit/identity`, `kit/authenticated-requests`,
+  `kit/schema-migrations`, `tools/request-replay`, `tools/injected-time` and
+  `tools/keyset-aead`. Add it to the wheel, image and test targets of `domains/Makefile` and the
+  root `Makefile`, to the declarations `make check-packaging` names, and to the locks (`make
+  lock`). Verify `make check-architecture` reads it as a compute executable with no override
+  row, and `make check-packaging` passes.
+- [ ] 2.2 Settings over the profile loader (`service-configuration.md`): the service's
+  principal and `credential_file`; the keyset file; the consent signer, transfer signer and
+  payments signer pins, the account service's one endpoint and trust anchor; each issuable
+  registry's name, origin, authority and principal; the seller-services document and its pins;
+  the pending caps per principal and globally, and the start rate; the clock tolerance; the
+  duty's interval and backoff; replay retention, 24 hours by default; and the one off switch.
+  Startup refuses an unreadable credential or keyset file, a credential of another principal,
+  two of the three pinned signers or one of them and its own principal being one key, and an
+  incomplete or repeated registry entry, naming the settings and never a value held secret.
+  Verify with unit tests of each default and refusal, the scenarios "The connection service's
+  keyset is unreadable" and "One key is pinned for two uses" among them.
 - [ ] 2.3 The database and its first Alembic revision: the connection rows (state, principal,
-  client key, storefront, case, registries, `replaces` and fence, consent record, the
-  window's start, end state), the issuer attempts (credential, issuer-owned identity, state,
-  key id), the sealed-set envelope column, and the admission core's replay tables, migrated
-  at startup as `migrations-at-startup.md` gives it, on SQLite and PostgreSQL. Its
-  downgrade refuses, as the registry's revisions do. Verify with integration tests on both
-  engines that a fresh database migrates and a second start finds it current.
-- [ ] 2.4 Verify the section: 2.1–2.3's suites pass (unit; integration on SQLite and
-  PostgreSQL), and `change-workflow run pre-commit serve-storefront-connections` reports no
-  failure.
+  client key, storefront, case, registries, `replaces` and the hold on both rows, the device
+  code's hash, the consent request's id and origin, the exact consent record, the window's
+  start, end cause), the issuer attempts (credential, issuer-owned identity, whole binding,
+  state, key id, first acknowledgement), the sealed-set envelope, the owed reports and
+  withdrawals, and the admission core's replay tables. No column holds a user code or an
+  unsealed secret. It migrates at startup (`migrations-at-startup.md`), and its downgrade
+  refuses. Verify with integration tests on both engines that a fresh database migrates and a
+  second start finds it current.
+- [ ] 2.4 Verify the section: 2.1–2.3's suites pass (unit; library integration on both
+  engines), and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none; no lane runs the service, and none is owed (D15).
+
+## 2a. The seller-services document: signer, verifier and serving
+
+Delivers the offline signing command, the verifier, and the service serving the configured
+signed bytes (D5). It comes before the start route, which compares the consent's page with this
+document. Service delta: "The seller-services document is signed, sequenced and expiring".
+Touches the service's `seller_services` module, its command-line entry and one route.
+
+- [ ] 2a.1 The document's model — `version`, a required `sequence` and `validUntil`,
+  `generatedAt`, the `storefront-connection` and `payments` entries — and the offline signing
+  command, signing through `market_identity` with a key file the operator names. Verify with
+  unit tests that the signed bytes verify, and that a document with no `sequence` or
+  `validUntil` is refused.
+- [ ] 2a.2 The verifier: only configured pins, environment binding, expiry, and the highest
+  accepted sequence per environment and pins; a lower sequence, or the same with other content,
+  is refused; a key rotates only by overlapping pins. Verify with unit tests of each refusal.
+- [ ] 2a.3 Serve `/.well-known/arkhai/seller-services.json` as the exact configured bytes, and
+  `503` with no body for a document that fails the service's pins. Verify with an
+  application-integration test of both.
+- [ ] 2a.4 Verify the section: 2a.1–2a.3's suites pass (unit; application integration), and
+  `change-workflow run pre-commit serve-storefront-connections` reports no failure.
+  End-to-end: none, and none is owed (D15).
 
 ## 3. The connection record, its state machine and the issuer ports
 
-Delivers the domain model: every state and transition as a compare-and-set from the state it
-read, the window counted from its one recorded start, all-or-nothing completion, attempt
-recording before every call, and the ports through which every issuer is reached (D8, D10,
-D11; `storefront-connection-service` "A connection's set is delivered once, all or nothing",
-"Issuance is recovered without a duplicate grant", "An unconfirmed revocation leaves the
-connection revoking"). Touches `src/compute_storefront_connection_service/` only.
+Delivers every state and transition as a compare-and-set, the window counted from its one start,
+the gate on every send that could create a key, and the ports to every issuer (D2, D4, D8, D11).
+Service delta: "A connection issues only what the account service's consent names", "Issuance is
+recovered without a duplicate grant", "An unconfirmed revocation leaves the connection
+revoking". Touches the service's domain modules only.
 
-- [ ] 3.1 The states (`pending`, `approved`, `denied`, `expired`, `issued`,
-  `issuance_uncertain`, `install_unconfirmed`, `installed`, `verified`, `revoking`,
-  `replaced`, `disconnected`) and the attempts' states, with each transition a
-  compare-and-set; the window's start recorded before the first issuance call; issuance only
-  while the approval holds, less the clock tolerance; a new attempt only after the earlier
-  one resolved to nothing minted, terminal non-issuance, or a confirmed revocation; no
-  outcome inferred from a timer, list, name or empty answer. Verify with unit tests of
-  every transition and refusal, among them a lapse at 600 seconds and not at 599, and a
-  pending credential never held past the window across a long uncertain attempt.
-- [ ] 3.2 The ports: the registry issuer (issue under an issuance id, withdraw, revoke by
-  exact id, with `Expected-Registry-Authority`), the account service's consent (request,
-  state read, device-code supersession), the paid grant (mint request, key-state read,
-  exact revoke) and the payout readiness read, each returning typed outcomes with "unknown"
-  distinct from success and failure. Round 1 composes no adapter; in-process fakes of the
-  ports serve the tests, and none frames or signs a message of another producer. Verify
-  with unit tests driving the state machine through each port's outcomes.
-- [ ] 3.3 Replacement binding with its fence on both rows, released only on authoritative
-  terminal evidence that the replacement will not verify, and retirement of the predecessor
-  only on the replacement's `verified` acknowledgement, resumable from `revoking` (D10).
-  Verify with unit tests of the binding, each release, a held binding while `installed` or
-  `issuance_uncertain`, and an interrupted retirement.
-- [ ] 3.4 Verify the section: 3.1–3.3's suites pass (unit), and `change-workflow run
-  pre-commit serve-storefront-connections` reports no failure.
+- [ ] 3.1 The connection's states and the attempt's (`awaiting`, `sealed`, `fenced`,
+  `acknowledged`, `withdrawn`), and the window: its start recorded before the first issuance
+  call, both bounds exclusive, the approval's end judged earlier by the clock tolerance and
+  never later. Verify with unit tests of every transition and refused transition, a lapse at
+  600 seconds and not at 599, a pending credential never held past the window, and each
+  terminal attempt state staying terminal.
+- [ ] 3.2 The ports, each returning typed outcomes with "unknown" and "not final" distinct from
+  success and refusal: the registry issuer (issue under an issuance id, withdraw, revoke by
+  exact id); and the account service's consent request, state read, mint request, key state,
+  report, withdrawal and readiness relay. Fakes of the ports serve the tests, taking the account
+  service's messages from section 1a's vectors; none frames or signs another producer's
+  message. Verify with unit tests driving the state machine through every outcome.
+- [ ] 3.3 Issuance: the attempt and its whole binding recorded before each call; the registry
+  keys first and the paid grant last, after a probe; the consent record verified by section 1's
+  function before anything is issued; each create-capable send, new or repeated, made only while
+  the approval and the window hold, the service is on and a fresh verified read shows the
+  standing record `active`; a receipt's key revoked by exact id and confirmed before a new
+  issuance id; a registry at its key limit taken as nothing minted; and a grant that cannot
+  succeed ending the connection. Verify with library-integration tests on both engines, among
+  them each gate closed in turn sending nothing, an unknown outcome resolved by withdrawal once
+  a gate closes, a failed paid attempt closed only on `revoked` for its exact key id or
+  `not_minted`, and concurrent callers minting once.
+- [ ] 3.4 Verify the section: 3.1–3.3's suites pass (unit; library integration on both
+  engines), and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none, and none is owed (D15).
 
-## 4. The six storefront routes and their admission
+## 3a. Replacement, reports and ends
 
-Delivers the storefront-facing wire: admission under the version 3 profile as `Market-Role:
-seller`, signed answers, the exact-retry resolution of each route, the start and its
-supersession, the poll and its one redemption from the sealed set, acknowledge, checks,
-payout status and disconnect, and the bounds (D3, D7, D8, D9, D10, D11, D12;
-`storefront-connection-service` "Every connection request and answer is signed", "A
-connection issues only what the account service's consent names", "A connection's set is
-delivered once, all or nothing", "Payout status fails closed on anything but a verified
-ready answer", "Installation, replacement and disconnect follow the consumed contract", "The
-delivered set is sealed only for the window", "Connecting never publishes", "Each route
-declares its exact-retry resolution and holds no secret for replay", "Starts are bounded
-globally", "The checks route is a claim that gates nothing"). Touches the service's routes,
-admission and sealing modules.
+Delivers the hold a replacement keeps, the durable reports and withdrawals, and the evidence a
+retirement or an end needs (D10, D17). Service delta: "Acknowledgements and ends are reported to
+the account service until it answers", "Installation, replacement and disconnect follow the
+consumed contract" (replacement), "Consent state ends or refuses a connection". Touches the
+service's domain modules only.
 
-- [ ] 4.1 Admission through `kit/authenticated-requests`: every storefront route admitted
-  only signed by the connection's principal as `seller` with the service in the audience,
-  every answer and refusal of an identified request signed under the version 3 response
-  profile, bound to its request, with `validUntil` and `no-store`; each route declared
-  `RERUN` or `RECORDED` as D7's table gives it, replay state holding no secret. Verify with
-  integration tests of another principal answered `404 connection_not_found`, a reused
-  request id with another body `409 request_identity_reused`, and a recorded answer's
-  exact repeat keeping its first `validUntil`.
-- [ ] 4.2 Start and poll: the start's body and its refusals (`registry_not_issuable`,
-  `starts_limited`, 16 KiB, at most 8 registries), the consent requested through its port,
-  the user code, URI, `expiresIn` and `interval` relayed and never fixed here, a start
-  answer refused `503 storefront_connection_unavailable` when the consent names another
-  verification URI than the signed document's; a repeated pending start superseding the
-  device code and leaving the user code and every deadline unchanged, and answered as
-  applied once no longer pending; the poll's RFC 8628 answers, and the first approved poll
-  with both proofs delivering the whole set, an exact repeat within the window reopening the
-  sealed set (`keyset-aead`, record bound into the envelope) and every other poll after
-  delivery `410 redemption_closed`. Verify with integration tests on SQLite and PostgreSQL
-  of each case, concurrent polls minting once, all or nothing with one issuer unresolved
-  (`503 issuance_unresolved`), a lapsed approval delivering nothing and ending `expired`,
-  and a restart between an issuer's answer and the poll minting nothing again.
-- [ ] 4.3 Acknowledge, checks, payout status and disconnect: an acknowledgement naming
-  exactly the delivered credentials, the first move destroying the sealed set in its
-  transaction, the first acknowledgement bounded by the window and allowed after the
-  approval's expiry, `installed` advancing to `verified` later, current-state recovery
-  under a new request id; checks kept as a claim gating nothing; payout status answering
-  only a verified `ready` or Payments' signed state, a stale, unverifiable or unreachable
-  answer refused `503 storefront_connection_unavailable`, an introductions connection `409
-  payout_status_not_applicable`, nothing recorded; disconnect answering `revoking` until
-  every issuer confirms, then `disconnected`. No route writes a listing. Verify with
-  integration tests on both engines of each, a late exact retry past retention answered
-  `410 exact_retry_expired` and recovered by current state, seller isolation, and a payout
-  answer refused as stale.
-- [ ] 4.4 Verify the section: 4.1–4.3's suites pass (unit; integration on SQLite and
-  PostgreSQL), including at least one application-integration case per route through an
-  HTTP client signing as a storefront, and `change-workflow run pre-commit
+- [ ] 3a.1 The replacement's hold on both rows by one compare-and-set, released only on
+  authoritative terminal evidence, standing while the replacement is `installed`, `revoking`,
+  `issuance_uncertain` or has a `verified` report unanswered. Verify with unit tests of the
+  bind, a second replacement refused, and each release and each state that keeps the hold.
+- [ ] 3a.2 The owed reports and withdrawals: written in the transaction that records the
+  acknowledgement or the end, with D17's cause for each, and repeated until a signed, final
+  answer; a report's answer confirming no revocation and closing no attempt. Verify with
+  library-integration tests on both engines of each cause, a non-final answer asked again,
+  `grant_missing` ending the report alone, and an unanswered report ending nothing.
+- [ ] 3a.3 Retirement and ends on evidence: the predecessor retired once, on a report answered
+  `verified` whatever its standing, or on its own standing ending `replaced`; kept where the
+  withdrawal was ordered first; a start counted never approved only on D17's evidence, with
+  `connection_not_found` silence otherwise; a standing `revoking` or `ended` ending the
+  connection `replaced` or `disconnected` by its cause; and an unverifiable, absent or
+  `slow_down` answer changing nothing. Verify with library-integration tests on both engines of
+  every scenario of the reports requirement, for paid and introductions alike, and an
+  interrupted retirement resumed.
+- [ ] 3a.4 Verify the section: 3a.1–3a.3's suites pass (unit; library integration on both
+  engines), and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
+  End-to-end: none, and none is owed (D15).
+
+## 4. Admission, the start and the one redemption
+
+Delivers the signed storefront boundary, the start with its repeat, and the poll that delivers
+the set once from its seal (D7, D8, D9, D11). Service delta: "Every connection request and answer
+is signed", "A connection's set is delivered once, all or nothing", "The delivered set is sealed
+only for the window", "Each route declares its exact-retry resolution and holds no secret for
+replay", "Starts are bounded globally". Touches the service's routes, admission and sealing
+modules.
+
+- [ ] 4.1 Admission through `kit/authenticated-requests`: each storefront route admitted only
+  signed by its connection's principal as `seller`, every answer and refusal of an identified
+  request signed, bound, dated by `validUntil` and `no-store`, the client proof on redeem and
+  acknowledge, and D7's exact-retry kind on every route. Verify with application-integration
+  tests of `request_stale`, another principal answered `404 connection_not_found`, a reused
+  request id with another body, and a recorded answer keeping its first `validUntil`; and a unit
+  test that every route declares its kind.
+- [ ] 4.2 The start: its bounds and refusals, paid starts refused `payments_not_issuable` unless
+  consent, grant and readiness are all configured, one consent request per connection under one
+  id and origin, the consent's page compared with the signed document's, the device code issued
+  here and kept only as a hash, and the user code relayed and never stored or logged. A repeat
+  while pending answers a fresh device code only after the account service answered; past the
+  consent request's bound with nothing committed it is `503`; and once decided it is answered as
+  applied. Verify with application-integration tests on both engines of each, the account
+  service silent and the earlier code still working, the global cap and rate calling the account
+  service for nothing, and a search of the database and logs finding no user or device code.
+- [ ] 4.3 The poll and the seal: D7's answers; the whole set or none; the set sealed under
+  `keyset-aead` with its record bound into the envelope, and reopened only by the exact repeat
+  within the window and before an acknowledgement. Verify with application-integration tests on
+  both engines of one redemption, its exact repeat within and after the window, a new poll
+  refused `redemption_closed`, one issuer unresolved, an approval lapsing before the first poll,
+  a denial, a seller's withdrawal before delivery, concurrent polls minting once, and a restart
+  between an issuer's answer and the poll.
+- [ ] 4.4 Verify the section: 4.1–4.3's suites pass (unit; application integration through an
+  HTTP client signing as a storefront, on both engines), and `change-workflow run pre-commit
   serve-storefront-connections` reports no failure.
   End-to-end: none; no lane runs the service, and none is owed (D15).
 
-## 5. The delivery routes and the recovery duty
+## 4a. Acknowledgement, checks, payout status and disconnect
 
-Delivers the account service's delivery of the paid key in a request, the custody-state read,
-the fence, and the duty that lapses windows, repeats unconfirmed revocations, reads consent
-state and ends withdrawn connections (D2, D8, D9, D10; `storefront-connection-service` "Only
-a paid connection receives the restricted payments grant, delivered in a request", "The
-custody state, the mint request and the delivery principal are decided and read", "Consent
-state ends or refuses a connection", "An unconfirmed revocation leaves the connection
-revoking"). Touches the service's delivery routes and its duty.
+Delivers the remaining storefront routes (D3, D7, D10, D12). Service delta: "Installation,
+replacement and disconnect follow the consumed contract", "Payout status fails closed on
+anything but a verified ready answer", "The checks route is a claim that gates nothing",
+"Connecting never publishes". Touches the service's routes.
 
-- [ ] 5.1 `PUT /v1/storefront-connection-deliveries/{a}` (`RECORDED`) and `GET
-  /v1/storefront-connection-deliveries/{a}` (`RERUN`), admitted only from the pinned
-  delivery principal as `connection-delivery`: every binding compared with the attempt's
-  record (the key id from the mint answer or the key-state read), sealed in the
-  transaction moving the attempt to `sealed` only while `awaiting` and in the window, a
-  secretless receipt, an exact repeat answering the same receipt, another body under the
-  same attempt refused, `409 delivery_fenced` after the window or a terminal move,
-  `delivery_mismatch`, `attempt_not_found`; the request's secret never recorded. Verify
-  with integration tests on both engines of each case and of a delivery from another
-  signer or role refused.
-- [ ] 5.2 The recovery duty, a lifecycle loop with pause and explicit step stepped by an
-  injected clock: lapse at the window's end (sealed copies destroyed, delivered keys revoked
-  by exact id, `install_unconfirmed`, replacement binding released), unconfirmed revocations
-  repeated until each issuer confirms, the consent-state read on its interval ending a
-  withdrawn connection, `verified` ones included, a silent account service revoking nothing,
-  and an approval's expiry after delivery ending nothing; destruction on the first
-  acknowledgement recorded `acknowledged` with keys live, any other destruction `withdrawn`
-  with keys revoked. Verify with integration tests on both engines stepping the duty.
-- [ ] 5.3 Verify the section: 5.1–5.2's suites pass (integration on SQLite and PostgreSQL,
-  application integration through an HTTP client signing as the delivery principal), and
-  `change-workflow run pre-commit serve-storefront-connections` reports no failure.
+- [ ] 4a.1 Acknowledge: exactly the delivered credentials, both proofs, the first move
+  destroying the sealed set in its transaction, bounded by the window alone and allowed after
+  the approval's end; `installed` advancing to `verified` with no deadline; the claim recorded
+  as the storefront's; the answer not waiting for the report; and current state answered to the
+  same body under a new request id. Verify with application-integration tests on both engines of
+  each, an acknowledgement at exactly 600 seconds refused, a retry past retention answered
+  `exact_retry_expired` and recovered, and a recorded answer past its `validUntil`.
+- [ ] 4a.2 Checks, kept as a claim nothing reads; and disconnect, answering `revoking` until
+  every issuer confirms and then `disconnected`. Verify with application-integration tests on
+  both engines of each, an unconfirmed revocation, another seller's connection unknown, and no
+  route calling a registry's listing routes.
+- [ ] 4a.3 Payout status through the readiness port: only a verified state of the payments
+  service is relayed, `valid_until` never later than its own, nothing recorded, and answered
+  whatever the grant's configuration has become. Verify with application-integration tests of a
+  stale, unverifiable, wrong-payee and absent answer each refused `503`, an introductions
+  connection refused `409`, and a delivered connection answered after the grant's configuration
+  is withdrawn. The fake port answers typed outcomes and signs no payments message.
+- [ ] 4a.4 Verify the section: 4a.1–4a.3's suites pass (application integration on both
+  engines), and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none, and none is owed (D15).
 
-## 6. The seller-services document: signer, verifier and serving
+## 5. The delivery, its status and the fence
 
-Delivers the offline signing command, the verifier the producer's vectors hold, and the
-service serving the configured signed bytes (D5; `storefront-connection-service` "The
-seller-services document is signed, sequenced and expiring"). Touches the service's
-`seller_services` module and its command-line entry.
+Delivers the three routes the account service calls (D2, D7, D9). Service delta: "Only a paid
+connection receives the restricted payments grant, delivered in a request", "The custody state,
+the mint request and the delivery principal are decided and read", "One attempt can be fenced,
+exactly and once". Touches the service's delivery routes.
 
-- [ ] 6.1 The document's model — `version`, a required increasing `sequence`, `generatedAt`,
-  a required `validUntil`, the `storefront-connection` and `payments` entries — and the
-  offline signing command, signing through `market_identity` with a key file the operator
-  names, never a key the service holds. Verify with unit tests that the signed bytes
-  verify, and that a document without `sequence` or `validUntil` is refused.
-- [ ] 6.2 The verifier: only configured pins, environment binding, expiry, the highest
-  accepted sequence persisted per environment and pins, a lower sequence or the same
-  sequence with other content refused; rotation only by overlapping pins, an update signed
-  by one stale key changing nothing. Verify with unit tests of each refusal.
-- [ ] 6.3 Serving at `/.well-known/arkhai/seller-services.json` the exact configured bytes,
-  and `503` with no body for a document that does not verify under the service's pins.
-  Verify with an application-integration test of both.
-- [ ] 6.4 Verify the section: 6.1–6.3's suites pass (unit; application integration), and
-  `change-workflow run pre-commit serve-storefront-connections` reports no failure.
+- [ ] 5.1 `PUT /v1/storefront-connection-deliveries/{a}` (`RECORDED`) and its `GET` (`RERUN`),
+  admitted only from the pinned transfer signer as `connection-delivery`: the whole binding
+  compared, the key id taken once from the first authenticated delivery or fence that is exact
+  in every other member, the secret sealed in the transaction that moves the attempt, and the
+  bound status as receipt. Verify with application-integration tests on both engines of each
+  binding member differing, a late delivery fenced, `delivery_concluded`, another signer or
+  role, a delivery overtaking its mint answer, a later id refused, a resend on `awaiting` after
+  `exact_retry_outcome_unknown` sealing once, and a search of the database and logs finding no
+  delivered secret in the clear.
+- [ ] 5.2 `POST /v1/storefront-connection-deliveries/{a}/fence` (`RERUN`): one conditional write
+  from `awaiting`, the current status answered otherwise. Verify with application-integration
+  tests on both engines of a fence before, after and racing a delivery with one winner, its
+  repeat after a later acknowledgement changing nothing, a differing binding, and an unknown
+  attempt.
+- [ ] 5.3 Verify the section: 5.1–5.2's suites pass (application integration through an HTTP
+  client signing as the transfer signer, on both engines), replaying section 1a's delivery,
+  status and fence vectors against the served routes, and `change-workflow run pre-commit
+  serve-storefront-connections` reports no failure.
+  End-to-end: none, and none is owed (D15).
+
+## 6. The recovery duty and the off switch
+
+Delivers the one loop that finishes what the routes leave owed, and the switch that begins
+nothing and still ends what is held (D8, D10, D17, D18). Service delta: "Switched off, the service
+begins nothing and still ends what it holds", and the duty's part of the requirements sections 3
+and 3a deliver. Touches the service's duty and composition root.
+
+- [ ] 6.1 The duty, a lifecycle loop with pause and an authenticated single step running the same
+  handler (`implementation.md`, "Operator lifecycle controls"): the lapse, unconfirmed
+  revocations, consent-state reads, owed reports and withdrawals with backoff, and interrupted
+  retirements. Verify with application-integration tests on both engines, stepping the duty on
+  held time: a lapse and an acknowledgement contending with one winner, destruction on an
+  acknowledgement leaving keys live and any other revoking them, a silent account service
+  ending nothing, an approval's expiry after delivery ending nothing, and a restart resuming
+  each kind of owed work.
+- [ ] 6.2 The off switch, one setting: D18's refused and served columns, a delivery fencing its
+  attempt, no consent, mint or registry issuance sent, and no sealed secret read. Verify with
+  application-integration tests of each entry of both columns, a repeated redemption refused
+  with the seal unopened, an undelivered set lapsing and revoked, a disconnect completing, and
+  the seller-services bytes unchanged.
+- [ ] 6.3 Verify the section: 6.1–6.2's suites pass (application integration on both engines),
+  and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none, and none is owed (D15).
 
 ## 7. The producer publication and its replay
 
-Delivers `storefront-connection.v1` under the service's `contract_data/`: the schema of the
-six storefront and two delivery routes, the client proof and the seller-services document,
-with synthetic examples and refusal vectors the service's own tests replay (D13;
-`storefront-connection-service` "The connection contract is published and held by the
-producer's tests"). Touches
-`domains/compute/storefront-connection-service/src/compute_storefront_connection_service/contract_data/`
-and its contract tests.
+Delivers `storefront-connection.v1`: the schema of the six storefront and three delivery routes,
+the client proof and the seller-services document, with examples and refusal vectors the
+service's own tests replay (D13). Service delta: "The connection contract is published and held
+by the producer's tests". Touches the service's `contract_data/` and contract tests.
 
-- [ ] 7.1 Write `contract_data/storefront-connection.v1.schema.json` and
-  `contract_data/storefront-connection.v1.vectors.json`, and declare the served version
-  beside them: signed requests and answers, client-proof vectors, every refusal code of
-  D7, the retry kinds, a lost redeem reply recovered within the window and refused after
-  it, a same-sequence and a lower-sequence document refused, the fingerprint vectors, and
-  every delivery case D13 lists. Verify by a contract test that replays every vector
-  against the served service and fails when a served form differs from the committed one,
-  among them the scenario "A served form drifts".
-- [ ] 7.2 Verify the section: 7.1's suite passes (contract, through the served application),
-  and `change-workflow run pre-commit serve-storefront-connections` reports no failure.
-  The publication is not called reviewed until the implementation review of this round
-  records it (D13).
+- [ ] 7.1 Write `storefront-connection.v1.schema.json` and `storefront-connection.v1.vectors.json`
+  under `domains/compute/storefront-connection-service/src/compute_storefront_connection_service/contract_data/`,
+  declaring the served version beside them. They cover signed requests and answers, client
+  proofs, every refusal code of D7, each retry kind, a redemption recovered within the window
+  and refused after it, the seller-services refusals, a start whose page differs from the
+  document's, and the switched-off answers. The consent, delivery, fence and status forms refer
+  to the identity kit's definition and are not restated. Verify with a contract test that
+  replays every vector against the served service, fails when a served form differs from the
+  committed one, and fails when a refusal code or route of D7 has no vector.
+- [ ] 7.2 Verify the section: 7.1's suite passes (contract, through the served application), and
+  `change-workflow run pre-commit serve-storefront-connections` reports no failure. The
+  publication is called reviewed only once this round's implementation review is triaged and the
+  round advances (D13); no consumer takes it before then.
   End-to-end: none, and none is owed (D15).
 
 ## 8. The registry issuer adapter
 
-Delivers the adapter of section 3's registry port over the registry's issuance routes, as the
-scoped issuer principal (D4; `storefront-connection-service` "Registry keys are minted only
-through a scoped issuer principal", "Issuance is recovered without a duplicate grant"). Waits
-for the reviewed publications of `recover-registry-key-issuance` and
-`admit-registry-key-issuers`.
+Delivers the adapter of section 3's registry port, as the scoped issuer principal (D4). Service
+delta: "Registry keys are minted only through a scoped issuer principal", "Issuance is recovered
+without a duplicate grant". Waits for the registry's reviewed publications of issuance recovery
+and of the scoped issuer principal.
 
-- [ ] 8.1 Alignment: identify both producers' reviewed publications — version and the
-  revision each was reviewed at — and vendor their artifacts under the service's
-  `contract_data/` with a record of revision and digest. Where either differs from D4 or
-  D8 on a route, a field, an answer, the issuer's admission or a recovery rule, stop: it is
-  a design question. Verify by a contract test holding the vendored files to their digests.
-- [ ] 8.2 The adapter: signed as the issuer principal, each issuance id bound to one
-  verified registry descriptor's authority, origin and credential, `Expected-Registry-Authority`
-  on every call, no redirect, a `201`'s key taken once, a receipt never delivered and its key
-  revoked by exact id before a new issuance id, withdrawal once the approval lapses, `503`
-  busy answers treated as unknown, no manual mint. Verify with integration tests against a
-  double whose every message comes from the vendored cases, among them a lost `201`
-  answered by a receipt and replaced under a new issuance id, and a cross-registry
-  `412 authority_mismatch`.
-- [ ] 8.3 Verify the section: 8.1–8.2's suites pass (contract; integration on SQLite and
-  PostgreSQL), and `change-workflow run pre-commit serve-storefront-connections` reports no
+- [ ] 8.1 Alignment: vendor both reviewed publications under the service's `contract_data/`, each
+  with its version and digest recorded. Where either differs from D4 or D8 in more than the
+  names D4 leaves to it — an answer, the issuer's admission, the key limit or a recovery rule —
+  stop: it is a design question. Verify with a contract test holding the vendored files to
+  their digests.
+- [ ] 8.2 The adapter: signed as the issuer principal; each registry reached only through its
+  pin, each answer verified under the pinned principal, and no redirect followed; the authority
+  stated as the publication states it; a key taken once, a receipt's key revoked by exact id;
+  withdrawal once the approval lapses; and no manual mint. Verify with library-integration
+  tests against a double whose every message comes from the vendored cases, among them a lost
+  answer resolved by a receipt and a new issuance id, a mismatched authority, the key limit
+  then a retry under the same id, and a start naming an unpinned registry.
+- [ ] 8.3 Verify the section: 8.1–8.2's suites pass (contract; library integration on both
+  engines), with one application-integration case of an introductions connection issued through
+  the adapter, and `change-workflow run pre-commit serve-storefront-connections` reports no
   failure.
   End-to-end: none, and none is owed (D15).
 
-## 9. The account service's consent and paid-grant adapters, and the payout readiness adapter
+## 9. The account service's consent, grant and report adapters
 
-Delivers the adapters of section 3's consent, paid-grant and readiness ports (D1, D2, D3;
-`storefront-connection-service` "A connection issues only what the account service's consent
-names", "Only a paid connection receives the restricted payments grant, delivered in a
-request", "Payout status fails closed on anything but a verified ready answer"). Waits for the
-account service's reviewed publication of an implementation that replays section 1's vectors,
-and for Arkhai payments' reviewed signed read-only readiness publication.
+Delivers the adapters of section 3's consent, state, mint, key-state, report and withdrawal ports
+(D1, D2, D17). Service delta: "A connection issues only what the account service's consent
+names", "Only a paid connection receives the restricted payments grant, delivered in a request",
+"Acknowledgements and ends are reported to the account service until it answers". Waits for the
+account service's reviewed publication of an implementation that replays section 1a's vectors.
 
-- [ ] 9.1 Alignment: identify the account service's reviewed publication and Arkhai payments'
-  reviewed readiness publication — version and revision — and vendor them under the
-  service's `contract_data/` with their revisions and digests. Where the account service's
-  differs from section 1's vectors, or the readiness answer from D3 (account only, `readAt`,
-  `validUntil`, its signer), stop: it is a design question. Verify by a contract test
-  holding the vendored files to their digests.
-- [ ] 9.2 The consent and paid-grant adapters, signed as `connection-service`, verifying the
-  consent record under the pinned consent signer, and the mint request recorded before its
-  call with its exact binding. Verify with integration tests against doubles whose every
-  message comes from the vendored publication: a consent naming more than the request
-  refused, a lost mint request repeated under the same attempt, a mint outside a bound
-  refused, and a lost delivery revoked by exact id.
-- [ ] 9.3 The readiness adapter: Payments' signed answer verified under its pinned signer,
-  refused when stale, relayed with a `valid_until` never later than Payments' own, only
-  Payments' published state names relayed. Verify with integration tests against a double
-  from the vendored vectors, among them an unreachable Payments refused `503
-  storefront_connection_unavailable`.
-- [ ] 9.4 Verify the section: 9.1–9.3's suites pass (contract; integration on SQLite and
-  PostgreSQL), and `change-workflow run pre-commit serve-storefront-connections` reports no
-  failure.
+- [ ] 9.1 Alignment: vendor that publication under the service's `contract_data/` with its
+  version and digest recorded, and hold it to section 1a's vectors. Any difference is a design
+  question: stop. Verify with a contract test of the digests and of the two sets agreeing.
+- [ ] 9.2 The adapters: signed as `connection-service` to the one pinned endpoint over a channel
+  whose certificate is verified under the configured trust anchor, no redirect followed; every
+  answer verified under the consent signer; the consent request re-signed under its one id and
+  origin; each refusal mapped as D1 maps it, one the tables do not give proving nothing. Verify
+  with library-integration tests against a double whose every message comes from the vendored
+  publication: a record naming more than the request, a mint repeated under its attempt,
+  `attempt_pending` asked again, each grant refusal ending the connection, an unverifiable
+  answer taken as silence, and a non-final report repeated.
+- [ ] 9.3 Verify the section: 9.1–9.2's suites pass (contract; library integration on both
+  engines), with one application-integration case of a paid connection from start to `verified`
+  through the adapters and one of its replacement, and `change-workflow run pre-commit
+  serve-storefront-connections` reports no failure.
+  End-to-end: none, and none is owed (D15).
+
+## 9a. The payout readiness adapter
+
+Delivers the adapter of the readiness port (D3). Service delta: "Payout status fails closed on
+anything but a verified ready answer". Waits for the payments service's reviewed publication of
+its signed, self-contained readiness answer, and for section 9.
+
+- [ ] 9a.1 Alignment: vendor that publication under the service's `contract_data/` with its
+  version and digest recorded, and confirm the answer verifies without the request that fetched
+  it and names the payee, environment, state, `readAt` and `validUntil`. Where it does not, stop:
+  the gate is not met (D3). Verify with a contract test of the digests and of the publication's
+  own verification vectors.
+- [ ] 9a.2 The adapter: the exact bytes taken from the relay and verified under the pinned
+  payments signer, for the connection's payee and environment, current on this service's clock
+  with no leeway, relaying only the published state names. Verify with library-integration tests
+  over the vendored vectors: each refused case answered `503 storefront_connection_unavailable`,
+  and a relay whose own signature holds and whose content does not refused.
+- [ ] 9a.3 Verify the section: 9a.1–9a.2's suites pass (contract; library integration), with an
+  application-integration case of payout status through the adapter, and `change-workflow run
+  pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none, and none is owed (D15).
 
 ## 10. The chart, the Compose entry and the operator documents
 
-Delivers the service's deployment and its operator procedures (D5, D14). Touches
+Delivers the service's deployment and its operator procedures (D5, D14, D18, D19). Touches
 `helm/charts/storefront-connection-service/`, `compose/storefront-connection.yml` and
 `docs/operator-handbook.md`.
 
-- [ ] 10.1 A chart of its own, `helm/charts/storefront-connection-service/`, not added to the
-  umbrella release's dependencies: configuration mounted from files, the credential and
-  keyset from Secrets read-only, pod labels, a `Recreate` strategy where its database is a
-  single-writer store (`service-databases.md`), as `helm-charts.md` gives it. Verify with its
-  render tests (`chart-render-tests.md`), and that the umbrella chart renders unchanged.
+- [ ] 10.1 A chart of its own, `helm/charts/storefront-connection-service/`, not among the
+  umbrella release's dependencies: configuration mounted from files, the credential and keyset
+  from Secrets read-only with their paths rendered from the mounts, and a `Recreate` strategy
+  where its database is a single-writer store (`service-databases.md`), as `helm-charts.md`
+  gives it. Verify with its render tests (`chart-render-tests.md`), the off switch and each pin
+  rendered among them, and the umbrella chart rendering unchanged.
 - [ ] 10.2 A Compose entry, `compose/storefront-connection.yml`, from committed files with a
-  `.example` for its secret inputs and no fallback, as `compose-stacks.md` gives it. Verify
-  with a static configuration test (`static-configuration-tests.md`) that the stack parses
-  and names only its files.
+  `.example` for its secret inputs and no fallback (`compose-stacks.md`). Verify with a static
+  configuration test (`static-configuration-tests.md`) that the stack parses and names only its
+  files.
 - [ ] 10.3 Operator procedures in `docs/operator-handbook.md`, a new section "The storefront
-  connection service": configuring its pins, signing and publishing a seller-services
-  document with an increased `sequence`, rotating the seller-services key by overlapping
-  pins, rotating its keyset, and reading a connection's state. Verify the documented commands
-  run as written against the Compose entry with synthetic keys.
+  connection service": configuring its pins; signing and publishing a seller-services document
+  with an increased `sequence`; rotating that key by overlapping pins; rotating its keyset;
+  switching it off and what it goes on ending; and reading a connection that stays `revoking` or
+  `issuance_uncertain`. Verify the documented commands run as written against the Compose entry
+  with synthetic keys.
 - [ ] 10.4 Verify the section: 10.1–10.3's suites pass (static; chart render), and
   `change-workflow run pre-commit serve-storefront-connections` reports no failure.
   End-to-end: none; no lane deploys the service, and none is owed (D15).
 
 ## 11. Closeout
 
-- [ ] 11.1 Comment hygiene: run `make check-comment-hygiene` over the change's diff and remove
-  any comment that narrates the change or names a task, section or decision.
-- [ ] 11.2 Import placement: confirm every import the change added is at module level, or
-  name the reason for each that is not.
-- [ ] 11.3 Documentation compliance: re-check D1–D16 against `openspec/README.md`'s
-  "Documentation placement" and each destination below.
-- [ ] 11.4 Narrative compression: shorten the completed tasks' notes to final behaviour.
+- [ ] 11.1 Comment hygiene: run `change-workflow check change-names
+  serve-storefront-connections`, `change-workflow check task-references
+  serve-storefront-connections` and `make check-comment-hygiene`; a finding returns the change
+  to implementation.
+- [ ] 11.2 Import placement: confirm every import the change added is at module level or states
+  its reason; one that should move returns the change to implementation.
+- [ ] 11.3 Documentation compliance: re-check D1–D19 against `openspec/README.md`,
+  "Documentation placement", and each destination below.
+- [ ] 11.4 Narrative compression: shorten the completed tasks' notes to final behaviour,
+  evidence and destinations.
 - [ ] 11.5 Roadmap currency: no goal or gap row of `docs/development/ROADMAP.md` names this
-  change; confirm none should, or record what it closes.
+  change; confirm none should and record that disposition, or record what it closes.
 - [ ] 11.6 Campaign index currency: update this change's row in `openspec/changes/README.md`
-  (no campaign) to the closeout's state, and run `make check-change-index`.
-- [ ] 11.7 Packaging (`openspec/README.md`, "Packaging"): run `make check-packaging` and
-  resolve every failure, then `make check-architecture-change
-  CHANGE=serve-storefront-connections`, which must find no exception row this change owns.
-- [ ] 11.8 End-to-end pipeline (`openspec/README.md`, "End-to-end pipeline"): record the
-  pipeline run the latest passing validation gathered and its result; no section names a
-  scenario, since no lane runs the service.
-- [ ] 11.9 Promotion: write the design-promotion record and promote each decision to its
-  destination, then run `make check-spec-index CHANGE=serve-storefront-connections`:
-  - D2, D3, D4, D7, D8, D9, D10, D11, D12: `openspec/specs/storefront-connection-service/spec.md`,
-    written by the archive from the delta.
-  - D1, D4, D5, D8, D13: the capability's new companion, an `architecture.md` beside that
-    `spec.md` — the consent's two
-    records, the issuer recovery, the seller-services trust and its scope against TUF, the
-    window and all-or-nothing delivery, and the producer publication; and
-    `openspec/specs/README.md` gains the capability's row, naming its spec and companion.
-  - D5, D11, D14: a new `configuration.md` beside that `spec.md`, every
-    setting of 2.2 with its default and refusal.
-  - D15: a new `testing.md` beside that `spec.md`, the levels and doubles;
+  (no campaign), and run `make check-change-index`.
+- [ ] 11.7 Packaging (`openspec/README.md`, "Packaging"): run `make check-packaging` and resolve
+  every failure, then `make check-architecture-change CHANGE=serve-storefront-connections`,
+  which must find no exception row this change owns.
+- [ ] 11.8 End-to-end pipeline (`openspec/README.md`, "End-to-end pipeline"): record the run the
+  latest passing validation gathered and its result; no scenario exercises the service, and the
+  existing lanes cover the packages section 1b repins.
+- [ ] 11.9 Promotion: write the design-promotion record and promote each decision, then run
+  `make check-spec-index CHANGE=serve-storefront-connections`:
+  - D1–D5, D7–D12, D17–D19: `openspec/specs/storefront-connection-service/spec.md`, written by
+    the archive from the delta.
+  - D1, D2, D4, D5, D8, D13, D17: the capability's new companion, an `architecture.md` beside
+    that `spec.md`: the consent's two records, the delivery, its status and the fence, issuer
+    recovery, the window and the one redemption, the reports and what each party decides, the
+    seller-services trust and its scope against TUF, and the producer publication. Its row,
+    naming both documents, in `openspec/specs/README.md`, "Capabilities".
+  - D5, D11, D14, D18, D19: a new `configuration.md` beside that `spec.md`, every setting of 2.2
+    with its type, default and refusal.
+  - D15: a new `testing.md` beside that `spec.md`, the levels and doubles; and
     `docs/development/TESTING.md`, "Private Service Dependencies", the service's doubles.
-  - D1, D2: `openspec/specs/marketplace-identity/spec.md` (the archive) and its
-    `architecture.md`, "Account login and the account service", the account service's
-    consent and paid-grant obligations.
+  - D1, D2, D3, D14, D17–D19: `openspec/specs/marketplace-identity/spec.md` (the archive), and
+    its `architecture.md`, "Account login and the account service": the consent and paid-grant
+    wire, its two signers and two roles, and the vectors a service implements against.
   - D14: `docs/development/ARCHITECTURE.md`, "Runtime service map", the service;
-    `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition", its chart and
-    Compose entry; `AGENTS.md`, "Exceptions to shared guidance", the service added to the
-    signing-credential row.
-  - The allocation and D1–D3: `docs/development/ARCHITECTURE.md`, "Authority boundaries", rows
-    for the exact consent and credential custody (the account service), connection delivery
-    (SCM) and payout readiness (Arkhai payments).
-  - D5's procedures are in the operator handbook (10.3).
+    `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition" and "Stateful
+    service persistence", its chart, Compose entry and database; `AGENTS.md`, "Exceptions to
+    shared guidance", the service in the signing-credential row; and
+    `docs/guidance/repository/service-configuration.md`, "Secrets travel in a secret profile or
+    overlay file", the service's setting beside the others that rule lists.
+  - D1–D3, D17 and the owner's allocation: `docs/development/ARCHITECTURE.md`, "Authority
+    boundaries": rows for the exact consent, its standing record and credential custody (the
+    account service), connection delivery and installation (this service), and payout readiness
+    (the payments service).
+  - D5's and D18's procedures are in the operator handbook (10.3).
   - D6, D16: no permanent destination.
-- [ ] 11.10 Guidance placement: the change adds no guidance; run `make check-guidance`.
+- [ ] 11.10 Guidance placement: read what 11.9 wrote in `AGENTS.md` and the guidance files, and a
+  row of `docs/guidance/repository/published-packages.md`, "Published packages", where section 2
+  added one, against the layer test; run `make check-guidance`.
 - [ ] 11.11 Documentation citations: run `make check-doc-citations
-  CHANGE=serve-storefront-connections` and resolve every citation it reports.
-- [ ] 11.12 Archival: `change-workflow openspec archive serve-storefront-connections`, merging
-  the `storefront-connection-service` and `marketplace-identity` deltas, and confirm strict
-  validation passes.
+  CHANGE=serve-storefront-connections` and resolve every citation it reports, then
+  `change-workflow openspec validate serve-storefront-connections --strict`.
+- [ ] 11.12 Archival: `change-workflow openspec archive serve-storefront-connections -y`, merging
+  the `storefront-connection-service` and `marketplace-identity` deltas, then read both
+  permanent specifications against the code that shipped. Archiving lands nothing: the branch
+  stays held until the owner decides.
