@@ -53,10 +53,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   labelled with any digest but that of the wheelhouse it built, and writes no build
   record then, so no stage of the load pushes anything; an image with no label
   installed no wheelhouse, since a test holds every image copying one to the label.
-  The record holds the wheelhouse's digest and each wheel's SHA-256, and the wheels'
-  stage refuses a wheel whose SHA-256 is not the recorded one, so the wheels a load
-  stores are the ones its images installed
+  A load builds the wheelhouse and its images in a snapshot of the tree Git would
+  commit ([`scripts/load.py`](../../../scripts/load.py)), which holds no ignored file
+  and whose `.dist` starts empty, so an image a load stores installed only wheels that
+  build made. The record holds the wheelhouse's digest and each wheel's SHA-256, read
+  in the snapshot, and the wheels' stage refuses a wheel whose SHA-256 is not the
+  recorded one, so the wheels a load stores are the ones its images installed
   ([the release handbook, "Loading a release candidate"](../../release-handbook.md#loading-a-release-candidate)).
+
+Every `docker build` in a Makefile states `--platform=linux/amd64 --provenance=false
+--sbom=false`, the market binary's `--output type=local` build among them, and a test
+holds each one to the three (`scripts/tests/test_image_build_flags.py`). Without the
+platform, BuildKit builds for the machine running it, and nothing refuses an arm64
+image the amd64 cluster cannot run; without the other two, BuildKit under Docker's
+containerd image store attaches attestations, so the artifact a push stores is an
+index rather than an image manifest, its form set by the builder's Docker setup, and
+the binary's output directory would hold them beside the binary.
 
 A project one level deep can use `/app` itself with the wheelhouse at `/.dist`, which
 keeps an editable install of the project valid in the runtime stage; `e2e-tests` does.

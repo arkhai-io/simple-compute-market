@@ -30,8 +30,10 @@ endif
 export UV_HTTP_RETRIES ?= 10
 
 # A release candidate's revision, nine characters on every revision tag and store
-# version; Git's default abbreviation grows with the repository.
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+# version; Git's default abbreviation grows with the repository. It is empty outside
+# a repository, as in a load's snapshot, whose build runs every image target under an
+# IMAGE_SUFFIX and so writes no revision tag from it; each subproject's is the same.
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
@@ -390,6 +392,13 @@ test-kits:
 # files name each release image with IMAGE_SUFFIX when it is set in their
 # environment, as a lane running a release candidate's images sets it
 # (e2e-tests/Makefile).
+#
+# Every `docker build` here and in each subproject's Makefile states
+# `--platform=linux/amd64 --provenance=false --sbom=false`. Without the platform,
+# BuildKit builds for the host's architecture, so an arm64 host would write images
+# the amd64 cluster cannot run; without the others, BuildKit under Docker's
+# containerd image store attaches attestations, which make a pushed image an index
+# rather than an image manifest (scripts/tests/test_image_build_flags.py).
 IMAGE_SUFFIX ?=
 
 build: ## Build the wheels, the release's market binary, and every runtime image
@@ -477,7 +486,7 @@ build-market-binary: ## Build the release's linux/amd64 market binary from the w
 	entry_point=$$($(MARKET_BINARY) entry-point) && \
 	options=$$($(MARKET_BINARY) pyinstaller-options) && \
 	echo "Freezing $$entry_point as $$output/$$name" && \
-	docker build -f core/buyer/market-binary/Dockerfile \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false -f core/buyer/market-binary/Dockerfile \
 		--build-arg "BINARY_NAME=$$name" \
 		--build-arg "ENTRY_POINT=$$entry_point" \
 		--build-arg "PYINSTALLER_OPTIONS=$$options" \
@@ -502,7 +511,7 @@ build-storefront:
 # The image records the wheelhouse's digest, which a missing declared wheel refuses.
 build-bare-metal-storefront:
 	digest=$$(python3 scripts/wheelhouse_digest.py) && \
-	docker build --ulimit nofile=65536:65536 \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536:65536 \
 		-f domains/bare_metal/storefront/Dockerfile \
 		--build-arg WHEELHOUSE_DIGEST=$$digest \
 		-t arkhai:bare-metal-storefront$(IMAGE_SUFFIX) .
@@ -545,13 +554,13 @@ test-provisioning-iac-native: ## Run family and VM IaC native Ansible tests in t
 # registry reuses arkhai:registry (built by build-registry) with a
 # different filter-spec mounted at runtime.
 build-apicredits-service:
-	docker build --ulimit nofile=65536:65536 -f domains/apicredits/service/Dockerfile -t arkhai:apicredits-service$(IMAGE_SUFFIX) .
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536:65536 -f domains/apicredits/service/Dockerfile -t arkhai:apicredits-service$(IMAGE_SUFFIX) .
 
 build-apicredits-storefront:
-	docker build --ulimit nofile=65536 -f domains/apicredits/storefront/Dockerfile -t arkhai:apicredits-storefront$(IMAGE_SUFFIX) .
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536 -f domains/apicredits/storefront/Dockerfile -t arkhai:apicredits-storefront$(IMAGE_SUFFIX) .
 
 build-apicredits-sample-app:
-	docker build --ulimit nofile=65536:65536 -f domains/apicredits/sample-app/Dockerfile -t arkhai:apicredits-sample-app$(IMAGE_SUFFIX) .
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536:65536 -f domains/apicredits/sample-app/Dockerfile -t arkhai:apicredits-sample-app$(IMAGE_SUFFIX) .
 
 # The frps admission plugin builds from its own directory, which is the whole of its
 # build context; the image carries the plugin's own version, read from its project.
@@ -560,7 +569,7 @@ FRP_GRANT_ADMISSION_DIR := tools/frp-grant-admission
 # quotes inside `$(shell ...)`.
 FRP_GRANT_ADMISSION_VERSION_SED := s/^version = "\(.*\)"$$/\1/p
 build-frp-grant-admission: ## Build the frps admission plugin's image
-	docker build --ulimit nofile=65536:65536 \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536:65536 \
 		--build-arg VERSION=$(shell sed -n '$(FRP_GRANT_ADMISSION_VERSION_SED)' $(FRP_GRANT_ADMISSION_DIR)/pyproject.toml) \
 		-f $(FRP_GRANT_ADMISSION_DIR)/Dockerfile \
 		-t arkhai:frp-grant-admission$(IMAGE_SUFFIX) $(FRP_GRANT_ADMISSION_DIR)
@@ -680,10 +689,12 @@ stop-compose:
 # stores, one per kind of artifact, and described by its inventory. make load runs
 # its six steps in order and stops at the first that refuses:
 #   load-build   — builds everything once and writes nothing remote: the
-#                  wheelhouse, the chart packed by the packing image
+#                  wheelhouse (dist), the chart packed by the packing image
 #                  HELM_PACK_IMAGE=<ref>@sha256:<digest>, the version check over
 #                  both, and the binary and every declared image and development
-#                  image from that wheelhouse (build-declared); it writes the build
+#                  image from that wheelhouse (build-declared); dist and
+#                  build-declared run in a snapshot of the tree as Git would
+#                  commit it, which holds no file Git ignores; it writes the build
 #                  record, .dist/build-record.json, holding each artifact's identity
 #                  and the destination below, defaults applied
 #   load-wheels  — $(AR_PREFIX)-wheels, each wheel as package <distribution>,
@@ -717,7 +728,8 @@ LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(A
 # wheelhouse already in .dist: the market binary, and every release and development
 # image, each under IMAGE_SUFFIX where it is set, as a load's build sets it. It builds
 # no wheels, so the load that runs it stores the wheelhouse these were built from,
-# and packs no chart, which a load packs itself.
+# and packs no chart, which a load packs itself. A load runs it, after dist, in its
+# snapshot of the tree (scripts/load.py), passing the snapshot's own DIST_DIR.
 build-declared: ## Build the market binary and the release and development images from .dist, building no wheels
 	$(MAKE) build-market-binary
 	$(MAKE) -j4 build-registry build-storefront build-bare-metal-storefront build-provisioning build-frp-grant-admission

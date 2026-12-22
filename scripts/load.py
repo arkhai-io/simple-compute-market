@@ -8,13 +8,15 @@ stores the build's inventory beside them, and deploys nothing
 deploys nothing"). Its steps are this script's, each a root target, and `make load`
 runs them in order:
 
-- `build` (`make load-build`) writes nothing remote. It builds the wheelhouse once
-  (`make dist`), packs the chart through the build-inventory wheel's packing
+- `build` (`make load-build`) writes nothing remote. It snapshots the tree as Git
+  would commit it and builds the wheelhouse once inside the snapshot (`make -C
+  <snapshot> dist`), packs the chart through the build-inventory wheel's packing
   contract, runs the version check over the wheelhouse and that package
   (`make check-release-versions PACKAGE=`) whether or not the tree is committed,
-  and builds the binary and every declared image and development image from the
-  wheelhouse (`make build-declared`). It refuses an image labelled with another
-  wheelhouse's digest, then writes the build record, `.dist/build-record.json`.
+  and builds the binary and every declared image and development image inside the
+  snapshot from that wheelhouse (`make -C <snapshot> build-declared`). It refuses an
+  image labelled with another wheelhouse's digest, then writes the build record,
+  `.dist/build-record.json`.
 - `wheels`, `images`, `charts` and `cli` (`make load-wheels`, and so on) each push
   only what the record names, to the one store for its kind, and add what they
   pushed to the record's `pushed`.
@@ -42,6 +44,25 @@ Git does not ignore. An uncommitted build's names, from the build-inventory whee
 `<name>-<rev9>-dirty`, its wheels' and binary's store version `<rev9>-dirty`, and its
 chart is packed at `<x.y.z>-dirty.g<rev9>`.
 
+The wheels, the images and the binary are built from a snapshot, so a file Git
+ignores never reaches one, whatever a package's build backend or an image's own
+ignore file admits (`docs/guidance/engineering/packaging.md`, "An artifact is checked
+by its own contents"). The snapshot is the tree `git add -A` would stage, written
+through a copy of the index, so the real index is never touched: tracked edits and
+files Git neither tracks nor ignores enter it, ignored files do not, and a committed
+tree's snapshot is HEAD's own tree. It is extracted with `git archive` into a
+directory of its own under `.dist/`, removed when the build ends, and its builds run with that directory's parent as Git's ceiling, so a build step
+that asks Git finds no repository rather than the working tree's. The build needs
+nothing Git ignores: the snapshot's `.dist/` starts empty, and holds only the
+wheelhouse its own `make dist` writes and the binary its own build writes.
+
+The later stages read the tree's `.dist/`, so the build copies there, by name, each
+declared wheel and the binary the snapshot's builds wrote, replacing any file of
+that name, and records each one's SHA-256 as the snapshot's build wrote it; the
+wheelhouse digest of the copies must be the snapshot's. Whatever else `.dist/` holds, such as another version's wheel
+from an earlier build, the record does not name, and no stage pushes what the record
+does not name.
+
 Every load moves each image's bare `arkhai:<name>` beside its revision name, clean
 or not: a bare tag names whatever the environment's latest image stage pushed, is no
 build's own name, and no deployment selects one. A generic upload cannot replace a
@@ -64,6 +85,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -160,9 +182,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _loud(command: list[str], run: Run, root: Path) -> None:
+def _loud(command: list[str], run: Run, root: Path, env: dict[str, str] | None = None) -> None:
     """Run a command whose progress is for the operator, on standard error."""
-    run(command, cwd=root, check=True, stdout=sys.stderr)
+    run(command, cwd=root, check=True, stdout=sys.stderr, env=env)
+
+
+# A make run in the snapshot, the directory following `-C`.
+MAKE_IN = ["make", "--no-print-directory", "-C"]
 
 
 def _make(target: str, run: Run, root: Path, *variables: str) -> None:
@@ -177,6 +203,48 @@ def tree_state(root: Path, run: Run) -> Names:
     status = run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=root,
                  capture_output=True, text=True, check=True).stdout
     return Names(head, bool(status.strip()))
+
+
+def _git(root: Path, run: Run, *arguments: str, env: dict[str, str] | None = None) -> str:
+    return run(["git", *arguments], cwd=root, capture_output=True, text=True, check=True,
+               env=env).stdout.strip()
+
+
+def snapshot(root: Path, run: Run, scratch: Path) -> tuple[Path, str]:
+    """Extract into `scratch / "tree"` the tree `git add -A` would stage from the
+    working tree now, returning the directory and the tree's id.
+
+    The staging is done in a copy of the checkout's own index, the one
+    `git rev-parse --git-path index` names, a linked worktree's included, so the
+    real index is never written. Git decides what enters: `.gitignore`,
+    `.git/info/exclude` and the global excludes keep every ignored file out, and a
+    tracked file enters as the working tree holds it, deleted if it is deleted.
+    `scratch` may be inside the working tree, ignored or not: it is empty while Git
+    stages, since the copied index is kept outside the tree."""
+    index = root / _git(root, run, "rev-parse", "--git-path", "index")
+    with tempfile.TemporaryDirectory() as staging_dir:
+        staging = Path(staging_dir) / "index"
+        if index.is_file():
+            shutil.copyfile(index, staging)
+        env = {**os.environ, "GIT_INDEX_FILE": str(staging)}
+        _git(root, run, "add", "-A", env=env)
+        tree = _git(root, run, "write-tree", env=env)
+    archive, directory = scratch / "tree.tar", scratch / "tree"
+    _git(root, run, "archive", "--format=tar", "-o", str(archive), tree)
+    directory.mkdir()
+    run(["tar", "-x", "-f", str(archive), "-C", str(directory)], capture_output=True, text=True,
+        check=True)
+    archive.unlink()
+    return directory, tree
+
+
+def _copy_out(files: list[Path], into: Path) -> None:
+    """Copy each file into `into` by its name, replacing a file of that name, with
+    its mode."""
+    into.mkdir(parents=True, exist_ok=True)
+    for path in files:
+        shutil.copyfile(path, into / path.name)
+        shutil.copymode(path, into / path.name)
 
 
 def local_tag(image: Image, names: Names) -> str:
@@ -250,57 +318,75 @@ def build(destination: Destination, pack_image: str, root: Path = REPO_ROOT,
     dist_dir = root / ".dist"
     # A record left by an earlier build would let the stages push that build.
     (root / RECORD).unlink(missing_ok=True)
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    # The snapshot is taken beside the tree state that names it, before anything
+    # builds, and is removed with the build, so no later image build in the tree that
+    # copies `.dist/` whole takes it in.
+    with tempfile.TemporaryDirectory(dir=dist_dir, prefix="snapshot-") as scratch:
+        tree_dir, tree = snapshot(root, run, Path(scratch))
+        if not names.uncommitted and tree != (head := _git(root, run, "rev-parse", "HEAD^{tree}")):
+            raise LoadRefused(f"built nothing: the tree is committed, yet its snapshot is tree "
+                              f"{tree}, not HEAD's {head}; it changed while the load read it")
+        wheelhouse = tree_dir / ".dist"
+        # The ceiling keeps Git from looking above the snapshot, into the working tree.
+        in_snapshot = {**os.environ, "GIT_CEILING_DIRECTORIES": scratch}
 
-    _make("dist", run, root)
-    package, chart = _pack(packing, pack_image, chart_dir, dist_dir, names, run, ignored)
-    _make("check-release-versions", run, root, f"PACKAGE={package}")
-    digest = wheelhouse_digest(root, dist_dir)
+        _loud([*MAKE_IN, str(tree_dir), "dist", f"DIST_DIR={wheelhouse}"], run, root,
+              env=in_snapshot)
+        digest = wheelhouse_digest(root, wheelhouse)
+        built_wheels = declared_wheels(components, root, wheelhouse)
+        wheels = {entry.dist: {"file": wheel.name, "sha256": _sha256(wheel)}
+                  for entry, wheel in zip(components.distributions, built_wheels)}
+        _copy_out(built_wheels, dist_dir)
+        package, chart = _pack(packing, pack_image, chart_dir, dist_dir, names, run, ignored)
+        _make("check-release-versions", run, root, f"PACKAGE={package}")
 
-    images = _images(components)
-    for declared in images.values():
-        for image in declared:
-            _untag(local_tag(image, names), run)
-    _make(BUILDS, run, root, f"IMAGE_SUFFIX=-{names.revision}")
+        images = _images(components)
+        for declared in images.values():
+            for image in declared:
+                _untag(local_tag(image, names), run)
+        _loud([*MAKE_IN, str(tree_dir), BUILDS, f"IMAGE_SUFFIX=-{names.revision}",
+               f"DIST_DIR={wheelhouse}"], run, root, env=in_snapshot)
 
-    problems: list[str] = []
-    now = wheelhouse_digest(root, dist_dir)
-    if now != digest:
-        problems.append(f"the wheelhouse {dist_dir} changed while the load built from it: "
-                        f"its digest was {digest} and is now {now}")
-    image_ids: dict[str, dict[str, str]] = {kind: {} for kind in images}
-    for kind, declared in images.items():
-        for image in declared:
-            tag = local_tag(image, names)
-            entry = _inspected(tag, run)
-            if entry is None:
-                problems.append(f"{tag} was not built")
+        problems: list[str] = []
+        for held in (wheelhouse, dist_dir):
+            now = wheelhouse_digest(root, held)
+            if now != digest:
+                problems.append(f"the wheelhouse {held} changed while the load built from it: "
+                                f"its digest was {digest} and is now {now}")
+        image_ids: dict[str, dict[str, str]] = {kind: {} for kind in images}
+        for kind, declared in images.items():
+            for image in declared:
+                tag = local_tag(image, names)
+                entry = _inspected(tag, run)
+                if entry is None:
+                    problems.append(f"{tag} was not built")
+                    continue
+                labels = (entry.get("Config") or {}).get("Labels") or {}
+                # An image whose build installs from the wheelhouse records the label (a
+                # test holds every such Dockerfile to it), so one without it installed none.
+                if LABEL in labels and labels[LABEL] != digest:
+                    problems.append(f"{tag} was built from another wheelhouse: its {LABEL} is "
+                                    f"{labels[LABEL] or '(empty)'}, the wheelhouse's is {digest}")
+                image_ids[kind][image.name] = entry["Id"]
+        binaries: dict[str, str] = {}
+        for binary in components.binaries:
+            built = tree_dir / binary.path
+            if not built.is_file():
+                problems.append(f"the binary {binary.name} was not built at {binary.path}")
                 continue
-            labels = (entry.get("Config") or {}).get("Labels") or {}
-            # An image whose build installs from the wheelhouse records the label (a
-            # test holds every such Dockerfile to it), so one without it installed none.
-            if LABEL in labels and labels[LABEL] != digest:
-                problems.append(f"{tag} was built from another wheelhouse: its {LABEL} is "
-                                f"{labels[LABEL] or '(empty)'}, the wheelhouse's is {digest}")
-            image_ids[kind][image.name] = entry["Id"]
-    binaries: dict[str, str] = {}
-    for binary in components.binaries:
-        path = root / binary.path
-        if path.is_file():
-            binaries[binary.name] = _sha256(path)
-        else:
-            problems.append(f"the binary {binary.name} was not built at {binary.path}")
+            binaries[binary.name] = _sha256(built)
+            _copy_out([built], (root / binary.path).parent)
     if problems:
         raise LoadRefused("wrote no build record:\n"
                           + "\n".join(f"  {line}" for line in problems))
 
-    wheels = declared_wheels(components, root, dist_dir)
     record: dict[str, Any] = {
         "source-revision": names.source_revision,
         "uncommitted": names.uncommitted,
         "destination": destination.fields(),
         "wheelhouse": digest,
-        "wheels": {entry.dist: {"file": wheel.name, "sha256": _sha256(wheel)}
-                   for entry, wheel in zip(components.distributions, wheels)},
+        "wheels": wheels,
         "chart": {"name": chart.name, "version": chart.version, "file": package.name,
                   "sha256": chart.sha256},
         **image_ids,

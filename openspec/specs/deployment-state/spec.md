@@ -1780,11 +1780,13 @@ table in its own database.
 `make load` MUST take its destination only as `AR_PROJECT`, `AR_LOCATION`, `AR_PREFIX`
 (default `$(AR_PROJECT)`), `INVENTORY_BUCKET` (default `$(AR_PROJECT)-inventories`) and
 `HELM_PACK_IMAGE`, and MUST run, in order, `load-build`, `load-wheels`, `load-images`,
-`load-charts`, `load-cli` and `inventory`. `load-build` MUST build the wheelhouse once,
-run the version check, pack the chart, build the binary and every declared image and
-development image from that wheelhouse, refuse, writing no record, an image labelled with
-another wheelhouse digest or a wheelhouse whose digest moved while it built, and write a
-local build record naming each artifact's identity and the load's
+`load-charts`, `load-cli` and `inventory`. `load-build` MUST take a snapshot of the tree
+as `git add -A` would stage it, without writing the checkout's index, holding no file
+Git ignores and, for a committed tree, being HEAD's tree; build the wheelhouse once in
+it; run the version check; pack the chart; build the binary and every declared image
+and development image in it from that wheelhouse; refuse, writing no record, an image
+labelled with another wheelhouse digest or a wheelhouse whose digest moved while it
+built; and write a local build record naming each artifact's identity and the load's
 destination — its project, location, prefix and inventory bucket, defaults applied. Each
 stage MUST
 push only what the record names to its one store — the wheels to `<prefix>-wheels` as
@@ -1821,6 +1823,14 @@ stderr, and it MUST exit non-zero when any step refuses.
 - **WHEN** a reload produces an inventory whose object already exists with those bytes
 - **THEN** the write's precondition fails, the object read back hashes to its name, and the
   load succeeds without amending it
+
+#### Scenario: A file Git ignores is in the tree
+
+- **WHEN** `make load-build` runs on a tree holding a file Git ignores inside a
+  package's source, where its build backend would admit it, or where an image's build
+  copies from, where its ignore file would admit it
+- **THEN** the snapshot the wheels and images are built from does not hold the file, and
+  no wheel or image the load records holds it
 
 #### Scenario: A stage runs after the build moved
 
