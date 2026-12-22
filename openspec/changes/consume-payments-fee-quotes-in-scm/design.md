@@ -248,24 +248,34 @@ no other path that sends an approval.
   bare-metal buy holds it from preparing its approval through its last send.
 - **A run with no recorded request may already have sent one.** A released buyer approves with no
   key and records nothing first. So before any new approval, a resume reads the transaction for the
-  accepted mandate's ID, as payer, at the run's original authority:
-  - a transaction whose signed snapshot verifies exactly against the accepted Agreement, the
-    mandate, its parties and its transaction ID is adopted: no approval is sent, and the run goes on
-    to commit;
-  - only a definite not-found from the proven original authority leads to a new approval through
-    D3's checks;
-  - anything else — an ambiguous or unreadable answer, a snapshot that does not verify, another
-    provider, or an authority the run cannot prove — holds the run: nothing is sent, and the buyer
-    never suggests a new checkout.
+  accepted mandate's ID, as payer: at the run's recorded authority when it has one, and otherwise
+  at the configured trusted service.
+  - A transaction whose signed snapshot verifies exactly against the accepted Agreement, the
+    mandate, its parties, its transaction ID and the configured mode is adopted: no approval is
+    sent, and the run goes on to commit. For a run with no recorded authority, that signed snapshot
+    is itself the proof that this service holds the original approval. It is never adopted on a
+    known change of service, a conflict over the authority or an ambiguity.
+  - Only a definite not-found from the run's recorded authority leads to a new approval through
+    D3's checks.
+  - Anything else — an ambiguous or unreadable answer, a snapshot that does not verify, another
+    provider, a configured service that is not the recorded one, or a not-found where no authority
+    is recorded — holds the run: nothing is sent, and the buyer never suggests a new checkout.
 
-  The original authority is proven only by authoritative evidence. A buyer records its configured
-  authority in the run log before it logs an acceptance, so its own runs prove it. A released run
-  records none, so its resume adopts a verified transaction or holds, unless other authoritative
-  evidence proves the authority. Bare metal resumes no approval. Settled on design review 60 F1, by
-  the owner, relayed by the coordinator (workflow log seq 139). Rejected: treating an unrecorded run
-  as never sent (a local refusal then invites a second checkout for an approval already held); only
-  telling operators to finish runs before upgrading (nothing enforces it); relying on the provider
-  to answer a repeat (a released run has no key, and the new request may differ).
+  A buyer records its configured authority in the run log before it logs an acceptance, so its own
+  runs prove it. A released run records none, and nothing else counts as evidence of its authority,
+  an operator's statement included: it adopts a verified transaction or is held, and never approves
+  anew. A held run's log is kept as written, and the resume reports the run as held, naming the run,
+  its transaction ID and its approval deadline. Bare metal resumes no approval. The hold has no
+  override: it can keep a released run that never sent from being paid, and no approval is admitted
+  after the mandate's deadline. Buyers therefore settle the runs they mean to pay before upgrading
+  (Migration Plan). Settled on design review 60 F1, by the owner, relayed by the coordinator
+  (workflow log seq 139), and on design review 72 F1 and F3 (seq 170–171 and 176–177). Rejected:
+  treating an unrecorded run as never sent (a local refusal then invites a second checkout for an
+  approval already held); an operator attesting the original service (a wrong attestation approves
+  at a second service); holding a released run whose verified transaction is found (strands a run
+  already approved); only telling operators to finish runs before upgrading (nothing enforces it,
+  so the hold stands beside the instruction); relying on the provider to answer a repeat (a
+  released run has no key, and the new request may differ).
 
 A refusal of the recorded request as a reused key, which no recorded request should meet, is
 reported naming the conflict and never re-sent under another key.
@@ -689,8 +699,9 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   the payments check's quote read and the operator handbook's upgrade steps show it.
 - A buyer of a provider without quotes must state the seller's mode and exact fee, agreed outside
   SCM, and has no payments check to tell it (D16).
-- A released run records no authority, so its resume holds unless a verified transaction is found
-  (D4).
+- A released run records no authority, so its resume holds unless a verified transaction is found,
+  and one that never sent cannot be paid through the upgraded buyer. Settling before the upgrade
+  avoids it, and nothing enforces that (D4).
 - Rolling a buyer back loses D4's protection for a run the newer buyer wrote; only an instruction
   guards it, and nothing enforces it (Migration Plan).
 - SCM cannot check a provider's compatibility; `fee_quotes = false` asserts it (D13).
@@ -740,6 +751,14 @@ admitted case (D14). An explicit fee only narrows it:
 | buyer on the default, storefront `false` | issues no quotes | the buyer's quote read gets no exact `quote_not_found`: it approves nothing |
 | both `false`, fees differ | issues no quotes | the buyer refuses before approving, after the storefront recorded the acceptance |
 | buyer `false` in error, its fee the mandate's | quotes | approved quote-less, only while legacy admission is on and at its current rate |
+
+Before upgrading a buyer, settle every accepted run you mean to pay. A released run not yet
+approved is held after the upgrade (D4); its log is kept, and nothing is deleted or started again
+for it. To recover, check the run's transaction ID in the payer's account at the service the run
+used. An existing transaction is adopted by resuming with the configuration naming that service.
+With none there once the approval deadline has passed, nothing can still approve it. Nothing
+enforces this step. Settled on design review 72 F1, by the owner, relayed by the coordinator
+(workflow log seq 170–171).
 
 Rolling a storefront back restores its pre-upgrade backup and the configuration matching that
 release, since release 0.5.0 refuses `fee_override_bps`, `fee_quotes` and the retention settings;

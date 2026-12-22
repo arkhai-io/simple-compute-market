@@ -22,7 +22,8 @@ for each new paid checkout and honours it until the original approval deadline.
   it. `fee_quotes = false` asserts an independent provider that issues no quotes, settled at the
   stated fee.
 - A resume with no recorded approval request reads the transaction before any new approval, and
-  holds unless it can adopt a verified one or its original authority definitely has none.
+  holds unless it can adopt a verified one or its recorded authority definitely has none. A released
+  run records no authority, so it is adopted or held, never approved anew.
 - `check-payments` fails for a quoting provider that does not serve the quote read, and may show
   the provider's advisory fee schedule; no checkout depends on the schedule.
 - A provider without quotes must otherwise meet the contract, repeated approvals and a definite
@@ -128,7 +129,8 @@ production promotion, live rental or credential action follows from this change.
   buyers' behaviour); `openspec/specs/market-composition/architecture.md`, "Negotiation runtime
   composition" (the runtime's neutral refusal).
 - Buyer upgrade, recovery and rollback (D16, Migration Plan): the operator handbook's "Upgrading a
-  deployment" (the fee agreed outside SCM, resolving approvals before a buyer rollback).
+  deployment" (the fee agreed outside SCM, settling runs before a buyer upgrade, recovering a held
+  run, resolving approvals before a buyer rollback).
 - D2: `openspec/specs/settlement-servicing/spec.md` (the buyer reads the quote by its terms hash);
   `kit/arkhai-payments/README.md`.
 - D3: `openspec/specs/settlement-servicing/spec.md` (adoption, the quote-less path, refusals).
