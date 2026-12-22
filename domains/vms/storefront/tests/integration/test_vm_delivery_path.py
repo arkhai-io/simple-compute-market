@@ -43,7 +43,7 @@ from market_capacity_publication import CapacityEffects
 from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import CommitMessage
 from market_deal_servicing import Classification, EndSession, FinalRequest, create_lifecycle_router
-from market_deal_servicing.evidence import transaction
+from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import TrustedIdentitySet
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from storefront_client import StorefrontClientError
@@ -65,7 +65,7 @@ from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.services.fulfillment_resume_runtime import resume_incomplete_fulfillments_once
 from market_storefront.utils.migrations import migrate_storefront_database
 from market_storefront.utils.sqlite_client import SQLiteClient
-from tests.delivery_fakes import DeliveryProvisioning, DeliverySite
+from tests.delivery_fakes import GUEST_HOST_KEY, AccessProbeDouble, DeliveryProvisioning, DeliverySite
 from tests.fulfillment_fixtures import BUYER_PRINCIPAL, make_vm_lifecycle_fixture
 from tests.integration.test_payment_settlement import (
     BUYER,
@@ -111,7 +111,7 @@ class PaymentRig(SimpleNamespace):
 async def payment_rig(tmp_path):
     rigs = []
 
-    async def build(*, start: datetime | None = None, hold: bool = False):
+    async def build(*, start: datetime | None = None, hold: bool = False, probe=None):
         domain = build_vm_storefront_domain()
         registry = build_vm_storefront_registry(domain)
         migrate_storefront_database(tmp_path / "storefront.db")
@@ -131,6 +131,7 @@ async def payment_rig(tmp_path):
         composition = SimpleNamespace(
             payments_coordinator=coordinator, seller_stages=domain.settlement.seller_stages,
             local_principal=SELLER.identity, arkhai_payments_stage=stage, lifecycle=lifecycle,
+            access_probe=probe,
         )
         _container.resolved_sqlite_client = db
         _container.resolved_domain_registry = registry
@@ -568,3 +569,80 @@ async def test_a_stored_request_for_other_evidence_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="differs from verified evidence"):
         await domain.fulfillment_request("neg-1", capacity_reservation_id="reservation-1", window=None)
+
+
+def _verification_items(db: SQLiteClient) -> list:
+    with transaction(db.db_path) as conn:
+        return EvidenceSession(conn).read(NEGOTIATION).items
+
+
+def _unchanged_by_the_check(rig) -> None:
+    """What an existing-rule deal has whether or not its endpoint check passes."""
+    row = _row(rig.db, NEGOTIATION)
+    record, intents = _servicing(rig.db, NEGOTIATION)
+    assert row["status"] == "ready" and row["activated_at_utc"] is not None
+    assert record.available_at is not None and record.available_at >= row["activated_at_utc"]
+    assert record.delivery_deadline_seconds is None and record.deadline == record.term_end
+    assert [intent.kind for intent in intents].count("billing") == 1
+    with transaction(rig.db.db_path) as conn:
+        assert EndSession(conn).requests(NEGOTIATION) == []
+    assert rig.site.rows[row["capacity_reservation_id"]]["activated_at_utc"] is not None
+
+
+@pytest.mark.asyncio
+async def test_an_existing_rule_deal_whose_endpoint_check_fails_is_delivered_as_it_would_be_without_one(
+        payment_rig):
+    probe = AccessProbeDouble()
+    rig = await payment_rig(probe=probe)
+    # Provisioning serves no endpoint identity for the fulfillment.
+    await rig.settle()
+    await rig.delivered()
+
+    _unchanged_by_the_check(rig)
+    assert _row(rig.db, NEGOTIATION)["verification_failure"] == "provisioning's read failed: RuntimeError"
+    assert _verification_items(rig.db) == [] and probe.asked == []
+
+
+@pytest.mark.asyncio
+async def test_an_existing_rule_deal_whose_buyer_key_is_refused_is_delivered_as_it_would_be_without_a_check(
+        payment_rig):
+    probe = AccessProbeDouble(answer="refused")
+    rig = await payment_rig(probe=probe)
+    rig.provisioning.identity_host_keys = (GUEST_HOST_KEY,)
+    await rig.settle()
+    await rig.delivered()
+
+    _unchanged_by_the_check(rig)
+    assert "answer to the buyer's key is refused" in _row(rig.db, NEGOTIATION)["verification_failure"]
+    assert _verification_items(rig.db) == [] and len(probe.asked) >= 1
+
+
+@pytest.mark.asyncio
+async def test_an_existing_rule_deal_whose_endpoint_check_passes_journals_one_item_and_changes_nothing_else(
+        payment_rig):
+    probe = AccessProbeDouble()
+    rig = await payment_rig(probe=probe)
+    rig.provisioning.identity_host_keys = (GUEST_HOST_KEY,)
+    await rig.settle()
+    await rig.delivered()
+
+    _unchanged_by_the_check(rig)
+    row = _row(rig.db, NEGOTIATION)
+    assert row["verification_failure"] is None
+    [item] = _verification_items(rig.db)
+    assert (item.kind, item.classification) == ("delivery_verification", "seller_assertion")
+    assert item.evidence_id == f"delivery_verification:{row['fulfillment_id']}"
+    body = json.loads(item.body)
+    assert body["fulfillment_id"] == row["fulfillment_id"]
+    assert body["capacity_reservation_id"] == row["capacity_reservation_id"]
+    assert body["answer"] == "accepted" and body["host_key_fingerprint"] == "SHA256:guest"
+    for clear in ("203.0.113.10", "2222", "tenant1", "tenant-pw", "ssh-ed25519 test", GUEST_HOST_KEY):
+        assert clear.encode() not in item.body
+    assert probe.asked[0] == {
+        "address": "203.0.113.10", "port": 2222, "user": "tenant1",
+        "pinned_server_keys": (GUEST_HOST_KEY,), "public_key": "ssh-ed25519 test",
+    }
+    # The buyer's own credential read is untouched by the check.
+    assert (await rig.buyer.get_settle_status(NEGOTIATION)).tenant_credentials == {
+        "password": "tenant-pw", "key_type": "generated",
+    }

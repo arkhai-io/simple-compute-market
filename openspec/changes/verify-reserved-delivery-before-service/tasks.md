@@ -677,7 +677,7 @@ Touches:
 - the servicing evidence store in `kit/deal-servicing`;
 - both storefronts' `delivery_ports.py`.
 
-- [ ] 5.1 Add the verification port to `domains/compute/delivery/src/compute_delivery/ports.py`.
+- [x] 5.1 Add the verification port to `domains/compute/delivery/src/compute_delivery/ports.py`.
       Given the deal's recorded reservation, fulfillment and signed provision terms, it
       checks:
       - the endpoint identity read (section 2), whose endpoint must equal the version
@@ -696,7 +696,20 @@ Touches:
       - another host key;
       - a 404 identity;
       - none of them adds a key, opens a session or records a credential.
-- [ ] 5.2 Record a pass as one evidence item in the servicing evidence store, classified
+      Done: `compute_delivery.verification.DeliveryVerifier` (ports `AccessProbe`,
+      `VerificationTarget`, `ProbeObservation`, and `SiteFulfillment`'s endpoint
+      identity read). The library holds no SSH dependency (D4): each storefront fills
+      `AccessProbe`. The tenant user is the user on the delivered version 1 SSH endpoint,
+      which the identity must equal. Library integration
+      (`tests/integration/test_verification.py`, a doubled probe and fulfillment): a pass;
+      the buyer key refused, no end recorded; another host key; an identity read that fails
+      (a doubled error; the client's own 404 mapping is section 2's); a missing
+      delivery; an unequal endpoint; and a record that holds digests only. The probe
+      double cannot observe a key added or a session opened: the tool's own tests
+      (section 4) show it never signs, and here the password is shown absent from the
+      progress row and the items.
+      Delivery library suite: 162 passed.
+- [x] 5.2 Record a pass as one evidence item in the servicing evidence store, classified
       `seller_assertion`. Its body is the exact bytes of the canonical record D9
       lists, with the endpoint, tenant user and buyer key as SHA-256 digests only. Its
       stable identity is negotiation, fulfillment and kind (`delivery_verification` or
@@ -707,7 +720,18 @@ Touches:
       - a changed retry is refused;
       - no body carries a host, port, user or key in the clear;
       - an item is appended to a case filed for the deal.
-- [ ] 5.3 Fill the port in both storefronts' `delivery_ports.py` with the probe tool
+      Done: `EvidenceSession.put_assertion` (a `seller_assertion` item, canonical JSON
+      body, an equal retry returns the stored item, a changed body or kind raises
+      `ValueError`). The evidence id is `delivery_verification:<fulfillment_id>`. A
+      failed attempt's reason is the progress row's `verification_failure`, in a new
+      column in each storefront's migration chain. Library integration in
+      `test_evidence.py` (body bytes, equal retry, changed retry, changed kind) and
+      `test_watch_and_seller.py` (an item appended to a filed case). Deviation: the
+      "no body carries host, port, user or key in the clear" check lives with the record's
+      builder in the delivery library's and both storefronts' tests, since
+      `put_assertion` is generic and cannot know which fields are sensitive.
+      Deal-servicing is 0.7.0.
+- [x] 5.3 Fill the port in both storefronts' `delivery_ports.py` with the probe tool
       and their provisioning clients. Run the check as D16's diagnostic after the
       existing `available` transition on every Arkhai payments compute deal (D8): a pass
       journals a `delivery_verification` item, and a failure stays on the progress
@@ -719,12 +743,33 @@ Touches:
         billing start, deadline and end it would have had without it, and journals no
         item;
       - one that passes journals its item and nothing else changes.
-- [ ] 5.4 Verification point: the delivery library's, deal-servicing's and both
+      Done: each storefront's `access_probe.py` (`SshAccessProbe`, 10 s timeout),
+      `verification_target` (the Arkhai payments mechanism only, the buyer key from the
+      signed provision terms) and `get_fulfillment_endpoint_identity`, and
+      `ComputeDeliveryPath._diagnose`, run in `_converge` after availability. Application
+      integration through each storefront's delivery path (VM 17 passed, bare metal 17
+      passed): identity 404, buyer key refused, pass. Failing and passing deals keep
+      the availability (after activation), the single billing intent, the deadline
+      (the term's end) and no end request; a pass
+      journals its item. Test seam: `access_probe` on the VM composition and on
+      `BareMetalStorefrontRuntime`. Deviation: the comparison with an unverified deal
+      is against fixed expectations rather than a with-and-without rig.
+      Follow-up left: a VM deal whose tenant key the storefront generates (no buyer
+      key) has no verification target and is not checked; versions: both storefronts
+      bumped (0.34.0 and 0.35.0), the VM storefront's pin of the bare-metal storefront
+      and `e2e-tests`' follow.
+- [x] 5.4 Verification point: the delivery library's, deal-servicing's and both
       storefronts' tests above pass. The functional checks pass.
       End-to-end: `e2e_vm_payment_purchase` and `e2e_bare_metal_payment_deal` run
       existing-rule deals through the diagnostic, whose probe has no SSH endpoint in a
       mock lane and so must change nothing. A passing check in a lane is section 21's.
 
+      Suites: delivery library 162 passed; deal-servicing 265 passed; VM storefront
+      1946 passed, 1 skipped; bare-metal storefront 810 passed. `make check-packaging`
+      passes after `make lock`; `change-workflow run pre-commit` result in 6.3's note. End-to-end:
+      not run here; the lanes named run existing-rule deals through the diagnostic, which
+      in a mock lane finds no SSH endpoint and records only the progress row's failure
+      reason, never an item.
 ## 6. The service end every classifier reads
 
 Delivers the delivery record's optional paid term beside its immutable `term_end`, and

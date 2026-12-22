@@ -138,6 +138,14 @@ class VmDeliveryProgress:
             (_now(), negotiation_id),
         )
 
+    def record_verification_attempt(
+        self, conn: sqlite3.Connection, negotiation_id: str, failure: str | None,
+    ) -> None:
+        conn.execute(
+            "UPDATE vm_delivery_records SET verification_failure=? WHERE negotiation_id=?",
+            (failure, negotiation_id),
+        )
+
 
 class VmSettlementRepository:
     db_path: str

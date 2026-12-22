@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-delivery"
-version = "0.3.2"
+version = "0.4.0"
 license = "MIT"
 description = "The compute family's delivery order: one path from an accepted deal to available compute, behind domain ports."
 requires-python = ">=3.12,<3.14"
@@ -17,13 +17,13 @@ dependencies = [
     # relies on end service asking the payment adapter for every deal, holding
     # back an answer that changed at an unchanged revision, and never selecting
     # an echo of another request as the deal's end.
-    "arkhai-kit-deal-servicing>=0.5.0",
+    "arkhai-kit-deal-servicing>=0.7.0",
     # CapacityEffects and the listing's durable capacity binding.
     "arkhai-kit-capacity-publication>=0.13.0",
     # The site's refusal and unauthenticated-answer errors the path classifies.
     "arkhai-kit-site-client>=0.14.0",
     # Fulfillment request, acceptance, status and lease wire models.
-    "arkhai-compute-provisioning-contracts>=0.18.0",
+    "arkhai-compute-provisioning-contracts>=0.20.0",
     # Canonical JSON for the evidence bodies the end hand-off retains.
     "arkhai-kit-identity==0.9.0",
     "pydantic>=2.7",

@@ -16,16 +16,27 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
+from compute_delivery import ProbeObservation
 from compute_provisioning_contracts import (
+    ENDPOINT_IDENTITY_KIND,
+    ENDPOINT_IDENTITY_SCHEMA_VERSION,
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentScheduleResponse,
     FulfillmentStatusResponse,
+    IdentifiedEndpoint,
     LeaseView,
 )
 from compute_provisioning_contracts.contracts import lease_state_for_reservation_state
+from market_core import VersionedEnvelope
 from market_site_client import SiteCapacityClientError
 
 from tests.fulfillment_fixtures import vm_fulfillment_result
+
+
+#: The host key a delivered guest presents, as an endpoint identity binds it: an
+#: ed25519 public-key line over a fixed blob.
+GUEST_HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
 
 
 class LostAcknowledgement(SiteCapacityClientError):
@@ -129,6 +140,21 @@ class DeliverySite:
         return self._answer("activate", row)
 
 
+class AccessProbeDouble:
+    """The delivery check's access probe: what it answers is the test's to set."""
+
+    def __init__(self, *, pinned: bool = True, answer: str = "accepted") -> None:
+        self.pinned = pinned
+        self.answer = answer
+        self.asked: list[dict[str, Any]] = []
+
+    async def probe(self, **question: Any) -> ProbeObservation:
+        self.asked.append(question)
+        return ProbeObservation(
+            server_key_fingerprint="SHA256:guest", pinned=self.pinned, answer=self.answer,
+        )
+
+
 class DeliveryProvisioning:
     """The provisioning service's per-site fulfillment surface."""
 
@@ -140,6 +166,26 @@ class DeliveryProvisioning:
         #: Each early teardown requested, by reservation and the reason given.
         self.terminations: list[tuple[str, str | None]] = []
         self.credentials = ({"role": "tenant", "password": "tenant-pw", "key_type": "generated"},)
+        #: The delivered endpoint's host keys the endpoint identity binds; none serves a 404.
+        self.identity_host_keys: tuple[str, ...] | None = None
+
+    async def get_fulfillment_endpoint_identity(self, fulfillment_id, *, site_id=None):
+        if self.identity_host_keys is None:
+            raise RuntimeError("404 endpoint_identity_not_recorded")
+        reservation = next(
+            reservation for reservation, known in self.by_reservation.items() if known == fulfillment_id
+        )
+        return VersionedEnvelope(
+            kind=ENDPOINT_IDENTITY_KIND, schema_version=ENDPOINT_IDENTITY_SCHEMA_VERSION,
+            payload=EndpointIdentity(
+                fulfillment_id=fulfillment_id, capacity_reservation_id=reservation,
+                endpoints=(IdentifiedEndpoint(
+                    protocol="ssh", host="203.0.113.10", port=2222, user="tenant1",
+                    host_keys=self.identity_host_keys, source="guest_generated_at_create",
+                ),),
+                recorded_at="2030-01-01T00:00:00+00:00",
+            ),
+        )
 
     async def schedule_resource(self, request, *, site_id=None):
         self.scheduled.append(request.capacity_reservation_id)

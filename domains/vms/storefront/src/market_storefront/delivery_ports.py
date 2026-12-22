@@ -19,25 +19,30 @@ from datetime import datetime, timezone
 from typing import Any
 
 from compute_delivery import (
+    AccessProbe,
     AcceptedDeal,
     AcceptedHold,
     AgreementWindow,
     ComputeDeliveryPath,
     ContinuationState,
     DeliveryOutcome,
+    DeliveryVerifier,
     HoldPlacement,
     OutcomeKind,
     ReserveClaim,
+    VerificationTarget,
 )
 from compute_provisioning_client import ComputeProvisioningError
 from core_storefront.stage_log import stage_event
 from compute_provisioning_contracts import (
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
     FulfillmentStatusResponse,
     LeaseView,
 )
+from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_core import SettlementEvidence, VersionedEnvelope
 from market_deal_lifecycle.adapters import PaymentAdapterTable, PaymentBinding, PaymentSelector
 from market_deal_lifecycle.delivery import ReadyEvidenceRef
@@ -49,6 +54,7 @@ from market_fulfillment import (
 from market_identity import canonical_json
 
 import market_storefront.container as _container
+from market_storefront.access_probe import SshAccessProbe
 from market_storefront.payment_repository import VmDeliveryProgress
 from market_storefront.services.capacity_client import (
     build_capacity_runtime,
@@ -160,6 +166,11 @@ class VmSiteFulfillment:
 
     async def get_lease(self, capacity_reservation_id: str, *, site_id: str) -> LeaseView:
         return await self._client.get_lease(capacity_reservation_id, site_id=site_id)
+
+    async def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, capacity_reservation_id: str, site_id: str,
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        return await self._client.get_fulfillment_endpoint_identity(fulfillment_id, site_id=site_id)
 
 
 class VmDeliveryDomain:
@@ -340,6 +351,21 @@ class VmDeliveryDomain:
         connection.pop("authentication", None)
         return connection
 
+    async def verification_target(self, negotiation_id: str) -> VerificationTarget | None:
+        """What an Arkhai payments deal's delivery check is bound to: its Agreement and buyer key.
+
+        Any other mechanism, and a deal naming no buyer key, has none.
+        """
+        evidence = await self._evidence(negotiation_id)
+        if evidence is None or evidence.mechanism != ARKHAI_PAYMENTS_MECHANISM:
+            return None
+        buyer_key = build_vm_fulfillment_plan(evidence=evidence).provision_terms.ssh_public_key.strip()
+        if not buyer_key:
+            return None
+        return VerificationTarget(
+            agreement_digest=str(evidence.evidence["agreement_sha256"]), buyer_public_key=buyer_key,
+        )
+
     async def continuation(self, negotiation_id: str) -> ContinuationState:
         """Run the selected stage's step after availability, and record the delivery.
 
@@ -413,6 +439,7 @@ def vm_delivery_path(
     capacity: Any = None,
     fulfillment: Any = None,
     composition: Any = None,
+    probe: AccessProbe | None = None,
 ) -> ComputeDeliveryPath:
     """The delivery path over VM's ports, composed from the storefront's runtime.
 
@@ -421,8 +448,10 @@ def vm_delivery_path(
     capacity runtime's effects and its fulfillment client — and is otherwise
     built from the storefront's runtime. ``composition`` is the settlement
     composition, by default the one the storefront resolved: its deal
-    lifecycle supplies end service and the payment-adapter table, and its
-    stages the continuation.
+    lifecycle supplies end service and the payment-adapter table, its stages
+    the continuation, and its ``access_probe``, where it names one, the probe
+    the delivery check asks; otherwise ``probe``, and by default the SSH
+    access probe.
     """
     composition = composition if composition is not None else _container.resolved_settlement_composition
     lifecycle = getattr(composition, "lifecycle", None)
@@ -451,6 +480,11 @@ def vm_delivery_path(
         domain=domain,
         capacity=capacity,
         fulfillment=site_fulfillment,
+        verifier=DeliveryVerifier(
+            fulfillment=site_fulfillment,
+            probe=probe or getattr(composition, "access_probe", None) or SshAccessProbe(),
+            clock=lifecycle.end.clock,
+        ),
     )
 
 

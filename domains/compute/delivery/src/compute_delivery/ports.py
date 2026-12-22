@@ -28,6 +28,7 @@ from enum import Enum
 from typing import Any, Protocol
 
 from compute_provisioning_contracts import (
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentStatusResponse,
@@ -106,6 +107,15 @@ class DeliveryProgress(Protocol):
         """Release the domain worker's convergence claim on a deal that now waits."""
         ...
 
+    def record_verification_attempt(
+        self, conn: sqlite3.Connection, negotiation_id: str, failure: str | None,
+    ) -> None:
+        """Keep the latest verification attempt's reason on the row: ``None`` for a pass.
+
+        The reason is diagnosis, never evidence, and changes nothing else on the row.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class AcceptedDeal:
@@ -161,6 +171,45 @@ class AcceptedHold:
     expires_at: int | None = None
 
 
+@dataclass(frozen=True)
+class VerificationTarget:
+    """What the domain knows of a deal that its verification is bound to.
+
+    ``buyer_public_key`` is the exact key the signed provision terms name, as an
+    OpenSSH public-key line.
+    """
+
+    agreement_digest: str
+    buyer_public_key: str
+
+
+@dataclass(frozen=True)
+class ProbeObservation:
+    """What an access probe saw, in the path's terms.
+
+    ``answer`` is the server's answer to the public-key query: ``accepted``,
+    ``refused``, ``no_answer``, or ``not_asked`` when the key it presented matched
+    no pin.
+    """
+
+    server_key_fingerprint: str
+    pinned: bool
+    answer: str
+
+
+class AccessProbe(Protocol):
+    """The established SSH client a storefront supplies, so this library holds none.
+
+    It checks the presented key against the pins and asks, without a signature,
+    whether ``public_key`` would be accepted for ``user``; it never authenticates,
+    opens a session or holds a private key.
+    """
+
+    async def probe(
+        self, *, address: str, port: int, user: str, pinned_server_keys: tuple[str, ...], public_key: str,
+    ) -> ProbeObservation: ...
+
+
 class ContinuationState(str, Enum):
     #: The domain has nothing to do after availability.
     NONE = "none"
@@ -196,6 +245,10 @@ class ComputeDeliveryDomain(Protocol):
         """
         ...
 
+    async def verification_target(self, negotiation_id: str) -> VerificationTarget | None:
+        """What the deal's verification is bound to, or ``None`` where it is not run."""
+        ...
+
     async def continuation(self, negotiation_id: str) -> ContinuationState:
         """Run or resume the domain's step after availability, such as publishing evidence."""
         ...
@@ -217,3 +270,9 @@ class SiteFulfillment(Protocol):
     ) -> VersionedEnvelope[Any]: ...
 
     async def get_lease(self, capacity_reservation_id: str, *, site_id: str) -> LeaseView: ...
+
+    async def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, capacity_reservation_id: str, site_id: str,
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        """The fulfillment's endpoint identity; provisioning answers 404 for none."""
+        ...

@@ -197,7 +197,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.0"
+version = "0.35.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -233,6 +233,7 @@ dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
     { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
+    { name = "arkhai-ssh-access-probe" },
     { name = "dynaconf" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -241,23 +242,23 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.34.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.35.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute"
-version = "0.5.0"
+version = "0.6.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-shape" },
 ]
 wheels = [
-    { path = "arkhai_compute-0.5.0-py3-none-any.whl" },
+    { path = "arkhai_compute-0.6.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-delivery"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -271,7 +272,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_delivery-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_compute_delivery-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -640,7 +641,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-servicing"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-authenticated-requests" },
@@ -651,7 +652,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_servicing-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_servicing-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -899,6 +900,17 @@ wheels = [
 ]
 
 [[package]]
+name = "arkhai-ssh-access-probe"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "asyncssh" },
+]
+wheels = [
+    { path = "arkhai_ssh_access_probe-0.1.0-py3-none-any.whl" },
+]
+
+[[package]]
 name = "arkhai-vms"
 version = "0.9.0"
 source = { registry = "../../../.dist" }
@@ -1002,7 +1014,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-storefront"
-version = "0.33.0"
+version = "0.34.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -1043,6 +1055,7 @@ dependencies = [
     { name = "arkhai-kit-site" },
     { name = "arkhai-kit-site-client" },
     { name = "arkhai-kit-storefront" },
+    { name = "arkhai-ssh-access-probe" },
     { name = "arkhai-vms" },
     { name = "arkhai-vms-listings", extra = ["overrides"] },
     { name = "arkhai-vms-negotiation" },
@@ -1099,11 +1112,11 @@ dev = [
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
     { name = "arkhai-bare-metal", specifier = ">=0.10.0" },
-    { name = "arkhai-bare-metal-storefront", specifier = "==0.34.0" },
+    { name = "arkhai-bare-metal-storefront", specifier = "==0.35.0" },
     { name = "arkhai-compute", specifier = ">=0.5.0" },
-    { name = "arkhai-compute-delivery", specifier = ">=0.3.0" },
+    { name = "arkhai-compute-delivery", specifier = ">=0.4.0" },
     { name = "arkhai-compute-provisioning-client", specifier = ">=0.13.0" },
-    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
+    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.20.0" },
     { name = "arkhai-core", specifier = ">=0.6.0" },
     { name = "arkhai-core-registry-client", specifier = ">=0.15.0" },
     { name = "arkhai-core-storefront", specifier = ">=0.22.0" },
@@ -1121,7 +1134,7 @@ requires-dist = [
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
     { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
-    { name = "arkhai-kit-deal-servicing", specifier = ">=0.6.0" },
+    { name = "arkhai-kit-deal-servicing", specifier = ">=0.7.0" },
     { name = "arkhai-kit-delivery", specifier = "==0.3.2" },
     { name = "arkhai-kit-delivery-apprise", specifier = "==0.2.2" },
     { name = "arkhai-kit-fulfillment", specifier = ">=0.9.1" },
@@ -1135,6 +1148,7 @@ requires-dist = [
     { name = "arkhai-kit-site", specifier = ">=0.15.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
     { name = "arkhai-kit-storefront", specifier = "==0.13.2" },
+    { name = "arkhai-ssh-access-probe", specifier = ">=0.1.0" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
     { name = "arkhai-vms-listings", extras = ["overrides"], specifier = ">=0.11.0" },
     { name = "arkhai-vms-negotiation", specifier = ">=0.7.0" },
@@ -1208,6 +1222,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e8/1f/989ecfef8e64109a489fff357450cb73fa73a865a92bd8c272170a6922c2/async_lru-2.3.0.tar.gz", hash = "sha256:89bdb258a0140d7313cf8f4031d816a042202faa61d0ab310a0a538baa1c24b6", size = 16332, upload-time = "2026-03-19T01:04:32.413Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e5/e2/c2e3abf398f80732e58b03be77bde9022550d221dd8781bf586bd4d97cc1/async_lru-2.3.0-py3-none-any.whl", hash = "sha256:eea27b01841909316f2cc739807acea1c623df2be8c5cfad7583286397bb8315", size = 8403, upload-time = "2026-03-19T01:04:30.883Z" },
+]
+
+[[package]]
+name = "asyncssh"
+version = "2.23.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cryptography" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a4/95/212d3d394f2a6ccb3f95056d3b9a7ce13c2f58503cbd6a38d037ef48cb13/asyncssh-2.23.1.tar.gz", hash = "sha256:d9dc3bc0206f3e4b5d80d1c0e6a24af2b4ad4beb556884c41fb2ad1c7ca3f44f", size = 542883, upload-time = "2026-06-07T14:15:18.832Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/94/9aa81bde40627af70388d634152e7c53e7533788e662b8093047501a1473/asyncssh-2.23.1-py3-none-any.whl", hash = "sha256:f68e55476d41253d785bcac9a90834ae5fdea0f417bd6d7182608bda248de88e", size = 376054, upload-time = "2026-06-07T14:15:17.375Z" },
 ]
 
 [[package]]

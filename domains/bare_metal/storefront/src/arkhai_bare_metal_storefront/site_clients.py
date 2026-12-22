@@ -282,6 +282,16 @@ class SelectedSiteFulfillmentClient:
             capacity_reservation_id
         ).get_fulfillment_result(fulfillment_id)
 
+    async def get_fulfillment_endpoint_identity(
+        self,
+        fulfillment_id: str,
+        *,
+        capacity_reservation_id: str,
+    ):
+        return await self._client(
+            capacity_reservation_id
+        ).get_fulfillment_endpoint_identity(fulfillment_id)
+
     async def begin_fulfillment_teardown(
         self,
         fulfillment_id: str,

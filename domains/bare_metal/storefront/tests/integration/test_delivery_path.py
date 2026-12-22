@@ -13,6 +13,7 @@ loop, stepped through the typed admin client.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import time
@@ -22,12 +23,13 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from compute_delivery import ProbeObservation
 from core_buyer.negotiation_client import AuthenticatedHTTPError
 from core_storefront import StorefrontFulfillmentContext, StorefrontFulfillmentPorts
 from loopback import serving
 from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
-from market_deal_servicing.evidence import transaction
+from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_identity import TrustedIdentitySet
 from market_site_client import SiteCapacityClientError
 from storefront_client import StorefrontClient
@@ -40,9 +42,11 @@ from test_http_settlement import (
     _app,
     _CapacityClient,
     _fulfillment_client,
+    _payment_deal,
     _ProvisioningClient,
     _settle_body,
 )
+from market_arkhai_payments.fixtures import build_signed_receipt
 
 from arkhai_bare_metal_storefront.fulfillment_service import (
     BareMetalFulfillmentError,
@@ -414,3 +418,101 @@ async def test_an_exact_access_retry_after_an_end_reads_again_and_is_refused(tmp
             (request_id,),
         ).fetchone()
     assert (resolution, status, body) == ("rerun", None, None)
+
+
+#: The host key a pinned bare-metal host presents: an ed25519 public-key line over a fixed blob.
+HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"
+
+
+class _Probe:
+    """The delivery check's access probe: what it answers is the test's to set."""
+
+    def __init__(self, answer: str = "accepted", pinned: bool = True) -> None:
+        self.answer, self.pinned, self.asked = answer, pinned, []
+
+    async def probe(self, **question):
+        self.asked.append(question)
+        return ProbeObservation("SHA256:host", self.pinned, self.answer)
+
+
+async def _delivered_payment_deal(tmp_path, *, probe, identity_host_keys):
+    provisioning = _ProvisioningClient()
+    provisioning.identity_host_keys = identity_host_keys
+    deal = await _payment_deal(tmp_path, provisioning=provisioning)
+    runtime = replace(deal.runtime, access_probe=probe)
+    deal.payments.serve(build_signed_receipt(signer=deal.receipt_signer, mandate=deal.data.mandate))
+    verified = await runtime.settlement_service().verify(
+        escrow_uid=deal.negotiation_id,
+        request=BareMetalSettleRequest(negotiation_id=deal.negotiation_id, buyer_principal=deal.buyer.identity),
+        buyer_principal=deal.buyer.identity,
+    )
+    assert verified.status_code == 200
+    delivered = await runtime.fulfillment_service().deliver(
+        negotiation_id=deal.negotiation_id, buyer_principal=deal.buyer.identity,
+    )
+    assert delivered.public_result["available"] is True
+    return runtime, deal
+
+
+def _verification_items(runtime, negotiation_id):
+    with transaction(runtime.db.db_path) as conn:
+        return EvidenceSession(conn).read(negotiation_id).items
+
+
+async def _unchanged_by_the_check(runtime, deal) -> dict:
+    """What an existing-rule deal has whether or not its endpoint check passes."""
+    nid = deal.negotiation_id
+    record = _record(runtime, nid)
+    row = await runtime.db.load_bare_metal_fulfillment_lifecycle(negotiation_id=nid)
+    assert row["activated_at_utc"] is not None
+    assert record.available_at is not None and record.available_at >= row["activated_at_utc"]
+    assert record.delivery_deadline_seconds is None and record.deadline == record.term_end
+    assert [intent.kind for intent in _intents(runtime, nid)].count("billing") == 1
+    with transaction(runtime.db.db_path) as conn:
+        assert EndSession(conn).requests(nid) == []
+    return row
+
+
+async def test_an_existing_rule_deal_whose_endpoint_check_fails_is_delivered_as_it_would_be_without_one(
+        tmp_path) -> None:
+    probe = _Probe()
+    runtime, deal = await _delivered_payment_deal(tmp_path, probe=probe, identity_host_keys=None)
+
+    row = await _unchanged_by_the_check(runtime, deal)
+
+    assert row["verification_failure"] == "provisioning's read failed: RuntimeError"
+    assert _verification_items(runtime, deal.negotiation_id) == [] and probe.asked == []
+
+
+async def test_an_existing_rule_deal_whose_buyer_key_is_refused_is_delivered_as_it_would_be_without_a_check(
+        tmp_path) -> None:
+    probe = _Probe(answer="refused")
+    runtime, deal = await _delivered_payment_deal(tmp_path, probe=probe, identity_host_keys=(HOST_KEY,))
+
+    row = await _unchanged_by_the_check(runtime, deal)
+
+    assert "answer to the buyer's key is refused" in row["verification_failure"]
+    assert _verification_items(runtime, deal.negotiation_id) == [] and len(probe.asked) >= 1
+
+
+async def test_an_existing_rule_deal_whose_endpoint_check_passes_journals_one_item_and_changes_nothing_else(
+        tmp_path) -> None:
+    probe = _Probe()
+    runtime, deal = await _delivered_payment_deal(tmp_path, probe=probe, identity_host_keys=(HOST_KEY,))
+
+    row = await _unchanged_by_the_check(runtime, deal)
+
+    assert row["verification_failure"] is None
+    [item] = _verification_items(runtime, deal.negotiation_id)
+    assert (item.evidence_id, item.kind, item.classification) == (
+        "delivery_verification:fulfillment-a", "delivery_verification", "seller_assertion",
+    )
+    body = json.loads(item.body)
+    assert (body["fulfillment_id"], body["capacity_reservation_id"]) == ("fulfillment-a", "reservation-a")
+    assert body["agreement_sha256"] and body["answer"] == "accepted"
+    for clear in ("203.0.113.25", "2222", "tenant-a", "ssh-ed25519 payment-key", HOST_KEY):
+        assert clear.encode() not in item.body
+    assert probe.asked[0] == {
+        "address": "203.0.113.25", "port": 2222, "user": "tenant-a",
+        "pinned_server_keys": (HOST_KEY,), "public_key": "ssh-ed25519 payment-key",
+    }

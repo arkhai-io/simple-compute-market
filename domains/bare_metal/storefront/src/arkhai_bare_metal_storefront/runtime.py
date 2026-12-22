@@ -193,6 +193,8 @@ class BareMetalStorefrontRuntime:
         default_factory=dict, init=False, repr=False
     )
     plan_builder: Callable[..., dict[str, Any]] = build_bare_metal_settlement_plan
+    #: The access probe a delivery's endpoint check asks; ``None`` asks the SSH access probe.
+    access_probe: Any = field(default=None, repr=False)
     site_bindings: tuple[BareMetalSiteBinding, ...] = ()
     #: Each site's service-peer principals, held in memory: what the site's
     #: responses and callbacks are verified against, and what an identity

@@ -253,6 +253,17 @@ def _drop_accepted_site_generations(connection: sqlite3.Connection) -> None:
     connection.execute("DROP TABLE IF EXISTS bare_metal_accepted_site_generations")
 
 
+def _add_delivery_verification_failure(connection: sqlite3.Connection) -> None:
+    """Add the latest delivery-verification attempt's failure reason to the lifecycle row.
+
+    A null records a pass, or an attempt not yet made; the reason is diagnosis and
+    is never read as evidence.
+    """
+    connection.execute(
+        "ALTER TABLE bare_metal_fulfillment_lifecycle ADD COLUMN verification_failure TEXT"
+    )
+
+
 def _servicing_page_position(connection: sqlite3.Connection) -> None:
     """Create deal servicing's page position and drop the lifecycle's own cursor.
 
@@ -349,6 +360,10 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # Every introduction into custody as a tombstone; the plaintext table it
         # drops frees space, so the run compacts the database after the chain.
         contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY,
+        Migration(
+            "bare-metal-storefront-0023-delivery-verification-failure",
+            _add_delivery_verification_failure,
+        ),
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )

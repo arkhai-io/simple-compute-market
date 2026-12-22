@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 from compute_provisioning_contracts import (
+    ENDPOINT_IDENTITY_KIND,
+    ENDPOINT_IDENTITY_SCHEMA_VERSION,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentStatusResponse,
@@ -178,6 +180,8 @@ class FakeFulfillment:
         self.result: dict[str, Any] = {"endpoint": "vm-1.example:22", "ready_at": "fixed"}
         self.lose_begin = 0
         self.reads: list[str] = []
+        #: The endpoint identity provisioning serves: a payload, or an error it raises.
+        self.endpoint_identity: Any = None
         #: Fields an answer is rewritten with, by read: ``status`` or ``lease``.
         self.rewrite: dict[str, dict[str, Any]] = {}
 
@@ -203,6 +207,15 @@ class FakeFulfillment:
         self.reads.append("result")
         return VersionedEnvelope(kind="fulfillment.result.v1", schema_version=1, payload=dict(self.result))
 
+    async def get_fulfillment_endpoint_identity(self, fulfillment_id, *, capacity_reservation_id, site_id):
+        self.reads.append("identity")
+        if isinstance(self.endpoint_identity, Exception):
+            raise self.endpoint_identity
+        return VersionedEnvelope(
+            kind=ENDPOINT_IDENTITY_KIND, schema_version=ENDPOINT_IDENTITY_SCHEMA_VERSION,
+            payload=self.endpoint_identity,
+        )
+
     async def get_lease(self, capacity_reservation_id, *, site_id):
         row = self.site.rows[capacity_reservation_id]
         return LeaseView(
@@ -219,7 +232,7 @@ class FakeProgress:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS fake_delivery_progress (
                 negotiation_id TEXT PRIMARY KEY, step TEXT NOT NULL, reservation TEXT,
-                fulfillment TEXT, activated_at INTEGER, claim_owner TEXT)"""
+                fulfillment TEXT, activated_at INTEGER, claim_owner TEXT, verification_failure TEXT)"""
         )
 
     def load(self, conn, negotiation_id):
@@ -233,7 +246,9 @@ class FakeProgress:
     def create(self, conn, negotiation_id):
         self._ensure(conn)
         conn.execute(
-            "INSERT OR IGNORE INTO fake_delivery_progress VALUES (?, 'reserve', NULL, NULL, NULL, 'worker')",
+            "INSERT OR IGNORE INTO fake_delivery_progress "
+            "(negotiation_id, step, reservation, fulfillment, activated_at, claim_owner) "
+            "VALUES (?, 'reserve', NULL, NULL, NULL, 'worker')",
             (negotiation_id,),
         )
 
@@ -263,6 +278,12 @@ class FakeProgress:
     def release_claim(self, conn, negotiation_id):
         conn.execute("UPDATE fake_delivery_progress SET claim_owner=NULL WHERE negotiation_id=?", (negotiation_id,))
 
+    def record_verification_attempt(self, conn, negotiation_id, failure):
+        conn.execute(
+            "UPDATE fake_delivery_progress SET verification_failure=? WHERE negotiation_id=?",
+            (failure, negotiation_id),
+        )
+
     def write(self, path, negotiation_id, **values):
         """Set a row as a domain might have left it; test setup only."""
         with transaction(path) as conn:
@@ -291,6 +312,8 @@ class FakeDomain:
         self.continuation_state = ContinuationState.NONE
         self.continuations = 0
         self.request_reservation: str | None = None
+        #: What the deal's verification is bound to; ``None`` runs none.
+        self.target: Any = None
 
     async def accepted_deal(self, negotiation_id):
         return self.accepted
@@ -312,6 +335,9 @@ class FakeDomain:
 
     async def ready_evidence(self, negotiation_id, result):
         return self.ready
+
+    async def verification_target(self, negotiation_id):
+        return self.target
 
     async def continuation(self, negotiation_id):
         self.continuations += 1

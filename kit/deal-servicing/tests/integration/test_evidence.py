@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from market_deal_lifecycle.evidence import CommitmentAttempt
 from market_deal_lifecycle.terms import LifecycleTerms
@@ -110,3 +112,54 @@ async def test_no_terms_or_missing_adapter_never_prunes(rig):
     ))
     assert not await store.prune("deal", now=10000, has_adapter=False)
     assert not await store.prune("deal", now=10000, has_adapter=True)
+
+
+ASSERTION = {"fulfillment_id": "ful", "answer": "accepted", "observed_at": 400}
+
+
+def put_assertion(conn, record, *, recorded_at):
+    return EvidenceSession(conn).put_assertion(
+        "deal", evidence_id="delivery_verification:ful", kind="delivery_verification",
+        record=record, recorded_at=recorded_at, instant="observed_at",
+    )
+
+
+async def test_an_assertion_is_the_sellers_own_with_its_body_the_exact_record_bytes(rig):
+    with transaction(rig["path"]) as conn:
+        item = put_assertion(conn, ASSERTION, recorded_at=400)
+
+    assert item.classification == "seller_assertion" and item.kind == "delivery_verification"
+    assert item.body == b'{"answer":"accepted","fulfillment_id":"ful","observed_at":400}'
+    kept = (await SQLiteEvidenceStore(rig["path"]).read("deal")).items
+    assert kept == [item]
+
+
+async def test_an_equal_retry_leaves_the_item_and_its_instant_unchanged(rig):
+    with transaction(rig["path"]) as conn:
+        first = put_assertion(conn, ASSERTION, recorded_at=400)
+    with transaction(rig["path"]) as conn:
+        again = put_assertion(conn, {**ASSERTION, "observed_at": 999}, recorded_at=999)
+
+    assert again == first
+    kept = (await SQLiteEvidenceStore(rig["path"]).read("deal")).items
+    assert kept == [first] and json.loads(kept[0].body)["observed_at"] == 400
+
+
+@pytest.mark.parametrize("changed", [{"answer": "refused"}, {"extra": 1}, {"fulfillment_id": "other"}])
+async def test_a_retry_with_changed_content_is_refused(rig, changed):
+    with transaction(rig["path"]) as conn:
+        first = put_assertion(conn, ASSERTION, recorded_at=400)
+    with pytest.raises(ValueError, match="changes content"), transaction(rig["path"]) as conn:
+        put_assertion(conn, {**ASSERTION, **changed}, recorded_at=401)
+
+    assert (await SQLiteEvidenceStore(rig["path"]).read("deal")).items == [first]
+
+
+async def test_a_retry_under_another_kind_is_refused(rig):
+    with transaction(rig["path"]) as conn:
+        put_assertion(conn, ASSERTION, recorded_at=400)
+    with pytest.raises(ValueError, match="changes content"), transaction(rig["path"]) as conn:
+        EvidenceSession(conn).put_assertion(
+            "deal", evidence_id="delivery_verification:ful", kind="delivery_arming",
+            record=ASSERTION, recorded_at=400, instant="observed_at",
+        )

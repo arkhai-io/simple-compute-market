@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import TypeVar
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,6 +15,7 @@ from market_deal_lifecycle.evidence import CommitmentAttempt, EvidenceRecord
 from market_deal_lifecycle.terms import LifecycleTerms, encode_terms
 from market_deal_lifecycle_contracts.models import EvidenceItem, Instant, WireModel
 from market_identity import Identity, canonical_json
+from pydantic import JsonValue
 
 
 T = TypeVar("T")
@@ -87,6 +89,36 @@ class EvidenceSession:
             "INSERT INTO servicing_evidence_items(negotiation_id,evidence_id,item) VALUES (?,?,?)",
             (negotiation_id, item.evidence_id, item.model_dump_json()),
         )
+
+    def put_assertion(
+        self, negotiation_id: str, *, evidence_id: str, kind: str, record: Mapping[str, JsonValue],
+        recorded_at: int, instant: str,
+    ) -> EvidenceItem:
+        """Journal the seller's own assertion, its body the exact bytes of ``record``.
+
+        ``record`` carries the instant it was observed at under the key ``instant``.
+        An item already journaled under ``evidence_id`` is returned as it is, its
+        instant included, when ``record`` equals its body in everything but that
+        instant; any other difference is refused, so a retry never rewrites what was
+        asserted.
+        """
+        body = canonical_json(record)
+        existing = self.conn.execute(
+            "SELECT item FROM servicing_evidence_items WHERE negotiation_id=? AND evidence_id=?",
+            (negotiation_id, evidence_id),
+        ).fetchone()
+        if existing:
+            kept = EvidenceItem.model_validate_json(existing[0])
+            previous = json.loads(kept.body)
+            if kept.kind != kind or {**previous, instant: None} != {**record, instant: None}:
+                raise ValueError("evidence ID retry changes content")
+            return kept
+        item = EvidenceItem(
+            evidence_id=evidence_id, kind=kind, classification="seller_assertion",
+            recorded_at=recorded_at, body=base64.b64encode(body),
+        )
+        self.put(negotiation_id, item)
+        return item
 
     def capture(
         self, negotiation_id: str, *, evidence_id: str, body: bytes,

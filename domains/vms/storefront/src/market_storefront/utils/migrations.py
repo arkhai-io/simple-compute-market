@@ -122,6 +122,15 @@ def _add_delivery_activation(connection: sqlite3.Connection) -> None:
     )
 
 
+def _add_delivery_verification_failure(connection: sqlite3.Connection) -> None:
+    """Add the latest delivery-verification attempt's failure reason to the delivery row.
+
+    A null records a pass, or an attempt not yet made; the reason is diagnosis and
+    is never read as evidence.
+    """
+    connection.execute("ALTER TABLE vm_delivery_records ADD COLUMN verification_failure TEXT")
+
+
 def _clear_vm_credentials(connection: sqlite3.Connection) -> None:
     """Remove every stored copy of a VM tenant's credentials.
 
@@ -273,6 +282,7 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # Every introduction into custody as a tombstone; the plaintext table it
         # drops frees space, so the run compacts the database after the chain.
         contact_exchange_migrations.INTRODUCTIONS_INTO_CUSTODY,
+        Migration("20261221_001_vm_delivery_verification_failure", _add_delivery_verification_failure),
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )

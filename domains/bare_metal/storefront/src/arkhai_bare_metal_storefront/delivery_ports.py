@@ -23,18 +23,22 @@ from typing import Any
 
 from arkhai_bare_metal import BareMetalMaterialization, BareMetalReceipt, BareMetalResult
 from compute_delivery import (
+    AccessProbe,
     AcceptedDeal,
     AcceptedHold,
     AgreementWindow,
     ComputeDeliveryPath,
     ContinuationState,
     DeliveryStep,
+    DeliveryVerifier,
     RecordedProgress,
     ReserveClaim,
+    VerificationTarget,
 )
 from compute_provisioning_contracts import (
     ACCESS_DELIVERY_KIND,
     ACCESS_DELIVERY_SCHEMA_VERSION,
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
@@ -52,6 +56,7 @@ from market_deal_lifecycle.delivery import ReadyEvidenceRef
 from market_identity import canonical_json
 
 from .access_delivery import active_access_delivery, ssh_endpoint
+from .access_probe import SshAccessProbe
 from .claims import ClaimAttributesMissing, whole_machine_claim
 from .listing_binding import bare_metal_listing_binding
 from .settlement_evidence import EvidencePayload
@@ -191,6 +196,14 @@ class BareMetalDeliveryProgress:
     def release_claim(self, conn: sqlite3.Connection, negotiation_id: str) -> None:
         """Nothing to release: bare metal's workers serialize a deal by its lock, not a claim."""
 
+    def record_verification_attempt(
+        self, conn: sqlite3.Connection, negotiation_id: str, failure: str | None,
+    ) -> None:
+        conn.execute(
+            "UPDATE bare_metal_fulfillment_lifecycle SET verification_failure=? WHERE negotiation_id=?",
+            (failure, negotiation_id),
+        )
+
 
 class BareMetalSiteFulfillment:
     """Provisioning's fulfillment surface at the deal's site.
@@ -225,6 +238,13 @@ class BareMetalSiteFulfillment:
 
     async def get_lease(self, capacity_reservation_id: str, *, site_id: str) -> LeaseView:
         return await self._client.get_lease(capacity_reservation_id)
+
+    async def get_fulfillment_endpoint_identity(
+        self, fulfillment_id: str, *, capacity_reservation_id: str, site_id: str,
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        return await self._client.get_fulfillment_endpoint_identity(
+            fulfillment_id, capacity_reservation_id=capacity_reservation_id,
+        )
 
 
 class BareMetalDeliveryDomain:
@@ -432,6 +452,22 @@ class BareMetalDeliveryDomain:
         }))
         return ReadyEvidenceRef(schema_id=READY_EVIDENCE_SCHEMA, resource_ref=fulfillment_id, digest=digest)
 
+    async def verification_target(self, negotiation_id: str) -> VerificationTarget | None:
+        """What an Arkhai payments deal's delivery check is bound to: its Agreement and buyer key.
+
+        Any other mechanism, and a deal naming no SSH key, has none.
+        """
+        settled = await self._settled(negotiation_id)
+        if settled is None or settled[0]["mechanism"] != ARKHAI_PAYMENTS_MECHANISM:
+            return None
+        terms = await self._db.load_bare_metal_terms(negotiation_id=negotiation_id)
+        buyer_key = (terms.ssh_public_key or "").strip() if terms is not None else ""
+        if not buyer_key:
+            return None
+        return VerificationTarget(
+            agreement_digest=str(settled[0]["agreement_sha256"]), buyer_public_key=buyer_key,
+        )
+
     async def continuation(self, negotiation_id: str) -> ContinuationState:
         """Record the delivered result and receipt, then report the mechanism's step.
 
@@ -514,19 +550,27 @@ class BareMetalDeliveryDomain:
 
 def bare_metal_delivery_path(
     lifecycle: Any, *, db: Any, capacity_client: Any, fulfillment_client: Any,
+    probe: AccessProbe | None = None,
 ) -> ComputeDeliveryPath:
     """The delivery path over bare metal's ports and the clients a caller supplies.
 
     ``lifecycle`` supplies end service, whose database the path's transactions
     open on, and the payment-adapter table; every capacity effect goes through
-    the guarded ``CapacityEffects`` over ``capacity_client``.
+    the guarded ``CapacityEffects`` over ``capacity_client``. The delivery check
+    asks ``probe``, else the runtime's ``access_probe``, else the SSH access probe.
     """
+    site_fulfillment = BareMetalSiteFulfillment(fulfillment_client)
     return ComputeDeliveryPath(
         end=lifecycle.end,
         progress=BareMetalDeliveryProgress(),
         domain=BareMetalDeliveryDomain(db, lifecycle=lifecycle, fulfillment=fulfillment_client),
         capacity=CapacityEffects(capacity_client),
-        fulfillment=BareMetalSiteFulfillment(fulfillment_client),
+        fulfillment=site_fulfillment,
+        verifier=DeliveryVerifier(
+            fulfillment=site_fulfillment,
+            probe=probe or lifecycle.runtime.access_probe or SshAccessProbe(),
+            clock=lifecycle.end.clock,
+        ),
     )
 
 

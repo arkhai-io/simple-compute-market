@@ -14,7 +14,7 @@ from market_deal_servicing import (
     Classification, DeliveryRecord, EndSession, FinalRequest, PhysicalResult, SellerDeal, SellerServicing,
     SellerSession,
 )
-from market_deal_servicing.evidence import transaction
+from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_deal_servicing.watch import WatchSession
 from pydantic import SecretStr
 
@@ -558,3 +558,23 @@ async def test_an_unserviceable_deal_with_an_unanswered_filing_stays_reported(ri
     filing_authority(rig, Accepted())
     await rig["service"]().dispatch_filings("deal")
     assert api.unserviceable() == []
+
+
+async def test_a_case_filed_for_the_deal_is_appended_the_journaled_assertions(rig):
+    with transaction(rig["path"]) as conn:
+        EvidenceSession(conn).put_assertion(
+            "deal", evidence_id="delivery_verification:ful", kind="delivery_verification",
+            record={"answer": "accepted", "observed_at": 400}, recorded_at=400, instant="observed_at",
+        )
+    adapter = AppendAuthority()
+    adapter.view = AuthorityView(outcome=Accepted(), disputes=[DisputeEvent(
+        negotiation_id="deal", commitment_ref="commitment", case_ref="case", kind="filed",
+        actor="buyer-account", at=140, sequence=1, record_ref="filed",
+    )])
+
+    await rig["watch"](dispute=adapter).poll()
+
+    appended = adapter.build_append.call_args.args[1]
+    assert [(item.evidence_id, item.kind, item.classification) for item in appended] == [
+        ("delivery_verification:ful", "delivery_verification", "seller_assertion"),
+    ]

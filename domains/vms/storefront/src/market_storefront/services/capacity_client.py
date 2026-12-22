@@ -29,6 +29,7 @@ from compute_provisioning_client import (
     ComputeProvisioningError,
 )
 from compute_provisioning_contracts import (
+    EndpointIdentity,
     FulfillmentAcceptanceResponse,
     FulfillmentRequestBody,
     FulfillmentScheduleRequest,
@@ -529,6 +530,15 @@ class AggregateFulfillmentClient:
                 continue
         assert last_error is not None
         raise last_error
+
+    async def get_fulfillment_endpoint_identity(
+        self,
+        fulfillment_id: str,
+        *,
+        site_id: str,
+    ) -> VersionedEnvelope[EndpointIdentity]:
+        """Read the fulfillment's endpoint identity only at its recorded site."""
+        return await self._sites[site_id].get_fulfillment_endpoint_identity(fulfillment_id)
 
     async def begin_fulfillment_teardown(
         self,

@@ -624,6 +624,8 @@ class _ProvisioningClient:
         # The account the site's delivery names; a test changes it to have the
         # site report another delivery.
         self.delivered_user = "tenant-a"
+        # The host keys the delivered endpoint's identity binds; none serves a 404.
+        self.identity_host_keys = None
 
     async def schedule_resource(self, request):
         """The resource as a major-3 schedule response names it: the host its
@@ -679,6 +681,24 @@ class _ProvisioningClient:
                         "ready_at": "2030-01-01T00:00:01+00:00",
                     },
                 },
+            },
+        )
+
+    async def get_fulfillment_endpoint_identity(self, fulfillment_id, **request):
+        if self.identity_host_keys is None:
+            raise RuntimeError("404 endpoint_identity_not_recorded")
+        return VersionedEnvelope(
+            kind="compute.endpoint-identity",
+            schema_version=1,
+            payload={
+                "fulfillment_id": fulfillment_id,
+                "capacity_reservation_id": "reservation-a",
+                "endpoints": [{
+                    "protocol": "ssh", "host": "203.0.113.25", "port": 2222,
+                    "user": self.delivered_user, "host_keys": list(self.identity_host_keys),
+                    "source": "host_connection_pin",
+                }],
+                "recorded_at": "2030-01-01T00:00:00+00:00",
             },
         )
 
