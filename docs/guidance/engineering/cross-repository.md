@@ -11,17 +11,21 @@ another is [Repository content](repository-content.md).
 
 ## A repository offers its consumers commands, not internals
 
-What another repository needs to run of this one, such as a check of an artifact or a
-record, is offered as a command with a stable interface, never as a script path or a
-module of its source tree. A library it publishes as a package is an interface too,
-and a consumer imports it as it would any other. A check a consumer runs needs no
-network and no credentials, so it runs in the consumer's own build. Its verdict is
-its exit status: on success it prints one line beginning `OK:`, and each refusal goes
-to standard error, naming what it refused. The command's name, parameters and output
-are the interface, changed as any published interface is
-([Versioning](versioning.md)). A command that writes somewhere takes its destination
-as parameters, such as a project and a location, never as the name of a consumer's
-environment, so the producer holds no map of environments it does not own.
+What another repository needs to run of this one, such as a check of an artifact or
+a record, is offered as a command with a stable interface, never as a script path or
+a module of its source tree. A library it publishes as a package is an interface
+too, and a consumer imports it as it would any other. A check a consumer runs needs
+no credentials, and its verdict depends only on the checkout and the inputs it is
+given, so it runs in the consumer's own build and answers the same there as
+anywhere. It may fetch what it runs with, such as a published library it imports,
+only from a public store and only by a digest its checkout pins, refusing any other
+bytes. Its verdict is its exit status: on success it prints one line beginning
+`OK:`, and each refusal goes to standard error, naming what it refused. The
+command's name, parameters and output are the interface, changed as any published
+interface is ([Versioning](versioning.md)). A command that writes somewhere takes
+its destination as parameters, such as a project and a location, never as the name
+of a consumer's environment, so the producer holds no map of environments it does
+not own.
 
 ## Another repository's artifacts are vendored by one target
 
