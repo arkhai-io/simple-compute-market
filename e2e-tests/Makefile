@@ -41,7 +41,7 @@ reinit: init-venv
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG  ?= e2e-tests
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 # The targets that run the image use the bare tag, as the pipeline lanes do.
@@ -55,7 +55,7 @@ build: build-images
 # The image records the wheelhouse's digest, which a missing declared wheel refuses.
 build-images: reinit
 	digest=$$(python3 ../scripts/wheelhouse_digest.py) && \
-	cd .. && docker build --build-arg WHEELHOUSE_DIGEST=$$digest -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) -f e2e-tests/Dockerfile .
+	cd .. && docker build --platform=linux/amd64 --provenance=false --sbom=false --build-arg WHEELHOUSE_DIGEST=$$digest -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) -f e2e-tests/Dockerfile .
 	$(if $(IMAGE_SUFFIX),,docker tag $(IMAGE_NAME):$(IMAGE_TAG) $(IMAGE_NAME):$(IMAGE_TAG)-$(GIT_SUFFIX))
 
 test:

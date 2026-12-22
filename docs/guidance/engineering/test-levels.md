@@ -10,6 +10,25 @@ to it, and no level relies on system tests alone for behaviour it could prove it
 Each has a defined jurisdiction, stated below with what it covers and what it does
 not, and the table at the end divides the concerns between them.
 
+## The levels are for product tests
+
+The levels below divide tests of the product: the services, libraries, clients and
+charts a repository ships. Two other kinds of check run in a repository's gates and
+are not product tests.
+
+A **compliance check** enforces a rule of the guidance on the repository's own tree:
+an architecture check, a citation check, a scan of committed configuration, a drift
+check holding a committed generated artifact to its source. It tests no behaviour of
+the product, so it has no level and no column in the table. It fails naming the file
+and the rule it breaks.
+
+A **tooling test** tests the repository's own tooling, such as its release scripts,
+generators and compliance checks, not the product. It follows the unit and
+integration rules as a product test does: a unit test calls the tool's entry function
+with arguments and injected collaborators, and one that runs real external programs
+is external-process integration. Tooling tests are organized by those levels and kept
+apart from the product's, so each can be run alone.
+
 ## Unit tests
 
 **What they cover:** a class or function in isolation. A unit test instantiates one

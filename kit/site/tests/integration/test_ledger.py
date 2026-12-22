@@ -1627,9 +1627,8 @@ def test_legacy_claim_without_dimensions_still_works_on_multidim_resource(
     assert reserved is not None
     assert reserved["allocated_gpu_count"] == 3
     assert reserved["available_gpu_count"] == 5
-    # Legacy claims never mention the secondary dimensions, so they are
-    # not checked or held -- documented pass-1 scope, not a regression:
-    # legacy claims behave exactly as they did before this change.
+    # A claim without `dimensions` is read as a single-quantity claim on the
+    # mirror dimension; the secondary dimensions are neither checked nor held.
     assert multidim.snapshot()[0]["available"]["ram_gb"] == 512
 
 

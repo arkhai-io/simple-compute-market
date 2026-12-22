@@ -17,6 +17,9 @@ spec:
     metadata:
       labels:
         {{- include "provisioning.selectorLabels" . | nindent 8 }}
+        {{- with include "provisioning.podLabels" (dict "root" . "selector" (include "provisioning.selectorLabels" . | fromYaml)) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       annotations:
         # Force pod rollout when config or secrets change
         checksum/config:  {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}

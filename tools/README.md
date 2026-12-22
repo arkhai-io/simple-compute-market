@@ -4,7 +4,7 @@ This directory contains repo-owned developer and validation tools that are
 larger than a shell wrapper but are not part of the market runtime services,
 and standalone infrastructure components: software the market's deployments
 run beside them, which is not itself a market service, depends on no internal
-package, and is meant to move to a repository of its own (see
+package, and can be lifted into a repository of its own as it stands (see
 [Standalone infrastructure components](#standalone-infrastructure-components)).
 
 The main purpose of this namespace is to keep operational tooling versioned
@@ -160,8 +160,8 @@ specification.
   `make test-frp-grant-admission-frp` and `make test-frp-grant-admission-floor`
   run the other two, which the Tests workflow's `frp · real-frp gate` job runs.
 - `make build-frp-grant-admission`, part of `make build`, builds its image from
-  its own directory as `arkhai:frp-grant-admission`, which `make push-images`
-  pushes.
+  its own directory as `arkhai:frp-grant-admission`, which a load (`make load`)
+  builds under its revision name and stores.
 
 ### `injected-time/`
 
@@ -243,6 +243,46 @@ interface, and its specification is
 - From the repository root, `make test-eventing` runs its `make test` and is part of
   `make test` and the Tests workflow's matrix; `make dist-eventing`, part of `make
   dist`, builds its wheel into `.dist/`.
+
+### `build-inventory/`
+
+Layout 2 of a build's CycloneDX inventory and of a release's record (distribution
+`arkhai-build-inventory`, import `build_inventory`): the reader, under the profile
+each repository sets, refusing every problem at once by a stable code; the
+deterministic writer, the record transform and the names a build's artifacts are
+stored under; a chart package's member checks, with the `git` helper answering
+which member paths Git ignores; the packing contract, the declared packing build,
+the check of a packing image's report against it and the exact `docker run` that
+packs a chart, with the `packing` module running it; and the layout's test
+vectors, package data the built wheel ships, which hold a reader or packer in any
+language to the layout and the contract. It depends on the standard library alone,
+and its core starts no process. Its [README](build-inventory/README.md) is its
+interface, and its specification is
+[`build-inventory`](../openspec/specs/build-inventory/spec.md). No script invokes it
+as a command: this repository's scripts import its source from this checkout
+through `scripts/release_bom.py` — the release checks, to read a layout-2 record
+offline under a plain `python3`
+([`published-packages.md`, "The release record"](../docs/guidance/repository/published-packages.md#the-release-record)),
+and `scripts/pack_chart.py`, to pack the chart
+([`package-versions.md`, "The version check"](../docs/guidance/repository/package-versions.md#the-version-check)).
+
+It is built here, by its own `make build`, and is no release component: this
+repository distributes it nowhere, and no root target builds it into the
+wheelhouse or pushes it.
+
+- `make test` (in its directory) type-checks the package and runs its unit tests,
+  the vectors, the packing cases among them, the structure test holding its
+  boundary, and its `packing` module through its runner seam, with no Docker; and
+  the external-process integration tests of its `git` helper, against real Git in
+  a scratch repository, of its core in an interpreter where no process can start,
+  and of its built wheel, built and installed with uv and read with no checkout.
+- The packing's real `docker run` is external-process integration with Docker in
+  `scripts/tests/test_pack_chart.py`, against a stand-in packing image built from
+  the public Helm `.helm-version` pins
+  ([`chart-render-tests.md`, "The supported Helm"](../docs/guidance/repository/chart-render-tests.md#the-supported-helm)).
+- `make build` builds its wheel into its own `dist/`, or into `DIST_DIR`.
+- From the repository root, `make test-build-inventory` runs its `make test` and is
+  part of `make test` and the Tests workflow's matrix.
 
 ## Lane collaborators
 

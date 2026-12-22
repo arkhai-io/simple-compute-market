@@ -96,50 +96,98 @@ the version check enforces that with no special handling.
 ### The version check
 
 `make check-release-versions` holds every (component, version) pair an earlier
-marketplace release recorded to the content identity that record gives it: a wheel's
-SHA-256, and the chart's content digest. It reads the bill of materials at every
+marketplace release recorded to the content identity that record gives it, in the
+record's own layout ([`published-packages.md`, "The bill of materials"](published-packages.md#the-bill-of-materials)):
+a wheel's SHA-256 in either layout; the chart's content digest in a layout-1 record, and
+its package's SHA-256 in a layout-2 record. It reads the bill of materials at every
 `marketplace-v*` tag carrying one, except the tag being checked, and refuses a layout
 it does not know. A refusal names the component and the release that recorded it, and
 means "bump the version"; the check never chooses one. With no earlier record it passes
-and says so.
+and says so. Its result names every tag it compared, on a refusal as on a pass: the
+`OK:` line names them, and a refusal of a component's version ends with one more line
+on standard error naming them, so a subject refused against one record says which
+others it was compared with. A record or package the check cannot read is refused
+alone, naming what it could not read.
 
-Its subject depends on when it runs:
+Its subject is one of two, and it never packs a chart:
 
-- **In a load**, the wheelhouse the load built and the chart packaged with the Helm
-  `.helm-version` names, which the check refuses to run without.
-- **At the cut** (`make check-release-versions TAG=marketplace-v<semver>`), that tag's
-  own bill of materials, with no build.
+- **`PACKAGE=<chart package>`**, the package a load packed, with the declared wheels in
+  the wheelhouse `.dist`. The package is judged from its own file: its members, below,
+  give its content digest, and its bytes its SHA-256, so it is held to records of
+  either layout. A load's build, `make load-build`, runs the check over its wheelhouse
+  and that package on every build, committed or not, before it builds an image: a
+  changed wheel at a released version is refused then, telling the developer to bump
+  it before committing, rather than at the next committed build, and an uncommitted
+  build's chart version, `<x.y.z>-dirty.g<rev9>`, is in no record and passes.
+- **`TAG=marketplace-v<semver>`**, at the cut, that tag's own bill of materials, with
+  no build.
 
-It compares the release tags the checkout holds, and stays offline: at the cut it needs
-git alone, and no remote name is common to every checkout. A checkout that has not
-fetched since the last cut, or a shallow or single-branch clone, holds fewer records
-than were published, and the check passes against what it holds; the release handbook
-says how the owner fetches first.
+A record holds its chart in one identity, so with `TAG=` naming a layout-2 record, a
+layout-1 record of the same chart version is compared by nothing the check can compute
+offline: the one holds a package SHA-256, the other a content digest, and the check
+fetches no package. That pair is refused, naming the chart, the version and the earlier
+record, and saying to bump the chart; so is the reverse pair. A chart's version moving
+with its first layout-2 record keeps it from arising.
 
-The chart's content digest is computed from a package, never from the source directory,
-because Helm rewrites every `Chart.yaml` when packaging:
+It compares the release tags the checkout holds, and stays offline: it needs git and
+the files it is given, and no remote name is common to every checkout. A checkout that
+has not fetched since the last cut, or a shallow or single-branch clone, holds fewer
+records than were published, and the check passes against what it holds; the release
+handbook says how the owner fetches first.
+
+The chart's content digest, layout 1's identity, is computed from a package, never
+from the source directory, because Helm rewrites every `Chart.yaml` when packaging. It
+is computed here, by `release_bom.content_digest`, over the members the build-inventory
+wheel's `read_chart_package` reads; it serves layout 1 alone, so it is no part of the
+wheel. `make chart-content-digest PACKAGE=<package>` prints it, to compare a package with
+a record already cut:
 
 1. list the package's regular files by archive path, sorted bytewise;
 2. for each, write `<sha256 hex of contents>  <archive path>\n`, with two spaces;
 3. take the lowercase SHA-256 hex of that text.
 
-A package storing a path more than once is refused, and so is one storing a file Git
-ignores under `helm/`: `helm package` reads whatever the directory holds, and
+A package is judged by its members alone (the build-inventory wheel's
+`read_chart_package`, with `ignored_under` asking Git). One storing
+a path more than once is refused, and so is one storing a member path Git ignores under
+`helm/`: `git check-ignore` runs over the package's member paths, relative to the chart's
+directory, so a package is refused for what it stores and never for what the directory
+happens to hold. `helm package` reads whatever the directory holds, and
 `helm dependency update` leaves a time-stamped `Chart.lock` and subchart archives there.
 `helm/.helmignore` names those files. It also names every tracked file under `helm/`
 that is not the chart, so none reaches the package: the Makefiles and scripts that
-deploy and test it, the release values a deployment layers on it
+deploy and test it, its packing build (`helm-build.json`), the release values a
+deployment layers on it
 (`local-values.yaml`, `bare-metal-release-values.yaml`), the validation's capacity
 record, and the render tests and their fixtures. An edit to one of those takes no chart
 version bump; an edit to anything the package stores — a template, a Helm test pod's
 template under `templates/tests/`, a values or schema file, a subchart's files — does. A
 file added under `helm/` is packaged unless `.helmignore` names it, and so is an untracked
-file Git does not ignore, as an edit of the tree is. A Helm bump edits `.helm-version`
+file Git does not ignore, as an edit of the tree is.
+
+The chart is packed only by the declared packing build. `make pack-chart
+HELM_PACK_IMAGE=<ref>@sha256:<digest>`, a developer's packing, and the load's build
+(`make load-build`) each pack it by
+`docker run` of the packing image the deployer supplies, through the build-inventory
+wheel's packing contract
+([`tools/build-inventory/README.md`, "The packing contract"](../../../tools/build-inventory/README.md#the-packing-contract)).
+`helm/helm-build.json` declares the Helm build that image must report: its version,
+commit, tree state and Go. Before anything else the packing refuses an absent image
+or one not named by its digest. It then refuses, packing nothing, an image whose
+`helm version` report differs from the declaration in any of those fields, naming
+the field. The package is judged by its members as above before it reaches `.dist/`,
+and its path and SHA-256 are printed: that SHA-256 is the chart's identity in a
+layout-2 record, and one image, named by its digest, packs an unchanged chart to one
+package. A new packing build edits `helm-build.json` alone; the repository names no
+image.
+
+`.helm-version` pins the official Helm that every other Helm command runs — lint,
+template, dependency updates, the render tests — and that CI installs; no Helm
+command but the packing needs the packing build. A Helm bump edits `.helm-version`
 and `tests.yml`'s `azure/setup-helm` version together; a test holds them equal.
 
 The check guards the versions recorded releases name. It is not a complete guard
 against PyPI, whose history includes versions no record names. The complete guard is
-the deployment's PyPI read
+the deployer's PyPI read
 ([the release handbook, "The deployment's part"](../../release-handbook.md#the-deployments-part));
 this repository reads no package registry, so its checks stay offline and
 deterministic.

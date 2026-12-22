@@ -75,7 +75,7 @@
   when: 
     - tenant_id is defined
     - tenant_id != ""
-    - false  # TODO: tenant_main.yml doesn't exist yet, disable for now
+    - false  # the role ships no tenant_main.yml, so this include is disabled
 
 - name: Apply default VM settings from group_vars
   set_fact:

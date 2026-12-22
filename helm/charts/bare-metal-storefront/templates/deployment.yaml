@@ -31,6 +31,9 @@ spec:
     metadata:
       labels:
         {{- include "bare-metal-storefront.selectorLabels" . | nindent 8 }}
+        {{- with include "bare-metal-storefront.podLabels" (dict "root" . "selector" (include "bare-metal-storefront.selectorLabels" . | fromYaml)) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:

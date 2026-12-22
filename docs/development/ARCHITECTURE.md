@@ -8,26 +8,19 @@ tags: [repository, architecture]
 
 ## What this document holds
 
-A statement about this system has one home, found by two questions: whether it describes the system or rules on work on it, and how far it reaches.
+This document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
 
-| | One capability | Several capabilities of this market | Any repository |
-|---|---|---|---|
-| **Describes** what the system is and why | The capability's companion: `openspec/specs/<capability>/architecture.md`, or its `README.md` where it has an `index.md` | **This document** | Nothing: a description is of this system |
-| **Rules** on what a change must produce or satisfy | A requirement in the capability's `spec.md`, or a guidance file beside it | A file under [`docs/guidance/repository/`](../guidance/repository/README.md) | A file under [`docs/guidance/engineering/`](../guidance/engineering/README.md) |
-
-A procedure, what a person does or types, is a handbook's whatever it reaches, and an endpoint, a field list, a state table, or a configuration key's meaning is a requirement or a capability's guidance however many capabilities read it.
-
-So this document holds a statement only when it describes, and what it describes spans capabilities: how two or more of them relate, which of them is the authority for a kind of state, the terms they share, the order of a flow across services, or the shape of the whole system.
-
-A capability's companion holds what describes that capability alone: its conceptual model and the flows inside it, why its authority and dependency boundaries are where they are, what its packages own and what they deliberately do not, the trade-offs still relevant to its design, and its operational consequences and current limits (`arkhai-change-workflow`'s guidance, "Capability documentation pattern"). This document says at most a sentence of that and links it.
+Of one capability's material — its contract, its explanation, its rules, or its procedures — this document says at most a sentence and links the document holding it: its specification or companion, which the [capability documentation index](../../openspec/specs/README.md) lists, a guidance file beside them, or a handbook. Observable behavior stays in the owning capability's specification, and a capability's configuration reference gives the settings that instantiate its contract.
 
 Where a rule that holds in any repository decides one of this market's boundaries, the rule stays in the engineering guidance. This document describes the boundary the rule produces here and cites it; what a change here must do to apply the rule is stated as this repository's rule, in the repository guidance.
+
+Where every other statement goes, by its kind, its reach, and the capability that owns it, is [`openspec/README.md`, "Documentation placement"](../../openspec/README.md#documentation-placement).
 
 ## Document map
 
 | Section | Purpose |
 |---|---|
-| [What this document holds](#what-this-document-holds) | Where a statement about the system belongs: here, a capability's companion, or guidance |
+| [What this document holds](#what-this-document-holds) | Which statements about the system belong here, and where the rest are placed |
 | [System overview](#system-overview) | Marketplace purpose and production shape |
 | [Composition from above and below](#composition-from-above-and-below) | Core, kit, domain, and composition-root ownership |
 | [Package and dependency layers](#package-and-dependency-layers) | The package layers, the family kits, the kit areas, and the cross-system capabilities they hold, events among them |
@@ -120,13 +113,7 @@ The two authority capabilities do not depend on each other: the site ledger deci
 
 ### Marketplace identity
 
-`kit/identity` is a foundation kit below every role and domain. It owns canonical scheme-tagged principals, signer and verifier dispatch for Ed25519 and EIP-191, the version 3 authenticated request and response profile, and the verifiers for signed messages retained as evidence. Composition roots construct signers and inject them; core, domain, settlement, and service-peer code handles only the signer interface and complete public principals.
-
-Every authority admits its requests through one admission core, `kit/authenticated-requests`, over the standalone replay component [`tools/request-replay`](../../tools/request-replay/README.md). A request is verified, then dispatched, run again as an exact retry, answered with its recorded outcome, or refused, and every answer to a request carrying a request identity is signed.
-
-Who signed is authenticated apart from what a signer may do ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)). A signer that authenticates an Arkhai account carries its account certificate in `Market-Account`, a field the request signature covers, on any request to any authority, and the admission core verifies it against the issuers its authority pins, or refuses the request, before any route runs; an authority pinning none — every one but the registry — refuses every certificate. Grants stay in each route: the registry's one write rule grants a write to a write key or, on a route that says so, to an authenticated account, and no listing or publisher route does ([registry discovery, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission)). The buyer CLI signs in to its configured account service, keeps the account's written-back key as an ordinary profile key, and attaches its certificate, best effort, wherever a registry's descriptor lists its issuer ([marketplace identity, "Account login and the account service"](../../openspec/specs/marketplace-identity/architecture.md#account-login-and-the-account-service)). Buyer core resolves one buyer identity at the command boundary, from the profiles and credential providers the kit holds, and every buyer plugin receives only the signer and safe profile context ([marketplace identity, "Local buyer profile boundary"](../../openspec/specs/marketplace-identity/architecture.md#local-buyer-profile-boundary)).
-
-See the [marketplace identity contract](../../openspec/specs/marketplace-identity/spec.md) and its [architecture](../../openspec/specs/marketplace-identity/architecture.md), which hold the profile's coverage, the refusals, the replay bounds and the exact-retry rules.
+`kit/identity` is a foundation kit below every role and domain, owning scheme-tagged principals, Ed25519 and EIP-191 signer and verifier dispatch, the version 3 authenticated request and response profile, and the verifiers of signed messages retained as evidence; composition roots construct the signers and inject them. Every authority admits its requests through one admission core, `kit/authenticated-requests`, which authenticates who signed — the principal, and the account a `Market-Account` certificate binds it to where the authority pins the certificate's issuer — and grants nothing: what a principal or account may do is the policy of the capability owning the route ([`messaging.md`, "Who signed is authenticated apart from what a signer may do"](../guidance/engineering/messaging.md#who-signed-is-authenticated-apart-from-what-a-signer-may-do)), as the registry's write rule is [registry discovery's, "Write admission"](../../openspec/specs/registry-discovery/architecture.md#write-admission). The [marketplace identity specification](../../openspec/specs/marketplace-identity/spec.md) states the profile, its refusals and the account certificate, and its [companion](../../openspec/specs/marketplace-identity/architecture.md) explains the admission core, account login and the buyer profile boundary.
 
 ### Registry self-description
 
@@ -328,18 +315,27 @@ The administrator of a service is that service's operator, and reaches what the 
 | **Service** | A deployable process with its own state and lifecycle — compute provisioning, a storefront, the API-credit service, the registry — which owns its database and migrations | `openspec/specs/deployment-state/spec.md` |
 | **Event** | One state change a service records in its eventing system, in the transaction of the change, under the eventing envelope. A capacity event of the site's feed and a storefront's stage event are not events in this sense | The recording service, through `tools/eventing` ("Events" above) |
 | **Event kind** | A declared type of event, such as `site.lease_ended`: its name, version, default severity, attributes, dedup key and details. Not a package's kind, nor a `VersionedEnvelope`'s `kind` | The package declaring it |
-| **Release candidate** | A default-branch commit loaded under its nine-character revision by `make load-candidate` | The release handbook's load; validated by the deployment |
-| **Marketplace release** | A release candidate the deployment promoted, named by its semver and recorded by its `marketplace-v<semver>` tag | The deployment; recorded by the bill of materials |
+| **Build** | The set of artifacts one run of `make load-build` produces from one source revision, clean or uncommitted, and identified by its inventory's digest, never by its revision ([`releasing.md`](../guidance/engineering/releasing.md)) | This repository's load |
+| **Inventory** | The layout-2 document listing every artifact of one build by digest, with its source revision and whether its tree was uncommitted; written once by `make inventory`, never amended ([`releasing.md`, "A build is described by its inventory"](../guidance/engineering/releasing.md#a-build-is-described-by-its-inventory)) | This repository's load; stored in the environment's inventory bucket |
+| **Environment** | A set of artifact stores, and the deployments that run from them, such as development or production ([`releasing.md`](../guidance/engineering/releasing.md)) | Its deployer |
+| **Load** | `make load`: putting one build's artifacts into one environment's stores, each kind in the store for its kind, and storing its inventory there; it deploys nothing ([`releasing.md`, "A load makes a build deployable and deploys nothing"](../guidance/engineering/releasing.md#a-load-makes-a-build-deployable-and-deploys-nothing)) | The operator who runs it |
+| **Deployer** | Whoever runs an environment's deployments, outside this repository: it validates a build by its inventory, promotes it, derives its bill of materials and, once the release is cut, publishes it ([the release handbook, "The deployment's part"](../release-handbook.md#the-deployments-part)) | Itself; this repository offers it `make load` and `make check-release-bom` |
+| **Promotion** | Copying a build by digest from one environment's stores into another's, never rebuilding it and never overwriting ([`releasing.md`, "Only a load overwrites"](../guidance/engineering/releasing.md#only-a-load-overwrites)) | The deployer; no command here promotes |
+| **Bare tag** | An image's `arkhai:<name>`, which every load's image stage moves to the image it pushed, of any build: no build's own name, recorded by no inventory, selected by no deployment ([`releasing.md`, "An artifact is identified by its digest"](../guidance/engineering/releasing.md#an-artifact-is-identified-by-its-digest)) | The environment's latest `make load-images` |
+| **Release candidate** | A committed build of a default-branch commit, loaded by `make load` and named by its inventory's digest, which the deployer validates before it is promoted; an uncommitted build is never one | The release handbook's load; validated by the deployer |
+| **Marketplace release** | A release candidate the deployer promoted, named by its semver and recorded by this repository's record of it: the `releases/<semver>` branch, its `marketplace-v<semver>` tag and the bill of materials derived from the build's inventory | This repository's record; the deployer produces the bill of materials |
 | **Release component** | An entry of the release declaration other than a development image: a distribution, a release image, the chart, or the binary | `manifests/release-components.json` |
-| **Candidate store** | The set of revision-keyed generic packages a release candidate's files are stored in | Provisioned outside this repository |
 | **RFQ** | A request for quote: a buyer's published demand for compute over a term, stated in the registry's listing vocabulary through a declaration the registry derives from its listing schema. Owned by the principal that created it; never a listing | The registry offering RFQs ([buyer compute RFQs](../../openspec/specs/buyer-compute-rfqs/architecture.md)) |
 | **Respondent** | A principal that responds to another's RFQ, with a contact it consents to share if selected. Any principal but the RFQ's owner, with or without a listing | The registry |
 | **Buyer reference** | The opaque reference a registry gives an RFQ's owner, scoped to that one RFQ, which a respondent's consent names; it links nothing across RFQs. A respondent reference is its counterpart for a response | The registry |
 | **Region** | Where compute is: an ISO 3166-1 alpha-2 country, a UN M49 area, or an opaque region token such as a provider's own region name, written as a bare string whose form gives its kind. Countries and areas match by containment, a token only itself | The registry's packaged code tables ([registry discovery](../../openspec/specs/registry-discovery/architecture.md#query-semantic-concurrency)) |
 
 A bare "candidate" is never said, nor a bare "release" where a Helm release could be
-meant. Nor is "buyer account service": the account is a person's, whatever role they
-take.
+meant, nor a bare "inventory" where a host's or a site's inventory could be:
+unqualified, an inventory is a build's. Nor is "candidate store": a load stores each
+artifact in the store for its kind, never in one for builds not yet promoted or released
+([`releasing.md`, "A store is named for the kind of artifact it holds"](../guidance/engineering/releasing.md#a-store-is-named-for-the-kind-of-artifact-it-holds)).
+Nor is "buyer account service": the account is a person's, whatever role they take.
 
 ### One name per concept
 
@@ -528,17 +524,19 @@ Each market domain has its own Compose stack over one shared development chain, 
 
 ### Operators
 
-Sites and storefronts are currently deployed and operated by one business, which
-upgrades them together. Accordingly, a storefront calling an operation its site
-does not yet offer is not a supported deployment, and no compatibility path is
-kept for it: a caller that cannot complete the operation has not completed it, and
-nothing treats the outcome as if it had. Authority boundaries are still drawn as if the two were
-independent parties, because that is what decides where each rule belongs. What a
-single operator does not yet need is upgrade-order guidance between independently
-operated sites and storefronts — for example, a site writing a declaration that a
-storefront release cannot yet read. Designs record where such ordering would matter,
-to be revisited once operators are no longer all known, at the first major release.
-How packages are versioned until then is
+Sites and storefronts are deployed and operated by one business, which upgrades
+them together. A storefront calling an operation its site does not offer is
+therefore not a supported deployment, and no compatibility path is kept for it: a
+caller that cannot complete the operation has not completed it, and nothing treats
+the outcome as if it had. For the same reason no upgrade order is kept between a
+site and a storefront release — a site writing a declaration its storefront's
+release cannot read is upgraded with that storefront. Where such a write would
+outrun its storefront release's reader, the capability's documents state the effect,
+as `storefront-publication`'s pool constraints do
+([`storefront-publication`'s configuration, "Storefront listing shapes and pool overrides"](../../openspec/specs/storefront-publication/configuration.md#storefront-listing-shapes-and-pool-overrides)).
+Authority boundaries are drawn
+as if the two were independent parties, because that is what decides where each rule
+belongs. How packages are versioned before 1.0.0, while one business upgrades both, is
 [`package-versions.md`](../guidance/repository/package-versions.md#before-100), and
 migration and backwards compatibility are engineered only for what has been deployed
 ([`package-versions.md`, "Compatibility is owed to what a release has shipped"](../guidance/repository/package-versions.md#compatibility-is-owed-to-what-a-release-has-shipped)).
@@ -547,7 +545,7 @@ migration and backwards compatibility are engineered only for what has been depl
 
 Internal Python packages are consumed as built wheels from the repository's `.dist` directory, and an image installs the lock the tests ran against ([deployment state, "Artifact and package boundary"](../../openspec/specs/deployment-state/architecture.md#artifact-and-package-boundary)). The rules of those mechanics are [`wheelhouse.md`](../guidance/repository/wheelhouse.md), [`locks.md`](../guidance/repository/locks.md), and [`images.md`](../guidance/repository/images.md), which [`packaging-checks.md`](../guidance/repository/packaging-checks.md) holds.
 
-Nothing reaches a public channel except bytes a deployment validated. A marketplace release is a release candidate the deployment promoted, recorded by a bill of materials that holds content identities only ([`published-packages.md`](../guidance/repository/published-packages.md); the [release handbook](../release-handbook.md)).
+Nothing in the marketplace release components reaches a public channel except bytes a deployer validated. A load (`make load`) stores one build's artifacts in an environment's stores, each kind in the store for its kind, and its inventory in the environment's inventory bucket, and deploys nothing. A marketplace release is a release candidate the deployer promoted, stated by this repository alone: its `releases/<semver>` branch, its `marketplace-v<semver>` tag and its bill of materials, which the deployer derives from the build's inventory and which holds content identities only. Release facts come only from those records, so whether a version must move is judged from the repository and never needs cloud state ([`published-packages.md`](../guidance/repository/published-packages.md); the [release handbook](../release-handbook.md)).
 
 Each stateful service's migration chain begins at a supported baseline and declares its floor release ([`DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup"](DEPLOYMENT_AND_CONFIG.md#migrations-at-startup)), and what a service accepts of a stored representation is [`accepted-representations.md`](../guidance/repository/accepted-representations.md). See the [deployment and state specification](../../openspec/specs/deployment-state/spec.md).
 

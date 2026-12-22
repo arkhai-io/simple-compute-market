@@ -1,0 +1,122 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "lifecycles": [
+      {
+        "phase": "post-build"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "example",
+      "name": "example",
+      "version": "0.6.0",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://git.example.org/example/product"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:bom-layout",
+          "value": "2"
+        },
+        {
+          "name": "arkhai:source-revision",
+          "value": "97f39de5e64198c66766d574eea6088ceea633f6"
+        },
+        {
+          "name": "arkhai:uncommitted",
+          "value": "true"
+        },
+        {
+          "name": "arkhai:inventory",
+          "value": "sha256:7527f7c760b01a323f63002eb40713d46d1fc40e72055f5309a0b04d709c55d1"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "binary/example-cli",
+      "name": "example-cli",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        }
+      ],
+      "properties": [
+        {
+          "name": "arkhai:platform",
+          "value": "linux/amd64"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "chart/example-chart",
+      "name": "example-chart",
+      "version": "0.9.0-dirty.g97f39de5e",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "file/notes.txt",
+      "name": "notes.txt",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "type": "container",
+      "bom-ref": "image/server",
+      "name": "server",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "purl": "pkg:oci/example@sha256%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tag=server-97f39de5e-dirty"
+    },
+    {
+      "type": "library",
+      "bom-ref": "npm/example-widget",
+      "group": "@example",
+      "name": "example-widget",
+      "version": "0.2.0",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "wheel/example-lib",
+      "name": "example-lib",
+      "version": "0.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      ],
+      "purl": "pkg:pypi/example-lib@0.8.0?file_name=example_lib-0.8.0-py3-none-any.whl"
+    }
+  ]
+}

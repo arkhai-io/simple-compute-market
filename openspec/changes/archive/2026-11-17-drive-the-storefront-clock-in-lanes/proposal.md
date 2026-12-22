@@ -3,7 +3,7 @@
 An end-to-end scenario may wait only on an effect its own request caused or for
 an instant the Agreement fixes, and a behaviour defined by time elapsing is
 driven by moving time through a control
-([`deal-scenarios.md`, "The discipline every scenario follows"](../../../docs/guidance/repository/deal-scenarios.md#the-discipline-every-scenario-follows)).
+([`deal-scenarios.md`, "The discipline every scenario follows"](../../../../docs/guidance/repository/deal-scenarios.md#the-discipline-every-scenario-follows)).
 Only the lane doubles have a movable clock (`tools/lane-double-controls`). Every
 other party — the storefronts, the site, the registry, the buyer — reads wall time,
 so after a double's clock moves, no step of theirs may follow: a stop the double

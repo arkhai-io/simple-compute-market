@@ -132,8 +132,8 @@ def test_trusted_identity_set_parses_its_own_decoded_wire_form(
 
     Strict validation accepts an array for this field when the payload is
     handed over as JSON; a payload something else already decoded arrives as
-    a list and used to be refused, which made the same listing parseable or
-    not depending on who had parsed it first. Callers reading a listing's
+    a list and is accepted too: refusing it would make the same listing
+    parseable or not depending on who had parsed it first. Callers reading a listing's
     publisher principals are always on the decoded path.
     """
     wire = {

@@ -130,9 +130,7 @@ def test_storefront_domain_imports_resolve_without_a_raw_source_copy(
 ) -> None:
     """Simulates the storefront Docker runtime stage's actual condition:
     only the storefront's own src/ tree present (as ``COPY .../src ./src``
-    puts there) plus the installed wheels -- deliberately no raw
-    ``domains/`` source copy, unlike the Dockerfile's previous
-    (now-removed) ``COPY domains/ ./domains/`` step. Every
+    puts there) plus the installed wheels. Every
     ``arkhai_apicredits.*`` module the storefront package's own code
     actually imports must resolve from the installed
     ``arkhai-apicredits-domain`` wheel with nothing else on the path to

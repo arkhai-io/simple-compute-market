@@ -103,7 +103,18 @@ class SyncApiCreditListingClient:
         *,
         request_id: str | None = None,
     ) -> PublishFromQuotaResponse:
-        """See ``ApiCreditListingClient.publish_from_quota``."""
+        """Create and publish a listing backed by ``request``'s quota resource.
+
+        Returns the listing's id and status. A malformed ``request`` raises
+        ``pydantic.ValidationError`` before sending. A refusal raises
+        ``StorefrontClientError``: 400 when the resource is unknown, holds no
+        sellable units, or has no publishable settlement alternative ready for a
+        reason its configuration causes, naming the blockers; 503, which the same
+        request may retry, when the only reason is that a mechanism it uses has
+        not been reached yet.
+
+        See ``ApiCreditListingClient.publish_from_quota``.
+        """
         args, kwargs = _publish(request)
         return PublishFromQuotaResponse.model_validate(
             self._client.authenticated_request(*args, **kwargs, request_id=request_id)
@@ -112,5 +123,11 @@ class SyncApiCreditListingClient:
     def list_listings(
         self, *, status: str | None = None, limit: int = 50, offset: int = 0
     ) -> ListingListResponse:
-        """See ``ApiCreditListingClient.list_listings``."""
+        """Read a page of the storefront's local listings through its public listing route.
+
+        Filtered by ``status`` when given, ``limit`` listings from ``offset``. A
+        refused read raises ``StorefrontClientError``.
+
+        See ``ApiCreditListingClient.list_listings``.
+        """
         return self._client.list_listings(status=status, limit=limit, offset=offset)

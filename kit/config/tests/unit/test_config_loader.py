@@ -173,8 +173,8 @@ def test_user_config_files_collapses_to_override(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # storefront_config_file / load_storefront_config — distinct from the
 # buyer's user_config_file so the two roles' state on one host stays
-# separate. `market-storefront config init-user` previously wrote to
-# buyer.toml and so was silently scaffolding into the buyer's file.
+# separate: `market-storefront config init-user` writes the storefront's file,
+# never buyer.toml, where it would scaffold silently into the buyer's file.
 # ---------------------------------------------------------------------------
 
 

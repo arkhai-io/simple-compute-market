@@ -107,8 +107,8 @@ def _commit() -> str:
 ])
 def test_a_release_image_the_root_builds_is_tagged_with_its_commit_unless_suffixed(
         target: str, image: str) -> None:
-    # The root builds these release images itself, and `make push-images` pushes
-    # each from its commit tag.
+    # The root builds these release images itself, and an unsuffixed build tags
+    # each with its commit beside its bare tag.
     assert _tags(_make_n(target)) == [image, f"{image}-{_commit()}"]
     assert _tags(_make_n(target, f"IMAGE_SUFFIX={SUFFIX}")) == [image + SUFFIX]
 
@@ -138,8 +138,8 @@ def test_an_aggregate_target_suffixes_its_own_images_and_passes_the_suffix_down(
     # the tests above.
     bare = _make_n(target)
     suffixed = _make_n(target, f"IMAGE_SUFFIX={SUFFIX}")
-    # A bare build may also tag an image with its commit, for `make push-images`;
-    # a suffixed build tags each image per change alone.
+    # A bare build may also tag an image with its commit; a suffixed build tags
+    # each image per change alone.
     images = [tag for tag in _tags(bare) if not tag.endswith(f"-{_commit()}")]
 
     assert images and not any(tag.endswith(SUFFIX) for tag in _tags(bare))

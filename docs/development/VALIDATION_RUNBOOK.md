@@ -741,15 +741,17 @@ TOML
 )
 ```
 
-Build and push the runtime artifacts after Artifact Registry exists:
+Load the build once Artifact Registry and the inventory bucket exist:
 
 ```bash
 cd "$APP_REPO"
 
-make build-dev
-make push-runtime-artifacts AR_PROJECT="$GCP_PROJECT"
-make push-dev-images AR_PROJECT="$GCP_PROJECT"
+make load AR_PROJECT="$GCP_PROJECT" AR_LOCATION="$REGION" HELM_PACK_IMAGE="$HELM_PACK_IMAGE"
 ```
+
+Its one line of output names the build's inventory by its digest. What it stores, and
+where, its parameters and the packing image the deployer supplies are
+[the release handbook, "Loading a release candidate"](../release-handbook.md#loading-a-release-candidate).
 
 ## 20. Kubernetes App Bootstrap In Mock Mode
 

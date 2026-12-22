@@ -50,7 +50,7 @@ clean: ## Remove generated files
 
 IMAGE_NAME ?= arkhai
 IMAGE_TAG ?= compute-provisioning
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 # Appended to the image's tag; the root Makefile's IMAGE_SUFFIX. A suffixed build
 # is tagged per change alone: a commit tag would keep one image per validated commit.
 IMAGE_SUFFIX ?=
@@ -61,7 +61,7 @@ build: build-image ## Build the compute provisioning image
 
 build-image: ## Build the wheel-only destination image
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false \
 		--ulimit nofile=65536 \
 		--build-arg APPUSER_UID=$(APPUSER_UID) \
 		--build-arg APPUSER_GID=$(APPUSER_GID) \

@@ -35,6 +35,9 @@ spec:
     metadata:
       labels:
         {{- include "registry.selectorLabels" . | nindent 8 }}
+        {{- with include "registry.podLabels" (dict "root" . "selector" (include "registry.selectorLabels" . | fromYaml)) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       annotations:
         # The settings are in a ConfigMap, which a pod does not reread, so a
         # release that changes one rolls the pod.

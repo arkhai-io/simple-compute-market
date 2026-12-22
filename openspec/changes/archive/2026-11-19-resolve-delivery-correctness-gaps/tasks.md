@@ -5,7 +5,7 @@ Sections 1–3 implement item 5 (the teardown rerun and the lease's wait), secti
 items 3 and 4 (the registry re-read and the bare-metal end). The delta
 specifications are complete; no section edits them. Every section places the
 imports it adds at module level
-([`dependencies-python.md`, "Imports go at module level"](../../../docs/guidance/engineering/dependencies-python.md#imports-go-at-module-level))
+([`dependencies-python.md`, "Imports go at module level"](../../../../docs/guidance/engineering/dependencies-python.md#imports-go-at-module-level))
 and ends by running `scripts/change-workflow run pre-commit resolve-delivery-correctness-gaps`.
 
 Package bumps follow `docs/guidance/repository/package-versions.md`: one bump per

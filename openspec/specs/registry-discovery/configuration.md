@@ -91,11 +91,12 @@ never in a Secret: the registry trusts a key because its own configuration names
 ([`messaging.md`, "Trust comes from configured public keys"](../../../docs/guidance/engineering/messaging.md#trust-comes-from-configured-public-keys)),
 and verifies every certificate offline, never against a key set fetched from the
 issuer's `jwks_uri`, which would let the issuer change what the registry trusts
-without its configuration changing. An issuer rotates its key by overlap: it announces
-the next key, the operator lists it beside the current one, the issuer signs with it,
-and the operator removes the old key once the longest certificate lifetime has passed;
-a compromised key is removed by the operator's own edit
-([the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers)).
+without its configuration changing. The registry trusts exactly the keys its
+configuration lists, so rotating an issuer's key and removing a compromised one are
+edits to that list
+([`spec.md`, "A registry pins the keys of the account issuers it trusts"](spec.md#requirement-a-registry-pins-the-keys-of-the-account-issuers-it-trusts));
+the operator's task is
+[the operator handbook, "Registry account issuers"](../../../docs/operator-handbook.md#registry-account-issuers).
 
 The registry chart renders the setting into its ConfigMap's profile from
 `config.accountIssuers`, a map from each issuer URL to its entry without `issuer`,

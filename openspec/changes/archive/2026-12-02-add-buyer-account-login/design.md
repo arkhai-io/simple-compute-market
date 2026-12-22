@@ -4,7 +4,7 @@
 
 The buyer CLI signs with the selected buyer profile's key, resolved through an OS
 keyring, a strict owner-readable file, or an environment reference
-([marketplace identity](../../../docs/development/ARCHITECTURE.md#marketplace-identity)).
+([marketplace identity](../../../../docs/development/ARCHITECTURE.md#marketplace-identity)).
 A profile is created by generating or importing a key
 (`core/buyer/src/core_buyer/profile_service.py`), and its credential providers can
 generate, load and delete a key but not store one handed to them
@@ -329,7 +329,7 @@ REGISTRY_ACCOUNT_ISSUERS=[{
 
 The keys are public configuration, in the registry's profile and the chart's values,
 never in a Secret. An authority trusts a key because its own configuration names it
-([`messaging.md`, "Trust comes from configured public keys"](../../../docs/guidance/engineering/messaging.md#trust-comes-from-configured-public-keys)),
+([`messaging.md`, "Trust comes from configured public keys"](../../../../docs/guidance/engineering/messaging.md#trust-comes-from-configured-public-keys)),
 and verifies every certificate offline. An issuer rotates its key by overlap: it
 announces the next key, each operator adds it beside the current one, the issuer signs
 with it, and the old key is removed once the longest certificate lifetime has passed.
@@ -356,7 +356,7 @@ The registry's signed descriptor always carries both, apart:
 own signed statement: a client uses `accountIssuers` to decide whether to attach its
 certificate (D8), and `gated` to know whether a write needs a grant, rather than
 learning from a refusal. A field fixed by the kind of message is always present
-([`messaging.md`, "A message's kind fixes which fields it carries"](../../../docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries)).
+([`messaging.md`, "A message's kind fixes which fields it carries"](../../../../docs/guidance/engineering/messaging.md#a-messages-kind-fixes-which-fields-it-carries)).
 The strict descriptor model gains both fields, so a 0.4.0 reader refuses the new
 descriptor, which before 1.0.0 is owed nothing.
 
@@ -382,7 +382,7 @@ presence follows the kind, never the route, the authority's configuration, or an
 field's value, which is how the field meets "A message's kind fixes which fields it
 carries". Leaving the field out skips no check protecting the receiver: a grant to an
 account is then not made, which costs only the sender
-([`adversarial-design.md`, "A party lies to gain, never to lose"](../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)).
+([`adversarial-design.md`, "A party lies to gain, never to lose"](../../../../docs/guidance/engineering/adversarial-design.md#a-party-lies-to-gain-never-to-lose)).
 
 The admission core verifies it, on every authority alike. `AdmissionCore` takes the
 authority's `account_issuers`, empty by default; after the trust check and before the
@@ -390,7 +390,7 @@ replay reservation it verifies a present certificate (D3) at its own clock, and 
 refuses the request or adds the verified account to the admitted request
 (`Admitted.account`). An authority trusting no issuer refuses every certificate: a
 receiver that checks a message whole cannot ignore a credential it was handed
-([`adversarial-design.md`, "A message has one meaning, and is recognised whole before it is acted on"](../../../docs/guidance/engineering/adversarial-design.md#a-message-has-one-meaning-and-is-recognised-whole-before-it-is-acted-on)).
+([`adversarial-design.md`, "A message has one meaning, and is recognised whole before it is acted on"](../../../../docs/guidance/engineering/adversarial-design.md#a-message-has-one-meaning-and-is-recognised-whole-before-it-is-acted-on)).
 The registry passes `REGISTRY_ACCOUNT_ISSUERS`; the storefront core, compute
 provisioning and the API-credits service pass none. The pieces sit by layer: the
 thumbprint, `AccountIssuer`, `AccountView` and `verify_account_certificate(token, *,
@@ -439,7 +439,7 @@ The account service issues certificates for 30 minutes, which bounds how long a
 revoked account can still be granted anything. An authority checks `exp` against its
 own time source with no leeway, since the party that depends on two clocks agreeing
 covers their difference and the checker allows none
-([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)).
+([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)).
 It refuses a certificate whose `exp` lies more than its issuer's
 `max_lifetime_seconds` — 3600 when unstated — after its own instant, since the delay
 before a revocation takes effect is a cost the authority bears and so bounds itself.
@@ -456,7 +456,7 @@ shorter issuance, designed together with the CLI's refresh margin when one is ne
 The CLI reads each registry's descriptor once per command, before its first signed
 request there, and caches nothing across commands, since a copy of the authority's
 statement decides nothing
-([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../../../docs/guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
+([`adversarial-design.md`, "A copy of another party's rule only avoids a refusal"](../../../../docs/guidance/engineering/adversarial-design.md#a-copy-of-another-partys-rule-only-avoids-a-refusal)).
 When the selected profile is account-bound and the descriptor's `accountIssuers` lists
 its issuer, the CLI attaches its certificate to every request to that registry; no
 other authority publishes a descriptor, so none receives one. It caches its
@@ -474,9 +474,9 @@ remedy. The registry client takes a certificate source that answers either a
 certificate or the reason it has none, so the CLI explains the refusal from the source
 without reading the client's internals. The account service's silence is read as
 neither a grant nor a refusal of anything; the CLI only proves less of who it is
-([`adversarial-design.md`, "An authority that cannot be reached has said nothing"](../../../docs/guidance/engineering/adversarial-design.md#an-authority-that-cannot-be-reached-has-said-nothing)),
+([`adversarial-design.md`, "An authority that cannot be reached has said nothing"](../../../../docs/guidance/engineering/adversarial-design.md#an-authority-that-cannot-be-reached-has-said-nothing)),
 and work that needs no account does not wait on that service
-([`adversarial-design.md`, "Work a party can do alone does not wait for others"](../../../docs/guidance/engineering/adversarial-design.md#work-a-party-can-do-alone-does-not-wait-for-others)).
+([`adversarial-design.md`, "Work a party can do alone does not wait for others"](../../../../docs/guidance/engineering/adversarial-design.md#work-a-party-can-do-alone-does-not-wait-for-others)).
 A refused write's outcome is recorded under its request ID, so the CLI sends a new
 request, under a new request ID, once the buyer has logged in again.
 
@@ -575,7 +575,7 @@ account services, and a profile binds one.
 The write key travels in `Authorization`, which the request signature does not cover.
 Covering it would put a bearer secret among the covered values the registry keeps as
 evidence of a publication, and a record with the secret stripped
-([`messaging.md`, "A secret is stripped before the message is kept"](../../../docs/guidance/engineering/messaging.md#a-secret-is-stripped-before-the-message-is-kept))
+([`messaging.md`, "A secret is stripped before the message is kept"](../../../../docs/guidance/engineering/messaging.md#a-secret-is-stripped-before-the-message-is-kept))
 no longer rebuilds the signature base. Leaving it uncovered costs nothing: stripping
 it only brings a refusal or, where the request carries an account, a grant to that
 account; replacing it needs another valid key; and adding an invalid one brings the
@@ -614,7 +614,7 @@ No producer exists to mirror, so the double mirrors the contract SCM publishes:
 `marketplace-identity`'s requirements, written as the account service's obligations,
 and the test vectors beside them, which the hosted account service conforms to. Its
 README states that deviation from
-[`test-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer).
+[`test-doubles.md`, "A double mirrors its producer"](../../../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer).
 
 ### D13 — Standards wherever one exists, and the few surfaces SCM defines
 
@@ -657,7 +657,7 @@ mounted route: the rows of D4's table for a route granting to accounts are prove
 requests signed through the identity kit and sent as raw HTTP, every answer verified as
 the client verifies one, while the typed client carries a certificate on the real write
 routes. Those raw calls are debt under
-[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract),
+[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract),
 owned by `add-buyer-compute-rfqs`, whose RFQ write routes are the first a typed client
 method reaches that grant to accounts; its design records the obligation. For the same
 reason the CLI's explanation of an `admission_required` refusal naming `account` is
@@ -684,10 +684,10 @@ that principal, so the certificate adds nothing to what the request asks. A retr
 re-signed with whatever certificate the CLI holds then — refreshed, the same, or none
 (D8) — and the authority verifies what it carries against its own instant on every
 arrival, as it does every other authentication input
-([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)).
+([`adversarial-design.md`, "A decision about time is made on its authority's clock"](../../../../docs/guidance/engineering/adversarial-design.md#a-decision-about-time-is-made-on-its-authoritys-clock)).
 A recorded route's retry is answered from its recorded outcome for the whole retention,
 and a re-run route decides again under the current authentication
-([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
+([`adversarial-design.md`, "A retry is the same request"](../../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request)).
 The evidence record keeps the certificate each attempt actually carried.
 
 Rejected: the certificate in the hash, which cuts the 24-hour retention of an

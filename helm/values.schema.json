@@ -40,8 +40,21 @@
               "maximum": 65535
             }
           }
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
     },
     "registry": {
       "$ref": "#/definitions/registryInstance"

@@ -93,7 +93,7 @@ def test_the_removed_registry_switch_is_refused_and_registries_are_still_checked
 ) -> None:
     """Stating the switch refuses startup whatever its value, rather than be
     ignored: an operator who turned publication off is not silently switched on.
-    The registry checks no longer depend on it."""
+    The registry checks do not depend on it."""
     source = _source(
         enable_registry_discovery=stated, registry={"urls": [], "authorities": {}}
     )
