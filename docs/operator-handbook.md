@@ -1640,6 +1640,72 @@ and its answer leaves no line for it, and the listing's stored evidence still na
 principal and request ID. On an open registry every line reads `granted_by` `open`
 and names no key, leaving the principal as the attribution.
 
+## Issuing a registry key by its issuance id
+
+An automated caller that must survive a lost reply mints a key under an **issuance id**
+it chooses, rather than through `POST /admin/api-keys`, whose reply cannot be recovered
+([registry discovery architecture, "Recovering a key issuance"](../openspec/specs/registry-discovery/architecture.md#recovering-a-key-issuance)).
+Every request here carries the administrator key, `Authorization: Bearer
+<REGISTRY_ADMIN_API_KEY>`. The issuance `PUT` and the withdrawal require
+`Expected-Registry-Authority: <scheme>:<identifier>`, the principal the registry's
+signed descriptor names, and a revoke of an issuance's key sends it too. A registry answering 404 to the issuance path serves no
+issuance.
+
+An issuance id is 1 to 128 characters from letters, digits and `_ . : -`, beginning
+with a letter or digit, and compared exactly. Every holder of the administrator key
+shares one namespace of them, so choose ids that cannot be guessed and that no other
+caller uses.
+
+A caller follows these rules:
+
+- **R1.** Resolve an issuance whose outcome is uncertain only under the same issuance
+  id, never by falling back to `POST /admin/api-keys`.
+- **R2.** A repeat carries the same issuance id and the same name and scope; other input
+  under the id is refused `409 issuance_conflict`.
+- **R3.** A repeat answers a receipt with no secret. It is evidence of which key exists,
+  not a way to read it again.
+- **R4.** Repeat the `PUT` only while you still hold the approval to create that key.
+  Once it lapses, send no `PUT` that might mint, and close the issuance by withdrawal.
+  A late error or a missing answer never justifies another issuance.
+- **R5.** Bind each issuance to one registry. Before the first `PUT` under an id, read
+  and verify the registry's signed descriptor, and keep with the id the authority
+  principal it names, the registry's origin, and which administrator key it uses (a
+  reference to it, not the secret), one that registry alone accepts: no two registries
+  share one. A registry that serves no issuance ignores
+  `Expected-Registry-Authority`, so a revoke misrouted to one that accepts the same key
+  would take effect there. Send every `PUT`, withdrawal and
+  revoke of the issuance to that origin with that key, follow no redirect, and state
+  that principal in `Expected-Registry-Authority`. Use a key from an answer only after
+  checking that its `registry_authority` equals the principal, and revoke only a key id
+  taken from such an answer.
+
+1. **Issue.** `PUT /admin/api-keys/issuances/<id>` with `{"name": "…", "scope": "read"}`
+   or `"write"`. `201` carries the key's secret, `key`: store it now. `200` is the
+   receipt of the key an earlier request under the id minted.
+2. **A lost or uncertain answer.** Repeat the same request. A `503`, `issuance_busy` or
+   `revocation_busy`, is uncertain too: after `Retry-After`, repeat the same request
+   under the same id, or the same revocation.
+3. **A lost secret.** The registry holds only its hash. Take the key's `id` from the
+   receipt, revoke it with `DELETE /admin/api-keys/<key id>`, treat it as retired on
+   `204` or on a later receipt showing `revoked_at`, and issue a replacement under a
+   new issuance id, while your approval holds.
+4. **Withdraw.** `DELETE /admin/api-keys/issuances/<id>` mints and revokes nothing.
+   With `key` null, nothing was minted and nothing ever will be under the id. With a
+   key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
+   null it stays usable until you revoke it as in step 3.
+
+**An operator reconciling an issuance** by its id withdraws it: the answer names the
+key it minted, or none, and closes the id so nothing mints under it later. Do this only
+when the caller may no longer complete the issuance.
+
+**Before replacing the registry's signing credential**, which changes its authority
+principal, have callers withdraw or retire their open issuances where they can. A
+repeat, withdrawal or revoke stating the former principal is refused `412
+authority_mismatch` naming the new one, and a caller verifies the new descriptor before
+it binds to it. For a caller that lost its `201` and could do neither, list the keys with `GET
+/admin/api-keys`, find the orphan by its name and creation time, and revoke it with
+`DELETE /admin/api-keys/<key id>`.
+
 ## RFQs on a registry
 
 A registry offering RFQs holds buyers' requests for compute, sellers' responses and

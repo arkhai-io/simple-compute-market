@@ -300,8 +300,12 @@ The unauthenticated mark carries these routes, and no others:
 - the storefronts' own listing reads, `/api/v1/listings` and
   `/api/v1/listings/{listing_id}`;
 - the registry's administrator routes behind its administrator API key,
-  `/admin/api-keys`, `/admin/api-keys/{key_id}` and `/admin/status`, and its injected
-  time route, `/admin/time`, which that key, not a signature, guards.
+  `/admin/api-keys`, `/admin/api-keys/{key_id}`,
+  `/admin/api-keys/issuances/{issuance_id}`, `/admin/status`,
+  `/admin/lifecycle/{loop}/pause`, `/resume`, `/run-cycle` and `/preview`,
+  `/admin/introductions/{introduction_id}`, `/admin/rfqs/{rfq_id}` and its
+  `/takedown`, and its injected time route, `/admin/time`, which that key, not a
+  signature, guards.
 
 A time-setting route its authority signs — a storefront's `POST /api/v1/admin/time`,
 the API-credits service's `POST /api/v1/system/time` — carries a `RERUN` declaration,
