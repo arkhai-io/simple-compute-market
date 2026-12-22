@@ -38,6 +38,16 @@ interface — a specification, a test vector, a pins file — and domain code co
 to it, and may check its own copies against it: the consumer reads the producer, and
 the component never reads domain code or names a domain concept.
 
+The test of such a component is whether another organization could adopt it as an
+open-source library as it stands. What is particular to the system or the
+organization that built it, such as a registry host, a naming scheme or a repository
+layout, is supplied by its consumer as a parameter or configuration, never built in
+as a constant or a default, and its documentation serves a reader who knows nothing
+of that system. It may carry its publisher's name in identifiers of its own, such as
+its package name or the namespace of a format it defines. The test is of the design:
+it does not ask that the component be published, nor that it serve needs no consumer
+has.
+
 ## Composition from one component
 
 Where two parts of a system handle one concern differently and nothing their own

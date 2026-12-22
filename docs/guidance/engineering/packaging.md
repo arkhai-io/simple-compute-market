@@ -56,7 +56,8 @@ Internal distributions are built as artifacts into one store of built packages, 
 every project consumes them from there; a project never resolves a sibling through the
 sibling's source path. A distribution is *internal* to a project when the project's
 lock resolves it from that store. A lock that resolves anything from another local
-directory is an error.
+directory is an error, except from a folder that holds
+[another repository's vendored artifacts](cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target).
 
 ## Packaging checks run before a commit
 

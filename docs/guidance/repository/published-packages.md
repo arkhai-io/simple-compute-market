@@ -212,7 +212,7 @@ release is cut from a default-branch commit.
 
 The release checks — `check-release-bom`, `check-release-versions`,
 `check-release-record` and `chart-content-digest` — are commands a consumer runs, held
-to [`operational-commands.md`, "A repository offers its consumers commands, not internals"](../engineering/operational-commands.md#a-repository-offers-its-consumers-commands-not-internals)
+to [`cross-repository.md`, "A repository offers its consumers commands, not internals"](../engineering/cross-repository.md#a-repository-offers-its-consumers-commands-not-internals)
 ([the deployment and state specification, "A release check is an offline command with one exit contract"](../../../openspec/specs/deployment-state/spec.md#requirement-a-release-check-is-an-offline-command-with-one-exit-contract)).
 Each reads git and the files it is given, and no store, and needs no credential. Each
 exits 0 with exactly one line beginning `OK:` on standard output, or non-zero with every
