@@ -86,13 +86,13 @@ fingerprint is computed for display and authorizes nothing". Touches `kit/identi
   and refusals, and for undefined and missing members of nested forms. The file then holds 85
   tests, unit, passed; the figures above are of the runs before these edits.
 
-  1.4 is open. A first pre-commit run failed in six script tests, three of `make` printing its
-  directory under a parent make on GNU Make 4.3 and three needing BuildKit with no
-  `docker buildx`; the `make` three failed the same way at the commit before this section.
-  With GNU Make 4.4.1 and the Buildx plugin the whole unchanged pre-commit passed on the
-  section as it stood before the edits of the final review, which await their own run.
+  Evidence for 1.4: the whole unchanged pre-commit passed against `origin/dev`, with GNU Make
+  4.4.1 and the Buildx plugin, on exactly the tree committed as section 1, the final review's
+  edits included. A first run had failed in six script tests, three of `make` printing its
+  directory under a parent make on GNU Make 4.3, which failed the same way at the commit before
+  this section, and three needing BuildKit with no `docker buildx`; its record is kept.
 
-- [ ] 1.4 Verify the section: 1.1–1.3's suites pass (unit), and `change-workflow run pre-commit
+- [x] 1.4 Verify the section: 1.1–1.3's suites pass (unit), and `change-workflow run pre-commit
   serve-storefront-connections` reports no failure.
   End-to-end: none; no lane runs the account service's consent, and none is owed (D15).
 
@@ -111,7 +111,7 @@ acknowledgement reports against a withdrawal", the verbatim readiness relay, and
 account service still ends the connections it holds". A vector shows what the account service
 owes; it claims no implementation. Touches `kit/identity` only.
 
-- [ ] 1a.1 Write
+- [x] 1a.1 Write
   `kit/identity/src/market_identity/fixtures/storefront_connection_consent/vectors.json`, as
   `fixtures/account_service/vectors.json` is written, with well-known development keys marked
   as such. It holds the message vectors: each operation's signed request and answer, the
@@ -119,7 +119,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   signer, role and audience. No vector signs or verifies a payments message (D16). Verify with
   unit tests in `kit/identity/tests/unit/` that verify every accepted signature and refuse
   every refused case for the reason it names.
-- [ ] 1a.2 Add the sequence vectors, each stating the prior state, the instants, the messages in
+- [x] 1a.2 Add the sequence vectors, each stating the prior state, the instants, the messages in
   order, and the answer and state after each. They cover, by requirement of the identity
   delta: a pending consent repeated, another caller or body, a decided consent repeated, and a
   request past its 600-second commit bound; a delivery repeated, resent only
@@ -134,7 +134,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   across its sequence, and admit only refusal codes the operation has. Confirm by
   reading, and list in the section's handoff, the vector showing each scenario of the identity
   delta's ADDED requirements that a message can show; no test reads the change's documents.
-- [ ] 1a.3 Add the grant's sequence vectors in the same form: every row of D2's "The vector cases",
+- [x] 1a.3 Add the grant's sequence vectors in the same form: every row of D2's "The vector cases",
   each stating the whole prior state (the consent, the standing record and what ended it, both
   bounds, the switch, the paid gate, the connection's other attempts, the account's holds, the
   prerequisite), each answer in order, the attempt's record and key state, the standing
@@ -144,7 +144,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   and find the vector's answer, record and paid calls; that a set listed in the test names every
   case, so a dropped one fails; that no refused case has a paid call; and that a case where a hold
   is cleared states the evidence for that hold.
-- [ ] 1a.4 Prove the kit stands alone: from its built wheel, installed with only its declared
+- [x] 1a.4 Prove the kit stands alone: from its built wheel, installed with only its declared
   dependencies in an empty environment, load the vectors as package data and replay them.
   Verify with an integration test in `kit/identity/tests/integration/`, and `make
   check-architecture` finding no new dependency in the kit's allowlist.
@@ -153,6 +153,82 @@ owes; it claims no implementation. Touches `kit/identity` only.
   are called a reviewed publication only once this round's implementation review is triaged and
   the round advances (D13, D16).
   End-to-end: none, and none is owed (D15).
+
+  Notes of section 1a. Evidence for 1a.1–1a.4: `test_storefront_connection_vectors.py` (unit,
+  203 tests) and `test_wheel_vectors.py` (library integration, 1 test) passed with the 85 of
+  section 1's file, and `make check-architecture` passed. The vectors and their tests are new
+  files, so there is no earlier behaviour for them to fail against. The wheel test builds the
+  kit and injected time, installs them with their declared dependencies into an empty
+  environment, and replays every signed vector with the unit tests' own replay module,
+  `tests/unit/connection_vector_replay.py`; the grant order is judged by the unit test alone,
+  the kit implementing no authority.
+
+  The vector showing each scenario of the identity delta's ADDED requirements that a message
+  can show, by the names in `vectors.json` (R a refused message, C a consent record, S a
+  sequence, G a grant case):
+  - Whole identities: another spelling, R `unsorted_registries`, `repeated_registry`,
+    `undefined_detail_member`; a retained permission changed, C `another_retained_permission`;
+    a fingerprint for an identity, R `fingerprint_for_principal`.
+  - Seven operations: S `lost_receipt_reconciled_by_a_status_read` (a report before proof),
+    `report_for_a_connection_issued_no_key`, `report_while_the_mint_outcome_is_unknown`,
+    `provider_refuses_the_paid_key`.
+  - Commit bound: S `consent_request_past_its_commit_bound`.
+  - Pending consent: S `pending_consent_repeated`, `pending_consent_named_with_another_body`,
+    the three `*_consent_repeated`; R `consent_request_wrong_signer`.
+  - Signing keys: C `wider_details`, `signed_by_login_issuer`, `signed_by_transfer_signer`;
+    R `storefront-connection.deliver_wrong_signer`.
+  - State read: S `seller_withdrawal_is_read`, `pending_consent_read_too_soon`.
+  - Withdrawal: S `withdrawal_failed`; R `sellers_cause`.
+  - Mint once: G `mint_repeated`, `window_ended_connection_closed`,
+    `approval_and_window_ended_account_held` and `explicit_end_before_any_lapse` (bounds, each
+    repeated), `gate_shut_then_opened` (a refusal repeated), `another_attempt_unknown`.
+  - One order: G `switched_off_then_on`, `explicit_end_before_any_lapse`,
+    `approval_and_window_ended_account_held`, `gate_shut_then_opened`,
+    `held_through_another_connection_gate_shut`, `gate_shut_after_the_prerequisite_is_held`,
+    `another_attempt_outstanding` (several refusals at once);
+    `approval_and_window_ended_account_held` shows the ended approval at a shut gate.
+  - Lapse: G `eligible_lapse_recorded_window_ended_account_held`,
+    `explicit_lapsed_end_before_the_approval_ends`,
+    `explicit_end_after_the_approval_before_the_lapse_is_recorded`,
+    `explicit_end_after_the_lapse_is_recorded`, `approval_not_eligible_then_explicitly_ended`.
+  - Prerequisite: G `prerequisite_fails`, `prerequisite_unknown`, the two
+    `prerequisite_settled_*`, the two `repeat_and_read_while_*`,
+    `unknown_prerequisite_holds_another_connection`,
+    `withdrawn_while_the_prerequisite_is_unknown`, `withdrawn_prerequisite_found_issued`.
+  - Key state: G `key_state_of_an_unrecorded_attempt`, `paid_call_of_unknown_outcome`.
+  - Delivery: S `delivery_repeated_exactly`, `delivery_resent_only_on_awaiting`,
+    `delivery_overtakes_the_mint_answer`.
+  - Revocation: S `fence_wins_over_a_late_delivery`,
+    `lost_receipt_reconciled_by_a_status_read`, `fence_loses_to_a_sealed_delivery`,
+    `confirmed_revocation_ends_the_reads_for_that_key_alone`,
+    `silence_revokes_and_clears_nothing`, `fence_of_an_acknowledged_attempt`.
+  - Reports: S `withdrawal_before_the_verified_report`,
+    `verified_report_retires_the_replaced_connection`,
+    `report_after_an_end_with_delivery_unproven`, `reports_record_forward_only`,
+    `report_repeated_after_an_end`, `no_report_ends_nothing`.
+  - Relay: S `readiness_relayed_verbatim`, `readiness_without_a_payments_answer`.
+  - Switched off: S `seller_withdraws_while_switched_off`,
+    `switched_off_refuses_a_consent_request`, `switched_off_still_ends_what_it_holds`;
+    G `switched_off_then_on`.
+  - Fingerprint: the `digests` of the vector file.
+  Not shown by a message: another account approving a replacement, a delivery addressed
+  elsewhere, the typed group, and two identities sharing a fingerprint.
+
+  Readings the vectors take beyond what is stated, each marked `provisional` in the file and
+  provisional until the round's review:
+  - `slow_down` is HTTP 400.
+  - The account's paid issuance stays held from the paid call until the delivery is settled, the
+    interval before the send mark included (G `minted_key_not_yet_marked_holds_the_account`,
+    `mint_repeated`, `held_then_cleared_then_minted`, `switched_off_then_on`,
+    `recorded_attempt_under_another_binding`).
+  - A lapsed standing record reads `revoking` while the retained key's revocation is
+    unconfirmed (G `eligible_lapse_with_the_retained_key_still_to_revoke`).
+  Where nothing states whether the account is held while a retained key's revocation is
+  unconfirmed, the step gives no holds and the case says so under `unstated`. After a `fenced`
+  or `withdrawn` status no vector gives a standing record a cause, and no vector shows a
+  prerequisite issued that could not be sealed, neither being stated.
+
+  1a.5 is open until the pre-commit run on this section's tree.
 
 ## 1b. The identity kit's version and its exact pins
 
