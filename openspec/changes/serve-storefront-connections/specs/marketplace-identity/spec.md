@@ -21,7 +21,7 @@ The account service MUST accept a storefront connection's consent request only o
 
 ### Requirement: The account service serves seven named operations with defined retries and refusals
 
-The account service MUST serve, each as a `POST` under its private `/connections/` prefix, signed by the pinned connection service as the role `connection-service` and bound to the resource it names, and each answered signed by the consent signer: `consent_request` at `consents`, `consent_state` at `{connection}/state`, `grant` at `{connection}/grant`, `grant_state` at `{connection}/grant/{attempt}`, `acknowledge` at `{connection}/acknowledge`, `withdraw` at `{connection}/withdraw` and `payout_readiness` at `{connection}/payout-readiness`. `withdraw` MUST be `RECORDED` and every other operation `RERUN`, a repeat recognised from the domain record. Each body MUST have one form, the one the identity kit's published producer vectors fix, and an undefined member MUST be refused `422 malformed_request`. The refusals MUST be: `422 malformed_request` for a detail, permission list, retained value or withdrawal cause outside what is admitted; `409 consent_mismatch`; `409 paid_connections_not_offered`; `429 consent_requests_limited` for pending requests at their cap; `503 consent_code_unavailable` for a pending code that can no longer be opened, until the request expires; `slow_down`; `409 grant_in_progress`, `503 issuance_unresolved` and `409 grant_exists` for another attempt on the connection; `503 issuance_unresolved` also while the account's paid issuance is held or a paid grant's prerequisite is of unknown outcome, the answer not saying which; `502 grant_refused` for a definitive refusal by the key provider, of the paid key or of its prerequisite; `410 consent_lapsed` for a first grant at or after the approval's end; `410 grant_window_lapsed` for a first grant at or after the window's end while the approval holds; `410 connection_withdrawn` for a grant after the standing record has begun to end; `409 grant_closed` for a grant under a closed attempt or a connection closed to grants; `409 consent_not_approved`; `410 consent_request_lapsed`; `404 connection_not_found` for a connection the account service holds nothing for; the non-final `503 attempt_pending`; `503 delivery_unresolved`, non-final, for a report for an active paid connection whose delivery no verified `sealed` or `acknowledged` status proves; `409 grant_missing`, final, for a report for a paid connection definitely issued no key; and `503 payout_readiness_unavailable`. A refusal not given for an operation MUST be taken to prove nothing. These requirements state what the account service owes; an implementation is relied on only through its reviewed publication.
+The account service MUST serve, each as a `POST` under its private `/connections/` prefix, signed by the pinned connection service as the role `connection-service` and bound to the resource it names, and each answered signed by the consent signer: `consent_request` at `consents`, `consent_state` at `{connection}/state`, `grant` at `{connection}/grant`, `grant_state` at `{connection}/grant/{attempt}`, `acknowledge` at `{connection}/acknowledge`, `withdraw` at `{connection}/withdraw` and `payout_readiness` at `{connection}/payout-readiness`. `withdraw` MUST be `RECORDED` and every other operation `RERUN`, a repeat recognised from the domain record. Each body MUST have one form, the one the identity kit's published producer vectors fix, and an undefined member MUST be refused `422 malformed_request`. The refusals MUST be: `422 malformed_request` for a detail, permission list, retained value or withdrawal cause outside what is admitted; `409 consent_mismatch`; `409 paid_connections_not_offered`; `503 storefront_connections_off`, non-final and recording nothing, for a consent request or a first grant while switched off for storefront connections; `429 consent_requests_limited` for pending requests at their cap; `503 consent_code_unavailable` for a pending code that can no longer be opened, until the request expires; `slow_down`; `409 grant_in_progress`, `503 issuance_unresolved` and `409 grant_exists` for another attempt on the connection; `503 issuance_unresolved` also while the account's paid issuance is held or a paid grant's prerequisite is of unknown outcome, the answer not saying which; `502 grant_refused` for a definitive refusal by the key provider, of the paid key or of its prerequisite; `410 consent_lapsed` for a first grant at or after the approval's end; `410 grant_window_lapsed` for a first grant at or after the window's end while the approval holds; `410 connection_withdrawn` for a grant after the standing record has begun to end; `409 grant_closed` for a grant under a closed attempt or a connection closed to grants; `409 consent_not_approved`; `410 consent_request_lapsed`; `404 connection_not_found` for a connection the account service holds nothing for; the non-final `503 attempt_pending`; `503 delivery_unresolved`, non-final, for a report for an active paid connection whose delivery no verified `sealed` or `acknowledged` status proves; `409 grant_missing`, final, for a report for a paid connection definitely issued no key; and `503 payout_readiness_unavailable`. A refusal not given for an operation MUST be taken to prove nothing. These requirements state what the account service owes; an implementation is relied on only through its reviewed publication.
 
 #### Scenario: A report precedes proof of delivery
 
@@ -125,7 +125,7 @@ The account service MUST accept from the connection service a withdrawal naming 
 
 ### Requirement: The account service mints a restricted paid grant once per attempt, bound to the exact grant
 
-The account service MUST record the connection service's attempt id before it calls its key provider, MUST mint at most once per attempt, and MUST mint only after the connection service's request and only while both the approval and the window hold, judging the window on its own clock as the earlier of the stated start and the request's arrival, plus 600 seconds, exclusive. The binding — the attempt, connection, approval, payee, permission digest, the storefront's complete principal, the client-key digest and the window's start and end — MUST equal the account service's own record of the grant or the request MUST be refused. It MUST answer without a secret, with the key's id once minted. A repeat under the same attempt MUST answer the attempt's record and mint nothing. While the outcome of its call for the paid key is unknown it MUST answer the non-final `503 attempt_pending`, never a refusal or `not_minted`. Another attempt for the connection MUST be refused while an attempt is not proven to have issued nothing. A recorded attempt MUST answer its record; a recorded attempt named under another binding MUST be refused `409 consent_mismatch` and unchanged. A first grant under an unrecorded attempt MUST be judged as "The account service judges a first grant in one order" gives. The account service MUST NOT make a call that could create a key once the standing record has begun to end, at or after either bound, or with the paid gate shut, the recovery of an unknown outcome included, and MUST revoke by exact id a key that a call yields after a withdrawal.
+The account service MUST record the connection service's attempt id before it calls its key provider, MUST mint at most once per attempt, and MUST mint only after the connection service's request and only while both the approval and the window hold, judging the window on its own clock as the earlier of the stated start and the request's arrival, plus 600 seconds, exclusive. The binding — the attempt, connection, approval, payee, permission digest, the storefront's complete principal, the client-key digest and the window's start and end — MUST equal the account service's own record of the grant or the request MUST be refused. It MUST answer without a secret, with the key's id once minted. A repeat under the same attempt MUST answer the attempt's record and mint nothing. While the outcome of its call for the paid key is unknown it MUST answer the non-final `503 attempt_pending`, never a refusal or `not_minted`. Another attempt for the connection MUST be refused while an attempt is not proven to have issued nothing. From the attempt's recording until it is closed or the outcome of the call for the paid key is known, the prerequisite's issuance in flight included, a repeat and a key-state read MUST answer `503 attempt_pending`. A recorded attempt MUST answer its record; a recorded attempt named under another binding MUST be refused `409 consent_mismatch` and unchanged. A first grant under an unrecorded attempt MUST be judged as "The account service judges a first grant in one order" gives. The account service MUST NOT make a call that could create a key once the standing record has begun to end, at or after either bound, or with the paid gate shut, the recovery of an unknown outcome included, and MUST revoke by exact id a key that a call yields after a withdrawal.
 
 #### Scenario: A lost mint request is repeated
 
@@ -149,7 +149,12 @@ The account service MUST record the connection service's attempt id before it ca
 
 ### Requirement: The account service judges a first grant in one order
 
-After admission and the recognition of a recorded attempt, the account service MUST judge a first grant in one transaction, answering the first case that holds: the consent's own checks, `connection_not_found`, `consent_mismatch` and `consent_not_approved`; a standing record that has begun to end, `410 connection_withdrawn`; the approval's end, `410 consent_lapsed`; the window's end, `410 grant_window_lapsed`; a connection closed to grants, `409 grant_closed`; another attempt on the connection, `409 grant_in_progress` while outstanding, `503 issuance_unresolved` while its outcome is unknown and `409 grant_exists` once a key was issued; the account's paid issuance held, `503 issuance_unresolved`; and the paid gate shut, `409 paid_connections_not_offered`. `connection_withdrawn`, `consent_lapsed`, `grant_window_lapsed` and `paid_connections_not_offered` MUST record the attempt closed with nothing minted in the refusing transaction, and a repeat MUST answer the same refusal whatever has changed since. Every other refusal of this order MUST record nothing, a repeat being judged afresh. The account service MUST judge the standing record, both bounds and the paid gate again immediately before its one call for the paid key, and a case that holds then MUST close the attempt with its refusal and make no call.
+The paid gate is the account service's effective ability to offer paid connections, its required configuration and dependencies included; it MUST be shut whenever the service cannot offer them, and switching the service off for storefront connections MUST shut it. After admission and the recognition of a recorded attempt, a switched-off account service MUST refuse a first grant `503 storefront_connections_off` and record nothing. Otherwise the account service MUST judge a first grant in one transaction, answering the first case that holds: the consent's own checks, `connection_not_found`, `consent_mismatch` and `consent_not_approved`; a standing record that has begun to end other than by the lapse of an eligible never-used paid approval, `410 connection_withdrawn`; the approval's end, `410 consent_lapsed`; the window's end, `410 grant_window_lapsed`; a connection closed to grants, `409 grant_closed`; another attempt on the connection, `409 grant_in_progress` while outstanding, `503 issuance_unresolved` while its outcome is unknown and `409 grant_exists` once a key was issued; the account's paid issuance held, `503 issuance_unresolved`; and the paid gate shut, `409 paid_connections_not_offered`. `connection_withdrawn`, `consent_lapsed`, `grant_window_lapsed` and `paid_connections_not_offered` MUST record the attempt closed with nothing minted in the refusing transaction, and a repeat MUST answer the same refusal whatever has changed since. Every other refusal of this order MUST record nothing, a repeat being judged afresh. The account service MUST judge the standing record, both bounds and the paid gate again immediately before its one call for the paid key, and a case that holds then MUST close the attempt with its refusal and make no call.
+
+#### Scenario: A grant arrives while switched off
+
+- **WHEN** a first grant arrives while the account service is switched off for storefront connections, and the same attempt is repeated once it is on with nothing else refusing
+- **THEN** the account service answers `503 storefront_connections_off` and records nothing, and then judges the repeat afresh
 
 #### Scenario: Several refusals hold at once
 
@@ -176,9 +181,33 @@ After admission and the recognition of a recorded attempt, the account service M
 - **WHEN** the paid gate shuts after a first grant was admitted and before the call for the paid key
 - **THEN** the account service makes no call, closes the attempt and answers `409 paid_connections_not_offered`
 
+### Requirement: A never-used paid approval lapses at its instant
+
+A paid approval is eligible where no paid key was ever minted under it and, at its `valid_until`, no issuance under it, paid or prerequisite, is outstanding or of unknown outcome. The account service MUST treat an eligible approval's standing record as ended with the cause `lapsed` from the instant `valid_until`, whenever its own work records it. Only an explicit end accepted before that instant, one with the cause `lapsed` included, MUST supersede the lapse. An end arriving at or after it MUST NOT change the cause or the answer to a grant, so a first grant is refused `410 consent_lapsed`. An explicit end of a connection whose approval is not eligible MUST still answer a first grant `410 connection_withdrawn`. A recorded attempt MUST keep its answer, and the lapse MUST NOT move a deadline or permit an issuance.
+
+#### Scenario: The lapse has been recorded
+
+- **WHEN** a first grant arrives for an eligible approval past `valid_until`, past the window's end, with the account's paid issuance held, after the lapse was recorded
+- **THEN** the account service answers `410 consent_lapsed` and closes the attempt
+
+#### Scenario: An explicit end came first
+
+- **WHEN** a withdrawal with the cause `lapsed` was accepted before `valid_until` and a first grant arrives after it
+- **THEN** the account service answers `410 connection_withdrawn`
+
+#### Scenario: An explicit end comes after the lapse
+
+- **WHEN** a withdrawal arrives after an eligible approval's `valid_until`, before the lapse is recorded, and a first grant follows
+- **THEN** the standing record's cause is `lapsed` and the grant is answered `410 consent_lapsed`
+
+#### Scenario: The approval was not eligible
+
+- **WHEN** an issuance was outstanding at `valid_until`, an explicit end is accepted afterwards and a first grant arrives under a new attempt
+- **THEN** the account service answers `410 connection_withdrawn`
+
 ### Requirement: A paid grant's prerequisite is resolved apart from the attempt
 
-The account service MUST hold the readiness key the consent names as retained before it calls for the paid key. Where issuing that prerequisite definitively fails it MUST answer the grant `502 grant_refused`, and where its outcome is unknown `503 issuance_unresolved`; either MUST close the attempt with that answer and no call for the paid key, a repeat MUST answer the same, and the attempt's key state MUST be `not_minted`, for that attempt alone. The account service MUST record, hold and reconcile the prerequisite's issuance as an obligation of its own, and MUST hold the account's paid issuance while any paid or prerequisite issuance of the account is of unknown outcome or a possibly delivered key is unsettled. Evidence about one issuance, `not_minted` included, MUST clear no hold but its own. Silence, elapsed time, a closed attempt or a withdrawal MUST NOT make an unknown outcome a failure or clear a hold. Reconciling a prerequisite MUST NOT change an answer recorded for an attempt, mint a paid key, or revive a standing record or a revoked key. A withdrawn connection's standing record MUST stay `revoking` while its prerequisite is unresolved, and a prerequisite key found issued for it MUST be revoked by exact id.
+The account service MUST hold the readiness key the consent names as retained before it calls for the paid key. Where issuing that prerequisite definitively fails it MUST answer the grant `502 grant_refused`, and where its outcome is unknown `503 issuance_unresolved`; either MUST close the attempt with that answer and no call for the paid key, a repeat MUST answer the same, and the attempt's key state MUST be `not_minted`, for that attempt alone. The account service MUST record, hold and reconcile the prerequisite's issuance as an obligation of its own, and MUST hold the account's paid issuance while any paid or prerequisite issuance of the account is in flight or of unknown outcome, or a possibly delivered key is unsettled. Evidence about one issuance, `not_minted` included, MUST clear no hold but its own. Silence, elapsed time, a closed attempt or a withdrawal MUST NOT make an unknown outcome a failure or clear a hold. Reconciling a prerequisite MUST NOT change an answer recorded for an attempt, mint a paid key, or revive a standing record or a revoked key. A withdrawn connection's standing record MUST stay `revoking` while its prerequisite is unresolved, and a prerequisite key found issued for it MUST be revoked by exact id.
 
 #### Scenario: The prerequisite definitively fails
 
@@ -189,6 +218,11 @@ The account service MUST hold the readiness key the consent names as retained be
 
 - **WHEN** the prerequisite's outcome is unknown and the grant is repeated under the same attempt, before or after the prerequisite is settled
 - **THEN** the account service answers `503 issuance_unresolved` each time, states the paid key `not_minted` and never calls for the paid key
+
+#### Scenario: An issuance is in flight
+
+- **WHEN** an attempt's prerequisite or paid call is in flight, its grant is repeated, its key state is read and a first grant arrives for another connection of the account
+- **THEN** the repeat and the read answer `503 attempt_pending`, and the other grant `503 issuance_unresolved`, recording nothing
 
 #### Scenario: One absence clears no other hold
 
@@ -202,7 +236,7 @@ The account service MUST hold the readiness key the consent names as retained be
 
 ### Requirement: The account service states an attempt's key state only from authority
 
-The account service MUST answer an attempt's key state without a secret: `minted` with the key's id, `revoking`, `revoked`, or `not_minted`. It MUST answer `not_minted` only for an attempt it has closed so that no later mint is possible, closing an attempt it never recorded in the transaction that answers it, and MUST answer `503 attempt_pending` while the outcome of its call for the paid key is unknown. It MUST answer `revoked` only for the exact key id its provider confirmed.
+The account service MUST answer an attempt's key state without a secret: `minted` with the key's id, `revoking`, `revoked`, or `not_minted`. It MUST answer `not_minted` only for an attempt it has closed so that no later mint is possible, closing an attempt it never recorded in the transaction that answers it, and MUST answer `503 attempt_pending` for a recorded attempt not yet closed until the outcome of its call for the paid key is known. It MUST answer `revoked` only for the exact key id its provider confirmed.
 
 #### Scenario: An attempt was never recorded
 
@@ -240,7 +274,7 @@ The account service MUST deliver the key only in one signed request, as the role
 
 ### Requirement: A possibly delivered key is revoked only on authoritative evidence
 
-The account service MUST durably mark an attempt before its first send. It MUST revoke at once, by exact id, a key whose attempt carries no mark and will not be sent. For a marked attempt it MUST revoke only on the connection service's authenticated custody status `fenced` or `withdrawn` for the attempt's whole binding, or because the connection was withdrawn. It MUST learn `fenced` by asking the connection service to fence that exact attempt, in a request under the transfer signer naming the whole binding. While a marked attempt has no verified `sealed`, `acknowledged`, `fenced` or `withdrawn` status, it MUST reconcile it by reading the signed status, at the latest when a report for it arrives, repeating at a bounded interval with backoff while the obligation stands; it MUST NOT fence while it may still send, and reading MUST mint nothing. A spent retry budget, silence, elapsed time, a refusal, `awaiting`, `sealed`, or an answer that does not verify or whose binding differs MUST revoke nothing and MUST clear no hold on later issuance.
+The account service MUST durably mark an attempt before its first send. It MUST revoke at once, by exact id, a key whose attempt carries no mark and will not be sent. For a marked attempt it MUST revoke only on the connection service's authenticated custody status `fenced` or `withdrawn` for the attempt's whole binding, or because the connection was withdrawn. It MUST learn `fenced` by asking the connection service to fence that exact attempt, in a request under the transfer signer naming the whole binding. While a marked attempt has no verified `sealed`, `acknowledged`, `fenced` or `withdrawn` status, it MUST reconcile it by reading the signed status, at the latest when a report for it arrives, repeating at a bounded interval with backoff while the obligation stands; it MUST NOT fence while it may still send, and reading MUST mint nothing. In an ending connection, a confirmed, authoritative revocation of the exact key MUST end the read and fence duties for that key alone, and MUST NOT discharge any other issuance, cleanup, standing or reporting obligation. A spent retry budget, silence, elapsed time, a refusal, `awaiting`, `sealed`, or an answer that does not verify or whose binding differs MUST revoke nothing and MUST clear no hold on later issuance.
 
 #### Scenario: The account service loses a delivery
 
@@ -256,6 +290,11 @@ The account service MUST durably mark an attempt before its first send. It MUST 
 
 - **WHEN** a receipt was lost and the fence is answered `sealed` or `acknowledged`
 - **THEN** the account service revokes nothing
+
+#### Scenario: A withdrawn connection's key is confirmed revoked
+
+- **WHEN** a marked attempt with no verified status belongs to a withdrawn connection and the exact key's revocation is confirmed
+- **THEN** the account service stops reading and fencing for that key, and every other obligation of the connection and account stands
 
 #### Scenario: The connection service is silent
 
@@ -312,7 +351,7 @@ The account service MUST hold the payee-only readiness key the consent names as 
 
 ### Requirement: A switched-off account service still ends the connections it holds
 
-Switched off for storefront connections, the account service MUST accept no consent request, approval or grant and MUST send no delivery and relay no readiness. It MUST keep serving, to the connection service it pins and for connections it already holds, the consent-state read, the key-state read, the acknowledgement report and the withdrawal, beside the seller's own withdrawal, and MUST keep its revocations running. None of these MUST carry a secret.
+Switched off for storefront connections, the account service MUST accept no consent request, approval or new grant and MUST send no delivery and relay no readiness. It MUST refuse a consent request and a first grant `503 storefront_connections_off`, recording nothing; a recorded attempt answers its record. It MUST keep serving, to the connection service it pins and for connections it already holds, the consent-state read, the key-state read, the acknowledgement report and the withdrawal, beside the seller's own withdrawal, and MUST keep its revocations running. None of these MUST carry a secret.
 
 #### Scenario: The seller withdraws while it is off
 
@@ -322,7 +361,7 @@ Switched off for storefront connections, the account service MUST accept no cons
 #### Scenario: A grant is requested while it is off
 
 - **WHEN** a consent request or a mint request arrives while it is switched off
-- **THEN** the account service refuses it and mints nothing
+- **THEN** the account service refuses it `503 storefront_connections_off`, records nothing and mints nothing
 
 ### Requirement: A key fingerprint is computed for display and authorizes nothing
 
