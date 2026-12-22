@@ -55,10 +55,8 @@ Facts the design rests on:
   service once this change's publication is reviewed (D6).
 - **No configured anchor exists in SCM.** SCM reads no registry directory and no
   seller-services document today, so the discovery document's signing trust is new (D5).
-- **The account service's side is planned.** Its change `record-storefront-connection-consent`
-  has a reviewed design and plan, read at its commit `e42f561f`, which takes this change's wire
-  as normative and lists, in its D1, each point the wire must state before its coupled work
-  starts. D1, D2, D7, D8 and D17–D19 state them.
+- **The account service's implementation is coupled to this wire.** It is relied on only
+  through its own reviewed publication (D6).
 - **An admission core records every answer of a `RECORDED` route**, refusals included
   (`kit/authenticated-requests`, `AdmissionCore.finish`), so a non-final refusal belongs only on
   a `RERUN` route.
@@ -121,8 +119,8 @@ which is a new start; no credential lifetime is chosen here.
 **SCM owns the wire.** `docs/development/ARCHITECTURE.md` makes the account service's contract
 SCM's publication, so the wire is decided here, written in `marketplace-identity` as the
 account service's obligations, and published as reviewed producer vectors through the identity
-kit in a round of its own that depends on nothing else (D16). It settles every unresolved
-alignment dependency the account service's reviewed plan lists.
+kit in a round of its own that depends on nothing else (D16). It states every point a service
+needs before it can implement its side.
 
 **The channel, the roles and the signers.** Every exchange runs over an authenticated,
 encrypted channel under the version 3 profile, and every answer is signed. The roles are per
@@ -139,7 +137,7 @@ from the login issuer keys and from its custody signer:
 | The transfer signer | The delivery, the fence and the custody-status read (D2) | No consent, login, custody or answer |
 
 The dedicated transfer signer is the owner's choice over reusing the consent signer, relayed by
-the coordinator and recorded in the account service's workflow log (seq 30–31 of its change).
+the coordinator.
 The owner creates its key only through later approved provisioning; this change creates none.
 
 **The operations the account service serves**, each a `POST` under its private
@@ -471,7 +469,7 @@ closes and reopens every paid listing around each outage (design review 07 F5, a
 chosen over having the CLI reclassify `error`).
 
 Decided by the owner, relayed by the coordinator (workflow log seq 13–14), as Arkhai payments'
-prerequisite, opened by the coordinator. The account service's custody of the readiness key and
+prerequisite. The account service's custody of the readiness key and
 its verbatim relay are technical dispositions under the owner's standing delegation, not new
 owner quotes.
 
@@ -592,7 +590,7 @@ another's wire waits for that wire's reviewed publication (D13), and the rest go
 
 The consent and paid-grant wire is not one of these gates: SCM owns and publishes it in round 1,
 which is that wire alone (D1, D16); the gate is the account service's own reviewed publication
-of an implementation that replays it. Payments' proposed readiness publication, with `readAt`
+of an implementation that replays it. Payments' readiness publication, with `readAt`
 and `validUntil`, and the registry issuer's publication are consumed only once reviewed; a gate
 is never resolved by a timer or by an absence from an issuer list.
 
@@ -615,10 +613,9 @@ payout states to its own vocabulary, `pending`, `incomplete` and `error` today (
 `expired_token` for a set that could not complete; and `reachability` for a `503
 storefront_connection_unavailable` payout answer. It is a named, reviewed return to design that
 resolves these before any coupling, and this service's publication is not vendored by the CLI
-until it has. The account service aligns its design and plan to this wire before it implements
-anything the wire decides. Two of those points fall in work its plan calls independent, so its
-alignment comes before them: how it stores the pending user code (its task 2.1; D1), and when it
-lapses an introductions connection or a delivered one (its task 3.4; D17). The prerequisites are
+until it has. The account service's implementation is coupled to this wire: it implements
+nothing the wire decides before the wire's reviewed publication, how the pending user code is
+kept (D1) and when a connection may be ended (D17) included. The prerequisites are
 coordinated outside this change; this change records no dependency on a change its branch's
 index does not list, and claims none landed.
 

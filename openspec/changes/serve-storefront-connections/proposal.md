@@ -29,7 +29,7 @@ Demonstrate consent-bound issuance, signer and client proof, denial and expiry, 
 
 ## Dependencies
 
-External reviewed-publication gates, coordinated outside this change: the account service's own reviewed publication of an implementation of the consent and restricted paid-grant wire that SCM owns and publishes as round 1, alone, after the account service has aligned its design and plan to it; Arkhai payments' signed read-only payout readiness; the registry issuance recovery of `recover-registry-key-issuance`; and the scoped registry issuer principal of `admit-registry-key-issuers`. Coordinate with the independent compute storefront CLI, whose second round waits for this change's reviewed publication. Do not couple design progress to an unfinished issuer or consumer implementation.
+External reviewed-publication gates, coordinated outside this change: the account service's own reviewed publication of an implementation of the consent and restricted paid-grant wire that SCM owns and publishes as round 1, alone; Arkhai payments' signed read-only payout readiness; the registry issuance recovery of `recover-registry-key-issuance`; and the scoped registry issuer principal of `admit-registry-key-issuers`. Coordinate with the independent compute storefront CLI, whose second round waits for this change's reviewed publication. Do not couple design progress to an unfinished issuer or consumer implementation.
 
 ## New paths
 
