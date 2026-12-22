@@ -108,12 +108,17 @@ Every issuer attempt MUST be recorded under an issuer-owned identity before its 
 
 ### Requirement: Registry keys are minted only through a scoped issuer principal
 
-The service MUST mint a dedicated write key per connection per consented registry only through the registry's issuance routes as a signed issuer principal admitted to issuance, withdrawal and exact-key revocation alone, MUST bind each issuance id to one verified registry authority stated in `Expected-Registry-Authority`, and MUST NOT hold a registry administrator secret or call the manual mint. Every surface MUST call the key dedicated, never bound. A start naming a registry the service has no issuer for MUST be refused `registry_not_issuable`.
+The service MUST mint a dedicated write key per connection per consented registry only through the issuance operations of the registry's reviewed publication, as a signed issuer principal admitted to issuance, withdrawal and exact-key revocation alone, MUST bind each issuance id to one verified registry authority, stated as that publication states it, and MUST NOT hold a registry administrator secret or call the manual mint. Each issuable registry MUST be pinned by configuration with its name, origin, authority and principal; a consented name MUST resolve only through its pin, and an answer MUST be verified under the pinned principal. A registry's refusal of a first issuance for the issuer's live-key limit MUST be taken as nothing minted: polls MUST answer `503 issuance_unavailable`, the same issuance id MAY be retried within the window, and a set still incomplete at the window's end MUST end as an incomplete set. Every surface MUST call the key dedicated, never bound. A start naming a registry with no pin MUST be refused `registry_not_issuable`.
 
 #### Scenario: A start names a registry without an issuer
 
 - **WHEN** a start names a registry the service is not configured to issue for
 - **THEN** it is refused `400 registry_not_issuable`, naming the registry
+
+#### Scenario: The issuer is at its key limit
+
+- **WHEN** a registry refuses a first issuance because the issuer's live keys are at its bound
+- **THEN** no key is recorded, polls answer `503 issuance_unavailable`, and the set completes if a retry under the same issuance id mints within the window
 
 ### Requirement: Only a paid connection receives the restricted payments grant, delivered in a request
 
@@ -176,7 +181,7 @@ A `paid` connection MUST receive the account service's restricted key for the co
 
 ### Requirement: The custody state, the mint request and the delivery principal are decided and read
 
-The service MUST answer an attempt's custody status to the transfer signer it pins alone, as a `RERUN` read without a secret: the attempt, the connection, the approval, the key's id once learned, the payee, the permission digest, the storefront's complete principal and client-key digest, the window's start and end, the state (`awaiting`, `sealed`, `fenced`, `acknowledged` or `withdrawn`) and, exactly when `acknowledged`, the first acknowledgement's kind and instant. A delivery's receipt and a fence's answer MUST be that same form. A read MUST change nothing. The service MUST admit a delivery, a fence and a status read only from that signer as the role `connection-delivery`, a key distinct from the consent signer and from the login issuer keys. It MUST repeat a lost mint request under the same attempt id and take the attempt's state as the answer, mint nothing new after an uncertain outcome, and take the key's id for comparison from the account service's key-state read where the mint answer was lost. It MUST relay only a verification URI equal to the `/connect` page the signed seller-services document names, and MUST refuse a consent answer naming another with a signed `503 storefront_connection_unavailable`, issuing nothing.
+The service MUST answer an attempt's custody status to the transfer signer it pins alone, as a `RERUN` read without a secret: the attempt, the connection, the approval, the key's id once learned, the payee, the permission digest, the storefront's complete principal and client-key digest, the window's start and end, the state (`awaiting`, `sealed`, `fenced`, `acknowledged` or `withdrawn`) and, exactly when `acknowledged`, the first acknowledgement's kind and instant. A delivery's receipt and a fence's answer MUST be that same form. A read MUST change nothing. The service MUST admit a delivery, a fence and a status read only from that signer as the role `connection-delivery`, a key distinct from the consent signer and from the login issuer keys. It MUST repeat a lost mint request under the same attempt id and take the attempt's state as the answer, and mint nothing new after an uncertain outcome. Where it holds no key id for an attempt, it MUST take the one in the first delivery or fence that is authenticated as the pinned transfer signer in its role and audience and whose every other member equals its record for that connection and attempt, MUST record it once, and MUST refuse a later message naming another with `409 delivery_mismatch`; a later mint or key-state answer naming another MUST be taken as evidence of nothing, and a refused message MUST establish no id. Taking an id MUST move no deadline and mint nothing. It MUST relay only a verification URI equal to the `/connect` page the signed seller-services document names, and MUST refuse a consent answer naming another with a signed `503 storefront_connection_unavailable`, issuing nothing.
 
 #### Scenario: The custody state is read
 
@@ -198,10 +203,15 @@ The service MUST answer an attempt's custody status to the transfer signer it pi
 - **WHEN** the account service's consent answer names a verification URI other than the document's `/connect`
 - **THEN** the service answers a signed `503 storefront_connection_unavailable` and issues nothing
 
-#### Scenario: A mint answer was lost
+#### Scenario: The delivery overtakes the mint answer
 
-- **WHEN** the mint answer was lost and a delivery arrives naming the key's id
-- **THEN** the service compares it with the id the account service's key-state read states for the attempt
+- **WHEN** an authenticated delivery, exact in every other member, arrives for an attempt with no key id yet
+- **THEN** the service records its key id and seals it, without asking the account service first
+
+#### Scenario: A later message names another key id
+
+- **WHEN** a delivery, fence or mint answer names a key id other than the one recorded for the attempt
+- **THEN** the recorded id and the attempt stay as they were, and a delivery or fence is refused `409 delivery_mismatch`
 
 #### Scenario: A first delivery attempt crashed
 
@@ -263,7 +273,7 @@ For a current `paid` connection, `payout-status` MUST answer from Arkhai payment
 
 ### Requirement: Installation, replacement and disconnect follow the consumed contract
 
-An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its first move MUST destroy the sealed set in the same transaction. Without a first acknowledgement before 600 seconds after the window's start the service MUST revoke every delivered key and end the connection `install_unconfirmed`; that deadline MUST govern the first acknowledgement alone, a later acknowledgement moving `installed` to `verified` MUST need no secret and MUST have no deadline here, and the service MUST verify the acknowledgement's two bound proofs, the storefront principal's signature and the connection's client key's, and record the storefront's attestation as its claim, never as the service's own observation of a running storefront, and an acknowledgement naming what the connection already is MUST move nothing. A replacement MUST need its own fresh, explicit approval, MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement, its running verification apart from `installed`, once the account service has recorded it; the prior connection MUST stay active until then. A replacement's binding MUST be released only on authoritative terminal evidence that it will not be `verified`: denied, expired, `install_unconfirmed`, disconnected, withdrawn or replaced, each once its own revocations are confirmed; while it is `installed`, `revoking` or `issuance_uncertain` the binding MUST stand, and a failed replacement MUST NOT revoke the prior connection. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
+An acknowledgement MUST name exactly the delivered credentials, each `installed` or `verified`, and its first move MUST destroy the sealed set in the same transaction. Without a first acknowledgement before 600 seconds after the window's start the service MUST revoke every delivered key and end the connection `install_unconfirmed`; that deadline MUST govern the first acknowledgement alone, a later acknowledgement moving `installed` to `verified` MUST need no secret and MUST have no deadline here, and the service MUST verify the acknowledgement's two bound proofs, the storefront principal's signature and the connection's client key's, and record the storefront's attestation as its claim, never as the service's own observation of a running storefront, and an acknowledgement naming what the connection already is MUST move nothing. A replacement MUST need its own fresh, explicit approval, MUST bind only to a current connection of the consenting account that no other replacement holds, and MUST retire it only on its own `verified` acknowledgement, its running verification apart from `installed`, once the account service has recorded it; the prior connection MUST stay active until then. A replacement's binding MUST be released only on authoritative terminal evidence that it will not be `verified`: denied, expired, `install_unconfirmed`, disconnected, withdrawn or replaced, each once its own revocations are confirmed; while it is `installed`, `revoking` or `issuance_uncertain`, or has a `verified` report unanswered, the binding MUST stand, and a failed replacement MUST NOT revoke the prior connection. A disconnect MUST answer `revoking` until every issuer confirms, then `disconnected`; a revocation MUST count only on its issuer's confirmation.
 
 #### Scenario: No acknowledgement arrives
 
@@ -386,7 +396,7 @@ The service MUST bound pending connections per principal and, beside that, MUST 
 
 ### Requirement: Consent state ends or refuses a connection
 
-The service MUST take the consent's expiry and `interval` from the account service's consent answer, answering `expiresIn` as the whole seconds remaining, and MUST issue the device code itself, keeping only its hash. It MUST ask the account service for the consent's state, one signed read carrying the approval's state and the standing record's, on each storefront poll and on its recovery duty's interval. It MUST deliver only while the approval holds at the first successful poll. A standing record `revoking` or `ended` after the set completed, or after verification, MUST end the connection with every key revoked by exact id and counted only on its issuer's confirmation, and an approval that expired after delivery MUST end nothing. An account service that does not answer, or whose answer does not verify, MUST be taken to have said nothing: the last verified state MUST stand, delivery and issuance MUST wait for a fresh verified state, and silence MUST NOT revoke or grant anything.
+The service MUST take the consent's expiry and `interval` from the account service's consent answer, answering `expiresIn` as the whole seconds remaining, and MUST issue the device code itself, keeping only its hash. It MUST ask the account service for the consent's state, one signed read carrying the approval's state and the standing record's, on each storefront poll and on its recovery duty's interval. It MUST deliver only while the approval holds at the first successful poll. A standing record `revoking` or `ended` after the set completed, or after verification, MUST end the connection, `replaced` where its cause is `replaced` and `disconnected` otherwise, with every key revoked by exact id and counted only on its issuer's confirmation, and an approval that expired after delivery MUST end nothing. An account service that does not answer, answers `slow_down`, or whose answer does not verify, MUST be taken to have said nothing: the last verified state MUST stand, delivery and issuance MUST wait for a fresh verified state, and silence MUST NOT revoke or grant anything.
 
 #### Scenario: The account service does not answer
 
@@ -396,7 +406,7 @@ The service MUST take the consent's expiry and `interval` from the account servi
 #### Scenario: The standing record is withdrawn after verification
 
 - **WHEN** the account service reports a verified connection's standing record `revoking` or `ended`
-- **THEN** the connection moves to `revoking` and then `disconnected` once every issuer confirms
+- **THEN** the connection moves to `revoking` and then, once every issuer confirms, `replaced` where the cause is `replaced` and `disconnected` otherwise
 
 #### Scenario: The set completes and the approval lapses before the first poll
 
@@ -423,7 +433,7 @@ The service MUST keep a storefront's `arkhai.storefront-connection-checks.v1` as
 
 ### Requirement: Acknowledgements and ends are reported to the account service until it answers
 
-The service MUST report each recorded acknowledgement to the account service, for paid and introductions connections alike, and MUST send each failure, lapse, expiry and disconnect as a withdrawal with its cause, keeping each durably and repeating it until it has a signed, final answer. It MUST answer the storefront's acknowledgement when it records it, without waiting for the report. It MUST retire a replaced connection only on a signed answer stating `verified` recorded and the replacement's standing record `active`. Where the withdrawal of the replacement was ordered first, the replacement MUST end, its binding MUST be released once its revocations are confirmed, and the replaced connection MUST keep its keys. While the account service is silent the replaced connection MUST keep working and nothing MUST be ended by the silence.
+The service MUST report each recorded acknowledgement to the account service, for paid and introductions connections alike, and MUST send each failure, lapse, expiry and disconnect of a connection that has a standing record as a withdrawal with its cause, `lapsed` for a window passed without a first acknowledgement, `disconnected` for the storefront's disconnect and `failed` otherwise, MUST send nothing for a start never approved, keeping each durably and repeating it until it has a signed, final answer. It MUST answer the storefront's acknowledgement when it records it, without waiting for the report. It MUST retire a replaced connection only on positive, authenticated evidence: the signed answer for its replacement stating `verified` recorded, whatever that answer's standing, or the replaced connection's own verified state showing its standing record ending with the cause `replaced`. Either MUST retire it once and end it `replaced`. While a `verified` report is unanswered the replacement's binding MUST stand. Where the withdrawal of the replacement was ordered first, the replacement MUST end, its binding MUST be released once its revocations are confirmed, and the replaced connection MUST keep its keys. While the account service is silent the replaced connection MUST keep working and nothing MUST be ended by the silence.
 
 #### Scenario: The report is not answered
 
@@ -432,8 +442,23 @@ The service MUST report each recorded acknowledgement to the account service, fo
 
 #### Scenario: A withdrawal was ordered before the report
 
-- **WHEN** the account service answers a replacement's `verified` report that nothing was recorded and its standing record is ending
+- **WHEN** the account service answers a replacement's `verified` report with no `verified` recorded and its standing record ending
 - **THEN** the replacement is revoked, and the replaced connection keeps its keys and its state
+
+#### Scenario: The report's answer is lost and the replacement is then withdrawn
+
+- **WHEN** the repeated `verified` report is answered `recorded` `verified` with the replacement's standing record ending
+- **THEN** the replaced connection is retired once and ends `replaced`, and the replacement ends for its own cause
+
+#### Scenario: The replaced connection's standing says replaced
+
+- **WHEN** the replaced connection's verified state shows its standing record ending with the cause `replaced` before the report is answered
+- **THEN** it is retired once and ends `replaced`
+
+#### Scenario: A start never approved ends
+
+- **WHEN** a pending start is denied or expires
+- **THEN** no withdrawal is sent
 
 #### Scenario: An introductions replacement verifies
 
@@ -461,7 +486,7 @@ An operator's one setting MUST switch the service off. Off, it MUST refuse a sta
 
 ### Requirement: Each signer is pinned for its one use
 
-The service MUST pin the account service's consent signer, its transfer signer and Arkhai payments' readiness signer by configuration, each for its one use, with the account service's one endpoint and trust anchor. It MUST refuse to start when two of these principals, or one of them and its own, are the same key. It MUST compare identities whole, and MUST NOT carry or compare a fingerprint in a message.
+The service MUST pin the account service's consent signer, its transfer signer and Arkhai payments' readiness signer by configuration, each for its one use, with the account service's one endpoint and trust anchor, and each issuable registry's name, origin, authority and principal. It MUST refuse to start when two of the three signer principals, or one of them and its own, are the same key, or a registry's entry is incomplete or repeats a name. It MUST compare identities whole, and MUST NOT carry or compare a fingerprint in a message.
 
 #### Scenario: One key is pinned for two uses
 

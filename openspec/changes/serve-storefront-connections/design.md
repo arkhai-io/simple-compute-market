@@ -92,7 +92,7 @@ A connection's scope is approved only at the account service. At a start the ser
 the account service for consent to a typed authorization detail naming exactly what the
 connection would receive, and relays the user code and verification URI the account service
 answers. The seller signs in through the existing login on the account service's `/connect`
-page, sees those details, matches the client fingerprint their own CLI shows (D19), and
+page, sees those details, types the last group of the client fingerprint their own CLI shows (D19), and
 approves or denies there. The account service answers a signed consent record the service
 verifies under a dedicated connection-consent signer it pins, a purpose-bound key distinct
 from the login issuer keys that sign account certificates, and the service issues nothing
@@ -158,6 +158,49 @@ on one can be "not recorded". The operations with a non-final answer are therefo
 and the common retry rule is unchanged. An exact retry while the first attempt runs is the
 profile's `request_in_progress`. `503 attempt_pending` and `503 delivery_unresolved` are
 non-final: they mean ask again, and prove nothing.
+
+**The other request and answer bodies.** Each is exact: an undefined member is `422
+malformed_request`. `standing` is `{id, state, cause}` as in the state read.
+
+| Operation | Request body | Answer |
+|---|---|---|
+| `consent_request` | the typed details below | the consent answer |
+| `consent_state` | `{connection}` | the state read |
+| `grant` | the binding of D2 without a key id, and `details_digest` | `{attempt, state: "minted", key_id}` |
+| `grant_state` | `{connection, attempt}` | `{attempt, state, key_id}`, `state` one of `minted`, `revoking`, `revoked`, `not_minted`; `key_id` null exactly for `not_minted` |
+| `acknowledge` | `{connection, standing_record, details_digest, kind, recorded_at}` | `{recorded, standing}` |
+| `withdraw` | `{connection, standing_record, details_digest, cause}` | `{standing}` |
+| `payout_readiness` | `{connection}` | `{connection, readiness}`, Payments' signed answer as its exact bytes in unpadded base64url |
+| delivery (D2) | the binding with `key_id`, and `secret` | the custody status |
+| fence (D2) | the binding with `key_id` | the custody status |
+| custody status read (D2) | none | the custody status |
+
+**The refusals** of the account service's operations, beside the profile's own:
+
+| Case | Answer |
+|---|---|
+| A body, detail, permission list or `retained` value outside its one form | `422 malformed_request` |
+| A withdrawal cause the connection service may not state | `422 malformed_request` |
+| Other details or another binding than the consent's | `409 consent_mismatch` |
+| Paid connections not offered | `409 paid_connections_not_offered` |
+| Pending consent requests at their cap | `429 consent_requests_limited` |
+| A pending code that can no longer be opened, until the request expires | `503 consent_code_unavailable` |
+| A pending consent read too soon | `slow_down` |
+| Another attempt while one is outstanding, uncertain, or once a key exists | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` |
+| The key provider definitively issues nothing | `502 grant_refused` |
+| A first grant at or after the approval's end | `410 consent_lapsed` |
+| A grant after a withdrawal | `410 connection_withdrawn` |
+| An unknown mint outcome | `503 attempt_pending`, not final |
+| A report while a paid key's delivery is not yet proven | `503 delivery_unresolved`, not final |
+| A report for a paid connection with no minted key | `409 grant_missing` |
+| Readiness that cannot be relayed | `503 payout_readiness_unavailable` |
+
+`503 delivery_unresolved` is the answer while a key is minted and the account service holds no
+verified `sealed` or `acknowledged` status for it. None of these closes an attempt: a failed one
+is still closed only on the key state (D2). `grant_missing` is final: the report ends and nothing
+else changes. Toward the storefront this service answers `consent_requests_limited` as `429
+starts_limited`, and `consent_code_unavailable` or `payout_readiness_unavailable` as `503
+storefront_connection_unavailable`, an earlier device code standing.
 
 **The typed details.** The request carries exactly this and no account:
 
@@ -235,7 +278,8 @@ as evidence beside the connection.
 null until approval. `standing.state` is `active`, `revoking` or `ended`, and carries a
 `cause` — `withdrawn`, `disconnected`, `replaced`, `lapsed` or `failed` — exactly when it is not
 `active`; `ended` means every revocation owed is confirmed. A read of a pending consent sooner
-than `interval` is refused `slow_down`. There is no second read and no second signal.
+than `interval` is refused `slow_down`, which this service treats as no answer (D10). There is
+no second read and no second signal.
 
 **The withdrawal** is the one way this service ends a connection at the account service. It
 names the connection, the standing record, the details digest and a cause this service may
@@ -322,9 +366,14 @@ attempt's original one and never moves.
    following no redirect and never to an address a request names. The body is the binding and
    the secret. This service seals it (D9) in the transaction that moves the attempt from
    `awaiting` to `sealed`, only while every member equals its own record and the approval and
-   the window hold, and answers the attempt's status as the receipt. Where the mint answer was
-   lost, the key's id is taken from a repeat of the mint request or the key-state read before
-   the comparison.
+   the window hold, and answers the attempt's status as the receipt. The account service is the
+   authority for key ids, and the delivery may arrive before the mint answer is processed: where
+   this service holds no id for the attempt, it takes the one in the first delivery or fence that
+   is fully authenticated (the pinned transfer signer, its role, this audience) and whose every
+   other member equals its record for that connection and attempt. It records that id once. A
+   later message, mint answer or key-state answer naming another id is a mismatch and changes
+   nothing, and a refused message establishes no id. Taking an id moves no deadline and mints
+   nothing.
 3. **The custody status.** The receipt, the status read and the fence's answer have one form:
 
 ```json
@@ -355,7 +404,7 @@ sealed   -> acknowledged | withdrawn   withdrawn: the copy was destroyed without
    retention changes the state.
 4. **The fence.** The account service may ask this service to fence one exact attempt, signed
    by the transfer signer as `connection-delivery` and naming the whole binding, key id
-   included, which this service resolves first as item 2 does where it has not learned it. In one conditional write the attempt moves from `awaiting` to `fenced`; in any
+   included, which this service takes as item 2 does where it holds none. In one conditional write the attempt moves from `awaiting` to `fenced`; in any
    other state nothing changes; either way the current status is the answer. A delivery and a
    fence contend for the same row, so exactly one wins, and a delivery already in flight when
    the fence wins is refused. A repeat answers the state again and does nothing more. A binding
@@ -387,7 +436,8 @@ sealed   -> acknowledged | withdrawn   withdrawn: the copy was destroyed without
 8. **The key state** is the account service's to answer: `minted` with the key's id,
    `revoking`, `revoked`, or `not_minted`, answered only for an attempt it has closed so that no
    later mint is possible; a read of an attempt it never recorded closes it in the same
-   transaction. An unknown provider outcome is `503 attempt_pending`, never `not_minted`. This
+   transaction. This read is also how this service learns the id it needs to close an attempt
+   that no delivery or fence reached. An unknown provider outcome is `503 attempt_pending`, never `not_minted`. This
    service therefore reads it only once it will not send that mint request again, or to confirm
    a revocation.
 9. **Closing a failed attempt.** This service ends a connection that failed, lapsed, expired or
@@ -443,6 +493,11 @@ evidence read. Three parties each do one part:
 - **The answer to the storefront** carries the state and `read_at`, with a `valid_until` never
   later than Payments' own: no relay extends upstream validity.
 
+**The answer must stand alone.** The adapter needs a Payments answer that is self-contained: a
+signed artifact verifiable without the request that fetched it, naming the payee, the
+environment, the state, `readAt` and `validUntil`. An answer bound to the account service's own
+request could not be verified here. The Payments gate (D6) is not met without it.
+
 Only Payments' own signed state is relayed as a state, under the names Payments' reviewed
 publication gives (this design names none but `ready`, the one state a paid connection acts
 on). An answer it cannot verify, a stale one, an unreachable Payments or account service, or an
@@ -476,22 +531,36 @@ owner quotes.
 ### D4 — Registry keys are minted through a narrowly scoped, signed issuer principal
 
 The service holds no registry administrator secret. It mints a dedicated write key per
-connection per requested registry through the issuance routes of
-`recover-registry-key-issuance`, admitted as an issuer principal that `admit-registry-key-issuers`
-gives each registry: signed requests, admitted only to the issuance `PUT`, its withdrawal and
-the exact-key revoke, for write-scoped keys, and for keys that principal issued. The service
-keeps that change's caller rules: each issuance id is bound to one registry, its verified
-descriptor's authority, its origin and its credential, and stated in
-`Expected-Registry-Authority`; a lost reply is resolved only under the same issuance id while
-consent holds, and by withdrawal once it lapses; a receipt is never delivered, and its key is
-revoked by exact id before another attempt; no call falls back to the manual route.
+connection per requested registry through the issuance operations of the registry's reviewed
+publication (D6), admitted as an issuer principal that `admit-registry-key-issuers` gives each
+registry: signed requests, admitted only to issuance, its withdrawal and the exact-key revoke,
+for write-scoped keys, and for keys that principal issued. The service keeps the caller rules of
+issuance recovery: each issuance id is bound to one verified registry authority, its origin and
+its credential, stated as that publication states it; a lost reply is resolved only under the
+same issuance id while consent holds, and by withdrawal once it lapses; a receipt is never
+delivered, and its key is revoked by exact id before another attempt; no call falls back to the
+manual route.
+
+**Which registry is which** is configuration: each issuable registry is pinned by name, origin,
+authority and principal. A consented registry name resolves only through its pin, and every
+answer is verified under the pinned principal; a rotation is an operator's update.
+
+**A limit is not an outcome.** Where the registry refuses a first issuance because the issuer's
+live keys are at its bound, nothing was minted: polls answer `503 issuance_unavailable`, the
+same issuance id may be retried within the window, and a set still incomplete at the window's
+end ends as D8 states.
+
+The issuer change currently designs routes of its own under `/key-issuer/`, an authority bound
+by the signed `Market-Audience` with no `Expected-Registry-Authority` header, and `409
+issuer_key_limit`. Round 3 aligns to whatever form its reviewed publication gives.
 
 A key is "dedicated", revocable alone and attributed in the registry's logs, never "bound":
 any signer holding it can use it until `bind-registry-write-keys-to-principals` lands. A
-start naming a registry the service has no issuer for is refused `registry_not_issuable`.
+start naming a registry the service has no pin for is refused `registry_not_issuable`.
 
-Rejected: the service holding each registry's administrator secret, every power on that
-registry; and registry operators minting by hand, which is not self-service.
+Rejected: reading each registry's descriptor under a configured anchor, which follows rotation
+but adds a second trust chain; the service holding each registry's administrator secret, every
+power on that registry; and registry operators minting by hand, which is not self-service.
 
 Decided by the owner, relayed by the coordinator (workflow log seq 15–16), as the SCM change
 `admit-registry-key-issuers`, opened by the coordinator.
@@ -584,7 +653,7 @@ another's wire waits for that wire's reviewed publication (D13), and the rest go
 | Gate | Owner | Waits on it |
 |---|---|---|
 | The consent, its state read, the restricted paid grant, its key state and revocation, the delivery client and its use of the fence, the acknowledgement reports and the readiness relay (D1–D3, D17) | The account service | The consent, paid-grant and readiness adapters |
-| The signed read-only payout readiness (D3) | Arkhai payments | The readiness adapter |
+| The signed, self-contained read-only payout readiness and its verification vectors (D3) | Arkhai payments | The readiness adapter |
 | The registry issuance recovery's reviewed publication | `recover-registry-key-issuance` | The registry issuer adapter |
 | The scoped registry issuer principal (D4) | `admit-registry-key-issuers` | The registry issuer adapter |
 
@@ -823,19 +892,19 @@ window by design review 07 F3: no custody is extended.
 
 - **Replacement.** A start's `replaces` is a request; the consent names it, and approval binds
   it only to a current, `installed` or `verified` connection of the consenting account that no
-  other replacement holds, by one compare-and-set recording a fence on both rows; the
+  other replacement holds, by one compare-and-set recording a hold on both rows; the
   replacement needs its own fresh, explicit approval. The prior connection stays active until
   the replacement is `verified`, which is its running verification, apart from `installed`. The
   binding is released only on authoritative terminal evidence that the replacement will not be
   `verified`: it is denied, expired, ended `install_unconfirmed`, disconnected, withdrawn or
   itself replaced, each counted only once its own revocations are confirmed; while the
-  replacement is `revoking` or `issuance_uncertain`, or is `installed` and has none of these
-  ends, the hold stands, and a seller frees it by disconnecting the replacement. None of this
-  revokes the predecessor: it keeps its keys (design review 20 F2). Only the replacement's
-  `verified` acknowledgement, once the account service has recorded it (D17) and rechecking the
-  binding and fence, retires the replaced connection: `revoking`, each key revoked by exact id,
-  then `replaced` once every issuer confirms and the account service states its standing record
-  `ended`. An interrupted retirement resumes from `revoking`.
+  replacement is `revoking` or `issuance_uncertain`, is `installed` and has none of these
+  ends, or has a `verified` report not yet answered, the hold stands, and a seller frees it by disconnecting the replacement. None of this
+  revokes the predecessor: it keeps its keys (design review 20 F2). Only the account service's
+  record of the replacement's `verified` acknowledgement, shown as D17 states, retires the
+  replaced connection: `revoking`, each key revoked by exact id, then `replaced` once every
+  issuer confirms and the account service states its standing record `ended`. An interrupted
+  retirement resumes from `revoking`.
 - **Disconnect.** A storefront-signed disconnect moves an `issued`, `installed` or `verified`
   connection to `revoking`, then `disconnected` once every issuer confirms; an exact repeat
   answers the recorded outcome and revokes nothing; a new one resumes any revocation left. The
@@ -843,7 +912,8 @@ window by design review 07 F3: no custody is extended.
   each storefront poll and on its recovery duty's interval, accepting that interval as the
   detection lag (design review 07 F9, alternative 1); a connection whose standing record is
   `revoking` or `ended`, `verified` ones included, is ended the same way, each key revoked by
-  exact id and counted only on confirmation. An approval's expiry after the set was delivered
+  exact id and counted only on confirmation, and ends `replaced` where the cause is `replaced`
+  and `disconnected` otherwise. An approval's expiry after the set was delivered
   ends nothing. An account service that does not answer has said nothing: silence grants nothing
   and never revokes by itself, so the last verified state stands, while delivery and issuance
   wait for a fresh verified one (design review 12 N8).
@@ -892,10 +962,10 @@ it, a same-sequence and a lower-sequence document refused, the fingerprint vecto
 grant's delivery: a delivery, its exact repeat answering the same receipt, a late delivery
 fenced, a binding mismatch (connection, approval, key id, permission digest, payee, storefront
 principal, client-key digest, window) refused, an unknown attempt, a delivery from another
-signer or under another role, a lost mint request, a lost mint answer whose key id is taken from
-the key-state read, a crashed first delivery attempt repeated only after the custody read
+signer or under another role, a lost mint request, a delivery and a fence that arrive before the mint answer, each
+giving the key id once, a later message naming another id refused, a crashed first delivery attempt repeated only after the custody read
 confirms `awaiting`, a fence winning over a late delivery and losing to a sealed one, a repeated
-fence, a fence naming another binding, both states' reads, and a start answer whose verification
+fence, a fence naming another binding, both states' reads, a report repeated after an end, and a start answer whose verification
 URI differs from the document's, refused. The consent, grant, delivery, fence and status forms
 have one definition, the identity kit's (D1, D16): the service's schema refers to it and its
 tests replay the kit's delivery vectors rather than state them again. Every value is synthetic.
@@ -949,7 +1019,7 @@ Provisional, for planning and review to confirm:
   acknowledgement leaving the keys live against destruction on a failure revoking them, a first
   acknowledgement after the approval's expiry before the window's end and one after it lapsing,
   `installed` advancing to `verified`, a repeated start leaving the user code and deadlines
-  unchanged, a lost mint answer's key id taken from the key-state read, a crashed delivery
+  unchanged, a delivery overtaking its mint answer, and a later differing key id refused, a registry at the issuer's key limit, a crashed delivery
   attempt resent only on a confirmed `awaiting` custody state, an `installed` replacement's
   binding released only by an authoritative terminal end, a silent account service revoking
   nothing, an approval that lapses after delivery ending nothing, a recorded answer arriving
@@ -957,8 +1027,9 @@ Provisional, for planning and review to confirm:
   or lapsed after completion, a payout answer refused as stale, a fence and a delivery racing on
   one attempt with one winner, a repeated fence changing nothing, a fence for an unknown or
   mismatched attempt changing nothing, a `verified` replacement whose predecessor is retired
-  only on the account service's recorded answer, a withdrawal ordered before that report leaving
-  the predecessor working, both for paid and introductions, an unanswered report repeated and
+  only on the account service's recorded answer or its own `replaced` standing, a lost report
+  answer followed by the replacement's withdrawal still retiring it once, a withdrawal ordered
+  before that report leaving the predecessor working, both for paid and introductions, an unanswered report repeated and
   nothing ended by it, a failed attempt closed only on `revoked` for its exact key id or
   `not_minted`, and a switched-off service refusing each new effect while serving each ending
   one.
@@ -976,8 +1047,9 @@ Three rounds, each reviewed before the next:
    obligations written in `marketplace-identity` (D1–D3, D17–D19) and their synthetic producer
    vectors through the identity kit: the details and their digest, the consent answer and record,
    the state read, the grant and key state, the delivery, status and fence, the acknowledgement
-   report, the withdrawal, the readiness relay's envelope, and the digest and fingerprint
-   functions. Its review is the reviewed publication the account service's coupled work waits
+   report, the withdrawal, the readiness relay's envelope with Payments' answer carried as opaque
+   bytes, and the digest and fingerprint functions. No round 1 vector signs or verifies a
+   Payments message: those come from Payments' own publication. Its review is the reviewed publication the account service's coupled work waits
    for, so that service does not wait for this one to be built.
 2. **Round 2, one session: the service against ports**, with no adapter composed: its database
    and record, the six storefront routes, the three delivery routes and their admission, the
@@ -1004,12 +1076,16 @@ fact from silence.
 - **The report.** Once a first or later acknowledgement is recorded, this service sends
   `acknowledge` with the connection, the standing record, the details digest, the kind
   (`installed` or `verified`) and the instant recorded, for paid and introductions connections
-  alike. It is answered `{recorded, standing}`: `recorded` is the latest kind recorded, or null
-  where the standing record had already begun to end, in which case nothing is recorded. The
-  report is durable: the recovery duty repeats it until it has a signed, final answer. `503
-  delivery_unresolved` is not final.
-- **The end.** A failure, a lapse, an expiry or a disconnect is sent as the withdrawal with its
-  cause (D1), repeated in the same way until answered.
+  alike. It is answered `{recorded, standing}`: `recorded` is the latest kind the account
+  service has ever recorded for the connection, or null where it has recorded none, whatever
+  the standing; `standing` is the standing record now. Once the standing record has begun to
+  end, nothing new is recorded. The report is durable: the recovery duty repeats it until it has
+  a signed, final answer. `503 delivery_unresolved` is not final.
+- **The end.** A failure, a lapse, an expiry or a disconnect of a connection that has a
+  standing record is sent as the withdrawal with its cause (D1), repeated in the same way until
+  answered: `lapsed` where the window passed without a first acknowledgement, `disconnected` for
+  the storefront's disconnect, and `failed` for every other failure or expiry. A start that was
+  never approved has no standing record, and nothing is sent for it.
 - **No lapse from loss of contact.** The account service ends an unacknowledged connection only
   on this service's stated end, this service's `withdrawn` or `fenced` status (D2), or a
   withdrawal. It never ends an introductions connection, or a paid one whose key may have been
@@ -1017,9 +1093,14 @@ fact from silence.
   minted and no attempt outstanding stands, since nothing can then have been delivered.
 - **Retirement waits for the record.** A replacement's `verified` report and a withdrawal of
   that replacement are ordered by the account service in one transaction, which on `verified`
-  also begins the predecessor's retirement there. This service retires the predecessor only on
-  the signed answer whose `recorded` is `verified` and whose standing is `active`. Where the
-  withdrawal came first, the replacement ends, its binding is released once its revocations are
+  also begins the predecessor's retirement there. This service retires the predecessor on either
+  of two pieces of positive, authenticated evidence: the signed answer for that replacement
+  whose `recorded` is `verified`, whatever its standing, since it proves the retirement began;
+  or the predecessor's own verified state read showing its standing record ending with the cause
+  `replaced`. Both act through one compare-and-set, so the predecessor is retired once, ends
+  `replaced`, and nothing is revived. While a `verified` report is unanswered, the replacement's
+  hold on the predecessor stands. Where the withdrawal came first, the answer's `recorded` is
+  not `verified`: the replacement ends, its hold is released once its revocations are
   confirmed, and the predecessor keeps its keys and its state. While the account service is
   silent the predecessor keeps working and the retirement waits. This holds for introductions as
   for paid.
@@ -1080,14 +1161,19 @@ A technical disposition under the owner's standing delegation, not a new owner q
 - **It decides nothing by itself.** No message carries a fingerprint and no comparison of
   messages uses one: every binding is the complete principal and the full client-key digest.
 - **The person's match.** The CLI shows the storefront's fingerprint and the client's, computed
-  from its own keys. `/connect` shows both, computed from the request, and approval needs the
-  seller to type the last group of the client's, which stops a seller approving a request their
-  own CLI did not start. The CLI's display is on its named return to design (D6), and the
-  account service enables approval only once that is reviewed.
+  from its own keys. `/connect` computes both from the request and shows the storefront's whole
+  fingerprint and only the first three groups of the client's: the last group appears nowhere on
+  the page. The page tells the seller to read that group from the CLI that started the
+  connection, and approval needs it typed. A wrong or absent entry refuses the approval, changes
+  nothing and counts against the entry attempt limit (D1). This stops a seller who follows the
+  page from approving a request their own CLI did not start; it cannot stop a requester who also
+  persuades the seller to type a group the requester supplies. The CLI's display is on its named
+  return to design (D6), and approval is enabled only once that is reviewed.
 - **The pins.** This service pins the consent signer, the transfer signer and the Payments
-  signer, each for its one use, with the account service's endpoint and trust anchor, and
+  signer, each for its one use, with the account service's endpoint and trust anchor, and each
+  issuable registry's name, origin, authority and principal (D4), and
   refuses to start where any two of them, or one of them and its own principal, are the same
-  key. The account service pins this service's one principal, as the caller it admits, the
+  key, or a registry's entry is incomplete or repeats a name. The account service pins this service's one principal, as the caller it admits, the
   audience it addresses and the signer of every status, at one fixed endpoint.
 
 Rejected: a fingerprint as a wire member or a binding, which would rest authorization on 80

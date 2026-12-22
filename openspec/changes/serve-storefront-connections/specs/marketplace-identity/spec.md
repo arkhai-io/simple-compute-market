@@ -7,17 +7,36 @@ The account service MUST accept a storefront connection's consent request only o
 #### Scenario: A detail is spelled another way
 
 - **WHEN** a consent request names its registries out of order, repeats one, or carries an undefined member
-- **THEN** the producer's vectors show it refused `422 malformed_request`
+- **THEN** the account service refuses it `422 malformed_request`
 
 #### Scenario: A retained permission is changed
 
 - **WHEN** two details differ only in the retained permission
-- **THEN** the producer's vectors show two different digests
+- **THEN** their digests differ
 
 #### Scenario: A detail names a fingerprint in place of an identity
 
 - **WHEN** a consent request carries a fingerprint and not the complete principal or the full client-key digest
-- **THEN** the producer's vectors show it refused
+- **THEN** the account service refuses it `422 malformed_request`
+
+### Requirement: The account service serves seven named operations with defined retries and refusals
+
+The account service MUST serve, each as a `POST` under its private `/connections/` prefix, signed by the pinned connection service as the role `connection-service` and bound to the resource it names, and each answered signed by the consent signer: `consent_request` at `consents`, `consent_state` at `{connection}/state`, `grant` at `{connection}/grant`, `grant_state` at `{connection}/grant/{attempt}`, `acknowledge` at `{connection}/acknowledge`, `withdraw` at `{connection}/withdraw` and `payout_readiness` at `{connection}/payout-readiness`. `withdraw` MUST be `RECORDED` and every other operation `RERUN`, a repeat recognised from the domain record. Each body MUST have one form, and an undefined member MUST be refused `422 malformed_request`. The refusals MUST be: `422 malformed_request` for a detail, permission list, retained value or withdrawal cause outside what is admitted; `409 consent_mismatch`; `409 paid_connections_not_offered`; `429 consent_requests_limited` for pending requests at their cap; `503 consent_code_unavailable` for a pending code that can no longer be opened, until the request expires; `slow_down`; `409 grant_in_progress`, `503 issuance_unresolved` and `409 grant_exists`; `502 grant_refused` for a definitive refusal by the key provider; `410 consent_lapsed` for a first grant at or after the approval's end; `410 connection_withdrawn` for a grant after a withdrawal; the non-final `503 attempt_pending`; `503 delivery_unresolved`, non-final, for a report while a paid key is minted and no verified `sealed` or `acknowledged` status proves its delivery; `409 grant_missing`, final, for a report for a paid connection with no minted key; and `503 payout_readiness_unavailable`. These requirements state what the account service owes; an implementation is relied on only through its reviewed publication.
+
+#### Scenario: A report precedes proof of delivery
+
+- **WHEN** a report arrives for a paid connection whose key is minted and whose delivery is not proven
+- **THEN** the account service answers `503 delivery_unresolved`, records nothing, and judges a repeat afresh
+
+#### Scenario: A report names a paid connection with no key
+
+- **WHEN** a report arrives for a paid connection for which no key was minted
+- **THEN** the account service answers `409 grant_missing` and changes nothing
+
+#### Scenario: The key provider refuses
+
+- **WHEN** the key provider definitively issues nothing for an attempt
+- **THEN** the account service answers `502 grant_refused`, and states the attempt's key `not_minted`
 
 ### Requirement: A pending consent answers its first user code again and issues no device code
 
@@ -26,17 +45,17 @@ The account service MUST answer a consent request `{user_code, verification_uri,
 #### Scenario: A pending consent is repeated
 
 - **WHEN** the connection service repeats a pending consent request exactly
-- **THEN** the producer's vectors show the same user code, verification URI and expiry, and no device code
+- **THEN** the account service answers the same user code, verification URI and expiry, and no device code
 
 #### Scenario: Another caller or another body asks for the code
 
 - **WHEN** a request for a pending consent is signed by another principal, or names the same connection with another body
-- **THEN** the producer's vectors show it refused and no user code answered
+- **THEN** the account service refuses it and answers no user code
 
 #### Scenario: A decided consent is repeated
 
 - **WHEN** a consent request is repeated after its approval, denial or expiry
-- **THEN** the producer's vectors show its state and no user code
+- **THEN** the account service answers its state and no user code
 
 ### Requirement: The consent record and the transfers are signed by separate, purpose-bound keys
 
@@ -45,22 +64,22 @@ The account service MUST sign the consent record, and its answers to the connect
 #### Scenario: A consent names more than the request
 
 - **WHEN** a consent record's details name a credential, registry or permission the request did not
-- **THEN** the producer's vectors show the record refused and nothing issued
+- **THEN** the record is refused and nothing is issued under it
 
 #### Scenario: A replacement is approved by another account
 
 - **WHEN** a consent for a replacement is approved by an account other than the one that owns the replaced connection
-- **THEN** the producer's vectors show the replacement refused
+- **THEN** the account service refuses the replacement
 
 #### Scenario: A record is signed by another of the account service's keys
 
 - **WHEN** a consent record is signed by a login issuer key or by the transfer signer
-- **THEN** the producer's vectors show the record refused
+- **THEN** the record is refused
 
 #### Scenario: A delivery is signed by the consent signer
 
 - **WHEN** a delivery, a fence or a custody-status read is signed by the consent signer
-- **THEN** the producer's vectors show it refused
+- **THEN** it is refused
 
 ### Requirement: The account service answers one signed consent-state read
 
@@ -69,12 +88,12 @@ The account service MUST answer one signed consent-state read, for the consent's
 #### Scenario: A withdrawal is read
 
 - **WHEN** the seller withdraws the standing record
-- **THEN** the producer's vectors show the read answering `revoking` and then `ended`, each with the cause `withdrawn`, and no second signal
+- **THEN** the account service's read answers `revoking` and then `ended`, each with the cause `withdrawn`, and no other signal carries it
 
 #### Scenario: A pending consent is read too often
 
 - **WHEN** a pending consent is read again sooner than its interval
-- **THEN** the producer's vectors show `slow_down`
+- **THEN** the account service answers `slow_down`
 
 ### Requirement: The connection service ends a connection by one withdrawal with its cause
 
@@ -83,12 +102,12 @@ The account service MUST accept from the connection service a withdrawal naming 
 #### Scenario: A failed connection is ended
 
 - **WHEN** the connection service withdraws a connection with the cause `failed`
-- **THEN** the producer's vectors show its standing record `revoking` and then `ended` with that cause, and no other connection changed
+- **THEN** the account service moves its standing record to `revoking` and then `ended` with that cause, and changes no other connection
 
 #### Scenario: The connection service states the seller's cause
 
 - **WHEN** the connection service sends a withdrawal with the cause `withdrawn`
-- **THEN** the producer's vectors show it refused and nothing changed
+- **THEN** the account service refuses it and changes nothing
 
 ### Requirement: The account service mints a restricted paid grant once per attempt, bound to the exact grant
 
@@ -97,17 +116,17 @@ The account service MUST record the connection service's attempt id before it ca
 #### Scenario: A lost mint request is repeated
 
 - **WHEN** the connection service repeats a mint request under the same attempt id
-- **THEN** the producer's vectors show the attempt's record answered, no second key, and no secret in the answer
+- **THEN** the account service answers the attempt's record, mints no second key and answers no secret
 
 #### Scenario: A mint is requested outside a bound
 
 - **WHEN** a mint is requested at or after the approval's end or the window's end
-- **THEN** the producer's vectors show no mint
+- **THEN** the account service mints nothing
 
 #### Scenario: Another attempt follows an uncertain one
 
 - **WHEN** a mint is requested under a new attempt id while an earlier attempt's outcome is unknown
-- **THEN** the producer's vectors show it refused `503 issuance_unresolved` and nothing minted
+- **THEN** the account service refuses it `503 issuance_unresolved` and mints nothing
 
 ### Requirement: The account service states an attempt's key state only from authority
 
@@ -116,12 +135,12 @@ The account service MUST answer an attempt's key state without a secret: `minted
 #### Scenario: An attempt was never recorded
 
 - **WHEN** the key state of an attempt the account service never recorded is read, and a mint request under that attempt arrives afterwards
-- **THEN** the producer's vectors show `not_minted`, and the later request mints nothing
+- **THEN** the account service answers `not_minted`, and the later request mints nothing
 
 #### Scenario: The provider's outcome is unknown
 
 - **WHEN** the key state is read while the provider's outcome is unknown
-- **THEN** the producer's vectors show `503 attempt_pending` and never `not_minted`
+- **THEN** the account service answers `503 attempt_pending` and never `not_minted`
 
 ### Requirement: The account service delivers the paid key in a request to one fixed peer
 
@@ -130,22 +149,22 @@ The account service MUST deliver the key only in one signed request, as the role
 #### Scenario: The paid grant is delivered and repeated
 
 - **WHEN** the account service delivers a minted key and repeats the same request exactly
-- **THEN** the producer's vectors show the same secretless receipt, no second key, and no answer of the account service carrying the secret
+- **THEN** the receipt is the same and secretless, no second key exists, and no answer of the account service carries the secret
 
 #### Scenario: A delivery is addressed elsewhere
 
 - **WHEN** a request names another address, or the preconfigured endpoint answers a redirect
-- **THEN** the producer's vectors show nothing sent there
+- **THEN** the account service sends nothing there
 
 #### Scenario: A first delivery attempt crashed
 
 - **WHEN** an exact repeat is answered `exact_retry_outcome_unknown` and the custody status is `awaiting` within both bounds
-- **THEN** the producer's vectors show the same payload delivered again from memory under a new request id and the same attempt, and when the status is any other state or cannot be verified, nothing delivered
+- **THEN** the account service sends the same payload again from memory under a new request id and the same attempt, and when the status is any other state or cannot be verified, sends nothing
 
-#### Scenario: The mint answer was lost
+#### Scenario: The delivery overtakes the mint answer
 
-- **WHEN** a mint answer is lost and the key's id is taken from the account service's key-state read
-- **THEN** the producer's vectors show the delivery compared against that id and not refused for lack of one
+- **WHEN** a delivery reaches the connection service before the mint answer does, or after the mint answer was lost
+- **THEN** the account service delivers the same key id the grant holds, and needs no mint answer to have been received first
 
 ### Requirement: A possibly delivered key is revoked only on authoritative evidence
 
@@ -154,50 +173,55 @@ The account service MUST durably mark an attempt before its first send. It MUST 
 #### Scenario: The account service loses a delivery
 
 - **WHEN** the account service's memory of a sent secret is lost and the connection service answers the fence `fenced`
-- **THEN** the producer's vectors show the key revoked by exact id and confirmed, no automatic mint, and a replacement only after a new approval
+- **THEN** the account service revokes the key by exact id until confirmed, mints none automatically, and mints another only after a new approval
 
 #### Scenario: The delivery had been sealed
 
 - **WHEN** a receipt was lost and the fence is answered `sealed` or `acknowledged`
-- **THEN** the producer's vectors show nothing revoked
+- **THEN** the account service revokes nothing
 
 #### Scenario: The connection service is silent
 
 - **WHEN** neither the custody status nor the fence is answered and the window has passed
-- **THEN** the producer's vectors show nothing revoked, the hold kept, and the question asked again
+- **THEN** the account service revokes nothing, keeps the hold, and asks again
 
 ### Requirement: The account service orders acknowledgement reports against a withdrawal
 
-The account service MUST accept the connection service's report of an acknowledgement, naming the connection, the standing record, the details digest, the kind (`installed` or `verified`) and the instant recorded, for paid and introductions connections alike, and MUST answer the latest kind it recorded and the standing record's state. It MUST order a report and a withdrawal in one transaction: where the standing record had begun to end it MUST record nothing and say so; where it records `verified` for a replacement it MUST begin the replaced connection's retirement in the same transaction. It MUST NOT end an introductions connection, or a paid one whose key may have been delivered, by a timer or for loss of contact with the connection service.
+The account service MUST accept the connection service's report of an acknowledgement, naming the connection, the standing record, the details digest, the kind (`installed` or `verified`) and the instant recorded, for paid and introductions connections alike, and MUST answer `{recorded, standing}`: `recorded` the latest kind it has ever recorded for the connection, or null where it has recorded none, whatever the standing record's state, and `standing` that record as it is. It MUST order a report and a withdrawal in one transaction: where the standing record had begun to end it MUST record nothing new; where it records `verified` for a replacement it MUST begin the replaced connection's retirement in the same transaction. It MUST NOT end an introductions connection, or a paid one whose key may have been delivered, by a timer or for loss of contact with the connection service.
 
 #### Scenario: A withdrawal comes before the report
 
 - **WHEN** a replacement is withdrawn and its `verified` report arrives afterwards
-- **THEN** the producer's vectors show nothing recorded, the replacement's standing record ending, and the replaced connection still `active`
+- **THEN** the account service records nothing, answers the replacement's ending standing record, and keeps the replaced connection `active`
 
 #### Scenario: The report comes first
 
 - **WHEN** a replacement's `verified` report is recorded
-- **THEN** the producer's vectors show `verified` answered, the replacement `active`, and the replaced connection `revoking` with the cause `replaced`
+- **THEN** the account service answers `verified`, keeps the replacement `active`, and moves the replaced connection to `revoking` with the cause `replaced`
+
+#### Scenario: A recorded report is repeated after an end
+
+- **WHEN** a replacement's `verified` report was recorded, the replacement is withdrawn afterwards, and the report is repeated
+- **THEN** the account service answers `recorded` `verified` with the ending standing record, and neither records anything nor retires or revives any connection again
 
 #### Scenario: No report arrives
 
 - **WHEN** no acknowledgement of an introductions connection is reported within any time
-- **THEN** the producer's vectors show its standing record still `active`
+- **THEN** the account service keeps its standing record `active`
 
 ### Requirement: The account service relays Arkhai payments' signed readiness verbatim
 
-The account service MUST hold the payee-only readiness key the consent names as retained and MUST NOT deliver it. It MUST answer the connection service's readiness request with Arkhai payments' signed answer verbatim, inside its own signed answer, and MUST state no readiness of its own. Where it has no such answer it MUST refuse.
+The account service MUST hold the payee-only readiness key the consent names as retained and MUST NOT deliver it. It MUST answer the connection service's readiness request with Arkhai payments' signed, self-contained answer verbatim, inside its own signed answer, and MUST state no readiness of its own. Where it has no such answer it MUST refuse.
 
 #### Scenario: A readiness answer is relayed
 
 - **WHEN** the connection service asks a paid connection's readiness
-- **THEN** the producer's vectors show Payments' answer byte for byte, verifiable under Payments' own signer, and no key
+- **THEN** the account service answers Payments' signed answer byte for byte inside its own, and no key
 
 #### Scenario: Payments does not answer
 
 - **WHEN** the account service gets no signed answer from Payments
-- **THEN** the producer's vectors show a refusal and never a state
+- **THEN** the account service answers `503 payout_readiness_unavailable` and never a state
 
 ### Requirement: A switched-off account service still ends the connections it holds
 
@@ -206,26 +230,31 @@ Switched off for storefront connections, the account service MUST accept no cons
 #### Scenario: The seller withdraws while it is off
 
 - **WHEN** the seller withdraws a connection while the account service is switched off for new ones
-- **THEN** the producer's vectors show the consent-state read answering the withdrawal
+- **THEN** the account service's consent-state read answers the withdrawal
 
 #### Scenario: A grant is requested while it is off
 
 - **WHEN** a consent request or a mint request arrives while it is switched off
-- **THEN** the producer's vectors show it refused and nothing minted
+- **THEN** the account service refuses it and mints nothing
 
 ### Requirement: A key fingerprint is computed for display and authorizes nothing
 
-The identity kit MUST give one function computing a display fingerprint of a storefront principal and of a connection's client key: the first 80 bits, in Crockford base 32 as four groups of four, of the SHA-256 of the framed label, scheme and identifier, the label being `arkhai.storefront-principal.v1` or `arkhai.storefront-client-key.v1`. The client-key digest MUST be the whole of that SHA-256 in unpadded base64url. No message of this wire MUST carry a fingerprint, and no check of a message MUST compare one. The account service MUST show both on `/connect`, computed from the request, and MUST admit an approval only with the last group of the client key's fingerprint typed by the seller.
+The identity kit MUST give one function computing a display fingerprint of a storefront principal and of a connection's client key: the first 80 bits, in Crockford base 32 as four groups of four, of the SHA-256 of the framed label, scheme and identifier, the label being `arkhai.storefront-principal.v1` or `arkhai.storefront-client-key.v1`. The client-key digest MUST be the whole of that SHA-256 in unpadded base64url. No message of this wire MUST carry a fingerprint, and no check of a message MUST compare one. The account service MUST show on `/connect`, computed from the request, the storefront principal's whole fingerprint and the first three groups of the client key's, MUST NOT show the client key's last group anywhere, MUST tell the seller to read that group from the CLI that started the connection, and MUST admit an approval only with that group typed. A wrong or absent group MUST refuse the approval, change nothing and count against the entry attempt limit. Approval MUST be enabled only once the CLI's display of the fingerprints is reviewed.
 
 #### Scenario: A client key's fingerprint is computed
 
 - **WHEN** the vectors' client key is framed and hashed
 - **THEN** its digest and its fingerprint equal the committed values
 
+#### Scenario: The typed group is wrong or absent
+
+- **WHEN** a seller approves without typing the client key's last group, or types another
+- **THEN** the account service refuses the approval, changes nothing, counts the attempt and never states the expected group
+
 #### Scenario: Two identities share a fingerprint
 
 - **WHEN** a binding names an identity whose fingerprint equals the recorded one's and whose digest or principal does not
-- **THEN** the producer's vectors show the binding refused
+- **THEN** the binding is refused
 
 ## MODIFIED Requirements
 
