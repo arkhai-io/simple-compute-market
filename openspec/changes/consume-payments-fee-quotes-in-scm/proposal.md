@@ -14,7 +14,13 @@ for each new paid checkout and honours it until the original approval deadline.
   retryably, and records nothing.
 - The buyer reads the same quote from Payments by its terms hash, verifies it against its own
   derivation of the Agreement, and approves naming it; against an older storefront it approves
-  quote-less only while Payments' legacy admission admits it. No consumer trusts a configured fee.
+  quote-less only while Payments' legacy admission admits it.
+- The fee follows SCM's hint precedence without a default tier: a role's explicit
+  `fee_override_bps`, then the provider's quoted fee. Arkhai leaves it unset. With a provider that
+  quotes, a stated fee is an expectation, and a conflict refuses the booking, never retried without
+  it. `fee_quotes = false` asserts an independent provider that issues no quotes, settled at the
+  stated fee.
+- `check-payments` may show the provider's advisory fee schedule; no checkout depends on it.
 - Every approval carries one operation key derived from its transaction id, and the buyer records
   the exact approval request, with the Payments authority it is prepared for, before its first
   send, sending it through one kit operation for a prepared request, so a retry or resume re-sends
@@ -38,9 +44,9 @@ for each new paid checkout and honours it until the original approval deadline.
 - `settlement-servicing`: the mandate's fee comes from Payments' verified quote; the storefront
   quotes at acceptance and fails closed; the buyer adopts the quote under a stable operation key;
   both retain it; accepted deals keep their fee.
-- `settlement-configuration`: `[Settlement.arkhai_payments]` holds no fee policy; a stated
-  `fee_bps` is ignored and reported until it retires.
-- `deployment-state`: payments consumers' deployment configuration holds no fee policy.
+- `settlement-configuration`: an optional `fee_override_bps` and `fee_quotes` replace the required
+  `fee_bps`, which is ignored and reported until it retires; the payments check's advisory schedule.
+- `deployment-state`: packaged payments configuration states no fee; a deployment may state its own.
 - `buyer-orchestration`: payment buyers record the verified quote before approving and resume
   under the same operation.
 
@@ -49,7 +55,7 @@ for each new paid checkout and honours it until the original approval deadline.
 - Payments' contract, its rate, its legacy admission and any rate activation.
 - Hosted configuration, production promotion, live rentals and credential actions.
 - Listing price, seller commercial terms and Stripe processing costs.
-- A seller's private view of its fee and proceeds.
+- A seller's private view of its fee and proceeds, and granting `fees:read` to any credential.
 - Resuming an interrupted bare-metal approval.
 
 ## Acceptance
@@ -65,6 +71,10 @@ for each new paid checkout and honours it until the original approval deadline.
 - Upgraded and older storefronts and buyers side by side, as the design's compatibility matrix
   states: released packages keep working while the rate is unchanged, and across a rate step
   behave as today, each refused combination with its stated refusal.
+- An explicit fee matching the provider's rate settles, one conflicting after a rate step refuses
+  the booking with nothing recorded, and an earlier quote is recovered by the identical request.
+- A deployment with an independent provider that issues no quotes settles at its stated fee, and
+  takes no new paid booking without one.
 - Public tests, examples, documents and logs use generic synthetic rates only.
 
 ## Dependencies
@@ -83,9 +93,10 @@ production promotion, live rental or credential action follows from this change.
   resume paths; `tools/payments-lane-double`.
 - Wire: none of SCM's own; consumes the Payments quote contract.
 - Persistence: one kit-owned table in each payments storefront's database, by forward migration.
-- Configuration: `fee_bps` ignored and reported, retiring on its release-handbook row's schedule
-  by a later unit of work; examples, charts and e2e settings
-  lose it. A storefront gains `fee_quote_retention_seconds`, default `indefinite`.
+- Configuration: `fee_override_bps` and `fee_quotes` added, optional; `fee_bps` ignored and
+  reported, retiring on its release-handbook row's schedule by a later unit of work; examples,
+  charts and e2e settings lose it. A storefront gains `fee_quote_retention_seconds`, default
+  `indefinite`.
 - Coordination: open pull request #387 touches `kit/arkhai-payments` and the lock files.
 
 ## Permanent documentation impact
@@ -131,5 +142,23 @@ production promotion, live rental or credential action follows from this change.
 - D9: `openspec/specs/settlement-servicing/spec.md` (accepted deals keep their fee).
 - D10: no permanent destination — it records that the buyer's confirmation is unchanged.
 - D11: no permanent destination — the implementation cadence describes this change's work only.
-- Principles: `docs/development/ARCHITECTURE.md` (the fee is Payments'; no local fallback; only new
-  paid bookings pause; one verified quote per checkout).
+- D12: `openspec/specs/settlement-configuration/spec.md`,
+  `openspec/specs/settlement-configuration/configuration.md` (the setting),
+  `openspec/specs/settlement-configuration/architecture.md`, "Precedence and secret boundaries" (the
+  fee's precedence, with no default tier); the operator handbook's "Upgrading a deployment".
+- D13: `openspec/specs/settlement-configuration/spec.md`,
+  `openspec/specs/settlement-configuration/configuration.md` and the operator handbook's "Payments
+  access" (an independent provider without quotes).
+- D14: `openspec/specs/settlement-servicing/spec.md` (the quote-less path's bounds).
+- D15: `openspec/specs/settlement-configuration/spec.md` and the operator handbook's "Payments
+  access" (the advisory schedule).
+- D16: `openspec/specs/settlement-servicing/spec.md` (the buyer's own comparison).
+- D17: `openspec/specs/settlement-servicing/spec.md` (the expectation, the conflict and the
+  refusal).
+- D18: `openspec/specs/settlement-servicing/spec.md` and
+  `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment settlement" (settling
+  with a provider without quotes).
+- D19: `openspec/specs/settlement-configuration/architecture.md`, "Precedence and secret boundaries"
+  (why the fee is no clause input).
+- Principles: `docs/development/ARCHITECTURE.md` (the fee is the provider's; an explicit fee is
+  never a fallback; only new paid bookings pause; one verified quote per checkout).

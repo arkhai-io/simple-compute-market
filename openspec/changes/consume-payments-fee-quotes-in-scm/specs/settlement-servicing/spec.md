@@ -2,7 +2,7 @@
 
 ### Requirement: The mandate binds the deal and its parties
 
-The mandate's `deal` MUST be `sha256(JCS(agreement))` and its transaction ID `sha256(JCS(mandate))`. It MUST name `settlement_params.payer_account` as `from` and the selected option's payee account as `to`, and use the fixed nonce `arkhai.payments.v1`. Its fee MUST be the fee of the payments service's verified quote for its pre-fee terms on a new checkout, and the fee its stored mandate carries on an accepted deal; no party MUST derive it from configuration. On once-only options it MUST carry one `once` part for the agreed amount and asset; on rate options, one `rate` part charging the agreed per-period amount, preceded by one `once` setup part for `setup_amount` when the option carries one. Every part MUST carry its own authorities.
+The mandate's `deal` MUST be `sha256(JCS(agreement))` and its transaction ID `sha256(JCS(mandate))`. It MUST name `settlement_params.payer_account` as `from` and the selected option's payee account as `to`, and use the fixed nonce `arkhai.payments.v1`. On a new checkout with a payments service that quotes, its fee MUST be the fee of that service's verified quote for its pre-fee terms; with a service the role's configuration asserts issues no quotes, it MUST be the role's explicit fee. On an accepted deal it MUST be the fee its stored mandate carries, whatever configuration states. On once-only options it MUST carry one `once` part for the agreed amount and asset; on rate options, one `rate` part charging the agreed per-period amount, preceded by one `once` setup part for `setup_amount` when the option carries one. Every part MUST carry its own authorities.
 
 #### Scenario: A once-only mandate is bound
 
@@ -17,14 +17,14 @@ The mandate's `deal` MUST be `sha256(JCS(agreement))` and its transaction ID `sh
 
 #### Scenario: The fee comes from the quote
 
-- **WHEN** a storefront derives the mandate of a new checkout
+- **WHEN** a storefront whose payments service quotes derives the mandate of a new checkout
 - **THEN** the mandate's fee is the fee of the verified quote the payments service issued for its pre-fee terms, whatever any configuration states
 
 ## ADDED Requirements
 
 ### Requirement: The storefront obtains the fee quote at acceptance and fails closed
 
-When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a valid quote — the service unreachable, a refusal, an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify — the storefront MUST refuse the acceptance with the retryable refusal `payments_fee_quote_unavailable`, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
+When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the storefront's payments service is one that quotes, as it is unless configured otherwise, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a valid quote — the service unreachable, a refusal, an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify — the storefront MUST refuse the acceptance with the retryable refusal `payments_fee_quote_unavailable`, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee, `fee_bps` or an explicit one, or treat a failed quote as a service that issues none. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
 
 #### Scenario: A quote governs a new paid checkout
 
@@ -61,9 +61,62 @@ When negotiation accepts an Agreement selecting `arkhai.payments.v1`, the VM, ba
 - **WHEN** the payments service's rate changes and the same storefront, configuration and listing accept a new checkout
 - **THEN** the new checkout's mandate carries the new rate, and earlier checkouts keep their quotes
 
+### Requirement: A storefront's explicit fee is an expectation the quote must meet
+
+A storefront configured with an explicit fee and a payments service that quotes MUST state that fee as the expected fee of its quote request, and one with none MUST omit it. A repeat after an unknown outcome MUST carry the original request's expected fee unchanged, whatever the configuration states since. A refusal because the applicable rate differs MUST refuse the acceptance `payments_fee_override_conflict`, which is not retryable, recording nothing and leaving the negotiation open; the storefront MUST NOT answer the conflict by requesting a quote for that acceptance without the expected fee or with another. When the payments service answers with a quote it already issued, the storefront MUST verify that quote and then compare its fee with the explicit fee before recording anything, refusing a difference the same way. The storefront's log and stage events MUST name both rates, and the refusal the buyer reads MUST name neither. An accepted deal MUST NOT be compared with an explicit fee.
+
+#### Scenario: The explicit fee matches
+
+- **WHEN** a storefront stating an explicit fee accepts a paid offer and the payments service's applicable rate equals it
+- **THEN** the quote is issued at that fee and governs the checkout
+
+#### Scenario: The explicit fee conflicts
+
+- **WHEN** the applicable rate differs from the storefront's explicit fee at a first quote request
+- **THEN** the acceptance is refused `payments_fee_override_conflict`, nothing is recorded, the negotiation stays open, and no further request omits or changes the expected fee
+
+#### Scenario: A lost response is repeated with its expectation
+
+- **WHEN** the response to a quote request stating an expected fee is lost
+- **THEN** the repeat is the identical request, its expected fee included
+
+#### Scenario: An earlier quote is recovered after a rate change
+
+- **WHEN** a quote was issued at the explicit fee, the rate then changed, and the storefront repeats the identical request
+- **THEN** it receives the original quote, verifies it and may adopt it within its original deadline
+
+#### Scenario: A recovered quote differs from the explicit fee
+
+- **WHEN** the payments service answers with a quote already issued at a fee other than the storefront's explicit fee
+- **THEN** the acceptance is refused `payments_fee_override_conflict` and nothing is recorded
+
+### Requirement: A payments service without quotes settles at the explicit fee
+
+When a role's configuration asserts that its payments service issues no quotes, the storefront MUST derive a new checkout's mandate with its explicit fee, and the buyer MUST derive the mandate with its own explicit fee and refuse one that differs before approving. Neither MUST request or read a quote, and the storefront MUST NOT record quote evidence. Without an explicit fee the storefront MUST refuse a new paid acceptance `payments_fee_quote_unavailable`, naming the missing setting to its operator, and the buyer MUST refuse before approving. The approval MUST be prepared, recorded and re-sent as any other. No role MUST take this path because a quote failed, was not found, or could not be requested.
+
+#### Scenario: An independent provider issues no quotes
+
+- **WHEN** a storefront and a buyer both configured for a payments service without quotes state the same explicit fee and settle a paid offer
+- **THEN** the mandate carries that fee, no quote route is called, and the service's own admission decides the approval
+
+#### Scenario: The buyer's fee differs
+
+- **WHEN** the mandate's fee differs from the explicit fee of a buyer configured for a service without quotes
+- **THEN** the buyer approves nothing and reports the difference
+
+#### Scenario: No fee is stated
+
+- **WHEN** a storefront configured for a service without quotes states no explicit fee
+- **THEN** no new paid acceptance is made, and accepted deals and contact-only listings continue
+
+#### Scenario: A quoting service fails
+
+- **WHEN** a role configured for a service that quotes cannot obtain a quote and also states an explicit fee
+- **THEN** no mandate is derived at the explicit fee
+
 ### Requirement: The buyer adopts only the verified quote it reads from the payments service
 
-The buyer MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify it through the payments kit's one fee-quote verifier: its signature and issuer against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, its fee as the mandate's, its attested acceptance instant, approval term and deadline against the accepted Agreement, and that the buyer's account is its payer. It MUST then approve naming that quote. Only when the payments service answers that no quote exists for the terms, its `quote_not_found`, MAY the buyer approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any new approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout, and any other answer — an error, an empty or malformed body, an unknown status, or a statement of another kind — reporting it as a payments integration fault and never approving without a quote on it. The buyer MUST NOT trust a configured fee.
+A buyer whose payments service quotes, as it does unless configured otherwise, MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify it through the payments kit's one fee-quote verifier: its signature and issuer against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, its fee as the mandate's, its attested acceptance instant, approval term and deadline against the accepted Agreement, and that the buyer's account is its payer. It MUST then approve naming that quote. Only when the payments service answers that no quote exists for the terms, its `quote_not_found`, MAY the buyer approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any new approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout, and any other answer — an error, an empty or malformed body, an unknown status, or a statement of another kind — reporting it as a payments integration fault and never approving without a quote on it. The buyer MUST NOT take the fee from configuration. A buyer stating an explicit fee MUST also refuse, before any new approval, a mandate whose fee differs from it, whether a quote was adopted or none exists for the terms; a resume of a recorded approval MUST NOT compare it.
 
 #### Scenario: A verified quote is adopted
 
@@ -84,6 +137,11 @@ The buyer MUST compute the terms hash of the mandate it derives without its fee,
 
 - **WHEN** the quote's signature fails, or its terms, transaction ID, fee or attested acceptance differ from the buyer's derivation
 - **THEN** the buyer approves nothing and reports the quote as refused
+
+#### Scenario: The buyer's explicit fee differs
+
+- **WHEN** a buyer stating an explicit fee meets a mandate at another fee, its quote verified or not found
+- **THEN** the buyer approves nothing and reports the difference
 
 #### Scenario: An older storefront issued no quote
 
