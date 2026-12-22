@@ -16,6 +16,7 @@ cycle rebuilds the two-registration registry a deployed loop builds.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from types import SimpleNamespace
 from copy import deepcopy
@@ -67,7 +68,10 @@ from market_storefront.services.publication_terms import (
 )
 import market_storefront.negotiation_runtime as negotiation_runtime
 from market_storefront.contact_exchange import build_vm_contact_exchange
-from market_storefront.controllers.admin_controller import pool_overrides_router
+from market_storefront.controllers.admin_controller import (
+    pool_overrides_router,
+    publication_approvals_router,
+)
 from market_storefront.controllers.admin_controller import router as admin_router
 from market_storefront.controllers.introductions_controller import (
     router as introductions_router,
@@ -409,6 +413,9 @@ class RecordingRegistries:
         self.publisher_reads: list[Any] = []
         self.descriptors: dict[str, Any] = {url: None for url in REGISTRY_URLS}
         self.descriptor_reads: list[list[str]] = []
+        #: Set whenever a publish is sent, for a test waiting on a cycle a
+        #: loop runs on its own.
+        self.published = asyncio.Event()
 
     async def get_descriptors(self, registries=None):
         selected = [url for url in self.urls if registries is None or url in registries]
@@ -452,6 +459,7 @@ class RecordingRegistries:
         for url, request in payloads.items():
             body = self._json(request)
             self.sent.append(("publish", url, str(body.get("listing_id")), body))
+            self.published.set()
             # Each result carries the payload sent, as the real client's does.
             results.append({**self._result("publish", url), "payload": body})
         return results
@@ -871,6 +879,7 @@ async def publication_app(
                 system_router,
                 admin_router,
                 pool_overrides_router,
+                publication_approvals_router,
                 listings_router,
                 listings_admin_router,
                 *routers,

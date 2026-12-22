@@ -220,6 +220,8 @@ ADMINISTRATOR_ROUTES = frozenset(
         ("PUT", "/api/v1/admin/pool-overrides"),
         ("GET", "/api/v1/admin/pool-overrides"),
         ("DELETE", "/api/v1/admin/pool-overrides"),
+        ("POST", "/api/v1/admin/publication-approvals"),
+        ("GET", "/api/v1/admin/publication-approvals"),
         ("POST", "/api/v1/listings/{listing_id}/pause"),
         ("POST", "/api/v1/listings/{listing_id}/resume"),
         ("POST", "/api/v1/admin/listings/{listing_id}/evaluate-negotiate"),

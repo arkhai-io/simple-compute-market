@@ -605,6 +605,7 @@ async def _run_startup_tasks(
 # Controller imports after lifespan exists, before app construction.
 from market_storefront.controllers.admin_controller import (  # noqa: E402
     pool_overrides_router,
+    publication_approvals_router,
 )
 from market_storefront.controllers.admin_controller import (  # noqa: E402
     router as admin_router,
@@ -692,6 +693,7 @@ def build_vm_storefront_app(
                     system_router,
                     admin_router,
                     pool_overrides_router,
+                    publication_approvals_router,
                     listings_router,
                     admin_listings_router,
                     negotiations_router,

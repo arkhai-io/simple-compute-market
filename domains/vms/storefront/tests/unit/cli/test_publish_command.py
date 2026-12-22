@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 
 import httpx
 import pytest
 import typer
+from market_capacity_publication.approval_contract import (
+    ApprovalListResponse,
+    ApproveResponse,
+)
+from storefront_client import StorefrontClientError
 from typer.testing import CliRunner
 
 from market_storefront import cli_publish
@@ -45,6 +51,12 @@ class _Client:
     def close_listing(self, listing_id):
         self.calls.append(("close", listing_id))
 
+    def authenticated_request(self, method, path, **kwargs):
+        self.calls.append((method, path, kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.report
+
 
 @pytest.fixture
 def app():
@@ -59,7 +71,7 @@ def _invoke(app, monkeypatch, client, *args):
     monkeypatch.setattr(
         cli_publish, "resolve_storefront_url", lambda _url, default_port: "http://sf"
     )
-    return CliRunner().invoke(app, list(args))
+    return CliRunner().invoke(app, ["publish", *args])
 
 
 def test_a_run_advances_exactly_one_publication_cycle(app, monkeypatch):
@@ -132,3 +144,123 @@ def test_the_command_never_opens_the_storefront_database():
 
     assert "sqlite3" not in imported
     assert not any("sqlite_client" in name for name in imported)
+
+
+_KEY = "storefront-derivation.v1:" + "a" * 62
+_DIGEST = "sha256:" + "1" * 64
+_CURRENT = "sha256:" + "2" * 64
+
+
+def _refusal(status: int, **detail) -> StorefrontClientError:
+    """A refused request as the client raises it, with the signed answer's body."""
+    return StorefrontClientError(
+        f"returned {status}",
+        status_code=status,
+        body={"detail": {"message": "refused", "retryable": False, **detail}},
+    )
+
+
+@pytest.mark.parametrize(
+    "status, detail, shown",
+    [
+        (404, {"code": "candidate_unknown"}, ["candidate_unknown"]),
+        (
+            503,
+            {
+                "code": "candidate_unavailable", "retryable": True,
+                "site_id": "site-a", "reason": "settlement_mechanism_unknown",
+                "failed_sites": [{"site_id": "site-b", "reason": "site_projection_unknown"}],
+            },
+            [
+                "candidate_unavailable, retryable", "site: site-a",
+                "reason: settlement_mechanism_unknown",
+                "failed site site-b: site_projection_unknown",
+            ],
+        ),
+        (422, {"code": "terms_digest_malformed"}, ["terms_digest_malformed"]),
+        (
+            409,
+            {"code": "terms_digest_stale", "current_digest": _CURRENT},
+            ["terms_digest_stale", f"current terms digest: {_CURRENT}"],
+        ),
+    ],
+    ids=["unknown", "unavailable", "malformed", "stale"],
+)
+def test_a_refused_approval_prints_its_code_and_fails(app, monkeypatch, status, detail, shown):
+    client = _Client(error=_refusal(status, **detail))
+
+    result = _invoke(app, monkeypatch, client, "approve", _KEY, "--terms", _DIGEST)
+
+    assert result.exit_code == 1
+    for text in shown:
+        assert text in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
+def test_approve_sends_one_signed_approval_as_the_administrator(app, monkeypatch):
+    """The command signs through the administrator client, the operator's, and
+    never the seller's."""
+    client = _Client(report=ApproveResponse(
+        derivation_key=_KEY, terms_digest=_DIGEST, epoch=0, approved_by="operator",
+        approved_at="2026-01-01T00:00:00.000Z", recorded=True, site_id="site-a",
+    ).model_dump(mode="json"))
+    monkeypatch.setattr(cli_publish, "_admin_client", lambda _url: client)
+    monkeypatch.setattr(
+        cli_publish, "resolve_storefront_url", lambda _url, default_port: "http://sf"
+    )
+    monkeypatch.setattr(
+        cli_publish, "_seller_client",
+        lambda _url: pytest.fail("an approval is not the seller's"),
+    )
+
+    result = CliRunner().invoke(app, ["publish", "approve", _KEY, "--terms", _DIGEST])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["recorded"] is True
+    ((method, path, kwargs),) = client.calls
+    assert (method, path) == ("POST", "/api/v1/admin/publication-approvals")
+    assert (kwargs["role"], kwargs["operation"]) == ("admin", "admin_approve_publication")
+    assert kwargs["body"] == {"derivation_key": _KEY, "terms_digest": _DIGEST}
+
+
+def test_approvals_prints_what_the_storefront_lists(app, monkeypatch):
+    client = _Client(report=ApprovalListResponse(
+        mode="operator", sites=[{"site_id": "site-a", "status": "derived"}]
+    ).model_dump(mode="json"))
+
+    result = _invoke(app, monkeypatch, client, "approvals")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["sites"][0]["site_id"] == "site-a"
+    ((method, _path, kwargs),) = client.calls
+    assert (method, kwargs["operation"]) == ("GET", "admin_list_publication_approvals")
+
+
+def test_a_preview_prints_each_awaiting_entry_with_its_approval_command(app, monkeypatch):
+    report = build_cycle_report(dry_run=True, actions=[
+        {
+            "action": "awaiting_approval", "reason": "awaiting_approval",
+            "site_id": "site-a", "pool_id": "broker-a", "derivation_key": _KEY,
+            "terms_digest": _DIGEST, "terms": {"gpu_model": "H100"},
+        },
+        {
+            "action": "awaiting_approval", "reason": "awaiting_approval",
+            "site_id": "site-a", "pool_id": "broker-b", "listing_id": "l-1",
+            "derivation_key": "storefront-derivation.v1:" + "b" * 62,
+            "approved_digest": _DIGEST, "pending_digest": _CURRENT,
+            "fields": ["accepted_escrows"], "terms": {"gpu_model": "H100"},
+        },
+    ])
+
+    result = _invoke(
+        app, monkeypatch, _Client(report=report), "--dry-run", "-a", "http://seller"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert (
+        f"publish approve {_KEY} --terms {_DIGEST} --storefront-url http://seller"
+        in result.output
+    )
+    assert f"pending digest: {_CURRENT}" in result.output
+    assert "differing fields: accepted_escrows" in result.output
+    assert '"gpu_model": "H100"' in result.output

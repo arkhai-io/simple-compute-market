@@ -462,14 +462,21 @@ the wake, the status entries, and the `publish approve` and `publish approvals`
 commands (D10, D11, D12; "An operator previews and approves publication", "Publication
 runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefront`.
 
-- [ ] 3.1 Report each candidate awaiting approval in VM's cycle report with its site, pool,
+- [x] 3.1 Report each candidate awaiting approval in VM's cycle report with its site, pool,
   derivation key, identity, terms and digest, and each published listing with a pending
   change with its listing ID, approved and pending digests and differing fields, through
   `services/publication_loop.py`; a preview reports them and records nothing (D10, D11).
   Verify with library-integration tests in `test_publication_approval.py`: "An operator
   previews a candidate awaiting approval" and two repeated previews reporting the same
   entries with no approval, epoch or listing changed.
-- [ ] 3.2 Bind the kit's approve and list routes in
+  Done: the cycle and the kit's gate already report both entry forms (section 2);
+  an entry's identity is its site, pool, Physical Resource and shape digest and its
+  terms document, which holds the identity fields, so the cycle's report changed
+  nothing. `tests/integration/test_publication_approval.py`, application integration
+  through the typed client (the plan said library integration; the app is what it
+  drives): the existing preview case and
+  `test_repeated_previews_report_the_same_entries_and_change_nothing`, passing.
+- [x] 3.2 Bind the kit's approve and list routes in
   `domains/vms/storefront/src/market_storefront/controllers/admin_controller.py`, as the
   pool-override routes are bound there, with a derivation hook running a preview of the
   publication cycle and a wake hook calling `wake_publication_loop`; system status reports
@@ -480,7 +487,20 @@ runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefr
   candidate refused and listed as held, a failed site listed as failed, an approval while
   the loops run publishing without waiting for the interval, and one while they are held
   publishing nothing until a step or a resume.
-- [ ] 3.3 Add `market-storefront publish approve <derivation-key> --terms <digest>` and
+  Done: `publication_approvals_router` in `admin_controller.py`, mounted by
+  `server.py`; the derivation hook is `derive_publication_approvals`
+  (`services/publication_loop.py`), a previewed cycle that collects each derived key
+  and reaches no registry. Status already reports `awaiting_approval` through the
+  kit's `SiteDerivationLog`. `tests/integration/test_publication_approval_routes.py`,
+  application integration through the kit's typed client, passing. The routes are
+  also listed in `tests/unit/test_route_declarations.py` (unit) and
+  `tests/integration/test_administrator_reach.py` (application integration), which
+  refuse an unclassified route. One part of D10's table is not driven through the
+  routes: the `dispute_authorities_unread` hold, since the harness's composition
+  double builds no option naming a dispute authority. The hook's unit suite
+  (`tests/unit/test_publication_approval_hook.py`) shows the hold itself, and the
+  routes treat every hold alike.
+- [x] 3.3 Add `market-storefront publish approve <derivation-key> --terms <digest>` and
   `market-storefront publish approvals` to
   `domains/vms/storefront/src/market_storefront/cli_publish.py`, signed with the
   operator's administrator credential and profile as the other administrator commands
@@ -489,10 +509,52 @@ runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefr
   `domains/vms/storefront/tests/unit/cli/test_publish_command.py`: each refusal code
   printed with its exit status, the stale digest's current digest shown, and the request
   signed by the configured operator.
-- [ ] 3.4 Verification point: `make -C domains/vms/storefront test` passes (unit,
+  Done: `publish` is now a command group whose bare form keeps its options.
+  `tests/unit/cli/test_publish_command.py` (unit, a fake client behind the command
+  module's factories): each refusal code, its exit status 1, the stale digest's
+  current digest, that an approval goes through the administrator client, and the
+  preview's awaiting lines. Which key that client signs with is not a unit's to show:
+  `tests/integration/test_operator_cli.py` (application integration, the served
+  storefront) runs `publish approvals` and a refused `publish approve` under an
+  operator's `[Administrator.credential]`. Both pass.
+- [x] 3.4 Verification point: `make -C domains/vms/storefront test` passes (unit,
   library integration, and application integration through the typed client), and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+  Confirmed: no end-to-end scenario is owed or added, and nothing is owed by
+  validation.
+  Results: `make -C domains/vms/storefront test` passes, 1192 unit tests (1 skipped)
+  and 825 integration tests. `change-workflow run pre-commit --base origin/dev` passes
+  its functional checks and fails two in this sandbox only, each passing when run
+  another way: the citation check, launched under `/bin/sh`, passes as
+  `make check-citations` with `CHANGE_WORKFLOW_PYTHON`; `scripts/openspec validate
+  --strict`, which cannot write the read-only bun cache, passes when the same pinned
+  1.14.0 binary is run from that cache.
+
+Section 3 handoff (the VM surface section 5's bare-metal counterpart mirrors):
+
+- The routes need a derivation hook of the storefront's own. VM's
+  (`VmPublicationCycle(collect_approval_keys=True).derive_approvals`) previews the
+  cycle without its registry convergence and keeps, per derived key, the digest and
+  hold, a bound listing's from both its sides as the gate combines them; the awaiting entries are taken from the report,
+  so only the gate decides what awaits.
+- A key with no terms to approve is kept with its hold: a refused payload
+  (`payload_unbuildable`, `no_settlement_option`, `settlement_mechanism_unknown`), a
+  regionless pool's candidate (`pool_region_missing`), terms that could not be read
+  (`publication_approval_unreadable`), and a listing whose held pool or member yields
+  no candidate (the hold's reason, matched from the site report). A seller-closed
+  listing's candidate keeps its digest and can be approved. Holds are reported in
+  either mode, though only `operator` mode's gate acts on the gate's two.
+- A configured site fails only as `site_projection_unknown`.
+- A new route needs rows in `test_route_declarations.py` (`CONTRACT_ADMITTED` for a
+  contract-bound one) and `test_administrator_reach.py`; an application test harness
+  mounts the router itself (`tests/publication_app.py`), and
+  `RecordingRegistries.published` lets a test wait for a loop's own publish.
+- `settlement_publication_defaults()` parses `[pricing].settlements` for the whole
+  cycle, so a clause it cannot read fails the cycle and the routes (500), not one
+  candidate; a test of an unbuildable candidate states the clause in a pool hint.
+- The handbooks, quickstarts and capability documents that describe `publish` do not
+  yet describe `approve` or `approvals`: tasks 7.2 onward and closeout own them.
 
 ## 4. The bare-metal storefront's configuration, persistence and gated cycle
 

@@ -164,6 +164,28 @@ def test_an_operator_key_pinned_under_its_own_subject_administers(storefront, tm
     assert {"status", "checks", "paused", "lifecycle", "time"} <= printed.keys()
 
 
+def test_an_operator_lists_and_approves_publication_with_its_own_key(storefront, tmp_path):
+    """The approval commands sign with the operator's credential: the storefront
+    admits them. Its one site answers nothing, so a derivation key nothing
+    derives is refused as unavailable, naming that site."""
+    key = _operator_key(tmp_path, _OPERATOR_SEED)
+    with storefront(_administrators(operator=(ADMIN,), alice=(_OPERATOR,))) as base_url:
+        with _operator_mode(key):
+            listed = runner.invoke(
+                cli, ["publish", "approvals", "--storefront-url", base_url]
+            )
+            refused = runner.invoke(cli, [
+                "publish", "--storefront-url", base_url, "approve",
+                "storefront-derivation.v1:" + "0" * 62, "--terms", "sha256:" + "0" * 64,
+            ])
+
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.stdout)["mode"] == "automatic"
+    assert refused.exit_code == 1, refused.output
+    assert "Refused: candidate_unavailable, retryable" in refused.output
+    assert "failed site default: site_projection_unknown" in refused.output
+
+
 def test_an_eip191_operator_key_administers_in_the_scheme_its_configuration_states(
     storefront, tmp_path
 ):

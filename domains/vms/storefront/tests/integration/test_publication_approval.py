@@ -151,6 +151,36 @@ async def test_a_preview_reports_the_candidate_and_records_nothing(world):
     assert world.registries.sent == []
 
 
+async def test_repeated_previews_report_the_same_entries_and_change_nothing(world):
+    """A new candidate and a published listing's pending change, previewed
+    twice over: the reports agree, and the approval record, its epochs, the
+    listing and the registries are as they were."""
+    listing_id, _ = await _approved_listing(world)
+    world.pools.append(pool("broker-b", backing="unbacked"))
+    world.set_settlement_clauses([settlement_clause(rate="250")])
+    await world.client.admin_run_lifecycle_cycle("site-projections")
+    approvals = _rows(world, "SELECT * FROM publication_approvals")
+    listings = await _listings(world)
+    sent = len(world.registries.sent)
+
+    first = await world.client.admin_dry_run_lifecycle_cycle("publication")
+    second = await world.client.admin_dry_run_lifecycle_cycle("publication")
+
+    validate_cycle_report(first)
+    assert first == second
+    entries = {item["pool_id"]: item for item in _of(first, "awaiting_approval")}
+    assert entries["broker-a"]["listing_id"] == listing_id
+    assert entries["broker-a"]["approved_digest"] != entries["broker-a"]["pending_digest"]
+    assert entries["broker-a"]["fields"]
+    new = entries["broker-b"]
+    assert (new["site_id"], new["terms"]["pool_id"]) == (SITE, "broker-b")
+    assert new["derivation_key"] and new["terms_digest"] and new["shape_digest"]
+    assert _rows(world, "SELECT * FROM publication_approvals") == approvals
+    assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]
+    assert await _listings(world) == listings
+    assert len(world.registries.sent) == sent
+
+
 async def test_an_approval_survives_a_restart_and_a_restart_before_it_publishes_nothing(
     tmp_path,
 ):

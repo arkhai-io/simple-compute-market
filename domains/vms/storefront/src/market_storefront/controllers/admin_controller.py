@@ -53,14 +53,19 @@ from market_contact_exchange import DELETE_INTRODUCTION_PAYLOADS_OPERATION, Obli
 from market_contact_exchange_storefront import INTRODUCTION_ROUTES
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_deal_servicing.evidence import EvidenceSession, in_transaction
-from market_identity import ExactRetry, RotationRequest, canonical_json
+from market_identity import ExactRetry, RotationRequest, canonical_json, principal_text
 
 import market_storefront.container as _container
 from market_storefront.services.capacity_client import (
     site_capacity_buckets,
     site_pool_projection,
 )
+from market_storefront.services.publication_loop import (
+    derive_publication_approvals,
+    wake_publication_loop,
+)
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
+from market_storefront.utils.config import publication_approval_mode
 from market_storefront.admission import (
     ADMIN_ROLE,
     SERVICE_ROLE,
@@ -105,9 +110,20 @@ from market_capacity_publication import (
     CapacityAdminRouteError,
     CapacityAdminRouteService,
     CapacityBindingError,
+    PublicationApprovalRouteError,
+    PublicationApprovalRouteService,
     PublicationBinding,
     SiteProjectionState,
+    SQLitePublicationApprovalStore,
     remote_site_clients,
+)
+from market_capacity_publication.approval_contract import (
+    PUBLICATION_APPROVALS_PATH,
+    ApprovalListResponse,
+    ApproveRequest,
+    ApproveResponse,
+    PublicationApprovalContractError,
+    publication_approval_contract,
 )
 from market_resource_pools_contracts.backing import (
     CapacityNotAdmittedError,
@@ -126,6 +142,10 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 # `contract_admission` binds through `pool_override_contract`, so the three name
 # one path by construction.
 pool_overrides_router = APIRouter(tags=["admin"])
+
+# Unprefixed for the same reason, at the capacity-publication kit's
+# `PUBLICATION_APPROVALS_PATH`.
+publication_approvals_router = APIRouter(tags=["admin"])
 
 # The time-setting route, a router of its own because the application mounts it
 # only while the process's source is injected; the admission core admits it as
@@ -166,6 +186,18 @@ def _pool_override_binding(request: BoundRequest) -> RouteBinding:
             body,
         )
     except (ValueError, PoolOverrideContractError) as exc:
+        raise ResourceUnbound(str(exc)) from exc
+    route = contract.route
+    return RouteBinding(contract.operation, contract.resource, route.roles, route.exact_retry)
+
+
+def _publication_approval_binding(request: BoundRequest) -> RouteBinding:
+    """Bind an approval request through the capacity-publication kit's
+    contract, which the kit's client binds its requests with too."""
+    try:
+        body = json.loads(request.body) if request.body else None
+        contract = publication_approval_contract(request.method, request.query, body)
+    except (ValueError, PublicationApprovalContractError) as exc:
         raise ResourceUnbound(str(exc)) from exc
     route = contract.route
     return RouteBinding(contract.operation, contract.resource, route.roles, route.exact_retry)
@@ -1250,4 +1282,69 @@ class PoolOverrideController:
                 site_id=site_id, pool_id=pool_id, offering_mode=offering_mode
             )
         except PoolOverrideRouteError as exc:
+            raise self._http(exc) from exc
+
+
+# -- publication approvals -----------------------------------------------------
+
+
+@cbv(publication_approvals_router)
+class PublicationApprovalController:
+    """The approval routes, one path told apart by method, each admitted under
+    the kit contract's declaration."""
+
+    @staticmethod
+    def _approvals() -> PublicationApprovalRouteService:
+        db = _container.resolved_sqlite_client
+        return PublicationApprovalRouteService(
+            SQLitePublicationApprovalStore(db.db_path) if db is not None else None,
+            mode=publication_approval_mode(),
+            derive=derive_publication_approvals,
+            wake=wake_publication_loop,
+        )
+
+    @staticmethod
+    def _http(exc: PublicationApprovalRouteError) -> HTTPException:
+        return HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+    @publication_approvals_router.post(
+        PUBLICATION_APPROVALS_PATH,
+        response_model=ApproveResponse,
+        summary="Approve a candidate's current terms for publication (admin)",
+    )
+    async def approve_publication(
+        self,
+        body: ApproveRequest,
+        admitted: Admitted = contract_admission(
+            "publication approval", _publication_approval_binding
+        ),
+    ) -> ApproveResponse:
+        """Record an approval of one derivation key at its candidate's current
+        terms digest, derived now, and wake the publication loop.
+
+        Refused with 404 for a key nothing derives or holds, 503 (retryable)
+        for a candidate held or underivable, 422 for a malformed digest, and
+        409 for one that is not current, naming the current digest.
+        """
+        try:
+            return await self._approvals().approve(
+                body, approved_by=principal_text(admitted.request.principal)
+            )
+        except PublicationApprovalRouteError as exc:
+            raise self._http(exc) from exc
+
+    @publication_approvals_router.get(
+        PUBLICATION_APPROVALS_PATH,
+        response_model=ApprovalListResponse,
+        summary="List publication approvals and the candidates awaiting one (admin)",
+    )
+    async def list_publication_approvals(
+        self,
+        _admitted: Admitted = contract_admission(
+            "publication approval list", _publication_approval_binding
+        ),
+    ) -> ApprovalListResponse:
+        try:
+            return await self._approvals().list()
+        except PublicationApprovalRouteError as exc:
             raise self._http(exc) from exc

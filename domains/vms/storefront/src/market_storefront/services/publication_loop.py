@@ -22,10 +22,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar
 
 from core_storefront.publication_runner import (
+    NO_SETTLEMENT_OPTION,
     REOPEN_UNCHANGED,
     NoSettlementOption,
     PublicationPayload,
@@ -48,7 +49,12 @@ from arkhai_vms_listings.reconciler import (
 )
 from market_capability_admissibility import Declaration
 from market_capacity_publication import (
+    APPROVAL_UNREADABLE,
+    AWAITING_APPROVAL,
+    SETTLEMENT_MECHANISM_UNKNOWN,
+    PAYLOAD_UNBUILDABLE,
     BoundListing,
+    DerivedKey,
     GateAction,
     PublicationApprovalMode,
     PublicationCycleDriver,
@@ -56,6 +62,7 @@ from market_capacity_publication import (
     PublicationGate,
     ReconciliationPlan,
     RefusedCandidates,
+    SiteApprovalDerivation,
     SiteDerivationLog,
     SiteProjectionState,
     SQLitePublicationApprovalStore,
@@ -110,6 +117,10 @@ T = TypeVar("T")
 
 _DEFAULT_INTERVAL_SECONDS = 30.0
 
+# Why a site's derivation failed, as its hold names it: the storefront holds no
+# projection for it.
+_SITE_PROJECTION_UNKNOWN = "site_projection_unknown"
+
 # Set when a site's resource-pool projection generation changes, so a change a
 # site declares reaches the loop without waiting out its interval. A held loop
 # stays held: the controller's timer reads its gate before any work either way.
@@ -158,6 +169,26 @@ def _terms_of(record: Mapping[str, Any]) -> dict[str, Any]:
     return {name: record.get(name) for name in TERM_LISTING_FIELDS}
 
 
+def _refusal_reason(refusal: Exception) -> str:
+    """The reason code a refused candidate's payload is recorded under."""
+    if not isinstance(refusal, NoSettlementOption):
+        return PAYLOAD_UNBUILDABLE
+    if refusal.ruled_out_by_configuration:
+        return NO_SETTLEMENT_OPTION
+    return SETTLEMENT_MECHANISM_UNKNOWN
+
+
+@dataclass(frozen=True)
+class _ApprovalKey:
+    """One derivation key a cycle reached, as the approval routes read it."""
+
+    #: Where its entry is recorded: its site, pool, and so on.
+    source: Mapping[str, Any]
+    terms_digest: str | None = None
+    hold: str | None = None
+    detail: Mapping[str, Any] = field(default_factory=dict)
+
+
 class VmPublicationCycle:
     """One publication cycle over the VM source."""
 
@@ -177,6 +208,7 @@ class VmPublicationCycle:
         derivation: SiteDerivationLog | None = None,
         approval_mode: PublicationApprovalMode = PublicationApprovalMode.AUTOMATIC,
         approval_retention_seconds: int | None = None,
+        collect_approval_keys: bool = False,
     ) -> None:
         """``enter_stage`` names each stage the cycle reaches -- ``compose``,
         ``run``, ``converge`` -- so a failure is recorded in the stage it
@@ -186,7 +218,9 @@ class VmPublicationCycle:
         listing is published, and a changed term of sale applied, only once
         the storefront's approval record holds an approval of its exact terms;
         the record's rows older than ``approval_retention_seconds`` past their withdrawal
-        are pruned when the cycle ends."""
+        are pruned when the cycle ends. With ``collect_approval_keys`` the
+        cycle also keeps each derivation key it reaches, with its current terms
+        digest or why it has none, for ``derive_approvals``."""
         self._db = sqlite_client
         self._derivation = derivation
         self._enter_stage = enter_stage or (lambda _stage: None)
@@ -238,6 +272,9 @@ class VmPublicationCycle:
         self._availability: Mapping[tuple[str, str], int] | None = None
         self._sites: tuple[str, ...] = ()
         self._derived: dict[int, Any] = {}
+        self._approval_keys: dict[str, _ApprovalKey] | None = (
+            {} if collect_approval_keys else None
+        )
 
     @property
     def dry_run(self) -> bool:
@@ -255,6 +292,32 @@ class VmPublicationCycle:
             self._enter_stage("converge")
             await self._converge_registries()
             return self._report()
+        await self._derive_sources()
+        if self._derivation is not None:
+            self._derivation.record(
+                self._registry.resolve_mode("vm").contribution_id,
+                self.report,
+                self._sites,
+            )
+        self._enter_stage("converge")
+        await self._converge_registries()
+        await self._gate.prune()
+        return self._report()
+
+    async def derive_approvals(self) -> list[SiteApprovalDerivation]:
+        """Each configured site's derivation as the publication approval routes
+        read it: a preview of this cycle, which reaches no registry and records
+        nothing."""
+        if not (self.dry_run and self._approval_keys is not None):
+            raise RuntimeError("approvals are derived by a preview collecting their keys")
+        self._sites = tuple(self._capacity.site_ids)
+        if not self._sites:
+            return []
+        await self._derive_sources()
+        return await self._approval_derivations()
+
+    async def _derive_sources(self) -> None:
+        """Derive every configured site's candidates and act on each."""
         self._projection = site_pool_projection(self._site_projections)
         self._buckets = site_capacity_buckets(self._site_projections)
         try:
@@ -289,16 +352,6 @@ class VmPublicationCycle:
             close_stale=self._availability is not None,
             skip_open=False,
         )
-        if self._derivation is not None:
-            self._derivation.record(
-                self._registry.resolve_mode("vm").contribution_id,
-                self.report,
-                self._sites,
-            )
-        self._enter_stage("converge")
-        await self._converge_registries()
-        await self._gate.prune()
-        return self._report()
 
     async def _converge_registries(self) -> None:
         """Repair every registry that missed a publish, close, or reopen, then
@@ -313,6 +366,128 @@ class VmPublicationCycle:
 
     def _report(self) -> dict[str, Any]:
         return {"loop": "publication", **self.report.as_dict()}
+
+    # -- what the approval routes read ----------------------------------
+
+    async def _note_approval_key(
+        self,
+        candidate: Mapping[str, Any],
+        derived: Any,
+        stored: Mapping[str, Any] | None,
+        existing: Any,
+    ) -> None:
+        """Keep a derived key's current terms digest and hold, read as the gate
+        reads them: for a bound listing, its identity refreshed with the fresh
+        terms, held by either side's hold."""
+        assert self._approval_keys is not None
+        source = _derivation_source(candidate)
+        key = derived.binding.derivation_key
+        if stored is not None:
+            source = {**source, "listing_id": existing.listing_id}
+        # Held until its terms are read: a read that raises leaves the key
+        # unavailable rather than unknown to the routes.
+        self._approval_keys[key] = _ApprovalKey(source=source, hold=APPROVAL_UNREADABLE)
+        if stored is None:
+            fresh = await self._approval.candidate_terms(derived)
+            approved = None
+        else:
+            fresh = await self._approval.candidate_terms(
+                derived,
+                stored=stored,
+                binding_backing=capacity_backing(existing.capacity_backing),
+            )
+            approved = await self._approval.approved_terms(stored)
+        held = fresh.hold or (approved.hold if approved is not None else None)
+        detail = {
+            **(dict(fresh.detail) if fresh.hold else {}),
+            **(dict(approved.detail) if approved is not None and approved.hold else {}),
+        }
+        self._approval_keys[key] = _ApprovalKey(
+            source=source,
+            # A held candidate's digest moves with whether a dependency
+            # answered, so none is named as its current one.
+            terms_digest=None if held else fresh.terms.digest,
+            hold=held,
+            detail=detail,
+        )
+
+    def _note_underivable(self, candidate: Mapping[str, Any], reason: str) -> None:
+        """Keep a candidate that has a key but no terms to approve."""
+        if self._approval_keys is not None:
+            self._approval_keys[vm_candidate_derivation_key(dict(candidate))] = _ApprovalKey(
+                source=_derivation_source(candidate), hold=reason
+            )
+
+    async def _approval_derivations(self) -> list[SiteApprovalDerivation]:
+        """The kept keys and the bound listings, by configured site.
+
+        A listing whose key was not derived, because its pool or member is
+        held, is held for that reason: its terms cannot be derived now.
+        """
+        assert self._approval_keys is not None
+        keys = dict(self._approval_keys)
+        awaiting: dict[str, dict[str, Any]] = {}
+        failed: dict[str, str] = {}
+        source_holds: list[dict[str, Any]] = []
+        for item in self.report.actions:
+            entry = {name: value for name, value in item.items() if name != "action"}
+            if item["action"] == AWAITING_APPROVAL:
+                awaiting[entry["derivation_key"]] = entry
+            elif item["action"] == "hold" and "listing_id" not in entry:
+                if entry.get("reason") == _SITE_PROJECTION_UNKNOWN:
+                    failed[entry["site_id"]] = entry["reason"]
+                elif "derivation_key" not in entry and entry.get("pool_id") is not None:
+                    source_holds.append(entry)
+
+        listing_keys: dict[str, set[str]] = {site_id: set() for site_id in self._sites}
+        for listing_id, _envelope in await self._db.list_listing_source_envelopes(
+            offering_mode="vm"
+        ):
+            binding = await self._db.load_listing_binding(listing_id=listing_id)
+            if binding is None or binding.site_id not in listing_keys:
+                continue
+            listing_keys[binding.site_id].add(binding.derivation_key)
+            if binding.derivation_key in keys:
+                continue
+            for hold in source_holds:
+                if hold["site_id"] != binding.site_id:
+                    continue
+                member = hold.get("physical_resource_id")
+                if (
+                    member == binding.physical_resource_id
+                    if member is not None
+                    else hold["pool_id"] == binding.pool_id
+                ):
+                    keys[binding.derivation_key] = _ApprovalKey(
+                        source={
+                            "site_id": binding.site_id,
+                            "pool_id": binding.pool_id,
+                            "physical_resource_id": binding.physical_resource_id,
+                            "listing_id": listing_id,
+                        },
+                        hold=hold["reason"],
+                    )
+                    break
+
+        return [
+            SiteApprovalDerivation(
+                site_id=site_id,
+                failure=failed.get(site_id),
+                candidates=tuple(
+                    DerivedKey(
+                        derivation_key=key,
+                        terms_digest=kept.terms_digest,
+                        hold=kept.hold,
+                        awaiting=key in awaiting,
+                        entry=awaiting.get(key) or {**kept.source, **kept.detail},
+                    )
+                    for key, kept in keys.items()
+                    if kept.source["site_id"] == site_id
+                ),
+                listing_keys=frozenset(listing_keys[site_id]),
+            )
+            for site_id in self._sites
+        ]
 
     # -- source callbacks (worker thread) --------------------------------
 
@@ -338,7 +513,7 @@ class VmPublicationCycle:
         for kind, site_id, _source_id in sorted(holds):
             if kind == "site":
                 # Unknown, not empty: nothing of this site's is closed or refreshed.
-                self.report.record("hold", site_id=site_id, reason="site_projection_unknown")
+                self.report.record("hold", site_id=site_id, reason=_SITE_PROJECTION_UNKNOWN)
         # Every pool or member hold has its reason in the site's report, which
         # is recorded whole: what a cycle holds, and what it reports holding
         # nothing. Every VM listing publishes a region, which only its pool
@@ -350,7 +525,13 @@ class VmPublicationCycle:
         for site_id in sorted(reports):
             for action, entry in site_derivation_entries(reports[site_id]):
                 self.report.record(action, site_id=site_id, **entry)
-        return [candidate for candidate in candidates if candidate.get("region") is not None]
+        published = []
+        for candidate in candidates:
+            if candidate.get("region") is not None:
+                published.append(candidate)
+            else:
+                self._note_underivable(candidate, "pool_region_missing")
+        return published
 
     def _close_stale(self, db_path: str, _base_url: str) -> list[str]:
         stale = stale_open_listing_ids(
@@ -427,6 +608,7 @@ class VmPublicationCycle:
                     str(exc), mechanisms=(*exc.mechanisms, *ruled_out), unknown=exc.unknown
                 ) from exc
         except Exception as exc:
+            self._note_underivable(candidate, _refusal_reason(exc))
             return self._refusals.refuse(candidate, exc)
         self._derived[id(listing_resource)] = derived
         listing = derived.listing.model_dump(mode="json")
@@ -605,7 +787,9 @@ class VmPublicationCycle:
             if existing is not None
             else None
         )
-        if existing is None or stored is None:
+        if self._approval_keys is not None:
+            await self._note_approval_key(candidate, derived, stored, existing)
+        if stored is None:
             return await self._gate_new_candidate(candidate, derived)
         listing_id = existing.listing_id
         if stored.get("closed_by") == "seller":
@@ -769,6 +953,30 @@ class VmPublicationCycle:
         )
 
 
+def _publication_cycle(
+    *,
+    dry_run: bool,
+    site_projections: SiteProjectionState | None = None,
+    collect_approval_keys: bool = False,
+) -> VmPublicationCycle:
+    """A cycle over the composition root's collaborators."""
+    return VmPublicationCycle(
+        sqlite_client=container.resolved_sqlite_client,
+        listing_service=container.resolved_listing_service,
+        capacity_runtime=container.resolved_capacity_runtime,
+        site_projections=site_projections or container.site_projections(),
+        registry=storefront_domain_registry(),
+        storefront_url=BASE_URL_OVERRIDE,
+        dry_run=dry_run,
+        admissibility_default=container.resolved_admissibility_default,
+        enter_stage=enter_stage,
+        derivation=container.resolved_site_derivation_log,
+        approval_mode=publication_approval_mode(),
+        approval_retention_seconds=publication_approval_retention_seconds(),
+        collect_approval_keys=collect_approval_keys,
+    )
+
+
 async def run_publication_cycle_once(
     *, dry_run: bool, site_projections: SiteProjectionState | None = None
 ) -> dict[str, Any]:
@@ -788,21 +996,17 @@ async def run_publication_cycle_once(
         # this cycle's listings without a restart. A preview changes nothing,
         # so it reads nothing.
         await composition.disputes.reread()
-    cycle = VmPublicationCycle(
-        sqlite_client=container.resolved_sqlite_client,
-        listing_service=container.resolved_listing_service,
-        capacity_runtime=container.resolved_capacity_runtime,
-        site_projections=site_projections or container.site_projections(),
-        registry=storefront_domain_registry(),
-        storefront_url=BASE_URL_OVERRIDE,
-        dry_run=dry_run,
-        admissibility_default=container.resolved_admissibility_default,
-        enter_stage=enter_stage,
-        derivation=container.resolved_site_derivation_log,
-        approval_mode=publication_approval_mode(),
-        approval_retention_seconds=publication_approval_retention_seconds(),
-    )
-    return await cycle.run()
+    return await _publication_cycle(
+        dry_run=dry_run, site_projections=site_projections
+    ).run()
+
+
+async def derive_publication_approvals() -> list[SiteApprovalDerivation]:
+    """Every configured site's derivation now, as a preview of the publication
+    cycle makes it, for the publication approval routes."""
+    return await _publication_cycle(
+        dry_run=True, collect_approval_keys=True
+    ).derive_approvals()
 
 
 def publication_interval_seconds() -> float:
@@ -816,6 +1020,7 @@ def publication_interval_seconds() -> float:
 
 __all__ = [
     "VmPublicationCycle",
+    "derive_publication_approvals",
     "new_publication_wake",
     "publication_interval_seconds",
     "run_publication_cycle_once",

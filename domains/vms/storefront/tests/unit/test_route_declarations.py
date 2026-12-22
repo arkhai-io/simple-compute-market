@@ -103,9 +103,16 @@ UNAUTHENTICATED = {
     "/redoc",
 }
 
-#: The override routes, one path serving four operations each bound by the
-#: pool-override kit's contract, whose declarations that kit's suite proves.
-CONTRACT_ADMITTED = {("PUT", "/api/v1/admin/pool-overrides"), ("GET", "/api/v1/admin/pool-overrides"), ("DELETE", "/api/v1/admin/pool-overrides")}
+#: The routes a kit's contract binds request by request, whose declarations
+#: that kit's suite proves: the pool-override kit's four operations on one path,
+#: and the capacity-publication kit's publication approval operations.
+CONTRACT_ADMITTED = {
+    ("PUT", "/api/v1/admin/pool-overrides"),
+    ("GET", "/api/v1/admin/pool-overrides"),
+    ("DELETE", "/api/v1/admin/pool-overrides"),
+    ("POST", "/api/v1/admin/publication-approvals"),
+    ("GET", "/api/v1/admin/publication-approvals"),
+}
 
 
 def _admissions(dependant: Any) -> list[Any]:
