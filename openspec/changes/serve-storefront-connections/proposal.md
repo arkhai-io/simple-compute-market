@@ -57,7 +57,7 @@ The new service owns its public protocol and operational state. The independent 
 Provisional destinations, for planning and review to confirm:
 
 - D1: the account service's consent as the only approval, to the `storefront-connection-service` specification and its companion; the consent and paid-grant wire as the account service's obligations, to `marketplace-identity`; the account service's added obligation, to `docs/development/ARCHITECTURE.md`'s authority boundaries.
-- D2: the restricted paid grant and its permission set, the attempt's custody status and its fence, to the `storefront-connection-service` specification and its companion; the mint, delivery, key state and revocation rule as the account service's obligations, to `marketplace-identity`.
+- D2: the restricted paid grant and its permission set, the attempt's custody status and its fence, to the `storefront-connection-service` specification and its companion; the mint, the order a first grant is judged in, its prerequisite, the delivery, key state and revocation rule as the account service's obligations, to `marketplace-identity`.
 - D3: payout readiness as Arkhai payments' signed answer, failing closed, to the `storefront-connection-service` specification; the account service's verbatim relay, to `marketplace-identity`.
 - D4: minting through the scoped registry issuer principal and its caller rules, to the `storefront-connection-service` specification and its companion.
 - D5: the seller-services document, its offline trust, sequence, expiry and overlap rotation, and its scope against TUF, to the `storefront-connection-service` specification, its companion and a `configuration.md` beside it; the signing procedure, to the operator handbook.

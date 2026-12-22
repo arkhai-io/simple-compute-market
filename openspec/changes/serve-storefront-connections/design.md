@@ -183,12 +183,14 @@ malformed_request`. `standing` is `{id, state, cause}` as in the state read.
 | A body, detail, permission list or `retained` value outside its one form | `422 malformed_request` |
 | A withdrawal cause the connection service may not state | `422 malformed_request` |
 | Other details or another binding than the consent's | `409 consent_mismatch` |
-| Paid connections not offered | `409 paid_connections_not_offered` |
+| Paid connections not offered, at a consent request, or at a first grant that nothing earlier in D2's order refuses | `409 paid_connections_not_offered` |
 | Pending consent requests at their cap | `429 consent_requests_limited` |
 | A pending code that can no longer be opened, until the request expires | `503 consent_code_unavailable` |
 | A pending consent read too soon | `slow_down` |
-| Another attempt while one is outstanding, uncertain, or once a key exists | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` |
-| The key provider definitively issues nothing | `502 grant_refused` |
+| Another attempt on the connection while one is outstanding, uncertain, or once a key exists | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` |
+| A first grant while the account's paid issuance is held | `503 issuance_unresolved` |
+| The key provider definitively issues nothing, for the paid key or for its prerequisite (D2) | `502 grant_refused` |
+| The prerequisite's outcome is unknown (D2) | `503 issuance_unresolved` |
 | A first grant at or after the approval's end | `410 consent_lapsed` |
 | A first grant at or after the window's end, the approval still holding | `410 grant_window_lapsed` |
 | A grant after the standing record has begun to end | `410 connection_withdrawn` |
@@ -201,7 +203,9 @@ malformed_request`. `standing` is `{id, state, cause}` as in the state read.
 | A report for a paid connection definitely issued no key | `409 grant_missing` |
 | Readiness that cannot be relayed | `503 payout_readiness_unavailable` |
 
-`503 delivery_unresolved` is non-final (D17). A refusal this table and the profile do not give
+`503 delivery_unresolved` is non-final (D17). `503 issuance_unresolved` states that something is
+unresolved and not what: its three cases look the same to this service, which infers nothing from
+it and settles the attempt by its key state (D2, D8). A refusal this table and the profile do not give
 for an operation proves nothing, and an attempt is still closed only on the key state (D2).
 `grant_missing` is final (D17). Toward the storefront this service answers
 `consent_requests_limited` as `429 starts_limited`, and `consent_code_unavailable` or `payout_readiness_unavailable` as `503
@@ -379,20 +383,88 @@ attempt's original one and never moves.
    its own clock as the earlier of the stated start and the request's arrival, plus 600
    seconds. It answers once the key is minted, with the key's id and no secret, and states no
    delivery. A repeat under the same attempt answers the attempt's record: `minted` with the
-   key id, a definitive refusal, or `503 attempt_pending`. Another attempt is refused `409
+   key id, the refusal that closed it, or `503 attempt_pending`. Another attempt is refused `409
    grant_in_progress` while one is outstanding, `503 issuance_unresolved` while one is
    uncertain and `409 grant_exists` once a key exists. No repeat mints.
 
-   **Order and closing.** A recorded attempt answers its record. A first grant under an
-   attempt not recorded is judged, after the consent's own checks, for a standing record that
-   has begun to end, then the approval's end, then the window's. `connection_withdrawn`,
-   `consent_lapsed` and `grant_window_lapsed` record the attempt as closed with nothing minted
-   in the refusing transaction, so a repeat answers the same refusal and never reaches the key
-   provider. The account service makes no call that could create a key once the standing record
-   has begun to end, or at or after either bound, the recovery of an unknown outcome included;
-   both bounds are judged immediately before the one call, and a key that call yields after a
-   withdrawal is revoked by exact id. Neither bound moves, and no refusal creates authority to
-   replace.
+   **Order and closing.** After admission, a recorded attempt answers its record, and one named
+   under another binding is `409 consent_mismatch` and changes nothing. A first grant under an
+   attempt not recorded is judged in one transaction, in this order, and the first case that
+   holds is the answer:
+
+   | Order | Case | Answer | The attempt |
+   |---|---|---|---|
+   | 1 | The consent's own checks: `connection_not_found`, `consent_mismatch`, `consent_not_approved` | as D1 gives | not recorded |
+   | 2 | The standing record has begun to end | `410 connection_withdrawn` | closed |
+   | 3 | At or after the approval's end | `410 consent_lapsed` | closed |
+   | 4 | At or after the window's end | `410 grant_window_lapsed` | closed |
+   | 5 | The connection is closed to grants | `409 grant_closed` | not recorded |
+   | 6 | Another attempt on this connection: outstanding, of unknown outcome, or with a key issued | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` | not recorded |
+   | 7 | The account's paid issuance is held | `503 issuance_unresolved` | not recorded |
+   | 8 | The paid gate is shut | `409 paid_connections_not_offered` | closed |
+
+   *Closed* means recorded, in the refusing transaction, as closed with nothing minted: a repeat
+   answers the same refusal whatever has changed since, the gate's reopening included, never
+   reaches the key provider, and the key state is `not_minted`. *Not recorded* means the refusal
+   leaves no trace: a repeat under the same attempt is judged afresh, and a key-state read closes
+   the attempt (item 8), after which a grant under it is `409 grant_closed`.
+
+   The account service makes no call that could create a key once the standing record has begun to
+   end, at or after either bound, or with the paid gate shut, the recovery of an unknown outcome
+   included. It judges cases 2, 3, 4 and 8 again immediately before the one paid call; one that
+   holds then closes the attempt with its refusal, no paid call having been made. A key a call
+   yields after a withdrawal is revoked by exact id. Neither bound moves, and no refusal creates
+   authority to replace.
+
+   **The prerequisite of a paid grant.** The account service must hold the consent's `retained`
+   readiness key (D3) before it asks for the paid key. Where issuing it definitively fails, the
+   grant is `502 grant_refused`; where its outcome is unknown, `503 issuance_unresolved`. Either
+   closes the attempt with that answer before any paid call is made, so a repeat answers the same,
+   and the paid key's state is `not_minted`, for that attempt alone. `503 attempt_pending` stays
+   the answer for the paid call's own unknown outcome. The prerequisite's issuance is the account
+   service's own obligation, recorded, held and reconciled apart from the attempt:
+
+   - **A hold is cleared only by its own evidence.** The account's paid issuance is held while any
+     paid or prerequisite issuance of that account is unknown, or a possibly delivered key is
+     unsettled (item 6). Each is its own obligation. A `not_minted`, a definite failure or a
+     confirmed revocation settles the one issuance it names and no other.
+   - **An unknown outcome stays unknown.** Silence, elapsed time and a closed attempt never make
+     it a failure, and reconciling it later changes no answer already recorded for the attempt.
+   - **A cancellation frees nothing.** A withdrawal of the connection clears no hold, so a grant
+     for a new connection of that account is still refused at case 7. The withdrawn connection's
+     standing record stays `revoking` until the prerequisite is settled; a key found issued is
+     revoked by exact id, and nothing revives the standing record, a revoked key or the attempt.
+
+   This service does not see the prerequisite and needs no form for it. D8 states what it does
+   with each answer.
+
+   **The vector cases.** Round 1's sequence vectors (D16) hold each case below, all synthetic. A
+   case naming several conditions has them all true at once, which is what shows the order. No
+   case makes a paid call but the one that says so.
+
+   | Case | Answer | Afterwards |
+   |---|---|---|
+   | Consent not approved; gate shut | `409 consent_not_approved` | not recorded |
+   | Standing record ending; approval and window ended; gate shut | `410 connection_withdrawn` | closed, `not_minted` |
+   | Approval and window ended; account held | `410 consent_lapsed` | closed, `not_minted` |
+   | Window ended, approval holding; connection closed to grants | `410 grant_window_lapsed` | closed, `not_minted` |
+   | Connection closed to grants; account held; gate shut | `409 grant_closed` | not recorded |
+   | Another attempt outstanding; account held; gate shut | `409 grant_in_progress` | not recorded |
+   | Another attempt of unknown outcome; gate shut | `503 issuance_unresolved` | not recorded |
+   | Another attempt with a key issued; account held; gate shut | `409 grant_exists` | not recorded |
+   | Account held through another connection; gate shut | `503 issuance_unresolved` | not recorded |
+   | The same attempt again, that hold cleared by its own evidence, gate open, both bounds holding | `minted` | one paid call |
+   | A held refusal, then a key-state read, then the same attempt again | `503 issuance_unresolved`, `not_minted`, `409 grant_closed` | closed by the read |
+   | Gate shut alone | `409 paid_connections_not_offered` | closed, `not_minted` |
+   | The same attempt again once the gate is open | `409 paid_connections_not_offered` | unchanged |
+   | Gate shut, or the standing record ending, after the prerequisite is held and before the paid call | the refusal of case 8, or of case 2 | closed, `not_minted` |
+   | Prerequisite definitively fails; repeated | `502 grant_refused` both times | closed, `not_minted` |
+   | Prerequisite's outcome unknown; repeated after a long silence | `503 issuance_unresolved` both times | closed, `not_minted`; account held |
+   | The same attempt again once the prerequisite is settled, either way | `503 issuance_unresolved` | unchanged; that hold alone cleared |
+   | A grant for another connection of the account, after the attempt's `not_minted` is read and the prerequisite is still unknown | `503 issuance_unresolved` | not recorded; account held |
+   | The connection withdrawn while its prerequisite is unknown, then a grant for a new connection of the account | standing `revoking`, never `ended`; `503 issuance_unresolved` | account held |
+   | That prerequisite is found issued | standing `revoking`, then `ended` once that exact key's revocation is confirmed | nothing minted for the closed attempt |
+   | A recorded attempt named under another binding | `409 consent_mismatch` | unchanged |
 
 2. **The delivery.** The account service sends the key in one signed request, as
    `connection-delivery` under the transfer signer, only to this service's one preconfigured
@@ -488,9 +560,9 @@ sealed   -> acknowledged | withdrawn   withdrawn: the copy was destroyed without
    memory it fences.
 8. **The key state** is the account service's to answer: `minted` with the key's id,
    `revoking`, `revoked`, or `not_minted`, answered only for an attempt it has closed so that no
-   later mint is possible; a read of an attempt it never recorded closes it in the same
-   transaction. This read is also how this service learns the id it needs to close an attempt
-   that no delivery or fence reached. An unknown provider outcome is `503 attempt_pending`, never `not_minted`. This
+   later mint is possible, one closed on its prerequisite included; a read of an attempt it never
+   recorded closes it in the same transaction. This read is also how this service learns the id it needs to close an attempt
+   that no delivery or fence reached. An unknown outcome of the paid call is `503 attempt_pending`, never `not_minted`. This
    service therefore reads it only once it will not send that mint request again, or to confirm
    a revocation.
 9. **Closing a failed attempt.** This service ends a connection that failed, lapsed, expired or
@@ -519,6 +591,14 @@ Rejected:
 - **Revoking when there is no authoritative state**: a delivery this service sealed would have
   its key revoked under a connection the seller approved.
 - **A status of one bare word**: it does not show which delivery it speaks for.
+- **Judging the paid gate first**: it would answer an ended or lapsed connection, or one with an
+  unresolved attempt, as merely not offered.
+- **Leaving an attempt open at a shut gate**: a repeat could mint once the gate reopened, after
+  this service had ended the connection.
+- **`attempt_pending` for an unknown prerequisite**: it would say the paid key may exist, and hold
+  the attempt open on an issuance it does not name.
+- **A code of its own for the prerequisite**: it would put the account service's internal issuance
+  on the wire, for no different action by this service.
 
 The cost of item 6 is stated: while this service is silent, a possibly delivered key stays live
 and the account service's hold on that account's paid issuance stands until this service
@@ -527,7 +607,9 @@ answers or the seller withdraws.
 Decided by the owner, relayed by the coordinator (workflow log seq 11–12), as the second part
 of the account service's consent prerequisite; the delivery's direction is the owner's answer to
 design review 16 F1. The fence, the bound status and the revocation rule are technical
-dispositions under the owner's standing delegation, not new owner quotes and no new authority.
+dispositions under the owner's standing delegation, not new owner quotes and no new authority. So
+are the order of a first grant's checks, the closing of an attempt at a shut paid gate and the
+answers for its prerequisite, which add no operation, code or authority.
 
 ### D3 — Payout readiness is Arkhai payments' signed read-only answer, and paid access stays closed until it is verified
 
@@ -931,6 +1013,14 @@ design consumes.
   Polls answer `503 issuance_unresolved` until the revocations are confirmed, then
   `expired_token`. A seller's withdrawal before delivery ends it with polls answering
   `access_denied` once confirmed.
+- **A grant answered `issuance_unresolved` ends nothing and starts nothing.** Polls answer `503
+  issuance_unresolved`. This service may repeat the grant under the same attempt while every
+  create-capable gate holds, and never opens another attempt because of it. Once it will not
+  send again, it reads the key state, and the set ends as one incomplete at the window's end. The
+  same holds for `grant_in_progress`, `grant_exists` and `grant_closed`, which one attempt per
+  connection does not meet in order. Where the cause is a prerequisite the repeat cannot
+  succeed, and the seller waits for the window's end: this service cannot tell the cases apart,
+  and ending early on an answer that proves nothing would treat it as a refusal.
 
 A routine technical decision under the owner's delegation, a consequence of
 `adversarial-design.md`'s "A retry is the same request" and "An unknown outcome is neither
@@ -1029,7 +1119,7 @@ principal, client-key digest, window) refused, an unknown attempt, a delivery fr
 signer or under another role, a lost mint request, a delivery and a fence that arrive before the mint answer, each
 giving the key id once, a later message naming another id refused, a crashed first delivery attempt repeated only after the custody read
 confirms `awaiting`, a fence winning over a late delivery and losing to a sealed one, a repeated
-fence, a fence naming another binding, both states' reads, a report repeated after an end, each step of a report's order, a late or withdrawn first grant and its repeat, a consent request past its commit bound, a lost receipt reconciled by a status read, and a start answer whose verification
+fence, a fence naming another binding, both states' reads, a report repeated after an end, each step of a report's order, each case of D2's grant order with its repeat and a grant whose prerequisite failed or is unknown, a consent request past its commit bound, a lost receipt reconciled by a status read, and a start answer whose verification
 URI differs from the document's, refused. The consent, grant, delivery, fence and status forms
 have one definition, the identity kit's (D1, D16): the service's schema refers to it and its
 tests replay the kit's delivery vectors rather than state them again. Every value is synthetic.
@@ -1095,7 +1185,7 @@ Provisional, for planning and review to confirm:
   answer followed by the replacement's withdrawal still retiring it once, a withdrawal ordered
   before that report leaving the predecessor working, both for paid and introductions, an unanswered report repeated and
   nothing ended by it, a failed attempt closed only on `revoked` for its exact key id or
-  `not_minted`, a start counted never approved only on authoritative evidence, a grant that cannot succeed ending its connection, no create-capable send outside its gate, and a switched-off service refusing each new effect while serving each ending
+  `not_minted`, a start counted never approved only on authoritative evidence, a grant that cannot succeed ending its connection, one answered `issuance_unresolved` repeated under the same attempt alone and closed on its key state, no create-capable send outside its gate, and a switched-off service refusing each new effect while serving each ending
   one.
 - **Contract:** the producer vectors replayed against the served service (D13), and the consent
   and paid-grant vectors, the fingerprint and digest vectors among them, replayed by the identity
@@ -1284,6 +1374,8 @@ A technical disposition under the owner's standing delegation, not a new owner q
   paid issuance stays held; the seller's withdrawal is the way out (D2).
 - Where the key provider can never prove an uncertain mint's outcome, that connection never
   closes and holds any connection it was to replace, which keeps working (D2, D10).
+- One unresolved issuance holds every paid grant of its account, and a seller whose prerequisite
+  is unknown waits out the window before the connection ends (D2, D8).
 - A replaced connection's keys stay live until the account service answers the `verified` report
   (D17).
 - The paid key lives in the account service's memory between its mint and the delivery, so a
