@@ -21,7 +21,7 @@ The account service MUST accept a storefront connection's consent request only o
 
 ### Requirement: The account service serves seven named operations with defined retries and refusals
 
-The account service MUST serve, each as a `POST` under its private `/connections/` prefix, signed by the pinned connection service as the role `connection-service` and bound to the resource it names, and each answered signed by the consent signer: `consent_request` at `consents`, `consent_state` at `{connection}/state`, `grant` at `{connection}/grant`, `grant_state` at `{connection}/grant/{attempt}`, `acknowledge` at `{connection}/acknowledge`, `withdraw` at `{connection}/withdraw` and `payout_readiness` at `{connection}/payout-readiness`. `withdraw` MUST be `RECORDED` and every other operation `RERUN`, a repeat recognised from the domain record. Each body MUST have one form, and an undefined member MUST be refused `422 malformed_request`. The refusals MUST be: `422 malformed_request` for a detail, permission list, retained value or withdrawal cause outside what is admitted; `409 consent_mismatch`; `409 paid_connections_not_offered`; `429 consent_requests_limited` for pending requests at their cap; `503 consent_code_unavailable` for a pending code that can no longer be opened, until the request expires; `slow_down`; `409 grant_in_progress`, `503 issuance_unresolved` and `409 grant_exists`; `502 grant_refused` for a definitive refusal by the key provider; `410 consent_lapsed` for a first grant at or after the approval's end; `410 connection_withdrawn` for a grant after a withdrawal; the non-final `503 attempt_pending`; `503 delivery_unresolved`, non-final, for a report while a paid key is minted and no verified `sealed` or `acknowledged` status proves its delivery; `409 grant_missing`, final, for a report for a paid connection with no minted key; and `503 payout_readiness_unavailable`. These requirements state what the account service owes; an implementation is relied on only through its reviewed publication.
+The account service MUST serve, each as a `POST` under its private `/connections/` prefix, signed by the pinned connection service as the role `connection-service` and bound to the resource it names, and each answered signed by the consent signer: `consent_request` at `consents`, `consent_state` at `{connection}/state`, `grant` at `{connection}/grant`, `grant_state` at `{connection}/grant/{attempt}`, `acknowledge` at `{connection}/acknowledge`, `withdraw` at `{connection}/withdraw` and `payout_readiness` at `{connection}/payout-readiness`. `withdraw` MUST be `RECORDED` and every other operation `RERUN`, a repeat recognised from the domain record. Each body MUST have one form, the one the identity kit's published producer vectors fix, and an undefined member MUST be refused `422 malformed_request`. The refusals MUST be: `422 malformed_request` for a detail, permission list, retained value or withdrawal cause outside what is admitted; `409 consent_mismatch`; `409 paid_connections_not_offered`; `429 consent_requests_limited` for pending requests at their cap; `503 consent_code_unavailable` for a pending code that can no longer be opened, until the request expires; `slow_down`; `409 grant_in_progress`, `503 issuance_unresolved` and `409 grant_exists`; `502 grant_refused` for a definitive refusal by the key provider; `410 consent_lapsed` for a first grant at or after the approval's end; `410 grant_window_lapsed` for a first grant at or after the window's end while the approval holds; `410 connection_withdrawn` for a grant after the standing record has begun to end; `409 grant_closed` for a grant under a closed attempt or a connection closed to grants; `409 consent_not_approved`; `410 consent_request_lapsed`; `404 connection_not_found` for a connection the account service holds nothing for; the non-final `503 attempt_pending`; `503 delivery_unresolved`, non-final, for a report for an active paid connection whose delivery no verified `sealed` or `acknowledged` status proves; `409 grant_missing`, final, for a report for a paid connection definitely issued no key; and `503 payout_readiness_unavailable`. A refusal not given for an operation MUST be taken to prove nothing. These requirements state what the account service owes; an implementation is relied on only through its reviewed publication.
 
 #### Scenario: A report precedes proof of delivery
 
@@ -31,12 +31,26 @@ The account service MUST serve, each as a `POST` under its private `/connections
 #### Scenario: A report names a paid connection with no key
 
 - **WHEN** a report arrives for a paid connection for which no key was minted
-- **THEN** the account service answers `409 grant_missing` and changes nothing
+- **THEN** the account service answers `409 grant_missing`, records no acknowledgement and admits no later grant for the connection
+
+#### Scenario: A mint's outcome is unknown
+
+- **WHEN** a report arrives for an active paid connection whose mint outcome is unknown
+- **THEN** the account service answers `503 delivery_unresolved`, never `grant_missing`
 
 #### Scenario: The key provider refuses
 
 - **WHEN** the key provider definitively issues nothing for an attempt
 - **THEN** the account service answers `502 grant_refused`, and states the attempt's key `not_minted`
+
+### Requirement: The account service commits a consent request only within its bound
+
+The account service MUST create a consent only while the committing transaction's instant is no later than the request's `Market-Request-Origin` plus 600 seconds, and otherwise MUST refuse `410 consent_request_lapsed` and record nothing, an exact retry and a request already admitted included. It MUST keep the state of a consent it accepted readable and MUST NOT answer `connection_not_found` for it.
+
+#### Scenario: An admitted request commits late
+
+- **WHEN** a consent request admitted in time would commit more than 600 seconds after its origin
+- **THEN** the account service creates nothing and refuses it `410 consent_request_lapsed`
 
 ### Requirement: A pending consent answers its first user code again and issues no device code
 
@@ -111,7 +125,7 @@ The account service MUST accept from the connection service a withdrawal naming 
 
 ### Requirement: The account service mints a restricted paid grant once per attempt, bound to the exact grant
 
-The account service MUST record the connection service's attempt id before it calls its key provider, MUST mint at most once per attempt, and MUST mint only after the connection service's request and only while both the approval and the window hold, judging the window on its own clock as the earlier of the stated start and the request's arrival, plus 600 seconds, exclusive. The binding — the attempt, connection, approval, payee, permission digest, the storefront's complete principal, the client-key digest and the window's start and end — MUST equal the account service's own record of the grant or the request MUST be refused. It MUST answer without a secret, with the key's id once minted. A repeat under the same attempt MUST answer the attempt's record and mint nothing. While the provider's outcome is unknown it MUST answer the non-final `503 attempt_pending`, never a refusal or `not_minted`. Another attempt for the connection MUST be refused while an attempt is not proven to have issued nothing.
+The account service MUST record the connection service's attempt id before it calls its key provider, MUST mint at most once per attempt, and MUST mint only after the connection service's request and only while both the approval and the window hold, judging the window on its own clock as the earlier of the stated start and the request's arrival, plus 600 seconds, exclusive. The binding — the attempt, connection, approval, payee, permission digest, the storefront's complete principal, the client-key digest and the window's start and end — MUST equal the account service's own record of the grant or the request MUST be refused. It MUST answer without a secret, with the key's id once minted. A repeat under the same attempt MUST answer the attempt's record and mint nothing. While the provider's outcome is unknown it MUST answer the non-final `503 attempt_pending`, never a refusal or `not_minted`. Another attempt for the connection MUST be refused while an attempt is not proven to have issued nothing. A recorded attempt MUST answer its record; a first grant under an unrecorded attempt MUST be judged, after the consent's own checks, for a standing record that has begun to end, then the approval's end, then the window's, and `connection_withdrawn`, `consent_lapsed` and `grant_window_lapsed` MUST record the attempt closed with nothing minted in the refusing transaction. The account service MUST NOT make a call that could create a key once the standing record has begun to end or at or after either bound, the recovery of an unknown outcome included, and MUST revoke by exact id a key that a call yields after a withdrawal.
 
 #### Scenario: A lost mint request is repeated
 
@@ -121,7 +135,12 @@ The account service MUST record the connection service's attempt id before it ca
 #### Scenario: A mint is requested outside a bound
 
 - **WHEN** a mint is requested at or after the approval's end or the window's end
-- **THEN** the account service mints nothing
+- **THEN** the account service mints nothing, closes the attempt, and refuses it `410 consent_lapsed` or, while the approval holds, `410 grant_window_lapsed`
+
+#### Scenario: A refused first mint is repeated
+
+- **WHEN** a mint refused for a bound or a withdrawal is repeated
+- **THEN** the account service answers the same refusal and calls its key provider for nothing
 
 #### Scenario: Another attempt follows an uncertain one
 
@@ -168,12 +187,17 @@ The account service MUST deliver the key only in one signed request, as the role
 
 ### Requirement: A possibly delivered key is revoked only on authoritative evidence
 
-The account service MUST durably mark an attempt before its first send. It MUST revoke at once, by exact id, a key whose attempt carries no mark and will not be sent. For a marked attempt it MUST revoke only on the connection service's authenticated custody status `fenced` or `withdrawn` for the attempt's whole binding, or because the connection was withdrawn. It MUST learn `fenced` by asking the connection service to fence that exact attempt, in a request under the transfer signer naming the whole binding. Silence, elapsed time, a refusal, `awaiting`, `sealed`, or an answer that does not verify or whose binding differs MUST revoke nothing and MUST clear no hold on later issuance.
+The account service MUST durably mark an attempt before its first send. It MUST revoke at once, by exact id, a key whose attempt carries no mark and will not be sent. For a marked attempt it MUST revoke only on the connection service's authenticated custody status `fenced` or `withdrawn` for the attempt's whole binding, or because the connection was withdrawn. It MUST learn `fenced` by asking the connection service to fence that exact attempt, in a request under the transfer signer naming the whole binding. While a marked attempt has no verified `sealed`, `acknowledged`, `fenced` or `withdrawn` status, it MUST reconcile it by reading the signed status, at the latest when a report for it arrives, repeating at a bounded interval with backoff while the obligation stands; it MUST NOT fence while it may still send, and reading MUST mint nothing. A spent retry budget, silence, elapsed time, a refusal, `awaiting`, `sealed`, or an answer that does not verify or whose binding differs MUST revoke nothing and MUST clear no hold on later issuance.
 
 #### Scenario: The account service loses a delivery
 
 - **WHEN** the account service's memory of a sent secret is lost and the connection service answers the fence `fenced`
 - **THEN** the account service revokes the key by exact id until confirmed, mints none automatically, and mints another only after a new approval
+
+#### Scenario: A receipt is lost and a report arrives
+
+- **WHEN** a marked attempt's receipt was lost and a report arrives for it
+- **THEN** the account service reads the signed status, answers `503 delivery_unresolved` until it holds one, and records the repeated report once delivery is proven
 
 #### Scenario: The delivery had been sealed
 
@@ -187,7 +211,7 @@ The account service MUST durably mark an attempt before its first send. It MUST 
 
 ### Requirement: The account service orders acknowledgement reports against a withdrawal
 
-The account service MUST accept the connection service's report of an acknowledgement, naming the connection, the standing record, the details digest, the kind (`installed` or `verified`) and the instant recorded, for paid and introductions connections alike, and MUST answer `{recorded, standing}`: `recorded` the latest kind it has ever recorded for the connection, or null where it has recorded none, whatever the standing record's state, and `standing` that record as it is. It MUST order a report and a withdrawal in one transaction: where the standing record had begun to end it MUST record nothing new; where it records `verified` for a replacement it MUST begin the replaced connection's retirement in the same transaction. It MUST NOT end an introductions connection, or a paid one whose key may have been delivered, by a timer or for loss of contact with the connection service.
+The account service MUST accept the connection service's report of an acknowledgement, naming the connection, the standing record, the details digest, the kind (`installed` or `verified`) and the instant recorded, for paid and introductions connections alike, and MUST answer `{recorded, standing}`: `recorded` the furthest kind it has ever recorded for the connection, `installed` then `verified`, or null, and `standing` that record as it is. It MUST judge a report in one transaction, ordered against any withdrawal, after admission, the body, `connection_not_found` and `consent_mismatch`: first, a paid connection definitely issued no key, no attempt holding a key or an unknown outcome, MUST be answered `409 grant_missing` and closed to later grants in that transaction; otherwise, where the standing record has begun to end, it MUST answer what was already recorded and record nothing new; otherwise an active paid connection whose delivery is not proven MUST be answered `503 delivery_unresolved` with nothing recorded; otherwise it MUST record forward only. A report's answer MUST NOT be taken to confirm a revocation, close an attempt or discharge a cleanup. In that transaction, where it records `verified` for a replacement it MUST begin the replaced connection's retirement in the same transaction. It MUST NOT end an introductions connection, or a paid one whose key may have been delivered, by a timer or for loss of contact with the connection service.
 
 #### Scenario: A withdrawal comes before the report
 
@@ -198,6 +222,16 @@ The account service MUST accept the connection service's report of an acknowledg
 
 - **WHEN** a replacement's `verified` report is recorded
 - **THEN** the account service answers `verified`, keeps the replacement `active`, and moves the replaced connection to `revoking` with the cause `replaced`
+
+#### Scenario: A report arrives after an end with delivery unproven
+
+- **WHEN** a report arrives for a paid connection whose standing record has begun to end and whose delivery was never proven
+- **THEN** the account service answers what was already recorded with the ending standing record, and not `503 delivery_unresolved`
+
+#### Scenario: An earlier kind arrives late
+
+- **WHEN** an `installed` report arrives after `verified` was recorded
+- **THEN** the account service answers `verified` and changes nothing
 
 #### Scenario: A recorded report is repeated after an end
 

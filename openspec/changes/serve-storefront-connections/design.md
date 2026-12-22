@@ -159,7 +159,8 @@ and the common retry rule is unchanged. An exact retry while the first attempt r
 profile's `request_in_progress`. `503 attempt_pending` and `503 delivery_unresolved` are
 non-final: they mean ask again, and prove nothing.
 
-**The other request and answer bodies.** Each is exact: an undefined member is `422
+**The other request and answer bodies.** Their member layout is fixed by the identity kit's
+published vectors; D2 shows a delivery. Each is exact: an undefined member is `422
 malformed_request`. `standing` is `{id, state, cause}` as in the state read.
 
 | Operation | Request body | Answer |
@@ -189,18 +190,39 @@ malformed_request`. `standing` is `{id, state, cause}` as in the state read.
 | Another attempt while one is outstanding, uncertain, or once a key exists | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` |
 | The key provider definitively issues nothing | `502 grant_refused` |
 | A first grant at or after the approval's end | `410 consent_lapsed` |
-| A grant after a withdrawal | `410 connection_withdrawn` |
+| A first grant at or after the window's end, the approval still holding | `410 grant_window_lapsed` |
+| A grant after the standing record has begun to end | `410 connection_withdrawn` |
+| A grant under an attempt already closed, or for a connection closed to grants | `409 grant_closed` |
+| A grant on a consent not approved | `409 consent_not_approved` |
+| A new consent request committing more than 600 seconds after its origin | `410 consent_request_lapsed` |
+| A connection the account service holds nothing for | `404 connection_not_found` |
 | An unknown mint outcome | `503 attempt_pending`, not final |
-| A report while a paid key's delivery is not yet proven | `503 delivery_unresolved`, not final |
-| A report for a paid connection with no minted key | `409 grant_missing` |
+| A report for an active paid connection whose delivery is not yet proven | `503 delivery_unresolved`, not final |
+| A report for a paid connection definitely issued no key | `409 grant_missing` |
 | Readiness that cannot be relayed | `503 payout_readiness_unavailable` |
 
-`503 delivery_unresolved` is the answer while a key is minted and the account service holds no
-verified `sealed` or `acknowledged` status for it. None of these closes an attempt: a failed one
-is still closed only on the key state (D2). `grant_missing` is final: the report ends and nothing
-else changes. Toward the storefront this service answers `consent_requests_limited` as `429
-starts_limited`, and `consent_code_unavailable` or `payout_readiness_unavailable` as `503
+`503 delivery_unresolved` is non-final (D17). A refusal this table and the profile do not give
+for an operation proves nothing, and an attempt is still closed only on the key state (D2).
+`grant_missing` is final (D17). Toward the storefront this service answers
+`consent_requests_limited` as `429 starts_limited`, and `consent_code_unavailable` or `payout_readiness_unavailable` as `503
 storefront_connection_unavailable`, an earlier device code standing.
+
+**A consent request commits only in time.** The account service creates a consent only while
+the committing transaction's instant is no later than the request's `Market-Request-Origin`
+plus 600 seconds, and otherwise refuses `410 consent_request_lapsed` and records nothing. The
+bound is on the origin, which every re-signing of an exact retry keeps, so it covers a request
+already admitted. This service sends one consent request per connection, under one request id
+and origin, and repeats only that; a start repeated after the bound, with no consent committed,
+is answered `503 storefront_connection_unavailable`, and connecting takes a new start. A
+consent the account service has accepted stays readable: it is never answered `connection_not_found`.
+
+**What `connection_not_found` shows.** By itself, nothing. It shows that there is no standing
+record only as a verified, signed answer to a state read, where this service has never held any
+answer showing that the account service holds the connection (a consent answer, a state, a
+record or an attempt), and the read was made after the consent request can no longer commit:
+its origin plus 600 seconds, later by this service's configured clock tolerance. It never
+negates a standing record, a mint or an unresolved attempt already known, and on any other
+operation, or otherwise, it is silence.
 
 **The typed details.** The request carries exactly this and no account:
 
@@ -360,6 +382,18 @@ attempt's original one and never moves.
    key id, a definitive refusal, or `503 attempt_pending`. Another attempt is refused `409
    grant_in_progress` while one is outstanding, `503 issuance_unresolved` while one is
    uncertain and `409 grant_exists` once a key exists. No repeat mints.
+
+   **Order and closing.** A recorded attempt answers its record. A first grant under an
+   attempt not recorded is judged, after the consent's own checks, for a standing record that
+   has begun to end, then the approval's end, then the window's. `connection_withdrawn`,
+   `consent_lapsed` and `grant_window_lapsed` record the attempt as closed with nothing minted
+   in the refusing transaction, so a repeat answers the same refusal and never reaches the key
+   provider. The account service makes no call that could create a key once the standing record
+   has begun to end, or at or after either bound, the recovery of an unknown outcome included;
+   both bounds are judged immediately before the one call, and a key that call yields after a
+   withdrawal is revoked by exact id. Neither bound moves, and no refusal creates authority to
+   replace.
+
 2. **The delivery.** The account service sends the key in one signed request, as
    `connection-delivery` under the transfer signer, only to this service's one preconfigured
    endpoint, over an authenticated, encrypted channel whose certificate it verifies first,
@@ -374,6 +408,20 @@ attempt's original one and never moves.
    later message, mint answer or key-state answer naming another id is a mismatch and changes
    nothing, and a refused message establishes no id. Taking an id moves no deadline and mints
    nothing.
+
+   A delivery's body nests `recipient` and `window` as the status form does, with the secret
+   beside the binding:
+
+```json
+{"attempt": "ga_7Q2M…", "connection": "sc_3M7QK2W9DZ5H8RTBXJ4NCVP6YA",
+ "approval": "ap_5K1D…", "payee": "7f3c2b9e-4d1a-4c8e-9a52-3e8b6d0f1a77",
+ "permissions_digest": "iSGxSNo_ESaBqwrtF929yshCT5zJqI1Vn3F6zQvAGV8",
+ "recipient": {"principal": "ed25519:<43 characters>",
+               "client_key_digest": "iD2nlmYt9ULEK0Z02QxDpcjNZ0cNYayzxkIdFfp3uG0"},
+ "window": {"starts_at": "2026-12-22T10:00:00Z", "ends_at": "2026-12-22T10:10:00Z"},
+ "key_id": "key_01JF…", "secret": "<the key>"}
+```
+
 3. **The custody status.** The receipt, the status read and the fence's answer have one form:
 
 ```json
@@ -425,7 +473,12 @@ sealed   -> acknowledged | withdrawn   withdrawn: the copy was destroyed without
    it revokes only on this service's authenticated `fenced` or `withdrawn` for that binding, or
    because the connection was withdrawn. Silence, `awaiting`, `sealed`, an unverifiable answer
    and elapsed time revoke nothing and clear no hold. It learns `fenced` by asking for the
-   fence, so a lost delivery is settled as soon as this service answers. A `sealed` attempt past
+   fence, so a lost delivery is settled as soon as this service answers. While a marked attempt
+   has no verified `sealed`, `acknowledged`, `fenced` or `withdrawn` status, the account service
+   reconciles it by reading the signed status, at the latest when a report for it arrives, and
+   repeats at a bounded interval with backoff for as long as the obligation stands. It reads and
+   does not fence while it may still send, since a fence refuses a delivery in flight. Reading
+   mints nothing; a spent retry budget or silence clears nothing. A `sealed` attempt past
    the window is still this service's to settle: its lapse (D8) makes it `withdrawn`.
 7. **The one resend.** The exact repeat of a delivery is answered its recorded receipt. Where it
    is answered `exact_retry_outcome_unknown`, the account service reads the status, and only on
@@ -537,7 +590,7 @@ registry: signed requests, admitted only to issuance, its withdrawal and the exa
 for write-scoped keys, and for keys that principal issued. The service keeps the caller rules of
 issuance recovery: each issuance id is bound to one verified registry authority, its origin and
 its credential, stated as that publication states it; a lost reply is resolved only under the
-same issuance id while consent holds, and by withdrawal once it lapses; a receipt is never
+same issuance id, and by withdrawal once the approval lapses (D8 bounds every send); a receipt is never
 delivered, and its key is revoked by exact id before another attempt; no call falls back to the
 manual route.
 
@@ -867,6 +920,17 @@ design consumes.
   connection's one row, so one wins and the account service is told that one (D17).
 - **Restarts.** Every state is durable before the reply that depends on it, so a restart
   between an issuer's answer and the storefront's poll resumes from the recorded attempts.
+- **Every create-capable send is gated.** A registry issuance, new or repeated, and a mint
+  request are sent only while the approval and the window hold, the service is on, and a fresh
+  verified state read shows the standing record `active`. Otherwise an unknown outcome is
+  resolved by withdrawal and revocation alone. A withdrawal can still land while a call is in
+  flight, and the key it yields is revoked.
+- **A grant that cannot succeed ends the connection at once.** `grant_refused`,
+  `consent_lapsed`, `grant_window_lapsed` and `paid_connections_not_offered` at a grant end it
+  with no further attempt: every other key is revoked and the withdrawal's cause is `failed`.
+  Polls answer `503 issuance_unresolved` until the revocations are confirmed, then
+  `expired_token`. A seller's withdrawal before delivery ends it with polls answering
+  `access_denied` once confirmed.
 
 A routine technical decision under the owner's delegation, a consequence of
 `adversarial-design.md`'s "A retry is the same request" and "An unknown outcome is neither
@@ -899,7 +963,7 @@ window by design review 07 F3: no custody is extended.
   `verified`: it is denied, expired, ended `install_unconfirmed`, disconnected, withdrawn or
   itself replaced, each counted only once its own revocations are confirmed; while the
   replacement is `revoking` or `issuance_uncertain`, is `installed` and has none of these
-  ends, or has a `verified` report not yet answered, the hold stands, and a seller frees it by disconnecting the replacement. None of this
+  ends, or has a `verified` report not yet answered, the hold stands. A seller frees it by disconnecting the replacement, once its revocations are confirmed and no `verified` report is outstanding. None of this
   revokes the predecessor: it keeps its keys (design review 20 F2). Only the account service's
   record of the replacement's `verified` acknowledgement, shown as D17 states, retires the
   replaced connection: `revoking`, each key revoked by exact id, then `replaced` once every
@@ -965,7 +1029,7 @@ principal, client-key digest, window) refused, an unknown attempt, a delivery fr
 signer or under another role, a lost mint request, a delivery and a fence that arrive before the mint answer, each
 giving the key id once, a later message naming another id refused, a crashed first delivery attempt repeated only after the custody read
 confirms `awaiting`, a fence winning over a late delivery and losing to a sealed one, a repeated
-fence, a fence naming another binding, both states' reads, a report repeated after an end, and a start answer whose verification
+fence, a fence naming another binding, both states' reads, a report repeated after an end, each step of a report's order, a late or withdrawn first grant and its repeat, a consent request past its commit bound, a lost receipt reconciled by a status read, and a start answer whose verification
 URI differs from the document's, refused. The consent, grant, delivery, fence and status forms
 have one definition, the identity kit's (D1, D16): the service's schema refers to it and its
 tests replay the kit's delivery vectors rather than state them again. Every value is synthetic.
@@ -1031,7 +1095,7 @@ Provisional, for planning and review to confirm:
   answer followed by the replacement's withdrawal still retiring it once, a withdrawal ordered
   before that report leaving the predecessor working, both for paid and introductions, an unanswered report repeated and
   nothing ended by it, a failed attempt closed only on `revoked` for its exact key id or
-  `not_minted`, and a switched-off service refusing each new effect while serving each ending
+  `not_minted`, a start counted never approved only on authoritative evidence, a grant that cannot succeed ending its connection, no create-capable send outside its gate, and a switched-off service refusing each new effect while serving each ending
   one.
 - **Contract:** the producer vectors replayed against the served service (D13), and the consent
   and paid-grant vectors, the fingerprint and digest vectors among them, replayed by the identity
@@ -1076,16 +1140,30 @@ fact from silence.
 - **The report.** Once a first or later acknowledgement is recorded, this service sends
   `acknowledge` with the connection, the standing record, the details digest, the kind
   (`installed` or `verified`) and the instant recorded, for paid and introductions connections
-  alike. It is answered `{recorded, standing}`: `recorded` is the latest kind the account
-  service has ever recorded for the connection, or null where it has recorded none, whatever
-  the standing; `standing` is the standing record now. Once the standing record has begun to
-  end, nothing new is recorded. The report is durable: the recovery duty repeats it until it has
-  a signed, final answer. `503 delivery_unresolved` is not final.
+  alike. It is answered `{recorded, standing}`, `standing` being the standing record now and
+  `recorded` the furthest kind ever recorded, `installed` then `verified`, or null. The report
+  is durable: the recovery duty repeats it, with backoff, until it has a signed, final answer.
+- **The order a report is judged in.** In one transaction, ordered against any withdrawal,
+  after admission, the body, `connection_not_found` and `consent_mismatch`:
+  1. A paid connection definitely issued no key, no attempt holding a key, revoked or live, or
+     an unknown outcome: `409 grant_missing`, final. The same transaction closes the connection
+     to later grants, so none is issued afterwards. An unknown outcome is not this case.
+  2. Otherwise a standing record that has begun to end: `{recorded, standing}` with what was
+     already recorded, nothing new.
+  3. Otherwise an active paid connection whose delivery is not proven: `503
+     delivery_unresolved`, non-final, nothing recorded.
+  4. Otherwise it records forward only; a late `installed` after `verified` changes nothing.
+- **What an answer does not show.** A report's answer shows the acknowledgement's record alone:
+  it confirms no revocation, closes no attempt and discharges no cleanup. A withdrawal or
+  revocation still owed stays owed, on each side, until confirmed.
 - **The end.** A failure, a lapse, an expiry or a disconnect of a connection that has a
   standing record is sent as the withdrawal with its cause (D1), repeated in the same way until
   answered: `lapsed` where the window passed without a first acknowledgement, `disconnected` for
   the storefront's disconnect, and `failed` for every other failure or expiry. A start that was
-  never approved has no standing record, and nothing is sent for it.
+  never approved has no standing record, and nothing is sent for it. This service counts a start
+  as never approved only on a verified state read showing no standing record with the approval
+  `denied` or `expired`, or on `connection_not_found` under D1's conditions. Until then it keeps
+  reading, and a standing record that appears is withdrawn as `failed`.
 - **No lapse from loss of contact.** The account service ends an unacknowledged connection only
   on this service's stated end, this service's `withdrawn` or `fenced` status (D2), or a
   withdrawal. It never ends an introductions connection, or a paid one whose key may have been
