@@ -104,6 +104,10 @@ def verify_api_key(db: Session, raw: str) -> ApiKey | None:
 # FastAPI dependencies
 # ---------------------------------------------------------------------------
 
+#: The name the served OpenAPI gives the bearer scheme of the administrator key.
+ADMIN_BEARER_SCHEME = "AdminBearer"
+
+
 def require_admin_api_key(request: Request) -> None:
     """Dependency for /admin/* routes. 401s when ``REGISTRY_ADMIN_API_KEY``
     isn't set on the server, OR when the request's

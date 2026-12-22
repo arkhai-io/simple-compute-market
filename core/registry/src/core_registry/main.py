@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from core_registry.api import admission
 from core_registry.api.admin_routes import make_time_router
-from core_registry.api.api_key_auth import seed_bootstrap_key
+from core_registry.api.api_key_auth import ADMIN_BEARER_SCHEME, seed_bootstrap_key
 from core_registry.api.key_issuance_routes import router as key_issuance_router
 from core_registry.api.rfq_routes import rfq_refusal_response
 from core_registry.api.routes import router
@@ -234,6 +234,11 @@ def _custom_openapi():
         version=api.version,
         routes=api.routes,
     )
+    # The administrator key's dependency reads its header itself, so the routes
+    # declaring its bearer requirement name a scheme defined here.
+    schema.setdefault("components", {}).setdefault("securitySchemes", {})[
+        ADMIN_BEARER_SCHEME
+    ] = {"type": "http", "scheme": "bearer"}
     # Inject gateway path prefix as the OpenAPI server URL so Swagger UI
     # generates correct curl examples. The FastAPI app root_path above drives
     # the docs page's OpenAPI URL; this servers block drives "try it out".

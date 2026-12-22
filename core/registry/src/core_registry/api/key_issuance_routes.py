@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import bound_signer
-from core_registry.api.api_key_auth import require_admin_api_key
+from core_registry.api.api_key_auth import ADMIN_BEARER_SCHEME, require_admin_api_key
 from core_registry.db.database import get_issuance_db
 from core_registry.key_issuance import (
     IssuedKey,
@@ -44,6 +44,11 @@ from core_registry.key_issuance import (
 
 ISSUANCE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
 AUTHORITY_HEADER = "Expected-Registry-Authority"
+
+#: An instant in the marketplace's canonical text, as ``format_utc_instant``
+#: writes it: ISO 8601 in UTC, suffixed ``Z``.
+INSTANT_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?Z$"
+Instant = Annotated[str, StringConstraints(pattern=INSTANT_PATTERN)]
 
 IssuanceId = Annotated[
     str,
@@ -76,7 +81,9 @@ class ApiKeyIssuanceRequest(BaseModel):
 
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
-    ]
+    ] = Field(
+        description="Surrounding whitespace is stripped before the length is judged"
+    )
     scope: Literal["read", "write"]
 
 
@@ -89,8 +96,8 @@ class IssuedApiKey(BaseModel):
     id: int
     name: str
     scope: Literal["read", "write"]
-    created_at: str
-    revoked_at: Optional[str]
+    created_at: Instant
+    revoked_at: Optional[Instant]
     key: str = Field(description="The key's secret, returned once: store it now")
 
 
@@ -103,8 +110,8 @@ class ApiKeyIssuanceReceipt(BaseModel):
     id: int
     name: str
     scope: Literal["read", "write"]
-    created_at: str
-    revoked_at: Optional[str]
+    created_at: Instant
+    revoked_at: Optional[Instant]
 
 
 class WithdrawnKey(BaseModel):
@@ -114,8 +121,8 @@ class WithdrawnKey(BaseModel):
     id: int
     name: str
     scope: Literal["read", "write"]
-    created_at: str
-    revoked_at: Optional[str]
+    created_at: Instant
+    revoked_at: Optional[Instant]
 
 
 class ApiKeyIssuanceWithdrawal(BaseModel):
@@ -124,18 +131,33 @@ class ApiKeyIssuanceWithdrawal(BaseModel):
 
     registry_authority: str
     issuance_id: str
-    withdrawn_at: str
+    withdrawn_at: Instant
     key: Optional[WithdrawnKey]
 
 
 class IssuanceRefusal(BaseModel):
-    """A refusal naming the issuance id: ``issuance_conflict`` and
-    ``issuance_withdrawn`` final, ``issuance_busy`` an uncertain outcome the
-    caller resolves only by repeating the same request under the same id."""
+    """A final refusal naming the issuance id: the id minted a key with another
+    name or scope, or was withdrawn with no key. Nothing was written."""
 
-    code: Literal["issuance_conflict", "issuance_withdrawn", "issuance_busy"]
+    code: Literal["issuance_conflict", "issuance_withdrawn"]
     detail: str
     issuance_id: str
+
+
+class IssuanceBusy(BaseModel):
+    """``issuance_busy``: the request waited too long for another's lock and
+    wrote nothing, an uncertain outcome its caller resolves only by repeating
+    the same request under the same issuance id."""
+
+    code: Literal["issuance_busy"]
+    detail: str
+    issuance_id: str
+
+
+class HttpRefusal(BaseModel):
+    """A refusal saying only why, in ``detail``."""
+
+    detail: str
 
 
 class AuthorityMismatch(BaseModel):
@@ -191,7 +213,16 @@ def _key_fields(key: IssuedKey) -> dict:
     }
 
 
+#: What a route behind the administrator key declares of it: the dependency
+#: reads the header itself, so the OpenAPI learns of neither from it.
+ADMIN_SECURITY = {"security": [{ADMIN_BEARER_SCHEME: []}]}
+UNAUTHORIZED = {
+    "model": HttpRefusal,
+    "description": "No administrator bearer key, or a wrong one",
+}
+
 REFUSALS = {
+    401: UNAUTHORIZED,
     409: {
         "model": IssuanceRefusal,
         "description": "`issuance_conflict` or `issuance_withdrawn`; nothing was written",
@@ -201,7 +232,7 @@ REFUSALS = {
         "description": "Meant for another registry; nothing was read or written",
     },
     503: {
-        "model": IssuanceRefusal,
+        "model": IssuanceBusy,
         "description": "`issuance_busy`: an uncertain outcome, repeated as the same request under the same id",
         "headers": {
             "Retry-After": {
@@ -230,6 +261,7 @@ router = APIRouter(
         },
         **REFUSALS,
     },
+    openapi_extra=ADMIN_SECURITY,
 )
 def issue_api_key(
     issuance_id: IssuanceId,
@@ -268,7 +300,8 @@ def issue_api_key(
 @router.delete(
     "/{issuance_id}",
     response_model=ApiKeyIssuanceWithdrawal,
-    responses={412: REFUSALS[412], 503: REFUSALS[503]},
+    responses={status: REFUSALS[status] for status in (401, 412, 503)},
+    openapi_extra=ADMIN_SECURITY,
 )
 def withdraw_api_key_issuance(
     issuance_id: IssuanceId,

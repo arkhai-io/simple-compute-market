@@ -1,0 +1,747 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Registry API key issuance",
+    "version": "1"
+  },
+  "paths": {
+    "/admin/api-keys/issuances/{issuance_id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Issue Api Key",
+        "description": "Mint a key under ``issuance_id`` (201, with its secret), or answer the key\nan earlier request under it minted with the same name and scope (200, its\nreceipt, with no secret).",
+        "operationId": "issue_api_key_admin_api_keys_issuances__issuance_id__put",
+        "parameters": [
+          {
+            "name": "issuance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "description": "The caller's name for the issuance, compared exactly. Every holder of the administrator key shares one namespace of issuance ids, so a caller's ids are unguessable and its own.",
+              "title": "Issuance Id"
+            },
+            "description": "The caller's name for the issuance, compared exactly. Every holder of the administrator key shares one namespace of issuance ids, so a caller's ids are unguessable and its own."
+          },
+          {
+            "name": "Expected-Registry-Authority",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The authority principal, `<scheme>:<identifier>`, of the registry the request is meant for, as its signed descriptor names it.",
+              "title": "Expected-Registry-Authority"
+            },
+            "description": "The authority principal, `<scheme>:<identifier>`, of the registry the request is meant for, as its signed descriptor names it."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyIssuanceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedApiKey"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "A repeat: the key the issuance id minted, with no secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyIssuanceReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No administrator bearer key, or a wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`issuance_conflict` or `issuance_withdrawn`; nothing was written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceRefusal"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Meant for another registry; nothing was read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorityMismatch"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`issuance_busy`: an uncertain outcome, repeated as the same request under the same id",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceBusy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Withdraw Api Key Issuance",
+        "description": "Withdraw ``issuance_id`` without minting or revoking: report the key it\nminted, left as it is, or close the id so nothing mints under it.",
+        "operationId": "withdraw_api_key_issuance_admin_api_keys_issuances__issuance_id__delete",
+        "parameters": [
+          {
+            "name": "issuance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+              "description": "The caller's name for the issuance, compared exactly. Every holder of the administrator key shares one namespace of issuance ids, so a caller's ids are unguessable and its own.",
+              "title": "Issuance Id"
+            },
+            "description": "The caller's name for the issuance, compared exactly. Every holder of the administrator key shares one namespace of issuance ids, so a caller's ids are unguessable and its own."
+          },
+          {
+            "name": "Expected-Registry-Authority",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The authority principal, `<scheme>:<identifier>`, of the registry the request is meant for, as its signed descriptor names it.",
+              "title": "Expected-Registry-Authority"
+            },
+            "description": "The authority principal, `<scheme>:<identifier>`, of the registry the request is meant for, as its signed descriptor names it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyIssuanceWithdrawal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No administrator bearer key, or a wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpRefusal"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Meant for another registry; nothing was read or written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorityMismatch"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`issuance_busy`: an uncertain outcome, repeated as the same request under the same id",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuanceBusy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ]
+      }
+    },
+    "/admin/api-keys/{key_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke",
+        "description": "Revoke exactly this key, keeping its first revocation time: 204 for a key that exists, revoked now or before; 404 for an unknown id.",
+        "operationId": "revoke_admin_api_keys__key_id__delete",
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Key Id"
+            }
+          },
+          {
+            "name": "Expected-Registry-Authority",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional: the authority principal, `<scheme>:<identifier>`, of the registry the revocation is meant for; another registry's is refused 412 before any effect.",
+              "title": "Expected-Registry-Authority"
+            },
+            "description": "Optional: the authority principal, `<scheme>:<identifier>`, of the registry the revocation is meant for; another registry's is refused 412 before any effect."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "No administrator bearer key, or a wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No key has this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpRefusal"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Meant for another registry; nothing was revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorityMismatch"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`revocation_busy`: an uncertain outcome, repeated as the same revocation",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "Seconds to wait"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevocationBusy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiKeyIssuanceReceipt": {
+        "properties": {
+          "registry_authority": {
+            "type": "string",
+            "title": "Registry Authority"
+          },
+          "issuance_id": {
+            "type": "string",
+            "title": "Issuance Id"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Scope"
+          },
+          "created_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$",
+            "title": "Created At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registry_authority",
+          "issuance_id",
+          "id",
+          "name",
+          "scope",
+          "created_at",
+          "revoked_at"
+        ],
+        "title": "ApiKeyIssuanceReceipt",
+        "description": "The answer to a repeat of an issuance: the key it minted, by its exact\nid, with its current revocation time. It has no field for a secret."
+      },
+      "ApiKeyIssuanceRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Surrounding whitespace is stripped before the length is judged"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Scope"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "scope"
+        ],
+        "title": "ApiKeyIssuanceRequest",
+        "description": "An issuance's input: no field defaults, and none but these is admitted, so\na repeat's input hides nothing the registry did not compare."
+      },
+      "ApiKeyIssuanceWithdrawal": {
+        "properties": {
+          "registry_authority": {
+            "type": "string",
+            "title": "Registry Authority"
+          },
+          "issuance_id": {
+            "type": "string",
+            "title": "Issuance Id"
+          },
+          "withdrawn_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$",
+            "title": "Withdrawn At"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WithdrawnKey"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "registry_authority",
+          "issuance_id",
+          "withdrawn_at",
+          "key"
+        ],
+        "title": "ApiKeyIssuanceWithdrawal",
+        "description": "A withdrawn issuance id: when it was first withdrawn, and the key it\nminted, or ``null`` when it minted none and never will."
+      },
+      "AuthorityMismatch": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "authority_mismatch",
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "registry_authority": {
+            "type": "string",
+            "title": "Registry Authority"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail",
+          "registry_authority"
+        ],
+        "title": "AuthorityMismatch",
+        "description": "A request meant for another registry, refused before any effect, naming\nthe answering registry's own authority principal."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HttpRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "HttpRefusal",
+        "description": "A refusal saying only why, in ``detail``."
+      },
+      "IssuanceBusy": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "issuance_busy",
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "issuance_id": {
+            "type": "string",
+            "title": "Issuance Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail",
+          "issuance_id"
+        ],
+        "title": "IssuanceBusy",
+        "description": "``issuance_busy``: the request waited too long for another's lock and\nwrote nothing, an uncertain outcome its caller resolves only by repeating\nthe same request under the same issuance id."
+      },
+      "IssuanceRefusal": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "issuance_conflict",
+              "issuance_withdrawn"
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "issuance_id": {
+            "type": "string",
+            "title": "Issuance Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail",
+          "issuance_id"
+        ],
+        "title": "IssuanceRefusal",
+        "description": "A final refusal naming the issuance id: the id minted a key with another\nname or scope, or was withdrawn with no key. Nothing was written."
+      },
+      "IssuedApiKey": {
+        "properties": {
+          "registry_authority": {
+            "type": "string",
+            "title": "Registry Authority"
+          },
+          "issuance_id": {
+            "type": "string",
+            "title": "Issuance Id"
+          },
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Scope"
+          },
+          "created_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$",
+            "title": "Created At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "The key's secret, returned once: store it now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registry_authority",
+          "issuance_id",
+          "id",
+          "name",
+          "scope",
+          "created_at",
+          "revoked_at",
+          "key"
+        ],
+        "title": "IssuedApiKey",
+        "description": "The answer to the request that minted the key, the only one carrying its\nsecret, ``key``: the registry keeps only its hash."
+      },
+      "RevocationBusy": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "revocation_busy",
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "key_id": {
+            "type": "integer",
+            "title": "Key Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail",
+          "key_id"
+        ],
+        "title": "RevocationBusy",
+        "description": "``revocation_busy``: the revocation waited too long for another's lock\nand changed nothing, an uncertain outcome its caller resolves by repeating\nthe same revocation."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WithdrawnKey": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Scope"
+          },
+          "created_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$",
+            "title": "Created At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{6})?Z$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "scope",
+          "created_at",
+          "revoked_at"
+        ],
+        "title": "WithdrawnKey",
+        "description": "The key a withdrawn issuance minted, as minted, with its current\nrevocation time."
+      }
+    },
+    "securitySchemes": {
+      "AdminBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

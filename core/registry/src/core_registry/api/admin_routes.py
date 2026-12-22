@@ -24,8 +24,11 @@ from sqlalchemy.orm import Session
 
 from core_registry.api.api_key_auth import mint_api_key, require_admin_api_key
 from core_registry.api.key_issuance_routes import (
+    ADMIN_SECURITY,
     AUTHORITY_HEADER,
+    UNAUTHORIZED,
     AuthorityMismatch,
+    HttpRefusal,
     key_issuance,
     refusal,
 )
@@ -111,8 +114,13 @@ class RevocationBusy(BaseModel):
     "/{key_id}",
     status_code=204,
     response_model=None,
+    description=(
+        "Revoke exactly this key, keeping its first revocation time: 204 for a key that "
+        "exists, revoked now or before; 404 for an unknown id."
+    ),
     responses={
-        404: {"description": "No key has this id"},
+        401: UNAUTHORIZED,
+        404: {"model": HttpRefusal, "description": "No key has this id"},
         412: {"model": AuthorityMismatch, "description": "Meant for another registry; nothing was revoked"},
         503: {
             "model": RevocationBusy,
@@ -120,6 +128,7 @@ class RevocationBusy(BaseModel):
             "headers": {"Retry-After": {"schema": {"type": "integer"}, "description": "Seconds to wait"}},
         },
     },
+    openapi_extra=ADMIN_SECURITY,
 )
 def revoke(
     key_id: int,
