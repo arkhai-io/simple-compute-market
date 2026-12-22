@@ -152,8 +152,12 @@ are those the kit's servicing calls already class so (`_transient`, `seller.py`)
 **The repeat is paced and bounded.** The preparation repeats the identical request, its instant and
 expected fee unchanged, only after a lost answer, a `5xx`, a `429` or `409 acceptance_not_reached`.
 It pauses between attempts, measures the bound on the monotonic clock, starts no attempt more than
-5 seconds after the first failure, and never sends once the request's own `expires` has passed. Any
-other temporary cause is answered at once.
+5 seconds after the first failure, and never sends at or after the request's own `expires`. While
+the answers stay ones it repeats on, it makes a last identical attempt at the bound: a pause that
+would run past the bound is cut to end on it. Without that attempt the difference covered would be
+the bound less one pause. A test on a controlled clock proves a difference just under 5 seconds is
+admitted. Any other temporary cause is answered at once. The attempt at the bound was settled on
+design review 90 F4, by the owner, relayed by the coordinator (workflow log seq 228).
 
 The bound is also the difference between clocks that SCM covers. The provider requires `at <= now`
 on its own clock and is asked for no leeway, so the party that depends on the two agreeing waits the
@@ -416,10 +420,15 @@ into a unified evidence store.
   hash no mandate has, under the storefront's credential, and passes that step only on the exact
   `404 quote_not_found`. A missing route, a general `404`, any other answer or an unreadable one
   fails the check, naming the quote read. With `fee_quotes = false` the probe is reported as not
-  applicable. The lanes and the charts' Helm test stay mandatory, so an upgraded storefront deployed
+  applicable. For a quoting provider it also makes D21's authenticated limit read, under the same
+  credential and needing no `fees:read`, passes that step only on a `200` whose `maxTermSeconds` is
+  a positive integer, and names the limit read when it fails; a storefront that cannot read the limit
+  publishes no paid option, so a check that passed it would mislead. With `fee_quotes = false` the
+  limit read too is not applicable. The lanes and the charts' Helm test stay mandatory, so an upgraded storefront deployed
   before Payments serves quotes fails them. Settled on design review 60 F6, by the owner, relayed by
   the coordinator (workflow log seq 154); rejected: reporting the probe without changing the result
-  (a storefront that can take no paid booking would pass its deployment test).
+  (a storefront that can take no paid booking would pass its deployment test). The limit read joined
+  the check on design review 90 F2, by the owner, relayed by the coordinator (workflow log seq 222).
   The operator handbook states the upgrade steps sellers and buyers are shown, and the Migration
   Plan's matrix: across a rate step an older storefront's and an older buyer's new checkouts are
   refused until they are upgraded or their `fee_bps` moves to the new rate, and older buyers are
@@ -534,6 +543,12 @@ Design review 80 and its triage land in round 2: D1's classes and paced repeat r
 preparation and change what sections 9 and 15 plan for a missing quote route, and D21 adds the limit
 read and a mechanism-neutral option refusal in `kit/settlement-runtime` and the API-credit
 storefront's publication.
+
+Design review 90 and its triage land in round 2 as well: D1's last attempt at the bound joins
+section 3's rework; D21's unknown classification and its report join the option refusal and the
+three storefronts' publication, with the `storefront-publication` scenarios; D6's limit read joins
+the payments check, its command tests and the payments-lane double's limit route, which each lane's
+check needs before its first scenario.
 
 Changed by the owner on planning's return. In the cut first chosen, round 1 retired the configured
 fee against the provisional port. Its validation could not pass, because every paid scenario in the
@@ -867,13 +882,38 @@ approval_validity_max_seconds = 604800
 
 - **Where.** The publication step obtains the limit and passes it to the payments kit, which checks it
   as it builds an option, once and recurring alike; readiness stays pure and contacts no service. An
-  over-long option raises one mechanism-neutral option refusal carrying its reason code,
-  `approval_term_exceeds_provider_limit`, which the shared step (`ClausePublication`, its once and
+  option that cannot be published raises one mechanism-neutral option refusal, carrying its reason
+  code and whether the mechanism is ruled out (`approval_term_exceeds_provider_limit`) or unknown
+  (`approval_term_limit_unavailable`), which the shared step (`ClausePublication`, its once and
   recurring paths) and the API-credit storefront's composition each catch: that option alone is
   refused and reported, and every other option still publishes.
-- **A limit that cannot be had** — unreachable, refused, malformed or unverifiable — publishes no new
-  option of that provider. An existing listing stays under the steady-state and acceptance rules it
-  had: a failed read never withdraws it.
+- **A limit that cannot be had** — unreachable, refused, a missing route, malformed or
+  unverifiable — leaves the payments mechanism *unknown* to that publication, as an unreachable
+  dependency does, and `storefront-publication`'s rules for an unknown mechanism apply. No option of
+  that provider is derived, and:
+
+  | Case | Outcome |
+  |---|---|
+  | open VM or bare-metal listing with nothing else to publish | held on its last-published terms |
+  | new VM or bare-metal candidate with nothing else to publish | no listing until a read succeeds |
+  | VM or bare-metal listing with another mechanism's option | published with the other options; the payments option returns on the first cycle that reads the limit |
+  | API-credit seed | waits, whatever other mechanisms it uses |
+  | API-credit create with nothing else to publish | `503` naming payments, retryable |
+  | API-credit create with another mechanism's option | created without the payments option, which that listing's options then stay without |
+
+  A failed read is never read as a configuration failure, so it closes no listing. A limit that was
+  read and refuses a term is one: that option is ruled out by configuration, and a listing left with
+  nothing closes, as for any configuration blocker. The storefront keeps no earlier limit or option.
+
+  A permanent failure, such as a refused credential or a missing route, does not clear itself, and it
+  holds a payments-only listing open while acceptance refuses its bookings. So each failed read is
+  reported to the operator: the publication report and the storefront's log name the mechanism, the
+  reason code `approval_term_limit_unavailable` and which kind of failure it was, with no
+  credential, and `check-payments` fails on it (D6). Settled on design review 90 F1, by the owner,
+  relayed by the coordinator (workflow log seq 219). Rejected: holding the whole listing on any
+  failed read (the other mechanisms' prices and terms stop refreshing during a payments outage);
+  republishing a remembered payments option (new stored state, and an option the storefront could not
+  rebuild).
 - **What it measures.** The approval term alone, `window` or `approval_window`: how long after
   acceptance the buyer may approve. It never reads or bounds a rental's duration, a rate part's
   maximum term, a delivery deadline or a dispute window. A term equal to the limit is published, and
@@ -923,8 +963,15 @@ funds. It is added to every check the change already owes, and replaces none.
   provider's own closeout, so neither side's closeout depends on the other's. It opens neither the
   seller-notice gate nor a rate's activation, and performs no release or deployment.
 
-This sets no condition on any later release or contract change. The release condition is written into
-the release handbook at closeout. The successor (D20) is proven by the published vectors and the
+This sets no condition on any later release or contract change. The two gates that outlive the change
+are written into the release handbook at closeout, as a table of outstanding acceptance gates: one
+row for integrated development acceptance and one for the first release with fee quotes, each naming
+the observations it needs. A row is removed only once its gate is met on the builds and contract pin
+it accepts, the sanitized evidence being kept; the handbook's prose states no one-time condition. So
+whoever prepares a release sees what is still owed. Settled on design review 90 F3, by the owner,
+relayed by the coordinator (workflow log seq 225). Rejected: rows in the change index (it tracks
+gaps no change owns, and a release is not prepared from it); a standing sentence in the handbook
+(dated once met); leaving the gates unrecorded. The successor (D20) is proven by the published vectors and the
 lanes: a real service times out an approval only by chance, so the paired run claims nothing of it.
 
 Rejected: lane evidence alone (a double proves only that the client agrees with the double); a run
@@ -982,7 +1029,10 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   Set above it, an over-long option is published and its acceptances are refused; set below it, a
   usable option is withheld (D21).
 - New paid publication with a quoting provider depends on its limit read, so an outage there
-  publishes no new option (D21).
+  publishes no payments option: a payments-only listing is held, and a listing with another
+  mechanism drops the payments option until a read succeeds (D21).
+- A permanently failing limit read leaves a payments-only listing open whose bookings are refused,
+  until the seller corrects it; the publication report and the payments check name it (D21).
 - A storefront more than 5 seconds ahead of the provider takes no new paid booking until its clock is
   corrected, and its log says why (D1).
 - A provider rolled back to no quote route makes new paid bookings fail as seller faults rather than
@@ -1027,7 +1077,7 @@ contract revision it vendors.
    `approval_validity_max_seconds` where its limit is not seven days, and shortens any longer
    approval term (D21).
 3. The storefront is upgraded and its payments check passes: the migration adds D5's table, and
-   `check-payments` shows that a quoting provider serves the quote read (D6), before it takes
+   `check-payments` shows that a quoting provider serves the quote read and the limit read (D6), before it takes
    bookings.
 4. Buyers are upgraded. A buyer of a provider without quotes states `fee_quotes = false`, and the
    seller's fee only if it wants the exact check (D16). Buyers and storefronts may upgrade in either

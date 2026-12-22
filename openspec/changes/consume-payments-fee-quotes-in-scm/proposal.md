@@ -24,7 +24,8 @@ for each new paid checkout and honours it until the original approval deadline.
 - A resume with no recorded approval request reads the transaction before any new approval, and
   holds unless it can adopt a verified one or its recorded authority definitely has none. A released
   run records no authority, so it is adopted or held, never approved anew.
-- `check-payments` fails for a quoting provider that does not serve the quote read, and may show
+- `check-payments` fails for a quoting provider that does not serve the quote read or the limit
+  read, and may show
   the provider's advisory fee schedule; no checkout depends on the schedule.
 - A provider without quotes must otherwise meet the contract, repeated approvals and a definite
   transaction read included.
@@ -48,7 +49,9 @@ for each new paid checkout and honours it until the original approval deadline.
   approves, and states one only to check it exactly.
 - A storefront publishes no payments option whose approval term exceeds its provider's limit, read
   from a provider that quotes and configured, seven days by default, for one that does not. Rental
-  duration is not bounded by it.
+  duration is not bounded by it. A limit that cannot be read leaves payments unknown to publication,
+  as an unreachable dependency does: nothing closes for it, other mechanisms stay published, and the
+  failure is reported.
 - A refusal of the quote with an unknown `4xx`, an uncoded `404` included, is terminal. The
   storefront repeats the identical request, paused and within 5 seconds, only after a lost answer,
   a `5xx`, a `429` or the provider's refusal of an instant its clock has not reached.
@@ -68,7 +71,9 @@ for each new paid checkout and honours it until the original approval deadline.
   `fee_bps`, which is ignored and reported until it retires; the payments check's advisory schedule;
   the provider's approval-term limit.
 - `deployment-state`: packaged payments configuration states no fee; a deployment may state its own;
-  the payments check proves the quote read.
+  the payments check proves the quote read and the limit read.
+- `storefront-publication`: an option a mechanism refuses while it is built is refused alone, and
+  classifies its mechanism as ruled out or unknown for holding, closing, seeding and creating.
 - `buyer-orchestration`: payment buyers record the verified quote before approving and resume
   under the same operation, or its one recorded successor.
 - `test-compatibility`: a live verification scenario holds a quote across a scheduled rate change at
@@ -106,6 +111,8 @@ for each new paid checkout and honours it until the original approval deadline.
 - A paired, isolated run of both real services in test mode, with no live funds, makes every
   observation `design.md`'s D22 requires, beside every other check, before closeout, integrated
   development acceptance, and the first release with fee quotes.
+- A failed limit read closes no listing: a payments-only one is held, another mechanism's option
+  stays published, an API-credit seed waits, and the payments check fails naming the read.
 - Public tests, examples, documents and logs use generic synthetic rates only.
 
 ## Dependencies
@@ -125,7 +132,8 @@ production promotion, live rental or credential action follows from this change.
   table and its migration segment, the vendored contract); the VM, bare-metal and API-credit
   storefronts' and buyers' payments stages, migration chains and resume paths; `core/buyer` (the
   successor's record); `kit/settlement-runtime` and the API-credit storefront's publication (the
-  option refusal and the limit's passing); `tools/payments-lane-double`; `e2e-tests` (the lane and paired scenarios).
+  option refusal, the limit's passing and the report of a failed read), with the VM and bare-metal
+  storefronts' classification of a refused option; `tools/payments-lane-double`; `e2e-tests` (the lane and paired scenarios).
 - Wire: SCM's settlement data is unchanged; the negotiation routes gain
   `payments_fee_quote_unavailable`, `payments_seller_fault` and `payments_fee_override_conflict`,
   carried by package version bumps and proven against released buyers. Consumes the quote contract.
@@ -180,7 +188,7 @@ production promotion, live rental or credential action follows from this change.
   `openspec/specs/settlement-configuration/configuration.md`,
   `openspec/specs/deployment-state/spec.md`; the release handbook's "Compatibility to retire" row;
   the operator handbook's "Upgrading a deployment" (upgrade steps) and "Payments access"
-  (`check-payments` and the quote read); `docs/seller-quickstart.md`.
+  (`check-payments`, the quote read and the limit read); `docs/seller-quickstart.md`.
 - D7: no permanent destination — its effect is carried by D1–D6's requirements, which name all
   three consumers.
 - D8: `kit/arkhai-payments/schema/SOURCE.md` and `kit/arkhai-payments/README.md`;
@@ -214,10 +222,13 @@ production promotion, live rental or credential action follows from this change.
   are told apart); the operator handbook's "Payments access" (a run held after two timeouts).
 - D21: `openspec/specs/settlement-configuration/spec.md`,
   `openspec/specs/settlement-configuration/configuration.md` (the setting);
-  `docs/seller-quickstart.md` (the approval term's limit).
+  `openspec/specs/storefront-publication/spec.md` (the option refusal and the unknown mechanism);
+  `openspec/specs/storefront-publication/architecture.md` (why a failed read holds and never
+  closes); `docs/seller-quickstart.md` (the approval term's limit).
 - D22: `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md`, "Live
   verification"; `e2e-tests/README.md`, "Live verification" (its topology requirements);
-  `docs/release-handbook.md`, "The deployment's part" (the first release with fee quotes).
+  `docs/release-handbook.md`, a table of outstanding acceptance gates (development acceptance and
+  the first release with fee quotes).
 - D23: the operator handbook's "Upgrading a deployment" (the one checklist of outcomes), linked from
   `docs/seller-quickstart.md` and `docs/buyer-quickstart.md`.
 - Principles: `docs/development/ARCHITECTURE.md` (the fee is the provider's; an explicit fee is

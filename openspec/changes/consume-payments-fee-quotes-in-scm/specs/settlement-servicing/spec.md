@@ -106,12 +106,22 @@ A payments acceptance refusal MUST reach every acceptance route, force-accept in
 
 ### Requirement: A quote request is repeated within a stated bound
 
-The storefront MUST repeat a quote request only after a lost answer, a `5xx`, a `429`, or the payments service's `409 acceptance_not_reached`, sending the identical request each time, its attested instant and expected fee unchanged. It MUST pause between attempts, MUST measure the bound on a monotonic clock, MUST start no attempt more than 5 seconds after the first failure, and MUST NOT send once the request's own expiry has passed. It MUST NOT attest an instant earlier than its acceptance's to satisfy the payments service's clock. When the bound is exhausted on `acceptance_not_reached`, it MUST log an error naming the difference between the clocks, and the refusal the buyer reads MUST carry neither an instant nor a cause.
+The storefront MUST repeat a quote request only after a lost answer, a `5xx`, a `429`, or the payments service's `409 acceptance_not_reached`, sending the identical request each time, its attested instant and expected fee unchanged. It MUST pause between attempts, MUST measure the bound on a monotonic clock, MUST start no attempt more than 5 seconds after the first failure, and MUST NOT send at or after the request's own expiry. While the answers remain ones it repeats on and the request has not expired, it MUST make a last attempt at the 5-second bound, cutting short a pause that would run past it. It MUST NOT attest an instant earlier than its acceptance's to satisfy the payments service's clock. When the bound is exhausted on `acceptance_not_reached`, it MUST log an error naming the difference between the clocks, and the refusal the buyer reads MUST carry neither an instant nor a cause.
 
 #### Scenario: The storefront's clock is slightly ahead
 
 - **WHEN** the payments service refuses the request `409 acceptance_not_reached` and its clock reaches the attested instant within the bound
 - **THEN** a later identical request is answered with a quote, and the acceptance carries the instant first fixed
+
+#### Scenario: The clock difference is just under the bound
+
+- **WHEN** on a controlled clock the payments service reaches the attested instant just under 5 seconds after the first refusal
+- **THEN** the last attempt, at the bound, is answered with a quote and the acceptance records it
+
+#### Scenario: The request expires within the bound
+
+- **WHEN** the request's expiry falls before the 5-second bound and every attempt is refused on a repeatable answer
+- **THEN** no attempt is sent at or after the expiry, and nothing is recorded
 
 #### Scenario: The clock difference exceeds the bound
 

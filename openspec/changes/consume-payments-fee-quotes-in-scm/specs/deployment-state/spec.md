@@ -30,7 +30,7 @@ Arkhai payment consumers MUST use `[Settlement.arkhai_payments]` for trusted ser
 
 ### Requirement: A storefront checks its payments access from its own container
 
-Each storefront CLI MUST offer `check-payments --account <id>`, which loads the storefront's configuration as the running storefront does, reads the named account's balance through the payments kit with the storefront's own key and configured trust, prints one JSON outcome containing no credential, and exits nonzero naming the failing step: configuration, credential, transport, or the service's refusal code. For a payments service that quotes, it MUST also read, with that credential, the quote for a terms hash no mandate has, passing only on the exact `404 quote_not_found` and otherwise, a general `404`, a missing route or an unreadable answer included, failing with the quote read named as the step. With `fee_quotes = false` it MUST report the quote read as not applicable. The storefront charts MUST offer a Helm test that runs it directly, not through the storefront's entrypoint, with the storefront's image, configuration and secrets mounts, identity credential, and CA bundle mount, rendered from the same chart definitions as the storefront Deployment, and without the storefront's data volume, health probes, or network-overlay capabilities and device.
+Each storefront CLI MUST offer `check-payments --account <id>`, which loads the storefront's configuration as the running storefront does, reads the named account's balance through the payments kit with the storefront's own key and configured trust, prints one JSON outcome containing no credential, and exits nonzero naming the failing step: configuration, credential, transport, or the service's refusal code. For a payments service that quotes, it MUST also read, with that credential, the quote for a terms hash no mandate has, passing only on the exact `404 quote_not_found` and otherwise, a general `404`, a missing route or an unreadable answer included, failing with the quote read named as the step. For a payments service that quotes it MUST also make the authenticated approval-term limit read, under the same credential and requiring no `fees:read`, passing only on a `200` whose `maxTermSeconds` is a positive integer and otherwise failing with the limit read named as the step. With `fee_quotes = false` it MUST report the quote read and the limit read as not applicable. The storefront charts MUST offer a Helm test that runs it directly, not through the storefront's entrypoint, with the storefront's image, configuration and secrets mounts, identity credential, and CA bundle mount, rendered from the same chart definitions as the storefront Deployment, and without the storefront's data volume, health probes, or network-overlay capabilities and device.
 
 #### Scenario: The storefront can reach its payments service
 
@@ -65,4 +65,14 @@ Each storefront CLI MUST offer `check-payments --account <id>`, which loads the 
 #### Scenario: The storefront's service issues no quotes
 
 - **WHEN** the storefront states `fee_quotes = false`
-- **THEN** the check reports the quote read as not applicable, and it does not change the result
+- **THEN** the check reports the quote read and the limit read as not applicable, and they do not change the result
+
+#### Scenario: The service answers the limit read
+
+- **WHEN** a quoting storefront's limit read is answered `200` with a positive integer `maxTermSeconds`
+- **THEN** the limit read passes
+
+#### Scenario: The limit cannot be read by the check
+
+- **WHEN** the limit read is refused, unanswered, answered by a missing route, or answered `200` without a positive integer `maxTermSeconds`
+- **THEN** the check prints a `failed` outcome naming the limit read and exits nonzero

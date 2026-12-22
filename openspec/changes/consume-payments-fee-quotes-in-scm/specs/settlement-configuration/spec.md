@@ -82,7 +82,7 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 
 ### Requirement: A payments option's approval term stays within the provider's limit
 
-When a storefront publishes new `arkhai.payments.v1` options with a payments service that quotes, it MUST read that service's approval-term limit, `GET /fee-quote-limits`, authenticated as the payee under the permission quote creation uses, and MUST accept only a `200` whose `maxTermSeconds` is a positive integer; it MUST NOT apply a configured limit or keep one as a copy. With `fee_quotes = false`, `approval_validity_max_seconds`, a positive integer, 604800 by default, MUST state the limit, and publication MUST make no limit request; a role whose service quotes MUST accept a stated value, ignore it and report it ignored. When an option's approval term, under either of its names, exceeds the limit, once or recurring, publication MUST refuse that option alone, reporting `approval_term_exceeds_provider_limit` with both values through a mechanism-neutral option refusal, while every other option publishes, in each storefront. It MUST NOT shorten the term. When the limit cannot be read or verified, publication MUST publish no new option of that service and MUST NOT withdraw an existing listing for that failure, which stays under the steady-state and acceptance rules it had. Settlement readiness MUST contact no service for the limit. The limit MUST bound the approval term only: never a rental's duration, a rate part's maximum term, a delivery deadline or a dispute window. It MUST NOT be applied to an accepted deal, a recovery, a running negotiation, another mechanism's option or a contact-only listing.
+When a storefront publishes new `arkhai.payments.v1` options with a payments service that quotes, it MUST read that service's approval-term limit, `GET /fee-quote-limits`, authenticated as the payee under the permission quote creation uses, and MUST accept only a `200` whose `maxTermSeconds` is a positive integer; it MUST NOT apply a configured limit or keep one as a copy. With `fee_quotes = false`, `approval_validity_max_seconds`, a positive integer, 604800 by default, MUST state the limit, and publication MUST make no limit request; a role whose service quotes MUST accept a stated value, ignore it and report it ignored. When an option's approval term, under either of its names, exceeds the limit, once or recurring, publication MUST refuse that option alone, reporting `approval_term_exceeds_provider_limit` with both values through a mechanism-neutral option refusal, while every other option publishes, in each storefront. It MUST NOT shorten the term. When the limit cannot be read or verified, whatever the cause, publication MUST derive no option of that service, MUST treat the mechanism as unknown rather than ruled out by configuration, as `storefront-publication` requires of an unknown mechanism, and MUST report `approval_term_limit_unavailable` with the mechanism and the kind of failure, and no credential. It MUST NOT close or withdraw a listing for that failure, and MUST NOT keep an earlier limit or option to publish in its place. Settlement readiness MUST contact no service for the limit. The limit MUST bound the approval term only: never a rental's duration, a rate part's maximum term, a delivery deadline or a dispute window. It MUST NOT be applied to an accepted deal, a recovery, a running negotiation, another mechanism's option or a contact-only listing.
 
 #### Scenario: A quoting service states its limit
 
@@ -102,7 +102,12 @@ When a storefront publishes new `arkhai.payments.v1` options with a payments ser
 #### Scenario: The limit cannot be read
 
 - **WHEN** the limit request fails, or answers anything but a `200` with a positive integer `maxTermSeconds`
-- **THEN** no new option of that service is published, an existing listing is not withdrawn for it, and other mechanisms and contact-only listings publish
+- **THEN** no option of that service is derived, no listing is closed for it, the failure is reported as `approval_term_limit_unavailable`, and other mechanisms and contact-only listings publish
+
+#### Scenario: The limit read is refused
+
+- **WHEN** the limit request is answered `401`, `403` or `404`
+- **THEN** the mechanism is unknown, not ruled out, and the report names the kind of failure
 
 #### Scenario: A service without quotes has no limit route
 
