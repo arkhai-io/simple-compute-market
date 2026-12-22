@@ -281,10 +281,8 @@ class VmDealLifecycle:
                 authority=authority,
             )
 
-        term_end = instant(agreement["start_utc"]) + agreement["duration_seconds"]
-
-        def classify(event):
-            kind = classify_payment_stop(event, entitlements=deal.entitlements, term_end=term_end)
+        def classify(event, service_end):
+            kind = classify_payment_stop(event, entitlements=deal.entitlements, term_end=service_end)
             return Classification(kind=kind, evidence_refs=[event.authority_record_ref]) if kind else None
 
         return DealWatch(

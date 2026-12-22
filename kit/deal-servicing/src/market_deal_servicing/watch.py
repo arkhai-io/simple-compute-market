@@ -97,7 +97,7 @@ class DealWatch:
         payment: PaymentAdapter | None, dispute: DisputeAdapter | None,
         dispute_binding: DisputeBinding | None, seller_account: str,
         actor: Callable[[str], Identity], clock: Callable[[], int],
-        classify_payment_end: Callable[[PaymentEvent], Classification | None] = lambda _: None,
+        classify_payment_end: Callable[[PaymentEvent, int], Classification | None] = lambda _, __: None,
         observe_retention: Callable[[list[AuthorityView]], RetentionObservation | None] = lambda _: None,
     ):
         self.path = Path(path)
@@ -140,7 +140,7 @@ class DealWatch:
             # its recorded end; only the pending slot is resolved, once, when
             # the classifier classifies it.
             if end.classification(self.negotiation_id, prior.source_ref) is None:
-                classification = self.classify_payment_end(event)
+                classification = self.classify_payment_end(event, end.read(self.negotiation_id).service_end)
                 if classification is not None:
                     end.resolve_correction(
                         self.negotiation_id, prior.source_ref, end.read(self.negotiation_id).revision,
@@ -148,7 +148,7 @@ class DealWatch:
                         filing_intent=self._failure_filing(end, prior, classification),
                     )
             return
-        classification = self.classify_payment_end(event)
+        classification = self.classify_payment_end(event, end.read(self.negotiation_id).service_end)
         end.record_end(
             request, now=self.clock(), classification=classification,
             pending_classification=classification is None,

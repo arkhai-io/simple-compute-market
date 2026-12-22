@@ -347,11 +347,11 @@ class ServicingCycle:
         admission = session.admit(negotiation_id, record.phase, record.revision, now=now)
         if admission.status == "awaiting_observation":
             return
-        if now >= record.term_end and not any(
+        if now >= record.service_end and not any(
             request.source_ref == TERM_END_SOURCE for request in session.requests(negotiation_id)
         ):
             session.record_end(FinalRequest(
-                negotiation_id=negotiation_id, source_ref=TERM_END_SOURCE, ended_at=record.term_end,
+                negotiation_id=negotiation_id, source_ref=TERM_END_SOURCE, ended_at=record.service_end,
                 observed_at=now, actor=record.seller, cause="terms", source="agreement",
                 evidence_refs=[record.commitment_ref],
             ), now=now, classification=Classification(kind="terms", evidence_refs=[record.commitment_ref]))
@@ -472,7 +472,7 @@ class ServicingCycle:
         if not isinstance(bound, int):
             return
         view = WatchSession(session.conn).view(negotiation_id, payment_record_ref(record.commitment_ref))
-        if view is None or view.deadline is None or view.deadline >= record.term_end:
+        if view is None or view.deadline is None or view.deadline >= record.service_end:
             return
         if any(part.final_stop is not None for part in view.parts):
             return

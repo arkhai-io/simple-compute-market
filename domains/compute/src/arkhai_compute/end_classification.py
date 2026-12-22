@@ -83,8 +83,13 @@ def site_classification(
     payment_unobserved: bool,
     intents: Iterable[PhysicalCommand], requests: Iterable[EndRequest],
     classifications: Mapping[str, ClassifiedEvidence | None], termination_ref: str,
+    clock_bound: int = 0,
 ) -> SiteClassification:
     """Correlate supplied immutable journal facts without owning their storage.
+
+    ``term_end`` is the deal's service end. ``clock_bound`` is how far past it a
+    truncated lease is held, so a report of that lease's end correlates with the
+    service end; it is zero for a lease that ends with the term.
 
     ``deadline`` is the deal's own delivery deadline as end service's delivery
     record holds it, or ``None`` where the deal has none. ``payment_unobserved`` is whether the deal still awaits a payment
@@ -117,7 +122,7 @@ def site_classification(
     return classify_site_end(
         event, seller=seller, term_end=term_end, deadline=deadline, available=available,
         payment_unobserved=payment_unobserved, commands=commands, ends=ends,
-        termination_ref=termination_ref,
+        termination_ref=termination_ref, clock_bound=clock_bound,
     )
 
 
@@ -205,7 +210,7 @@ def classify_terminal_settlement(outcome: str, *, at: int, term_end: int) -> str
 def classify_site_end(
     event: SiteEnd, *, seller: Any, term_end: int, deadline: int | None, available: bool,
     payment_unobserved: bool, commands: list[CommandEnd], ends: list[ClassifiedEnd],
-    termination_ref: str,
+    termination_ref: str, clock_bound: int = 0,
 ) -> SiteClassification:
     """Correlate exact commands, preserving unresolved and independent sources.
 
@@ -236,7 +241,9 @@ def classify_site_end(
             event, ref, deadline=deadline, available=available,
             payment_unobserved=payment_unobserved, ends=ends,
         )
-    if event.deadline_phase == "lease" and event.claimed_deadline == event.effective_at == term_end:
+    if event.deadline_phase == "lease" and event.claimed_deadline == event.effective_at and (
+        event.effective_at in (term_end, term_end + clock_bound)
+    ):
         return SiteClassification("terms", [ref])
     if (event.deadline_phase == "reservation" and event.claimed_deadline == event.effective_at
             and not available):

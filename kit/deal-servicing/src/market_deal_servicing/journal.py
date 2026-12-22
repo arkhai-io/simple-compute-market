@@ -67,6 +67,30 @@ class UnresolvedFundingBound(WireModel):
     pool_id: Reference
 
 
+class PaidTerm(WireModel):
+    """The term a deal is paid for, held beside its record's immutable ``term_end``.
+
+    ``verified_delivery`` is a term that starts at the instant the deal is first
+    recorded available, within ``readiness_seconds`` of the commitment; ``start_utc``
+    is the Agreement's signed window. ``end`` is written once, in the transaction
+    that records ``available_at``, and is never later than the record's ``term_end``.
+    """
+
+    mode: Literal["verified_delivery", "start_utc"]
+    readiness_seconds: Annotated[int, Field(strict=True, gt=0)] | None = None
+    duration_seconds: Annotated[int, Field(strict=True, gt=0)]
+    end: Instant | None = None
+
+    @model_validator(mode="after")
+    def coherent_mode(self) -> PaidTerm:
+        if (self.mode == "verified_delivery") != (self.readiness_seconds is not None):
+            raise ValueError("a readiness allowance belongs to a verified-delivery term alone")
+        return self
+
+    def without_end(self) -> PaidTerm:
+        return self.model_copy(update={"end": None})
+
+
 class DeliveryRecord(WireModel):
     """End service's record of one deal's delivery.
 
@@ -92,12 +116,25 @@ class DeliveryRecord(WireModel):
     phase: DeliveryPhase = DeliveryPhase.RESERVE
     progress: PhysicalProgress = "unstarted"
     revision: Revision = 0
+    paid_term: PaidTerm | None = None
 
     @model_validator(mode="after")
     def coherent_term(self) -> DeliveryRecord:
         if self.term_end < self.start_at:
             raise ValueError("term end precedes Agreement start")
+        paid_end = self.paid_term.end if self.paid_term is not None else None
+        if paid_end is not None and not self.start_at <= paid_end <= self.term_end:
+            raise ValueError("paid term ends outside the Agreement's envelope")
+        if paid_end is not None and self.available_at is None:
+            raise ValueError("a paid term's end is written with availability")
         return self
+
+    @property
+    def service_end(self) -> int:
+        """The instant service ends: the paid term's end where one is recorded, else ``term_end``."""
+        if self.paid_term is not None and self.paid_term.end is not None:
+            return self.paid_term.end
+        return self.term_end
 
     @property
     def deadline(self) -> int:
@@ -135,6 +172,11 @@ class JournalIntent(WireModel):
     not_before: Instant
     state: Literal["pending", "done", "skipped"] = "pending"
     result: dict | None = None
+
+
+def _term_of(record: DeliveryRecord) -> PaidTerm | None:
+    """The paid term as registered: its end is the record's own, written with availability."""
+    return record.paid_term.without_end() if record.paid_term is not None else None
 
 
 def stable_ref(negotiation_id: str, kind: str, key: str) -> str:
@@ -188,6 +230,8 @@ class EndSession:
                     raise ValueError("delivery registration changes verified commitment time")
                 if previous.model_dump(include=fields) != record.model_dump(include=fields):
                     raise ValueError("delivery registration changes accepted timing or identity")
+                if _term_of(previous) != _term_of(record):
+                    raise ValueError("delivery registration changes the paid term")
                 return
             self.conn.execute(
                 "INSERT INTO servicing_delivery VALUES (?,?,?)",
@@ -579,8 +623,8 @@ class EndSession:
                     return Admission(status="awaiting_observation", revision=record.revision)
                 self._deadline_failure(record, now=now)
                 return Admission(status="ended", revision=self.read(negotiation_id).revision, ended_at=record.deadline)
-            if now >= record.term_end:
-                return Admission(status="ended", revision=record.revision, ended_at=record.term_end)
+            if now >= record.service_end:
+                return Admission(status="ended", revision=record.revision, ended_at=record.service_end)
             phases = list(DeliveryPhase)
             latest_phase = max((record.phase, phase), key=phases.index)
             if latest_phase != record.phase:
@@ -605,7 +649,13 @@ class EndSession:
             record = self.read(negotiation_id)
             if record.available_at is not None:
                 return Admission(status="admitted", revision=record.revision)
-            record = self._write(record.model_copy(update={"available_at": at, "progress": "active"}))
+            update: dict[str, object] = {"available_at": at, "progress": "active"}
+            if record.paid_term is not None:
+                started = at if record.paid_term.mode == "verified_delivery" else record.start_at
+                update["paid_term"] = record.paid_term.model_copy(
+                    update={"end": started + record.paid_term.duration_seconds},
+                )
+            record = self._write(DeliveryRecord.model_validate({**record.model_dump(), **update}))
             return Admission(status="admitted", revision=record.revision)
 
     def schedule_physical(self, negotiation_id: str, *, now: int) -> JournalIntent | None:

@@ -55,6 +55,16 @@ def test_only_exact_truncation_or_agreement_deadline_is_lawful_expiry():
     assert classify_site_end(classify(cause="expiry", deadline_phase="reservation", claimed_deadline=100), commands=[], **(args | {"available": False})).kind == "provisioning_failure"
 
 
+def test_a_lease_held_past_the_service_end_by_the_clock_bound_is_the_terms():
+    args = dict(seller="seller", term_end=200, deadline=None, available=True, payment_unobserved=False,
+                commands=[], ends=[], termination_ref="command")
+    late = classify(cause="expiry", deadline_phase="lease", claimed_deadline=230, effective_at=230)
+
+    assert classify_site_end(late, **args).kind is None
+    assert classify_site_end(late, clock_bound=30, **args).kind == "terms"
+    assert classify_site_end(late, clock_bound=29, **args).kind is None
+
+
 #: The activation deadline the site claimed, before the Agreement's end.
 LAPSED_AT = 150
 LAPSE_REF = "site-event:lapse"

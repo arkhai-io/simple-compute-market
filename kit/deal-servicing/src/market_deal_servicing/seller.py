@@ -372,7 +372,7 @@ class SellerServicing:
                 negotiation_id=deal.negotiation_id, commitment_ref=deal.commitment_ref,
                 domain=deal.domain, mechanism=deal.payment.mechanism, entitlements=deal.entitlements,
                 state=state, ending=ending,
-                deadline=selected.ended_at if selected else authority.deadline or delivery.term_end,
+                deadline=selected.ended_at if selected else authority.deadline or delivery.service_end,
                 parts=authority.parts, has_open_extension=bool(authority.extensions),
                 open_cases=open_cases, filings=filings,
             ))

@@ -97,7 +97,7 @@ def recorded_classification(rig):
         return request, end.classification("deal", request.source_ref), end.read("deal").revision
 
 
-def entitled_stop(event):
+def entitled_stop(event, service_end):
     return Classification(kind="entitled_stop", evidence_refs=[event.authority_record_ref])
 
 
@@ -125,7 +125,7 @@ async def test_a_pending_stop_is_resolved_once_a_classifier_classifies_it(rig):
 async def test_a_pending_stop_resolved_as_a_seller_failure_journals_its_filing(rig):
     rig["payment"].read.return_value = view(final=stop())
     await rig["watch"]().poll()
-    failure = MagicMock(side_effect=lambda event: Classification(
+    failure = MagicMock(side_effect=lambda event, service_end: Classification(
         kind="unentitled_withdrawal", evidence_refs=[event.authority_record_ref],
     ))
     await rig["watch"](classify_payment_end=failure).poll()
@@ -140,7 +140,7 @@ async def test_a_stop_the_classifier_still_cannot_classify_stays_pending(rig):
     rig["payment"].read.return_value = view(final=stop())
     await rig["watch"]().poll()
     _, _, revision = recorded_classification(rig)
-    await rig["watch"](classify_payment_end=lambda _: None).poll()
+    await rig["watch"](classify_payment_end=lambda *_: None).poll()
     assert recorded_classification(rig)[1:] == (None, revision)
 
 

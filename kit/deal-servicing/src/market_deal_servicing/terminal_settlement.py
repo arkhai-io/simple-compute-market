@@ -130,7 +130,7 @@ class TerminalSettlement:
                 obligation, negotiation_id,
             )
             return False
-        kind = self.classify(outcome, at=now, term_end=delivery.term_end)
+        kind = self.classify(outcome, at=now, term_end=delivery.service_end)
         if kind is None:
             return False
         source_ref = TERMINAL_SETTLEMENT_SOURCE_PREFIX + obligation

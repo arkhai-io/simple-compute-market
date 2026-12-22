@@ -783,14 +783,23 @@ reads as today. Touches:
 - both storefronts' classifiers (`domains/vms/storefront/src/market_storefront/end_classification.py`
   and the bare-metal storefront's).
 
-- [ ] 6.1 Add the paid term to end service's delivery record (mode, readiness
+- [x] 6.1 Add the paid term to end service's delivery record (mode, readiness
       allowance, duration, and an end written once in the transaction that records
       `available_at`), with its migration. Add the service end: the paid term's end
       where one is recorded, `term_end` otherwise. Verify with library-integration
       tests: the end is written once and a second write with another end is refused; a
       record without a paid term reads its service end as `term_end`; and the
       servicing schema's migration test passes on a database holding existing records.
-- [ ] 6.2 Route every consumer that reads the term's end today through the service end:
+      Done: `PaidTerm(mode, readiness_seconds, duration_seconds, end)` on
+      `DeliveryRecord.paid_term`, `DeliveryRecord.service_end`, and the end written once
+      in `EndSession.available()` (`at + duration` for `verified_delivery`,
+      `start_at + duration` for `start_utc`); the record's validator holds the end
+      within `[start_at, term_end]` and only with `available_at`; `register()` refuses a
+      changed paid term. No DDL: the record is one JSON column, so a record stored
+      without the key reads with `paid_term` `None`; the migration case is a read-back
+      of a stored record with the key removed. Library integration
+      (`tests/integration/test_paid_term.py`, 16 tests).
+- [x] 6.2 Route every consumer that reads the term's end today through the service end:
       - the term-end recorder;
       - admission;
       - the site-end classifier;
@@ -804,12 +813,50 @@ reads as today. Touches:
         classified `terms`;
       - a site report at the service end plus `b` correlates as `terms`;
       - an existing record is ended and classified exactly as before.
-- [ ] 6.3 Verification point: the deal-servicing tests above, its migration test, and
+      Done: the term-end recorder, the unconfirmed-funding comparison, admission,
+      the seller and terminal settlement read `service_end`; the payment classifier is
+      now called `(event, service_end)` (existing classifier doubles in
+      `test_final_stop.py` and `test_unconfirmed_funding.py` changed to match); both
+      storefronts' site and payment classifiers take the record's service end; the
+      compute-family `classify_site_end` takes `clock_bound` and accepts a lease report
+      at the service end or the service end plus `clock_bound` as `terms`
+      (`domains/compute/tests/test_end_classification.py`). `arkhai-compute` is 0.6.0.
+      Deviation: the `clock_bound` case is tested in the compute family's classifier
+      tests, not under `kit/deal-servicing`, and the storefronts pass none yet (it
+      stays zero, and no storefront test holds a record with a paid term); section 16
+      wires `b` from configuration. Existing records are asserted against fixed
+      expectations in `test_paid_term.py`, and the whole existing suites pass.
+- [x] 6.3 Verification point: the deal-servicing tests above, its migration test, and
       both storefronts' end-classification tests pass unchanged. The functional
       checks pass.
       End-to-end: `e2e_deal`, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`
       end existing-rule deals through the same classifiers and must be unchanged.
 
+      Suites: deal-servicing 265 passed, `arkhai-compute` 63 passed, VM storefront 1946
+      passed (1 skipped), bare-metal storefront 810 passed, the existing
+      end-classification tests unchanged but for the classifier signature.
+      End-to-end: `e2e_deal`, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`
+      carry no paid term, so they must read unchanged; none added here, none run.
+      `change-workflow run pre-commit --base dev` on the tree of sections 5 and 6
+      together (one run, the sections committed separately afterwards, so section 5's
+      commit was not itself suite-tested without section 6): the relock,
+      `check-packaging` and `make test` passed (`pre-commit-functional` exit 0), and
+      `check-repository` passed 8 of 8 with `CHANGE_WORKFLOW_PYTHON` naming the
+      engine's interpreter, `citations` failing otherwise on the `Makefile`'s
+      interpreter defect recorded in section 1. After the run, nothing but the
+      fresh-context check's findings had changed code: the verification diagnostic
+      runs after the continuation, not before, and two import-order fixes in tests.
+      Fresh-context check: one run; it found the diagnostic running ahead of the
+      continuation (taken), two test import-order nits (taken), the evidence claims
+      in 5.1, 5.3, 5.4, 6.1 and 6.3 overstating their tests (corrected), no test of
+      `clock_bound` through a storefront (disclosed in 6.2), a duplicated
+      `access_probe.py` in the two storefronts (declined: each storefront owns its
+      adapter of the shared tool, thirty-five lines, and neither storefront imports
+      the other's source), the `access_probe` seams (declined: the `probe=` parameter
+      alone cannot reach the path the storefront builds, so the runtime and the
+      composition carry it, as their other doubled collaborators do), and the
+      dependency order in the two `pyproject.toml` files (declined: neither list is
+      ordered).
 ## 7. A signed delivery read, bound to the deal
 
 Delivers `lifecycle_buyer_delivery_read` (D5; `deal-lifecycle`, "The buyer reads its

@@ -23,7 +23,7 @@ def _site_classification(end, negotiation_id, event):
     record = end.read(negotiation_id)
     requests = end.requests(negotiation_id)
     return classify_journal(
-        event, seller=record.seller, term_end=record.term_end, deadline=record.deadline,
+        event, seller=record.seller, term_end=record.service_end, deadline=record.deadline,
         available=record.available_at is not None,
         payment_unobserved=payment_unobserved(end, record, event.effective_at),
         intents=end.intents(negotiation_id),

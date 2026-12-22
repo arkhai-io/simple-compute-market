@@ -7,7 +7,6 @@ import hashlib
 import json
 import logging
 import sqlite3
-from datetime import datetime
 
 from arkhai_compute.end_classification import (
     classify_payment_stop,
@@ -218,11 +217,8 @@ class BareMetalLifecycle:
                 authority_account=deal.dispute.account if deal.dispute else None, authority=authority,
             )
 
-        start = int(datetime.fromisoformat(agreement.start_utc.replace("Z", "+00:00")).timestamp())
-        term_end = start + agreement.duration_seconds
-
-        def classify(event):
-            kind = classify_payment_stop(event, entitlements=deal.entitlements, term_end=term_end)
+        def classify(event, service_end):
+            kind = classify_payment_stop(event, entitlements=deal.entitlements, term_end=service_end)
             return Classification(kind=kind, evidence_refs=[event.authority_record_ref]) if kind else None
 
         return DealWatch(
@@ -368,7 +364,7 @@ class BareMetalLifecycle:
         record = session.read(negotiation_id)
         requests = session.requests(negotiation_id)
         return classify_journal(
-            event, seller=record.seller, term_end=record.term_end, deadline=record.deadline,
+            event, seller=record.seller, term_end=record.service_end, deadline=record.deadline,
             available=record.available_at is not None,
             payment_unobserved=payment_unobserved(session, record, event.effective_at),
             intents=session.intents(negotiation_id),

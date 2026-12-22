@@ -211,9 +211,9 @@ class Classifier:
     def __init__(self, entitled=()):
         self.entitled = set(entitled)
 
-    def __call__(self, event):
+    def __call__(self, event, service_end):
         if event.cause == "terms":
-            kind = "terms" if event.at >= TERM_END else "exhaustion"
+            kind = "terms" if event.at >= service_end else "exhaustion"
         elif event.cause in self.entitled:
             kind = "entitled_stop"
         else:

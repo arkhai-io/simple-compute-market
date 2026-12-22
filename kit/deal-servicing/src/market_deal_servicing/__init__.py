@@ -3,7 +3,7 @@
 from .end import BillingIntentResult, DomainEndPort, EndService, PhysicalResult, SQLiteOperationStore
 from .evidence import EvidenceSession, RetentionObservation, SQLiteEvidenceStore
 from .journal import (
-    Admission, Classification, DeliveryRecord, EndSession, FilingIntent, FinalRequest, UnresolvedFundingBound,
+    Admission, Classification, DeliveryRecord, EndSession, FilingIntent, FinalRequest, PaidTerm, UnresolvedFundingBound,
 )
 from .schema import (
     LIFECYCLE_TRANSPORT_NEGOTIATION, LIFECYCLE_TRANSPORT_ROWS_DELETION, PAGE_POSITION_SCHEMA,
@@ -37,7 +37,7 @@ __all__ = [
     "SellerBudgetDiagnostics", "ServicingBudget",
     "LIFECYCLE_OPERATIONS", "LifecycleRouteBinding", "LifecycleRouteServices", "create_lifecycle_router",
     "lifecycle_outcome_capture",
-    "Admission", "BillingIntentResult", "Classification", "DealWatch", "DeliveryRecord", "DomainEndPort",
+    "Admission", "BillingIntentResult", "Classification", "DealWatch", "DeliveryRecord", "PaidTerm", "DomainEndPort",
     "EndService", "EndSession", "EvidenceSession", "FilingIntent", "FinalRequest", "PhysicalResult",
     "RetentionObservation", "SERVICING_SCHEMA", "SQLiteEvidenceStore", "SQLiteOperationStore", "WatchSession",
     "PAGE_POSITION_SCHEMA", "PAYMENT_OBSERVATIONS_SCHEMA", "create_page_position",
