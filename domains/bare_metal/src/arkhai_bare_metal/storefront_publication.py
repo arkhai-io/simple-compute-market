@@ -329,6 +329,37 @@ def listing_terms(record: Mapping[str, Any]) -> dict[str, Any]:
     return {name: record.get(name) for name in TERM_LISTING_FIELDS}
 
 
+def terms_fields(
+    resource: Mapping[str, Any], terms: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The listing's identity and terms of sale as one flat mapping: exactly the
+    fields :func:`compare_bare_metal_listing` compares, so what a publication
+    approval binds and what a refresh calls a change are one set. Capacity
+    backing and the principal publishing are in neither."""
+    return {
+        **{name: _normalized(resource.get(name), name)
+           for name in (*IDENTITY_FIELDS, *TERM_RESOURCE_FIELDS)},
+        **{name: _normalized(terms.get(name), name) for name in TERM_LISTING_FIELDS},
+    }
+
+
+def approval_resource(
+    *, stored_resource: Mapping[str, Any], fresh_resource: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The listing shape a refresh of a stored listing offers: the stored
+    identity, so a field the listing never published is no new term, with the
+    fresh derivation's term fields."""
+    offered = {
+        name: value
+        for name, value in stored_resource.items()
+        if name not in TERM_RESOURCE_FIELDS
+    }
+    for name in TERM_RESOURCE_FIELDS:
+        if name in fresh_resource:
+            offered[name] = fresh_resource[name]
+    return offered
+
+
 def published_listing_resource(
     listing_resource: Mapping[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:

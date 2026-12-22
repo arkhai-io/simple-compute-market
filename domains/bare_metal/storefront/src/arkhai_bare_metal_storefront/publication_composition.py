@@ -137,6 +137,9 @@ def build_publication_cycle(
         publication_clauses_by_model=runtime.publication_clauses_by_model,
         enter_stage=runtime.loops.enter_stage,
         derivation=runtime.publication_derivation,
+        approval_mode=runtime.publication_approval_mode,
+        approval_retention_seconds=runtime.publication_approval_retention_seconds,
+        settlement_composition=lambda: runtime.settlement_composition,
     )
     return cycle
 

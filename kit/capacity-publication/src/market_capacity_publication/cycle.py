@@ -166,15 +166,18 @@ class RefusedCandidates:
     Both methods run on the runner's worker thread and reach the storefront's
     async services through ``call``, the cycle driver's.
 
-    Given a ``gate`` that gates (``operator`` mode) and the domain's
-    ``approval`` hook, a candidate refused for having no settlement option
+    Given a ``gate`` that gates (``operator`` mode), the domain's ``approval``
+    hook, and ``source_backing``, the backing label a candidate's source now
+    declares, a candidate refused for having no settlement option
     whose open listing's approved terms the gate decides is handled by that
     decision rather than closed outright: a listing whose approved terms keep
     an option is narrowed to them through the hook's write, one with none left
     closes with its key's epoch raised and marked, and one held for an unknown
     mechanism or an unread registry is left as it is. The gate raises the
     epoch before the close or the narrowed write, and a preview raises and
-    writes nothing.
+    writes nothing. A source whose backing differs from the one the listing is
+    bound under is not the gate's to decide: a backing change closes without
+    approval, so it is refused as without the gate.
     """
 
     def __init__(
@@ -190,9 +193,14 @@ class RefusedCandidates:
         ],
         gate: PublicationGate | None = None,
         approval: PublicationApprovalHook | None = None,
+        source_backing: Callable[[Mapping[str, Any]], str] | None = None,
     ) -> None:
-        if gate is not None and gate.gates and approval is None:
-            raise ValueError("a gating refusal path needs the domain's approval hook")
+        if gate is not None and gate.gates and (approval is None or source_backing is None):
+            raise ValueError(
+                "a gating refusal path needs the domain's approval hook and its "
+                "candidates' backing"
+            )
+        self._source_backing = source_backing
         self._report = report
         self._gate = gate
         self._approval = approval
@@ -255,7 +263,10 @@ class RefusedCandidates:
             found = self._open_listing(candidate)
             if found is None:
                 return None
-            listing_id, stored = found
+            listing_id, stored, bound_backing = found
+            assert self._source_backing is not None
+            if self._source_backing(candidate) != bound_backing:
+                return None
             assert self._gate is not None and self._approval is not None
             approved = self._call(self._approval.approved_terms(stored))
             decision = self._call(
@@ -343,9 +354,9 @@ class RefusedCandidates:
 
     def _open_listing(
         self, candidate: Mapping[str, Any]
-    ) -> tuple[str, dict[str, Any]] | None:
+    ) -> tuple[str, dict[str, Any], str | None] | None:
         """The open listing bound under a candidate's derivation key, if any,
-        and its stored record."""
+        its stored record, and the backing label it is bound under."""
         existing = self._call(
             self._listings.load_listing_binding_by_derivation(
                 derivation_key=self._derivation_key(candidate)
@@ -356,7 +367,7 @@ class RefusedCandidates:
         stored = self._call(self._listings.load_listing(listing_id=existing.listing_id))
         if stored is None or stored.get("status") != "open":
             return None
-        return existing.listing_id, stored
+        return existing.listing_id, stored, getattr(existing, "capacity_backing", None)
 
     def _open_listing_id(self, candidate: Mapping[str, Any]) -> str | None:
         found = self._open_listing(candidate)

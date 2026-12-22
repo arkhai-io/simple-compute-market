@@ -8,6 +8,7 @@ from importlib.metadata import entry_points
 import httpx
 import pytest
 from fastapi import APIRouter, Depends
+from market_capacity_publication import PublicationApprovalMode
 from market_authenticated_requests import AdmissionCore, RouteAdmission
 from storefront_client import StorefrontClient
 from market_alkahest import ReleaseModelError
@@ -1233,6 +1234,17 @@ async def test_a_storefront_that_cannot_publish_refuses_to_start(
     assert str(refused.value).startswith("the storefront cannot publish: ")
     assert not database.exists()
     assert getattr(app.state, "storefront_container", None) is None
+
+
+def test_the_runtime_carries_the_configured_publication_approval(monkeypatch, tmp_path):
+    document = publishable_configuration(tmp_path / "storefront.db")
+    document["capacity"]["publication_approval"] = "operator"
+    document["capacity"]["publication_approval_retention_seconds"] = 86400
+
+    runtime = _configured_runtime(monkeypatch, tmp_path, document)
+
+    assert runtime.publication_approval_mode is PublicationApprovalMode.OPERATOR
+    assert runtime.publication_approval_retention_seconds == 86400
 
 
 async def test_every_problem_is_named_in_one_refusal(monkeypatch, tmp_path):

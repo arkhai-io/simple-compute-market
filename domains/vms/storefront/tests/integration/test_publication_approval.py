@@ -600,3 +600,26 @@ async def test_a_sellers_create_publishes_at_once_in_operator_mode(world):
     assert _escrow_rate(row) == "90"
     assert world.registries.to("publish", created.listing_id)
     assert _rows(world, "SELECT COUNT(*) FROM publication_approvals") == [(0,)]
+
+
+async def test_a_pool_recreated_without_backing_closes_its_listing_without_approval(tmp_path):
+    """The recreated source admits none of the listing's options, so its payload
+    is refused; the backing change closes the listing rather than holding it for
+    the gate."""
+    with replaced_setting("capacity.publication_approval", "operator"):
+        async with publication_app(
+            tmp_path,
+            mechanism_fulfillment={"alkahest.v1": True, "arkhai.payments.v1": True},
+        ) as world:
+            world.pools.append(pool("broker-a", backing="backed"))
+            (awaiting,) = _of(await _cycle(world), "awaiting_approval")
+            await _approve(world, awaiting)
+            assert (await _cycle(world))["counts"] == {"publish": 1}
+            (listing_id,) = await _listings(world)
+
+            world.pools[:] = [pool("broker-a", backing="unbacked")]
+            report = await _cycle(world)
+
+            assert [item["listing_id"] for item in _of(report, "close")] == [listing_id]
+            assert await _listings(world) == {}
+            assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]

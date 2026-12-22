@@ -1218,6 +1218,31 @@
                   "type": "null"
                 }
               ]
+            },
+            "^[pP][uU][bB][lL][iI][cC][aA][tT][iI][oO][nN]_[aA][pP][pP][rR][oO][vV][aA][lL]$": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "automatic",
+                    "operator"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[pP][uU][bB][lL][iI][cC][aA][tT][iI][oO][nN]_[aA][pP][pP][rR][oO][vV][aA][lL]_[rR][eE][tT][eE][nN][tT][iI][oO][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         },

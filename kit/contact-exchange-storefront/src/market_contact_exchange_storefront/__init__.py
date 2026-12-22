@@ -38,6 +38,7 @@ from .custody_loops import (
     retention_drain,
     retention_preview,
 )
+from .option_check import seller_contact_check
 from .custody_store import (
     BUYER_ROLE,
     KEYSET_SETTING,
@@ -80,6 +81,7 @@ from .retention import (
 from .store import SQLiteSellerDispatchClaims
 
 __all__ = [
+    "seller_contact_check",
     "BUYER_ROLE",
     "INTRODUCTION_COMPLETION_UNAVAILABLE",
     "INTRODUCTION_NOT_REVEALED",

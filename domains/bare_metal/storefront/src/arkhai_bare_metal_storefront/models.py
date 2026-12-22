@@ -88,6 +88,8 @@ class BareMetalHealthResponse(BaseModel):
     # from the latest publication cycle that derived it; on status, and a site
     # no cycle has derived since start is absent.
     publication_derivation: dict[str, dict[str, list[dict[str, object]]]] | None = None
+    # ``[capacity].publication_approval``, the mode in force; on status.
+    publication_approval: str | None = None
     # Each composed settlement mechanism's readiness as its registration
     # projects it, each blocker with its kind; on status.
     settlement: list[dict[str, object]] | None = None

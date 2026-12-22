@@ -104,6 +104,13 @@ placement = "fill_first"
 poll_interval = 5
 # The publication loop's interval between cycles, in seconds.
 publication_interval_seconds = 30
+# "automatic" publishes what the sites declare; "operator" publishes a new
+# listing, or applies a changed term of sale, only once an operator approves
+# its exact terms.
+publication_approval = "automatic"
+# How long, in seconds, an approval a later withdrawal superseded, which
+# authorizes nothing, is kept. Unset, without limit.
+# publication_approval_retention_seconds = 31536000
 # How old, in seconds, a site's last successful projection poll may be for the
 # opening recheck to confirm a listing against it. A recheck past the window is
 # refused as retryable, so a storefront whose loops are held while it trades

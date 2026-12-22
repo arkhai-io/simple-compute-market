@@ -97,6 +97,16 @@ def test_the_durations_carry_their_bounds_from_the_shared_type() -> None:
     assert poll["maximum"] > 0
 
 
+def test_publication_approval_takes_its_two_modes_and_a_positive_retention() -> None:
+    capacity = _field(values_schema.storefront_config_definition(), "capacity")
+
+    mode = _field(capacity, "publication_approval")
+    (modes,) = [option["enum"] for option in mode["anyOf"] if "enum" in option]
+    assert modes == ["automatic", "operator"]
+    retention = _field(capacity, "publication_approval_retention_seconds")
+    assert {"type": "integer", "exclusiveMinimum": 0} in retention["anyOf"]
+
+
 def test_settlement_is_closed_to_the_registered_mechanisms() -> None:
     settlement = _field(values_schema.storefront_config_definition(), "Settlement")
 

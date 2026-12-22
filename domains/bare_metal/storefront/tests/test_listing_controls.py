@@ -14,6 +14,10 @@ import sqlite3
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from market_capacity_publication import (
+    PublicationApprovalMode,
+    SQLitePublicationApprovalStore,
+)
 from market_identity import TrustedIdentitySet
 from storefront_client import StorefrontClient
 from storefront_client.client import StorefrontClientError
@@ -29,7 +33,7 @@ from test_http_system import (
     _app,
     _derivation_runtime,
 )
-from test_publication_cycle import Site, member, pool
+from test_publication_cycle import Site, _rate, member, pool
 
 pytestmark = pytest.mark.asyncio
 
@@ -250,3 +254,48 @@ async def test_a_close_the_database_cannot_take_is_refused_as_retryable(
     assert refused.value.status_code == 503
     assert refused.value.detail["error"] == "listing_close_incomplete"
     assert listing.status == "open"
+
+
+async def test_a_resume_in_operator_mode_reopens_the_stored_approved_terms(
+    tmp_path, monkeypatch
+):
+    """A seller's resume reopens at the terms stored, not the ones the source now
+    states; the change waits for its own approval on the next cycle."""
+    site = Site(pool("pool-1", member("r1", "pool-1")))
+    runtime = _derivation_runtime(
+        tmp_path, monkeypatch, {"site-a": site},
+        publication_approval_mode=PublicationApprovalMode.OPERATOR,
+    )
+    registry = runtime.registry_configuration.recording
+    app = _app(runtime)
+    approvals = SQLitePublicationApprovalStore(runtime.db.db_path)
+
+    async with app.router.lifespan_context(app):
+        async with _admin_client(app) as admin, _client(
+            app, SELLER_SIGNER, "seller"
+        ) as seller:
+            preview = await admin.admin_dry_run_lifecycle_cycle("publication")
+            (entry,) = [
+                item for item in preview["actions"] if item["action"] == "awaiting_approval"
+            ]
+            await approvals.record_approval(
+                entry["derivation_key"], entry["terms_digest"], approved_by="operator"
+            )
+            listing_id = await _published(admin)
+            stored = (await admin.get_listing(listing_id)).listing_resource
+            await seller.close_listing(listing_id)
+            site.serve(pool(
+                "pool-1", member("r1", "pool-1"),
+                policy_tags={"asking_rates": {"bare_metal": [_rate("9.00")]}},
+            ))
+            await admin.admin_run_lifecycle_cycle("site-projections")
+            resumed = await admin.resume_listing(listing_id)
+            reopened = await admin.get_listing(listing_id)
+            cycle = await admin.admin_run_lifecycle_cycle("publication")
+
+    assert resumed.registry_status == "published"
+    assert reopened.status == "open"
+    assert reopened.listing_resource == stored
+    (waiting,) = [item for item in cycle["actions"] if item["action"] == "awaiting_approval"]
+    assert (waiting["listing_id"], waiting["fields"]) == (listing_id, ["asking_rate"])
+    assert registry.operations()[-1] == ("open", listing_id)

@@ -16,6 +16,7 @@ from market_authenticated_requests import AdmissionCore, RouteAdmission
 from market_alkahest import AlkahestChainProbe, ProbedChain
 from core_storefront.multi_registry_client import RegistryAuthorityTrust
 from fastapi.testclient import TestClient
+from market_capacity_publication import PublicationApprovalMode
 from market_identity import Eip191Signer, ExactRetry, Identity, TrustedIdentitySet
 
 from market_storefront_kit import StorefrontTimeRouteService
@@ -1420,3 +1421,19 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
         "probed_at": clock.now.isoformat(),
     }
     assert loops["alkahest_chain_probe"]["last_outcome"]["trigger"] == "step"
+
+
+@pytest.mark.parametrize(
+    "mode", [PublicationApprovalMode.AUTOMATIC, PublicationApprovalMode.OPERATOR]
+)
+async def test_status_reports_the_publication_approval_mode_in_force(tmp_path, mode) -> None:
+    runtime = dataclasses.replace(
+        _runtime(str(tmp_path / "storefront.db")), publication_approval_mode=mode
+    )
+    app = _app(runtime)
+
+    async with app.router.lifespan_context(app):
+        async with _admin_client(app) as admin:
+            status = await admin.get_system_status()
+
+    assert status.extra["publication_approval"] == mode.value

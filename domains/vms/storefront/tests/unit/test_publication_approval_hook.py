@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
+from market_contact_exchange import ContactSettlementConfig
 from market_core.schemas import derive_settlement_option_id
 from market_settlement_runtime import MechanismReadiness, ReadinessBlocker
 from market_settlement_runtime.rate_servicing import RateServicing
@@ -59,7 +61,11 @@ class _Disputes:
 
 
 class _Composition:
-    def __init__(self, statuses: list[MechanismReadiness], *, disputes=None, servicing=None):
+    def __init__(
+        self, statuses: list[MechanismReadiness], *, disputes=None, servicing=None,
+        contact=None,
+    ):
+        self.settlement_config = SimpleNamespace(mechanism_config=lambda _key: contact)
         self._statuses = statuses
         self.disputes = disputes or _Disputes()
         self.rate_servicing = servicing or RateServicing()
@@ -71,6 +77,9 @@ class _Composition:
 class _Db:
     def __init__(self) -> None:
         self.updates: list[dict[str, Any]] = []
+
+    async def load_listing_binding(self, *, listing_id: str) -> Any:
+        return SimpleNamespace(site_id="site-a")
 
     async def update_listing(self, **fields: Any) -> None:
         self.updates.append(fields)
@@ -222,6 +231,33 @@ async def test_the_narrowed_write_stores_the_narrowed_options_and_republishes():
     assert update["listing_id"] == "lst-1"
     assert update["settlement_options"] == options[:1]
     assert published == ["lst-1"]
+
+
+@pytest.mark.parametrize(
+    ("origin", "ruled_out"),
+    [("site-a", False), ("site-b", True)],
+    ids=["origin-configured", "origin-without-contact"],
+)
+async def test_a_contact_option_is_withdrawn_when_its_origin_has_no_contact(
+    origin, ruled_out
+):
+    """Exchange builds no option for an origin with no seller contact, so the
+    stored one is ruled out, while another mechanism's option is kept."""
+    # A reserved address: a development value never for a public network.
+    contact = ContactSettlementConfig.model_validate({
+        "enabled": True,
+        "origins": {origin: {"contact_payload": {"email": "sales@seller.invalid"}}},
+        "profiles": {"default": {"channel": "email", "terms": "Introduction."}},
+    })
+    composition = _Composition(
+        [_readiness(CONTACT_MECHANISM), _readiness("a.v1")], contact=contact
+    )
+    options = [_option(CONTACT_MECHANISM, "o1"), _option("a.v1", "o2")]
+
+    approved = await _hook(composition).approved_terms(_listing(options))
+
+    assert approved.ruled_out == ((options[0]["option_id"],) if ruled_out else ())
+    assert approved.payload.settlement_options == (options[1:] if ruled_out else options)
 
 
 async def test_a_composition_that_is_not_composed_is_an_error_not_a_pass():

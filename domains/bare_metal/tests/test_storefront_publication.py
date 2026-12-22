@@ -22,11 +22,18 @@ from arkhai_bare_metal import (
     BareMetalViewProblems,
     TrustedBareMetalProjection,
     TrustedBareMetalResource,
+    approval_resource,
     bare_metal_source_identity,
     classify_bare_metal_resources,
     compare_bare_metal_listing,
     listing_terms,
     published_listing_resource,
+    terms_fields,
+)
+from arkhai_bare_metal.storefront_publication import (
+    IDENTITY_FIELDS,
+    TERM_LISTING_FIELDS,
+    TERM_RESOURCE_FIELDS,
 )
 from arkhai_bare_metal.fixtures.publication_view import (
     DEFAULT_CAPACITY,
@@ -534,6 +541,34 @@ def test_listing_terms_reads_only_term_fields():
         "max_duration_seconds": 5,
         "available_until_utc": None,
     }
+
+
+def test_the_terms_document_holds_exactly_the_comparisons_fields():
+    resource, terms = _stored()
+
+    fields = terms_fields(
+        {**resource, "publisher": "anyone"}, {**terms, "status": "open", "paused": True}
+    )
+
+    assert set(fields) == {
+        *IDENTITY_FIELDS, *TERM_RESOURCE_FIELDS, *TERM_LISTING_FIELDS,
+    }
+    assert "capacity_backing" not in fields
+
+
+def test_an_absent_list_term_and_an_empty_one_are_one_document():
+    resource, terms = _stored()
+
+    assert terms_fields(resource, {**terms, "demands": None}) == terms_fields(resource, terms)
+
+
+def test_the_approval_resource_keeps_the_stored_identity_and_takes_fresh_terms():
+    stored = {"region": "us-west", "access_methods": ["ssh"], "asking_rate": {"amount": "1"}}
+    fresh = {"region": "eu", "gpu_count": 8, "access_methods": ["ssh"]}
+
+    offered = approval_resource(stored_resource=stored, fresh_resource=fresh)
+
+    assert offered == {"region": "us-west", "access_methods": ["ssh"]}
 
 
 def test_a_priced_resource_publishes_its_rate_in_pricing():

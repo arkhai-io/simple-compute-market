@@ -19,6 +19,7 @@ import pytest
 from custody_keysets import custody_store
 from floor_database import create_floor_database, floor_ids, floor_snapshot
 from injected_time import InjectedTime
+from market_capacity_publication.migrations import PUBLICATION_APPROVAL_TABLES
 from market_contact_exchange_storefront import (
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
@@ -751,3 +752,44 @@ def test_a_database_with_lifecycle_transport_rows_loses_them_alone_and_is_compac
     finally:
         connection.close()
     assert check_sqlite_file(CHAIN, path).state is CheckState.COMPATIBLE
+
+
+def _tables(path: Path) -> set[str]:
+    connection = sqlite3.connect(path)
+    try:
+        return {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+    finally:
+        connection.close()
+
+
+def test_the_publication_approval_tables_are_created_empty_and_not_backfilled(tmp_path) -> None:
+    """A database at the floor and a fresh one both reach the head with the
+    approval record and withdrawal epochs, empty: a stored listing is its own
+    approved baseline, so nothing is backfilled."""
+    floor = create_floor_database(tmp_path / "floor.db")
+    assert not _tables(floor) & PUBLICATION_APPROVAL_TABLES
+
+    migrate_storefront_database(floor)
+    migrate_storefront_database(tmp_path / "fresh.db")
+
+    for path in (floor, tmp_path / "fresh.db"):
+        assert PUBLICATION_APPROVAL_TABLES <= _tables(path)
+        connection = sqlite3.connect(path)
+        try:
+            for table in PUBLICATION_APPROVAL_TABLES:
+                assert connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
+            columns = {
+                table: [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
+                for table in PUBLICATION_APPROVAL_TABLES
+            }
+        finally:
+            connection.close()
+        assert columns["publication_approvals"] == [
+            "derivation_key", "terms_digest", "epoch", "approved_by", "approved_at",
+        ]
+        assert columns["publication_withdrawals"] == [
+            "derivation_key", "epoch", "closed", "withdrawn_at",
+        ]

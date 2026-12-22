@@ -90,14 +90,17 @@ from .storefront_publication import (
     BareMetalListingComparison,
     BareMetalSiteClassification,
     ClassifiedBareMetalResource,
+    approval_resource,
     bare_metal_source_identity,
     classify_bare_metal_resources,
     compare_bare_metal_listing,
     listing_terms,
     published_listing_resource,
+    terms_fields,
 )
 
 __all__ = [
+    "approval_resource",
     "bare_metal_shape_digest",
     "bare_metal_shape_problems",
     "BareMetalListingComparison",
@@ -120,6 +123,7 @@ __all__ = [
     "compare_bare_metal_listing",
     "listing_terms",
     "published_listing_resource",
+    "terms_fields",
     "BARE_METAL_ACCEPTED_ALKAHEST_BINDING_KIND",
     "BARE_METAL_LEASE_READY_EVIDENCE_KIND",
     "BARE_METAL_LEASE_READY_RESULT_KIND",

@@ -34,7 +34,7 @@ import functools
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from core_storefront.admission import AUTHENTICATED_REQUESTS_SECTION, authenticated_requests_settings
 from core_storefront.administrator_signing import (
@@ -205,14 +205,21 @@ class RegistrySettings(_Section):
 
 class CapacitySettings(_Section):
     """``[capacity]``: the sites, how reservations are placed among them, the
-    projection poll and publication intervals, and how long a poll's
-    confirmation lets the opening recheck confirm a listing."""
+    projection poll and publication intervals, how long a poll's confirmation
+    lets the opening recheck confirm a listing, and whether publication waits
+    for an operator's approval."""
 
     sites: dict[str, str] = Field(default_factory=dict)
     placement: str
     poll_interval: PositiveSeconds
     publication_interval_seconds: PositiveSeconds
     source_confirmation_seconds: PositiveSeconds | None = None
+    #: Whether publication waits for an operator's approval of each new
+    #: listing's and changed term's exact terms.
+    publication_approval: Literal["automatic", "operator"] = "automatic"
+    #: How long an approval a later withdrawal superseded, which authorizes
+    #: nothing, is kept; unstated, without limit.
+    publication_approval_retention_seconds: Annotated[StrictInt, Field(gt=0)] | None = None
 
     @model_validator(mode="after")
     def _derived_window_is_usable(self) -> "CapacitySettings":

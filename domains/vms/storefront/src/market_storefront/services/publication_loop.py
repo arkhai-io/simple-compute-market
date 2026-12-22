@@ -266,6 +266,9 @@ class VmPublicationCycle:
             reconciliation_close=self._reconciliation_close,
             gate=self._gate,
             approval=self._approval,
+            source_backing=lambda candidate: capacity_backing(
+                candidate.get("capacity_backing")
+            ).label,
         )
         self._projection: Mapping[str, list[dict[str, Any]]] = {}
         self._buckets: Mapping[str, list[dict[str, Any]]] | None = None

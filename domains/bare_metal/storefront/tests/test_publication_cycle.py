@@ -44,6 +44,7 @@ from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_capacity_publication import (
     BoundListing,
+    PublicationApprovalMode,
     PublicationBinding,
     SiteDerivationLog,
     SiteProjectionState,
@@ -333,6 +334,11 @@ class Storefront:
         # clauses, the lowest tiers of a listing's clauses.
         self.default_clauses: tuple[Any, ...] | None = None
         self.clauses_by_model: dict[str, tuple[Any, ...]] = {}
+        # [capacity].publication_approval, its retention, and the settlement
+        # composition the approval hook judges with.
+        self.approval_mode = PublicationApprovalMode.AUTOMATIC
+        self.approval_retention_seconds: int | None = None
+        self.composition: BareMetalStorefrontSettlementComposition | None = None
 
     async def run(self, *, dry_run: bool = False, poll: bool = True) -> dict[str, Any]:
         """Poll every site, as the lane steps ``site-projections``, then run a cycle.
@@ -359,6 +365,9 @@ class Storefront:
             publication_clauses_by_model=self.clauses_by_model,
             enter_stage=self.stages.append,
             derivation=self.derivation,
+            approval_mode=self.approval_mode,
+            approval_retention_seconds=self.approval_retention_seconds,
+            settlement_composition=lambda: self.composition,
         )
         return await cycle.run(dry_run=dry_run)
 

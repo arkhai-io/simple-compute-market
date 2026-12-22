@@ -523,6 +523,7 @@ def test_a_refusal_reaches_its_sites_derivation_and_its_error_text_is_not_its_id
 class _Binding:
     def __init__(self, listing_id):
         self.listing_id = listing_id
+        self.capacity_backing = "backed"
 
 
 class _Listings:
@@ -747,6 +748,7 @@ def _gated(report, hook, store, mode=PublicationApprovalMode.OPERATOR, listings=
         reconciliation_close=reconciliation_close,
         gate=PublicationGate(mode=mode, store=store, report=report),
         approval=hook,
+        source_backing=lambda candidate: candidate.get("backing", "backed"),
     )
     return refusals, closed
 
@@ -838,6 +840,22 @@ def test_automatic_mode_refuses_as_without_the_gate():
     assert refusals.refuse(dict(_CANDIDATE), _UNKNOWN) is _UNKNOWN
     assert [(item["action"], item["reason"]) for item in report.actions] == [
         ("refuse", "no_settlement_option"), ("hold", SETTLEMENT_MECHANISM_UNKNOWN),
+    ]
+    assert hook.written == [] and store.raises == []
+
+
+def test_a_backing_change_closes_without_the_gates_decision():
+    """A source re-created with the opposite backing admits none of the listing's
+    options; the backing change closes it, never held for approval."""
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(keep=("escrow",))
+    refusals, _ = _gated(report, hook, store)
+
+    returned = refusals.refuse({**_CANDIDATE, "backing": "unbacked"}, _RULED_OUT)
+
+    assert returned is _RULED_OUT
+    assert [(item["action"], item["reason"]) for item in report.actions] == [
+        ("refuse", "no_settlement_option")
     ]
     assert hook.written == [] and store.raises == []
 

@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-contact-exchange-storefront"
-version = "0.1.0"
+version = "0.2.0"
 description = "The storefront's runtime of contact exchange: the introduction routes' service, custody, migrations and loops"
 requires-python = ">=3.12,<3.14"
 license = "MIT"

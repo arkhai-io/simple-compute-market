@@ -34,6 +34,7 @@ from market_alkahest import (
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, payments_livemode
 from market_capacity_publication import (
     RESOURCE_POOL,
+    PublicationApprovalMode,
     SiteDerivationLog,
     SiteProjectionState,
 )
@@ -227,6 +228,11 @@ class BareMetalStorefrontRuntime:
     publication_interval_seconds: float = field(
         default_factory=lambda: packaged_settings().capacity.publication_interval_seconds
     )
+    #: Whether publication waits for an operator's approval of exact terms.
+    publication_approval_mode: PublicationApprovalMode = PublicationApprovalMode.AUTOMATIC
+    #: How long a superseded approval, which authorizes nothing, is kept; None,
+    #: without limit.
+    publication_approval_retention_seconds: int | None = None
     #: How old a site's last successful poll may be for the opening recheck to
     #: confirm a listing against it.
     source_confirmation_seconds: float = field(
@@ -766,6 +772,7 @@ class BareMetalStorefrontRuntime:
             name: loop.to_dict() for name, loop in self.loops.snapshot().items()
         }
         report["publication_derivation"] = self.publication_derivation.latest()
+        report["publication_approval"] = self.publication_approval_mode.value
         # Only service peers are durable subjects here; an administrator is
         # configuration alone and admitted as configured, so none is inactive.
         report["identity"] = {
@@ -1115,6 +1122,10 @@ def build_runtime_from_configuration(
         publication_wake=publication_wake,
         site_projection_poll_interval_seconds=active.capacity.poll_interval,
         publication_interval_seconds=active.capacity.publication_interval_seconds,
+        publication_approval_mode=PublicationApprovalMode(active.capacity.publication_approval),
+        publication_approval_retention_seconds=(
+            active.capacity.publication_approval_retention_seconds
+        ),
         source_confirmation_seconds=active.capacity.confirmation_window_seconds,
         settlement_servicing_interval_seconds=active.settlement_servicing_interval_seconds,
         payment_reconciliation_interval_seconds=active.payment_reconciliation_interval,

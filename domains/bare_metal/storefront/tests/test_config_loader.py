@@ -546,3 +546,42 @@ def test_a_bad_authenticated_requests_setting_refuses_startup_naming_it(
 
     with pytest.raises(BareMetalConfigurationError, match="authenticated_requests"):
         load_storefront_settings()
+
+
+def test_publication_approval_is_automatic_and_unretired_unless_stated(monkeypatch, tmp_path):
+    write_configuration(monkeypatch, tmp_path)
+
+    capacity = load_storefront_settings().capacity
+
+    assert capacity.publication_approval == "automatic"
+    assert capacity.publication_approval_retention_seconds is None
+
+
+def test_operator_approval_and_a_retention_are_read(monkeypatch, tmp_path):
+    document = publishable_configuration(tmp_path / "storefront.db")
+    document["capacity"]["publication_approval"] = "operator"
+    document["capacity"]["publication_approval_retention_seconds"] = 86400
+    write_configuration(monkeypatch, tmp_path, document)
+
+    capacity = load_storefront_settings().capacity
+
+    assert capacity.publication_approval == "operator"
+    assert capacity.publication_approval_retention_seconds == 86400
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("publication_approval", "manual"),
+        ("publication_approval_retention_seconds", 0),
+        ("publication_approval_retention_seconds", -1),
+        ("publication_approval_retention_seconds", 1.5),
+    ],
+)
+def test_an_invalid_approval_setting_is_refused_by_its_key(monkeypatch, tmp_path, key, value):
+    document = publishable_configuration(tmp_path / "storefront.db")
+    document["capacity"][key] = value
+    write_configuration(monkeypatch, tmp_path, document)
+
+    with pytest.raises(BareMetalConfigurationError, match=f"capacity.{key}"):
+        load_storefront_settings()

@@ -564,7 +564,7 @@ bare-metal listing's derivation identity includes its shape", "An asking-rate ch
 refreshes the listing in place" in operator mode). Touches `domains/bare_metal` and
 `domains/bare_metal/storefront`.
 
-- [ ] 4.1 Add `publication_approval` (`"automatic"` or `"operator"`, default
+- [x] 4.1 Add `publication_approval` (`"automatic"` or `"operator"`, default
   `"automatic"`) and `publication_approval_retention_seconds` (a positive whole number,
   or absent) to `CapacitySettings`
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/config.py`), refuse an
@@ -574,11 +574,20 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
   `domains/bare_metal/storefront/tests/test_config_loader.py`,
   `test_values_schema.py` and `test_http_system.py`: no key reports `automatic`, invalid
   values refuse startup naming the key, and the regenerated schema accepts both keys.
-- [ ] 4.2 Append the kit's migration to the bare-metal chain
+  - Done: both keys on `CapacitySettings` (`publication_approval` also stated in the
+    packaged `settings.toml`), refused by the settings loader naming the key, which runs
+    before `startup_refusal.py`, so that module is unchanged; the runtime carries them and
+    status reports `publication_approval`; the chart schema is regenerated. Unit
+    (`test_config_loader.py`, `test_values_schema.py`): passed. Application integration
+    through the typed client (`test_http_system.py`: both modes reported): passed.
+- [x] 4.2 Append the kit's migration to the bare-metal chain
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/migrations.py`) (D3).
   Verify with `domains/bare_metal/storefront/tests/integration/test_migration_chain.py`,
   as 2.2 does for VM.
-- [ ] 4.3 Build bare metal's identity-and-terms document beside
+  - Done: `PUBLICATION_APPROVALS` appended after the chain's head. Library integration
+    (`test_migration_chain.py`: a floor and a fresh database reach the head with both
+    tables, empty, columns as D3 shows them; `test_store_open.py`): passed.
+- [x] 4.3 Build bare metal's identity-and-terms document beside
   `compare_bare_metal_listing` in
   `domains/bare_metal/src/arkhai_bare_metal/storefront_publication.py`, from its
   `IDENTITY_FIELDS`, `TERM_RESOURCE_FIELDS` and `TERM_LISTING_FIELDS`, and the bare-metal
@@ -587,7 +596,15 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
   write and the reopen at stored terms (D2, D4, D6). Verify with unit tests in
   `domains/bare_metal/tests/test_storefront_publication.py` and
   `domains/bare_metal/storefront/tests/test_publication_approval_hook.py`.
-- [ ] 4.4 Call the gate from bare metal's cycle
+  - Done: `terms_fields` and `approval_resource` in `storefront_publication.py`
+    (`arkhai-bare-metal` 0.17.0), and `BareMetalPublicationApproval` in
+    `publication_approval.py`. Readiness is read for the listing's own clauses, as
+    publication reads it. The narrowing of a listing's options, which both storefronts'
+    hooks do alike, is one module, `market_settlement_runtime.option_narrowing`, and VM's
+    hook now uses it. Unit (`test_storefront_publication.py`,
+    `test_publication_approval_hook.py`, `kit/settlement-runtime`'s
+    `test_option_narrowing.py`): passed.
+- [x] 4.4 Call the gate from bare metal's cycle
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication.py`):
   `_publish_listing` before `_publish_new`, `_reconcile_existing` after
   `compare_bare_metal_listing` and before it writes, refreshes or reopens, and the refusal
@@ -600,13 +617,64 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
   declared dimension is corrected in operator mode", "A seller changes a declared rate in
   operator mode" and "A seller removes a declared rate in operator mode", and a seller's
   resume in `test_listing_controls.py`.
-- [ ] 4.5 Verification point: `make -C domains/bare_metal/storefront test` and the
+  - Done: the gate at the new-candidate, reconcile and refusal paths, `_publish_stored`,
+    and prune at a non-preview cycle's end. The bare-metal chart is 0.7.0 and the
+    umbrella chart 0.10.0 for the schema's two keys. A seller's resume already reopens from the
+    stored row, so `listing_controls.py` is unchanged. Library integration over the cycle
+    tests' world with real Alkahest and contact-exchange compositions
+    (`test_publication_approval.py`): passed. Application integration through the typed
+    client (`test_listing_controls.py`: a resume in operator mode reopens the stored
+    terms, and the change then awaits approval): passed. Not covered by the cycle suite:
+    an unread registry, which these compositions build no dispute-bearing option for,
+    and a withdrawn rate treatment, both covered by the hook's unit tests; negotiating
+    at the approved price while a change waits, shown only by the stored listing being
+    unchanged; and a declaration that cannot be read for a published listing, held by
+    the cycle before the gate is asked.
+- [x] 4.5 Verification point: `make -C domains/bare_metal/storefront test` and the
   bare-metal domain package's tests pass, and `change-workflow run pre-commit` reports no
   failure.
   End-to-end: `e2e_bare_metal_deal` exercises bare-metal publication in the default
   `automatic` mode, which this section keeps; none runs operator mode, and none is owed
   (D14).
 
+  - Done: `make -C domains/bare_metal/storefront test` (837 passed and 6 failed on its
+    first run: three tests of the unregenerated schema, two that configured an origin the
+    test's runtime did not, and the backing defect below; the affected files pass after
+    the fixes and the tests added since, and the full suite runs in pre-commit),
+    `make -C domains/bare_metal
+    test` (229 passed), `make -C domains/vms/storefront test` (1194 unit passed, 1
+    skipped; 825 integration passed), `make -C kit/capacity-publication test` (218
+    passed), `make -C kit/settlement-runtime test` (338 passed) and
+    `make -C kit/contact-exchange-storefront test` (134 passed).
+    `change-workflow run pre-commit --base origin/feat/improve-seller-quickstarts` on
+    the section's final tree passed the relock, `check-packaging`, every suite and the strict
+    OpenSpec validation; its citation check fails only as this sandbox launches it, under
+    `/bin/sh`, and passes as `make check-citations` with `CHANGE_WORKFLOW_PYTHON` naming
+    the engine's interpreter.
+    End-to-end scenarios: confirmed, `e2e_bare_metal_deal` runs publication in
+    `automatic` mode, which this section keeps; none runs operator mode, and none is
+    owed. No `Owed by validation:` lines.
+  - Fixed beside the section, in sections 1 to 3's code:
+    - In `operator` mode a listing whose source was re-created with the opposite backing
+      was held open rather than closed, in both storefronts: the refusal path asked the
+      gate, which knows nothing of the source's backing. `RefusedCandidates` now takes
+      `source_backing` and leaves a backing change to the close automatic mode makes.
+      Kit unit (`test_cycle.py`), bare-metal library integration and VM application
+      integration (`test_publication_approval.py`): passed.
+    - A stored contact-exchange option whose origin no longer has a seller contact was
+      reported awaiting approval, not withdrawn. Each hook now rules it out, through
+      `seller_contact_check` (`arkhai-kit-contact-exchange-storefront` 0.2.0). Kit unit,
+      VM unit (`test_publication_approval_hook.py`, shown to fail with the check removed
+      by hand) and bare-metal library integration: passed. Both hooks read the unread
+      registry hold through `unread_authority_detail`.
+    - Both storefronts allowed `arkhai-kit-settlement-runtime>=0.9.0` while importing
+      0.10.0's modules; the bound is `>=0.10.0`.
+  - Open, for the owner: in `operator` mode, a candidate that configuration leaves with no
+    option while the gate finds no stored option ruled out (a seller removes every clause
+    from its pool, say) keeps its listing open, held as `no_settlement_option`. That
+    follows task 1.5 and the delta's "a seller removes an option the storefront still
+    admits", but not a literal reading of "a candidate whose configuration admits no
+    settlement option" closing without approval.
 ## 5. The bare-metal storefront's operator surface
 
 Delivers the bare-metal operator's preview entries, routes, wake, status entries and

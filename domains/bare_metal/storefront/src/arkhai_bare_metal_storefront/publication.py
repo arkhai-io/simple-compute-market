@@ -26,6 +26,12 @@ empty, and holds its listings rather than delisting them. See
 openspec/specs/storefront-publication/spec.md, "A site whose projection is not
 held holds its listings".
 
+Where ``[capacity].publication_approval`` is ``operator``, the kit's gate is
+asked before a new listing is persisted and before a comparison's change is
+written or a listing reopened, and the refusal path carries the same hook, so
+no new listing or changed term of sale reaches a registry without an approval
+of its exact terms (see ``publication_approval``).
+
 The capacity-publication kit's cycle driver runs the synchronous core
 publication runner in a worker thread and returns each callback to the event
 loop for the storefront's own async persistence and the kit publication runtime.
@@ -34,7 +40,6 @@ loop for the storefront's own async persistence and the kit publication runtime.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -79,12 +84,16 @@ from core_storefront.site_projections import ProjectionCacheView
 from market_capacity_publication import (
     RESOURCE_POOL,
     BoundListing,
+    GateAction,
+    PublicationApprovalMode,
     PublicationCycleDriver,
     PublicationCycleReport,
+    PublicationGate,
     ReconciliationPlan,
     RefusedCandidates,
     SiteDerivationLog,
     SiteProjectionState,
+    SQLitePublicationApprovalStore,
     backing_changed,
     converge_registries,
     retire_unheld_listings,
@@ -94,6 +103,7 @@ from market_storefront_kit import LifecycleRouteError
 from market_resource_pools_contracts.backing import capacity_backing
 
 from .listing_binding import bare_metal_listing_binding
+from .publication_approval import BareMetalPublicationApproval, stored_listing_resource
 from .publication_service import (
     BareMetalPublicationHooks,
     RegistryClientFactory,
@@ -193,12 +203,6 @@ def _source_of(candidate: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _stored_resource(stored: Mapping[str, Any]) -> dict[str, Any]:
-    raw = stored.get("listing_resource")
-    value = json.loads(raw) if isinstance(raw, str) else raw
-    return dict(value) if isinstance(value, Mapping) else {}
-
-
 class BareMetalPublicationCycle:
     """One cycle of bare-metal publication over every configured site.
 
@@ -213,6 +217,12 @@ class BareMetalPublicationCycle:
     cycle reaches -- ``compose``, ``run``, ``converge`` -- for the loop
     controller's record of a failed cycle, and ``derivation`` receives each
     site's holds, refusals, and reports once the cycle has derived them.
+
+    In ``operator`` ``approval_mode`` a new listing is published, and a changed
+    term of sale applied, only once the storefront's approval record holds an
+    approval of its exact terms, judged with ``settlement_composition``; the
+    record's rows older than ``approval_retention_seconds`` past their
+    withdrawal are pruned when a cycle that is not a preview ends.
     """
 
     def __init__(
@@ -233,6 +243,9 @@ class BareMetalPublicationCycle:
         publication_clauses_by_model: Mapping[str, Sequence[Any]] | None = None,
         enter_stage: Callable[[str], None] = _no_stage,
         derivation: SiteDerivationLog | None = None,
+        approval_mode: PublicationApprovalMode = PublicationApprovalMode.AUTOMATIC,
+        approval_retention_seconds: int | None = None,
+        settlement_composition: Callable[[], Any | None] = lambda: None,
     ) -> None:
         self._db = sqlite_client
         # A configured bound that is absent or not positive bounds nothing: a
@@ -267,6 +280,30 @@ class BareMetalPublicationCycle:
         self._held_pools: set[tuple[str, str]] = set()
         self._candidates: list[dict[str, Any]] = []
         self._pending: dict[int, dict[str, Any]] = {}
+        # The record is read only where a mode or a retention limit needs it:
+        # automatic mode with no limit never touches it.
+        needs_record = (
+            approval_mode is PublicationApprovalMode.OPERATOR
+            or approval_retention_seconds is not None
+        )
+        self._gate = PublicationGate(
+            mode=approval_mode,
+            store=(
+                SQLitePublicationApprovalStore(sqlite_client.db_path)
+                if needs_record
+                else None
+            ),
+            report=self.report,
+            retention_seconds=approval_retention_seconds,
+        )
+        self._approval = BareMetalPublicationApproval(
+            composition=settlement_composition,
+            sqlite_client=sqlite_client,
+            republish=self._publish_stored,
+        )
+        # The derivation keys the gate let through to a new listing's
+        # persistence, so no listing is created that the gate did not decide.
+        self._cleared: set[str] = set()
         self._refusals = RefusedCandidates(
             self.report,
             call=self._await,
@@ -274,6 +311,11 @@ class BareMetalPublicationCycle:
             derivation_key=lambda candidate: str(candidate["derivation_key"]),
             derivation_source=_source_of,
             reconciliation_close=self._reconciliation_close,
+            gate=self._gate,
+            approval=self._approval,
+            source_backing=lambda candidate: str(
+                candidate["listing_resource"]["capacity_backing"]
+            ),
         )
         self._overrides: dict[tuple[str, str], BareMetalPoolOverride] = {}
         self._dry_run = False
@@ -344,6 +386,7 @@ class BareMetalPublicationCycle:
         self._enter_stage("converge")
         await converge_registries(self._runtime, self.report)
         await retire_unheld_listings(self._runtime, self.report)
+        await self._gate.prune()
         return self.report.as_dict()
 
     def _classify_site(self, site_id: str, view: ProjectionCacheView[Any]) -> None:
@@ -740,6 +783,10 @@ class BareMetalPublicationCycle:
         demands: list[dict[str, Any]],
         max_duration_seconds: int | None,
     ) -> dict[str, Any]:
+        if str(candidate["derivation_key"]) not in self._cleared:
+            raise RuntimeError(
+                "a new listing reached persistence without the publication gate's decision"
+            )
         if self._dry_run:
             # Nothing is recorded or published, so the listing has no identity.
             return {"listing_id": None, "status": "dry_run"}
@@ -815,19 +862,7 @@ class BareMetalPublicationCycle:
         demands: list[dict[str, Any]],
         max_duration_seconds: int | None,
     ) -> dict[str, Any] | None:
-        existing = await self._db.load_listing_binding_by_derivation(
-            derivation_key=str(candidate["derivation_key"])
-        )
-        if existing is None:
-            return None
-        listing_id = existing.listing_id
-        stored = await self._db.load_listing(listing_id=listing_id)
-        if stored is None:
-            raise RuntimeError(f"listing {listing_id!r} has a binding and no listing")
-        if stored.get("closed_by") == "seller":
-            self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
-            return {"status": REOPEN_UNCHANGED}
-
+        key = str(candidate["derivation_key"])
         fresh_resource = _persisted_resource(listing_resource, max_duration_seconds)
         fresh_terms = {
             "accepted_escrows": accepted_escrows,
@@ -836,6 +871,19 @@ class BareMetalPublicationCycle:
             "max_duration_seconds": max_duration_seconds,
             "available_until_utc": candidate.get("available_until_utc"),
         }
+        existing = await self._db.load_listing_binding_by_derivation(derivation_key=key)
+        if existing is None:
+            return await self._gate_new_candidate(
+                candidate, fresh_resource, fresh_terms, publication_clauses
+            )
+        listing_id = existing.listing_id
+        stored = await self._db.load_listing(listing_id=listing_id)
+        if stored is None:
+            raise RuntimeError(f"listing {listing_id!r} has a binding and no listing")
+        if stored.get("closed_by") == "seller":
+            self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
+            return {"status": REOPEN_UNCHANGED}
+
         binding = await bare_metal_listing_binding(self._db, listing_id)
         if binding is None:
             raise RuntimeError(f"listing {listing_id!r} has no complete binding")
@@ -843,7 +891,7 @@ class BareMetalPublicationCycle:
             backing_changed=backing_changed(
                 binding, capacity_backing(listing_resource["capacity_backing"])
             ),
-            stored_resource=_stored_resource(stored),
+            stored_resource=stored_listing_resource(stored),
             stored_terms=listing_terms(stored),
             fresh_resource=fresh_resource,
             fresh_terms=fresh_terms,
@@ -889,6 +937,18 @@ class BareMetalPublicationCycle:
             return {"status": REOPEN_UNCHANGED}
         if is_open and comparison.outcome == UNCHANGED:
             return {"status": REOPEN_UNCHANGED}
+        if self._gate.gates:
+            decided = await self._gated_listing(
+                candidate,
+                listing_id,
+                stored,
+                fresh_resource,
+                fresh_terms,
+                publication_clauses,
+                is_open=is_open,
+            )
+            if decided is not None:
+                return decided
         if self._dry_run:
             action = "refresh" if is_open else "reopen"
             self.report.record(
@@ -918,25 +978,125 @@ class BareMetalPublicationCycle:
             max_duration_seconds=max_duration_seconds,
             available_until_utc=candidate.get("available_until_utc"),
         )
-        publication = await bare_metal_publication_candidate(self._db, listing_id)
-        if is_open:
-            result = await self._runtime.publish(publication)
-        else:
-            try:
-                result = await self._runtime.reopen(
-                    publication, reopened_by="reconciliation"
-                )
-            except SellerClosedListingError:
-                self.report.record(
-                    "skip", listing_id=listing_id, reason="closed_by_seller"
-                )
-                return {"status": REOPEN_UNCHANGED}
+        result = await self._publish_stored(listing_id)
+        if result.get("status") == REOPEN_UNCHANGED:
+            return result
+        if not is_open:
+            await self._gate.reopened(key)
         self.report.record(
             "refresh" if is_open else "reopen",
             listing_id=listing_id,
             fields=list(comparison.differing_fields),
             status=result.get("status"),
         )
+        return result
+
+    async def _publish_stored(self, listing_id: str) -> dict[str, Any]:
+        """Publish, or reopen, a listing at the terms it stores; a listing its
+        seller closed meanwhile is left closed."""
+        stored = await self._db.load_listing(listing_id=listing_id)
+        publication = await bare_metal_publication_candidate(self._db, listing_id)
+        if stored is not None and stored.get("status") == "open":
+            return await self._runtime.publish(publication)
+        try:
+            return await self._runtime.reopen(publication, reopened_by="reconciliation")
+        except SellerClosedListingError:
+            self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
+            return {"status": REOPEN_UNCHANGED}
+
+    # -- publication approval --------------------------------------------
+
+    async def _gate_new_candidate(
+        self,
+        candidate: dict[str, Any],
+        fresh_resource: Mapping[str, Any],
+        fresh_terms: Mapping[str, Any],
+        publication_clauses: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Ask the gate about a candidate no listing holds: ``None`` lets the
+        runner publish it, and a held candidate is skipped, never failed."""
+        key = str(candidate["derivation_key"])
+        if self._gate.gates:
+            decision = await self._gate.candidate(
+                key,
+                await self._approval.candidate_terms(
+                    resource=fresh_resource,
+                    terms=fresh_terms,
+                    clauses=publication_clauses,
+                ),
+                source=_source_of(candidate),
+            )
+            if decision.action is GateAction.HOLD:
+                return {"status": REOPEN_UNCHANGED}
+        self._cleared.add(key)
+        return None
+
+    async def _gated_listing(
+        self,
+        candidate: dict[str, Any],
+        listing_id: str,
+        stored: Mapping[str, Any],
+        fresh_resource: Mapping[str, Any],
+        fresh_terms: Mapping[str, Any],
+        publication_clauses: Sequence[Mapping[str, Any]],
+        *,
+        is_open: bool,
+    ) -> dict[str, Any] | None:
+        """Act on the gate's decision for a listing whose terms the cycle would
+        change: ``None`` applies the fresh terms, anything else is the result."""
+        key = str(candidate["derivation_key"])
+        decision = await self._gate.listing(
+            key,
+            listing_id=listing_id,
+            is_open=is_open,
+            approved=await self._approval.approved_terms(stored),
+            fresh=await self._approval.candidate_terms(
+                resource=fresh_resource,
+                terms=fresh_terms,
+                clauses=publication_clauses,
+                stored=stored,
+            ),
+            source=_source_of(candidate),
+        )
+        unchanged = {"status": REOPEN_UNCHANGED}
+        if decision.action is GateAction.APPLY:
+            return None
+        if decision.action is GateAction.HOLD:
+            return unchanged
+        if decision.action is GateAction.CLOSE:
+            if not is_open:
+                return unchanged
+            if self._dry_run:
+                self.report.record("close", listing_id=listing_id, reason=decision.reason)
+                return unchanged
+            result = await self._reconciliation_close([listing_id])
+            if listing_id in result["closed"]:
+                self.report.record("close", listing_id=listing_id, reason=decision.reason)
+            else:
+                self.report.record("fail", listing_id=listing_id, reason="local_close_failed")
+            return unchanged
+        if decision.action is GateAction.NARROW:
+            assert decision.terms is not None
+            self.report.record(
+                "refresh" if is_open else "reopen",
+                listing_id=listing_id,
+                reason="settlement_option_withdrawn",
+                options=list(decision.terms.ruled_out),
+            )
+            if self._dry_run:
+                return unchanged
+            result = await self._approval.write_narrowed(listing_id, decision.terms)
+        else:
+            # KEEP: the approved terms stay; a listing reconciliation closed
+            # reopens at them.
+            if is_open:
+                return unchanged
+            self.report.record("reopen", listing_id=listing_id, reason="approved_terms")
+            if self._dry_run:
+                return unchanged
+            result = await self._publish_stored(listing_id)
+        if not is_open and result.get("status") != REOPEN_UNCHANGED:
+            await self._gate.reopened(key)
         return result
 
 
