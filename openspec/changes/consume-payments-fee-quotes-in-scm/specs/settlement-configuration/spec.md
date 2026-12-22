@@ -53,7 +53,7 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 
 ### Requirement: A role may state an explicit fee and a service without quotes
 
-`[Settlement.arkhai_payments]` MUST accept, for sellers and buyers, an optional `fee_override_bps`, an integer from 0 to 10000, and a boolean `fee_quotes`, `true` by default. `fee_override_bps` MUST be unset by default, and no default fee exists. With a service that quotes it MUST act only as the expected fee of a new booking, never replacing the quoted fee, forcing it or being fallen back to; with `fee_quotes = false` it MUST be the fee. `fee_quotes = false` MUST be read only as the operator's explicit assertion that the configured service issues no quotes, and a role MUST NOT infer it from an error, a missing quote, a missing route or a stated fee. With `fee_quotes = false` and no `fee_override_bps`, publication readiness MUST report the configuration blocker `arkhai_payments.fee_policy_missing` naming `fee_override_bps`, even where `fee_bps` is stated, and accepted deals MUST stay serviceable. Readiness and status MUST report `fee_quotes = false`. Neither setting MUST be a settlement clause input, a pool hint, a pool override or a published option term.
+`[Settlement.arkhai_payments]` MUST accept, for sellers and buyers, an optional `fee_override_bps`, an integer from 0 to 10000, and a boolean `fee_quotes`, `true` by default. `fee_override_bps` MUST be unset by default, and no default fee exists. With a service that quotes it MUST act only as the expected fee of a new booking, never replacing the quoted fee, forcing it or being fallen back to; with `fee_quotes = false` a seller's MUST be the fee, and a buyer's, which stays optional, the fee it requires of the seller's mandate. `fee_quotes = false` MUST be read only as the operator's explicit assertion that the configured service issues no quotes, and a role MUST NOT infer it from an error, a missing quote, a missing route or a stated fee. With `fee_quotes = false` and no `fee_override_bps`, a seller's publication readiness MUST report the configuration blocker `arkhai_payments.fee_policy_missing` naming `fee_override_bps`, even where `fee_bps` is stated, and accepted deals MUST stay serviceable. Readiness and status MUST report `fee_quotes = false`. Neither setting MUST be a settlement clause input, a pool hint, a pool override or a published option term.
 
 #### Scenario: Neither setting is stated
 
@@ -65,6 +65,11 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 - **WHEN** a seller states `fee_quotes = false` and `fee_bps` but no `fee_override_bps`
 - **THEN** readiness blocks new payments listings naming `fee_override_bps`, and accepted deals are still serviced
 
+#### Scenario: A buyer of a service without quotes states no fee
+
+- **WHEN** a buyer states `fee_quotes = false` and no `fee_override_bps`
+- **THEN** its configuration is valid and its readiness reports no fee blocker
+
 #### Scenario: A stated fee does not change the mode
 
 - **WHEN** a role states `fee_override_bps` and not `fee_quotes`
@@ -73,6 +78,35 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 #### Scenario: A fee outside its range is stated
 
 - **WHEN** `fee_override_bps` is negative, above 10000 or not an integer
+- **THEN** validation fails naming the setting
+
+### Requirement: A payments option's approval term stays within the provider's limit
+
+A seller's `[Settlement.arkhai_payments]` MUST accept `approval_validity_max_seconds`, a positive integer, 604800 by default: the longest approval term its payments service admits. When a storefront publishes an `arkhai.payments.v1` option, once or recurring, whose approval term, under either of its names, exceeds it, publication MUST refuse that option alone, reporting `approval_term_exceeds_provider_limit` with both values, while the candidate's other options publish. It MUST NOT shorten the term, and MUST NOT ask the payments service. The limit MUST bound the approval term only: never a rental's duration, a rate part's maximum term, a delivery deadline or a dispute window. It MUST NOT be applied to an accepted deal, a running negotiation, another mechanism's option or a contact-only listing.
+
+#### Scenario: An approval term exceeds the default limit
+
+- **WHEN** a seller's payments clause states an approval term of eight days and no limit is configured
+- **THEN** that option is not published, the storefront reports `approval_term_exceeds_provider_limit` naming both values, and the candidate's other options publish
+
+#### Scenario: An approval term equals the limit
+
+- **WHEN** a clause's approval term is exactly the configured limit
+- **THEN** the option is published with the term unchanged
+
+#### Scenario: A long rental has a short approval term
+
+- **WHEN** a recurring option states a ten-minute approval term and a maximum term of ninety days
+- **THEN** the limit does not refuse it
+
+#### Scenario: The limit is lowered under an accepted deal
+
+- **WHEN** an operator lowers the limit below the approval term of a deal already accepted
+- **THEN** the deal keeps its terms and is serviced as before
+
+#### Scenario: The limit is not a positive integer
+
+- **WHEN** `approval_validity_max_seconds` is zero, negative or not an integer
 - **THEN** validation fails naming the setting
 
 ### Requirement: The payments check reports the fee schedule as advice
