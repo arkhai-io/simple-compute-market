@@ -54,11 +54,19 @@ second key" and "An issuance id is withdrawn without minting"). Touches
   End-to-end: none exercises the issuance routes, and none is owed (as 1.5).
   Owed by validation (ci tests.yml): the `test-registry-postgres` job passes, its log showing `test_api_key_issuance.py` and `test_api_key_issuance_races.py` passed in their PostgreSQL variants, none skipped.
   Done: the four key files and `test_key_issuance_request.py` pass on SQLite and PostgreSQL; functional checks as in 1.5.
-  Pre-closeout triage: two overlapping first withdrawals of a minted id keep the first time (`_mark_withdrawn`, raced on both engines; fails on PostgreSQL without the update's condition).
-  Round 1 triage: the issuance engine's pool wait is bounded and answered busy; instants are written `Z`; an unparsable JSON body is refused 422 before the key check.
-
-  Triage fixes (pre-closeout review 68): F1: the first withdrawal's time of a minted id is written by a fourth narrow persistence step, `_mark_withdrawn`, the same conditional update as before, and the class docstring names the four. A race test holds the first of two first withdrawals after that write and shows the second waiting at the lock, both and a later repeat reading back the first time, on both engines (library and application integration).
-  Evidence of the pre-closeout fixes: application integration, the issuance, races, keys, revocation and contract files' PostgreSQL variants against a disposable server, 94 passed; on SQLite the registry's key, system and injected-time tests, unit and integration, 130 passed. The new race fails on PostgreSQL with the update's `withdrawn_at IS NULL` condition removed; `change-workflow run test-before` was not used, the earlier commit having no `_mark_withdrawn` step to pause. `change-workflow run pre-commit recover-registry-key-issuance --base dev`, under the shared heavy-run lock: `after-functional-change` passed; `pre-commit-functional` passed (`check-packaging`, then `make test`, the registry's SQLite integration 477 passed and 452 PostgreSQL variants skipped, its PostgreSQL integration 452 passed); the default checks and strict OpenSpec validation passed; `[change-workflow] pre-commit at 446c7a8bc: failed, exit 2`, on `check-repository`'s citations check alone, through the launcher gap the change index records. `make check-repository` given the workflow's interpreter passed every check. A fresh-context check of the diff found no violation.
+  Also: two overlapping first withdrawals of a minted id keep the first time, written by the
+  narrow persistence step `_mark_withdrawn` and raced on both engines (library and application
+  integration; the race fails on PostgreSQL without the update's `withdrawn_at IS NULL`
+  condition); the issuance engine's pool wait is bounded and answered busy; instants are written
+  `Z`; an unparsable JSON body is refused 422 before the key check.
+  Evidence: application integration, the issuance, races, keys, revocation and contract files'
+  PostgreSQL variants against a disposable server, 94 passed; on SQLite the registry's key,
+  system and injected-time tests, unit and integration, 130 passed. `change-workflow run
+  pre-commit recover-registry-key-issuance --base dev`: `after-functional-change` and
+  `pre-commit-functional` passed (`check-packaging`, then `make test`, the registry's SQLite
+  integration 477 passed and 452 PostgreSQL variants skipped, its PostgreSQL integration 452
+  passed), as did the default checks and strict OpenSpec validation; `make check-repository`
+  passed given the workflow's interpreter. A fresh-context check of the diff found no violation.
 
 ## 3. The exact-key revoke and the cross-registry refusal
 
@@ -101,8 +109,8 @@ delta's "The key issuance contract is recorded in versioned artifacts"). Touches
 - [x] 4.5 Verification point: `cd core/registry && uv run pytest tests/integration/test_api_key_issuance_contract.py tests/integration/test_api_key_issuance.py`, `POSTGRES_REQUIRED=1 make test-registry-postgres`, `make check-packaging`, and the functional checks.
   End-to-end: none exercises the contract artifacts, and none is owed (as 1.5).
   Owed by validation (ci tests.yml): the `test-registry-postgres` job passes, its log showing `test_api_key_issuance_contract.py` passed in its PostgreSQL variant, none skipped.
-  Done: the functional checks passed whole, including `test-deployment-packaging`, and again with the round 2 triage fixes (`POSTGRES_REQUIRED=1 make test-registry-postgres` 451 passed).
-  Round 2 triage: the published `name` schema is a `pattern` matching the route on 74 shared names; the busy sentences and descriptions name the wait for a connection. Lone surrogates and U+0000 are an unowned row in the change index.
+  Done: the functional checks passed whole, including `test-deployment-packaging`, both before and after the published schema and busy wording were corrected (`POSTGRES_REQUIRED=1 make test-registry-postgres` 451 passed).
+  The published `name` schema is a `pattern` matching the route on 74 shared names; the busy sentences and descriptions name the wait for a connection. Lone surrogates and U+0000 are an unowned row in the change index.
 
 ## 5. The documentation of key issuance recovery
 

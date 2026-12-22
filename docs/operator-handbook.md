@@ -1649,8 +1649,8 @@ it chooses, rather than through `POST /admin/api-keys`, whose reply cannot be re
 Every request here carries the administrator key, `Authorization: Bearer
 <REGISTRY_ADMIN_API_KEY>`. The issuance `PUT` and the withdrawal require
 `Expected-Registry-Authority: <scheme>:<identifier>`, the principal the registry's
-signed descriptor names, and a revoke of an issuance's key sends it too. A registry answering 404 to the issuance path serves no
-issuance.
+signed descriptor names, and a revoke of an issuance's key sends it too. A registry answering 404 to the issuance path of a
+well-formed issuance id serves no issuance.
 
 An issuance id is 1 to 128 characters from letters, digits and `_ . : -`, beginning
 with a letter or digit, and compared exactly. Every holder of the administrator key

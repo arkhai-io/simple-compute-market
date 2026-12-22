@@ -357,8 +357,8 @@ Issuance has a path of its own, rather than a field or a header on the manual ro
 because a registry that serves no issuance refuses an unknown path before any handler
 runs. A registry ignores a field or header it does not know, so a caller repeating
 against one would mint a second key whose predecessor it could never name. For the same
-reason the issuance and withdrawal routes never answer 404 themselves: a 404 means
-only that the registry serves no issuance.
+reason the issuance and withdrawal routes never answer 404 themselves: to a
+well-formed issuance id, a 404 means only that the registry serves no issuance.
 
 ### Meant for one registry
 
