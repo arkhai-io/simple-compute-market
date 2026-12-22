@@ -248,9 +248,9 @@ package.name, package.version, package.sha256, package.members
   counting it would change with no tracked file changing.
 - `build_inventory.git.ignored_under(chart_dir)` is that answer from Git: it runs
   `git check-ignore -z --stdin` in `chart_dir`, which judges each path by name,
-  whether or not the directory holds it, and never ignores a tracked path. A
-  directory Git cannot answer for, such as one outside any repository, raises
-  `PackageRefused`.
+  whether or not the directory holds it and whatever character it begins with, and
+  never ignores a tracked path. A directory Git cannot answer for, such as one outside any
+  repository, raises `PackageRefused`.
 
 ### Refusals
 
