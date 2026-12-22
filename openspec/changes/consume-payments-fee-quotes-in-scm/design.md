@@ -26,6 +26,10 @@ the provider publishes them:
 - the payee may state the fee it expects in the request. A first issuance at another rate is refused
   `409 fee_override_conflict`, storing nothing, while an exact repeat returns the stored quote
   before any expectation is compared;
+- the payee reads the provider's approval-term limit under the permission quote creation uses, and a
+  quote for a longer term is refused `422 fee_quote_term_too_long` with the limit;
+- an attested acceptance instant the provider's clock has not reached is refused with a typed
+  temporary answer, `409 acceptance_not_reached`;
 - before a deal exists, an unsigned, revisable fee schedule may be read; a permission-restricted key
   needs `fees:read`;
 - an approval the provider could not complete in time is answered with a typed, terminal
@@ -36,7 +40,8 @@ the provider publishes them:
   it. An approval that took effect late is found by the payer's transaction read, and another key
   for it is answered `deal_already_approved`. What a voided operation left behind may make the next
   one time out too;
-- the provider admits no approval term (`termSeconds`) above a limit of its own.
+- the provider admits no approval term (`termSeconds`) above its limit, seven days unless it says
+  otherwise.
 
 Facts of the current code the design rests on:
 
@@ -112,8 +117,8 @@ The runtime awaits a mechanism preparation step after `_fix_acceptance_time` and
 
 1. derives the pre-fee terms from the accepted Agreement;
 2. creates the quote as the payee, naming the role's explicit fee as the expected fee when it states
-   one (D17), repeating the identical request on an unknown outcome within a
-   stated bound — an identical request returns the stored quote, so the repeat is the same request;
+   one (D17), repeating the identical request as "The repeat is paced and bounded" below gives — an
+   identical request returns the stored quote, so the repeat is the same request;
 3. derives the mandate with the quote's fee and verifies the quote through D8's one verifier: the
    signature and issuer against the receipt trust pins at its `issuedAt`, its `livemode` against the
    configured mode, its terms hash, its fee as the mandate's, its signed `transaction` as the
@@ -132,16 +137,37 @@ retryable, and every acceptance route, an administrator's force-accept included,
 
 | Cause | Answer | Retry |
 |---|---|---|
-| Payments unreachable or timing out, a `5xx` (a `503` while it reconciles among them), a `429`, an availability code its contract publishes, or a missing quote route (a rollback) | `503 payments_fee_quote_unavailable` | yes |
-| seller fault: a refused credential, an unauthorized or unknown account, a protocol violation (an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify), a missing explicit fee (D18), or any other `4xx` | `409 payments_seller_fault` | no |
+| Payments unreachable, timing out or losing its answer, a `5xx` (a `503` while it reconciles among them), a `429`, `409 acceptance_not_reached`, or an availability code its contract publishes | `503 payments_fee_quote_unavailable` | yes |
+| seller fault: a refused credential, an unauthorized or unknown account, a protocol violation (an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify), a missing explicit fee (D18), or any other `4xx`, an uncoded `404` at the quote route included | `409 payments_seller_fault` | no |
 | a conflict with the explicit fee (D17) | `409 payments_fee_override_conflict` | no |
 
-A `4xx` nothing above names is terminal: a request the provider refused is refused again. The typed
-cases stay as they are, `429`, the availability codes and the missing route, which is a `404` at the
-quote route carrying no contract error code. This is the classification the kit's servicing calls
-already use (`_transient`, `seller.py`), the missing route being the one addition. Decided by the
-owner, relayed by the coordinator (workflow log seq 181 and 182). Rejected: answering an unknown
-refusal as retryable, as this table first did (buyers retry what cannot succeed).
+A `4xx` nothing above names is terminal: a request the provider refused is refused again. An uncoded
+`404` at the quote route is one of them: a storefront cannot tell a rolled-back provider from a wrong
+service address, and calling it temporary tells buyers to retry a configuration that may never work.
+The log says the quote route was not found. It is never read as the absence of a quote and opens no
+other path; D3's and D14's buyer lookup and D20's recovery are as they are. The typed temporary cases
+are those the kit's servicing calls already class so (`_transient`, `seller.py`),
+`409 acceptance_not_reached` being the one addition.
+
+**The repeat is paced and bounded.** The preparation repeats the identical request, its instant and
+expected fee unchanged, only after a lost answer, a `5xx`, a `429` or `409 acceptance_not_reached`.
+It pauses between attempts, measures the bound on the monotonic clock, starts no attempt more than
+5 seconds after the first failure, and never sends once the request's own `expires` has passed. Any
+other temporary cause is answered at once.
+
+The bound is also the difference between clocks that SCM covers. The provider requires `at <= now`
+on its own clock and is asked for no leeway, so the party that depends on the two agreeing waits the
+difference out ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)):
+a storefront less than 5 seconds ahead is admitted on the same instant. It never attests an earlier
+one, which would move the deadline both parties derive. When the bound is exhausted on
+`acceptance_not_reached`, the storefront answers `503` and logs an error naming the clock
+difference. The fixture authority and the lane double refuse a future instant too. The typed refusal
+is used only once the published contract is verified to state it; a contract with no distinct code
+returns this to design. Settled on design review 80 F1 and with that review's triage. Rejected:
+attesting an earlier instant by a margin (shortens the buyer's window or moves a recorded instant);
+requiring a tolerance of the provider (leeway at the checker); repeating without a pause (every
+attempt arrives before the clock difference has passed); repeating only a lost answer (a brief
+provider error reaches the buyer); classing a missing route as temporary.
 
 The body is `{"error": <code>, "listing_id": …, "hint": <fixed text for the code>}`: no rate, cause
 or credential leaves the storefront, whose log and stage events name the cause, a seller fault as an
@@ -421,7 +447,8 @@ derived mandate and the attested acceptance, and returns a typed, fully bound qu
 acts on, or a stated failure; each caller adds only its own role's account check. Before the
 contract is published, round 1's provisional port returns the same typed result. The kit's fixture
 authority and the payments-lane double gain quote creation with its expected fee and conflict, the
-quote read and keyed quoted approval, and `check-generated` and `check-vectors` cover them. Every
+quote read, the limit read (D21) and keyed quoted approval, refuse an attested instant their clock
+has not reached, and `check-generated` and `check-vectors` cover them. Every
 rate in SCM's public tests, examples, documents and logs is a generic synthetic rate, unrelated to
 any deployment's rate or activation policy.
 
@@ -502,6 +529,11 @@ the lanes' doubles serve quotes.
 Round 1's interim behaviour, the configured fee, never lands: the change merges whole, after round
 2. So no released storefront or buyer has both the seam and a local rate, and the owner's rule that
 no consumer falls back to a configured rate holds for everything released.
+
+Design review 80 and its triage land in round 2: D1's classes and paced repeat rework section 3's
+preparation and change what sections 9 and 15 plan for a missing quote route, and D21 adds the limit
+read and a mechanism-neutral option refusal in `kit/settlement-runtime` and the API-credit
+storefront's publication.
 
 Changed by the owner on planning's return. In the cut first chosen, round 1 retired the configured
 fee against the provisional port. Its validation could not pass, because every paid scenario in the
@@ -815,39 +847,54 @@ apart by the key's text (a name, not a record, would decide recovery).
 ### D21 — Publication holds a payments option's approval term to the provider's limit
 
 A provider refuses to quote or admit an approval term above its limit, so an option stating a longer
-one advertises a checkout that always fails. `[Settlement.arkhai_payments]
-approval_validity_max_seconds` states the configured provider's limit: a storefront setting, a
-positive integer, 604800 (seven days) by default, the longest term SCM's own default gives.
+one advertises a checkout that always fails. The provider owns the limit, so a storefront asks a
+provider that can answer and takes the operator's statement for one that cannot.
+
+- **A quoting provider** (`fee_quotes = true`). For new paid publication the storefront reads
+  `GET /fee-quote-limits`, authenticated as the payee under the permission quote creation uses, never
+  `fees:read`. Only a `200` whose `maxTermSeconds` is a positive integer is a limit (name and form
+  provisional). The storefront keeps no copy in configuration, and no setting applies.
+- **A provider without quotes** (`fee_quotes = false`). `[Settlement.arkhai_payments]
+  approval_validity_max_seconds`, a positive integer, 604800 (seven days) by default, states the
+  limit, and publication makes no new call. A quoting role stating the key starts, warns and reports
+  it ignored.
 
 ```toml
-[Settlement.arkhai_payments]
-approval_validity_max_seconds = 604800   # the provider's limit on an option's approval term
+[Settlement.arkhai_payments]          # an independent provider that issues no quotes
+fee_quotes = false
+approval_validity_max_seconds = 604800
 ```
 
-- **Where.** The payments kit checks it as it builds an option, on the once path and the recurring
-  one alike, in every storefront. An option whose approval term exceeds the limit is refused, that
-  option alone, and reported as `approval_term_exceeds_provider_limit`, as
-  `dispute_window_before_delivery_deadline` is; the candidate's other options still publish. A term
-  equal to the limit is published.
+- **Where.** The publication step obtains the limit and passes it to the payments kit, which checks it
+  as it builds an option, once and recurring alike; readiness stays pure and contacts no service. An
+  over-long option raises one mechanism-neutral option refusal carrying its reason code,
+  `approval_term_exceeds_provider_limit`, which the shared step (`ClausePublication`, its once and
+  recurring paths) and the API-credit storefront's composition each catch: that option alone is
+  refused and reported, and every other option still publishes.
+- **A limit that cannot be had** — unreachable, refused, malformed or unverifiable — publishes no new
+  option of that provider. An existing listing stays under the steady-state and acceptance rules it
+  had: a failed read never withdraws it.
 - **What it measures.** The approval term alone, `window` or `approval_window`: how long after
   acceptance the buyer may approve. It never reads or bounds a rental's duration, a rate part's
-  maximum term, a delivery deadline or a dispute window.
-- **What it leaves alone.** Accepted deals, running negotiations, other mechanisms and contact-only
-  listings. An open VM or bare-metal listing follows its next publication cycle. An API-credit
-  listing keeps the options it was created with, as it does today, and the provider refuses the
-  quote (D1).
+  maximum term, a delivery deadline or a dispute window. A term equal to the limit is published, and
+  no term is ever lowered to fit.
+- **What it leaves alone.** Accepted deals, recovery, running negotiations, other mechanisms and
+  contact-only listings. An open VM or bare-metal listing follows its next publication cycle. An
+  API-credit listing keeps the options it was created with, and the provider refuses the quote (D1).
 
-SCM's copy only avoids a refusal; the provider's answer decides. Decided by the owner, relayed by
-the coordinator (workflow log seq 181 and 182). Rejected: lowering the term to the limit (changes
-terms the seller stated, and the option's identity with them); reading the limit from the provider
-at publication (payments readiness contacts no service by design); checking at acceptance (the
-listing would still advertise what cannot settle).
+The read only avoids a refusal; the provider's answer at quote time decides, `422
+fee_quote_term_too_long` being a seller fault like any other `4xx` (D1). The shared refusal is settled
+on design review 80 F2, and where the limit comes from with that review's triage, revising an earlier
+configured limit for every provider. Rejected: a configured copy for a quoting provider (it goes
+stale, advertising unquotable options or withholding usable ones); reading it for a provider without
+quotes (it has no such route); lowering the term to the limit (changes terms the seller stated);
+reading it inside readiness; checking only at acceptance.
 
 ### D22 — The change is accepted on a paired run of both services in test mode
 
-Lane evidence proves SCM against its own double. Before closeout, one scenario also runs an SCM
-stack against the real payments service: both isolated from every other deployment, the service in
-test mode, and no live funds. It is added to every check the change already owes, and replaces none.
+Lane evidence proves SCM against its own double. One scenario also runs an SCM stack against the real
+payments service: both isolated from every other deployment, the service in test mode, and no live
+funds. It is added to every check the change already owes, and replaces none.
 
 - **Its form.** A live verification scenario
   ([`system-tests.md`, "Locally verifiable and external-topology scenarios"](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios)),
@@ -865,27 +912,39 @@ test mode, and no live funds. It is added to every check the change already owes
 - **Exact evidence.** For each checkout the assertion compares the fee of the quote, the mandate,
   the receipt and the snapshot, the terms hash, the transaction ID, the attested instants and the
   deadline, exactly. The summary names the SCM revision, the contract pin and each observation as
-  made, failed or unproven, and no host, account or private build.
-- **What it gates.** Closeout. A failed or unproven observation holds the change; a rerun, not an
-  explanation, clears it. It opens neither the seller-notice gate nor a rate's activation.
+  made, failed or unproven, and no host, account or private build. The provider keeps its own record
+  of both services' artifact digests, and confirms from its ledger one approval per deal, the
+  identical retry and the scheduled boundary.
+- **What it gates.** Three acceptances, each needing every observation: the change's closeout,
+  integrated acceptance in a development environment, and the first release that carries fee quotes.
+  Each is made on the builds that acceptance is of, with their exact contract version; where the
+  revision or the pin differs from the one observed, the run is repeated. A failed or unproven
+  observation holds the gate; a rerun, not an explanation, clears it. No run here waits on the
+  provider's own closeout, so neither side's closeout depends on the other's. It opens neither the
+  seller-notice gate nor a rate's activation, and performs no release or deployment.
 
-The successor (D20) is proven by the published vectors and the lanes: a real service times out an
-approval only by chance, so the paired run claims nothing of it.
+This sets no condition on any later release or contract change. The release condition is written into
+the release handbook at closeout. The successor (D20) is proven by the published vectors and the
+lanes: a real service times out an approval only by chance, so the paired run claims nothing of it.
 
-Decided by the owner, relayed by the coordinator (workflow log seq 181 and 182). Rejected: lane
-evidence alone (a double proves only that the client agrees with the double); a run against
-production (live funds); a pipeline job (it would need private images or credentials in public CI).
+Rejected: lane evidence alone (a double proves only that the client agrees with the double); a run
+against production (live funds); a pipeline job (it would need private images or credentials in
+public CI); a standing condition on every later release.
 
-### D23 — Sellers and buyers upgrade from one checklist
+### D23 — Sellers and buyers upgrade from one checklist of observable outcomes
 
-The steps a seller's operator and a buyer take depend on each other, and on the provider, so the
-operator handbook states them once, in one subsection of "Upgrading a deployment", rather than as a
-seller's list and a buyer's. It is the Migration Plan's checklist: the gates before it, the versions
-that move together, the order, the migration, and the reversal of each step. The seller and buyer
+The operator handbook's "Upgrading a deployment" holds one checklist for sellers and buyers. Each step
+is a named outcome someone can observe, with the exact local commands that reach it and its reversal,
+and a seller using an independent provider is told what differs. It states the order among SCM's own
+steps, and what it needs of the payments provider as a condition that can be observed. It states no
+provider step and no cross-service order: those are the provider's release checklist's, which can
+refer to SCM's outcomes by name, and SCM's documents cite nothing private. Approval, seller notice,
+rate activation and release stay gates of their own, and no step opens one. The seller and buyer
 quickstarts link it. The handbook states no rate and announces none.
 
-Decided by the owner, relayed by the coordinator (workflow log seq 181 and 182). Rejected: a list
-per role (each omits the step of the other that it waits for, and the two drift).
+Settled with design review 80's triage. Rejected: the whole cross-service order here (written
+twice, the two drift); commands alone (a seller or buyer cannot tell what order to work in, and one
+using an independent provider has no other checklist); a list per role.
 
 ## Principles
 
@@ -919,10 +978,17 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   live (D20). The buyer then pays only through a new checkout it chooses itself.
 - D20 rests on the provider keeping at most one approval in effect for a transaction across both
   keys. If the published contract does not promise it, this design returns to design.
-- `approval_validity_max_seconds` is an operator's copy of the provider's limit. Set above it, an
-  over-long option is published and its acceptances are refused; set below it, a usable option is
-  withheld (D21).
-- Closeout waits on a prepared topology of both services (D22), which this repository cannot supply.
+- For a provider without quotes `approval_validity_max_seconds` is an operator's copy of its limit.
+  Set above it, an over-long option is published and its acceptances are refused; set below it, a
+  usable option is withheld (D21).
+- New paid publication with a quoting provider depends on its limit read, so an outage there
+  publishes no new option (D21).
+- A storefront more than 5 seconds ahead of the provider takes no new paid booking until its clock is
+  corrected, and its log says why (D1).
+- A provider rolled back to no quote route makes new paid bookings fail as seller faults rather than
+  as temporary (D1).
+- Closeout, development acceptance and the first release with quotes wait on a prepared topology of
+  both services (D22), which this repository cannot supply.
 - A released run records no authority, so its resume holds unless a verified transaction is found,
   and one that never sent cannot be paid through the upgraded buyer. Settling before the upgrade
   avoids it, and nothing enforces that (D4).
@@ -936,41 +1002,41 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 
 ## Migration Plan
 
-This is the one checklist, for sellers and buyers (D23).
+The operator handbook's one checklist is drawn from this plan's SCM steps (D23).
 
 **Gates.** Each is its own approval, and meeting one opens no other:
 
 | Gate | What must be true | What it holds |
 |---|---|---|
 | Contract | the provider's signed contract and vectors are published and reviewed, with an approved public provenance and a verified pin (D8) | every task of round 2 |
-| Paired evidence | every observation D22 requires is made | closeout |
+| Paired evidence | every observation D22 requires is made, on the builds and contract pin being accepted | closeout, integrated development acceptance, and the first release with fee quotes |
 | Seller notice | sellers have been told, by whoever owns that notice | outside this change |
 | Rate activation | the provider's operators approve a new rate | outside this change |
 
 **Versions.** Storefronts and buyers move to one marketplace release that carries this change, each
-with the packages and the configuration of that release. The provider must first serve the contract
-revision that release vendors.
+with the packages and the configuration of that release. It needs a payments service serving the
+contract revision it vendors.
 
-**Order.**
+**Outcomes, in SCM's order.**
 
-1. The provider deploys quotes, legacy admission on. Nothing in SCM changes, and `check-payments`
-   of an upgraded storefront is what proves it (D6).
-2. Buyers settle every accepted run they mean to pay, before they upgrade (below).
-3. Each seller's operator backs up the storefront's database, previews the migration with `--check`,
-   and prepares the configuration: it removes `fee_bps`, which is otherwise ignored and reported;
-   states `approval_validity_max_seconds` where the provider's limit is not seven days, and shortens
-   any longer approval term (D21); and, for an independent provider that issues no quotes, states
-   `fee_quotes = false` and `fee_override_bps`.
-4. Storefronts upgrade. The migration adds D5's table. The operator runs `check-payments` before
-   taking bookings.
-5. Buyers upgrade. A buyer of a provider without quotes states `fee_quotes = false`, and the
+1. Buyers' accepted runs are settled: each run a buyer means to pay, before that buyer upgrades
+   (below).
+2. The storefront is ready to upgrade: its database is backed up, the migration previewed with
+   `--check`, and its configuration prepared. `fee_bps` is removed, or is ignored and reported. A
+   seller using a provider without quotes states `fee_quotes = false`, `fee_override_bps`, and
+   `approval_validity_max_seconds` where its limit is not seven days, and shortens any longer
+   approval term (D21).
+3. The storefront is upgraded and its payments check passes: the migration adds D5's table, and
+   `check-payments` shows that a quoting provider serves the quote read (D6), before it takes
+   bookings.
+4. Buyers are upgraded. A buyer of a provider without quotes states `fee_quotes = false`, and the
    seller's fee only if it wants the exact check (D16). Buyers and storefronts may upgrade in either
-   order while the rate is unchanged; across a rate step older ones behave as today (the matrix
-   below).
-6. The provider's decision to require quotes pauses new paid bookings at storefronts not yet
-   upgraded and refuses older buyers' approvals.
-7. The `fee_bps` compatibility path retires at its release, by the later unit of work that retires
+   order while the rate is unchanged; across a rate step older ones behave as the matrix below.
+5. The `fee_bps` compatibility path retires at its release, by the later unit of work that retires
    its release-handbook row, after which a profile stating it is refused naming its removal.
+
+Once the payments service requires quotes, new paid bookings pause at storefronts not yet upgraded,
+and older buyers' approvals are refused.
 
 **Reversal.** A step is undone by its own row, the last taken first:
 
@@ -978,7 +1044,9 @@ revision that release vendors.
 |---|---|
 | a buyer's upgrade | resolve every unconfirmed approval first, a successor's included (below), then install the earlier buyer |
 | a storefront's upgrade | restore the backup and the configuration matching that release: release 0.5.0 refuses `fee_override_bps`, `fee_quotes`, `approval_validity_max_seconds` and the retention settings |
-| the provider's quotes | new paid bookings at upgraded storefronts pause until quotes are served again (D1); accepted deals continue |
+
+While a payments service serves no quote route, new paid bookings at upgraded storefronts are refused
+as seller faults until it does (D1); accepted deals continue.
 
 Which combinations work, an older party being a released one carrying its own `fee_bps`; only an
 upgraded storefront with an upgraded buyer has the change's guarantee across a rate step:
@@ -1028,7 +1096,8 @@ Settled on design review 60 F9, by the owner, relayed by the coordinator (workfl
 
 ## Open Questions
 
-- The provider's route, field, header and refusal names, and the approval recovery semantics.
+- The provider's route, field, header and refusal names, `acceptance_not_reached`, the limit route and
+  `fee_quote_term_too_long` among them, and the approval recovery semantics.
   Revisit when Payments publishes its contract, before round 2 is planned in detail; a semantic
   change returns this change to design. `expectedFee`, `fee_override_conflict`, the schedule's route
   and `fees:read` are among these names, and so are `approval_timeout`, `deal_already_approved`,

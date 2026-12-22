@@ -82,16 +82,16 @@ Arkhai payments registration, typed configuration and owner-scoped client provis
 
 ### Requirement: A payments option's approval term stays within the provider's limit
 
-A seller's `[Settlement.arkhai_payments]` MUST accept `approval_validity_max_seconds`, a positive integer, 604800 by default: the longest approval term its payments service admits. When a storefront publishes an `arkhai.payments.v1` option, once or recurring, whose approval term, under either of its names, exceeds it, publication MUST refuse that option alone, reporting `approval_term_exceeds_provider_limit` with both values, while the candidate's other options publish. It MUST NOT shorten the term, and MUST NOT ask the payments service. The limit MUST bound the approval term only: never a rental's duration, a rate part's maximum term, a delivery deadline or a dispute window. It MUST NOT be applied to an accepted deal, a running negotiation, another mechanism's option or a contact-only listing.
+When a storefront publishes new `arkhai.payments.v1` options with a payments service that quotes, it MUST read that service's approval-term limit, `GET /fee-quote-limits`, authenticated as the payee under the permission quote creation uses, and MUST accept only a `200` whose `maxTermSeconds` is a positive integer; it MUST NOT apply a configured limit or keep one as a copy. With `fee_quotes = false`, `approval_validity_max_seconds`, a positive integer, 604800 by default, MUST state the limit, and publication MUST make no limit request; a role whose service quotes MUST accept a stated value, ignore it and report it ignored. When an option's approval term, under either of its names, exceeds the limit, once or recurring, publication MUST refuse that option alone, reporting `approval_term_exceeds_provider_limit` with both values through a mechanism-neutral option refusal, while every other option publishes, in each storefront. It MUST NOT shorten the term. When the limit cannot be read or verified, publication MUST publish no new option of that service and MUST NOT withdraw an existing listing for that failure, which stays under the steady-state and acceptance rules it had. Settlement readiness MUST contact no service for the limit. The limit MUST bound the approval term only: never a rental's duration, a rate part's maximum term, a delivery deadline or a dispute window. It MUST NOT be applied to an accepted deal, a recovery, a running negotiation, another mechanism's option or a contact-only listing.
 
-#### Scenario: An approval term exceeds the default limit
+#### Scenario: A quoting service states its limit
 
-- **WHEN** a seller's payments clause states an approval term of eight days and no limit is configured
+- **WHEN** the payments service states a limit of seven days and a clause states an approval term of eight
 - **THEN** that option is not published, the storefront reports `approval_term_exceeds_provider_limit` naming both values, and the candidate's other options publish
 
 #### Scenario: An approval term equals the limit
 
-- **WHEN** a clause's approval term is exactly the configured limit
+- **WHEN** a clause's approval term is exactly the limit
 - **THEN** the option is published with the term unchanged
 
 #### Scenario: A long rental has a short approval term
@@ -99,12 +99,22 @@ A seller's `[Settlement.arkhai_payments]` MUST accept `approval_validity_max_sec
 - **WHEN** a recurring option states a ten-minute approval term and a maximum term of ninety days
 - **THEN** the limit does not refuse it
 
+#### Scenario: The limit cannot be read
+
+- **WHEN** the limit request fails, or answers anything but a `200` with a positive integer `maxTermSeconds`
+- **THEN** no new option of that service is published, an existing listing is not withdrawn for it, and other mechanisms and contact-only listings publish
+
+#### Scenario: A service without quotes has no limit route
+
+- **WHEN** a storefront states `fee_quotes = false` and no limit
+- **THEN** publication applies 604800 seconds and requests no limit
+
 #### Scenario: The limit is lowered under an accepted deal
 
-- **WHEN** an operator lowers the limit below the approval term of a deal already accepted
+- **WHEN** the limit falls below the approval term of a deal already accepted
 - **THEN** the deal keeps its terms and is serviced as before
 
-#### Scenario: The limit is not a positive integer
+#### Scenario: The configured limit is not a positive integer
 
 - **WHEN** `approval_validity_max_seconds` is zero, negative or not an integer
 - **THEN** validation fails naming the setting

@@ -46,9 +46,12 @@ for each new paid checkout and honours it until the original approval deadline.
   key.
 - A buyer of a provider without quotes need not state the fee: it is shown the seller's before it
   approves, and states one only to check it exactly.
-- A storefront publishes no payments option whose approval term exceeds its provider's configured
-  limit, seven days by default. Rental duration is not bounded by it.
-- A refusal of the quote with an unknown `4xx` is terminal rather than retryable.
+- A storefront publishes no payments option whose approval term exceeds its provider's limit, read
+  from a provider that quotes and configured, seven days by default, for one that does not. Rental
+  duration is not bounded by it.
+- A refusal of the quote with an unknown `4xx`, an uncoded `404` included, is terminal. The
+  storefront repeats the identical request, paused and within 5 seconds, only after a lost answer,
+  a `5xx`, a `429` or the provider's refusal of an instant its clock has not reached.
 
 ## Capabilities
 
@@ -101,7 +104,8 @@ for each new paid checkout and honours it until the original approval deadline.
 - An option over the provider's approval-term limit is not published, and a long rental with a short
   approval term is.
 - A paired, isolated run of both real services in test mode, with no live funds, makes every
-  observation `design.md`'s D22 requires, beside every other check, before closeout.
+  observation `design.md`'s D22 requires, beside every other check, before closeout, integrated
+  development acceptance, and the first release with fee quotes.
 - Public tests, examples, documents and logs use generic synthetic rates only.
 
 ## Dependencies
@@ -120,7 +124,8 @@ production promotion, live rental or credential action follows from this change.
   verifier, the seller stage, `PaymentApproval`, the settings, the fixture authority, the retention
   table and its migration segment, the vendored contract); the VM, bare-metal and API-credit
   storefronts' and buyers' payments stages, migration chains and resume paths; `core/buyer` (the
-  successor's record); `tools/payments-lane-double`; `e2e-tests` (the lane and paired scenarios).
+  successor's record); `kit/settlement-runtime` and the API-credit storefront's publication (the
+  option refusal and the limit's passing); `tools/payments-lane-double`; `e2e-tests` (the lane and paired scenarios).
 - Wire: SCM's settlement data is unchanged; the negotiation routes gain
   `payments_fee_quote_unavailable`, `payments_seller_fault` and `payments_fee_override_conflict`,
   carried by package version bumps and proven against released buyers. Consumes the quote contract.
@@ -128,7 +133,8 @@ production promotion, live rental or credential action follows from this change.
 - Configuration: `fee_override_bps` and `fee_quotes` added, optional; `fee_bps` ignored and
   reported, retiring on its release-handbook row's schedule by a later unit of work; examples,
   charts and e2e settings lose it. A storefront gains `fee_quote_retention_seconds`, default
-  `indefinite`, and `approval_validity_max_seconds`, default 604800; the storefront charts'
+  `indefinite`, and `approval_validity_max_seconds`, default 604800, for a provider without quotes;
+  the storefront charts'
   generated values schemas follow.
 - Coordination: open pull request #387 touches `kit/arkhai-payments` and the lock files.
 
@@ -210,8 +216,9 @@ production promotion, live rental or credential action follows from this change.
   `openspec/specs/settlement-configuration/configuration.md` (the setting);
   `docs/seller-quickstart.md` (the approval term's limit).
 - D22: `openspec/specs/test-compatibility/spec.md`; `docs/development/TESTING.md`, "Live
-  verification"; `e2e-tests/README.md`, "Live verification" (its topology requirements).
-- D23: the operator handbook's "Upgrading a deployment" (the one checklist), linked from
+  verification"; `e2e-tests/README.md`, "Live verification" (its topology requirements);
+  `docs/release-handbook.md`, "The deployment's part" (the first release with fee quotes).
+- D23: the operator handbook's "Upgrading a deployment" (the one checklist of outcomes), linked from
   `docs/seller-quickstart.md` and `docs/buyer-quickstart.md`.
 - Principles: `docs/development/ARCHITECTURE.md` (the fee is the provider's; an explicit fee is
   never a fallback; only new paid bookings pause; one verified quote per checkout).
