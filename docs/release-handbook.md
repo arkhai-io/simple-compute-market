@@ -166,7 +166,7 @@ Helm in to the chart store's registry (`helm registry login <registry>`) before 
 
 | Step | Writes |
 |---|---|
-| `make load-build` | Nothing remote. It builds the wheelhouse once (`make dist`), packs the chart, runs `make check-release-versions PACKAGE=<that package>`, builds the binary and every declared image and development image from the wheelhouse (`make build-declared`), refuses an image labelled `org.arkhai.wheelhouse-digest` with another wheelhouse's digest, and writes the build record, `.dist/build-record.json` |
+| `make load-build` | Nothing remote. It snapshots the tree as Git would commit it, builds the wheelhouse once in the snapshot (`make -C <snapshot> dist`), packs the chart, runs `make check-release-versions PACKAGE=<that package>`, builds the binary and every declared image and development image in the snapshot from the wheelhouse (`make -C <snapshot> build-declared`), refuses an image labelled `org.arkhai.wheelhouse-digest` with another wheelhouse's digest, and writes the build record, `.dist/build-record.json` |
 | `make load-wheels` | `<prefix>-wheels`: each wheel as generic package `<distribution>`, version `<rev9>[-dirty]` |
 | `make load-images` | `<prefix>-docker`: each release image and development image as `arkhai:<name>-<rev9>[-dirty]`, and its bare `arkhai:<name>` |
 | `make load-charts` | `<prefix>-helm`: the chart's package, at its version, or `<x.y.z>-dirty.g<rev9>` |
@@ -191,6 +191,21 @@ A tree is uncommitted when `git status --porcelain --untracked-files=all` prints
 anything. Such a build loads, and every name it owns says so: `-dirty` on its image
 tags and store versions, its chart at `<x.y.z>-dirty.g<rev9>`, and
 `arkhai:uncommitted` = `true` in its inventory. It is never promoted or released.
+
+The wheels, the images and the binary are built from a snapshot of the tree, so no
+file Git ignores reaches one, whatever a package's build backend or an image's own
+ignore file admits: the snapshot is the tree `git add -A` would stage, taken through
+a copy of the index, so the checkout's own index is untouched, and a committed tree's
+snapshot is HEAD's tree. Tracked edits and files Git neither tracks nor ignores are
+in it, as the dirty rule counts them. It is extracted into a directory of its own
+under `.dist/`, removed when the build ends, and its builds find no Git repository
+above it. Its `.dist/` starts empty: `make dist` builds the wheelhouse there and
+`build-declared` builds the binary and the images from it, so a file the build needs
+that Git ignores is absent, and the build fails, rather than being taken from the
+checkout. Each declared wheel and the binary are then copied by name to the tree's
+`.dist/`, replacing a file of that name, where the later stages read them, each held
+to the SHA-256 the build recorded; another wheel `.dist/` holds from an earlier
+build is named by no record and pushed by no stage.
 
 **The inventory.** `make inventory` writes the layout-2 inventory from the build record
 alone, through the build-inventory wheel's writer, refusing, naming each one, while any

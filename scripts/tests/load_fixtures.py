@@ -1,9 +1,10 @@
 """A synthetic tree and the processes a load runs, for the load's tests.
 
-`scripts/load.py` runs `git`, `make`, `docker`, `helm` and `gcloud` through one `run`
-seam, the process boundary it wraps. `Processes` stands in for them over a tree whose
-declaration, projects, chart and wheelhouse are real files: the packing writes a
-real chart package, the image build answers each image's id and labels, a push
+`scripts/load.py` runs `git`, `tar`, `make`, `docker`, `helm` and `gcloud` through one
+`run` seam, the process boundary it wraps. `Processes` stands in for them over a tree
+whose declaration, projects, chart and wheelhouse are real files: the snapshot's
+extraction copies the tree but its wheelhouse, the packing writes a real chart
+package, the image build answers each image's id and labels, a push
 gives each image a repo digest from its id, and the store's listings answer what it
 holds. What a load ran is read from the commands it records.
 """
@@ -14,6 +15,7 @@ import gzip
 import hashlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -51,6 +53,11 @@ DECLARATION = {
 }
 WHEELS = {"arkhai-core": "arkhai_core-1.0.0-py3-none-any.whl",
           "arkhai-core-buyer": "arkhai_core_buyer-1.0.0-py3-none-any.whl"}
+# What earlier builds left in the tree's wheelhouse, which this build did not make:
+# an earlier version's wheel, and a wheel no release carries.
+STALE = ("arkhai_core-0.9.0-py3-none-any.whl", "account_lane_double-0.2.0-py3-none-any.whl")
+# The tree `git write-tree` answers for the snapshot.
+TREE = "7" * 40
 CHART_NAME, CHART_VERSION = "arkhai-node-operator", "0.4.1"
 # The images whose builds install from the wheelhouse, and so carry its digest.
 FROM_WHEELHOUSE = ("registry", "compute-provisioning")
@@ -71,8 +78,8 @@ def make_tree(root: Path) -> Path:
         f"apiVersion: v2\nname: {CHART_NAME}\nversion: {CHART_VERSION}\n", encoding="utf-8")
     (root / "helm" / "helm-build.json").write_text(json.dumps(PACKING_BUILD), encoding="utf-8")
     (root / ".dist").mkdir()
-    for wheel in WHEELS.values():
-        (root / ".dist" / wheel).write_bytes(f"the bytes of {wheel}".encode())
+    for wheel in (*WHEELS.values(), *STALE):
+        (root / ".dist" / wheel).write_bytes(f"an earlier build of {wheel}".encode())
     return root
 
 
@@ -89,14 +96,23 @@ class Processes:
 
     - `status` is what `git status --porcelain` prints, `head` what `git rev-parse`
       does, and `report` what the packing image's `version` prints.
+    - The snapshot's `git write-tree` answers `TREE`, and `git rev-parse HEAD^{tree}`
+      answers `head_tree`, `TREE` unless it is set. `tar -x` writes the tree as Git
+      would stage it: every file but the wheelhouse, which Git ignores. Each
+      directory extracted into is in `snapshots`.
     - The packing writes a package of the chart at the version it is given, with
       `extra_member` stored beside `Chart.yaml` where it is set.
-    - `make dist` writes the wheels, each to the same bytes on every build.
+    - `make dist`, run in the directory its `-C` names, writes the wheels into that
+      directory's `.dist/`, each to the same bytes on every build, which are not the
+      bytes of the tree's own earlier wheels, and writes no `unbuilt` wheel.
     - `make check-release-versions` fails when `version_refused` is set.
-    - The build of the binary and the images (`load.BUILDS`) writes the binary, whose
-      bytes change with every build, and gives each image a fresh id, labelled with
-      the wheelhouse's digest where it installs from the wheelhouse; `labels`
-      overrides an image's labels by its local name, and `on_build` runs after it.
+    - The build of the binary and the images (`load.BUILDS`), run in the directory
+      its `-C` names, writes the binary there, its bytes changing with every build,
+      and gives each image a fresh id, labelled with the digest of that directory's
+      wheelhouse where it installs from the wheelhouse; `labels` overrides an
+      image's labels by its local name, and `on_build` runs after it, given that
+      directory. `environments` holds the environment each make run in a directory
+      of its own ran with, by its target.
     - `untag_error`, where it is set, answers every removal of a local tag.
     - `stored` maps each (repository, package) the generic store holds to its
       versions; uploads add to it and deletes remove from it.
@@ -112,9 +128,12 @@ class Processes:
                  version_refused: bool = False, extra_member: str | None = None,
                  labels: dict[str, dict[str, str]] | None = None,
                  failing: tuple[str, ...] | None = None, on_build=None,
-                 untag_error: str | None = None) -> None:
+                 untag_error: str | None = None, head_tree: str = TREE,
+                 unbuilt: str | None = None) -> None:
         self.root, self.status, self.report = root, status, report
-        self.head = SOURCE
+        self.head, self.head_tree, self.unbuilt = SOURCE, head_tree, unbuilt
+        self.snapshots: list[Path] = []
+        self.environments: dict[str, dict[str, str] | None] = {}
         self.version_refused, self.extra_member = version_refused, extra_member
         self.labels, self.failing = labels or {}, failing
         self.on_build, self.untag_error = on_build, untag_error
@@ -130,6 +149,8 @@ class Processes:
     def __call__(self, command: list[str], **kwargs) -> subprocess.CompletedProcess:
         command = [str(word) for word in command]
         self.commands.append(command)
+        if command[:3] == [*MAKE, "-C"]:
+            self.environments[command[4]] = kwargs.get("env")
         if command[:3] == ["gcloud", "storage", "cp"]:
             # gcloud reports a copy's progress on its standard error: the caller's,
             # unless the caller captures it.
@@ -153,19 +174,38 @@ class Processes:
             return done(self.head + "\n")
         if command[:2] == ["git", "status"]:
             return done(self.status)
+        if command[:3] == ["git", "rev-parse", "--git-path"]:
+            return done(".git/index\n")
+        if command[:2] == ["git", "write-tree"]:
+            return done(TREE + "\n")
+        if command[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+            return done(self.head_tree + "\n")
+        if command[:2] == ["git", "archive"]:
+            Path(command[command.index("-o") + 1]).write_bytes(b"")
+            return done()
+        if command[:2] == ["tar", "-x"]:
+            into = Path(command[command.index("-C") + 1])
+            shutil.copytree(self.root, into, dirs_exist_ok=True,
+                            ignore=lambda directory, _names: [".dist"]
+                            if Path(directory) == self.root else [])
+            self.snapshots.append(into)
+            return done()
         if command[:3] == ["docker", "run", "--rm"] and command[-1] == "version":
             return done(self.report)
         if command[:3] == ["docker", "run", "--rm"] and "package" in command:
             return self._pack(command, done)
-        if command[:3] == [*MAKE, "dist"]:
+        if command[:3] == [*MAKE, "-C"] and command[4] == "dist":
             # A committed build's wheels rebuild to their bytes.
+            wheelhouse = Path(command[3]) / ".dist"
+            wheelhouse.mkdir(exist_ok=True)
             for wheel in WHEELS.values():
-                (self.root / ".dist" / wheel).write_bytes(f"the bytes of {wheel}".encode())
+                if wheel != self.unbuilt:
+                    (wheelhouse / wheel).write_bytes(f"the bytes of {wheel}".encode())
             return done()
         if command[:3] == [*MAKE, "check-release-versions"]:
             return done(code=1, stderr="refused") if self.version_refused else done("OK\n")
-        if command[:3] == [*MAKE, BUILDS]:
-            return self._build(command, done)
+        if command[:3] == [*MAKE, "-C"] and command[4] == BUILDS:
+            return self._build(Path(command[3]), command, done)
         if command[:3] == ["docker", "image", "rm"] and self.untag_error:
             return done(code=1, stderr=self.untag_error)
         if command[:3] == ["docker", "image", "rm"]:
@@ -235,13 +275,13 @@ class Processes:
         (out / f"{CHART_NAME}-{version}.tgz").write_bytes(buffer.getvalue())
         return done()
 
-    def _build(self, command: list[str], done) -> subprocess.CompletedProcess:
+    def _build(self, tree: Path, command: list[str], done) -> subprocess.CompletedProcess:
         self.builds += 1
         suffix = next(word.split("=", 1)[1] for word in command
                       if word.startswith("IMAGE_SUFFIX="))
-        digest = wheelhouse_digest(self.root)
-        (self.root / ".dist" / "bin").mkdir(exist_ok=True)
-        (self.root / ".dist" / "bin" / "market").write_bytes(f"binary {self.builds}".encode())
+        digest = wheelhouse_digest(tree)
+        (tree / ".dist" / "bin").mkdir(exist_ok=True)
+        (tree / ".dist" / "bin" / "market").write_bytes(f"binary {self.builds}".encode())
         for image in (*DECLARATION["images"], *DECLARATION["development_images"]):
             local = image["local"]
             labels = {LABEL: digest} if local in FROM_WHEELHOUSE else {}
@@ -249,7 +289,7 @@ class Processes:
                 "Id": f"sha256:{sha256(f'{local} {self.builds}'.encode())}",
                 "Config": {"Labels": self.labels.get(local, labels)}}
         if self.on_build:
-            self.on_build(self.root)
+            self.on_build(tree)
         return done()
 
     def rebuild_image(self, tag: str) -> None:

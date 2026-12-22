@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from load import BUILDS, RECORD, main, tree_state
+from load import BUILDS, RECORD, main, snapshot, tree_state
 from load_fixtures import (
     CHART_NAME,
     CHART_VERSION,
@@ -26,6 +26,8 @@ from load_fixtures import (
     REPORT,
     REV9,
     SOURCE,
+    STALE,
+    TREE,
     WHEELS,
     Processes,
     make_tree,
@@ -119,6 +121,90 @@ def test_a_tree_holding_only_what_git_ignores_is_committed(repository: Path) -> 
     assert tree_state(repository, subprocess.run).uncommitted is False
 
 
+def _files(directory: Path) -> set[str]:
+    return {path.relative_to(directory).as_posix() for path in directory.rglob("*")
+            if path.is_file()}
+
+
+def _index(directory: Path) -> Path:
+    return directory / _git(directory, "rev-parse", "--git-path", "index").strip()
+
+
+def _snapshot(directory: Path, scratch: Path) -> tuple[Path, str]:
+    scratch.mkdir()
+    return snapshot(directory, subprocess.run, scratch)
+
+
+def test_a_snapshot_holds_what_git_would_stage_and_no_file_it_ignores(
+        repository: Path, tmp_path: Path) -> None:
+    """External-process integration with Git: the snapshot is extracted through the
+    real `git` and `tar`. A file ignored by `.gitignore` or by `.git/info/exclude`
+    stays out though the image ignore file beside it admits both; a tracked edit, a
+    file Git neither tracks nor ignores, and a deletion are the working tree's."""
+    (repository / "gone.txt").write_text("gone\n", encoding="utf-8")
+    _git(repository, "add", "gone.txt")
+    _git(repository, "commit", "-q", "-m", "second")
+    (repository / ".git" / "info").mkdir(exist_ok=True)
+    with (repository / ".git" / "info" / "exclude").open("a", encoding="utf-8") as exclude:
+        exclude.write("excluded.txt\n")
+    (repository / "ignored").mkdir()
+    (repository / "ignored" / "state.json").write_text("{}\n", encoding="utf-8")
+    (repository / "excluded.txt").write_text("local\n", encoding="utf-8")
+    (repository / ".dockerignore").write_text("!ignored/\n!excluded.txt\n", encoding="utf-8")
+    _unstaged(repository)
+    _untracked(repository)
+    (repository / "gone.txt").unlink()
+    # `git status` refreshes the index it reads, so it runs before the index is read.
+    status = _git(repository, "status", "--porcelain", "--untracked-files=all")
+    index = _index(repository).read_bytes()
+
+    tree_dir, tree = _snapshot(repository, tmp_path / "scratch")
+
+    assert _files(tree_dir) == {".gitignore", ".dockerignore", "tracked.txt", "new/file.txt"}
+    assert (tree_dir / "tracked.txt").read_text(encoding="utf-8") == "two\n"
+    assert tree != _git(repository, "rev-parse", "HEAD^{tree}").strip()
+    assert _index(repository).read_bytes() == index, "the snapshot wrote the real index"
+    assert _git(repository, "status", "--porcelain", "--untracked-files=all") == status
+
+
+def test_a_committed_trees_snapshot_is_heads_tree(repository: Path) -> None:
+    """External-process integration with Git: with nothing but an ignored file beside
+    HEAD, the dirty rule calls the tree committed and the snapshot is HEAD's tree,
+    though the snapshot is made in a directory of the tree Git does not ignore, as a
+    load's is in a fresh checkout's `.dist/`."""
+    (repository / "ignored").mkdir()
+    (repository / "ignored" / "state.json").write_text("{}\n", encoding="utf-8")
+    (repository / ".dist").mkdir()
+    assert tree_state(repository, subprocess.run).uncommitted is False
+    index = _index(repository).read_bytes()
+
+    tree_dir, tree = _snapshot(repository, repository / ".dist" / "snapshot")
+
+    assert _index(repository).read_bytes() == index
+    assert tree == _git(repository, "rev-parse", "HEAD^{tree}").strip()
+    assert _files(tree_dir) == {".gitignore", "tracked.txt"}
+
+
+def test_a_linked_worktrees_snapshot_is_its_own_and_writes_neither_index(
+        repository: Path, tmp_path: Path) -> None:
+    """External-process integration with Git: a linked worktree has an index of its
+    own, which the snapshot stages from and leaves as it was, as it does the main
+    checkout's."""
+    worktree = tmp_path / "worktree"
+    _git(repository, "worktree", "add", "-q", "-b", "other", str(worktree))
+    (worktree / "tracked.txt").write_text("three\n", encoding="utf-8")
+    (worktree / "added.txt").write_text("added\n", encoding="utf-8")
+    _git(worktree, "status", "--porcelain")
+    indexes = {path: path.read_bytes() for path in (_index(repository), _index(worktree))}
+    assert len(indexes) == 2
+
+    tree_dir, _ = _snapshot(worktree, tmp_path / "scratch")
+
+    assert _files(tree_dir) == {".gitignore", "tracked.txt", "added.txt"}
+    assert (tree_dir / "tracked.txt").read_text(encoding="utf-8") == "three\n"
+    assert {path: path.read_bytes() for path in indexes} == indexes
+
+
 def _expected_record(root: Path, processes: Processes, uncommitted: bool) -> dict:
     revision = DIRTY if uncommitted else REV9
     version = f"{CHART_VERSION}-dirty.g{REV9}" if uncommitted else CHART_VERSION
@@ -164,27 +250,36 @@ def test_the_build_writes_its_record_in_the_one_shape(root: Path, uncommitted: b
 @pytest.mark.parametrize("uncommitted", [False, True], ids=["clean", "dirty"])
 def test_the_build_runs_its_steps_in_order_under_the_builds_names(
         root: Path, uncommitted: bool) -> None:
-    """The wheelhouse, then the packing, the version check over the package it
-    packed, and every image's earlier tag removed before the images are built under
-    the build's revision name."""
+    """The snapshot, then the wheelhouse built in it, the packing, the version check
+    over the package it packed, and every image's earlier tag removed before the
+    images are built in the snapshot under the build's revision name."""
     processes = Processes(root, status=" M core/pyproject.toml\n" if uncommitted else "")
     revision = DIRTY if uncommitted else REV9
     version = f"{CHART_VERSION}-dirty.g{REV9}" if uncommitted else CHART_VERSION
 
     assert _build(root, processes) == 0
 
+    (tree,) = processes.snapshots
+    archive = str(tree.parent / "tree.tar")
     steps = [command for command in processes.commands
-             if command[:1] == ["make"] or command[:3] == ["docker", "run", "--rm"]
-             or command[:3] == ["docker", "image", "rm"]]
+             if command[:1] in (["make"], ["tar"]) or command[:3] == ["docker", "run", "--rm"]
+             or command[:3] == ["docker", "image", "rm"]
+             or command[:2] in (["git", "add"], ["git", "write-tree"], ["git", "archive"])]
+    assert steps[:4] == [["git", "add", "-A"], ["git", "write-tree"],
+                         ["git", "archive", "--format=tar", "-o", archive, TREE],
+                         ["tar", "-x", "-f", archive, "-C", str(tree)]]
+    steps = steps[4:]
     pack = steps[2]
-    assert steps[:2] == [[*MAKE, "dist"], ["docker", "run", "--rm", IMAGE, "version"]]
+    assert steps[:2] == [[*MAKE, "-C", str(tree), "dist", f"DIST_DIR={tree / '.dist'}"],
+                         ["docker", "run", "--rm", IMAGE, "version"]]
     assert pack[:3] == ["docker", "run", "--rm"] and "package" in pack
     assert steps[3:] == [
         [*MAKE, "check-release-versions",
          f"PACKAGE={root / '.dist' / f'{CHART_NAME}-{version}.tgz'}"],
         *[["docker", "image", "rm", f"arkhai:{local}-{revision}"]
           for local in ("registry", "compute-provisioning", "frp-grant-admission", "dev-env")],
-        [*MAKE, BUILDS, f"IMAGE_SUFFIX=-{revision}"]]
+        [*MAKE, "-C", str(tree), BUILDS, f"IMAGE_SUFFIX=-{revision}",
+         f"DIST_DIR={tree / '.dist'}"]]
 
 
 def test_a_dirty_build_packs_the_chart_at_its_dirty_version(root: Path) -> None:
@@ -357,6 +452,107 @@ def test_a_refused_wheel_version_stops_the_build(
 
     assert not processes.matching([*MAKE, BUILDS])
     assert "check-release-versions" in capsys.readouterr().err
+    assert not (root / RECORD).exists()
+
+
+def test_the_wheels_and_images_are_built_in_a_snapshot_git_cannot_see_above(
+        root: Path) -> None:
+    """The snapshot is a directory of its own under `.dist/`, its wheelhouse's build
+    and its images' build run with that directory as Git's ceiling, and it is gone
+    once the build ends."""
+    processes = Processes(root)
+
+    assert _build(root, processes) == 0
+
+    (tree,) = processes.snapshots
+    assert tree.parent.parent == root / ".dist"
+    assert {target: environment["GIT_CEILING_DIRECTORIES"]
+            for target, environment in processes.environments.items()} == {
+        "dist": str(tree.parent), BUILDS: str(tree.parent)}
+    assert not tree.parent.exists()
+
+
+def test_the_snapshots_wheelhouse_holds_only_the_wheels_its_own_build_made(
+        root: Path) -> None:
+    """The images install from a wheelhouse that starts empty, so no wheel an earlier
+    build left in the tree's `.dist/` reaches one."""
+    held: dict[str, bytes] = {}
+    processes = Processes(root, on_build=lambda tree: held.update(
+        {path.name: path.read_bytes() for path in (tree / ".dist").iterdir() if path.is_file()}))
+
+    assert _build(root, processes) == 0
+
+    assert held == {wheel: f"the bytes of {wheel}".encode() for wheel in WHEELS.values()}
+
+
+def test_the_tree_receives_and_the_record_names_only_the_wheels_the_snapshot_built(
+        root: Path) -> None:
+    """Each built wheel replaces the tree's file of its name, so its stage pushes the
+    bytes the images installed; an earlier build's other wheels stay, named by no
+    record, so no stage pushes one."""
+    processes = Processes(root)
+
+    assert _build(root, processes) == 0
+
+    record = _record(root)
+    for wheel in WHEELS.values():
+        assert (root / ".dist" / wheel).read_bytes() == f"the bytes of {wheel}".encode()
+    assert {entry["file"]: entry["sha256"] for entry in record["wheels"].values()} == {
+        wheel: sha256(f"the bytes of {wheel}".encode()) for wheel in WHEELS.values()}
+    for wheel in STALE:
+        assert (root / ".dist" / wheel).read_bytes() == f"an earlier build of {wheel}".encode()
+
+
+def test_the_recorded_binary_is_the_snapshots_copied_to_its_declared_path(root: Path) -> None:
+    written: dict[str, bytes] = {}
+    processes = Processes(root, on_build=lambda tree: written.update(
+        market=(tree / ".dist" / "bin" / "market").read_bytes()))
+
+    assert _build(root, processes) == 0
+
+    assert (root / ".dist" / "bin" / "market").read_bytes() == written["market"]
+    assert _record(root)["binaries"] == {"market": sha256(written["market"])}
+
+
+@pytest.mark.parametrize("uncommitted", [False, True], ids=["clean", "dirty"])
+def test_a_snapshot_other_than_heads_tree_is_refused_only_for_a_committed_tree(
+        root: Path, uncommitted: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    """A committed build is named for HEAD, so it is built from HEAD's tree or not at
+    all; an uncommitted build's snapshot differs from HEAD's tree by its changes."""
+    other = "8" * 40
+    processes = Processes(root, status="?? new-file\n" if uncommitted else "", head_tree=other)
+
+    assert _build(root, processes) == (0 if uncommitted else 1)
+
+    if not uncommitted:
+        assert f"its snapshot is tree {TREE}, not HEAD's {other}" in capsys.readouterr().err
+        assert not processes.matching([*MAKE, "dist"])
+        assert not (root / RECORD).exists()
+        assert not list((root / ".dist").glob("snapshot-*"))
+
+
+def test_a_declared_wheel_the_snapshots_wheelhouse_lacks_is_refused_before_any_image_builds(
+        root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A wheel the tree's `.dist/` holds from an earlier build does not stand in for
+    one the snapshot's `make dist` did not write."""
+    processes = Processes(root, unbuilt=WHEELS["arkhai-core-buyer"])
+
+    assert _build(root, processes) == 1
+
+    assert WHEELS["arkhai-core-buyer"] in capsys.readouterr().err
+    assert not processes.matching([*MAKE, "-C", str(processes.snapshots[0]), BUILDS])
+    assert not (root / RECORD).exists()
+
+
+def test_a_snapshot_wheel_changed_while_the_images_were_built_is_refused(
+        root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    wheel = WHEELS["arkhai-core"]
+    processes = Processes(root, on_build=lambda tree: (tree / ".dist" / wheel).write_bytes(
+        b"other bytes"))
+
+    assert _build(root, processes) == 1
+
+    assert "changed while the load built from it" in capsys.readouterr().err
     assert not (root / RECORD).exists()
 
 

@@ -30,8 +30,10 @@ endif
 export UV_HTTP_RETRIES ?= 10
 
 # A release candidate's revision, nine characters on every revision tag and store
-# version; Git's default abbreviation grows with the repository.
-GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD)
+# version; Git's default abbreviation grows with the repository. It is empty outside
+# a repository, as in a load's snapshot, whose build runs every image target under an
+# IMAGE_SUFFIX and so writes no revision tag from it; each subproject's is the same.
+GIT_SUFFIX := $(shell git rev-parse --short=9 HEAD 2>/dev/null)
 GIT_NAME   ?= simple-compute-market
 FOUNDRY_VERSION := v1.5.1
 DIST_DIR := ${CURDIR}/.dist
@@ -687,10 +689,12 @@ stop-compose:
 # stores, one per kind of artifact, and described by its inventory. make load runs
 # its six steps in order and stops at the first that refuses:
 #   load-build   — builds everything once and writes nothing remote: the
-#                  wheelhouse, the chart packed by the packing image
+#                  wheelhouse (dist), the chart packed by the packing image
 #                  HELM_PACK_IMAGE=<ref>@sha256:<digest>, the version check over
 #                  both, and the binary and every declared image and development
-#                  image from that wheelhouse (build-declared); it writes the build
+#                  image from that wheelhouse (build-declared); dist and
+#                  build-declared run in a snapshot of the tree as Git would
+#                  commit it, which holds no file Git ignores; it writes the build
 #                  record, .dist/build-record.json, holding each artifact's identity
 #                  and the destination below, defaults applied
 #   load-wheels  — $(AR_PREFIX)-wheels, each wheel as package <distribution>,
@@ -724,7 +728,8 @@ LOAD_COMMAND = python3 scripts/load.py --project "$(AR_PROJECT)" --location "$(A
 # wheelhouse already in .dist: the market binary, and every release and development
 # image, each under IMAGE_SUFFIX where it is set, as a load's build sets it. It builds
 # no wheels, so the load that runs it stores the wheelhouse these were built from,
-# and packs no chart, which a load packs itself.
+# and packs no chart, which a load packs itself. A load runs it, after dist, in its
+# snapshot of the tree (scripts/load.py), passing the snapshot's own DIST_DIR.
 build-declared: ## Build the market binary and the release and development images from .dist, building no wheels
 	$(MAKE) build-market-binary
 	$(MAKE) -j4 build-registry build-storefront build-bare-metal-storefront build-provisioning build-frp-grant-admission

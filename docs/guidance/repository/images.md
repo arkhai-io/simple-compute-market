@@ -53,9 +53,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   labelled with any digest but that of the wheelhouse it built, and writes no build
   record then, so no stage of the load pushes anything; an image with no label
   installed no wheelhouse, since a test holds every image copying one to the label.
-  The record holds the wheelhouse's digest and each wheel's SHA-256, and the wheels'
-  stage refuses a wheel whose SHA-256 is not the recorded one, so the wheels a load
-  stores are the ones its images installed
+  A load builds the wheelhouse and its images in a snapshot of the tree Git would
+  commit ([`scripts/load.py`](../../../scripts/load.py)), which holds no ignored file
+  and whose `.dist` starts empty, so an image a load stores installed only wheels that
+  build made. The record holds the wheelhouse's digest and each wheel's SHA-256, read
+  in the snapshot, and the wheels' stage refuses a wheel whose SHA-256 is not the
+  recorded one, so the wheels a load stores are the ones its images installed
   ([the release handbook, "Loading a release candidate"](../../release-handbook.md#loading-a-release-candidate)).
 
 Every `docker build` in a Makefile states `--platform=linux/amd64 --provenance=false
