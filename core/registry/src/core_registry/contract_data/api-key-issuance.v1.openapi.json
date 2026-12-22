@@ -404,8 +404,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "maxLength": 128,
-            "minLength": 1,
+            "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000](?:[\\s\\S]{0,126}[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000])?[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$",
             "title": "Name",
             "description": "Surrounding whitespace is stripped before the length is judged"
           },
@@ -538,7 +537,7 @@
           "issuance_id"
         ],
         "title": "IssuanceBusy",
-        "description": "``issuance_busy``: the request waited too long for another's lock and\nwrote nothing, an uncertain outcome its caller resolves only by repeating\nthe same request under the same issuance id."
+        "description": "``issuance_busy``: the request waited too long for another's lock or for a\ndatabase connection and wrote nothing, an uncertain outcome its caller\nresolves only by repeating the same request under the same issuance id."
       },
       "IssuanceRefusal": {
         "properties": {
@@ -654,7 +653,7 @@
           "key_id"
         ],
         "title": "RevocationBusy",
-        "description": "``revocation_busy``: the revocation waited too long for another's lock\nand changed nothing, an uncertain outcome its caller resolves by repeating\nthe same revocation."
+        "description": "``revocation_busy``: the revocation waited too long for another's lock or\nfor a database connection and changed nothing, an uncertain outcome its\ncaller resolves by repeating the same revocation."
       },
       "ValidationError": {
         "properties": {

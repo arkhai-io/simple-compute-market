@@ -366,8 +366,10 @@ guard against it. And the authority principal comes from the registry's signing
 credential, so replacing the credential changes it: every open issuance's repeat,
 withdrawal and authority-stating revoke is then refused 412 naming the new principal,
 and the registry honours no former one. A caller verifies the new descriptor before it
-binds an issuance to the new principal; where it lost a `201`, the operator finds the
-orphan key in the manual list and revokes it
+binds an issuance to the new principal. The records are unchanged, so where a `201` was
+lost, an authorized withdrawal stating the new principal, sent once the registry is
+confirmed to be the same one with only its credential replaced, names exactly the key the
+issuance minted
 ([operator handbook, "Issuing a registry key by its issuance id"](../../../docs/operator-handbook.md#issuing-a-registry-key-by-its-issuance-id)).
 
 ### The request

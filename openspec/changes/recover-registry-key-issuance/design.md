@@ -163,10 +163,14 @@ A second limit: the registry's authority principal comes from its configured sig
 credential, so replacing that credential changes it, and every open issuance's repeat,
 withdrawal and authority-stating revoke is then refused `412 authority_mismatch`
 naming the new principal. A caller re-verifies the new descriptor before it rebinds an
-issuance. One that lost its 201 is recovered by the operator, who lists the keys and
-revokes the orphan through the manual routes, which are unchanged; an operator
-replacing the credential has callers withdraw or retire their open issuances first
-where it can. The registry honours no former principal.
+issuance. An operator replacing the credential has callers withdraw or retire their open
+issuances first where it can. The record holds no authority, so an issuance whose 201
+was lost is still resolved by its id: once the intended registry is confirmed to be the
+same one, with only its credential replaced, a withdrawal by someone authorized to close
+the id, stating the verified new principal, names the key it minted, and only that key
+is revoked. Nothing repeats the `PUT`, which would mint had the first never arrived.
+Searching the list by name and creation time was rejected: names are not unique. The
+registry honours no former principal.
 
 The registry cannot see a caller's approval or its configuration; it states the
 behaviour that makes R1 to R5 sufficient, and the rules are stated for callers where
@@ -507,9 +511,9 @@ never equality
 ([`contract-fixtures.md`](../../../docs/guidance/engineering/contract-fixtures.md)).
 Tests on the real wire hold that no repeat answer carries a secret field, and cover
 the unauthorized statuses, the authority precondition's order — 401, then 422, then
-412, before any database work, a body that is not JSON being refused 422 before the
-administrator key is checked, as the framework parses a JSON body ahead of its
-dependencies — and its cross-registry refusal on all three
+412, before any database work, a body read as JSON (sent with a JSON content type or
+none) that does not parse being refused 422 before the administrator key is checked, as
+the framework parses such a body ahead of its dependencies — and its cross-registry refusal on all three
 operations, and the malformed and busy answers; the busy answers, which no sequential
 step produces, are D5's and D11's paused-writer tests over HTTP.
 

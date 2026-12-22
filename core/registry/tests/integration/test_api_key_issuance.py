@@ -41,7 +41,11 @@ from core_registry.api.api_key_auth import verify_api_key
 from core_registry.config import settings
 from core_registry.db.database import get_issuance_db
 from core_registry.main import api, app, lifespan
-from tests.integration.conftest import configure_startup, signed_descriptor_principal
+from tests.integration.conftest import (
+    Registry,
+    configure_startup,
+    signed_descriptor_principal,
+)
 
 ADMIN_KEY = "admin-token"
 SECRET = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -371,14 +375,21 @@ async def test_the_administrator_key_then_the_form_then_the_authority_each_befor
     }
 
 
+@pytest.mark.parametrize(
+    "content_type, status",
+    [("application/json", 422), (None, 422), ("text/plain", 401)],
+    ids=["sent as JSON", "no content type", "sent as text"],
+)
 @pytest.mark.parametrize("route", ["issuance", "manual"])
-async def test_a_body_that_is_not_json_is_refused_422_before_the_administrator_key(
-    client, authority, no_database_work, route
+async def test_an_unparsable_body_read_as_json_is_refused_before_the_administrator_key(
+    client, authority, no_database_work, route, content_type, status
 ):
-    """The framework parses a JSON body before any dependency runs, so a body
-    that is not JSON is refused 422 whether or not the administrator key is
-    sent; the same request with a JSON body, and no key, is refused 401."""
-    unparsable = {"content": b"{not json", "headers": {"content-type": "application/json"}}
+    """The framework parses a body it reads as JSON, one sent as JSON or with no
+    content type, before any dependency runs, so one that does not parse is
+    refused 422 whether or not the administrator key is sent. A body of another
+    type, and a JSON body that parses, are refused 401 without the key."""
+    headers = {} if content_type is None else {"content-type": content_type}
+    unparsable = {"content": b"{not json", "headers": headers}
 
     async def send(**request):
         if route == "issuance":
@@ -394,7 +405,7 @@ async def test_a_body_that_is_not_json_is_refused_422_before_the_administrator_k
     without_key = await send(**unparsable)
     with_json = await send(json={"name": "storefront-a"})
 
-    assert without_key.status_code == 422
+    assert without_key.status_code == status
     assert with_json.status_code == 401
 
 
@@ -686,3 +697,51 @@ async def test_a_request_stating_the_other_registrys_authority_is_refused_before
         assert answer.json()["code"] == "authority_mismatch"
         assert answer.json()["registry_authority"] == registry.authority
     assert [each.rows() for each in registries] == before
+
+
+async def test_after_its_credential_is_replaced_a_withdrawal_names_an_issuances_key(
+    client, registry_pair
+):
+    """The registry's database served under a replacement signer: the issuance,
+    its reply lost, is refused under the former principal and, withdrawn under
+    the new one, names exactly the key it minted, which is then revoked."""
+    (former, other), serving = registry_pair
+    replaced = Registry(other.signer, former.database)
+    with serving(former):
+        minted = await client.put(
+            _issuance("case-replaced-01"), json=WRITE, headers=_headers(former.authority)
+        )
+        unrelated = await client.put(
+            _issuance("case-replaced-02"), json=WRITE, headers=_headers(former.authority)
+        )
+    assert (minted.status_code, unrelated.status_code) == (201, 201)
+
+    with serving(replaced):
+        assert await signed_descriptor_principal() == replaced.authority
+        before = replaced.rows()
+        stale = await client.delete(
+            _issuance("case-replaced-01"), headers=_headers(former.authority)
+        )
+        assert stale.status_code == 412, stale.text
+        assert stale.json()["registry_authority"] == replaced.authority
+        assert replaced.rows() == before
+
+        withdrawn = await client.delete(
+            _issuance("case-replaced-01"), headers=_headers(replaced.authority)
+        )
+        assert withdrawn.status_code == 200, withdrawn.text
+        assert withdrawn.json()["registry_authority"] == replaced.authority
+        assert withdrawn.json()["key"]["id"] == minted.json()["id"]
+
+        revoked = await client.delete(
+            f"/admin/api-keys/{withdrawn.json()['key']['id']}",
+            headers=_headers(replaced.authority),
+        )
+        assert revoked.status_code == 204, revoked.text
+
+    revocations = {
+        key["id"]: key["revoked_at"]
+        for key in (await client.get("/admin/api-keys", headers=_headers(None))).json()
+    }
+    assert revocations[minted.json()["id"]] is not None
+    assert revocations[unrelated.json()["id"]] is None

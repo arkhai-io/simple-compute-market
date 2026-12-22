@@ -277,28 +277,44 @@ async def test_a_recorded_case_replays(
             bindings[name] = str(body[field])
 
 
+def _operation(version: str, operation: str, target: str) -> tuple[str, str]:
+    """The method and path of ``operation`` on ``target``, as the served
+    declaration names them for ``version``."""
+    method, parameter = {
+        "issue": ("PUT", "{issuance_id}"),
+        "withdraw": ("DELETE", "{issuance_id}"),
+        "revoke": ("DELETE", "{key_id}"),
+    }[operation]
+    (path,) = [
+        each["path"]
+        for each in VERSIONS[version]["operations"]
+        if each["method"] == method and each["path"].endswith(parameter)
+    ]
+    return method, path.replace(parameter, target)
+
+
 @pytest.mark.parametrize("version", VERSIONS)
 @pytest.mark.parametrize("operation", ["issue", "withdraw", "revoke"])
 async def test_a_request_wrong_in_every_way_is_refused_in_order_in_the_committed_shapes(
     client, version, operation
 ):
-    """401, then 422, then 412; a body that is not JSON is refused 422 before the
-    administrator key is checked."""
+    """401, then 422, then 412; a body sent as JSON that does not parse is
+    refused 422 before the administrator key is checked."""
     document = _read(VERSIONS[version]["openapi"])
-    method = "PUT" if operation == "issue" else "DELETE"
     malformed, admitted = {
         "issue": ("-case-shape-01", "case-shape-01"),
         "withdraw": ("-case-shape-01", "case-shape-01"),
         "revoke": ("not-a-key-id", "1"),
     }[operation]
-    prefix = "/admin/api-keys/" + ("" if operation == "revoke" else "issuances/")
+    method, malformed_path = _operation(version, operation, malformed)
+    _, admitted_path = _operation(version, operation, admitted)
     other = "ed25519:" + "A" * 43
     body = {"json": {"name": "storefront-a", "scope": "write"}} if operation == "issue" else {}
 
     for path, key, status in (
-        (prefix + malformed, "not-the-administrator-key", 401),
-        (prefix + malformed, ADMIN_KEY, 422),
-        (prefix + admitted, ADMIN_KEY, 412),
+        (malformed_path, "not-the-administrator-key", 401),
+        (malformed_path, ADMIN_KEY, 422),
+        (admitted_path, ADMIN_KEY, 412),
     ):
         answer = await client.request(
             method,
@@ -311,12 +327,12 @@ async def test_a_request_wrong_in_every_way_is_refused_in_order_in_the_committed
 
     if operation == "issue":
         unparsable = await client.put(
-            prefix + admitted,
+            admitted_path,
             content=b"{not json",
             headers={"content-type": "application/json"},
         )
         assert unparsable.status_code == 422, unparsable.text
-        _check_shape(document, method, prefix + admitted, unparsable)
+        _check_shape(document, method, admitted_path, unparsable)
 
 
 class _ExpiredLockWait(KeyIssuance):
@@ -352,13 +368,75 @@ async def test_a_busy_answer_has_the_committed_shape(client, every_lock_wait_exp
         "Expected-Registry-Authority": await signed_descriptor_principal(),
     }
 
-    for method, path, body in (
-        ("PUT", "/admin/api-keys/issuances/case-busy-01", {"name": "storefront-a", "scope": "write"}),
-        ("DELETE", "/admin/api-keys/issuances/case-busy-01", None),
-        ("DELETE", "/admin/api-keys/1", None),
+    for operation, target, body in (
+        ("issue", "case-busy-01", {"name": "storefront-a", "scope": "write"}),
+        ("withdraw", "case-busy-01", None),
+        ("revoke", "1", None),
     ):
+        method, path = _operation(version, operation, target)
         answer = await client.request(
             method, path, headers=with_authority, **({"json": body} if body else {})
         )
         assert answer.status_code == 503, answer.text
         _check_shape(document, method, path, answer)
+
+
+#: The code points a name is stripped of, and near ones it keeps.
+STRIPPED = [
+    *map(chr, range(0x09, 0x0E)),
+    *map(chr, range(0x2000, 0x200B)),
+    *" \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000",
+]
+KEPT = ["\x1c", "\x1f", "\u180e", "\u200b", "\u2060", "\ufeff"]
+ASTRAL = "\U0001f511"
+
+
+def _names() -> list[tuple[str, bool]]:
+    """Names at the edges of what an issuance admits, each with whether it does."""
+    longest = "n" * 128
+    names = [
+        ("n", True),
+        (longest, True),
+        (longest + "n", False),
+        ("", False),
+        ("a" + " " * 126 + "b", True),
+        ("a" + " " * 127 + "b", False),
+        ("first line\nsecond", True),
+        ("s\u00e9ance", True),
+        (ASTRAL * 128, True),
+        (ASTRAL * 129, False),
+        ("".join(STRIPPED) + longest + "".join(STRIPPED), True),
+        ("".join(STRIPPED), False),
+    ]
+    for space in STRIPPED:
+        names += [(space + longest + space, True), (space, False)]
+    for kept in KEPT:
+        names += [(kept, True), (kept + longest, False)]
+    return names
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_the_committed_request_schema_admits_the_names_the_registry_admits(
+    client, version
+):
+    document = _read(VERSIONS[version]["openapi"])
+    schema = jsonschema.Draft202012Validator(
+        {
+            "$ref": "#/components/schemas/ApiKeyIssuanceRequest",
+            "components": document["components"],
+        }
+    )
+    headers = {
+        "Authorization": f"Bearer {ADMIN_KEY}",
+        "Expected-Registry-Authority": await signed_descriptor_principal(),
+    }
+
+    for number, (name, admitted) in enumerate(_names()):
+        body = {"name": name, "scope": "write"}
+        method, path = _operation(version, "issue", f"case-name-{number}")
+        answer = await client.request(method, path, headers=headers, json=body)
+        assert answer.status_code == (201 if admitted else 422), ascii(name)
+        assert schema.is_valid(body) is admitted, ascii(name)
+        if admitted:
+            stripped = name.strip("".join(STRIPPED))
+            assert answer.json()["name"] == stripped, ascii(name)

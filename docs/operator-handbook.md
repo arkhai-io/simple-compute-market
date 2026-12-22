@@ -1682,9 +1682,10 @@ A caller follows these rules:
 1. **Issue.** `PUT /admin/api-keys/issuances/<id>` with `{"name": "…", "scope": "read"}`
    or `"write"`. `201` carries the key's secret, `key`: store it now. `200` is the
    receipt of the key an earlier request under the id minted.
-2. **A lost or uncertain answer.** Repeat the same request. A `503`, `issuance_busy` or
-   `revocation_busy`, is uncertain too: after `Retry-After`, repeat the same request
-   under the same id, or the same revocation.
+2. **A lost or uncertain answer.** While your approval to create the key holds, repeat
+   the same `PUT`; once it lapses, send no `PUT` and withdraw the id (step 4). A `503`,
+   `issuance_busy` or `revocation_busy`, is uncertain too: after `Retry-After`, repeat
+   the same `PUT`, on the same condition, or the same withdrawal or revocation.
 3. **A lost secret.** The registry holds only its hash. Take the key's `id` from the
    receipt, revoke it with `DELETE /admin/api-keys/<key id>`, treat it as retired on
    `204` or on a later receipt showing `revoked_at`, and issue a replacement under a
@@ -1701,10 +1702,23 @@ when the caller may no longer complete the issuance.
 **Before replacing the registry's signing credential**, which changes its authority
 principal, have callers withdraw or retire their open issuances where they can. A
 repeat, withdrawal or revoke stating the former principal is refused `412
-authority_mismatch` naming the new one, and a caller verifies the new descriptor before
-it binds to it. For a caller that lost its `201` and could do neither, list the keys with `GET
-/admin/api-keys`, find the orphan by its name and creation time, and revoke it with
-`DELETE /admin/api-keys/<key id>`.
+authority_mismatch` naming the new one, and the registry honours no former principal. A
+caller verifies the new descriptor before it binds to it.
+
+**After the replacement**, an issuance whose `201` was lost is still recorded under its
+id, and withdrawing it names its key. Before withdrawing:
+
+- confirm from your own deployment records that the registry answering is the same one,
+  its database carried over and only its credential replaced. A `412`, or a descriptor
+  alone, says only who answers now;
+- read and verify its new signed descriptor;
+- hold the authority to close that issuance id, since a withdrawal is permanent.
+
+Then `DELETE /admin/api-keys/issuances/<id>`, stating the new principal, check the
+answer's `registry_authority`, and revoke only the key id the answer names, as in step 3.
+A `key` of null means nothing was minted under the id, and nothing will be. Never pick
+the key from the list by its name or creation time, and send no `PUT` to find it: had the
+first request never arrived, the `PUT` would mint another key.
 
 ## RFQs on a registry
 

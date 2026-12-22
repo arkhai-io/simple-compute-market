@@ -170,8 +170,8 @@ def _issuance_busy(issuance_id: str) -> KeyIssuanceRefused:
         status=503,
         code="issuance_busy",
         detail=(
-            "another request under this issuance id held its lock too long; the outcome is "
-            "uncertain: repeat the same request under the same issuance id"
+            "the request waited too long for the database; the outcome is uncertain: "
+            "repeat the same request under the same issuance id"
         ),
         fields={"issuance_id": issuance_id},
         retry_after=RETRY_AFTER_SECONDS,
@@ -183,8 +183,8 @@ def _revocation_busy(key_id: int) -> KeyIssuanceRefused:
         status=503,
         code="revocation_busy",
         detail=(
-            "another revocation of this key held its lock too long; the outcome is "
-            "uncertain: repeat the same revocation"
+            "the revocation waited too long for the database; the outcome is uncertain: "
+            "repeat the same revocation"
         ),
         fields={"key_id": key_id},
         retry_after=RETRY_AFTER_SECONDS,

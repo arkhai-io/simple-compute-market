@@ -29,7 +29,13 @@ from fastapi import APIRouter, Depends, Header, Path
 from fastapi.responses import JSONResponse
 from market_core import format_utc_instant
 from market_identity import principal_text
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    WithJsonSchema,
+)
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import bound_signer
@@ -49,6 +55,18 @@ AUTHORITY_HEADER = "Expected-Registry-Authority"
 #: writes it: ISO 8601 in UTC, suffixed ``Z``.
 INSTANT_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?Z$"
 Instant = Annotated[str, StringConstraints(pattern=INSTANT_PATTERN)]
+
+#: The whitespace a name is stripped of, Unicode's White_Space, as the members
+#: of a regular expression's character class.
+_WHITESPACE = (
+    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+)
+#: A name of 1 to 128 code points once stripped, as the published schema states
+#: it: the schema's length keywords would count the whitespace around the name.
+NAME_PATTERN = (
+    rf"^[{_WHITESPACE}]*[^{_WHITESPACE}]"
+    rf"(?:[\s\S]{{0,126}}[^{_WHITESPACE}])?[{_WHITESPACE}]*$"
+)
 
 IssuanceId = Annotated[
     str,
@@ -80,7 +98,9 @@ class ApiKeyIssuanceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=128),
+        WithJsonSchema({"type": "string", "pattern": NAME_PATTERN}),
     ] = Field(
         description="Surrounding whitespace is stripped before the length is judged"
     )
@@ -145,9 +165,9 @@ class IssuanceRefusal(BaseModel):
 
 
 class IssuanceBusy(BaseModel):
-    """``issuance_busy``: the request waited too long for another's lock and
-    wrote nothing, an uncertain outcome its caller resolves only by repeating
-    the same request under the same issuance id."""
+    """``issuance_busy``: the request waited too long for another's lock or for a
+    database connection and wrote nothing, an uncertain outcome its caller
+    resolves only by repeating the same request under the same issuance id."""
 
     code: Literal["issuance_busy"]
     detail: str

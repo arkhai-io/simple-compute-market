@@ -101,9 +101,9 @@ def list_api_keys(db: Session = Depends(get_db)) -> List[ApiKeyListItem]:
 
 
 class RevocationBusy(BaseModel):
-    """``revocation_busy``: the revocation waited too long for another's lock
-    and changed nothing, an uncertain outcome its caller resolves by repeating
-    the same revocation."""
+    """``revocation_busy``: the revocation waited too long for another's lock or
+    for a database connection and changed nothing, an uncertain outcome its
+    caller resolves by repeating the same revocation."""
 
     code: Literal["revocation_busy"]
     detail: str
