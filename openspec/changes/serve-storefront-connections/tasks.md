@@ -32,7 +32,7 @@ signed by separate, purpose-bound keys", "The account service answers one signed
 read", "The connection service ends a connection by one withdrawal with its cause", "A key
 fingerprint is computed for display and authorizes nothing". Touches `kit/identity` only.
 
-- [ ] 1.1 In `kit/identity/src/market_identity/storefront_connection_consent.py`, write the
+- [x] 1.1 In `kit/identity/src/market_identity/storefront_connection_consent.py`, write the
   typed details with their one spelling (sorted unique registries, one `registry-write` each,
   then `payments`, permissions in D2's order, `retained`), the details digest over
   `canonical_json`, the permission digest, the client-key digest, and one fingerprint function
@@ -40,7 +40,7 @@ fingerprint is computed for display and authorizes nothing". Touches `kit/identi
   unsorted or repeated registry, an undefined member, an empty permission list and a
   fingerprint in place of an identity are each refused; two details differing only in
   `retained` have different digests; and the digest and fingerprint D19 states are reproduced.
-- [ ] 1.2 In the same module, write the request and answer forms of the seven operations as
+- [x] 1.2 In the same module, write the request and answer forms of the seven operations as
   D1's table gives them, the consent answer, the state read, the binding, the delivery, the
   fence, the custody status, and the readiness relay's envelope carrying the payments service's
   answer as opaque bytes; the roles `connection-service` and `connection-delivery`; each
@@ -52,11 +52,46 @@ fingerprint is computed for display and authorizes nothing". Touches `kit/identi
   D2 say; `withdraw` alone is `RECORDED`; the three non-final codes are on `RERUN` operations
   only, `storefront_connections_off` on the consent request and the grant alone; and no form of
   an answer has a member for a secret.
-- [ ] 1.3 In the same module, sign and verify the consent record as D1's compact JWS under a
+- [x] 1.3 In the same module, sign and verify the consent record as D1's compact JWS under a
   pinned consent signer, comparing its details whole with the request's, its audience and its
   exclusive 600-second end. Verify with unit tests: a record differing in any one member,
   addressed to another audience, of another `typ`, or signed by a login issuer key or the
   transfer signer is refused.
+  Notes of section 1. Evidence for 1.1–1.3: `test_storefront_connection_consent.py`, 75 tests,
+  unit, passed, inside the identity kit's suite of 797 passed (unit and library integration);
+  `make check-architecture` passed. Run against the earlier commit the file fails at
+  collection, the module being new, which shows only that. The consent record's fixture,
+  `fixtures/storefront_connection_consent/build_consent_record`, shares the signing function's
+  framing; 1a adds `vectors.json` beside it.
+
+  Forms the kit fixes where D1–D3 and D17 give none; each is provisional until the round's
+  review, and none adds an authority or an operation:
+  - `slow_down` is HTTP 400, as RFC 8628's error is; D1 gives it no status.
+  - A refusal's whole body is `{code}`. The profile's own refusals carry other members and are
+    not this form.
+  - An identifier is a bounded token (the kit's request-identifier alphabet, 128 characters),
+    since a connection or an attempt travels as a signed resource and in a path.
+  - In the state read `standing`, `record` and `approval.valid_until` are null together until
+    an approval. An `expired` approval may carry them or not, D1 and D17 not saying which state
+    an approval that was given and has ended reads as.
+  - A consent request's repeat after a decision answers the state read's form.
+  - A window ends exactly 600 seconds after its start.
+  - `connection_not_found` is marked as proving nothing by itself (D1).
+  - A standing record that is `active` omits `cause`, never writing it `null`, where other
+    members without a value are written `null`.
+
+  A final review found the four delivery-route refusals marked as proving something, against
+  D2 items 5 and 6; they now prove nothing, and no refusal of a delivery route is evidence of
+  an attempt's state. Tests were added for each operation's method, path, resource, retry kind
+  and refusals, and for undefined and missing members of nested forms. The file then holds 85
+  tests, unit, passed; the figures above are of the runs before these edits.
+
+  1.4 is open. A first pre-commit run failed in six script tests, three of `make` printing its
+  directory under a parent make on GNU Make 4.3 and three needing BuildKit with no
+  `docker buildx`; the `make` three failed the same way at the commit before this section.
+  With GNU Make 4.4.1 and the Buildx plugin the whole unchanged pre-commit passed on the
+  section as it stood before the edits of the final review, which await their own run.
+
 - [ ] 1.4 Verify the section: 1.1–1.3's suites pass (unit), and `change-workflow run pre-commit
   serve-storefront-connections` reports no failure.
   End-to-end: none; no lane runs the account service's consent, and none is owed (D15).
