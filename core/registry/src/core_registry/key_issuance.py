@@ -196,9 +196,10 @@ class KeyIssuance:
     registry whose authority principal is ``registry_authority``, over one
     session of the issuance engine, each in a transaction of its own.
 
-    Every write is one of three narrow persistence steps, :meth:`_mint`,
-    :meth:`_record_withdrawal` and :meth:`_revoke`, each run inside the
-    transaction holding the lock and returning before it commits.
+    Every write is one of four narrow persistence steps, :meth:`_mint`,
+    :meth:`_record_withdrawal`, :meth:`_mark_withdrawn` and :meth:`_revoke`,
+    each run inside the transaction holding the lock and returning before it
+    commits.
     """
 
     def __init__(self, session: Session, *, registry_authority: str) -> None:
@@ -390,18 +391,7 @@ class KeyIssuance:
             return Withdrawal(self._authority, issuance_id, _utc(withdrawn_at), None)
         record, key = found
         if record.withdrawn_at is None:
-            # Conditional, so a concurrent withdrawal that committed first keeps
-            # its time: on PostgreSQL this update waits on that one's row lock,
-            # then finds the time set and changes nothing.
-            self._session.execute(
-                update(ApiKeyIssuance)
-                .where(
-                    ApiKeyIssuance.issuance_id == issuance_id,
-                    ApiKeyIssuance.withdrawn_at.is_(None),
-                )
-                .values(withdrawn_at=injected_time.now_datetime())
-                .execution_options(synchronize_session=False)
-            )
+            self._mark_withdrawn(issuance_id, injected_time.now_datetime())
         withdrawn_at = self._session.scalar(
             select(ApiKeyIssuance.withdrawn_at).where(
                 ApiKeyIssuance.issuance_id == issuance_id
@@ -412,6 +402,25 @@ class KeyIssuance:
             issuance_id,
             _utc(withdrawn_at),
             None if key is None else _issued(key),
+        )
+
+    def _mark_withdrawn(self, issuance_id: str, withdrawn_at: datetime) -> None:
+        """Set the withdrawal time of an issuance that minted a key, unless it
+        has one, in the transaction holding the lock.
+
+        Conditional, so a concurrent withdrawal that committed first keeps its
+        time: on PostgreSQL this update waits on that one's row lock, then finds
+        the time set and changes nothing.
+        """
+
+        self._session.execute(
+            update(ApiKeyIssuance)
+            .where(
+                ApiKeyIssuance.issuance_id == issuance_id,
+                ApiKeyIssuance.withdrawn_at.is_(None),
+            )
+            .values(withdrawn_at=withdrawn_at)
+            .execution_options(synchronize_session=False)
         )
 
     def _revoke(self, key_id: int) -> Revocation:

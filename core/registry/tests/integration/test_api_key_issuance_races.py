@@ -122,6 +122,10 @@ class PausingIssuance(KeyIssuance):
         super()._record_withdrawal(issuance_id, withdrawn_at)
         self._pause.hold()
 
+    def _mark_withdrawn(self, issuance_id, withdrawn_at) -> None:
+        super()._mark_withdrawn(issuance_id, withdrawn_at)
+        self._pause.hold()
+
     def _revoke(self, key_id):
         written = super()._revoke(key_id)
         self._pause.hold()
@@ -293,6 +297,39 @@ async def test_an_issuance_after_a_withdrawal_in_flight_is_refused_minting_nothi
     assert withdrawn.status_code == 200 and withdrawn.json()["key"] is None
     assert refused.status_code == 409 and refused.json()["code"] == "issuance_withdrawn"
     assert _count(db_session, "api_keys") == 0
+
+
+async def test_overlapping_first_withdrawals_of_a_minted_id_keep_the_first_time(
+    client,
+    headers,
+    authority,
+    pause,
+    clock,
+    db_session,
+    dialect,
+    registry_database,
+    serve_issuances_from_the_test_database,
+):
+    key_id = _issued_key(serve_issuances_from_the_test_database, authority, "race-07")
+    first_time = clock.now()
+    first = pause.start(client.delete(_path("race-07"), headers=headers))
+    await _held_after_its_write(pause, first)
+    clock.set(first_time + 60)
+    second = pause.start(client.delete(_path("race-07"), headers=headers))
+    await _held_at_the_lock(pause, second, dialect, registry_database)
+
+    pause.release.set()
+    answers = await asyncio.wait_for(asyncio.gather(first, second), BOUND)
+    clock.set(first_time + 120)
+    # The first's answer is lost to its caller, who repeats the withdrawal.
+    repeat = await client.delete(_path("race-07"), headers=headers)
+
+    for answer in (*answers, repeat):
+        assert answer.status_code == 200, answer.text
+        assert _utc(answer.json()["withdrawn_at"]) == _at(first_time)
+        assert answer.json()["key"]["id"] == key_id
+        assert answer.json()["key"]["revoked_at"] is None
+    assert _count(db_session, "api_key_issuances") == 1
 
 
 async def test_a_lock_wait_that_expires_is_answered_busy_and_a_repeat_answers_the_key(
