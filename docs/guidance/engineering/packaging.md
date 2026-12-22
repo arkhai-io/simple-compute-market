@@ -53,7 +53,10 @@ them, never lists the tree's ignored files.
 An image's members do not keep the paths they were copied from, so its ignored-file
 check asks about the paths its build copies from the tree, before building, and
 refuses an ignored one, since a status report that omits ignored files calls that
-tree clean. Built packages the build installs by a locked digest are outside it.
+tree clean. A build from a snapshot of the version control system's own file list,
+such as the tree `git add -A` would stage, extracted with `git archive`, copies no
+ignored path from the tree, and so meets the check. Built packages the build installs
+by a locked digest are outside it.
 
 ## Internal packages are consumed as built artifacts
 
