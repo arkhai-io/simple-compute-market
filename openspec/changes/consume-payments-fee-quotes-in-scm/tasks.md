@@ -2,14 +2,21 @@
 
 Sections 1 to 7 change no fee behaviour of a running storefront or buyer: every mandate is still
 derived and checked with the configured `fee_bps` (`design.md`, D11). They are built, and their
-notes stand as written. What the reviewed design changed in them since is work of later sections:
-section 9 reworks section 3's preparation, and sections 9b and 11a rework section 7's resume.
+notes stand as written. What the reviewed design changed in them since is work of later sections,
+and each reworked section's correction note says which:
+- sections 9 and 9d rework section 3's preparation;
+- section 9e reworks section 5's prepared request and section 6's loader;
+- sections 9b, 9e, 11a and 11b rework section 7's resume.
 
-Sections 8 to 15b are held. None starts until the signed fee-quote contract and its vectors are
-published and reviewed, their source has an approved public provenance, and its exact schema pin is
-verified (`design.md`, D8 and D11), which section 8 checks first. Notice to sellers and the
-activation of any rate are separate gates outside this change: no task here gives notice, steps a
-live rate, changes a hosted configuration or touches a live deal, and the lanes' rates are synthetic.
+Sections 8 to 15e are held. None starts until the signed fee-quote contract and its vectors, the
+approval timeout's and its recovery's included, are published and reviewed, their source has an
+approved public provenance, and its exact schema pin is verified (`design.md`, D8 and D11), which
+section 8 checks first. Closeout then waits on section 15e: every observation of the paired run of
+both real services in test mode, a quote held across a scheduled rate change among them, which also
+gates integrated development acceptance and the first release with fee quotes (`design.md`, D22).
+Notice to sellers and the activation of any rate are separate gates outside this change, and meeting
+a gate here opens neither: no task here gives notice, steps a live rate, changes a hosted
+configuration or touches a live deal, and the lanes' rates are synthetic.
 
 Each section that changes a package's contents
 bumps that package's version once on this branch, as
@@ -309,10 +316,13 @@ only:
 
 ## 3. Prepare a verified quote for an acceptance behind a provisional port
 
-Correction note: this section answers every failure `payments_fee_quote_unavailable` and compares no
-explicit fee. The design now classes the refusals and checks an expected fee (`design.md`, D1, D17
-and D18). Section 9 carries that rework, and settles this section's handoff on a credential or
-protocol fault. What is recorded below is what was built.
+Correction note: this section answers every failure `payments_fee_quote_unavailable`, compares no
+explicit fee, and repeats only a transport failure, up to three times with no pause. The design now
+classes the refusals, an uncoded `404` at the quote route among the seller's faults, checks an
+expected fee (`design.md`, D1, D17 and D18), and paces the repeat over a 5-second bound that also
+covers the storefront's clock running ahead (D1). Section 9 carries the classes and the expected fee,
+and settles this section's handoff on a credential or protocol fault; section 9d carries the paced
+repeat, in place of `FEE_QUOTE_ATTEMPTS`. What is recorded below is what was built.
 
 Delivers the payments kit's seller preparation behind a provisional in-kit quote port, which no
 deployed composition uses in this round:
@@ -645,6 +655,13 @@ their tests:
 
 ## 5. Prepare an approval once and send it through one path
 
+Correction note: here a prepared request's transaction ID is read out of its key, by stripping
+`approve-`, and no request states which attempt it is. The design now has each request record its
+attempt and its transaction ID, both checked with the key against the body's mandate, and admits one
+successor under another key after the provider's terminal approval timeout (`design.md`, D4 and D20).
+Section 9e carries that rework. The one sending path and the exact recorded body stand. What is
+recorded below is what was built.
+
 Delivers the payments kit's prepared approval request and its one sending operation:
 - D4: the operation key, the immutable prepared request with its authority, `prepare` and
   `send_prepared`, the refusal of another authority before sending, and the report of a reused-key
@@ -812,6 +829,12 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
 
 ## 6. Carry a recorded settlement operation through the core buyer's deal context
 
+Correction note: here the loader reads one recorded request for a negotiation. The design now also
+has it read the run's payments authority and the one successor to that request, each from an event of
+its own, and hold a successor with no original, two that differ and a malformed one as faults
+(`design.md`, D4 and D20). Sections 9b and 9e carry that. Refusing two different originals stands.
+What is recorded below is what was built.
+
 Delivers what `load_deal_context` reads back on resume: the prepared approval event, which stays
 opaque to core. It answers to D5 (the buyer reads it back on resume) and to the delta requirement
 "Payment buyers record the verified fee quote and resume under one operation", within core's
@@ -918,7 +941,9 @@ Touches `core/buyer` only: `src/core_buyer/deal_helpers.py`, `pyproject.toml` an
 Correction note: here a resume that finds no recorded request approves anew. The design now requires
 it to read the transaction first, and to adopt it, approve only at the authority the run recorded, or
 hold (`design.md`, D4). Sections 9b and 11a carry that rework. The resume of a recorded request
-stands as built. What is recorded below is what was built.
+stands as built where the run records no successor; one that does reads the transaction first and
+never re-sends the original (D20), which sections 9e and 11b carry. What is recorded below is what
+was built.
 
 Delivers the VM, bare-metal and API-credit buyers' run-log event holding the prepared request,
 recorded before the first send, and the VM and API-credit resumes that re-send it to the recorded
@@ -1227,48 +1252,64 @@ Touches the three buyers:
 ## 8. Vendor the published fee-quote contract
 
 Replanned against the reviewed design. Delivers, once every gate below is met, the vendored schema
-and vectors and the regenerated wire models. It answers to D8 and to `design.md`, "Open Questions".
-Touches `kit/arkhai-payments`:
+and vectors and the regenerated wire models. It answers to D8, to the design's "Contract" gate and
+to `design.md`, "Open Questions". Touches `kit/arkhai-payments`:
 - `schema/SOURCE.md`, `schema/payments.schema.json` and `test-vectors/payments.json`;
 - `src/market_arkhai_payments/contract_data/`, `src/market_arkhai_payments/models.py` and
   `kit/arkhai-payments/scripts/generate_models.py`;
 - `tests/test_wire_contract.py` and `pyproject.toml`.
 
-- [ ] 8.1 Decision gate, before any other task of sections 8 to 15b. Record in this task's note the
+- [ ] 8.1 Decision gate, before any other task of sections 8 to 15e. Record in this task's note the
   evidence for each, and stop, changing nothing, while any is missing:
-  - the signed fee-quote contract and its vectors are published and reviewed (D11);
+  - the signed fee-quote contract is published and reviewed, with vectors for the quote, its limit
+    and its refusals, and for the approval timeout and its recovery (D11);
   - their source has an approved public provenance, and an exact schema pin that verifies against
     the published bytes (D8). The open provenance row in `openspec/changes/README.md` is settled
     with it;
   - open pull request #387's edits to `kit/arkhai-payments` and the lock files are rebased on or
     settled with (this file's preamble).
-- [ ] 8.2 Decision gate: read the published contract against `design.md`'s Context, D1 to D4, D13,
-  D15, D17 and D18. Its route, field, header and refusal names may differ from the provisional ones,
-  and each is used as published. A change to any of these returns the change to design instead of
-  being implemented (`design.md`, "Open Questions"):
-  - the approval semantics, and what a repeated approval and the payer's transaction read answer;
-  - the quote's bindings, and the recovery of a stored quote before any expectation is compared;
+
+  Meeting this gate opens no other: seller notice and rate activation stay outside this change.
+- [ ] 8.2 Decision gate: read the published contract against `design.md`'s Context, D1 to D4, D6,
+  D13, D15, D17, D18, D20 and D21. Its route, field, header and refusal names may differ from the
+  provisional ones, and each is used as published. A contract that lacks one of these, or changes
+  what it means, returns the change to design instead of being implemented (`design.md`, D1, "Risks /
+  Trade-offs" and "Open Questions"):
+  - a repeated approval answered from its original operation, and a payer's transaction read that
+    says definitely when there is none;
+  - a typed, terminal approval timeout, distinct from a pending answer and from a lost one, whose
+    operation is void;
+  - at most one approval in effect for a transaction across every key naming it, and a late one
+    answered so that another key cannot approve twice;
+  - the quote's bindings, and a stored quote returned before any expectation is compared;
+  - a distinct refusal of an acceptance instant the provider's clock has not reached;
+  - the approval-term limit's read under the permission quote creation uses, and the refusal of a
+    longer term;
   - the exact not-found answer, the expected fee, its conflict, and the schedule read.
 
-  Record what was compared, and the result, in this task's note.
+  Record what was compared and the result in this task's note, with whether the timeout answers are
+  signed or name the transaction (D20's first condition verifies what the contract gives), and
+  whether the refusal of a future instant states the provider's own instant, which D1's log names.
 - [ ] 8.3 Vendor the published schema and vectors under the new pin in `schema/SOURCE.md`, in the
   approved public form, copy them into `contract_data/`, and regenerate `models.py`.
-  `check-generated` and `check-vectors` cover the quote schemas and vectors. (D8.)
+  `check-generated` and `check-vectors` cover the quote, limit and timeout schemas and vectors. (D8.)
 - [ ] 8.4 Verify:
   - `make -C kit/arkhai-payments test` passes, `check-vectors` and `check-generated` included, with
-    `tests/test_wire_contract.py` covering the quote schemas (unit);
+    `tests/test_wire_contract.py` covering the new schemas (unit);
   - the digests `schema/SOURCE.md` records match the vendored files;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: none. The vendored models change no running behaviour until section 10, and nothing
   is owed for this section alone.
 
-## 8a. Quote, read and verify through the kit's client, and serve quotes from its fixtures
+## 8a. Quote, read and verify through the kit's client, and serve the contract from its fixtures
 
-Delivers the client's quote creation, with its expected fee and conflict, and quote read; the
-published verifier in place of the provisional one; and fixtures that serve quotes, or none. It
-answers to D8, D2 and D17 (the request), and to D1 and D3 through the one verifier. Touches
-`kit/arkhai-payments`:
+Replanned against the reviewed design. Delivers the client's quote creation, with its expected fee
+and typed refusals, its quote read and its approval-term limit read; the typed approval answers D20
+acts on; the published verifier in place of the provisional one; and fixtures that serve the
+contract, or the contract without quotes. It answers to D8, D2, D17 (the request), D20 (the typed
+answers and the fixture's one approval) and D21 (the read), and to D1 and D3 through the one
+verifier. Touches `kit/arkhai-payments`:
 - `src/market_arkhai_payments/client.py`, `src/market_arkhai_payments/fee_quotes.py` and
   `src/market_arkhai_payments/errors.py`;
 - `src/market_arkhai_payments/fixtures/authority.py`,
@@ -1278,75 +1319,100 @@ answers to D8, D2 and D17 (the request), and to D1 and D3 through the one verifi
 
 - [ ] 8a.1 In `client.py`, add the HTTP implementation of section 3's quote port:
   - quote creation as payee, carrying the expected fee when one is given and omitting it otherwise;
-  - the conflict refusal as its own typed error, holding the applicable rate for the seller's log;
+  - its refusals as typed errors: the conflict, holding the applicable rate for the seller's log; an
+    instant not reached; and a term too long. An uncoded `404` is told apart from every coded one;
   - the quote read by terms hash as payer, answering `active`, `expired`, or the exact
     `quote_not_found`. A missing route or a general `404` is never read as `quote_not_found`;
   - quote naming in `prepare_approval`, so the prepared body names the quote it adopts.
 
-  (D2, D3, D8, D17.)
-- [ ] 8a.2 Replace the provisional signature check in `fee_quotes.py` with the published verifier's
+  (D1, D2, D3, D8, D17.)
+- [ ] 8a.2 In `client.py`, add the approval-term limit read, authenticated as the payee: only a `200`
+  whose `maxTermSeconds` is a positive integer is a limit, a boolean, a string and a fraction
+  refused. Every other outcome is one typed failure naming its kind (unreachable, refused, route
+  missing, malformed) and no credential. It sends no `fees:read` request. (D6, D21.)
+- [ ] 8a.3 In `client.py` and `errors.py`, raise the exact terminal `approval_timeout` and
+  `deal_already_approved` as errors of their own, verified as 8.2 recorded. A gateway's timeout, an
+  untyped `5xx` or body, a pending answer and a lost one are never read as either. (D20.)
+- [ ] 8a.4 Replace the provisional signature check in `fee_quotes.py` with the published verifier's
   scheme and protocol tag, verified against the receipt trust pins at the quote's `issuedAt`,
   keeping the interface and the typed result. `fixtures/fee_quotes.py` signs as the published
   fixture does. `tests/test_fee_quotes.py` runs every published vector. (D8.)
-- [ ] 8a.3 Have `fixtures/authority.py` and `FakePaymentsClient` serve:
-  - quote creation with its expected fee, conflict and stored-quote repeat;
-  - the quote read, its exact not-found included;
+- [ ] 8a.5 Have `fixtures/authority.py` and `FakePaymentsClient` serve:
+  - quote creation with its expected fee, conflict and stored-quote repeat, refusing an attested
+    instant their clock has not reached and a term above their settable limit;
+  - the quote read, its exact not-found included, and the limit read;
   - quoted and quote-less approval, keyed, with a settable rate and legacy admission;
   - a repeated approval answered from its original operation, and the payer's transaction read with
     a definite not-found;
-  - a mode serving no quote route, for a provider without quotes.
+  - at most one approval in effect for a transaction, whatever keys name it; and a programmed
+    terminal timeout, which voids its operation or lets it take effect late;
+  - a mode serving neither the quote routes nor the limit, for a provider without quotes.
 
-  So the storefronts' and buyers' local suites can settle in every mode. (D8, D13.)
-- [ ] 8a.4 Verify:
-  - `make -C kit/arkhai-payments test` passes, with `tests/test_client.py`'s quote cases over an
-    HTTP mock transport: the expected fee sent and omitted, the conflict, a lost response repeated
-    byte for byte, each read status, and a missing route told apart from `quote_not_found` (unit and
-    library integration);
+  So the storefronts' and buyers' local suites can settle in every mode. (D8, D13, D20, D21.)
+- [ ] 8a.6 Verify:
+  - `make -C kit/arkhai-payments test` passes, with `tests/test_client.py` over an HTTP mock
+    transport covering: the expected fee sent and omitted, each typed refusal, a lost response
+    repeated byte for byte, each read status, a missing route told apart from `quote_not_found`,
+    each limit answer and failure kind, and each approval answer that is not a terminal timeout
+    (unit and library integration);
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
-  End-to-end: none exercises the client's quote routes until section 10 composes them. Sections 15
-  to 15b add the scenarios.
+  End-to-end: none exercises these routes until sections 10 to 11b compose them. Sections 15 to 15d
+  add the scenarios.
 
 ## 9. State an explicit fee or a service without quotes, and class the seller's refusals
 
-Replanned against the reviewed design. Delivers the kit's two new settings and the rework of section
-3's preparation that design review 60 decided: the refusal classes, the expected fee and its
-conflict, the comparison of a recovered quote, and the preparation for a provider without quotes. It
-answers to D1 (the refusal table), D12, D13, D17, D18 and D19, and to the delta requirements:
+Replanned against the reviewed design. Delivers the kit's new settings and the first part of section
+3's rework: the refusal classes, the expected fee and its conflict, the comparison of a recovered
+quote, and the preparation for a provider without quotes. Section 9d gives the repeat its pacing.
+It answers to D1 (the refusal table), D12, D13, D17, D18, D19 and D21 (its setting), and to the
+delta requirements:
 - "Acceptance refusals say whether a retry can help", at kit level;
 - "A storefront's explicit fee is an expectation the quote must meet";
 - "A payments service without quotes settles at the explicit fee", the storefront's half;
 - "A role may state an explicit fee and a service without quotes", its validation and defaults;
+- "A payments option's approval term stays within the provider's limit", its setting;
 - "Seller integration faults are blocked, not retried".
 
 The derivation from `fee_bps` stays until section 12, so the storefronts' suites pass while section
-10 is unwritten. Touches `kit/arkhai-payments`:
-- `src/market_arkhai_payments/settlement_config.py`, `src/market_arkhai_payments/seller.py`,
-  `src/market_arkhai_payments/agreement.py`, `src/market_arkhai_payments/errors.py` and
-  `src/market_arkhai_payments/fee_quotes.py`;
-- `tests/test_settlement_config.py`, `tests/test_seller.py`, `tests/test_agreement.py`,
-  `tests/test_fee_quote_preparation.py` and `tests/integration/test_fee_quote_preparation.py`.
+10 is unwritten. Touches:
+- `kit/arkhai-payments`: `src/market_arkhai_payments/settlement_config.py`,
+  `src/market_arkhai_payments/seller.py`, `src/market_arkhai_payments/agreement.py`,
+  `src/market_arkhai_payments/errors.py`, `src/market_arkhai_payments/fee_quotes.py`,
+  `tests/test_settlement_config.py`, `tests/test_seller.py`, `tests/test_agreement.py` and
+  `tests/integration/test_fee_quote_preparation.py`;
+- the schemas generated from the settings: `helm/values.schema.json`,
+  `helm/charts/storefront/values.schema.json` and
+  `helm/charts/bare-metal-storefront/values.schema.json`.
 
-- [ ] 9.1 In `settlement_config.py`, add `fee_override_bps`, an optional integer from 0 to 10000,
-  unset by default, and `fee_quotes`, a boolean, `true` by default. A value outside the range is
-  refused naming the setting. Neither is a clause input, a pool hint, a pool override or a published
-  option term. No code infers `fee_quotes` from an error, a missing route, a missing quote or a
-  stated fee. (D12, D13, D19.)
+- [ ] 9.1 In `settlement_config.py`, add:
+  - `fee_override_bps`, an optional integer from 0 to 10000, unset by default;
+  - `fee_quotes`, a boolean, `true` by default;
+  - `approval_validity_max_seconds`, a seller-role positive integer, 604800 by default. A role whose
+    service quotes accepts a stated value, ignores it, warns, and reports it ignored in readiness
+    and status.
+
+  A value outside its range, and a boolean, string or fraction in an integer's place, is refused
+  naming the setting. None is a clause input, a pool hint, a pool override or a published option
+  term. No code infers `fee_quotes` from an error, a missing route, a missing quote or a stated fee.
+  Run `make helm-values-schema`, which regenerates the three schemas; this branch already bumped
+  their charts. (D12, D13, D19, D21;
+  [`chart-render-tests.md`, "A chart's values schema types the chart's own values"](../../../docs/guidance/repository/chart-render-tests.md#a-charts-values-schema-types-the-charts-own-values).)
 - [ ] 9.2 In `seller.py` and `errors.py`, class every refusal of the preparation as D1's table does,
   each carrying its code, whether it is retryable, and a cause for the log alone:
-  - `payments_fee_quote_unavailable`, retryable: unreachable, a timeout, a `503`, a missing quote
-    route, or any refusal not classed below;
+  - `payments_fee_quote_unavailable`, retryable: unreachable, a timeout, a lost answer, a `5xx`, a
+    `429`, the refusal of an instant not reached, or an availability code the contract publishes;
   - `payments_seller_fault`, not retryable: a refused credential, an unauthorized or unknown
     account, a protocol violation (an empty, malformed, unknown-status or wrong-kind answer, or a
-    quote that does not verify), or a missing explicit fee;
+    quote that does not verify), a missing explicit fee, a term too long, or any other `4xx`. An
+    uncoded `404` is one of these: its cause says the quote route was not found, and nothing reads
+    it as the absence of a quote;
   - `payments_fee_override_conflict`, not retryable.
 
-  This settles section 3's handoff on a credential or protocol fault. The bounded repeat covers
-  temporary causes only. (D1.)
+  This settles section 3's handoff on a credential or protocol fault. (D1, D21.)
 - [ ] 9.3 In `seller.py` and `fee_quotes.py`, have the preparation of a quoting provider:
   - send `fee_override_bps` as the expected fee when it is stated, and omit it otherwise;
-  - repeat the identical request after an unknown outcome, its original expected fee included,
-    whatever the configuration says by then;
+  - carry the original expected fee in every repeat, whatever the configuration says by then;
   - verify a recovered quote first, then compare its fee with the explicit fee, before recording
     anything;
   - refuse a conflict with nothing recorded, and never ask again without the expected fee or with
@@ -1358,40 +1424,44 @@ The derivation from `fee_bps` stays until section 12, so the storefronts' suites
   it refuses `payments_seller_fault`, its cause naming the missing setting. A failed quote never
   reaches this path. (D13, D18.)
 - [ ] 9.5 Extend the kit's suites, with synthetic rates:
-  - `tests/test_settlement_config.py`: both defaults, the range, and a stated fee leaving the mode
-    unchanged;
-  - `tests/test_fee_quote_preparation.py`: one case per row and cause of D1's table, with its code
-    and retryability; the fee expected, matched and in conflict; the repeat unchanged after the
-    setting changes; an earlier quote recovered after a rate change; a recovered quote that differs;
-    a provider without quotes, with and without a fee; a quoting provider that fails while a fee is
-    stated, deriving nothing;
-  - `tests/integration/test_fee_quote_preparation.py`: no row written on any refusal, nor for a
-    provider without quotes.
+  - `tests/test_settlement_config.py` (unit): each default, each range, a stated fee leaving the mode
+    unchanged, and a quoting role's stated limit reported ignored;
+  - `tests/integration/test_fee_quote_preparation.py` (library integration): one case per row and
+    cause of D1's table, with its code and retryability, an uncoded `404` and an unknown `4xx`
+    among them; the fee expected, matched and in conflict; the repeat unchanged after the setting
+    changes; an earlier quote recovered after a rate change; a recovered quote that differs; a
+    provider without quotes, with and without a fee; a quoting provider that fails while a fee is
+    stated, deriving nothing; and no row written on any refusal, nor for a provider without quotes.
 
   (Every scenario of "A storefront's explicit fee is an expectation the quote must meet"; the
-  storefront scenarios of "A payments service without quotes settles at the explicit fee"; "Neither
-  setting is stated", "A stated fee does not change the mode" and "A fee outside its range is
-  stated".)
+  storefront scenarios of "A payments service without quotes settles at the explicit fee"; "The
+  quote route is missing" and "An unknown refusal is terminal", at kit level; "Neither setting is
+  stated", "A stated fee does not change the mode", "A fee outside its range is stated" and "The
+  configured limit is not a positive integer".)
 - [ ] 9.6 Verify:
   - `make -C kit/arkhai-payments test` passes (unit and library integration);
+  - the storefronts' values-schema tests and `make -C helm test-render` pass against the regenerated
+    schemas (static configuration);
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: none until section 10 composes the preparation. Sections 15 and 15a add the scenarios.
 
-## 9a. Adopt the verified quote, or the explicit fee, in the kit's buyer approval
+## 9a. Adopt the verified quote, or the fee of a provider without quotes, in the kit's approval
 
-Replanned against the reviewed design, from what section 9 held before. Delivers the payments kit's
-buyer side for a new approval: with a quoting provider it reads, verifies and adopts the quote or
-takes the legacy quote-less path; with a provider without quotes it derives the mandate at its own
-explicit fee; and everything else approves nothing. The buyer no longer requires or reads `fee_bps`.
-It answers to D2, D3, D5 (the event's content), D9, D14, D16 and D18, and to the delta requirements:
+Replanned against the reviewed design. Delivers the payments kit's buyer side for a new approval:
+with a quoting provider it reads, verifies and adopts the quote or takes the legacy quote-less path;
+with a provider without quotes it derives the mandate at its own explicit fee, or, stating none, at
+the seller's; and everything else approves nothing. The buyer no longer requires or reads `fee_bps`.
+It answers to D2, D3, D5 (the event's content), D9, D10, D14, D16 and D18, and to the delta
+requirements:
 - "The buyer adopts only the verified quote it reads from the payments service";
 - "A payments service without quotes settles at the explicit fee", the buyer's half;
 - "Accepted deals keep the fee they were accepted at".
 
 Touches `kit/arkhai-payments`: `src/market_arkhai_payments/buyer.py`,
-`src/market_arkhai_payments/agreement.py`, `src/market_arkhai_payments/errors.py`,
-`tests/test_buyer.py`, `tests/test_agreement.py` and `tests/integration/test_prepared_approval.py`.
+`src/market_arkhai_payments/client.py`, `src/market_arkhai_payments/agreement.py`,
+`src/market_arkhai_payments/errors.py`, `tests/test_buyer.py`, `tests/test_agreement.py` and
+`tests/integration/test_prepared_approval.py`.
 
 - [ ] 9a.1 In `buyer.py`, have a new approval at a quoting provider compute the terms hash of the
   buyer's own derived mandate, read the quote as payer, and:
@@ -1403,43 +1473,50 @@ Touches `kit/arkhai-payments`: `src/market_arkhai_payments/buyer.py`,
   - refuse an altered or unrelated quote;
   - refuse any other answer, a missing route included, as a payments integration fault.
 
-  The recording callback's event gains the signed quote, its status and terms hash, or the finding
-  that no quote exists. (D2, D3, D5, D14.)
+  The kit's `approval_event_fields` gains the signed quote, its status and terms hash, or the
+  finding that no quote exists. (D2, D3, D5, D14.)
 - [ ] 9a.2 Have a buyer stating `fee_override_bps` require the mandate's fee to equal it before
   approving, on the quoted and the quote-less path alike. The refusal names the buyer's own setting.
   A re-send of a recorded request compares nothing. (D4, D14, D16.)
-- [ ] 9a.3 With `fee_quotes = false`, have the buyer read no quote, derive the mandate at
-  `fee_override_bps`, refuse one that differs, and refuse before approving when it states no fee. The
-  event records that the provider is configured as issuing none. `PaymentApproval`'s constructor no
-  longer requires `fee_bps`. (D16, D18.)
+- [ ] 9a.3 With `fee_quotes = false`, have the buyer read no quote and:
+  - stating a fee, derive the mandate at it and refuse one that differs;
+  - stating none, derive the mandate at the fee the seller's carries, and refuse one that differs in
+    anything else or whose fee is not an integer from 0 to 10000.
+
+  Either way the checked mandate's fee, and whether the buyer's setting or the seller's statement
+  supplied it, is available to the caller before any request is prepared, so each buyer can show it.
+  The event records that the provider is configured as issuing none, the fee and its source.
+  `PaymentApproval`'s constructor no longer requires `fee_bps`. (D10, D16, D18.)
 - [ ] 9a.4 Confirm that `agreement.py`'s `require_bound_to` reads only the stored mandate's fee, and
   pin it with a case in `tests/test_agreement.py`: after acceptance the rate, `fee_override_bps` and
   `fee_quotes` each change, and the stored fee stays in force. (D9.)
-- [ ] 9a.5 Extend `tests/test_buyer.py` and `tests/integration/test_prepared_approval.py` over the
-  fixture authority:
+- [ ] 9a.5 Extend `tests/test_buyer.py` (unit) and `tests/integration/test_prepared_approval.py`
+  (library integration) over the fixture authority:
   - a verified quote adopted; an earlier quote used just before its deadline across a rate change; a
     quote at its deadline; an altered and an unrelated quote;
   - the quote-less path and its upgrade report; each unusable answer approving nothing;
   - an explicit fee that matches and one that differs, quoted and quote-less;
-  - a provider without quotes, with a matching, a differing and no fee; a default buyer meeting such
-    a provider and approving nothing;
+  - a provider without quotes, with a matching fee, a differing fee and none; with none, a mandate
+    differing in amount, party, authority or deadline, and a fee that is out of range or no integer,
+    each approving nothing;
+  - a default buyer meeting such a provider and approving nothing;
   - a stated `fee_bps` that no approval reads.
 - [ ] 9a.6 Verify:
   - `make -C kit/arkhai-payments test` passes (unit and library integration);
   - `kit/deal-servicing`'s suite passes;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
-  End-to-end: shown deployed once sections 10 to 14a are in, by the scenarios sections 15 to 15b add
+  End-to-end: shown deployed once sections 10 to 14a are in, by the scenarios sections 15 to 15c add
   and every paid scenario.
 
 ## 9b. Read the transaction before a resume approves anew, or hold the run
 
-Delivers, in the payments kit and the core buyer, the rework of section 7's resume that design
-reviews 60 and 72 decided, for a run with no recorded request: it reads the transaction as payer,
-adopts one that verifies exactly, approves anew only at the authority the run recorded, and
-otherwise holds. It answers to D4, and to the delta requirement "A payment approval keeps one
-operation identity" in its scenarios of a released and an unsent run. Section 11a wires it into the
-buyers. Touches:
+Replanned against the reviewed design. Delivers, in the payments kit and the core buyer, the rework
+of section 7's resume for a run with no recorded request: it reads the transaction as payer, adopts
+one that verifies exactly, approves anew only at the authority the run recorded, and otherwise
+holds. Section 9e's successor uses the same read. It answers to D4, and to the delta requirement "A
+payment approval keeps one operation identity" in its scenarios of a released and an unsent run.
+Section 11a wires it into the buyers. Touches:
 - `kit/arkhai-payments`: `src/market_arkhai_payments/buyer.py`,
   `src/market_arkhai_payments/client.py`, `src/market_arkhai_payments/errors.py`,
   `tests/test_buyer.py` and `tests/integration/test_prepared_approval.py`;
@@ -1479,10 +1556,10 @@ buyers. Touches:
 
 ## 9c. Answer a refused preparation once on every acceptance route
 
-Delivers the negotiation runtime's one mechanism-neutral refusal, carrying a code and whether it is
-retryable, and its one mapping on every acceptance route of the three storefronts, an
-administrator's force-accept included. It answers to D1, and to the delta requirement "Acceptance
-refusals say whether a retry can help". Touches:
+Replanned against the reviewed design. Delivers the negotiation runtime's one mechanism-neutral
+refusal, carrying a code and whether it is retryable, and its one mapping on every acceptance route
+of the three storefronts, an administrator's force-accept included. It answers to D1, and to the
+delta requirement "Acceptance refusals say whether a retry can help". Touches:
 - `kit/negotiation-runtime`: `src/market_negotiation_runtime/runtime.py`,
   `src/market_negotiation_runtime/__init__.py`, `tests/unit/test_runtime.py` and
   `tests/unit/test_administrative_acceptance.py`;
@@ -1499,7 +1576,7 @@ refusals say whether a retry can help". Touches:
   every acceptance path. (D1.)
 - [ ] 9c.2 Map it once, in a component the routes share: `503` when retryable and `409` when not,
   with the body `{"error": <code>, "listing_id": …, "hint": <fixed text for the code>}` and no rate,
-  cause or credential. Each storefront's opening and continuation, and `kit/storefront`'s
+  instant, cause or credential. Each storefront's opening and continuation, and `kit/storefront`'s
   force-accept, answer through it. No route catches a payments error itself. (D1.)
 - [ ] 9c.3 Test the mapping and what a released buyer does with it:
   - in `kit/negotiation-runtime` and `kit/storefront`, both statuses, the exact body, and nothing
@@ -1518,6 +1595,181 @@ refusals say whether a retry can help". Touches:
 
   End-to-end: none raises the refusal until section 10. Sections 15 and 15a exercise it.
 
+## 9d. Pace a repeated quote request to its bound
+
+Delivers the second part of section 3's rework: the paced, bounded repeat of the identical quote
+request, in place of its three unpaused attempts, which covers a storefront clock up to 5 seconds
+ahead of the provider's. It answers to D1 ("The repeat is paced and bounded"), and to the delta
+requirement "A quote request is repeated within a stated bound". Touches `kit/arkhai-payments`:
+`src/market_arkhai_payments/seller.py`, `src/market_arkhai_payments/errors.py`,
+`src/market_arkhai_payments/fixtures/fee_quotes.py`, and a new test,
+`tests/test_fee_quote_repeat.py`.
+
+- [ ] 9d.1 In `seller.py`, replace `FEE_QUOTE_ATTEMPTS`. The identical request, its attested instant
+  and expected fee unchanged, is repeated only after a lost answer, a `5xx`, a `429` or the refusal
+  of an instant not reached; any other cause is answered at once. The repeat:
+  - pauses between attempts, never holding the event loop;
+  - measures its bound, 5 seconds from the first failure, on the monotonic clock, through a clock
+    and a pause its caller can inject;
+  - makes a last attempt at the bound while the answers stay ones it repeats on, cutting short a
+    pause that would run past it, and starts none after the bound;
+  - sends nothing at or after the request's own `expires`, read on the process's time source.
+
+  It never attests an earlier instant. (D1;
+  [`implementation.md`, "One time source per process"](../../../docs/guidance/engineering/implementation.md#one-time-source-per-process).)
+- [ ] 9d.2 When the bound is exhausted on an instant not reached, refuse
+  `payments_fee_quote_unavailable` and log an error naming the difference between the clocks: the
+  difference the answer states, or, where the contract states none (8.2), that it exceeds the bound.
+  The refusal carries neither an instant nor a cause. (D1.)
+- [ ] 9d.3 Add `tests/test_fee_quote_repeat.py`, unit tests on a controlled clock and pause, with no
+  real wait:
+  - a provider reaching the instant within the bound, and one reaching it just under 5 seconds after
+    the first refusal, which only the attempt at the bound admits;
+  - a difference past the bound, refused with its logged error;
+  - an expiry inside the bound, with no attempt at or after it, and one exactly at the bound;
+  - a `429` and a `5xx` followed by a quote, with one quote held at the provider;
+  - a lost answer repeated byte for byte;
+  - a seller fault and a conflict, each sent once;
+  - the wall clock moved during the repeat, changing no bound.
+
+  (Every scenario of "A quote request is repeated within a stated bound"; "A lost quote response is
+  recovered".)
+- [ ] 9d.4 Verify:
+  - `make -C kit/arkhai-payments test` passes (unit and library integration);
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: none on a clock difference, since every party of a lane shares one lane time; the
+  controlled-clock tests are its evidence. A provider error through a running storefront is section
+  10's, and section 15 shows an unavailable one deployed.
+
+## 9e. State each approval's attempt, and prepare its one successor
+
+Delivers, in the payments kit and the core buyer, the rework of section 5's prepared request, section
+6's loader and section 7's resume that the provider's terminal approval timeout needs. It answers to
+D20, D4 (the prepared request's identity) and D5 (its record), and to the delta requirements:
+- "A void approval has at most one successor";
+- "A payment approval keeps one operation identity", its attempt and transaction ID;
+- "Payment buyers record the verified fee quote and resume under one operation", the successor's
+  event and its faults, at the loader.
+
+Section 11b wires it into the buyers. Touches:
+- `kit/arkhai-payments`: `src/market_arkhai_payments/client.py`,
+  `src/market_arkhai_payments/buyer.py`, `src/market_arkhai_payments/errors.py`,
+  `tests/test_prepared_approval.py`, `tests/test_buyer.py` and
+  `tests/integration/test_prepared_approval.py`;
+- `core/buyer`: `src/core_buyer/deal_helpers.py` and `tests/unit/test_resume_helpers.py`.
+
+- [ ] 9e.1 In `client.py`, have `PreparedApproval` state its attempt, `original` or `successor`, and
+  its transaction ID. Remove the property that strips `approve-` from the key: the ID is the body's
+  mandate's. `from_wire` checks the attempt, the ID and the key against that mandate, and refuses a
+  record that states no attempt, which no release wrote. No code reads an ID or an attempt out of a
+  key. (D4, D20; section 5's correction note.)
+- [ ] 9e.2 Add the successor's preparation: the original's exact body bytes and authority under
+  `approve-successor-<transaction_id>`. It refuses to build one from anything but an original, and
+  no function builds a third request. (D20.)
+- [ ] 9e.3 In `buyer.py`, act on an approval's answer as D20's table does:
+  - `approval_timeout` or `deal_already_approved`: read the transaction through 9b.1's read, and
+    adopt one that verifies exactly;
+  - on a definite not-found after an original's `approval_timeout`, prepare, record through the
+    caller's callback, and send one successor, only while the configured service is still the
+    recorded one, a retiring identity included, the mandate's deadline has not passed, and the run
+    records no successor;
+  - past the deadline, report the approval as expired; on an issuer no longer trusted, refuse naming
+    the recorded authority;
+  - hold on every other answer, and after a successor's own timeout and its final read, with 9b.3's
+    report;
+  - every other outcome keeps its type and prepares no successor.
+
+  A lost answer re-sends the same request, whichever attempt it is. (D20.)
+- [ ] 9e.4 Add the resume of a recorded successor. It checks the successor's body and authority
+  against the original's, reads the transaction first, adopts a verified one, re-sends the
+  successor's recorded bytes only on a definite not-found, and otherwise holds. It never re-sends the
+  original. (D20.)
+- [ ] 9e.5 In `core/buyer`, add the event `settlement_request_successor_prepared`, with its reason,
+  and have `DealContext` read the successor beside the original without interpreting either. A
+  successor with no original before it, two that differ and a malformed one are faults, refused
+  through `require_settlement_request`. The original's event is never rewritten. (D5, D20.)
+- [ ] 9e.6 Extend the suites:
+  - `tests/test_prepared_approval.py` (unit): both attempts read back exactly, and each mismatch of
+    attempt, ID, key and body refused;
+  - `tests/test_buyer.py` (unit) and `tests/integration/test_prepared_approval.py` (library
+    integration), over the fixture authority: one successor and one charge; a late approval adopted
+    from the read, and from `deal_already_approved` to the successor; a late approval that does not
+    verify; a second timeout held; a crash before the successor is recorded, and one after; the
+    deadline passed; the issuer removed; and no successor after a lost, pending, conflicting,
+    reused-key, expired or unknown answer, a gateway's timeout or an untyped `5xx`;
+  - `core/buyer/tests/unit/test_resume_helpers.py` (unit): the successor read back, and each fault.
+
+  (Every scenario of "A void approval has at most one successor", at kit level.)
+- [ ] 9e.7 Verify:
+  - `make -C kit/arkhai-payments test` and `core/buyer`'s suite pass (unit and library integration);
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: none until section 11b wires it into the buyers. Section 15c adds the scenario.
+
+## 9f. Refuse one settlement option alone, and hold a payments option to its provider's limit
+
+Delivers, in the shared kits, the mechanism-neutral refusal of one option while it is built, and the
+payments kit's check of an option's approval term. It answers to D21, and to the delta requirements:
+- "Publication derives all ready settlement options", its option refusal;
+- "A payments option's approval term stays within the provider's limit", at kit level.
+
+Sections 10b and 10c wire it into the storefronts. Touches:
+- `kit/settlement-runtime`: `src/market_settlement_runtime/rate_publication.py`,
+  `src/market_settlement_runtime/configuration.py`, `src/market_settlement_runtime/__init__.py`,
+  `tests/unit/test_rate_publication.py` and `pyproject.toml`;
+- `kit/arkhai-payments`: `src/market_arkhai_payments/settlement_config.py`,
+  `src/market_arkhai_payments/presets.py`, `tests/test_settlement_config.py`,
+  `tests/test_presets.py` and `tests/test_approval_window.py`;
+- the `pyproject.toml` of each package pinning the settlement runtime exactly.
+
+- [ ] 9f.1 In `kit/settlement-runtime`, add one option refusal an option builder or a preset helper
+  raises. It carries a reason code, a detail, and whether the mechanism is ruled out by configuration
+  or unknown, and names no mechanism's rule. `ClausePublication` catches it on its once and its
+  recurring path alike, reports it through `diagnose` with its code and detail, publishes the clause's
+  and the candidate's other options, and returns it beside the artifacts, so a composition can class
+  the mechanism. `derive_rate_preset` lets it through rather than turning it into
+  `recurring_preset_unusable`. Every other `ValueError` keeps its present effect, the whole
+  candidate's refusal included. (D21.)
+- [ ] 9f.2 In `kit/arkhai-payments`, have the once builder and the recurring helper take the limit
+  publication passes them, a number of seconds or the failure 8a.2 names, and check the clause's
+  approval term under either of its names, `window` or `approval_window`:
+  - a term above the limit is refused `approval_term_exceeds_provider_limit`, ruled out by
+    configuration, its detail naming both values;
+  - a failed read refuses the option `approval_term_limit_unavailable`, unknown, its detail naming
+    the kind of failure and no credential;
+  - a term equal to the limit publishes unchanged, and no term is lowered;
+  - a builder given neither a limit nor a failure refuses, naming the missing input, so no
+    composition publishes unchecked.
+
+  Neither reads a rental's duration, a rate part's maximum term, a delivery deadline or a dispute
+  window. Readiness is unchanged and contacts no service. (D21.)
+- [ ] 9f.3 Add the kit function a storefront's publication calls for its limit: with `fee_quotes =
+  true` the authenticated read of 8a.2 as the payee, off the event loop; with `fee_quotes = false`
+  `approval_validity_max_seconds`, with no request. It keeps nothing between calls. (D21.)
+- [ ] 9f.4 Extend the suites (unit):
+  - `tests/unit/test_rate_publication.py`: with a neutral mechanism, an option refused alone on each
+    path, ruled out and unknown, its peers publishing; and any other failure still refusing the whole
+    candidate;
+  - the payments kit's: a term below, at and above the limit under each name, once and recurring; a
+    long rental with a short approval term; each failure kind; no request with `fee_quotes = false`,
+    whose default is 604800 seconds; and no credential in any detail.
+
+  (Scenarios "A quoting service states its limit", "An approval term equals the limit", "A long
+  rental has a short approval term", "The limit read is refused" and "A service without quotes has
+  no limit route", at kit level.)
+- [ ] 9f.5 Bump `arkhai-kit-settlement-runtime` by a minor, 0.9.3 to 0.10.0, for its new public API.
+  Move the exact pins on it in `core/buyer`, `kit/arkhai-payments`, `kit/config`,
+  `kit/contact-exchange` and the VM and bare-metal buyers, and bump each package a moved pin changes
+  that this branch has not already bumped
+  ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
+- [ ] 9f.6 Verify:
+  - `kit/settlement-runtime`'s and `kit/arkhai-payments`' suites pass (unit and library integration);
+  - `make check-architecture` passes: the settlement runtime names no payments concept;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: none until sections 10b and 10c wire it.
+
 ## 10. Quote at acceptance in each payments storefront
 
 Replanned against the reviewed design. Delivers the three storefronts' composition of the
@@ -1526,6 +1778,7 @@ with its fee, or settles at its explicit fee with a provider without quotes, or 
 acceptance by class. It answers to D1, D5, D7, D17 and D18, and to the delta requirements:
 - "The storefront obtains the fee quote at acceptance and fails closed";
 - "Acceptance refusals say whether a retry can help";
+- "A quote request is repeated within a stated bound";
 - "A storefront's explicit fee is an expectation the quote must meet";
 - "A payments service without quotes settles at the explicit fee", the storefront's half;
 - "The storefront retains the signed fee quote";
@@ -1544,8 +1797,8 @@ below:
   `domains/apicredits/storefront/src/apicredits_storefront/settlement_composition.py`.
 
 - [ ] 10.1 Have each storefront supply section 1's hook on an Agreement selecting
-  `arkhai.payments.v1`, running section 9's preparation over section 8a's client and section 2's
-  store. Its `accepted_data` or `agreement_artifacts` builds `settlement_data` from the prepared
+  `arkhai.payments.v1`, running sections 9 and 9d's preparation over section 8a's client and section
+  2's store. Its `accepted_data` or `agreement_artifacts` builds `settlement_data` from the prepared
   mandate, whose shape is unchanged. The hook raises section 9c's refusal from the kit's code and
   retryability. The storefront's log and stage events name the cause, a seller fault as an error and
   a conflict with both rates. Contact-only listings, other mechanisms and the servicing of accepted
@@ -1553,23 +1806,26 @@ below:
 - [ ] 10.2 Add, per storefront, application-integration cases through the typed client and the kit's
   fixture authority, for a quoting provider:
   - a quote governs a new paid checkout, its row recorded with an unchanged `settlement_data`;
-  - Payments unreachable, answering `503`, or serving no quote route: `503
-    payments_fee_quote_unavailable`;
-  - a refused credential, and an empty, malformed, wrong-kind or unverified answer: `409
-    payments_seller_fault`, logged as an error with no cause in the body;
+  - Payments unreachable, or answering `503` past the bound: `503 payments_fee_quote_unavailable`;
+  - a `429` or an instant not reached that clears within the bound, the acceptance carrying the
+    instant first fixed and one quote held; the bound is waited on an injected pause;
+  - an uncoded `404` at the quote route, an unknown `4xx`, a refused credential, and an empty,
+    malformed, wrong-kind or unverified answer: `409 payments_seller_fault`, sent once, logged as an
+    error with no cause in the body, the missing route named in the log;
   - each refusal recording no acceptance and leaving the thread open, while an accepted deal and a
     contact-only listing continue;
   - a rate change reaching the same storefront, configuration and listing: the new checkout carries
     the new rate, and an earlier one keeps its quote;
   - an acceptance failing after its row was written recording no acceptance, and one retried within
     the same second;
+  - a different quote answered for recorded terms, refused with the first row unchanged;
   - an administrator's force-accept quoting too, and an opening preview contacting no quote route
     and building no payments artifact.
 
   Place them in the files named in 1.5, or beside them. (Every scenario of "The storefront obtains
   the fee quote at acceptance and fails closed", "Acceptance refusals say whether a retry can help"
   but the released buyer's, and "The storefront retains the signed fee quote"; D1's preview.)
-- [ ] 10.3 Beside them, add the cases of the two settings:
+- [ ] 10.3 Beside them, add the cases of the two fee settings:
   - an explicit fee that matches;
   - one in conflict, through a negotiation route and a force-accept: `409
     payments_fee_override_conflict`, with neither rate in the body and both in the log;
@@ -1588,11 +1844,12 @@ below:
   them `e2e_vm_payment_purchase`, `e2e_bare_metal_payment_deal` and `e2e_credits_payment_deal`, and
   sections 15 and 15a add the quote scenarios.
 
-## 10a. Prove the quote read in the payments check, and show the schedule as advice
+## 10a. Prove the quote read and the limit read in the payments check, and show the schedule as advice
 
-Delivers `check-payments`' quote-read step, which fails the check of a storefront that could take no
-paid booking, and its advisory fee schedule, which never changes the result. It answers to D6
-(`check-payments`), D15 and D18, and to the delta requirements:
+Replanned against the reviewed design. Delivers `check-payments`' quote-read and limit-read steps,
+each failing the check of a storefront that could take no paid booking or publish no paid option,
+and its advisory fee schedule, which never changes the result. It answers to D6 (`check-payments`),
+D15, D18 and D21, and to the delta requirements:
 - "A storefront checks its payments access from its own container";
 - "The payments check reports the fee schedule as advice".
 
@@ -1603,51 +1860,186 @@ Touches:
 - the storefronts' commands: `domains/vms/storefront/src/market_storefront/cli.py`,
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/cli.py` and
   `domains/apicredits/storefront/src/apicredits_storefront/cli.py`, with the tests named below;
-- the charts' Helm tests, unchanged but for what 10a.3 finds:
+- the charts' Helm tests, unchanged but for what 10a.4 finds:
   `helm/charts/storefront/templates/tests/payments-check-test.yaml` and
   `helm/charts/bare-metal-storefront/templates/tests/payments-check-test.yaml`.
 
 - [ ] 10a.1 In `access_check.py`, after the balance read, read the quote for a terms hash no mandate
   has, under the same credential. Only the exact `404 quote_not_found` passes. A missing route, a
   general `404`, any other answer or an unreadable one fails the check, naming the quote read as its
-  step. With `fee_quotes = false` no request is made and the step is reported as not applicable,
-  leaving the result unchanged. (D6, D18.)
-- [ ] 10a.2 Read the provider's fee schedule as advice: its applicable rate, a pending change, and a
+  step. (D6, D18.)
+- [ ] 10a.2 Then make 8a.2's limit read as the named account, under the same credential and with no
+  `fees:read`. Only a `200` with a positive integer `maxTermSeconds` passes. Any other outcome fails
+  the check, naming the limit read as its step, the kind of failure and no credential. With
+  `fee_quotes = false` neither read is requested, each is reported as not applicable, and the result
+  is unchanged. (D6, D21.)
+- [ ] 10a.3 Read the provider's fee schedule as advice: its applicable rate, a pending change, and a
   conflict of either with `fee_override_bps`. A missing permission, a missing route or any error
   reports it as unknown. Neither the schedule nor its absence changes the result, and nothing but the
   check reads it. (D15.)
-- [ ] 10a.3 Test every answer in `tests/test_access_check.py`, and the outcome's JSON line and exit
-  code in each storefront's command test:
+- [ ] 10a.4 Test every answer in `tests/test_access_check.py`, and the outcome's JSON line and exit
+  code, both steps' failures included, in each storefront's command test:
   - `domains/vms/storefront/tests/unit/cli/test_check_payments.py`;
   - `domains/bare_metal/storefront/tests/test_check_payments_cli.py`;
   - `domains/apicredits/storefront/tests/unit/test_cli_check_payments.py`.
 
-  Confirm that the charts' Helm tests, which run the command, need no change to fail on the new step.
-  (Scenarios "The service serves the quote read", "The service does not serve quotes", "The
-  storefront's service issues no quotes", "The credential cannot read the schedule" and "A pending
-  change conflicts with the explicit fee".)
-- [ ] 10a.4 Verify:
+  Confirm that the charts' Helm tests, which run the command, need no change to fail on the new
+  steps. (Scenarios "The service serves the quote read", "The service does not serve quotes", "The
+  storefront's service issues no quotes", "The service answers the limit read", "The limit cannot be
+  read by the check", "The credential cannot read the schedule" and "A pending change conflicts with
+  the explicit fee".)
+- [ ] 10a.5 Verify:
   - `make -C kit/arkhai-payments test` and the three command tests pass (unit and library
     integration);
-  - `make -C helm test-render` passes;
+  - `make -C helm test-render` passes (static configuration);
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: no scenario runs the command. Each lane's target runs it from the storefront's own
-  container before any scenario (`e2e-tests/Makefile`), so every lane fails on the quote read until
-  section 14's double serves it, and its passing there is this section's deployed evidence.
+  container before any scenario (`e2e-tests/Makefile`), and the local Helm release's test pods run
+  it, so both fail on the quote read or the limit read until section 14's double serves them. Its
+  passing there is this section's deployed evidence.
 
-## 11. Adopt the verified quote in each payment buyer
+## 10b. Hold the compute storefronts' payments options to the limit
+
+Delivers the VM and bare-metal storefronts' publication over section 9f: each obtains the limit when
+it publishes payments clauses, publishes every other option when one is refused, and holds, closes or
+withholds a listing by why the option was refused. It answers to D21, and to the delta requirements:
+- "Publication derives all ready settlement options";
+- "A compute candidate with no settlement option yields no listing";
+- "A payments option's approval term stays within the provider's limit".
+
+Touches:
+- `domains/vms/storefront/src/market_storefront/settlement_composition.py`,
+  `domains/vms/storefront/src/market_storefront/services/listing_service.py` and
+  `domains/vms/storefront/src/market_storefront/services/publication_loop.py`;
+- `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settlement_composition.py`,
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_composition.py` and
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication.py`;
+- `domains/vms/storefront/tests/integration/test_publication_loop.py`,
+  `domains/vms/storefront/tests/integration/test_listings_api.py`,
+  `domains/vms/storefront/tests/unit/test_unbacked_settlement_options.py`,
+  `domains/vms/storefront/tests/unit/test_settlement_publication.py`,
+  `domains/bare_metal/storefront/tests/test_publication_cycle.py` and
+  `domains/bare_metal/storefront/tests/test_http_publication_settlement.py`.
+
+- [ ] 10b.1 Have each storefront's publication step obtain the limit through 9f.3 when a candidate
+  has an admissible payments clause and payments is ready, and pass it to the shared step. A cycle
+  asks a quoting provider at most once and a later cycle asks again; a create asks for itself. A
+  candidate with no payments clause, a contact-only listing, a negotiation, an acceptance and a deal
+  already accepted ask for nothing. Every other path that builds an option, the VM storefront's
+  rebuild of a stored listing among them, passes the limit too. (D21.)
+- [ ] 10b.2 Where a candidate is left with no option, class each mechanism from its readiness blockers
+  and from the refusals the step returned: a ready mechanism whose options were all refused is
+  unknown when any refusal says so, and ruled out otherwise. In the VM storefront
+  `_admissible_settlement_terms` decides this, and in bare metal `publication_payload`; a ready
+  mechanism that built nothing and was refused nothing stays ruled out. `NoSettlementOption` and the
+  shared cycle then hold or close as they do today. (D21.)
+- [ ] 10b.3 Report every refused option under its site and pool in `publication_derivation` and in
+  the storefront's log: `approval_term_exceeds_provider_limit` with both values, and
+  `approval_term_limit_unavailable` with the mechanism and the kind of failure, once while it stands,
+  and no credential. (D21; the operator's word for a permanent failure.)
+- [ ] 10b.4 Add application-integration cases per storefront, through the publication loop's typed
+  controls and the kit's fixture authority:
+  - a payments-only open listing held on its last-published terms, and no new listing for a new
+    candidate, for a limit that is unreachable, refused `401`, `403`, `404`, or malformed, the
+    listing refreshed once a read succeeds;
+  - a mixed listing published with its Alkahest option alone, its payments option back on the first
+    cycle that reads the limit, under the same listing identity;
+  - a read limit refusing a payments-only listing's only term, closing it `no_settlement_option`,
+    and reopening it once the term fits; the same refusal in a mixed listing dropping that option
+    alone;
+  - once and recurring options alike; a term equal to the limit; a recurring option with a ten-minute
+    approval term and a ninety-day maximum term;
+  - `fee_quotes = false` with the default and with a stated limit, requesting none;
+  - a limit lowered under an accepted deal, which is serviced as before;
+  - a VM create whose only mechanism is payments, refused while the limit cannot be read;
+  - the report and the log of each, with no credential in either.
+
+  (Scenarios "A mechanism cannot verify its option beside a ready one", "A payments-only listing
+  cannot verify its limit", "A read limit refuses the only option", "The limit cannot be read", "The
+  limit read is refused" and "The limit is lowered under an accepted deal".)
+- [ ] 10b.5 Verify:
+  - the cases of 10b.4 pass (application integration through the typed client), with both
+    storefronts' suites;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: every compute lane publishes its payments options through the limit once section 14's
+  double serves it, and section 15 adds the failed read and the excessive term.
+
+## 10c. Hold the API-credit storefront's payments options to the limit
+
+Delivers the same for the API-credit storefront, which builds its options when a listing is created,
+through the registry and without the shared step: its seed waits, its create answers by class, and a
+listing with another mechanism is created without payments. It answers to D7 and D21, and to the
+delta requirements "API-credit listing creation waits for or names an unreachable mechanism" and "A
+payments option's approval term stays within the provider's limit". Touches:
+- `domains/apicredits/storefront/src/apicredits_storefront/settlement_composition.py`,
+  `domains/apicredits/storefront/src/apicredits_storefront/services/listing_service.py`,
+  `domains/apicredits/storefront/src/apicredits_storefront/controllers/listings_controller.py` and
+  `domains/apicredits/storefront/src/apicredits_storefront/listing_seed.py`;
+- `domains/apicredits/storefront/tests/unit/test_unreached_mechanisms.py`,
+  `domains/apicredits/storefront/tests/unit/test_startup_seed_quota.py` and
+  `domains/apicredits/storefront/tests/integration/test_publish_reconcile.py`.
+
+- [ ] 10c.1 In `publication_artifacts`, obtain the limit through 9f.3 when a payments clause is ready
+  to build, pass it to the builder, catch 9f.1's option refusal for that clause alone, log it as
+  10b.3 does, and return the refusals beside the readiness. (D21.)
+- [ ] 10c.2 In `listing_service.py`, count a ready mechanism refused as unknown among the unreached
+  ones:
+  - a create with nothing else to publish answers `503` naming payments, and the same request
+    succeeds once a read succeeds;
+  - a create with another mechanism's option succeeds without payments, and the listing keeps the
+    options it was created with;
+  - a create refused because a read limit rules out its only option answers `400` with that refusal's
+    code;
+  - the seed waits while payments is unknown, whatever other mechanisms it uses, and names it in its
+    report; a term a read limit refuses beside another option does not stop it, and with nothing
+    else to publish gives it up.
+
+  (D21.)
+- [ ] 10c.3 Add the cases:
+  - in the two unit files, the classification and the seed's waiting, resuming and giving up;
+  - in `test_publish_reconcile.py`, application integration through the typed client and the fixture
+    authority: each create above, the retried create, the seed published with both options after a
+    read succeeds and without a restart, and `fee_quotes = false` requesting no limit.
+
+  (Scenarios "The seed cannot verify the payments limit", "An operator creates a payments-only
+  listing while the limit cannot be read" and "An operator creates a mixed listing while the limit
+  cannot be read".)
+- [ ] 10c.4 Verify:
+  - the cases of 10c.3 pass (unit, and application integration through the typed client), with the
+    storefront's suite;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: the API-credit lane's seed and creates publish through the limit once section 14's
+  double serves it, among them `e2e_credits_payment_deal`'s. No scenario fails the read there, and
+  none is owed: section 15 shows the failed read deployed, and these cases the API-credit outcomes.
+
+## 11. Adopt the verified quote, or show the seller's fee, in each payment buyer
 
 Replanned against the reviewed design. Delivers the VM, bare-metal and API-credit buyers' adoption of
 section 9a's approval: each records what it found in the prepared-approval event, approves by it, and
-reports each refusal as D3 and D16 state it. The confirmation is unchanged. It answers to D3, D5 (the
+reports each refusal as D3 and D16 state it. With a quoting provider its confirmation is unchanged;
+with a provider without quotes it also shows the fee and who stated it. It answers to D3, D5 (the
 buyer), D7, D10, D14, D16 and D18, and to the delta requirements:
 - "The buyer adopts only the verified quote it reads from the payments service";
 - "A payments service without quotes settles at the explicit fee", the buyer's half;
 - "Payment buyers record the verified fee quote and resume under one operation", its scenarios of a
   quote and of a service that issues none.
 
-Touches the files section 7 named, and their tests.
+Touches:
+- `domains/vms/buyer/src/arkhai_vms_buyer/arkhai_payments.py`,
+  `domains/vms/buyer/src/arkhai_vms_buyer/settlement_stages.py`,
+  `domains/vms/buyer/src/arkhai_vms_buyer/buy_cli.py` and
+  `domains/vms/buyer/src/arkhai_vms_buyer/settle_cli.py`;
+- `domains/apicredits/buyer/src/arkhai_apicredits_buyer/payments.py`,
+  `domains/apicredits/buyer/src/arkhai_apicredits_buyer/buy_cli.py` and
+  `domains/apicredits/buyer/src/arkhai_apicredits_buyer/settle_cli.py`;
+- `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/settlement_stages.py` and
+  `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/cli.py`;
+- the VM and API-credit storefronts' `tests/integration/test_payment_approval_recovery.py`, a new
+  `test_payment_approval.py` in the bare-metal storefront's `tests/integration/`,
+  `domains/bare_metal/buyer/tests/test_run_log_recovery.py`, and each buyer's own tests.
 
 - [ ] 11.1 Have each buyer read `fee_override_bps` and `fee_quotes` from its own section, and report a
   refusal from section 9a's approval:
@@ -1656,10 +2048,16 @@ Touches the files section 7 named, and their tests.
   - a fee that differs from the buyer's own, naming its setting;
   - any other unusable answer, as a payments integration fault.
 
-  Each buyer's confirmation shows what it shows today: the agreed terms for VM, the validated mandate
-  for API credits, and the disclosures for bare metal. (D3, D10, D16.)
-- [ ] 11.2 Add application-integration cases through the typed client and the fixture authority, in
-  the files named in 7.3:
+  With a quoting provider each buyer's confirmation shows what it shows today: the agreed terms for
+  VM, the validated mandate for API credits, and the disclosures for bare metal. (D3, D10, D16.)
+- [ ] 11.2 With `fee_quotes = false`, have each buyer show the mandate's fee and whether its own
+  setting or the seller's statement supplied it: before the confirmation it asks for, or, where the
+  command or `--yes` asks for none, before the approval's first send. Every confirmation asked for
+  today is still asked. The run log's event holds the fee and its source. (D10, D16, D18.)
+- [ ] 11.3 Add application-integration cases, each running the production buyer command against the
+  served storefront and the fixture authority. The VM and API-credit cases go in the two
+  `test_payment_approval_recovery.py` suites; bare metal's go in the new file, over the harness
+  `domains/bare_metal/storefront/tests/integration/test_watchdog_buy.py` composes:
   - a verified quote adopted and named in the approval, with the run log holding the signed quote,
     its status, its terms hash and the prepared request before the first send;
   - an earlier quote used just before its deadline across a rate change, and a quote at its deadline
@@ -1668,16 +2066,20 @@ Touches the files section 7 named, and their tests.
   - an older storefront's checkout approved quote-less while legacy admission is on, and reported as
     needing an upgrade once it is off;
   - a buyer's explicit fee that matches, and one that differs, approving nothing;
-  - a provider without quotes: both roles at one fee; differing fees; a buyer stating none; a default
-    buyer; and a lost response repeated with one approval and one charge;
-  - a resume after the quote expired re-sending the recorded request with no new quote.
+  - a provider without quotes: both roles at one fee; the buyer stating none, shown the seller's fee
+    before it approves, with and without a confirmation, and declining; differing fees; a mandate
+    that differs in more than its fee; and a default buyer;
+  - for VM and API credits, a response lost at a provider without quotes, repeated and resumed with
+    one approval and one charge, and a resume after the quote expired re-sending the recorded request
+    with no new quote.
 
   (Every scenario of "The buyer adopts only the verified quote …"; the buyer scenarios of "A payments
   service without quotes …"; "A run is resumed after the quote expired"; "A resume finds the quote
   expired"; "The run log holds the quote"; "The payments service issues no quotes".)
-- [ ] 11.3 Verify:
-  - the cases of 11.2 pass (application integration through the typed client);
-  - each buyer's suite passes;
+- [ ] 11.4 Verify:
+  - the cases of 11.3 pass (application integration);
+  - each buyer's suite passes (unit), `domains/bare_metal/buyer/tests/test_run_log_recovery.py`'s
+    event order among them;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: every paid purchase adopts a quote once section 14's double serves quotes, among them
@@ -1686,10 +2088,10 @@ Touches the files section 7 named, and their tests.
 
 ## 11a. Record the buyer's authority before an acceptance, and hold a run that cannot prove it
 
-Delivers the rework of section 7's VM and API-credit resumes over section 9b: each buyer records its
-configured payments authority before it logs an acceptance, and a resume with no recorded request
-adopts, approves anew or holds. Bare metal resumes no approval, so it is unchanged. It answers to D4
-and D7, and to the delta requirements:
+Replanned against the reviewed design. Delivers the rework of section 7's VM and API-credit resumes
+over section 9b: each buyer records its configured payments authority before it logs an acceptance,
+and a resume with no recorded request adopts, approves anew or holds. Bare metal resumes no approval,
+so it is unchanged. It answers to D4 and D7, and to the delta requirements:
 - "A payment approval keeps one operation identity", its scenarios "A released run's approval is
   found", "A released run's approval is not found" and "An unsent run proves its authority";
 - "Payment buyers record the verified fee quote and resume under one operation", its scenario "A run
@@ -1697,58 +2099,98 @@ and D7, and to the delta requirements:
 
 Touches:
 - `domains/vms/buyer/src/arkhai_vms_buyer/buy_cli.py`,
+  `domains/vms/buyer/src/arkhai_vms_buyer/negotiate_cli.py`,
   `domains/vms/buyer/src/arkhai_vms_buyer/settle_cli.py`,
   `domains/vms/buyer/src/arkhai_vms_buyer/arkhai_payments.py` and
   `domains/vms/buyer/src/arkhai_vms_buyer/settlement_stages.py`;
 - `domains/apicredits/buyer/src/arkhai_apicredits_buyer/buy_cli.py`,
+  `domains/apicredits/buyer/src/arkhai_apicredits_buyer/negotiate_cli.py`,
   `domains/apicredits/buyer/src/arkhai_apicredits_buyer/settle_cli.py` and
   `domains/apicredits/buyer/src/arkhai_apicredits_buyer/payments.py`;
 - `domains/vms/buyer/tests/test_recorded_approval.py`,
-  `domains/vms/buyer/tests/test_buy_resume_cli.py`, and each storefront's
+  `domains/vms/buyer/tests/test_buy_resume_cli.py`, and the two storefronts'
   `test_payment_approval_recovery.py`.
 
-- [ ] 11a.1 In a fresh buy that may settle in `arkhai.payments.v1`, append section 9b's authority
-  event under the run's lock before the acceptance is logged. A buy that settles another way records
-  none. (D4.)
+- [ ] 11a.1 In every command that logs an acceptance which may settle in `arkhai.payments.v1`, a
+  fresh `buy` and a `negotiate` whose run `settle` later resumes, append section 9b's authority event
+  before the acceptance is logged; a fresh buy does it under the run's lock. A run that settles
+  another way records none. (D4.)
 - [ ] 11a.2 On a resume, `settle` or the settlement step of `buy --from`, under the run's lock:
-  - a run with a recorded request re-sends it as section 7 does, unchanged;
+  - a run with a recorded request re-sends it as section 7 does, but for section 11b's successor;
   - otherwise section 9b's read decides: an adopted transaction goes on to commit with no approval
     sent; a definite absence at the recorded authority goes through section 9a's new approval;
     anything else holds the run.
 
   A held run's log is kept as written, and the command exits with section 9b's report. No option
   overrides a hold. (D4.)
-- [ ] 11a.3 Add application-integration cases for each buyer through the typed client and the fixture
-  authority, in the two `test_payment_approval_recovery.py` suites, a released run being one written
-  with neither record:
+- [ ] 11a.3 Add application-integration cases for each buyer, in the two
+  `test_payment_approval_recovery.py` suites, a released run being one written with neither record:
   - a released run whose approval exists, adopted, committed and charged once;
   - a released run with none, held with its run, transaction ID and approval deadline, nothing sent
     and its log unchanged;
   - an ambiguous answer, an unverified snapshot and a changed service, each held;
-  - a run that recorded its authority but no request, approved once after a definite not-found;
-  - the authority event preceding the acceptance's in a fresh buy's log.
+  - a run that recorded its authority but no request, one left by `negotiate` among them, approved
+    once after a definite not-found;
+  - the authority event preceding the acceptance's in a fresh buy's and a negotiate's log.
 
   Section 7's tests that approve anew on a run with no record change with the decision they pinned.
   Name each in this task's note.
 - [ ] 11a.4 Verify:
-  - the cases of 11a.3 pass in both storefronts' suites (application integration through the typed
-    client), and both buyers' suites pass (unit);
+  - the cases of 11a.3 pass in both storefronts' suites (application integration), and both buyers'
+    suites pass (unit);
   - the bare-metal buyer's suite passes unchanged;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
-  End-to-end: section 15 resumes a lost approval, and section 15b resumes runs a released buyer
-  wrote.
+  End-to-end: section 15 resumes a lost approval and approves a negotiated run, and section 15b
+  resumes runs a released buyer wrote.
+
+## 11b. Send and recover the one successor in each payment buyer
+
+Delivers the three buyers' use of section 9e: a terminal approval timeout is recovered by one
+recorded successor, a late approval is adopted, and a second timeout ends held. Bare metal uses it
+within its one purchase command and still resumes nothing. It answers to D7 and D20, and to the delta
+requirements:
+- "A void approval has at most one successor";
+- "Payment buyers record the verified fee quote and resume under one operation", its scenarios "A
+  timed-out approval gets its successor", "A run with a successor is resumed" and "A run's records
+  are unsound".
+
+Touches the buyers' source and test files section 11 names, and
+`domains/bare_metal/buyer/tests/test_payment_run_lock.py`.
+
+- [ ] 11b.1 Have each buyer append core's successor event through the kit's recording callback before
+  the successor's first send, under the lock that already covers its approval, and report a hold after
+  two timeouts, an expired approval and an untrusted issuer as 9e.3 states them. (D20.)
+- [ ] 11b.2 Have the VM and API-credit resumes of a run whose log holds a successor call 9e.4's
+  resume. Unsound records send nothing and refuse, naming the fault. (D20.)
+- [ ] 11b.3 Add application-integration cases per buyer over the served storefront and the fixture
+  authority:
+  - one successor approved and one charge, the log holding the original unchanged and the successor
+    recorded before its first send, each marked with its attempt;
+  - a late approval adopted, before and after the successor is sent;
+  - a second timeout, held with its run, transaction ID and approval deadline and no third key;
+  - a lost and a pending answer, preparing no successor;
+  - for VM and API credits: a run stopped after its successor was recorded, resumed to one approval;
+    a second resume of a held run, sending no third key; a run whose recorded issuer was removed; and
+    each unsound record.
+- [ ] 11b.4 Verify:
+  - the cases of 11b.3 pass (application integration), and the three buyers' suites pass (unit);
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: section 15c adds the scenario. The bare-metal buyer's successor is shown here only,
+  since the VM lane proves the code the buyers share.
 
 ## 12. Retire the configured fee in the kit
 
 Replanned against the reviewed design. Delivers the payments kit's retirement of `fee_bps`, now that
-sections 10 and 11 left no caller of it:
-- a mandate derived from a verified quote, or from `fee_override_bps` with a provider without quotes,
-  and never from `fee_bps`;
+sections 10 to 11b left no caller of it:
+- a mandate derived from a verified quote, or, with a provider without quotes, from the storefront's
+  `fee_override_bps`, and never from `fee_bps`;
 - a stated `fee_bps` accepted, ignored and reported by readiness and status;
-- `fee_policy_missing` kept for a provider without quotes and no explicit fee, and for nothing else.
+- `fee_policy_missing` kept for a seller of a provider without quotes and no explicit fee, and for
+  nothing else.
 
-It answers to D6 (configuration and readiness), D12, D13 and D18, and to the delta requirements:
+It answers to D6 (configuration and readiness), D12, D13, D16 and D18, and to the delta requirements:
 - "Payments configuration separates accounts and credentials" (its `fee_bps` sentences);
 - "A role may state an explicit fee and a service without quotes", its readiness;
 - "The mandate binds the deal and its parties".
@@ -1756,7 +2198,7 @@ It answers to D6 (configuration and readiness), D12, D13 and D18, and to the del
 Touches `kit/arkhai-payments`: `src/market_arkhai_payments/agreement.py`,
 `src/market_arkhai_payments/seller.py`, `src/market_arkhai_payments/settlement_config.py`,
 `tests/test_settlement_config.py`, `tests/test_agreement.py`, the kit's other tests that derive with
-a configured fee, and the three storefronts' readiness tests.
+a configured fee, and the three storefronts' and the buyers' readiness tests.
 
 - [ ] 12.1 Remove every reading of `fee_bps` from `agreement.py` and `seller.py`, keeping the
   derivation itself for D18's path, where it reads `fee_override_bps`. Kit tests deriving with
@@ -1764,22 +2206,24 @@ a configured fee, and the three storefronts' readiness tests.
 - [ ] 12.2 In `settlement_config.py`:
   - accept a stated `fee_bps` as ignored, with readiness and status reporting it as ignored. This is
     a compatibility path whose retirement row closeout adds to the release handbook (D6);
-  - narrow the blocker `arkhai_payments.fee_policy_missing` to `fee_quotes = false` with no
-    `fee_override_bps`, naming `fee_override_bps` even where `fee_bps` is stated (D18);
+  - narrow the blocker `arkhai_payments.fee_policy_missing` to a seller's `fee_quotes = false` with
+    no `fee_override_bps`, naming `fee_override_bps` even where `fee_bps` is stated (D18). A buyer
+    stating none has no blocker (D16);
   - have readiness and status report `fee_quotes = false` (D13).
 
   Readiness still contacts no service.
 - [ ] 12.3 Extend `tests/test_settlement_config.py`:
   - a stated `fee_bps` accepted, ignored and reported, with no mandate derived or checked with it;
   - a seller publishing with no fee meeting no blocker;
-  - a service without quotes and no explicit fee blocked, `fee_bps` stated or not, and reported.
+  - a seller of a service without quotes and no explicit fee blocked, `fee_bps` stated or not, and
+    reported; a buyer of one not blocked.
 
-  Have each storefront's readiness suite assert the same through its typed client, with an accepted
-  deal still serviced under the blocker: in
+  Have each storefront's readiness suite assert the seller's cases through its typed client, with an
+  accepted deal still serviced under the blocker: in
   `domains/vms/storefront/tests/integration/test_publication_loop.py`, and the bare-metal and
   API-credit storefronts' readiness tests. (Scenarios "A profile still states the fee", "A seller
-  publishes without a fee", "The fee comes from the quote" and "A service without quotes has no
-  fee".)
+  publishes without a fee", "The fee comes from the quote", "A service without quotes has no fee" and
+  "A buyer of a service without quotes states no fee".)
 - [ ] 12.4 Verify:
   - `make -C kit/arkhai-payments test` passes (unit and library integration);
   - the three storefronts' and buyers' suites pass with no `fee_bps` read (application integration
@@ -1793,11 +2237,10 @@ a configured fee, and the three storefronts' readiness tests.
 
 Replanned against the reviewed design. Delivers the removal of `fee_bps` and its defaults from what a
 seller or buyer is given, with neither `fee_override_bps` nor `fee_quotes = false` in its place: D6
-and D12, and
-the delta requirements "Marketplace deployment never owns payment-provider state" and
-"Marketplace deployment config contains consumer data only". It also touches the e2e settings
-and lane configurations, the kit's examples and their README section, and the seller quickstart.
-The payments-lane double's own fee setting stays (D6). Touches:
+and D12, and the delta requirements "Marketplace deployment never owns payment-provider state" and
+"Marketplace deployment config contains consumer data only". It also touches the e2e settings and
+lane configurations, the kit's examples and their README section, and the seller quickstart. The
+payments-lane double's own fee setting stays (D6). Touches:
 - the storefront profiles: `domains/apicredits/storefront/src/apicredits_storefront/settings.toml`,
   `domains/apicredits/storefront/storefront.credits.toml`,
   `domains/apicredits/storefront/storefront.credits.lane.toml`,
@@ -1818,7 +2261,7 @@ The payments-lane double's own fee setting stays (D6). Touches:
   `e2e-tests/tests/e2e/roles/helpers/payments.py` and
   `e2e-tests/tests/unit/test_domain_stack_configuration.py`;
 - `docs/seller-quickstart.md`, and the tests that state `fee_bps` today (the list
-  `grep -rn fee_bps` gives, outside `docs/attachments/`, which are records of their revision).
+  `git grep -n fee_bps` gives, outside `docs/attachments/`, which are records of their revision).
 
 - [ ] 13.1 Remove `fee_bps` and every default supplying it from the profiles, examples, chart
   values, schema, e2e settings and quickstart above. Tests that state it only to satisfy the
@@ -1828,25 +2271,28 @@ The payments-lane double's own fee setting stays (D6). Touches:
 - [ ] 13.2 Have each storefront chart's render test, `helm/charts/bare-metal-storefront/tests/test_render.py`
   and `helm/tests/test_release_topology.py` among them, assert that no rendered value or profile
   states `fee_bps`, `fee_override_bps`, `fee_quotes = false` or another fee rate. Have one case per
-  storefront chart state both new settings and render them unchanged, since a deployment using a
-  provider without quotes needs them. Bump each chart whose packaged files changed
+  storefront chart state `fee_override_bps`, `fee_quotes = false` and
+  `approval_validity_max_seconds` and render them unchanged, since a deployment using a provider
+  without quotes needs them. Bump each chart whose packaged files changed and this branch has not
+  already bumped
   ([`helm-charts.md`](../../../docs/guidance/repository/helm-charts.md);
   [`chart-render-tests.md`](../../../docs/guidance/repository/chart-render-tests.md)).
   (Scenario "No fee rate is rendered".)
 - [ ] 13.3 Verify:
-  - `make -C helm test-render` passes (system-level render checks);
+  - `make -C helm test-render` passes (static configuration);
   - `e2e-tests/tests/unit/test_domain_stack_configuration.py` passes (unit);
   - the kit's first-use examples run, `make -C kit/arkhai-payments first-use` and `first-use-rate`;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: every lane's storefronts and buyers start with no fee configured, so every paid
-  scenario runs on the quote, as sections 14 to 15b make it.
+  scenario runs on the quote, as sections 14 to 15c make it.
 
-## 14. Serve quotes from the payments-lane double
+## 14. Serve quotes, the limit and voided approvals from the payments-lane double
 
 Replanned against the reviewed design. Delivers the lanes' Payments stand-in serving the published
-quote routes, its schedule, and quoted or quote-less keyed approval. It answers to D8, D13, D15 and
-D17, and to the provider's admission the Migration Plan's matrix states. Touches
+quote routes, its approval-term limit, its schedule, quoted or quote-less keyed approval, and the
+rule that a transaction has at most one approval in effect. It answers to D8, D13, D15, D17, D20 and
+D21, and to the provider's admission the Migration Plan's matrix states. Touches
 `tools/payments-lane-double`:
 - `src/payments_lane_double/app.py`, `src/payments_lane_double/admission.py` and
   `src/payments_lane_double/accounts.py`;
@@ -1858,34 +2304,42 @@ D17, and to the provider's admission the Migration Plan's matrix states. Touches
     compared;
   - a first request whose expected fee differs from the current rate refused
     `fee_override_conflict`, storing nothing;
-  - the `expires == at + termSeconds` and `at <= now < expires` checks, and its rate as the fee;
+  - the `expires == at + termSeconds` and `at <= now < expires` checks, an instant not yet reached
+    refused as the contract names it, a term above the limit refused with the limit, and its rate as
+    the fee;
   - the read by payer or payee, `active` or `expired`, and the exact `quote_not_found` otherwise;
   - signing as the published fixture does, in test mode only.
 
-  The double keeps its own fee setting as its current rate. (D8, D17.)
-- [ ] 14.2 Admit a quoted approval by its quote until the quote's deadline at the quoted fee, and a
+  The double keeps its own fee setting as its current rate. (D1, D8, D17, D21.)
+- [ ] 14.2 Serve the limit read under the permission quote creation uses, its limit a setting of the
+  double, seven days by default. A credential without that permission is refused. (D6, D21.)
+- [ ] 14.3 Admit a quoted approval by its quote until the quote's deadline at the quoted fee, and a
   quote-less one at the current rate only while legacy admission is on, refusing as the contract
   names it (`fee_quote_required`, `fee_mismatch`). Answer a repeated approval of one transaction from
   its original operation, under its key, and the payer's transaction read with a definite not-found
-  when there is none. (D8, D13; the Migration Plan's matrix.)
-- [ ] 14.3 Serve the fee schedule read, with its applicable and pending rates, refusing a credential
+  when there is none. Keep at most one approval in effect for a transaction: another key for one that
+  took effect is answered `deal_already_approved`, and a voided operation's key repeats its terminal
+  answer. (D8, D13, D20; the Migration Plan's matrix.)
+- [ ] 14.4 Serve the fee schedule read, with its applicable and pending rates, refusing a credential
   without its permission. (D15.)
-- [ ] 14.4 Extend the double's suites with each case above, among them an approval at the quoted fee
-  after the rate moved, a repeat after the quote expired, and an identical create after the rate
-  moved. Bump the package's version.
-- [ ] 14.5 Verify:
-  - the double's unit and integration suites pass (library integration over HTTP);
+- [ ] 14.5 Extend the double's suites with each case above, among them an approval at the quoted fee
+  after the rate moved, a repeat after the quote expired, an identical create after the rate moved,
+  and both keys of one transaction in either order. Bump the package's version.
+- [ ] 14.6 Verify:
+  - the double's unit and integration suites pass (unit, and library integration over HTTP);
+  - each lane comes up and its storefront's `check-payments` passes both reads, run locally through
+    the lane's target (system);
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: every paid scenario now quotes against the double, among them
   `e2e_vm_payment_purchase`, `e2e_bare_metal_payment_deal` and `e2e_credits_payment_deal`, and
-  sections 15 to 15b add the quote scenarios.
+  sections 15 to 15c add the quote scenarios.
 
-## 14a. Step the double's rate, admission and quote routes through typed controls
+## 14a. Step the double's rate, limit, admission and answers through typed controls
 
-Delivers the controls a scenario needs to move the double between the design's provider states, each
-a deterministic step. It answers to D8 and D13, and to
-[`lane-doubles.md`](../../../docs/guidance/repository/lane-doubles.md). Touches:
+Replanned against the reviewed design. Delivers the controls a scenario needs to move the double
+between the design's provider states, each a deterministic step. It answers to D8, D13, D20 and D21,
+and to [`lane-doubles.md`](../../../docs/guidance/repository/lane-doubles.md). Touches:
 - `tools/lane-double-controls/src/lane_double_controls/routes.py`,
   `tools/lane-double-controls/src/lane_double_controls/models.py`,
   `tools/lane-double-controls/src/lane_double_controls/client.py`, its tests and `pyproject.toml`;
@@ -1895,59 +2349,87 @@ a deterministic step. It answers to D8 and D13, and to
 
 - [ ] 14a.1 Add typed controls, in the contract `lane_double_controls` holds, for:
   - setting the current rate and a pending one, both synthetic;
+  - setting the approval-term limit;
   - switching legacy admission;
-  - switching the quote routes off, so the double serves the vendored contract without them, as a
-    provider that issues no quotes or one rolled back.
+  - switching the quote routes and the limit read off, so the double serves the vendored contract
+    without them, as a provider that issues no quotes or one rolled back.
 
   Each is served and proven as the double's other controls are, and states how a scenario restores
-  it. (D8, D13.)
-- [ ] 14a.2 Have the double's rules match the quote routes, so a scenario can lose a quote creation's
-  answer after it is stored, lose an approval's answer after it is recorded, refuse either before the
-  engine, and answer a quote read with an altered, an unrelated or a malformed quote. (D8; D11's
-  lanes session.)
+  it. (D8, D13, D21.)
+- [ ] 14a.2 Have the double's rules match the quote, limit and approval routes, so a scenario can:
+  - lose a quote creation's answer after it is stored, or an approval's after it is recorded, and
+    refuse either before the engine;
+  - refuse the limit read with a published code, and answer it malformed;
+  - answer a quote read with an altered, an unrelated or a malformed quote;
+  - answer an approval `approval_timeout` with its operation void, or with the approval taking effect
+    at the scenario's own later step, for a named transaction and a stated number of matches.
+
+  The double decides none of these itself. (D8, D20; D11's lanes session;
+  [`test-doubles.md`, "A double mirrors its producer"](../../../docs/guidance/engineering/test-doubles.md#a-double-mirrors-its-producer).)
 - [ ] 14a.3 Extend `tests/integration/test_controls.py` and `tests/integration/test_faults.py` with
-  each control and rule, no fault applying to a control route or the health check. Bump both
-  packages' versions.
+  each control and rule through the typed client, no fault applying to a control route or the health
+  check. Bump both packages' versions.
 - [ ] 14a.4 Verify:
   - the double's and `tools/lane-double-controls`' suites pass (library integration over HTTP);
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
-  End-to-end: none of its own. The scenarios of sections 15 to 15b drive each control.
+  End-to-end: none of its own. The scenarios of sections 15 to 15c drive each control.
 
 ## 15. Prove the quote across a rate step and a lost response in the lanes
 
 Replanned against the reviewed design. Delivers the end-to-end scenarios of a quoting provider. It
-answers to D11 and the proposal's Acceptance, and to the deployed scenarios of "The storefront
+answers to D11, D21 and the proposal's Acceptance, and to the deployed scenarios of "The storefront
 obtains the fee quote at acceptance and fails closed", "The buyer adopts only the verified quote it
-reads from the payments service" and "A payment approval keeps one operation identity". Touches
-`e2e-tests`:
-- `pyproject.toml`, to register the markers;
+reads from the payments service", "A payment approval keeps one operation identity" and "A payments
+option's approval term stays within the provider's limit". Touches `e2e-tests`:
+- `pyproject.toml`, to register the markers, and `Makefile`, whose marker expressions are each lane's
+  selection;
 - `tests/e2e/roles/scenarios/vms/test_vm_fee_quote.py` and
   `tests/e2e/roles/scenarios/apicredits/test_credits_fee_quote.py`;
-- helpers under `tests/e2e/roles/helpers/`.
+- a new helper, `tests/e2e/roles/helpers/fee_quote_stages.py`, and
+  `tests/e2e/roles/helpers/producer_assertions.py`, with `tests/unit/test_producer_assertions.py`;
+- `README.md`.
 
-- [ ] 15.1 Add `e2e_vm_fee_quote` in the VM lane, on lane time:
-  - a checkout quoted at r1, the double's rate stepped to r2, approved just before its deadline at
-    r1 with exactly one approval and one settlement;
+- [ ] 15.1 In `fee_quote_stages.py`, define the stages the lane and section 15d's paired scenario
+  share: a checkout negotiated and quoted and held unapproved, by the shipped `negotiate`; its
+  approval, by `settle --from`; the same request re-sent, by a second `settle --from`; and a new
+  checkout on the same storefront, configuration and listing. A stage that calls a control of the
+  double is the lane's own
+  ([`test-doubles.md`, "Shared stages never depend on a double"](../../../docs/guidance/engineering/test-doubles.md#shared-stages-never-depend-on-a-double)).
+  In `producer_assertions.py`, add the one assertion both hold a checkout to. It compares exactly the
+  fee of its quote, mandate, receipt and snapshot, its terms hash, transaction ID, attested instants
+  and deadline, and that the transaction has one approval. Its unit cases show each field failing
+  alone. (D11, D22.)
+- [ ] 15.2 Add `e2e_vm_fee_quote` in the VM lane, on lane time, holding the lane's loops as every
+  module there does
+  ([`deterministic-tests.md`, "Pause the loop, then advance it explicitly"](../../../docs/guidance/repository/deterministic-tests.md#pause-the-loop-then-advance-it-explicitly)):
+  - a checkout quoted at r1 and held, the double's rate stepped to r2, approved just before its
+    deadline at r1 with exactly one approval and one settlement;
   - a checkout read at its deadline, refused as needing a new checkout, and a new checkout quoting
     r2;
   - the approval's answer lost and the run resumed, before and after the deadline, recovering the one
     original operation with no renewal;
   - an altered and an unrelated quote refused before approval;
-  - the quote routes switched off, so a new paid acceptance is refused
-    `payments_fee_quote_unavailable`, while an accepted deal's servicing and a contact-only listing
-    continue.
+  - quote creation refused `503`, so a new paid acceptance is answered
+    `payments_fee_quote_unavailable`; then the quote routes switched off, so it is answered
+    `payments_seller_fault`. In both, an accepted deal's servicing and a contact-only listing
+    continue;
+  - the limit read refused, a publication step leaving an open payments-only listing as it was and
+    status naming the failed read; then the limit set below the option's term, a step closing it, and
+    restored, a step reopening it.
 
-  Every rate is synthetic. (D11; the proposal's Acceptance.)
-- [ ] 15.2 Add `e2e_credits_fee_quote` in the API-credit lane: the rate step, and the lost answer
-  resumed. (D7, D11.)
-- [ ] 15.3 Register both markers in `e2e-tests/pyproject.toml`, each with its description and its
-  lane, and bump `e2e-tests`' version.
-- [ ] 15.4 Verify:
+  Every rate is synthetic. (D11, D21; the proposal's Acceptance.)
+- [ ] 15.3 Add `e2e_credits_fee_quote` in the API-credit lane: the rate step with a checkout held
+  across it, and the lost answer resumed. (D7, D11.)
+- [ ] 15.4 Register both markers in `e2e-tests/pyproject.toml`, each with its description, add each to
+  its lane's selection in `e2e-tests/Makefile`, describe both in `e2e-tests/README.md`, and bump
+  `e2e-tests`' version.
+- [ ] 15.5 Verify:
   - both scenarios pass in their lanes, run locally through each lane's target, not concurrently with
     another integrated acceptance gate (system);
-  - each lane's `check-payments` passes the quote read, and the lanes' other paid scenarios pass, the
-    bare-metal lane's included;
+  - each lane's `check-payments` passes the quote read and the limit read, and the lanes' other paid
+    scenarios pass, the bare-metal lane's included;
+  - the `e2e-tests` unit suite passes, its source checks of holds and cleanup order included;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
   End-to-end: `e2e_vm_fee_quote` and `e2e_credits_fee_quote`, with every paid scenario, among them
@@ -1956,17 +2438,28 @@ reads from the payments service" and "A payment approval keeps one operation ide
 
 ## 15a. Prove an explicit fee and a provider without quotes in the lanes
 
-Delivers the end-to-end scenarios of the two settings: the Migration Plan's table of explicit fees,
-row by row. It answers to D11, D12, D13, D16, D17 and D18, and to the deployed scenarios of "A
-storefront's explicit fee is an expectation the quote must meet" and "A payments service without
-quotes settles at the explicit fee". The lanes' own profiles state neither setting (D6), so each
-storefront here is a service of the VM lane with a configuration of the scenario's own. Touches:
-- `compose.vms-lane.yml`, and the scenario storefronts' configuration under `e2e-tests/config/`;
-- `e2e-tests`: `pyproject.toml`, `tests/e2e/roles/scenarios/vms/test_vm_explicit_fee.py`,
-  `tests/e2e/roles/scenarios/vms/test_vm_provider_without_quotes.py`, and helpers under
-  `tests/e2e/roles/helpers/`.
+Replanned against the reviewed design. Delivers the end-to-end scenarios of the two fee settings:
+the Migration Plan's table of explicit fees. Its row of a storefront stating no fee at a provider
+without quotes is proven at application integration in section 12, and needs no lane. It answers to
+D10, D11, D12, D13, D16, D17 and D18, and to the deployed scenarios of "A storefront's explicit fee
+is an expectation the quote must meet" and "A payments service without quotes settles at the explicit
+fee". The lanes' own profiles state neither setting (D6), so each storefront here is a service of the
+VM lane with a configuration of the scenario's own, beside a provisioning service of its own, since a
+provisioning service serves one storefront
+([`DEPLOYMENT_AND_CONFIG.md`, "Release topology"](../../../docs/development/DEPLOYMENT_AND_CONFIG.md#release-topology)).
+Touches:
+- `compose.vms-lane.yml`, and the scenario storefronts' and provisioning services' configuration
+  under `e2e-tests/config/`;
+- `e2e-tests`: `pyproject.toml`, `Makefile`, `README.md`, `config/config-vms-lane.yml`,
+  `tests/e2e/roles/scenarios/vms/conftest.py`,
+  `tests/e2e/roles/scenarios/vms/test_vm_explicit_fee.py`,
+  `tests/e2e/roles/scenarios/vms/test_vm_provider_without_quotes.py`, and
+  `tests/e2e/roles/helpers/fee_quote_stages.py`.
 
-- [ ] 15a.1 Add `e2e_vm_explicit_fee`, with a storefront stating r1:
+- [ ] 15a.1 Add the two storefronts to the lane, one stating `fee_override_bps` and one also
+  `fee_quotes = false`. Name every service they bring in the lane profile's `lane_time` section and
+  hold its loops through the lane's hold fixtures, so none runs on wall time or acts unstepped.
+- [ ] 15a.2 Add `e2e_vm_explicit_fee`, with the storefront stating r1:
   - quoted and settled at r1 while the double's rate is r1;
   - a quote creation's answers lost until the acceptance is refused `payments_fee_quote_unavailable`,
     the rate stepped to r2 with lane time held, and the acceptance made again at the same instant,
@@ -1976,20 +2469,22 @@ storefront here is a service of the VM lane with a configuration of the scenario
   - a buyer whose own explicit fee differs from the quoted one refusing before it approves.
 
   (D16, D17.)
-- [ ] 15a.2 Add `e2e_vm_provider_without_quotes`, the double's quote routes off and the storefront
-  stating `fee_quotes = false`:
-  - both roles at one fee, settled with no quote route called;
+- [ ] 15a.3 Add `e2e_vm_provider_without_quotes`, the double's quote routes and limit read off and the
+  storefront stating `fee_quotes = false`:
+  - its payments listing published with no limit requested, and both roles at one fee settled with no
+    quote route called;
+  - a buyer stating no fee, shown the seller's before it approves, settled at it;
   - the approval's answer lost, then repeated and resumed, with exactly one approval and one charge;
   - a buyer stating another fee, and one on the default settings, each approving nothing;
-  - a storefront stating no fee publishing no new paid listing and reporting its blocker;
   - with the quote routes on again and a buyer stating `fee_quotes = false`, a quote-less approval
     admitted only while legacy admission is on and at the current rate.
 
-  (D13, D16, D18.)
-- [ ] 15a.3 Register both markers in `e2e-tests/pyproject.toml`, each with its description and its
-  lane. A unit test in `e2e-tests/tests/unit/test_domain_stack_configuration.py` holds that only the
-  scenario storefronts' configuration states either setting.
-- [ ] 15a.4 Verify:
+  (D10, D13, D16, D18, D21.)
+- [ ] 15a.4 Register both markers in `e2e-tests/pyproject.toml` with their descriptions, select them in
+  the VM lane, and describe them in `e2e-tests/README.md`. A unit test in
+  `e2e-tests/tests/unit/test_domain_stack_configuration.py` holds that only the scenario storefronts'
+  configuration states either setting.
+- [ ] 15a.5 Verify:
   - both scenarios pass in the VM lane, run locally through its target, not concurrently with another
     integrated acceptance gate (system), and the `e2e-tests` unit suite passes;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
@@ -1998,60 +2493,183 @@ storefront here is a service of the VM lane with a configuration of the scenario
 
 ## 15b. Prove the compatibility matrix and a released buyer's runs in the lanes
 
-Delivers the evidence that upgraded and released parties settle, or refuse, as the Migration Plan's
-matrix states, and that an upgraded buyer never approves a released run twice. It answers to D4, D11
-and D14, to the Migration Plan's matrix, and to the deployed scenarios "A released buyer is
-refused", "A released run's approval is found" and "A released run's approval is not found". Touches
-`e2e-tests`:
-- `pyproject.toml`, `tests/e2e/roles/scenarios/vms/test_fee_quote_compatibility.py`, and helpers
-  under `tests/e2e/roles/helpers/`;
-- `compose.vms-lane.yml`, for the released storefront.
+Replanned against the reviewed design. Delivers the evidence that upgraded and released parties
+settle, or refuse, as the Migration Plan's matrix states, and that an upgraded buyer never approves a
+released run twice. It answers to D4, D11 and D14, to the Migration Plan's matrix, and to the
+deployed scenarios "A released buyer is refused", "A released run's approval is found" and "A
+released run's approval is not found". An older party is the latest marketplace release's own
+published packages, at the versions that release's bill of materials records, installed from the
+public package index: a lane reaches no private registry
+([`repository-content.md`, "Private dependencies stay out of its tests"](../../../docs/guidance/engineering/repository-content.md#private-dependencies-stay-out-of-its-tests)).
+Touches:
+- `compose.vms-lane.yml`, a new directory `released/` in `e2e-tests` holding the released buyer's and
+  storefront's pinned requirements and the storefront's Dockerfile, and the released storefront's
+  configuration under `e2e-tests/config/`;
+- `e2e-tests`: `pyproject.toml`, `Makefile`, `README.md`, `config/config-vms-lane.yml`,
+  `tests/e2e/roles/scenarios/vms/conftest.py`,
+  `tests/e2e/roles/scenarios/vms/test_fee_quote_compatibility.py`, helpers under
+  `tests/e2e/roles/helpers/`, and a new `tests/unit/test_released_parties.py`.
 
-- [ ] 15b.1 Add `e2e_fee_quote_compatibility` in the VM lane, one row per cell of the matrix. Each row
+- [ ] 15b.1 Install the released parties, each in an environment of its own, from the public index at
+  exact versions, with hashes, never from the repository's wheelhouse: the buyer as `market` with its
+  VM domain, and the storefront as a lane service over a database its own migration command builds,
+  configured as that release reads it, its credential included, beside a provisioning service of its
+  own. The pins name the release they are of. `tests/unit/test_released_parties.py` holds that every
+  repository distribution they install is pinned with its hash and none comes from the wheelhouse,
+  and holds each to that release's bill of materials where the checkout holds its tag. Each added
+  service joins lane time and the holds as 15a.1's do. (D11.)
+- [ ] 15b.2 Add `e2e_fee_quote_compatibility` in the VM lane, one row per cell of the matrix. Each row
   runs with the rate unchanged, after a step from r1 to r2, and with legacy admission off. It asserts
   exactly one approval for each admitted combination, and the stated refusal, with no approval, for
-  each refused one. An older party is the latest marketplace release's own artifact, not a
-  simulation: the storefront as that release's published image, pulled as release-image mode pulls it
-  (`scripts/release_images.py`), and the buyer as its published package in an environment of its own.
-  Each states its own `fee_bps`. (D11, D14; the Migration Plan's matrix; the proposal's Acceptance.)
-- [ ] 15b.2 With the released buyer, meet each of `payments_fee_quote_unavailable`,
+  each refused one. Each older party states its own `fee_bps`. (D11, D14; the Migration Plan's matrix;
+  the proposal's Acceptance.)
+- [ ] 15b.3 With the released buyer, meet each of `payments_fee_quote_unavailable`,
   `payments_seller_fault` and `payments_fee_override_conflict` at an upgraded storefront: its
   negotiation ends as failed and it approves nothing. (D1.)
-- [ ] 15b.3 Resume with the upgraded buyer two runs the released buyer wrote:
+- [ ] 15b.4 Resume with the upgraded buyer two runs the released buyer wrote:
   - one whose approval's answer was lost, adopted and committed with exactly one approval and one
     charge;
   - one whose approval was refused before the engine, held with its run, transaction ID and approval
     deadline, nothing sent and its log unchanged.
 
   (D4.)
-- [ ] 15b.4 Register the marker in `e2e-tests/pyproject.toml`, with its description and its lane.
-- [ ] 15b.5 Verify:
-  - the scenario passes in the VM lane, run locally through its target, not concurrently with another
-    integrated acceptance gate (system);
+- [ ] 15b.5 Register the marker in `e2e-tests/pyproject.toml` with its description, select it in the VM
+  lane, and describe it in `e2e-tests/README.md`.
+- [ ] 15b.6 Verify:
+  - the scenario passes in the VM lane, run locally through its target from a checkout with no
+    registry credential, not concurrently with another integrated acceptance gate (system);
+  - the `e2e-tests` unit suite passes;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
-  End-to-end: `e2e_fee_quote_compatibility`, with `e2e_vm_fee_quote`, `e2e_credits_fee_quote`,
-  `e2e_vm_explicit_fee`, `e2e_vm_provider_without_quotes` and every paid scenario passing on the same
-  commit.
+  End-to-end: `e2e_fee_quote_compatibility`.
+
+## 15c. Prove the one successor after a provider's terminal timeout in the lanes
+
+Delivers the end-to-end scenario of an approval the provider voids: one successor and one charge, a
+late approval adopted, and no third key. It answers to D11 and D20, and to the deployed scenarios of
+"A void approval has at most one successor". Touches `e2e-tests`: `pyproject.toml`, `Makefile`,
+`README.md`, `tests/e2e/roles/scenarios/vms/test_vm_approval_successor.py` and
+`tests/e2e/roles/helpers/fee_quote_stages.py`.
+
+- [ ] 15c.1 Add `e2e_vm_approval_successor` in the VM lane, each row a deal of its own through the
+  shipped buyer, holding the lane's loops:
+  - the first approval answered `approval_timeout` with its operation void: one successor approved,
+    one charge, and the run log holding both requests, each marked with its attempt;
+  - the first approval timed out and taking effect late, before the successor and after it is sent:
+    adopted, with one charge;
+  - both timed out: the run held with its transaction ID and approval deadline, and a later `settle
+    --from` sending no third key;
+  - an answer lost, a pending answer, a reused-key conflict and an expired mandate: no successor, the
+    double's record showing the original key alone.
+
+  (D20.)
+- [ ] 15c.2 Register the marker in `e2e-tests/pyproject.toml` with its description, select it in the VM
+  lane, and describe it in `e2e-tests/README.md`.
+- [ ] 15c.3 Verify:
+  - the scenario passes in the VM lane, run locally through its target, not concurrently with another
+    integrated acceptance gate (system), and the `e2e-tests` unit suite passes;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: `e2e_vm_approval_successor`, with `e2e_vm_fee_quote`, `e2e_credits_fee_quote`,
+  `e2e_vm_explicit_fee`, `e2e_vm_provider_without_quotes`, `e2e_fee_quote_compatibility` and every
+  paid scenario passing on the same commit.
+
+## 15d. Write the paired scenario that holds a quote across a scheduled rate change
+
+Delivers the live verification scenario of D22, in no lane, over the stages and the assertion section
+15 shares with it. It answers to D22, and to the delta requirement "A held fee quote is verified live
+across a scheduled rate change". Touches `e2e-tests`:
+- `tests/e2e/roles/scenarios/vms/live/test_fee_quote.py`,
+  `tests/e2e/roles/scenarios/vms/live/conftest.py` and
+  `tests/e2e/roles/helpers/live_verification.py`;
+- a new `tests/unit/test_fee_quote_live_wiring.py`;
+- `pyproject.toml`, `Makefile`'s note of the scenarios no lane selects, and `README.md`, "Live
+  verification".
+
+- [ ] 15d.1 Add `e2e_vm_live_fee_quote`, on wall time with mock provisioning, extending
+  `e2e_vm_fee_quote` in the live verification form. Before it buys anything it checks what it can
+  read, and each unmet requirement is a blocked skip naming it: an external payments target, neither
+  a lane's own double nor one in live mode; its provenance; the instant of the rate change and its
+  two synthetic rates in the run's settings; and an approval term reaching past that instant. It
+  then:
+  - negotiates a checkout quoted at the first rate, and holds it unapproved;
+  - waits, bounded, for the scheduled instant alone, and approves after it, before the quote's
+    deadline;
+  - re-sends the same request under its key;
+  - makes a new checkout on the same storefront, configuration and listing.
+
+  It holds each checkout to section 15's assertion and to the vendored contract. (D22;
+  [`system-tests.md`, "Locally verifiable and external-topology scenarios"](../../../docs/guidance/engineering/system-tests.md#locally-verifiable-and-external-topology-scenarios).)
+- [ ] 15d.2 Report four observations through the qualification helper, each made, failed or unproven:
+  - the held quote approved after the change at the quoted fee, with one approval in effect;
+  - the same request returning that approval;
+  - the new checkout quoted at the second rate;
+  - every signed quote, receipt and snapshot verifying, `livemode` false, against the vendored pin.
+
+  A service still quoting the first rate at the bound after the instant fails or leaves unproven each
+  observation needing the change, and never makes it. The evidence is labelled live and names the SCM
+  revision and the contract pin.
+- [ ] 15d.3 State its topology requirements beside its description in `e2e-tests/README.md`, "Live
+  verification", naming no infrastructure: both services isolated from every other deployment, the
+  payments service in test mode serving the vendored contract, no live funds, mock provisioning, the
+  provider's rate change scheduled at the instant the settings name, the accounts and their balances,
+  the settings read, and the cleanup and reset owed between runs. Register the marker in
+  `e2e-tests/pyproject.toml`; no lane selects it.
+- [ ] 15d.4 Verify:
+  - `tests/unit/test_fee_quote_live_wiring.py` passes (unit): the module runs section 15's shared
+    stages in order, calls no control of a double and no stage after the producer's output, no lane's
+    marker expression selects it, and each unmet requirement is a blocked skip that buys nothing;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: `e2e_vm_live_fee_quote`, in no lane, which the pipeline neither runs nor stands in for.
+  Section 15e takes its evidence.
+
+## 15e. Record the paired run's observations
+
+Delivers the evidence D22 requires before closeout: every observation made by a run of both real
+services in test mode, a quote held across the scheduled change among them. A deployment prepares the
+topology, runs the scenario and keeps the raw evidence; this section runs nothing against a hosted
+service. Adds `paired-run.md` under `docs/attachments/`, in a directory named for this change.
+
+- [ ] 15e.1 Decision gate. Take the sanitized summary the deployment supplies of
+  `e2e_vm_live_fee_quote`'s run, and hold it to D22. It passes only when each of 15d.2's four
+  observations is made, on the SCM revision whose builds this change closes out and on the contract
+  pin `schema/SOURCE.md` records, with the provider's confirmation from its own ledger of one approval
+  per deal, the identical retry and the scheduled boundary. While no summary is supplied, or an
+  observation is failed or unproven, this task stays unchecked and closeout does not start. A rerun
+  clears it, not an explanation. (D22.)
+- [ ] 15e.2 Record the summary in `paired-run.md`: the SCM revision, the contract pin and each
+  observation, with the synthetic rates, and no host, account, project or private build. Note in it
+  that it opens neither seller notice nor a rate's activation, and that a development acceptance or a
+  release on another revision or pin repeats the run. (D22.)
+- [ ] 15e.3 Verify:
+  - the recorded revision and pin are the branch's: nothing a build contains has changed since the
+    observed revision, or else the run is repeated;
+  - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
+
+  End-to-end: `e2e_vm_live_fee_quote`, run by a deployment. No pipeline result is evidence for this
+  section.
 
 ## 16. Closeout
 
 The closeout task works through the parts of the workflow guidance's section "Closeout", in its
 order, with this repository's own parts where
 [`openspec/README.md`, "This repository's closeout parts"](../../README.md#this-repositorys-closeout-parts)
-places them, archival last. It changes only inert paths, the change's records and the archive's
-own writes; a part that would change any other path returns the change to implementation.
+places them, archival last. It starts only once section 15e's gate is met. It changes only inert
+paths, the change's records and the archive's own writes; a part that would change any other path
+returns the change to implementation.
 
 - [ ] 16.1 Comment hygiene: run `change-workflow check change-names`, `change-workflow check
   task-references` and `make check-comment-hygiene` over the change's diff. Confirm that the
   comments and docstrings it added, in `kit/negotiation-runtime`, `kit/arkhai-payments`,
-  `kit/storefront`, `core/buyer`, the three storefronts and buyers, `tools/payments-lane-double`,
-  `tools/lane-double-controls` and `e2e-tests`, describe the code as it is and name no change, task, section or review.
+  `kit/settlement-runtime`, `kit/storefront`, `core/buyer`, the three storefronts and buyers,
+  `tools/payments-lane-double`, `tools/lane-double-controls` and `e2e-tests`, describe the code as it
+  is and name no change, task, section or review.
 - [ ] 16.2 Import placement: confirm every import the change added sits at its module's top,
   unless the module records why not.
 - [ ] 16.3 Documentation compliance: check each decision's destination against the placement
-  tables, and confirm that the promoted text describes the current state, names no change, and
-  holds only generic synthetic rates.
+  tables, and confirm that the promoted text describes the current state, names no change, nothing
+  private and no provider's own step, and holds only generic synthetic rates.
 - [ ] 16.4 Narrative compression: shorten the completed tasks' notes to behaviour, evidence and
   destinations, moving implementation detail into `design.md` first.
 - [ ] 16.5 Roadmap currency: confirm whether `docs/development/ROADMAP.md`, "Goal 6 — Make the
@@ -2059,24 +2677,29 @@ own writes; a part that would change any other path returns the change to implem
   gap this change closes. Update its current state if one does. Otherwise record that the roadmap
   is unchanged in the design-promotion record.
 - [ ] 16.6 Campaign index currency: update the change's row in `openspec/changes/README.md` to
-  `in closeout`, naming what it promoted and where, and drop the gates section 8 met from its notes.
-  Remove the unowned provenance row section 8 settled. Run `make check-change-index`.
+  `in closeout`, naming what it promoted and where, and drop the gates sections 8 and 15e met from its
+  notes. Remove the unowned provenance row section 8 settled. The two gates that outlive the change
+  go to the release handbook (16.9), not to the index. Run `make check-change-index`.
 - [ ] 16.7 Packaging: run `make check-packaging` and resolve every failure it reports. Run `make
   check-architecture-change CHANGE=consume-payments-fee-quotes-in-scm`. The change touches no
   `.agents/`, `.claude/` or `.codex/` path.
 - [ ] 16.8 End-to-end pipeline: from the latest passing validation's record, record the pipeline
   run it gathered and its result, and the scenarios exercising the change: `e2e_vm_fee_quote`,
   `e2e_credits_fee_quote`, `e2e_vm_explicit_fee`, `e2e_vm_provider_without_quotes`,
-  `e2e_fee_quote_compatibility` and the paid scenarios named in section 15. Dispatch no run.
+  `e2e_fee_quote_compatibility`, `e2e_vm_approval_successor` and the paid scenarios named in section
+  15. Dispatch no run. Beside it, name the paired run's recorded summary, and confirm that the code
+  being closed out and its contract pin are the ones it observed; where a merge since then changed a
+  build, the run is repeated before closeout goes on (D22).
 - [ ] 16.9 Promotion: write `proposal.md`'s "Knowledge to promote" into its destinations, then
   fill in `design.md`'s design-promotion record and run `make check-spec-index
   CHANGE=consume-payments-fee-quotes-in-scm`. None of these capabilities has an `index.md`, and no
   capability or companion is new, so `openspec/specs/README.md` is unchanged. The destinations:
-  - D1, D4, D5 (the storefront) and D18: `openspec/specs/settlement-servicing/architecture.md`,
+  - D1, D4, D5 (the storefront), D18 and D20: `openspec/specs/settlement-servicing/architecture.md`,
     "Charge-first payment settlement". It gains the preparation step at acceptance and the
-    preview's exception, the refusal classes, the quote table and its retention, the prepared
-    approval request with its one sending path and its authority, and settling with a provider
-    without quotes;
+    preview's exception, the refusal classes, the paced repeat and the clock difference it covers,
+    the quote table and its retention, the prepared approval request with its attempt, its one
+    sending path and its authority, why it has one successor and never a third key, and settling with
+    a provider without quotes;
   - D1: `openspec/specs/market-composition/architecture.md`, "Negotiation runtime composition", for
     the awaited preparation step and the runtime's neutral refusal with its one mapping;
   - D1 and the Principles: `docs/development/ARCHITECTURE.md`. "Deciding which party is
@@ -2084,51 +2707,85 @@ own writes; a part that would change any other path returns the change to implem
     and never a fallback, only new paid bookings pausing, and one verified quote per checkout.
     "Discovery and negotiation" gets the quote at acceptance;
   - D2 and D8: `kit/arkhai-payments/README.md`, "Seller option and mandate" (the quote and its
-    terms hash) and "Installed contract and authority fixture" (the quote schemas, vectors and the
-    fixture's quote routes). `schema/SOURCE.md` was written in section 8;
-  - D4 and D5 (the buyer): `openspec/specs/buyer-orchestration/architecture.md`, "Persisted runs",
-    for the authority and prepared-approval events, the resume to its authority, and the
-    transaction read that adopts, approves or holds. "API-credit payment recovery" is reconciled
-    with it;
-  - D5, D6, D12 and D13, configuration:
+    terms hash) and "Installed contract and authority fixture" (the quote, limit and timeout schemas,
+    vectors and the fixture's routes). `schema/SOURCE.md` was written in section 8;
+  - D4, D5 (the buyer) and D20: `openspec/specs/buyer-orchestration/architecture.md`, "Persisted
+    runs", for the authority, prepared-approval and successor events, how the two requests are told
+    apart, the resume to its authority, and the transaction read that adopts, approves or holds.
+    "API-credit payment recovery" is reconciled with it;
+  - D10 and D16: `openspec/specs/buyer-orchestration/architecture.md`, "Compute terms before
+    approval", for the seller's fee a buyer of a provider without quotes is shown;
+  - D5, D6, D12, D13 and D21, configuration:
     `openspec/specs/settlement-configuration/configuration.md`, "Settlement consumer configuration
     and cutover". It gains `fee_quote_retention_seconds` and its sweep interval, `fee_override_bps`,
-    `fee_quotes`, `fee_bps` ignored and reported, and an unconfirmed approval resumed before a
-    retiring receipt identity is removed;
+    `fee_quotes`, `approval_validity_max_seconds`, `fee_bps` ignored and reported, `check-payments`'
+    two reads, and an unconfirmed approval resumed before a retiring receipt identity is removed;
   - D12 and D19: `openspec/specs/settlement-configuration/architecture.md`, "Precedence and secret
     boundaries", for the fee's precedence with no default tier, and why the fee is no clause input;
+  - D21: `openspec/specs/storefront-publication/architecture.md`, "Reconciliation" and "One
+    per-clause step for both compute domains", for the option refused alone and why a failed read
+    holds and never closes; and `openspec/specs/storefront-publication/configuration.md`, "Storefront
+    listing shapes and pool overrides", whose "A candidate with no settlement option yields no
+    listing" gains the refused option, and "A storefront starts with its dependencies unreachable",
+    whose seed also waits on the limit;
   - D5, migrations: `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup", for the
     payments segment in the three storefronts' chains;
+  - D8 and D20, testing: `docs/development/TESTING.md`, "4. System Integration Tests (End-to-End)"
+    and "Private Service Dependencies". They gain the payments double's quote and limit routes, its
+    controls, the six lane scenarios, and the released parties a lane installs;
+  - D22: `docs/development/TESTING.md`, "Live verification", for the paired scenario;
+    `e2e-tests/README.md` was written in section 15d;
+  - D22, the gates: `docs/release-handbook.md`, a new section "Outstanding acceptance gates", before
+    "Compatibility to retire" and read when a release candidate is loaded. It holds one table with two
+    rows, integrated acceptance in a development environment and the first release with fee quotes.
+    Each names the observations it needs and that they are made on the builds and the contract pin it
+    accepts, and is removed only once met, its sanitized evidence kept. The prose states no one-time
+    condition;
   - D6, the release handbook: `docs/release-handbook.md`, "Compatibility to retire". Its row: the
     `fee_bps` accepting and reporting path; first released in the release that carries it;
     retiring in the second release after that one; what retiring removes; and that a deployment
     still stating it is then refused naming its removal, that the fee comes from the provider's
     quote, and `fee_override_bps` for a role that must state one;
-  - D6, D12, D16 and the Migration Plan, the operator handbook: `docs/operator-handbook.md`,
-    "Upgrading a deployment". It gets Payments with quotes deploying first; the matrix's limits; the
-    two settings for a provider without quotes, agreed with each buyer outside the marketplace;
-    accepted runs settled before a buyer upgrade; a held run's recovery; a storefront's rollback
-    with its backup and matching configuration; and a buyer's unconfirmed approvals resolved before
-    its rollback;
-  - D5, D6, D13 and D15, the operator handbook: "Payments access" gets `check-payments` failing on
-    the quote read, the advisory schedule, a provider without quotes, and, as a subsection, the
-    `fee-quote-retention` loop with its routes and two settings;
+  - D23, D6, D12, D16, D20 and the Migration Plan: `docs/operator-handbook.md`, "Upgrading a
+    deployment", the one checklist of 16.10;
+  - D5, D6, D13, D15, D20 and D21, the operator handbook: "Payments access" gets `check-payments`
+    failing on the quote read or the limit read, the advisory schedule, a provider without quotes and
+    its limit, what a failed limit read does to listings, a run held after two timeouts, and, as a
+    subsection, the `fee-quote-retention` loop with its routes and two settings;
   - D4, the operator handbook: "Draining payment deals before a receipt key change" gets resuming an
     unconfirmed approval before the retiring identity is removed;
-  - D6: `docs/seller-quickstart.md`, "2. Configure", which section 13 already changed, is confirmed
-    to state no fee;
-  - D8, testing: `docs/development/TESTING.md`, "4. System Integration Tests (End-to-End)" and
-    "Private Service Dependencies". They gain the payments double's quote routes and controls, and
-    the five quote scenarios;
-  - D1 to D6, D9 and D12 to D18 in the specifications, which the archive merges;
-  - D7, D10 and D11: no permanent destination.
-- [ ] 16.10 Guidance placement: confirm the change wrote no guidance, or place what it wrote, and
+  - D6, D21 and D23: `docs/seller-quickstart.md`, "2. Configure", which section 13 already changed, is
+    confirmed to state no fee, and states the approval term's limit and links the checklist.
+    `docs/buyer-quickstart.md`, "2. Configure" and "5. Resume an interrupted buy", link it too;
+  - D1 to D6, D9, D10, D12 to D18 and D20 to D22 in the specifications, which the archive merges;
+  - D7 and D11: no permanent destination.
+- [ ] 16.10 Promotion, the upgrade checklist (D23): write it for sellers and buyers together, as a
+  subsection of `docs/operator-handbook.md`, "Upgrading a deployment", that "Upgrading from marketplace
+  0.5.0" links. Each step is a named outcome someone can observe, with its exact local commands and
+  its reversal, in this order:
+
+  | Outcome | Who | Commands | Observed when | Reversal |
+  |---|---|---|---|---|
+  | Accepted runs are settled | buyer | `market settle --from <run>`, `market credits settle --from <run>` | each run the buyer means to pay ends settled | none needed |
+  | The storefront is ready to upgrade | seller | back up its database; the new image's `market-storefront-migrate`, `bare-metal-storefront-migrate` or `apicredits-storefront-migrate` with `--check` | the preview lists only pending migrations, and the configuration states no `fee_bps` | keep the running release |
+  | The storefront is upgraded and its payments check passes | seller | deploy; `<storefront CLI> check-payments --account <payee account>`, or `helm test`; for a compute storefront, `publish --dry-run` | the check exits 0 with the quote read and the limit read passed, or not applicable, and no option is reported refused for its approval term | restore the backup and that release's configuration |
+  | Buyers are upgraded | buyer | install the release's `market`; `market plugins` | the buyer runs that release, and its configuration states no `fee_bps` | settle every unconfirmed approval, a successor's included, then install the earlier `market` |
+  | The `fee_bps` path is retired | both | the later release's own upgrade | a profile stating it is refused | none |
+
+  Beside it: what differs for a provider without quotes, seller and buyer, agreed between them outside
+  the marketplace; what the storefront needs of a quoting provider, as a condition its check shows;
+  the matrix's limits across a rate step; and a held run's recovery. Run each command's `--help`
+  against the change's build and confirm its spelling. The checklist states no rate, no provider step
+  and no cross-service order, cites nothing private, and says that seller notice, a rate's activation
+  and a release are approvals of their own that no step gives.
+- [ ] 16.11 Guidance placement: confirm the change wrote no guidance, or place what it wrote, and
   run `make check-guidance`.
-- [ ] 16.11 Documentation citations: run `make check-doc-citations
+- [ ] 16.12 Documentation citations: run `make check-doc-citations
   CHANGE=consume-payments-fee-quotes-in-scm` and `change-workflow openspec validate
   consume-payments-fee-quotes-in-scm --strict`, and resolve every citation they report.
-- [ ] 16.12 Archival: run `change-workflow openspec archive consume-payments-fee-quotes-in-scm -y`.
+- [ ] 16.13 Archival: run `change-workflow openspec archive consume-payments-fee-quotes-in-scm -y`.
   It merges the deltas into `openspec/specs/settlement-servicing/spec.md`,
-  `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/deployment-state/spec.md` and
-  `openspec/specs/buyer-orchestration/spec.md`. Correct any link it reports. Then read the merged
+  `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/deployment-state/spec.md`,
+  `openspec/specs/buyer-orchestration/spec.md`, `openspec/specs/storefront-publication/spec.md` and
+  `openspec/specs/test-compatibility/spec.md`. Correct any link it reports. Then read the merged
   requirements against the shipped code and fix any text behind it.
