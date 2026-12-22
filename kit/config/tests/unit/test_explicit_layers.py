@@ -85,6 +85,27 @@ def test_an_overlay_held_in_memory_merges_as_the_same_overlay_in_a_file(defaults
     assert {key: held.get(key) for key in keys} == {key: filed.get(key) for key in keys}
 
 
+@pytest.mark.parametrize(
+    "value",
+    ['["env"]', '@merge ["env"]', '@merge_unique ["env"]', '@merge ["overlay"]'],
+    ids=["plain", "merge", "merge_unique", "merge of a layer's item"],
+)
+@pytest.mark.parametrize("public_layers", [True, False], ids=["public layers", "overlay only"])
+def test_the_environment_merges_over_a_held_overlay_as_over_the_same_file(
+    defaults, tmp_path, monkeypatch, value, public_layers
+):
+    content = b'policies = ["overlay"]\n'
+    path = tmp_path / "storefront.secrets.toml"
+    path.write_bytes(content)
+    public = (_public(tmp_path),) if public_layers else ()
+    monkeypatch.setenv(f"{PREFIX}_POLICIES", value)
+
+    held = _settings(defaults, StorefrontLayers(public=public, overlay=content))
+    filed = _settings(defaults, StorefrontLayers(public=public, overlay=path))
+
+    assert held.get("policies") == filed.get("policies")
+
+
 def test_an_overlay_held_in_memory_leaves_no_text_or_value_in_the_history(defaults, tmp_path):
     content = b'[registry.auth]\n"https://registry.example.test" = "rk_sentinel_never_recorded"\n'
 

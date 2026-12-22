@@ -191,19 +191,31 @@ def check_each_mediation_access(
     names, under its full binding.
 
     A role's whole mediation access is checked this way, since two authorities
-    may share one origin. A failed outcome's ``detail`` names the authority by the
-    binding's public fields, its ``account`` and ``record_key``, never its key.
-    Empty when no such credential is configured. A credential whose origin is not
-    one raises ``ValueError``, as ``check_mediation_access`` does.
+    may share one origin. A binding more than one credential states is one failed
+    ``configuration`` outcome and no read: the role's runtime refuses to choose
+    between them, whichever of them the authority would accept. A failed outcome's
+    ``detail`` names the authority by the binding's public fields, its ``account``
+    and ``record_key``, never its key. Empty when no such credential is configured.
+    A credential whose origin is not one raises ``ValueError``, as
+    ``check_mediation_access`` does.
     """
 
-    outcomes: list[MediationAccessOutcome] = []
+    bindings: dict[tuple[str, str, str, str], list[DisputeCredential]] = {}
     for credential in credentials:
-        if credential.interface != INTERFACE:
-            continue
-        outcome = check_mediation_access(
-            [credential], credential.origin, environment=environment, transport=transport
-        )
+        if credential.interface == INTERFACE:
+            binding = (credential.interface, credential.origin,
+                       credential.account, credential.record_key)
+            bindings.setdefault(binding, []).append(credential)
+    outcomes: list[MediationAccessOutcome] = []
+    for stated in bindings.values():
+        credential = stated[0]
+        if len(stated) > 1:
+            outcome = _failed(authority_origin(credential.origin), "configuration",
+                              "more than one dispute credential binds the authority")
+        else:
+            outcome = check_mediation_access(
+                stated, credential.origin, environment=environment, transport=transport
+            )
         if not outcome.ok:
             outcome = replace(
                 outcome,

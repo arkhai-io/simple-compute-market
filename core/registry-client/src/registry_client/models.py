@@ -903,14 +903,15 @@ class WriteAccessCheckResponse:
 
     @classmethod
     def from_dict(cls, d: dict) -> "WriteAccessCheckResponse":
-        # Never read by truthiness: the text "false" would read as granted.
-        if not isinstance(d["granted"], bool):
-            raise ValueError("granted must be a boolean")
+        # Never read by truthiness: the text "false" would read as true.
+        for name in ("granted", "write_key_required"):
+            if not isinstance(d[name], bool):
+                raise ValueError(f"{name} must be a boolean")
         return cls(
             granted=d["granted"],
             scope=str(d["scope"]),
             key_id=int(d["key_id"]),
-            write_key_required=bool(d["write_key_required"]),
+            write_key_required=d["write_key_required"],
         )
 
 

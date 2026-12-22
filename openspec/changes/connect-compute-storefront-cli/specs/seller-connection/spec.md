@@ -98,16 +98,24 @@ bytes with the digest again, delete them only when they match, and otherwise put
 at the overlay's path without replacing any file there, keeping the private copy when the
 path is taken, and report the conflict as below. When they differ, it MUST NOT
 roll anything back: it MUST keep the backup, report a conflict naming the overlay, the
-backup, the connection's values and the state that resolves it — a created file deleted, or
+backup, the connection's values and what resolves it — a created file deleted, or
 the original bytes put back — exit non-zero, and leave the operation in its phase.
+
+The CLI MUST restore from a backup, or remove it, only when its bytes match the record's
+digest of the original file. Where a backup holds anything else and the overlay holds the
+written bytes or the original ones, the CLI MUST change neither file, MUST NOT rename or
+delete the backup, and MUST report a conflict asking the seller to move it out of the
+overlay's directory without printing its contents, and leave the operation in its phase.
+Neither a conflict nor its report may claim that such a backup holds the original bytes.
 
 A rollback run again, after it stopped or after the seller resolved a conflict, MUST end
 where the operation's write is already undone: an absent created overlay is removed, and an
-existing overlay holding its original bytes is restored, with or without its backup. Before
-it takes an absent created overlay as removed, the CLI MUST look in the private holding
-location a removal stopped part way left, and judge what it finds there as the guarded
-removal does, deleting only the written bytes, never replacing a file and changing nothing
-it cannot judge.
+existing overlay holding its original bytes is restored, whether its backup still holds
+those bytes or is gone. Before it reports a created overlay removed, whether or not a file
+is at its path, the CLI MUST look in the private holding location a removal stopped part way
+left, and judge what it finds there as the guarded removal does, deleting only the written
+bytes, never replacing a file and changing nothing it cannot judge. A held file it cannot
+put back or delete MUST be reported as a conflict naming where it is.
 
 #### Scenario: The first installation
 
@@ -157,12 +165,22 @@ it cannot judge.
 #### Scenario: A conflict resolved by hand
 
 - **WHEN** the seller puts the overlay's original bytes back after a rollback conflict and runs the command again
-- **THEN** the rollback ends with the original bytes in place, whether or not the backup is still there
+- **THEN** the rollback ends with the original bytes in place, whether the backup still holds them or is gone
+
+#### Scenario: A changed backup
+
+- **WHEN** an operation is rolled back and its backup no longer holds the original bytes
+- **THEN** the CLI changes neither the overlay nor the backup, reports a conflict asking the seller to move the backup away without printing it, and refuses a new operation while it remains; run again once it is moved, with the overlay holding its original bytes, the rollback ends restored
 
 #### Scenario: A removal stopped part way
 
 - **WHEN** the CLI stops after moving a created overlay aside and before judging it, and the command runs again
 - **THEN** it deletes the moved file when it holds the written bytes, and otherwise puts it back at the overlay's path and reports a conflict
+
+#### Scenario: A held edit beside a new file
+
+- **WHEN** a removal stopped part way holds the seller's edit and another file is at the overlay's path
+- **THEN** the rollback replaces and deletes neither, and reports a conflict naming the held file
 
 #### Scenario: The seller edits a created overlay while its rollback removes it
 
@@ -394,6 +412,16 @@ its code, `not_run` for a storefront with no connection, or `not_requested` when
 `--report` was not given. `check` MUST exit 1 on any failed check or a failed report, still printing every
 check's result. The check names are `payments`, `mediation`,
 `settlement`, `registry_write`, `endpoint` and `payout`.
+
+The Mediation check MUST refuse a binding (one authority's interface, origin, account and
+record key) that more than one `[[DisputeCredential]]` states: it MUST report it `failed` as
+a configuration problem, naming it by its public binding fields, with no request made under
+any of those credentials and no key in the output.
+
+#### Scenario: A dispute credential stated twice
+
+- **WHEN** two `[[DisputeCredential]]` entries state one binding and `check` runs
+- **THEN** `mediation` is `failed` for that binding, nothing is sent under either credential, and the other bindings are still checked
 
 #### Scenario: A contact-only storefront
 

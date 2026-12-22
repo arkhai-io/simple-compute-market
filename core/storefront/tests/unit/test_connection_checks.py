@@ -534,10 +534,18 @@ _GRANT = {"granted": True, "scope": "write", "key_id": 7, "write_key_required": 
         {**_GRANT, "granted": False},
         {**_GRANT, "granted": "false"},
         {**_GRANT, "scope": "read"},
+        {**_GRANT, "write_key_required": "false"},
         {name: value for name, value in _GRANT.items() if name != "granted"},
         {},
     ],
-    ids=["not-granted", "granted-as-text", "read-scope", "granted-missing", "empty"],
+    ids=[
+        "not-granted",
+        "granted-as-text",
+        "read-scope",
+        "requirement-as-text",
+        "granted-missing",
+        "empty",
+    ],
 )
 def test_an_answer_stating_no_granted_write_key_does_not_pass(body):
     entry = classify_write_access(REGISTRY, lambda: WriteAccessCheckResponse.from_dict(body))

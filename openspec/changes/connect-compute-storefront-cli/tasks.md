@@ -85,6 +85,14 @@ without a write"). Touches `core/registry` only.
     (integration among them), 412 passed, 388 skipped. The round's whole-repository checks
     are recorded under section 6.
 
+  Fixed after the implementation review of `e3af302d2`:
+  - 73 O5: D3's example states `key_id` as an integer, and the registry client refuses a
+    `granted` or `write_key_required` that is not a boolean
+    (`WriteAccessCheckResponse.from_dict`). The route's contract is unchanged. Evidence:
+    `core/registry-client` unit `test_write_access.py`, both booleans and malformed
+    strings, in the project's 193 passed; 6 of its cases fail against `e3af302d2`. The
+    round's whole-repository checks are recorded under section 6.
+
 ## 2. The installed marker and the storefront's status
 
 Delivers the public `[StorefrontConnection]` section with its `installed` marker, read and
@@ -326,6 +334,15 @@ D14). Touches `kit/config` and both storefronts' settings sources.
   Evidence: `kit/config` unit tests, 299 passed. Run against `5627779ec`, the two changed
   test files do not import. The round's whole-repository checks are recorded under section
   6.
+
+  Fixed after the implementation review of `e3af302d2`:
+  - 73 O3: an overlay held in memory is merged before the environment layer is applied
+    once, so the environment merges over it as over the same overlay in a file, lists
+    included. It stays in memory, with nothing staged on disk. The duplication the shared
+    loaders carry stays unowned and untouched. Evidence: `kit/config` unit
+    `test_explicit_layers.py`, an environment-merge parity case over plain, merge and
+    unique lists, in the project's 307 passed; 4 cases fail against `e3af302d2`. The
+    round's whole-repository checks are recorded under section 6.
 
 ## 4. The install machinery and its custody
 
@@ -619,6 +636,21 @@ Touches `core/storefront` only: new modules under `core/storefront/src/core_stor
   Evidence: `core/storefront` unit and integration tests, 541 passed (the rollback file,
   15 passed, rerun after its last docstring edit). Run against `5627779ec`, the new cases
   fail: rollback 14, resume 1, judgement 9, inputs 6, interrupted install 2. The round's
+  whole-repository checks are recorded under section 6.
+
+  Fixed after the implementation review of `e3af302d2`:
+  - 73 O1 and 77 F1: a backup is restored from or removed only when its digest is the
+    record's `original_sha256`, which `roll_back_overlay` requires. A backup holding
+    anything else is left where it is, unrenamed, and reported as a conflict asking the
+    seller to move it out of the overlay's directory; once it is moved, an overlay holding
+    the original bytes counts as restored. It is judged before any conflict, so none claims
+    that a changed backup holds the original bytes. D1 and the `seller-connection` delta
+    state it.
+  - 73 O2: every rollback of a created overlay finishes a stopped guarded removal first,
+    whether or not a file is at the path, so a held edit is reported before any success.
+  Evidence: `core/storefront` unit `test_connection_rollback.py`, 22 passed, 8 failing
+  against `e3af302d2`; `test_connection_interrupted_install.py` passes the new argument,
+  and its injected `fsync` failure applies only once the overlay is gone. The round's
   whole-repository checks are recorded under section 6.
 
 ## 5. `check`, read-only when run bare
@@ -934,6 +966,18 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   case passes at both commits: it adds coverage of behaviour already there. The round's
   whole-repository checks are recorded under section 6.
 
+  Fixed after the implementation review of `e3af302d2`:
+  - 73 O4: a Mediation binding that more than one `[[DisputeCredential]]` states (one
+    interface, origin, account and record key) is one `failed` configuration outcome,
+    named by those public fields, with no request under any of its credentials; distinct
+    bindings at one origin are still checked each. D's context and the
+    `seller-connection` delta state it.
+  Evidence: `kit/arkhai-mediation` unit `test_access_check.py`, in the project's 145
+  passed, 2 failing against `e3af302d2`; `core/storefront` unit
+  `test_connection_checks.py`, a `granted` stated as text, failing against `e3af302d2`
+  with the rebuilt registry client, where it answered `ok`. The round's whole-repository
+  checks are recorded under section 6.
+
 - [ ] 5.5 Give `check`, in both storefronts' CLIs, the explicit inputs D1 names:
   `--config`, `--secrets-file` and `--credential-file` (by default the configuration's
   `[Identity] credential_file`), read through `check_connection_inputs` and the
@@ -1075,6 +1119,25 @@ stack's configuration directory and `.gitignore`.
     conflict's wording for a created overlay, the delta scenario's wording, the Mediation
     kit README, and two docstrings' wrapping. Its sixth, unfilled evidence, is these
     notes.
+
+  Fixed after the implementation review of `e3af302d2`:
+  - 77 F2: the indexer quickstart's co-deployed note links the seller quickstart's
+    bring-up instead of listing part of what the seller stack needs. Documentation only,
+    outside the sections' files.
+
+  Round checks for those fixes, under each section:
+  - `change-workflow run pre-commit` with `--base origin/dev`: `after-functional-change`
+    passed; `pre-commit-functional` passed (`check-packaging`; `make test`, whose local
+    run skips the seller-stack image tests). Its last command, `make check-repository`,
+    failed at `check-citations` alone: the engine drops `MAKEFLAGS`, so the installed
+    launcher ran under `/bin/sh`. `make check-repository` then run directly with the
+    workflow's own Python as `CHANGE_WORKFLOW_PYTHON` passed all eight checks, and
+    `openspec validate --strict` passed in the pre-commit run.
+  - `make build-storefront` from the fixed tree, then `make test-seller-stack` against
+    that image (external-process integration): 3 passed, none skipped.
+  - A fresh-context compliance check of the diff found one defect, a conflict for a
+    missing overlay beside a changed backup saying the backup held the original, fixed
+    with a unit case, and one docstring's wrapping, also fixed.
 
 ## 7. The connection service's client kit
 

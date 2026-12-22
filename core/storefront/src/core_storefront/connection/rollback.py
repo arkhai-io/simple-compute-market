@@ -12,18 +12,22 @@ edit landed in.
 A rollback can be run again after it stopped, or after the seller resolved a
 conflict by hand, and ends where the operation's write is already undone:
 
-- A created overlay that does not exist is removed, once any removal stopped part
-  way is finished: the file it held aside is deleted where it holds the written
-  bytes and put back where the seller had edited it.
-- An existing overlay holding exactly its backup's bytes was never replaced, or is
-  restored already, so the backup is discarded and nothing else changes.
-- An existing overlay holding its original bytes is restored, with its backup gone
-  or changed; a changed backup is left as it is.
+- For a created overlay, any removal stopped part way is finished first, whether
+  or not a file is at the path: a file it held aside is deleted where it holds the
+  written bytes, and put back where the seller had edited it, or kept where it is
+  when another file has taken the path. A created overlay that does not exist is
+  then removed.
+- An existing overlay holding its original bytes is restored: its backup, when it
+  is still there and holds those bytes too, is discarded.
 
-When the overlay is anything else — the seller has edited it since — nothing is
-rolled back: the backup is kept, and the conflict names the overlay, the backup,
-the connection's values and the state that resolves it, so the seller puts the
-overlay there by hand and runs the command again.
+A backup is used or discarded only when it holds the overlay's original bytes,
+by the record's digest of them. A backup holding anything else is the seller's:
+it is neither restored from nor removed, and the operation stays open until the
+seller moves it out of the way.
+
+When the overlay or its backup is anything else, nothing is rolled back, and the
+conflict names the overlay, the backup, the connection's values and what resolves
+it, so the seller does that by hand and runs the command again.
 """
 
 from __future__ import annotations
@@ -50,8 +54,9 @@ class RollbackConflict(RuntimeError):
     ``kept_at`` is where the seller's file is now: the overlay's path, or, when a
     created overlay's removal found a new file at the path, its private copy beside
     it. ``backup`` is the operation's backup, kept; ``None`` for a created overlay.
-    The message names the state that resolves the conflict: a created overlay, and
-    any copy kept of it, deleted; an existing one holding its original bytes.
+    The message names what resolves the conflict: a created overlay, and any copy
+    kept of it, deleted; an existing one holding its original bytes, and a backup
+    that holds anything else moved out of its directory.
     """
 
     def __init__(
@@ -63,6 +68,8 @@ class RollbackConflict(RuntimeError):
         kept_at: Path | None,
         reason: str,
         created: bool,
+        backup_differs: bool = False,
+        holds_original: bool = False,
     ) -> None:
         self.overlay = overlay
         self.backup = backup
@@ -70,6 +77,10 @@ class RollbackConflict(RuntimeError):
         self.kept_at = kept_at
         if backup is None:
             backup_text = "it has no backup"
+        elif backup_differs:
+            backup_text = (
+                f"its backup {backup} is kept, and does not hold the original bytes"
+            )
         elif backup.exists():
             backup_text = f"its backup {backup} is kept"
         else:
@@ -83,8 +94,17 @@ class RollbackConflict(RuntimeError):
                 "of your own in it"
             )
         else:
-            source = "" if backup is None or not backup.exists() else ", which its backup holds"
-            resolution = f"put back the overlay's original bytes{source}"
+            steps = []
+            if not holds_original:
+                held = backup is not None and backup.exists() and not backup_differs
+                source = ", which its backup holds" if held else ""
+                steps.append(f"put back the overlay's original bytes{source}")
+            if backup_differs:
+                steps.append(
+                    "move that backup somewhere private outside the overlay's "
+                    "directory, without printing its contents"
+                )
+            resolution = " and ".join(steps)
         super().__init__(
             f"the secret overlay {overlay} was not rolled back: {reason}; {backup_text}"
             f"{kept_text}. The connection's values in it: {named}. To resolve it, "
@@ -96,18 +116,18 @@ class RollbackConflict(RuntimeError):
 class RolledBack:
     """A rollback that completed: the overlay ``restored`` to its original bytes,
     the file the operation created ``removed``, or ``not_written``, an overlay
-    still holding its backup's bytes, its backup discarded."""
+    still holding the original bytes its backup also holds, the backup
+    discarded."""
 
     overlay: Path
     outcome: Literal["restored", "removed", "not_written"]
 
 
-def _holds(path: Path, content: bytes) -> bool:
-    """Whether ``path`` exists holding exactly ``content``."""
+def _read_if_present(path: Path) -> bytes | None:
     try:
-        return path.read_bytes() == content
+        return path.read_bytes()
     except FileNotFoundError:
-        return False
+        return None
 
 
 def _fsync_directory(directory: Path) -> None:
@@ -125,7 +145,7 @@ def roll_back_overlay(
     created: bool,
     backup: Path | None,
     settings: Sequence[str],
-    original_sha256: str | None = None,
+    original_sha256: str | None,
 ) -> RolledBack:
     """Undo an operation's write of ``overlay`` while it is unchanged.
 
@@ -136,7 +156,13 @@ def roll_back_overlay(
     differs.
     """
 
-    def conflict(reason: str, kept_at: Path | None = None) -> RollbackConflict:
+    def conflict(
+        reason: str,
+        kept_at: Path | None = None,
+        *,
+        backup_differs: bool = False,
+        holds_original: bool = False,
+    ) -> RollbackConflict:
         return RollbackConflict(
             overlay=overlay,
             backup=backup,
@@ -144,39 +170,60 @@ def roll_back_overlay(
             kept_at=kept_at,
             reason=reason,
             created=created,
+            backup_differs=backup_differs,
+            holds_original=holds_original,
         )
 
-    snapshot = read_overlay(overlay)
-    if snapshot.content is None or snapshot.status is None:
-        if not created:
-            raise conflict("it no longer exists")
+    if created:
+        # Before the path is judged: a stopped removal may hold a copy the seller
+        # edited beside it, and success would leave that copy unnoticed.
         recovered = recover_guarded_removal(overlay, written_sha256=written_sha256)
         if recovered is not None and not recovered.removed:
             raise conflict(
                 "it was changed while it was being removed", kept_at=recovered.kept_at
             )
-        return RolledBack(overlay=overlay, outcome="removed")
-    if not created and backup is not None and _holds(backup, snapshot.content):
-        backup.unlink()
-        _fsync_directory(backup.parent)
-        return RolledBack(overlay=overlay, outcome="not_written")
-    if not created and content_sha256(snapshot.content) == original_sha256:
-        return RolledBack(overlay=overlay, outcome="restored")
-    if content_sha256(snapshot.content) != written_sha256:
-        raise conflict("it has changed since the connection's values were written")
-    if created:
+        snapshot = read_overlay(overlay)
+        if snapshot.content is None:
+            return RolledBack(overlay=overlay, outcome="removed")
+        if content_sha256(snapshot.content) != written_sha256:
+            raise conflict("it has changed since the connection's values were written")
         removal = guarded_remove(overlay, written_sha256=written_sha256)
         if not removal.removed:
             raise conflict(
                 "it changed while it was being removed", kept_at=removal.kept_at
             )
         return RolledBack(overlay=overlay, outcome="removed")
+
+    snapshot = read_overlay(overlay)
+    # Judged before any conflict, so no report claims that a changed backup holds
+    # the original bytes.
+    original = None if backup is None else _read_if_present(backup)
+    backup_differs = original is not None and content_sha256(original) != original_sha256
+    if snapshot.content is None or snapshot.status is None:
+        raise conflict("it no longer exists", backup_differs=backup_differs)
+    digest = content_sha256(snapshot.content)
+    holds_original = digest == original_sha256
+    if not holds_original and digest != written_sha256:
+        raise conflict(
+            "it has changed since the connection's values were written",
+            backup_differs=backup_differs,
+        )
+    if backup_differs:
+        raise conflict(
+            "its backup has changed since it was written",
+            backup_differs=True,
+            holds_original=holds_original,
+        )
+    if holds_original:
+        if backup is None or original is None:
+            return RolledBack(overlay=overlay, outcome="restored")
+        backup.unlink()
+        _fsync_directory(backup.parent)
+        return RolledBack(overlay=overlay, outcome="not_written")
     if backup is None:
         raise conflict("the operation did not create it and names no backup to restore")
-    try:
-        original = backup.read_bytes()
-    except FileNotFoundError:
-        raise conflict("its backup no longer exists") from None
+    if original is None:
+        raise conflict("its backup no longer exists")
     try:
         atomic_write_with_backup(
             overlay,

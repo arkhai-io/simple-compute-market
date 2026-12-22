@@ -96,6 +96,7 @@ def storefront_settings(
     the last layer either way.
     """
 
+    held = layers.overlay if layers is not None and isinstance(layers.overlay, bytes) else None
     if layers is None:
         includes = [str(path) for path in storefront_config_files() if Path(path).exists()]
     else:
@@ -104,17 +105,21 @@ def storefront_settings(
             includes.append(_named_file(layers.overlay))
     settings = Dynaconf(
         settings_file=[str(defaults_file)],
-        includes=includes,
+        includes=[] if held is not None else includes,
         envvar_prefix=envvar_prefix,
         envvar_separator=envvar_separator,
         load_dotenv=False,
         environments=False,
         merge_enabled=True,
     )
-    if layers is not None and isinstance(layers.overlay, bytes):
-        # The environment is loaded again after the held overlay, as Dynaconf
-        # loads it again after its includes, so it stays the last layer.
-        _load_held_overlay(settings, layers.overlay)
+    if held is not None:
+        # The sequence Dynaconf runs for includes, with the held overlay the
+        # last of them: the environment is loaded again only once they have all
+        # merged. Loading it between them would order a value the environment
+        # merges into a list differently than files do.
+        if includes:
+            settings.load_file(path=includes)
+        _load_held_overlay(settings, held)
         env_loader.load(settings, settings.current_env, silent=True)
     return settings
 

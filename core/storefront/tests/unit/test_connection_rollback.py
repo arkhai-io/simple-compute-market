@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from connection_layers import install, storefront_resolver, write_defaults
+from core_storefront.connection.overlay import OverlayError
 from core_storefront.connection.rollback import RollbackConflict, roll_back_overlay
 from core_storefront.connection.settings import ConnectionValues
 
@@ -138,6 +139,24 @@ def test_a_removed_overlay_is_a_conflict_with_its_backup_kept(layout) -> None:
     assert written.backup is not None and written.backup.read_bytes() == ORIGINAL
 
 
+def test_a_removed_overlay_with_a_changed_backup_claims_nothing_of_it(layout) -> None:
+    overlay = layout["overlay"]
+    overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+    written.backup.write_bytes(b"changed")
+    overlay.unlink()
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+
+    message = str(conflict.value)
+    assert "no longer exists" in message
+    assert "does not hold the original bytes" in message
+    assert "which its backup holds" not in message
+    assert "without printing its contents" in message
+    assert written.backup.read_bytes() == b"changed"
+
+
 def test_a_missing_backup_is_a_conflict_with_the_overlay_left(layout) -> None:
     overlay = layout["overlay"]
     overlay.write_bytes(ORIGINAL)
@@ -238,17 +257,109 @@ def test_a_conflict_is_resolved_by_putting_back_the_original_bytes(layout, backu
     assert _listing(overlay) == [overlay.name]
 
 
-def test_original_bytes_are_restored_beside_a_changed_backup_which_is_left(layout) -> None:
+CHANGED_BACKUP = b"# the seller's own\n"
+
+
+@pytest.mark.parametrize("overlay_bytes", ["written", "original"])
+def test_a_changed_backup_is_neither_restored_from_nor_removed(layout, overlay_bytes) -> None:
     overlay = layout["overlay"]
     overlay.write_bytes(ORIGINAL)
     written, settings = _install(layout)
     assert written.backup is not None
-    written.backup.write_bytes(b"# the seller's own\n")
+    written.backup.write_bytes(CHANGED_BACKUP)
+    if overlay_bytes == "original":
+        overlay.write_bytes(ORIGINAL)
+    before = overlay.read_bytes()
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+
+    message = str(conflict.value)
+    assert "does not hold the original bytes" in message
+    assert "without printing its contents" in message
+    assert "which its backup holds" not in message
+    assert ("put back the overlay's original bytes" in message) == (overlay_bytes == "written")
+    assert "the seller's own" not in message and SENTINEL not in message
+    assert overlay.read_bytes() == before
+    assert written.backup.read_bytes() == CHANGED_BACKUP
+
+
+def test_an_edited_overlay_and_backup_holding_the_same_bytes_are_left(layout) -> None:
+    overlay = layout["overlay"]
     overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+    assert written.backup is not None
+    written.backup.write_bytes(CHANGED_BACKUP)
+    overlay.write_bytes(CHANGED_BACKUP)
+
+    with pytest.raises(RollbackConflict):
+        _roll_back(layout, written, settings)
+
+    assert overlay.read_bytes() == CHANGED_BACKUP
+    assert written.backup.read_bytes() == CHANGED_BACKUP
+
+
+def test_a_changed_backup_moved_away_lets_the_rollback_finish(layout, tmp_path) -> None:
+    overlay = layout["overlay"]
+    overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+    assert written.backup is not None
+    written.backup.write_bytes(CHANGED_BACKUP)
+    overlay.write_bytes(ORIGINAL)
+    with pytest.raises(RollbackConflict):
+        _roll_back(layout, written, settings)
+    # The backup still marks the operation open, so no other can start.
+    with pytest.raises(OverlayError):
+        _install(layout)
+
+    written.backup.rename(tmp_path / "moved-aside")
 
     assert _roll_back(layout, written, settings).outcome == "restored"
-    assert overlay.read_bytes() == ORIGINAL
-    assert written.backup.read_bytes() == b"# the seller's own\n"
+    assert _listing(overlay) == [overlay.name]
+    assert _install(layout)[0].backup is not None
+
+
+def test_a_held_edit_beside_a_file_at_the_path_is_reported_before_success(layout) -> None:
+    overlay = layout["overlay"]
+    written, settings = _install(layout)
+    installed = overlay.read_bytes()
+    edited = installed + b"\n[Edited]\nby = 'the seller'\n"
+    overlay.write_bytes(edited)
+    _stopped_removal(overlay)
+    overlay.write_bytes(installed)
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+
+    held = conflict.value.kept_at
+    assert held is not None and held != overlay
+    assert str(held) in str(conflict.value)
+    assert held.read_bytes() == edited
+    assert overlay.read_bytes() == installed
+
+    held.unlink()
+    held.parent.rmdir()
+    assert _roll_back(layout, written, settings).outcome == "removed"
+    assert _listing(overlay) == []
+
+
+@pytest.mark.parametrize("at_path", ["written", "other"])
+def test_a_held_written_copy_is_deleted_whatever_is_at_the_path(layout, at_path) -> None:
+    overlay = layout["overlay"]
+    written, settings = _install(layout)
+    installed = overlay.read_bytes()
+    _stopped_removal(overlay)
+    other = b"# another file\n"
+    overlay.write_bytes(installed if at_path == "written" else other)
+
+    if at_path == "written":
+        assert _roll_back(layout, written, settings).outcome == "removed"
+        assert _listing(overlay) == []
+    else:
+        with pytest.raises(RollbackConflict):
+            _roll_back(layout, written, settings)
+        assert _listing(overlay) == [overlay.name]
+        assert overlay.read_bytes() == other
 
 
 def test_a_completed_restore_run_again_stays_restored(layout) -> None:

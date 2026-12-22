@@ -58,7 +58,8 @@ Facts the design rests on, read on this branch:
   admitted as `seller`.
 - **Credentials have two forms and several layers.** `[Settlement.arkhai_payments]` and a
   `[[DisputeCredential]]` each take `api_key` or `api_key_env`, never both; two
-  `[[DisputeCredential]]` bindings for one authority are refused. Both storefronts' loaders
+  `[[DisputeCredential]]` bindings for one authority are refused, and the Mediation access
+  check reports them as a failed configuration, reading the authority with neither. Both storefronts' loaders
   concatenate a list stated in two configuration layers; `market_config.resolution`'s
   replacement of a list is not what they load through.
 - **A negotiation refuses through two exceptions.** The acceptance hook refuses by raising
@@ -242,12 +243,20 @@ keeping `<file>.bak` as their default:
   the seller has edited the overlay since — the CLI rolls nothing back: it keeps the backup,
   reports a conflict naming the overlay, the backup and the connection's marked values,
   exits non-zero, and leaves the operation in its phase, so the seller resolves it by hand
-  and runs the command again. The conflict names the state that resolves it: the created
-  file deleted, or the original bytes put back.
+  and runs the command again. The conflict names what resolves it: the created file
+  deleted, or the original bytes put back.
+- **A backup is used or discarded only as the original.** Before restoring from a backup or
+  removing it, the CLI checks its bytes against the record's digest of the original file. A
+  backup holding anything else was changed after the CLI wrote it: whether the overlay holds
+  the written bytes or the original ones, the CLI restores nothing from it, neither renames
+  nor deletes it, and reports a conflict asking the seller to move it out of the overlay's
+  directory without printing its contents. Until then the operation stays open, so no new
+  one starts.
 - **A rollback run again ends where the write is already undone.** A created overlay that
-  is absent is removed. An existing overlay holding its original bytes, its backup gone, is
-  restored: the state record keeps the original file's SHA-256 beside the written one, so
-  a rollback stopped after its restore, or a seller who put the bytes back, is recognised.
+  is absent is removed. An existing overlay holding its original bytes, its backup holding
+  them too or gone, is restored: the state record keeps the original file's SHA-256 beside
+  the written one, so a rollback stopped after its restore, or a seller who put the bytes
+  back, is recognised.
 - **A created overlay is removed through a guarded removal.** A new `market_config`
   operation beside the atomic replacement renames the file to a private name in the same
   directory, compares the renamed bytes with the written digest, and deletes them only when
@@ -256,9 +265,11 @@ keeping `<file>.bak` as their default:
   reports the conflict as above. An edit either lands in the renamed file, where the
   comparison finds it, or makes a new file at the path, which the removal never touches. A
   removal stopped after its rename leaves the file in its private holding directory, so a
-  rollback looks there before it takes a created overlay as removed, and judges what it
-  finds as the removal would: the written bytes deleted, an edit linked back without
-  replacing anything, and nothing touched where what is there cannot be judged.
+  rollback of a created overlay looks there first, whether or not a file is at the path, and
+  judges what it finds as the removal would: the written bytes deleted, an edit linked back
+  without replacing anything, and nothing touched where what is there cannot be judged. An
+  edit that cannot go back because another file has taken the path is a conflict naming the
+  held copy, never a success that leaves it unnoticed.
 
 The recurring lifecycle is built on the helper's atomic replacement and staleness check,
 parameterized as above, and on the guarded removal; it does not reuse the migration's
@@ -390,7 +401,7 @@ refusal among them — still refuses, publishes and grants nothing, and leaves t
 held. A success passes only when `granted` is true and `scope` is `write`.
 
 ```json
-{"granted": true, "scope": "write", "key_id": "key_7f3a…", "write_key_required": false}
+{"granted": true, "scope": "write", "key_id": 7, "write_key_required": false}
 ```
 
 `write_key_required` reports the registry's mode, so `check` can tell the seller a key is

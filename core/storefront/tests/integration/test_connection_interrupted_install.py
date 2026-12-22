@@ -129,6 +129,7 @@ def test_past_the_window_a_landed_write_is_rolled_back(layout) -> None:
         created=state.overlay.created,
         backup=Path(state.overlay.backup),
         settings=(f'registry.auth."{REGISTRY}"',),
+        original_sha256=state.overlay.original_sha256,
     )
     assert layout["overlay"].read_bytes() == ORIGINAL
     assert sorted(path.name for path in layout["overlay"].parent.iterdir()) == [
@@ -184,6 +185,7 @@ def test_past_the_window_a_write_stopped_after_its_backup_discards_it_and_nothin
         created=resumed.overlay.created,
         backup=Path(resumed.overlay.backup),
         settings=(f'registry.auth."{REGISTRY}"',),
+        original_sha256=resumed.overlay.original_sha256,
     )
     assert rolled.outcome == "not_written"
     assert layout["overlay"].read_bytes() == ORIGINAL
@@ -247,9 +249,16 @@ def test_a_removal_stopped_after_its_rename_lapses_to_a_rollback_that_finishes_i
     layout["overlay"].unlink()
     record = _interrupted_after_the_write(layout)
     held = layout["overlay"].name
+    fsync = os.fsync
+
+    def stop_once_renamed(fd: int) -> None:
+        if not layout["overlay"].exists():
+            raise _Stopped
+        fsync(fd)
+
     with monkeypatch.context() as patched:
         # The removal renames the overlay aside, then the process stops.
-        patched.setattr(os, "fsync", _stop)
+        patched.setattr(os, "fsync", stop_once_renamed)
         patched.setattr(os, "link", _stop)
         with pytest.raises(_Stopped):
             _roll_back_recorded(layout, record)

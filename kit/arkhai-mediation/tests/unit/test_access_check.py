@@ -343,5 +343,32 @@ def test_each_credential_at_one_origin_is_checked_under_its_own_binding():
     ]
 
 
+@pytest.mark.parametrize("second_key", [PAYEE_TOKEN, "sentinel-second-key"],
+                         ids=["same key", "another key"])
+def test_a_binding_stated_twice_is_refused_with_no_read(second_key):
+    """The runtime refuses two credentials of one authority, so the check reads
+    with neither, and still reads the other authority at the same origin."""
+    fake = MediationContractFake()
+    other = credential(fake, account=OTHER_ACCOUNT,
+                       api_key=SecretStr("sentinel-other-key"))
+    authority = Recording(fake)
+
+    outcomes = check_each_mediation_access(
+        [credential(fake), other, credential(fake, api_key=SecretStr(second_key))],
+        transport=authority.transport(),
+    )
+
+    assert len(outcomes) == 2
+    duplicate = outcomes[0]
+    assert duplicate.step == "configuration"
+    assert "more than one dispute credential" in duplicate.detail
+    assert f"account {fake.authority['account']}" in duplicate.detail
+    for token in (PAYEE_TOKEN, "sentinel-second-key"):
+        assert token not in duplicate.json_line()
+    assert [r.headers["Authorization"] for r in authority.requests] == [
+        "Bearer sentinel-other-key"
+    ]
+
+
 def test_no_mediation_credential_gives_no_outcome():
     assert check_each_mediation_access([]) == ()
