@@ -25,6 +25,8 @@ LIFECYCLE_ROUTES = (
      "roles": ("buyer",), "path_resource": "negotiation_id", "exact_retry": ExactRetry.RERUN},
     {"method": "GET", "path": _BASE, "operation": "lifecycle_buyer_read",
      "roles": ("buyer",), "path_resource": "negotiation_id", "exact_retry": ExactRetry.RERUN},
+    {"method": "GET", "path": _BASE + "/delivery", "operation": "lifecycle_buyer_delivery_read",
+     "roles": ("buyer",), "path_resource": "negotiation_id", "exact_retry": ExactRetry.RERUN},
 )
 
 

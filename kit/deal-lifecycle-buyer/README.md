@@ -104,7 +104,9 @@ Agreement authority's cases/dispute events and the signed storefront's delivery
 view. It ignores the storefront's financial interpretation. With no payment
 adapter the authority view is explicitly rejected, naming the mechanism, but the
 delivery view remains available. `commit(message)` checks the retained reference
-before sending the peer message. Canonical surrender and outage journaling are
+before sending the peer message. `delivery_record(id)` returns the storefront's
+signed delivery record for the retained deal. It is the seller's account of
+availability and what it observed; the outcome in `read` stays the deal's. Canonical surrender and outage journaling are
 separate from filing a delivery-end intent. A lost surrender response is retried
 under the original key before fixing a case claim; a transient loss does not
 commit the buyer to contested observation time. When the acknowledgement selects

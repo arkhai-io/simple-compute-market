@@ -194,6 +194,7 @@ KIT_PARTY_ROUTES = frozenset(
     {
         ("POST", "/api/v1/negotiations/{negotiation_id}/lifecycle"),
         ("GET", "/api/v1/negotiations/{negotiation_id}/lifecycle"),
+        ("GET", "/api/v1/negotiations/{negotiation_id}/lifecycle/delivery"),
     }
 )
 

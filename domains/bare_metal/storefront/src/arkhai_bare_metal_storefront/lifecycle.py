@@ -108,6 +108,7 @@ class BareMetalLifecycle:
                 conn, self.agreement_bytes(negotiation_id), data, pool_bound=self.runtime.db.pool_bound,
             )
         return LifecycleRouteBinding(
+            agreement_digest=hashlib.sha256(self.agreement_bytes(negotiation_id)).hexdigest(),
             buyer=Identity.model_validate(agreement.buyer),
             seller=Identity.model_validate(agreement.seller),
             settlement=(agreement.settlement is not None and not self.runtime.domain.settlement.seller_stages[agreement.settlement.settlement_schema].completes_outside_settlement),

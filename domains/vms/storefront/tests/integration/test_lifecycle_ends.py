@@ -4,6 +4,7 @@ All principals are deterministic public development fixtures; never use them on
 a public network. State is invocation-owned SQLite and HTTP is in process.
 """
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -107,6 +108,18 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
         ))
         assert isinstance(outcome, Accepted)
     await h.delivered()
+    async with LifecycleClient(
+        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
+    ) as reader:
+        delivery = await reader.delivery_record(NEGOTIATION)
+    with sqlite3.connect(h.db.db_path) as conn:
+        (agreement_bytes,) = conn.execute(
+            "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (NEGOTIATION,),
+        ).fetchone()
+    assert delivery.agreement_digest == hashlib.sha256(agreement_bytes).hexdigest()
+    with transaction(h.db.db_path) as conn:
+        first_available = EndSession(conn).read(NEGOTIATION).available_at
+    assert (delivery.rule, delivery.availability.available_at) == ("existing", first_available)
     async with LifecycleClient(
         "http://test", SELLER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
     ) as stranger:

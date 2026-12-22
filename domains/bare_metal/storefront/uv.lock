@@ -268,7 +268,7 @@ requires-dist = [
     { name = "arkhai-kit-contact-exchange", specifier = "==0.6.3" },
     { name = "arkhai-kit-contact-exchange-storefront", specifier = "==0.1.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
-    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.4.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
     { name = "arkhai-kit-deal-servicing", specifier = ">=0.7.0" },
     { name = "arkhai-kit-delivery", specifier = "==0.3.2" },
@@ -296,7 +296,7 @@ dev = [
     { name = "arkhai-bare-metal-buyer", specifier = ">=0.10.0" },
     { name = "arkhai-core-buyer", specifier = ">=0.9.0" },
     { name = "arkhai-core-storefront-client", specifier = ">=0.32.0" },
-    { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
+    { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.5.0" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.11.0" },
     { name = "arkhai-kit-site", specifier = ">=0.15.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },
@@ -652,7 +652,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-buyer"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -662,12 +662,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_buyer-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_buyer-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-client"
-version = "0.3.0"
+version = "0.4.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -676,19 +676,19 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_client-0.3.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_client-0.4.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-contracts"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_contracts-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_contracts-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]

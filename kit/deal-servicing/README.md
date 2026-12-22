@@ -192,6 +192,14 @@ admits a missed delivery deadline and, once admission allows, records the deal's
 registered deal is paged, committed or not, and the position is kept per loop in
 `servicing_page_position` once each page is serviced.
 
+## Delivery record read
+
+`read_delivery_record` projects the buyer's `lifecycle_buyer_delivery_read` from
+the delivery record and the journaled `delivery_arming` and
+`delivery_verification` items alone, never from an authority's outcome. The
+lifecycle router serves it to the Agreement's buyer, with the Agreement digest the
+route binding states.
+
 ## Delivery ingress
 
 `DeliveryIngress.end_delivery` verifies the accepted buyer's market envelope and

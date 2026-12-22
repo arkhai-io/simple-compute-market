@@ -165,3 +165,46 @@ def test_extensions_require_the_case_and_extension_reference(kind):
         m.PaymentEvent(**dict(PAYMENT, kind=kind, extension_ref=None))
     with pytest.raises(ValidationError):
         m.PaymentEvent(**dict(PAYMENT, kind=kind, case_ref=None))
+
+
+DIGEST_ITEM = dict(ITEM, kind="delivery_verification", classification="seller_assertion")
+DELIVERY = dict(
+    negotiation_id="n", commitment_ref="c", agreement_digest="d", rule="paid_term.v1",
+    paid_term_start="verified_delivery", availability={"state": "recorded", "available_at": 100},
+    paid_term={"start": 100, "end": 200}, verification=DIGEST_ITEM,
+)
+EXISTING = dict(
+    negotiation_id="n", commitment_ref="c", agreement_digest="d", rule="existing",
+    availability={"state": "none_recorded"},
+)
+
+
+@pytest.mark.parametrize("data", [
+    DELIVERY,
+    EXISTING,
+    dict(DELIVERY, paid_term_start="start_utc", verification=None,
+         availability={"state": "recorded", "opened_at": 100, "available_at": 101},
+         arming=dict(DIGEST_ITEM, kind="delivery_arming")),
+])
+def test_delivery_reads_roundtrip(data):
+    roundtrip(m.LifecycleDeliveryRead, data)
+
+
+@pytest.mark.parametrize("change", [
+    {"rule": "existing"},
+    {"paid_term_start": None},
+    {"availability": {"state": "none_recorded", "available_at": 100}},
+    {"availability": {"state": "recorded"}},
+    {"availability": {"state": "none_recorded"}},
+    {"availability": {"state": "recorded", "available_at": 100, "opened_at": 100}},
+    {"paid_term": {"start": 200, "end": 100}},
+    {"verification": dict(DIGEST_ITEM, kind="delivery_arming")},
+    {"verification": dict(DIGEST_ITEM, context={"host": "198.51.100.1"})},
+    {"verification": dict(DIGEST_ITEM, headers={"host": "198.51.100.1"})},
+    {"endpoint": "198.51.100.1:22"},
+])
+def test_an_incoherent_delivery_read_is_refused(change):
+    with pytest.raises(ValidationError):
+        m.LifecycleDeliveryRead.model_validate_json(
+            TypeAdapter(dict).dump_json({**DELIVERY, **change}),
+        )

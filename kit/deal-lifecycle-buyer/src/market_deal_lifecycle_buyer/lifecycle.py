@@ -16,7 +16,7 @@ from market_deal_lifecycle.evidence import EvidenceStore
 from market_deal_lifecycle.operations import OperationStore
 from market_deal_lifecycle_contracts.models import (
     Accepted, AuthorityView, CommitMessage, EndDeliveryAcknowledgement, SignedEndDeliveryReceipt, EvidenceItem, HintMessage, LifecycleCommand,
-    LifecycleOutcome, LifecycleRead, PaymentEvent, Rejected, SubmitResponse, Unknown,
+    LifecycleDeliveryRead, LifecycleOutcome, LifecycleRead, PaymentEvent, Rejected, SubmitResponse, Unknown,
 )
 from market_identity import Identity, canonical_json
 
@@ -28,6 +28,7 @@ class BuyerPeer(Protocol):
     async def commit(self, message: CommitMessage) -> SubmitResponse: ...
     async def hint(self, message: HintMessage) -> SubmitResponse: ...
     async def read(self, negotiation_id: str) -> LifecycleRead: ...
+    async def delivery_record(self, negotiation_id: str) -> LifecycleDeliveryRead: ...
     async def end_delivery(self, negotiation_id: str, *, operation_key: str) -> EndDeliveryAcknowledgement: ...
     def end_receipt(self, negotiation_id: str, operation_key: str) -> SignedEndDeliveryReceipt: ...
 
@@ -197,6 +198,18 @@ class BuyerLifecycle:
             negotiation_id=negotiation_id, commitment_ref=deal.commitment_ref,
             authority=authority, delivery=delivery.delivery,
         )
+
+    async def delivery_record(self, negotiation_id: str) -> LifecycleDeliveryRead:
+        """The storefront's signed delivery record for the deal.
+
+        It is the seller's account of availability and what it observed; the
+        authorities' outcome in ``read`` remains the deal's outcome.
+        """
+        deal = self._deal(negotiation_id)
+        record = await self.peer.delivery_record(negotiation_id)
+        if record.negotiation_id != negotiation_id or record.commitment_ref != deal.commitment_ref:
+            raise ValueError("storefront delivery record names another deal")
+        return record
 
     async def buyer_read(self, negotiation_id: str) -> dict:
         """The buyer's read of the deal: its lifecycle read, the watchdog's status,

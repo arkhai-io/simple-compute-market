@@ -876,7 +876,7 @@ the paid-term fields as those deals come to exist. Touches:
 - the buyer kit (`kit/deal-lifecycle-buyer`);
 - both storefronts' route declarations.
 
-- [ ] 7.1 Add the delivery read's response models and the route declaration on `GET
+- [x] 7.1 Add the delivery read's response models and the route declaration on `GET
       /api/v1/negotiations/{negotiation_id}/lifecycle/delivery`. The models carry
       `rule` (`existing` or `paid_term.v1`), `paid_term_start`, `availability` (a
       `recorded` state with `available_at`, plus `opened_at` for a scheduled deal; or
@@ -884,7 +884,12 @@ the paid-term fields as those deals come to exist. Touches:
       `verification` items, and `recorded_end`. No field may carry a credential,
       endpoint, port or tenant user. Verify with unit tests in
       `kit/deal-lifecycle-contracts/tests/unit/test_models.py` and `test_routes.py`.
-- [ ] 7.2 Serve it from deal-servicing's routes, admitted as `lifecycle_buyer_read` is
+      Done: `LifecycleDeliveryRead`, `DeliveryAvailability` and `PaidTermWindow`, and the
+      route `lifecycle_buyer_delivery_read`. The model refuses a paid-term mode outside
+      the paid-term rule, availability without its instant, and an evidence item of
+      another kind or carrying headers or context. Unit (`test_models.py`,
+      `test_routes.py`): contracts 78 passed.
+- [x] 7.2 Serve it from deal-servicing's routes, admitted as `lifecycle_buyer_read` is
       and refused to any principal but the Agreement's buyer. Answer from the journal's
       retained first availability and evidence, never from the outcome. Add the typed
       client's call and the buyer kit's read. Mount the route in both storefronts.
@@ -895,15 +900,55 @@ the paid-term fields as those deals come to exist. Touches:
         `none_recorded`, with its recorded end and Agreement digest;
       - a deal with a journaled pass carries the item with digests only;
       - another principal is refused.
-- [ ] 7.3 Prove today's read unchanged (#345's replay). Extend
+      Done: `read_delivery_record` in `market_deal_servicing/delivery_read.py`, a module
+      of its own because `projection.py` sits below end service and may not import it.
+      It reads the journal alone; the route mounts with the lifecycle router both
+      storefronts already compose, and `LifecycleRouteBinding` gained
+      `agreement_digest`, the SHA-256 of each storefront's retained Agreement bytes.
+      `LifecycleClient.delivery_record`, `BuyerLifecycle.delivery_record` (no command
+      renders it) and the buyer store's captured operations. Library integration
+      through the typed client (`test_routes.py`): the three cases, a paid term stated
+      from availability, and the read asking no payment authority; the pass item is
+      one the test journals, so it shows the route passes a body through, and that the
+      body holds digests only is `compute_delivery`'s verification tests'. Both
+      storefronts' route-declaration and administrator-reach tables list the route,
+      and one lifecycle-ends test in each storefront reads it through the typed client,
+      holding `agreement_digest` to the stored Agreement bytes. That digest is the one
+      the verification item's body states; the mediation adapter digests the Agreement's
+      canonical JSON, which differs where the stored bytes are not canonical, so a
+      consumer must not compare the read's digest with a case's Agreement reference
+      (left as it is, for the round's review).
+- [x] 7.3 Prove today's read unchanged (#345's replay). Extend
       `kit/deal-lifecycle-contracts/tests/unit/test_shipped_reads.py` with a deal whose
       first availability and end were recorded: `lifecycle_buyer_read`'s response
       parses under the `marketplace-v0.5.0` model exactly as before. Add an
       application-integration case: a client that never calls the new route sees
       nothing change.
-- [ ] 7.4 Verification point: the contracts' unit tests, the servicing route tests and
+      Done: `test_shipped_reads.py` holds an ended deal's dumped read to the
+      `marketplace-v0.5.0` field sets: strict copies of the top-level model and the
+      delivery view, and the key sets of the recorded end and authority view; nested
+      types are not restated (that tag's contracts and client are this branch's before
+      this section). Availability is no field of that read, so the recorded-availability
+      case is in `test_routes.py` (library integration, the route under the admission
+      core): the typed buyer read of a surrendered deal whose availability was recorded
+      is equal before and after a delivery record read. #345's replay proper, a
+      deployed client against an upgraded storefront, is section 22's.
+- [x] 7.4 Verification point: the contracts' unit tests, the servicing route tests and
       both storefronts' route tests pass. The functional checks pass.
       End-to-end: none reads it until section 21's scenarios; none owed here.
+      Suites: contracts 78, client 6, buyer kit 65, deal-servicing 270, VM storefront
+      unit 1171 (1 skipped) and integration, bare-metal storefront 810.
+      `change-workflow run pre-commit --base dev`: the first attempt failed `make test`
+      on the VM storefront's new delivery-read assertion, which the test then stated
+      from the delivery record; the second passed `after-functional-change` and
+      `validate-local` (`check-packaging` and `make test`). Its `check-repository`
+      failed `citations` alone on the `Makefile`'s interpreter defect (section 1), and
+      passed 8 of 8 rerun with `CHANGE_WORKFLOW_PYTHON` naming the engine's
+      interpreter. The relock moved every lock naming a bumped wheel.
+      Fresh-context check: one run. Taken: the storefronts' lower bounds on the client
+      and buyer kits, the three kit READMEs, tests of the client's and buyer kit's
+      refusals, a typed-client read in place of a raw call, and 7.3's claim. Its stale
+      locks are the relock's. It did not read every document the load names.
 
 ## 8. Surrender receipts state delivery, and no second return on a paid-term deal
 

@@ -96,6 +96,9 @@ DECLARED: dict[tuple[str, str], tuple[str, frozenset[str], ExactRetry, bool]] = 
     ("GET", "/api/v1/admin/lifecycle/{negotiation_id}"): ("lifecycle_seller_read", frozenset({ADMIN}), RERUN, True),
     ("POST", "/api/v1/negotiations/{negotiation_id}/lifecycle"): ("lifecycle_peer", frozenset({BUYER}), RERUN, True),
     ("GET", "/api/v1/negotiations/{negotiation_id}/lifecycle"): ("lifecycle_buyer_read", frozenset({BUYER}), RERUN, True),
+    ("GET", "/api/v1/negotiations/{negotiation_id}/lifecycle/delivery"): (
+        "lifecycle_buyer_delivery_read", frozenset({BUYER}), RERUN, True,
+    ),
 }
 
 #: The routes served without authentication: health, the OpenAPI pages, and the

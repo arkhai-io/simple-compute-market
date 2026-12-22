@@ -88,6 +88,7 @@ DECLARED: dict[str, tuple[ExactRetry, frozenset[str], bool]] = {
     "lifecycle_list": (D, ADMIN, False),
     "lifecycle_seller_read": (D, ADMIN, True),
     "lifecycle_buyer_read": (D, BUYER, True),
+    "lifecycle_buyer_delivery_read": (D, BUYER, True),
 }
 
 #: Served without authentication: health, its versioned alias, the storefront's

@@ -35,6 +35,7 @@ from market_deal_lifecycle_contracts.routes import LIFECYCLE_ROUTES, has_target,
 from market_identity import Identity, canonical_json
 from market_identity.records import principal_identity
 
+from .delivery_read import read_delivery_record
 from .end import EndService
 from .evidence import EvidenceSession, in_transaction, transaction
 from .ingress import DeliveryIngress
@@ -56,6 +57,7 @@ class LifecycleRouteBinding:
     buyer: Identity
     seller: Identity
     settlement: bool
+    agreement_digest: str
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,12 @@ def create_lifecycle_router(
                 ))
             elif operation == "lifecycle_buyer_read":
                 result = await asyncio.to_thread(svc.seller.delivery_read, negotiation_id)
+            elif operation == "lifecycle_buyer_delivery_read":
+                assert binding is not None  # the route states its negotiation
+                digest = binding.agreement_digest
+                result = await in_transaction(svc.seller.path, lambda conn: read_delivery_record(
+                    conn, negotiation_id, agreement_digest=digest,
+                ))
             elif operation == "lifecycle_seller_read":
                 result = await svc.seller.read(negotiation_id)
             elif body.get("kind") == "end_delivery":
@@ -206,6 +214,13 @@ def create_lifecycle_router(
     @router.get("/api/v1/negotiations/{negotiation_id}/lifecycle")
     async def buyer_read(
         request: Request, negotiation_id: str, admitted: Admitted = admission("lifecycle_buyer_read"),
+    ):
+        return await dispatch(request, admitted, negotiation_id)
+
+    @router.get("/api/v1/negotiations/{negotiation_id}/lifecycle/delivery")
+    async def buyer_delivery_read(
+        request: Request, negotiation_id: str,
+        admitted: Admitted = admission("lifecycle_buyer_delivery_read"),
     ):
         return await dispatch(request, admitted, negotiation_id)
 

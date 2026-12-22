@@ -259,6 +259,71 @@ class DeliveryView(WireModel):
     site_reports: list[EvidenceItem] = Field(default_factory=list)
 
 
+class DeliveryAvailability(WireModel):
+    """Whether delivery was first recorded available, and when.
+
+    ``none_recorded`` states only that no availability was recorded; the
+    recorded end and the authority's outcome remain the deal's outcome.
+    """
+
+    state: Literal["recorded", "none_recorded"]
+    available_at: Instant | None = None
+    opened_at: Instant | None = None
+
+    @model_validator(mode="after")
+    def instants_only_when_recorded(self) -> DeliveryAvailability:
+        if (self.state == "recorded") != (self.available_at is not None):
+            raise ValueError("recorded availability, and only it, states its instant")
+        if self.opened_at is not None and self.state != "recorded":
+            raise ValueError("an opening is stated only with recorded availability")
+        return self
+
+
+class PaidTermWindow(WireModel):
+    start: Instant
+    end: Instant
+
+    @model_validator(mode="after")
+    def ordered(self) -> PaidTermWindow:
+        if self.end < self.start:
+            raise ValueError("a paid term ends before it starts")
+        return self
+
+
+class LifecycleDeliveryRead(WireModel):
+    """The buyer's signed read of its deal's delivery record.
+
+    It carries no credential, endpoint, port or tenant user: the evidence items
+    state those only as digests in their bodies, and carry no headers or context.
+    """
+
+    negotiation_id: Reference
+    commitment_ref: Reference
+    agreement_digest: Reference
+    rule: Literal["existing", "paid_term.v1"]
+    paid_term_start: Literal["verified_delivery", "start_utc"] | None = None
+    availability: DeliveryAvailability
+    paid_term: PaidTermWindow | None = None
+    arming: EvidenceItem | None = None
+    verification: EvidenceItem | None = None
+    recorded_end: RecordedEnd | None = None
+
+    @model_validator(mode="after")
+    def coherent_rule(self) -> LifecycleDeliveryRead:
+        if (self.rule == "paid_term.v1") != (self.paid_term_start is not None):
+            raise ValueError("a paid-term mode belongs to the paid-term rule alone")
+        if self.paid_term is not None and (
+            self.rule != "paid_term.v1" or self.availability.state != "recorded"
+        ):
+            raise ValueError("a paid term exists only for a paid-term deal recorded available")
+        if self.availability.opened_at is not None and self.paid_term_start != "start_utc":
+            raise ValueError("only a scheduled deal is opened")
+        for item, kind in ((self.arming, "delivery_arming"), (self.verification, "delivery_verification")):
+            if item is not None and (item.kind != kind or item.headers or item.context):
+                raise ValueError(f"a {kind} item states its body alone")
+        return self
+
+
 class EndDeliveryAcknowledgement(WireModel):
     negotiation_id: Reference
     operation_key: Reference

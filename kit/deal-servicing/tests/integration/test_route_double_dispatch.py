@@ -72,7 +72,7 @@ def world(rig):
 
     services = LifecycleRouteServices(
         seller=rig["service"](),
-        binding=lambda nid: LifecycleRouteBinding(
+        binding=lambda nid: LifecycleRouteBinding(agreement_digest="agreement-digest", 
             buyer=rig["buyer"].identity, seller=rig["seller"].identity, settlement=True,
         ),
         peer=peer,

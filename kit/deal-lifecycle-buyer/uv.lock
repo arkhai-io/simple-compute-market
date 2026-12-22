@@ -123,7 +123,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-buyer"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -145,7 +145,7 @@ dev = [
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
-    { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
+    { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.5.0" },
     { name = "arkhai-kit-identity", specifier = ">=0.6.0" },
     { name = "typer", specifier = ">=0.12" },
 ]
@@ -160,14 +160,14 @@ dev = [
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle-contracts"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle_contracts-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle_contracts-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]

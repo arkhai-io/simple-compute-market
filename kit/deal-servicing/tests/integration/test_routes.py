@@ -9,12 +9,14 @@ the status and the storefront's signature, never a body field.
 """
 
 import asyncio
+import json
 import uuid
 
 import httpx
 import injected_time
 import pytest
 from market_deal_lifecycle.acknowledgements import verify_end_acknowledgement
+from market_deal_lifecycle.delivery import DeliveryPhase
 from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError
 from market_deal_lifecycle_contracts.models import (
     Accepted, CommitMessage, EvidenceItem, HintMessage, ListDealsRequest, SubmitResponse,
@@ -26,8 +28,8 @@ from market_identity import (
 
 from lifecycle_app import administrator_client, lifecycle_app, verified_by
 from market_deal_servicing import (
-    Classification, DeliveryIngress, EvidenceSession, LifecycleRouteBinding, LifecycleRouteServices, PhysicalResult,
-    VerifiedSiteEnd,
+    Classification, DeliveryIngress, DeliveryRecord, EndSession, EvidenceSession, LifecycleRouteBinding,
+    LifecycleRouteServices, PaidTerm, PhysicalResult, VerifiedSiteEnd,
 )
 from market_deal_servicing.evidence import transaction
 
@@ -74,7 +76,7 @@ def routes(rig):
     def binding(nid):
         if nid not in {"deal", "introduction"}:
             raise KeyError(nid)
-        return LifecycleRouteBinding(buyer=rig["buyer"].identity, seller=rig["seller"].identity,
+        return LifecycleRouteBinding(agreement_digest="agreement-digest", buyer=rig["buyer"].identity, seller=rig["seller"].identity,
                                      settlement=nid != "introduction")
 
     services = LifecycleRouteServices(seller=api, binding=binding, peer=peer, ingress=ingress, end=rig["end"])
@@ -290,7 +292,7 @@ async def test_a_dispute_submit_retried_after_its_credential_was_removed_is_answ
     rig["dispute"].supported_commands = frozenset({"dispute", "append"})
     rig["dispute"].validate_request.return_value = None
     services = LifecycleRouteServices(
-        seller=rig["service"](), binding=lambda nid: LifecycleRouteBinding(
+        seller=rig["service"](), binding=lambda nid: LifecycleRouteBinding(agreement_digest="agreement-digest", 
             buyer=rig["buyer"].identity, seller=rig["seller"].identity, settlement=True,
         ), peer=None,  # type: ignore[arg-type]
     )
@@ -338,3 +340,95 @@ def test_a_request_without_request_identity_is_answered_unsigned(routes):
     response = asyncio.run(send())
     assert response.status_code in {400, 401}
     assert "signature" not in {name.lower() for name in response.headers}
+
+
+def _client(env, signer):
+    return LifecycleClient("http://fixture", signer, env["trust"], transport=env["transport"])
+
+
+async def test_the_delivery_read_of_a_deal_ended_with_nothing_available_states_none_recorded(routes, rig):
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        # The delivery deadline is 600: committed at 100 with 500 seconds allowed.
+        ended = end.admit("deal", DeliveryPhase.RESERVE, end.read("deal").revision, now=700)
+    assert ended.status == "ended"
+
+    async with _client(routes, rig["buyer"]) as client:
+        read = await client.delivery_record("deal")
+
+    assert read.availability.state == "none_recorded" and read.availability.available_at is None
+    assert (read.rule, read.paid_term_start, read.paid_term) == ("existing", None, None)
+    assert read.recorded_end is not None and read.recorded_end.ended_at == 600
+    assert (read.agreement_digest, read.commitment_ref) == ("agreement-digest", "commitment")
+    assert (read.arming, read.verification) == (None, None)
+    rig["payment"].read.assert_not_called()
+
+
+async def test_the_delivery_read_carries_a_journaled_pass_and_first_availability(routes, rig):
+    record = {
+        "endpoint_sha256": "a" * 64, "tenant_user_sha256": "b" * 64, "buyer_key_sha256": "c" * 64,
+        "observed_at": 200,
+    }
+    with transaction(rig["path"]) as conn:
+        EvidenceSession(conn).put_assertion(
+            "deal", evidence_id="delivery_verification:f1", kind="delivery_verification",
+            record=record, recorded_at=200, instant="observed_at",
+        )
+    async with _client(routes, rig["buyer"]) as client:
+        before = await client.delivery_record("deal")
+        with transaction(rig["path"]) as conn:
+            end = EndSession(conn)
+            end.available("deal", at=220, expected_revision=end.read("deal").revision, now=220)
+        after = await client.delivery_record("deal")
+
+    assert before.availability.state == "none_recorded"
+    assert json.loads(before.verification.body) == record
+    assert (before.verification.headers, before.verification.context) == ({}, {})
+    assert (after.availability.state, after.availability.available_at) == ("recorded", 220)
+
+
+async def test_the_delivery_read_states_a_paid_term_from_availability(routes, rig):
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        conn.execute("DELETE FROM servicing_delivery WHERE negotiation_id='deal'")
+        end.register(DeliveryRecord(
+            negotiation_id="deal", commitment_ref="commitment", seller=rig["seller"].identity,
+            start_at=100, term_end=1000, committed_at=100,
+            paid_term=PaidTerm(mode="verified_delivery", readiness_seconds=300, duration_seconds=500),
+        ))
+        end.available("deal", at=220, expected_revision=end.read("deal").revision, now=220)
+
+    async with _client(routes, rig["buyer"]) as client:
+        read = await client.delivery_record("deal")
+
+    assert (read.rule, read.paid_term_start) == ("paid_term.v1", "verified_delivery")
+    assert (read.paid_term.start, read.paid_term.end) == (220, 720)
+
+
+async def test_the_delivery_read_is_refused_to_any_principal_but_the_agreements_buyer(routes, rig):
+    """Rejection path for the raw request: a stranger's and an administrator's."""
+    async with _client(routes, rig["authority_signer"]) as wrong:
+        with pytest.raises(LifecycleClientError, match="403"):
+            await wrong.delivery_record("deal")
+    url = "/api/v1/negotiations/deal/lifecycle/delivery"
+    response, request_id = await routes["raw"](
+        None, signer=rig["authority_signer"], role="admin", operation="lifecycle_buyer_delivery_read",
+        method="GET", url=url,
+    )
+    assert response.status_code == 403
+
+
+async def test_reading_the_delivery_record_changes_nothing_the_buyer_read_answers(routes, rig):
+    """A deal with recorded availability and end; the buyer read's strict model
+    admits no field the delivery read carries."""
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        end.available("deal", at=220, expected_revision=end.read("deal").revision, now=220)
+    async with _client(routes, rig["buyer"]) as client:
+        await client.end_delivery("deal", operation_key="end")
+        before = await client.read("deal")
+        await client.delivery_record("deal")
+        after = await client.read("deal")
+
+    assert before.delivery.recorded_end is not None
+    assert after == before

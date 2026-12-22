@@ -112,6 +112,7 @@ class FileEvidenceStore:
         # signed route context, not necessarily in their response payload.
         if not negotiation_id and envelope.operation in {
             "negotiate_continue", "lifecycle_peer", "lifecycle_buyer_read",
+            "lifecycle_buyer_delivery_read",
         }:
             negotiation_id = envelope.resource
         with self._connection() as db:

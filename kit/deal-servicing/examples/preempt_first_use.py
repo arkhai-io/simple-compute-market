@@ -240,7 +240,7 @@ def main(output: Path | None, profile_path: Path) -> None:
         )
         services = LifecycleRouteServices(
             seller=service,
-            binding=lambda nid: LifecycleRouteBinding(buyer=buyer.identity, seller=seller.identity, settlement=True),
+            binding=lambda nid: LifecycleRouteBinding(agreement_digest="agreement-digest", buyer=buyer.identity, seller=seller.identity, settlement=True),
             peer=peer,
         )
         # The storefront's admission core: the seller signs, and its

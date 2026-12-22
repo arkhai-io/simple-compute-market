@@ -87,7 +87,7 @@ async def main():
                 async def peer_handler(_):
                     return SubmitResponse(outcome=Accepted())
                 services = LifecycleRouteServices(
-                    seller=svc, binding=lambda _: LifecycleRouteBinding(
+                    seller=svc, binding=lambda _: LifecycleRouteBinding(agreement_digest="agreement-digest", 
                         buyer=buyer.identity, seller=seller.identity, settlement=True,
                     ), peer=peer_handler, ingress=ingress, end=end,
                 )

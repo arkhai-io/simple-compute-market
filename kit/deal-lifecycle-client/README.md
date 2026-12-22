@@ -1,7 +1,9 @@
 # Lifecycle client
 
 `market_deal_lifecycle_client.LifecycleClient` is an async buyer transport for
-`commit(CommitMessage)`, `hint(HintMessage)` and `read(negotiation_id)`. The shared
+`commit(CommitMessage)`, `hint(HintMessage)`, `read(negotiation_id)` and
+`delivery_record(negotiation_id)`, the seller's signed account of first
+availability, any paid term and the evidence, with endpoint data as digests. The shared
 lifecycle route declarations supply the methods, paths and semantic operations.
 No payment or dispute request is relayed through the storefront.
 

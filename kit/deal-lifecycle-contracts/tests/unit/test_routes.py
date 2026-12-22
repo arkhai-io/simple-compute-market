@@ -12,11 +12,22 @@ def test_every_lifecycle_route_re_runs_an_exact_retry():
         "lifecycle_seller_read": ExactRetry.RERUN,
         "lifecycle_peer": ExactRetry.RERUN,
         "lifecycle_buyer_read": ExactRetry.RERUN,
+        "lifecycle_buyer_delivery_read": ExactRetry.RERUN,
     }
 
 
 def test_only_the_collection_read_has_no_target():
     assert not has_target("lifecycle_list")
-    for operation in ("lifecycle_submit", "lifecycle_seller_read", "lifecycle_peer", "lifecycle_buyer_read"):
+    for operation in (
+        "lifecycle_submit", "lifecycle_seller_read", "lifecycle_peer", "lifecycle_buyer_read",
+        "lifecycle_buyer_delivery_read",
+    ):
         assert has_target(operation)
         assert lifecycle_route(operation)["path_resource"] == "negotiation_id"
+
+
+def test_the_delivery_read_is_the_buyers_get_beside_its_lifecycle_read():
+    route = lifecycle_route("lifecycle_buyer_delivery_read")
+
+    assert route["method"] == "GET" and route["roles"] == ("buyer",)
+    assert route["path"] == lifecycle_route("lifecycle_buyer_read")["path"] + "/delivery"

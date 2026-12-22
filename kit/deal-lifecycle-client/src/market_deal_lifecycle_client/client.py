@@ -18,7 +18,8 @@ from urllib.parse import quote
 import httpx
 import injected_time
 from market_deal_lifecycle_contracts.models import (
-    CommitMessage, EndDeliveryAcknowledgement, EndDeliveryMessage, HintMessage, LifecycleRead,
+    CommitMessage, EndDeliveryAcknowledgement, EndDeliveryMessage, HintMessage, LifecycleDeliveryRead,
+    LifecycleRead,
     SignedEndDeliveryReceipt, SubmitResponse,
 )
 from market_deal_lifecycle_contracts.routes import lifecycle_route
@@ -119,6 +120,17 @@ class LifecycleClient:
         ))
         if result.negotiation_id != negotiation_id:
             raise LifecycleClientError("lifecycle read names another negotiation")
+        return result
+
+    async def delivery_record(
+        self, negotiation_id: str, *, request_id: str | None = None,
+    ) -> LifecycleDeliveryRead:
+        """The seller's delivery record for the deal: first availability, term and evidence."""
+        result = LifecycleDeliveryRead.model_validate(await self._request(
+            "lifecycle_buyer_delivery_read", negotiation_id, EMPTY_BODY, request_id,
+        ))
+        if result.negotiation_id != negotiation_id:
+            raise LifecycleClientError("delivery record read names another negotiation")
         return result
 
     async def _request(self, operation: str, negotiation_id: str, body: object, request_id: str | None) -> dict:

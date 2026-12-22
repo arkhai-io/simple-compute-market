@@ -1,6 +1,7 @@
 """Signed site reports and surrender through the composed bare-metal app."""
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 import threading
@@ -263,7 +264,14 @@ async def test_a_once_only_deal_payment_term_end_is_the_term_end_and_a_later_wit
         await world.buyer.settle_agreement(negotiation_id)
         with transaction(world.db.db_path) as conn:
             record = EndSession(conn).read(negotiation_id)
+        delivery = await world.buyer_lifecycle.delivery_record(negotiation_id)
+        with sqlite3.connect(world.db.db_path) as conn:
+            (agreement_bytes,) = conn.execute(
+                "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (negotiation_id,),
+            ).fetchone()
     assert record.available_at is not None
+    assert delivery.agreement_digest == hashlib.sha256(agreement_bytes).hexdigest()
+    assert (delivery.rule, delivery.availability.available_at) == ("existing", record.available_at)
 
     # Past the Agreement's end the payments service records the part's term
     # end; the app, restarted then, reads it in its servicing cycle.

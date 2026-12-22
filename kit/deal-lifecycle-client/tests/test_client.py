@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
-from market_deal_lifecycle_client import LifecycleClient, SellerLifecycleClient, SyncSellerLifecycleClient
+import pytest
+from market_deal_lifecycle_client import LifecycleClient, LifecycleClientError, SellerLifecycleClient, SyncSellerLifecycleClient
 from market_deal_lifecycle_contracts.models import ENDING_TEXT, ListDealsRequest
 from market_deal_lifecycle_contracts.routes import lifecycle_route
 import injected_time
@@ -107,4 +108,19 @@ def test_an_end_receipt_is_the_records_of_what_was_sent_and_verified():
             receipt.response, body=receipt.response_body, trusted=TrustedIdentitySet(identities=(seller.identity,)),
             expected_operation="lifecycle_peer", expected_resource="deal",
         ).verified
+    asyncio.run(drive())
+
+
+def test_a_delivery_record_of_another_negotiation_is_refused():
+    async def drive():
+        # Public deterministic development seeds; never use on a public network.
+        buyer, seller = Ed25519Signer(bytes([1]) * 32), Ed25519Signer(bytes([2]) * 32)
+        def respond(request):
+            payload = {"negotiation_id": "other", "commitment_ref": "tx", "agreement_digest": "d",
+                       "rule": "existing", "availability": {"state": "none_recorded"}}
+            return signed_answer(request, seller, payload, created=injected_time.now())
+        async with LifecycleClient("http://storefront.example", buyer,
+            TrustedIdentitySet(identities=(seller.identity,)), transport=httpx.MockTransport(respond)) as client:
+            with pytest.raises(LifecycleClientError, match="another negotiation"):
+                await client.delivery_record("deal")
     asyncio.run(drive())

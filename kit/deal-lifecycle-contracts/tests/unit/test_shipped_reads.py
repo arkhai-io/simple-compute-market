@@ -9,6 +9,7 @@ as it was served. That every field is dumped is ``test_models.py``'s to show.
 import json
 
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from market_deal_lifecycle_contracts import models as m
 from market_identity import Ed25519Signer, canonical_json
@@ -78,3 +79,39 @@ def test_a_served_read_is_read_back_exactly(shape):
 @pytest.mark.parametrize("shape", sorted(PAGES))
 def test_a_served_page_is_read_back_exactly(shape):
     assert m.DealPage.model_validate(served(PAGES[shape])) == PAGES[shape]
+
+
+class _Shipped(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# The top-level and delivery-view field sets of the buyer read as
+# ``marketplace-v0.5.0`` declares it. A deployed buyer decodes with strict models,
+# so a field it does not list fails the whole read.
+class ShippedDeliveryView(_Shipped):
+    recorded_end: dict | None = None
+    progress: str
+    site_reports: list = []
+
+
+class ShippedLifecycleRead(_Shipped):
+    negotiation_id: str
+    commitment_ref: str | None = None
+    authority: dict
+    delivery: ShippedDeliveryView
+    filings: list = []
+
+
+def test_a_deployed_buyer_reads_an_ended_deals_read_as_before():
+    body = served(read(events=[STOP], parts=[STOPPED_PART], progress="released", recorded_end=END,
+                       state="ended"))
+
+    ShippedLifecycleRead.model_validate(body)
+    assert set(body) == set(ShippedLifecycleRead.model_fields)
+    assert set(body["delivery"]) == set(ShippedDeliveryView.model_fields)
+    assert set(body["delivery"]["recorded_end"]) == {
+        "ended_at", "actor", "cause", "source", "evidence_refs",
+    }
+    assert set(body["authority"]) == {
+        "outcome", "payouts", "state", "events", "parts", "disputes", "cases", "extensions", "deadline",
+    }

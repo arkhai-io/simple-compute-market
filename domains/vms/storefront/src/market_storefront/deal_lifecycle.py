@@ -133,6 +133,15 @@ class VmDealLifecycle:
             missing_adapters={} if payments is not None else {"arkhai.payments.v1": PAYMENTS_SERVICING_FIELDS},
         )
 
+    def agreement_digest(self, negotiation_id):
+        with sqlite3.connect(self.path) as conn:
+            row = conn.execute(
+                "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (negotiation_id,),
+            ).fetchone()
+        if row is None or row[0] is None:
+            raise KeyError(negotiation_id)
+        return hashlib.sha256(bytes(row[0])).hexdigest()
+
     def accepted(self, negotiation_id):
         with sqlite3.connect(self.path) as conn:
             row = conn.execute(
@@ -148,6 +157,7 @@ class VmDealLifecycle:
     def binding(self, negotiation_id):
         agreement, _ = self.accepted(negotiation_id)
         return LifecycleRouteBinding(
+            agreement_digest=self.agreement_digest(negotiation_id),
             buyer=Identity.model_validate(agreement["buyer"]),
             seller=Identity.model_validate(agreement["seller"]),
             settlement=agreement["settlement"]["settlement"]["schema"] != "contact-exchange.v1",

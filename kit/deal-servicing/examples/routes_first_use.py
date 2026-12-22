@@ -63,7 +63,7 @@ async def main():
         def binding(negotiation):
             if negotiation not in {"example", "introduction"}:
                 raise KeyError(negotiation)
-            return LifecycleRouteBinding(buyer=buyer.identity, seller=seller.identity, settlement=negotiation != "introduction")
+            return LifecycleRouteBinding(agreement_digest="agreement-digest", buyer=buyer.identity, seller=seller.identity, settlement=negotiation != "introduction")
 
         async def peer(message):
             calls.append(message.kind)
