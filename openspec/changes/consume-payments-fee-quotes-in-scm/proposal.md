@@ -147,7 +147,7 @@ production promotion, live rental or credential action follows from this change.
   settlement" (the quote table); `openspec/specs/settlement-configuration/spec.md` and
   `openspec/specs/settlement-configuration/configuration.md` (the retention setting);
   `docs/development/DEPLOYMENT_AND_CONFIG.md` ("Migrations at startup"); the operator handbook's
-  lifecycle loops and routes and payments keys (`fee_quote_retention`, the `fee-quote-retention`
+  "Payments access" (`fee_quote_retention`, the `fee-quote-retention`
   loop and its two settings).
 - D6: `openspec/specs/settlement-configuration/spec.md`, `openspec/specs/settlement-configuration/configuration.md`,
   `openspec/specs/deployment-state/spec.md`; the release handbook's "Compatibility to retire" row;

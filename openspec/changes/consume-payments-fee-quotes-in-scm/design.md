@@ -476,7 +476,9 @@ of its own for the two settings and the path without quotes, which needs no publ
 (D4) rework section 7's resume, the refusal classes (D1) rework section 3's preparation, and the
 runtime refusal, the quote-read probe and their tests join the switch and lanes sessions, with a
 lost response against a provider without quotes. No step of
-either round activates a rate or promotes anything to production. Decided by the owner, relayed by
+either round activates a rate or promotes anything to production. Notice to sellers and the
+activation of a rate are gates of their own, outside this change, and meeting this change's gates
+opens neither. Decided by the owner, relayed by
 the coordinator, as D3–D10 were.
 
 ### D12 — A new setting states an explicit fee, and a leftover `fee_bps` never does
