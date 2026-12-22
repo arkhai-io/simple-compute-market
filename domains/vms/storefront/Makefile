@@ -42,12 +42,12 @@ build: build-images
 
 build-images:
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 build-no-cache: ## Full Docker cache bust — use when .dist/ changes are not picked up by build-images.
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
+	docker build --platform=linux/amd64 --provenance=false --sbom=false --no-cache --ulimit nofile=65536 -f Dockerfile --build-arg INSTALL_RL_DEPS=false --build-arg WHEELHOUSE_DIGEST=$$digest -t ${IMAGE_NAME}:${IMAGE_TAG}$(IMAGE_SUFFIX) ../../..
 	$(if $(IMAGE_SUFFIX),,docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:${IMAGE_TAG}-$(GIT_SUFFIX))
 
 test: reinit test-unit test-integration ## Run all tests

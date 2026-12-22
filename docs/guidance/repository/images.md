@@ -58,6 +58,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   stores are the ones its images installed
   ([the release handbook, "Loading a release candidate"](../../release-handbook.md#loading-a-release-candidate)).
 
+Every `docker build` in a Makefile states `--platform=linux/amd64 --provenance=false
+--sbom=false`, the market binary's `--output type=local` build among them, and a test
+holds each one to the three (`scripts/tests/test_image_build_flags.py`). Without the
+platform, BuildKit builds for the machine running it, and nothing refuses an arm64
+image the amd64 cluster cannot run; without the other two, BuildKit under Docker's
+containerd image store attaches attestations, so the artifact a push stores is an
+index rather than an image manifest, its form set by the builder's Docker setup, and
+the binary's output directory would hold them beside the binary.
+
 A project one level deep can use `/app` itself with the wheelhouse at `/.dist`, which
 keeps an editable install of the project valid in the runtime stage; `e2e-tests` does.
 A deeper project whose wheel no image installs from the wheelhouse keeps its editable

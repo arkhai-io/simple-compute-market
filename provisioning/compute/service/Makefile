@@ -61,7 +61,7 @@ build: build-image ## Build the compute provisioning image
 
 build-image: ## Build the wheel-only destination image
 	digest=$$($(WHEELHOUSE_DIGEST_COMMAND)) && \
-	docker build \
+	docker build --platform=linux/amd64 --provenance=false --sbom=false \
 		--ulimit nofile=65536 \
 		--build-arg APPUSER_UID=$(APPUSER_UID) \
 		--build-arg APPUSER_GID=$(APPUSER_GID) \

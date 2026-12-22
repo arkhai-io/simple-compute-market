@@ -9,7 +9,7 @@ FOUNDRY_VERSION := v1.5.1
 build: build-images
 
 build-images:
-	docker build -f Dockerfile --build-arg FOUNDRY_VERSION=${FOUNDRY_VERSION} -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) .
+	docker build --platform=linux/amd64 --provenance=false --sbom=false -f Dockerfile --build-arg FOUNDRY_VERSION=${FOUNDRY_VERSION} -t $(IMAGE_NAME):$(IMAGE_TAG)$(IMAGE_SUFFIX) .
 	$(if $(IMAGE_SUFFIX),,docker tag $(IMAGE_NAME):$(IMAGE_TAG) $(IMAGE_NAME):$(IMAGE_TAG)-$(GIT_SUFFIX))
 
 deploy:
