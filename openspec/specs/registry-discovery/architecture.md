@@ -333,11 +333,23 @@ process's output.
 
 ## Recovering a key issuance
 
+The contract of the administrator key routes is the specification's: issuing, listing
+and revoking keys
+(["Administrator keys are issued, listed and revoked behind the administrator key"](spec.md#requirement-administrator-keys-are-issued-listed-and-revoked-behind-the-administrator-key)),
+issuance under an id
+(["A key issuance is recovered by its issuance id without a second key"](spec.md#requirement-a-key-issuance-is-recovered-by-its-issuance-id-without-a-second-key)),
+withdrawal
+(["An issuance id is withdrawn without minting"](spec.md#requirement-an-issuance-id-is-withdrawn-without-minting))
+and the recorded artifacts
+(["The key issuance contract is recorded in versioned artifacts"](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts)).
+This section explains its shape.
+
 A caller can name one issuance with an identifier of its choosing, its **issuance
 id**, and mint under it with `PUT /admin/api-keys/issuances/{issuance_id}`, behind the
-administrator key. A caller whose reply was lost repeats the request and is told which
-key the id minted, so it never needs a second key to find out what happened to the
-first.
+administrator key. A caller whose reply was lost repeats the request while it still
+holds approval to create the key: the repeat is answered from the key the id minted,
+or mints it if the first request never arrived, so the caller never needs a second key
+to find out what happened to the first.
 The manual `POST /admin/api-keys` mints without an id, and nothing it answers can be
 recovered.
 
@@ -381,12 +393,17 @@ characters once its surrounding whitespace is stripped, and an unknown field is 
 
 ### The answers
 
-The request that mints is answered `201` with the key's secret. Every repeat is
-answered `200` with a receipt whose type has no secret field: the key's exact id, its
-name and scope, its creation time and its revocation time. The status alone says
-whether the caller holds the only copy of the secret. A secret whose reply was lost is
-gone, since the registry keeps only its hash; the caller retires that key by its exact
-id and issues a replacement under a new issuance id.
+The request that mints is answered `201` with the key's secret. A repeat of an id
+that minted, with the same name and scope, is answered `200` with a receipt whose type
+has no secret field: the key's exact id, its name and scope, its creation time and its
+revocation time. A repeat with another name or scope is refused
+`409 issuance_conflict`, and a `PUT` under an id withdrawn with no key
+`409 issuance_withdrawn`; neither writes anything. A repeat also meets the refusals any
+request does, the authority's `412` and the busy `503` among them. Of the two successful
+statuses, `201` alone means the caller holds the only copy of the secret. A secret
+whose reply was lost is gone, since the registry keeps only its hash; the caller retires
+that key by its exact id and, while its approval holds, issues a replacement under a new
+issuance id.
 
 The `201`, the `200` answers and the `412` carry `registry_authority`, derived from the
 signer the descriptor is built from, so a caller checks that an answer came from its
@@ -419,8 +436,10 @@ five beside the application's own pool.
 
 A wait beyond five seconds, for the lock or for a connection, rolls back only its own
 transaction and is answered `503`, `issuance_busy` or `revocation_busy`, with
-`Retry-After`. It is an uncertain outcome, as a lost reply is: the caller repeats the
-same request. A duplicate in flight is otherwise never refused for being in flight,
+`Retry-After`. It is an uncertain outcome, as a lost reply is, resolved by repeating
+the same request; an issuance `PUT` is repeated only while the caller still holds
+approval to create the key, and once that lapses the caller withdraws the id instead.
+A duplicate in flight is otherwise never refused for being in flight,
 which would turn a concurrent lost reply back into an unknown outcome.
 
 ### Revocation and withdrawal
@@ -456,12 +475,12 @@ a consumer that calls them over HTTP:
   which values the replayer supplies and what state a case starts from;
 - `api-key-issuance.served.json`, the versions the package serves.
 
-The registry's tests hold the served application to each served version. A consumer
-branches on the status and `code`, never on `detail`, and pins the files by revision and
-digest. A change that breaks the contract adds a version with its own files and its own
-path beside v1, which a registry serving only v1 refuses before any handler runs; v1
-stays served while it is supported, so that an issuance made through it can still be
-repeated and withdrawn.
+The registry's tests hold the served application to each served version. What a later
+version must preserve is
+[the specification's](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts):
+a breaking change takes a path of its own, which a registry serving only v1 refuses
+before any handler runs, and v1 stays served while it is supported, so that an issuance
+made through it can still be repeated and withdrawn.
 
 ## Publisher principal rotation
 

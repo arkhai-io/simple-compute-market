@@ -13,9 +13,9 @@ An automated caller setting up a storefront that loses that 201 has no safe way 
 listing the keys after a timeout cannot rule out a mint still in flight, cannot even
 tell which row is its own, and minting again can leave two usable write keys. The
 engineering guidance prescribes the remedy
-([`adversarial-design.md`, "A retry is the same request"](../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request);
-["An unknown outcome is neither success nor failure"](../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure);
-[`implementation.md`, "Idempotent operations"](../../../docs/guidance/engineering/implementation.md#idempotent-operations)),
+([`adversarial-design.md`, "A retry is the same request"](../../../../docs/guidance/engineering/adversarial-design.md#a-retry-is-the-same-request);
+["An unknown outcome is neither success nor failure"](../../../../docs/guidance/engineering/adversarial-design.md#an-unknown-outcome-is-neither-success-nor-failure);
+[`implementation.md`, "Idempotent operations"](../../../../docs/guidance/engineering/implementation.md#idempotent-operations)),
 and the registry already applies it to publisher rotation, whose nonce and intent
 hash answer an exact repeat from the applied rotation and refuse a changed intent with
 409 (`core/registry/src/core_registry/api/publisher_routes.py`).
@@ -26,7 +26,7 @@ Facts the design rests on:
   `REGISTRY_ADMIN_API_KEY` (`require_admin_api_key`), and answered unsigned. The
   routes carry the admission core's unauthenticated mark (`core_registry.main`), and
   have no caller to attribute
-  ([registry discovery, "Attribution in the logs"](../../specs/registry-discovery/architecture.md#attribution-in-the-logs)).
+  ([registry discovery, "Attribution in the logs"](../../../specs/registry-discovery/architecture.md#attribution-in-the-logs)).
   An identity on these routes is therefore scoped to one registry's records, shared
   by every holder of the administrator key, and a receipt cannot be signed without
   going beyond that authorization.
@@ -37,7 +37,7 @@ Facts the design rests on:
 - A path the registry serves no route for is refused before any handler runs: a 404,
   or the admission core's signed `operation_not_served` refusal where the request
   states a request identity
-  ([marketplace identity, "Every authority authenticates …"](../../specs/marketplace-identity/spec.md)).
+  ([marketplace identity, "Every authority authenticates …"](../../../specs/marketplace-identity/spec.md)).
 - The release record's latest tag is `marketplace-v0.5.0`
   (`git log --tags --no-walk`). It ships the manual route and the `api_keys` table as
   they are on `dev`; no release has carried any form this change adds.
@@ -292,7 +292,7 @@ on SQLite the issuance's own pool over the test's database file — never a shar
 `StaticPool` connection, with independent sessions and a test-only subclass pausing
 the narrow persistence step after its insert while it holds the lock, the second
 shown not taking the lock within a bounded wait
-([`concurrency-tests.md`](../../../docs/guidance/engineering/concurrency-tests.md)):
+([`concurrency-tests.md`](../../../../docs/guidance/engineering/concurrency-tests.md)):
 two `PUT`s of one id, one of them losing its reply and recovered by the same
 attempt's repeat; a `PUT` in flight then a withdrawal; a withdrawal in flight then a
 `PUT`; and a lock wait that expires, answered `503 issuance_busy` over HTTP, after
@@ -508,7 +508,7 @@ integration test, on both dialects, fails when the served application's OpenAPI 
 these operations differs from the committed document, and replays every case over
 HTTP against the served registry, checking generated values by type and pattern,
 never equality
-([`contract-fixtures.md`](../../../docs/guidance/engineering/contract-fixtures.md)).
+([`contract-fixtures.md`](../../../../docs/guidance/engineering/contract-fixtures.md)).
 Tests on the real wire hold that no repeat answer carries a secret field, and cover
 the unauthorized statuses, the authority precondition's order — 401, then 422, then
 412, before any database work, a body read as JSON (sent with a JSON content type or
@@ -524,7 +524,7 @@ are preserved while v1 is supported. A later breaking version adds its own files
 its own path, one a registry serving only v1 refuses before any handler runs, served
 explicitly beside v1, which stays served and tested so that v1 issuances can still be
 repeated and withdrawn. Retiring v1 is a separate decision, by a later change as
-[`retiring-compatibility.md`](../../../docs/guidance/engineering/retiring-compatibility.md)
+[`retiring-compatibility.md`](../../../../docs/guidance/engineering/retiring-compatibility.md)
 describes: its files stay unchanged and marked retired, and its paths answer 404,
 from which a v1 caller resolves nothing and falls back to nothing (R1). A single
 active version with earlier ones kept as history was rejected: it strands a v1
@@ -562,6 +562,27 @@ The race and authorization semantics get an independent review before the artifa
 freeze them and they are handed to the external consumer. Decided by the owner over a
 recommended single round of two sessions.
 
+## Implementation findings
+
+- **Framework-free records (D5, D11).** The key secret, its hash, the scope type, the
+  revocation write and the key lines' logger are in `key_records.py`, so the issuance
+  service imports nothing from the HTTP layer. The service, not the routes, judges the
+  authority precondition and builds every refusal. `revoke_api_key` was removed: its own
+  commit left no seam to pause a revocation before it, and the route was its one
+  production caller.
+- **Observing the second writer (D5).** An engine `begin` listener added by a test cannot
+  be ordered before the engine's own, so it sees a second SQLite writer only once it holds
+  the lock. The race tests observe arrival at the pool's `checkout` on SQLite and in
+  `pg_stat_activity` on PostgreSQL.
+- **The published security scheme (D14).** A route's `openapi_extra` can name a security
+  scheme but not define it, so `core_registry.main` adds `AdminBearer` to the components.
+- **The framework's 422 (D14).** The committed 422 schema omits the `input` and `ctx` the
+  framework's answers carry. It is the framework's own declaration, shared with the manual
+  routes, and no consumer branches on those fields, so it stays as declared.
+- **Replayed times (D14).** A replay's clock is the wall clock in whole seconds, so a case
+  cannot tell a revocation time rewritten within a second from the first; the service
+  tests move an injected clock between revocations and prove it.
+
 ## Risks / Trade-offs
 
 - A secret whose reply was lost stays lost; the caller retires the key and replaces it
@@ -591,3 +612,39 @@ unchanged. Rollback restores the pre-upgrade backup (D8).
 ## Open Questions
 
 None.
+
+## Design promotion record
+
+`RD` is `openspec/specs/registry-discovery`, `handbook` is `docs/operator-handbook.md`.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1: the issuance route beside the manual one, "issuance id", no 404, R1–R5, the authority precondition and its limits | `RD/spec.md#requirement-a-key-issuance-is-recovered-by-its-issuance-id-without-a-second-key`; `RD/architecture.md#recovering-a-key-issuance`; handbook, "Issuing a registry key by its issuance id" |
+| D2: typed 201, secret-free receipt, `registry_authority`, no read route | the same requirement; `RD/architecture.md#the-answers` |
+| D3: the minimal record and the strict request | the same requirement; `RD/architecture.md#the-record`, `#the-request` |
+| D4: an id bound permanently | the same requirement; `RD/architecture.md#the-record` |
+| D5: serialization and the busy answer | the same requirement; `RD/architecture.md#serialization` |
+| D6: `issuance_conflict` writes nothing | the same requirement; `RD/architecture.md#the-answers` |
+| D7: the id's form and the shared namespace | the same requirement; handbook section |
+| D8: the revision and its refused downgrade | `RD/architecture.md#schema`; the ordering against signer binding is the change index's |
+| D9: the log lines | the requirements; `RD/architecture.md#attribution-in-the-logs` |
+| D10: no client call | none; D14's artifacts are the interface |
+| D11: the conditional revoke, `revocation_busy`, retiring a lost secret | `RD/spec.md#requirement-administrator-keys-are-issued-listed-and-revoked-behind-the-administrator-key`; `RD/architecture.md#revocation-and-withdrawal`; handbook section |
+| D12: signer binding stays separate | none; the change index's row for `bind-registry-write-keys-to-principals` |
+| D13: withdrawal | `RD/spec.md#requirement-an-issuance-id-is-withdrawn-without-minting`; `RD/architecture.md#revocation-and-withdrawal`; handbook section; `openspec/specs/marketplace-identity/architecture.md`, "The admission core" |
+| D14: the versioned artifacts and their tests | `RD/spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts`; `RD/architecture.md#the-recorded-contract`; a consumer's use of the files, handbook section |
+| D15: implementation cadence | none; the change's plan |
+
+- **Tests.** `RD/spec.md`, "Evidence".
+- **Roadmap.** `docs/development/ROADMAP.md` is unchanged: no goal or gap names registry key issuance.
+- **Campaign index.** `openspec/changes/README.md`: this change's row under "Lesser goal — Registry productionization" says it is in closeout; the campaign diagram's line and the unowned rows stay.
+- **Repository architecture and capability index.** Unchanged: the decisions stay within `registry-discovery` but for the identity companion's route list.
+- **Guidance.** The change adds, moves and rewrites no guidance.
+- **Candidates for the engineering guidance, for the owner to place** (none edited here):
+  a retry resolves an operation only while the caller holds the authority that justified
+  it, and afterwards a non-acting operation closes its identity
+  (`adversarial-design.md`); a secret is delivered once, and a recovery path returns
+  evidence whose type has no field for it (`adversarial-design.md`); a new idempotent
+  form gets a route an older server refuses, not a field it ignores
+  (`boundary-changes.md`); an identity once bound or closed never acts again
+  (`implementation.md`, "Idempotent operations").
