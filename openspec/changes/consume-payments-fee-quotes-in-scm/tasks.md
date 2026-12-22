@@ -1229,7 +1229,8 @@ It answers to D8 and D2, and to D1 and D3 through the one verifier. Touches `kit
   semantics, the quote's bindings or its recovery returns the change to design instead of being
   implemented (`design.md`, "Open Questions"). Record what was compared, and the result, in this
   task's note.
-- [ ] 8.2 Vendor the published schema and vectors under a new pin in `schema/SOURCE.md`, copy
+- [ ] 8.2 Only once the source has an approved public provenance and an exact, verified schema pin
+  (`design.md`, D8): vendor the published schema and vectors under a new pin in `schema/SOURCE.md`, copy
   them into `contract_data/`, and regenerate `models.py`. `check-generated` and `check-vectors`
   cover the quote schemas and vectors. (D8.)
 - [ ] 8.3 In `client.py`, add quote creation as payee, repeating the identical request on an

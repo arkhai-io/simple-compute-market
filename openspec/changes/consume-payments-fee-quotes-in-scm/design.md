@@ -10,24 +10,24 @@ checkout in flight across it and every consumer whose configuration has not move
 out of the seller's gross: the buyer pays the same amount at any rate, so the buyer's check of the
 fee is a check of the mandate's identity, not of its own cost.
 
-The Payments service is gaining a fee-quote contract in its own repository, reviewed there as a
-design and not yet published; this design consumes the contract as that design states it, and every
-route, field, header and refusal name below is provisional until Payments publishes it:
+SCM consumes a fee-quote contract the payments provider has not yet published. This design states
+what SCM requires of it, and every route, field, header and refusal name below is provisional until
+the provider publishes them:
 
 - the payee creates a quote for the mandate's pre-fee terms `{from, to, parts, deal, nonce,
-  expires}` with the attested acceptance `{at, termSeconds}`; Payments requires `expires == at +
-  termSeconds` and `at <= now < expires`, returns the stored quote to an identical request, and
-  issues one quote per deal;
+  expires}` with the attested acceptance `{at, termSeconds}`, where `expires == at + termSeconds`
+  and `at <= now < expires`; an identical request returns the stored quote, and a deal has one
+  quote;
 - the quote is signed with the receipt key under its own protocol tag, so the receipt trust pins
   SCM already configures verify it;
 - the payer adopts it by naming it in its approval, under an `Idempotency-Key`; a quote-less
-  approval is admitted at Payments' current rate only while Payments' legacy admission is on;
-- `from` and `to` read a quote by its terms hash, with an `active` or `expired` status;
+  approval is admitted at the current rate only while the provider's legacy admission is on;
+- payer and payee read a quote by its terms hash, with an `active` or `expired` status;
 - the payee may state the fee it expects in the request. A first issuance at another rate is refused
   `409 fee_override_conflict`, storing nothing, while an exact repeat returns the stored quote
-  before any expectation is compared (Payments' D31);
+  before any expectation is compared;
 - before a deal exists, an unsigned, revisable fee schedule may be read; a permission-restricted key
-  needs `fees:read` (Payments' D21 and D30).
+  needs `fees:read`.
 
 Facts of the current code the design rests on:
 
@@ -55,7 +55,7 @@ The owner's product decisions for the fee, which this design applies:
   outstanding valid checkouts, accepted rentals and contact-only listings continue;
 - no consumer ever falls back to a locally configured rate, and the rate leaves SCM's examples and
   hardcoded defaults and every Arkhai configuration;
-- after the team call of 21 December: the fee follows SCM's existing hint precedence. A storefront
+- the fee follows SCM's existing hint precedence. A storefront
   may state an explicit fee or leave it unset; an independent deployment may settle with another
   compatible provider at its own fee, with no Arkhai client; Arkhai leaves the fee unset, and only
   the verified quote bound to the mandate decides an Arkhai settlement;
@@ -108,18 +108,31 @@ The runtime awaits a mechanism preparation step after `_fix_acceptance_time` and
 
 These steps are a quoting provider's; D18 gives the step for a provider configured as issuing none.
 
-The call to Payments runs off the event loop. Without a valid quote — Payments unreachable, a
-refusal, a `503` while Payments reconciles, a Payments image without quotes after a rollback —
-acceptance is refused with one retryable refusal, `payments_fee_quote_unavailable`, in all three
-storefronts, nothing is recorded and the thread stays open; a conflict with an explicit fee has its
-own refusal (D17). A quote that fails verification, and an empty, malformed, unknown-status or
-wrong-kind answer, is refused the same way and reported as a payments integration fault; no answer
-other than a verified quote yields an acceptance. A later attempt at a later instant has a new
-`accepted_at` and so a new deal and quote, and a quote left by a failed attempt is never adopted and
-expires; an identical retry at the identical whole-second instant addresses the same deal and the
-same request, so it may adopt the same quote, which is verified afresh before anything is recorded
-and is still within its own deadline. Servicing, other mechanisms and contact-only listings are
-untouched.
+The call to Payments runs off the event loop. Without a verified quote nothing is recorded and the
+thread stays open, and the refusal says whether trying again can help. The preparation step raises
+one mechanism-neutral refusal of the negotiation runtime, carrying a code and whether it is
+retryable, and every acceptance route, an administrator's force-accept included, maps it once:
+
+| Cause | Answer | Retry |
+|---|---|---|
+| Payments unreachable or timing out, a `503` while it reconciles, a missing quote route (a rollback), or any refusal not classed below | `503 payments_fee_quote_unavailable` | yes |
+| seller fault: a refused credential, an unauthorized or unknown account, a protocol violation (an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify), or a missing explicit fee (D18) | `409 payments_seller_fault` | no |
+| a conflict with the explicit fee (D17) | `409 payments_fee_override_conflict` | no |
+
+The body is `{"error": <code>, "listing_id": …, "hint": <fixed text for the code>}`: no rate, cause
+or credential leaves the storefront, whose log and stage events name the cause, a seller fault as an
+error. These are new values on SCM's negotiation routes. A released buyer treats any error answer as
+a failed negotiation, so it needs no change, and a compatibility test proves that for each. Only the
+temporary causes are retried. No answer other than a verified quote yields an acceptance. A later
+attempt at a later instant has a new `accepted_at` and so a new deal and quote, and a quote left by
+a failed attempt is never adopted and expires; an identical retry at the identical whole-second
+instant addresses the same deal and the same request, so it may adopt the same quote, which is
+verified afresh before anything is recorded and is still within its own deadline. Servicing, other
+mechanisms and contact-only listings are untouched. Settled on design review 60 F3 and F7, by the
+owner, relayed by the coordinator (workflow log seq 145 and 148). Rejected: one retryable refusal
+for every cause (buyers retry what only the seller can fix, against `settlement-servicing`'s
+"Seller integration faults are blocked, not retried"); each storefront and route catching payments
+errors itself (repeats the mapping and names a mechanism in shared routes).
 
 **The opening preview runs no preparation step.** `NegotiationRuntime.preview_opening` shares
 `_plan_opening` with `start`, so on an accepting decision it fixes the acceptance time and builds
@@ -128,7 +141,7 @@ a side-effect-free preview that records no artifact, and its "Storefront deal co
 route services" requires evaluate-negotiate to make no durable write. The preparation step creates
 a quote at Payments and writes D5's row, so the preview never runs it. With no quote there is no
 mandate to build, so the preview builds no accepted payments artifact. It reports its decision as
-it does today, and never reports `payments_fee_quote_unavailable`, because it never asks Payments.
+it does today, and never reports a payments refusal, because it never asks Payments.
 The owner confirmed this condition on planning's return (it follows from those requirements).
 
 Decided by the owner, relayed by the coordinator. Rejected: falling back to the configured fee when
@@ -157,9 +170,7 @@ GET /fee-quotes/c41e…07                       (names provisional)
 Decided by the owner, relayed by the coordinator. Rejected: the quote inside `settlement_data`
 (refused by every released buyer and by a rolled-back storefront servicing its rows, and two staged
 releases to make safe); a new top-level acceptance-response field (a mechanism's evidence in the
-core storefront's models, and the buyer would still learn nothing of the quote's status). Payments'
-D30 expects the storefront to hand the quote over beside the mandate and leaves the place to SCM;
-its read by terms hash serves this decision.
+core storefront's models, and the buyer would still learn nothing of the quote's status).
 
 ### D3 — The buyer trusts the verified quote, or Payments' own legacy admission, never a local rate
 
@@ -177,7 +188,7 @@ buyer of a provider issuing no quotes.
   reports that the seller's storefront must upgrade. This is the only quote-less path with a quoting
   provider, and D14 bounds it.
 - **An `expired` quote**, or one that is altered or unrelated, is refused locally before any new
-  approval; an expired one is reported as needing a new checkout, which is a new acceptance and a
+  approval (on a resume, only after D4 has established that none was sent); an expired one is reported as needing a new checkout, which is a new acceptance and a
   new quote under Payments' current policy, never a renewal. A resume of a recorded approval
   request is not a new approval (D4).
 - **Any other answer** — an error, an empty or malformed body, an unknown status, a quote of
@@ -196,9 +207,9 @@ Every approval, quoted or quote-less, carries `Idempotency-Key: approve-<transac
 the client's `reverse-<transaction_id>` precedent (`client.py`), so no crash can mint a second key.
 The key alone does not fix the request: the approval's body — the mandate, the quote reference and,
 by the buyer's `attach_agreement` policy at the time, the Agreement — is the request the key names.
-Payments binds the payer, the transaction id and the quote reference to the key and keeps
-attachments outside it (its D7); SCM still re-sends the exact body, so recovery rests on no
-provider's view of what may differ. Nor does the key identify where it was sent: a key is known only
+SCM requires the provider to bind the payer, the transaction id and the quote reference to the key,
+and re-sends the exact body, so recovery rests on no provider's view of what else may differ. Nor
+does the key identify where it was sent: a key is known only
 to the Payments service that received it. So before its first send the buyer records the exact
 approval request, the body as it will be sent, with the authority it is prepared for — the
 configured service origin, service identity and mode — in D5's run-log event; recording it marks
@@ -216,8 +227,8 @@ no other path that sends an approval.
 - **A retry** within the run re-sends that recorded request under the same key.
 - **A resume** that finds a recorded request re-sends exactly those bytes under the same key,
   whatever the configuration now says of the request and without D3's status gate, to the
-  recorded authority only: Payments reconciles it with the original operation, as its contract
-  provides — its receipt, pending state or terminal outcome, even after the quote expired — or, if
+  recorded authority only: the provider reconciles it with the original operation, as SCM
+  requires of it — its receipt, pending state or terminal outcome, even after the quote expired — or, if
   no send ever reached it, judges it afresh, an expired quote then refused by Payments and never
   renewed. The buyer never answers an uncertain outcome by starting another operation.
 - **A resume whose configured authority differs** from the recorded one — another service origin
@@ -235,8 +246,26 @@ no other path that sends an approval.
   before it sends. A fresh VM or API-credit buy holds the same lock from before its acceptance
   is logged until its settlement returns, so no resume prepares a request beside it, and a
   bare-metal buy holds it from preparing its approval through its last send.
-- **A run with no recorded request** has sent nothing, and approves as a new approval through
-  D3's checks.
+- **A run with no recorded request may already have sent one.** A released buyer approves with no
+  key and records nothing first. So before any new approval, a resume reads the transaction for the
+  accepted mandate's ID, as payer, at the run's original authority:
+  - a transaction whose signed snapshot verifies exactly against the accepted Agreement, the
+    mandate, its parties and its transaction ID is adopted: no approval is sent, and the run goes on
+    to commit;
+  - only a definite not-found from the proven original authority leads to a new approval through
+    D3's checks;
+  - anything else — an ambiguous or unreadable answer, a snapshot that does not verify, another
+    provider, or an authority the run cannot prove — holds the run: nothing is sent, and the buyer
+    never suggests a new checkout.
+
+  The original authority is proven only by authoritative evidence. A buyer records its configured
+  authority in the run log before it logs an acceptance, so its own runs prove it. A released run
+  records none, so its resume adopts a verified transaction or holds, unless other authoritative
+  evidence proves the authority. Bare metal resumes no approval. Settled on design review 60 F1, by
+  the owner, relayed by the coordinator (workflow log seq 139). Rejected: treating an unrecorded run
+  as never sent (a local refusal then invites a second checkout for an approval already held); only
+  telling operators to finish runs before upgrading (nothing enforces it); relying on the provider
+  to answer a repeat (a released run has no key, and the new request may differ).
 
 A refusal of the recorded request as a reused key, which no recorded request should meet, is
 reported naming the conflict and never re-sent under another key.
@@ -318,13 +347,20 @@ into a unified evidence store.
   settings, and none of them states `fee_override_bps` or `fee_quotes = false` in its place. The
   payments-lane double keeps its own fee setting: it stands in for Payments' policy.
 - Payments with quotes deploys before upgraded storefronts; an upgraded storefront facing a Payments
-  without quotes pauses new paid bookings (D1). The `check payments` command reports whether the
-  configured service answers the quote read, so an operator learns this before taking bookings.
-  The operator handbook states the upgrade steps sellers are shown, and the Migration Plan's
-  matrix: across a rate step an older storefront's and an older buyer's new checkouts are refused
-  until they are upgraded or their `fee_bps` moves to the new rate, and older buyers are refused
-  once Payments' legacy admission is off. Stepping a rate, and when, stays Payments' operators'
-  decision under its own approval gates; this change activates none.
+  without quotes pauses new paid bookings (D1). `check-payments` proves the quote read, so an
+  operator learns this before taking bookings: for a quoting provider it reads the quote for a terms
+  hash no mandate has, under the storefront's credential, and passes that step only on the exact
+  `404 quote_not_found`. A missing route, a general `404`, any other answer or an unreadable one
+  fails the check, naming the quote read. With `fee_quotes = false` the probe is reported as not
+  applicable. The lanes and the charts' Helm test stay mandatory, so an upgraded storefront deployed
+  before Payments serves quotes fails them. Settled on design review 60 F6, by the owner, relayed by
+  the coordinator (workflow log seq 154); rejected: reporting the probe without changing the result
+  (a storefront that can take no paid booking would pass its deployment test).
+  The operator handbook states the upgrade steps sellers and buyers are shown, and the Migration
+  Plan's matrix: across a rate step an older storefront's and an older buyer's new checkouts are
+  refused until they are upgraded or their `fee_bps` moves to the new rate, and older buyers are
+  refused once Payments' legacy admission is off. Stepping a rate, and when, stays Payments'
+  operators' decision under its own approval gates; this change activates none.
 
 ### D7 — API credits is in scope
 
@@ -335,9 +371,12 @@ on a configured fee that Payments refuses after a rate change.
 
 ### D8 — The contract is vendored, and its consumers are proven against its vectors
 
-Once Payments publishes the contract, its schema and vectors are vendored under
-`kit/arkhai-payments/schema/SOURCE.md`'s pin and the wire models regenerated, as today's contract
-is. A Python `verify_fee_quote` mirrors the published verifier — signature and bindings only, no
+Once Payments publishes the contract, its schema and vectors are vendored under a pin in
+`kit/arkhai-payments/schema/SOURCE.md` and the wire models regenerated, as today's contract is.
+Nothing is vendored until the source has an approved public provenance and an exact, verified schema
+pin; the existing record stays as it is meanwhile, and the provenance work is open in the change
+index. Settled on design review 60 F5, by the owner, relayed by the coordinator (workflow log
+seq 157). A Python `verify_fee_quote` mirrors the published verifier — signature and bindings only, no
 clock — and is tested against the published vectors. It is the one verifier both parties use (D1,
 D3): it checks the signature and issuer, the mode, the terms, the fee, the transaction against the
 derived mandate and the attested acceptance, and returns a typed, fully bound quote that its caller
@@ -419,11 +458,14 @@ contract's names change); keeping the first cut and waiving the `pipeline` kind 
 validation gate the owner keeps).
 
 The Payments contract is recorded as a gate in the change's index notes, not as a dependency, since
-it lives in another repository. Lane runs are scheduled so they do not run concurrently with other
+it is not this repository's work. Lane runs are scheduled so they do not run concurrently with other
 integrated acceptance gates. After the revision of 22 December the owner, relayed by the coordinator
 (workflow log seq 128 and 129), kept these two rounds, round 1 as built. Rejected: an earlier round
 of its own for the two settings and the path without quotes, which needs no published contract
-(breaks the hold on work after round 1, and changes the same acceptance code twice). No step of
+(breaks the hold on work after round 1, and changes the same acceptance code twice). Design review 60's decisions land in round 2: the resume's transaction read and the authority record
+(D4) rework section 7's resume, the refusal classes (D1) rework section 3's preparation, and the
+runtime refusal, the quote-read probe and their tests join the switch and lanes sessions, with a
+lost response against a provider without quotes. No step of
 either round activates a rate or promotes anything to production. Decided by the owner, relayed by
 the coordinator, as D3–D10 were.
 
@@ -435,6 +477,12 @@ and hold hints"). The fee follows it with its last tier deliberately absent: a r
 then the provider's fee, then nothing. The explicit fee is `[Settlement.arkhai_payments]
 fee_override_bps`, an optional integer from 0 to 10000, unset by default and unset in every Arkhai
 configuration.
+
+The precedence orders what is stated, and the explicit fee has two effects, never a replacement of a
+quoting provider's fee: with a provider that quotes it is the expected fee, and a new booking whose
+quote differs is refused (D17), with no force and no fallback; with `fee_quotes = false` it is the
+fee (D18). A quote already issued and accepted keeps its fee. Worded on design review 60 F8, by the
+owner, relayed by the coordinator (workflow log seq 160); rejected: renaming the key.
 
 ```toml
 [Settlement.arkhai_payments]          # settling with Arkhai Payments: no fee is stated
@@ -479,6 +527,14 @@ A role asserting `false` against a service that quotes is held by that service's
 which refuses a fee other than its current one, and every quote-less approval once it requires
 quotes. Readiness and status report `fee_quotes = false`.
 
+**What compatible means.** A provider without quotes implements SCM's vendored contract except the
+quote routes. In particular it answers a repeated approval of the same transaction from the original
+operation, and serves the payer a transaction read that says definitely when there is none (D4).
+`fee_quotes = false` asserts this too; SCM cannot check it, and an ambiguous answer is failed
+closed. Settled on design review 60 F2, by the owner, relayed by the coordinator (workflow log
+seq 142); rejected: sending such a provider one approval with no repeat or resume (admits weaker
+providers at the cost of recovery and a second sending behaviour).
+
 Decided by the owner, relayed by the coordinator (workflow log seq 125, 126, 128 and 129). Rejected:
 a `fee_source` of `quote` or `configured` (suggests an explicit fee is invalid with a quoting
 provider); inferring the mode from the explicit fee (would bypass quotes at Arkhai); detecting it
@@ -496,13 +552,11 @@ Nothing here widens it. An upgraded storefront whose provider quotes never accep
 A buyer stating an explicit fee compares it with the mandate's on this path too, before approving
 (D16). A provider asserted to issue no quotes is D18's path, not this one.
 
-**Disagreement with the provider's design, for the design review.** Payments' D30 says a role with
-no explicit fee and no quote obtainable never falls back to a quote-less approval, while Payments'
-D5 admits an upgraded payer's quote-less approval of an unchanged payee's checkout while legacy
-admission is on. This design follows D5: `quote_not_found` is an authenticated answer about the
-terms, not an unobtainable quote, and any other answer still refuses. That answer is also given to a
-caller outside the parties, so it does not by itself prove the storefront is an older one; Payments'
-admission, not the buyer's reading, decides the fee.
+`quote_not_found` is an authenticated answer about the terms, not an unobtainable quote, so it
+opens the path; a missing route, an unsupported provider and every other answer do not. The same
+answer is given to a caller outside the parties, so it does not by itself prove the storefront is an
+older one: Payments' admission, not the buyer's reading, decides the fee. The owner reaffirmed this
+path, relayed by the coordinator (workflow log seq 137).
 
 Decided by the owner, relayed by the coordinator (workflow log seq 125, 126, 128 and 129). Rejected:
 dropping the path now (an upgraded buyer could not buy from a released storefront before quotes are
@@ -519,7 +573,7 @@ schedule is unknown, and its result does not change. Publication readiness, quot
 approval never read it.
 
 Decided by the owner, relayed by the coordinator (workflow log seq 125, 126, 128 and 129). Rejected:
-the read in publication readiness, as Payments' D30 suggests (payments readiness contacts no service
+the read in publication readiness (payments readiness contacts no service
 by design, and an unreadable schedule would become a publication question); leaving it out (a seller
 stating a fee would learn of a conflict only from a refused booking).
 
@@ -530,6 +584,15 @@ The buyer's section has the same two settings. With a quoting provider the verif
 before approving when it does not. With `fee_quotes = false` the buyer must state the fee, derives
 the mandate with it, and refuses a mandate that differs, as it checks its configured fee today. A
 resume of a recorded approval request compares nothing (D4).
+
+So buyer and seller agree the fee of a provider without quotes outside SCM, and a buyer sets both
+settings itself: a seller that changes its fee breaks each such buyer until it follows. The buyer's
+refusal names its own setting. No role infers the mode, and no Arkhai role is configured
+`fee_quotes = false`; a buyer set so against a quoting provider is an operator's misconfiguration,
+held only by the provider's admission. To recover, a buyer states the settings its seller uses and
+starts a new checkout, while a run already holding an approval is resumed (D4). Settled on design
+review 60 F4, by the owner, relayed by the coordinator (workflow log seq 151); rejected: a fee
+ceiling the buyer states (replaces the exact check).
 
 It follows from the owner's direction that the buyer checks the Agreement independently; confirmed
 by the owner, relayed by the coordinator (workflow log seq 128 and 129). Rejected: accepting
@@ -548,7 +611,7 @@ POST /fee-quotes
 ```
 
 - **The conflict** refuses the acceptance `payments_fee_override_conflict`, in all three
-  storefronts. Nothing is recorded and the thread stays open. It is not a retryable refusal: only
+  storefronts, answered `409` (D1). Nothing is recorded and the thread stays open. It is not a retryable refusal: only
   the seller's configuration or the provider's rate resolves it. The seller's log and stage events
   name both rates; the refusal the buyer reads names none.
 - **A repeat after an unknown outcome** sends the identical request, its original expected fee
@@ -569,8 +632,8 @@ its payee disowns).
 With `fee_quotes = false` the storefront's preparation derives the mandate from the Agreement with
 `fee_override_bps`, calls no quote route, and writes no row in D5's table: the table holds only what
 a provider signed. The derivation is the kit's existing one, reading the new setting. An acceptance
-reached with no explicit fee is refused as D1 refuses one without a quote, and the seller's log
-names the missing setting. Readiness's `fee_policy_missing` blocker remains for this case alone, and
+reached with no explicit fee is refused as D1's seller fault, and the seller's log names the missing
+setting. Readiness's `fee_policy_missing` blocker remains for this case alone, and
 names `fee_override_bps` even where a profile states `fee_bps`.
 
 The opening preview builds no payments artifact here either (D1), and `check-payments` does not
@@ -578,9 +641,9 @@ probe the quote read, which this provider does not serve.
 
 The buyer reads no quote, and its pre-approval event records that its provider is configured as
 issuing none, beside the prepared request (D4). A resume re-sends that request to its recorded
-authority under the same key, whatever the configuration then says. What it recovers rests on that
-provider honouring the operation key or recognising the repeated mandate, which SCM does not
-guarantee for it.
+authority under the same key, whatever the configuration then says. It recovers the original
+operation because a compatible provider answers a repeat from it (D13); the lanes prove a lost
+response with no second charge.
 
 An independent provider that issues quotes under its own receipt identity is a quoting provider, and
 D1–D5 apply to it as to Arkhai's. Neither case needs another client: the provider is the service the
@@ -613,9 +676,8 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 
 - Payments' availability now gates new paid acceptances, and acceptance waits for one bounded
   Payments call.
-- The provider's contract is unsettled: its approval recovery and rollback are under review, and
-  its names are held. Round 2 waits on its publication; a change to the approval semantics returns
-  this design to design.
+- The provider has not published the contract, so its names and approval recovery are provisional.
+  Round 2 waits on publication; a change to the approval semantics returns this design to design.
 - An older storefront's or older buyer's paid bookings work only while Payments' legacy admission
   is on, and across a rate step only once its `fee_bps` moves to the new rate (the Migration Plan's
   matrix).
@@ -625,6 +687,13 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   after upgrading until its profile states `fee_quotes = false` and `fee_override_bps`. Readiness
   cannot see this case, since the default assumes a quoting provider and nothing detects otherwise;
   the payments check's quote read and the operator handbook's upgrade steps show it.
+- A buyer of a provider without quotes must state the seller's mode and exact fee, agreed outside
+  SCM, and has no payments check to tell it (D16).
+- A released run records no authority, so its resume holds unless a verified transaction is found
+  (D4).
+- Rolling a buyer back loses D4's protection for a run the newer buyer wrote; only an instruction
+  guards it, and nothing enforces it (Migration Plan).
+- SCM cannot check a provider's compatibility; `fee_quotes = false` asserts it (D13).
 - `fee_quotes = false` set in error against a quoting service bypasses the quote while that
   service's legacy admission is on, at that service's current rate only (D13).
 - `kit/arkhai-payments` and the lock files are also touched by open pull request #387; the
@@ -636,7 +705,7 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 2. Upgraded storefronts and buyers deploy. Each storefront's migration adds D5's table; a profile
    still stating `fee_bps` has it ignored and reported. A deployment settling with an independent
    provider that issues no quotes states `fee_quotes = false` and `fee_override_bps` in the same
-   upgrade. While Payments' rate is unchanged, older and upgraded storefronts and buyers work side
+   upgrade: its sellers, and each of its buyers with the seller's fee (D16). While Payments' rate is unchanged, older and upgraded storefronts and buyers work side
    by side; across a rate step, older ones behave as today (the matrix below).
 3. Payments' decision to require quotes pauses new paid bookings at storefronts not yet upgraded
    and refuses older buyers' approvals.
@@ -668,14 +737,21 @@ admitted case (D14). An explicit fee only narrows it:
 | buyer's differs from the mandate's fee, quoted or quote-less | quotes | the buyer refuses before approving |
 | both state one fee, `fee_quotes = false` | issues no quotes | approved quote-less at that fee by the provider's own admission |
 | none, `fee_quotes = false` | issues no quotes | no new paid checkout |
+| buyer on the default, storefront `false` | issues no quotes | the buyer's quote read gets no exact `quote_not_found`: it approves nothing |
+| both `false`, fees differ | issues no quotes | the buyer refuses before approving, after the storefront recorded the acceptance |
+| buyer `false` in error, its fee the mandate's | quotes | approved quote-less, only while legacy admission is on and at its current rate |
 
 Rolling a storefront back restores its pre-upgrade backup and the configuration matching that
 release, since release 0.5.0 refuses `fee_override_bps`, `fee_quotes` and the retention settings;
 outstanding valid quotes remain at Payments and are honoured until their deadlines.
 
+Before rolling a buyer back, resolve every unconfirmed approval. A released buyer reads none of D4's
+records, so never resume with an older buyer a run a newer one wrote: upgrade it again and resume
+there, with the settings and original authority compatible with that release. Nothing enforces this.
+Settled on design review 60 F9, by the owner, relayed by the coordinator (workflow log seq 163).
+
 ## Open Questions
 
-- The provider's route, field, header and refusal names, and the approval recovery semantics its
-  review is settling. Revisit when Payments publishes its contract, before round 2 is planned in
+- The provider's route, field, header and refusal names, and the approval recovery semantics. Revisit when Payments publishes its contract, before round 2 is planned in
   detail; a semantic change returns this change to design. `expectedFee`, `fee_override_conflict`,
   the schedule's route and `fees:read` are among these names.

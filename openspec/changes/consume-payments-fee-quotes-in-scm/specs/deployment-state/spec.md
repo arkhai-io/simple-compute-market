@@ -27,3 +27,42 @@ Arkhai payment consumers MUST use `[Settlement.arkhai_payments]` for trusted ser
 
 - **WHEN** a storefront or buyer chart's values, packaged profile or example enabling Arkhai payments is rendered
 - **THEN** it states no `fee_bps`, `fee_override_bps` or other service fee rate, and no `fee_quotes = false`
+
+### Requirement: A storefront checks its payments access from its own container
+
+Each storefront CLI MUST offer `check-payments --account <id>`, which loads the storefront's configuration as the running storefront does, reads the named account's balance through the payments kit with the storefront's own key and configured trust, prints one JSON outcome containing no credential, and exits nonzero naming the failing step: configuration, credential, transport, or the service's refusal code. For a payments service that quotes, it MUST also read, with that credential, the quote for a terms hash no mandate has, passing only on the exact `404 quote_not_found` and otherwise, a general `404`, a missing route or an unreadable answer included, failing with the quote read named as the step. With `fee_quotes = false` it MUST report the quote read as not applicable. The storefront charts MUST offer a Helm test that runs it directly, not through the storefront's entrypoint, with the storefront's image, configuration and secrets mounts, identity credential, and CA bundle mount, rendered from the same chart definitions as the storefront Deployment, and without the storefront's data volume, health probes, or network-overlay capabilities and device.
+
+#### Scenario: The storefront can reach its payments service
+
+- **WHEN** an operator or a lane runs `check-payments` for the seller's account in a configured storefront container
+- **THEN** it prints an `ok` outcome with the service URL and the account's assets and exits zero
+
+#### Scenario: The storefront does not trust the payments origin
+
+- **WHEN** the storefront's configured CA bundle does not cover the payments service's certificate
+- **THEN** the check prints a `failed` outcome naming the transport step and exits nonzero
+
+#### Scenario: The storefront's CA bundle cannot be loaded
+
+- **WHEN** the bundle `ca_bundle_path` names is missing, unreadable, or malformed
+- **THEN** the check prints a `failed` outcome naming the configuration step, before any request, and exits nonzero
+
+#### Scenario: A deployment reruns the check
+
+- **WHEN** a deployment runs the storefront chart's Helm test
+- **THEN** the check runs with the storefront's image, configuration, secret overlay, credential and CA mount, and mounts no storefront data volume, so it does not depend on where the storefront's volume is attached
+
+#### Scenario: The service serves the quote read
+
+- **WHEN** a quoting storefront's probe is answered the exact `404 quote_not_found`
+- **THEN** the quote read passes
+
+#### Scenario: The service does not serve quotes
+
+- **WHEN** the probe is answered by a missing route, a general `404`, another answer or an unreadable one
+- **THEN** the check prints a `failed` outcome naming the quote read and exits nonzero
+
+#### Scenario: The storefront's service issues no quotes
+
+- **WHEN** the storefront states `fee_quotes = false`
+- **THEN** the check reports the quote read as not applicable, and it does not change the result

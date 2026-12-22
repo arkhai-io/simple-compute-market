@@ -24,7 +24,7 @@ The mandate's `deal` MUST be `sha256(JCS(agreement))` and its transaction ID `sh
 
 ### Requirement: The storefront obtains the fee quote at acceptance and fails closed
 
-When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the storefront's payments service is one that quotes, as it is unless configured otherwise, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a valid quote — the service unreachable, a refusal, an empty, malformed, unknown-status or wrong-kind answer, or a quote that does not verify — the storefront MUST refuse the acceptance with the retryable refusal `payments_fee_quote_unavailable`, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee, `fee_bps` or an explicit one, or treat a failed quote as a service that issues none. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
+When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the storefront's payments service is one that quotes, as it is unless configured otherwise, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and an unknown outcome MAY be repeated as the identical request within a stated bound. Without a verified quote the storefront MUST refuse the acceptance as "Acceptance refusals say whether a retry can help" says, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee, `fee_bps` or an explicit one, or treat a failed quote as a service that issues none. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
 
 #### Scenario: A quote governs a new paid checkout
 
@@ -49,17 +49,41 @@ When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the sto
 #### Scenario: A quote fails verification
 
 - **WHEN** the quote's signature, issuer, mode, terms hash, fee, transaction ID, or attested acceptance or deadline does not verify
-- **THEN** the acceptance is refused, nothing is recorded, and the storefront reports a payments integration fault
+- **THEN** the acceptance is refused `payments_seller_fault`, nothing is recorded, and the storefront reports a payments integration fault
 
 #### Scenario: The payments service answers with no usable quote
 
 - **WHEN** the quote request is answered with an empty or malformed body, an unknown status, or a signed statement of another kind
-- **THEN** the acceptance is refused `payments_fee_quote_unavailable`, nothing is recorded, and the storefront reports a payments integration fault
+- **THEN** the acceptance is refused `payments_seller_fault`, nothing is recorded, and the storefront reports a payments integration fault
 
 #### Scenario: A rate change reaches the same storefront
 
 - **WHEN** the payments service's rate changes and the same storefront, configuration and listing accept a new checkout
 - **THEN** the new checkout's mandate carries the new rate, and earlier checkouts keep their quotes
+
+### Requirement: Acceptance refusals say whether a retry can help
+
+A payments acceptance refusal MUST reach every acceptance route, force-accept included, as one mechanism-neutral refusal of the negotiation runtime carrying its code and whether it is retryable. A temporary cause — the payments service unreachable or timing out, a `503`, a missing quote route, or a refusal not classed as a seller fault or a conflict — MUST be answered `503 payments_fee_quote_unavailable`. A seller fault — a refused credential, an unauthorized or unknown account, a protocol violation including an empty, malformed, unknown-status or wrong-kind answer or a quote that does not verify, or a missing explicit fee — MUST be answered `409 payments_seller_fault`, not retried, and logged as an error. A conflict with an explicit fee MUST be answered `409 payments_fee_override_conflict`. The body MUST carry only the code, the listing ID and a fixed hint for the code: no rate, cause or credential. Only temporary causes MAY be retried. These codes are new values on the negotiation routes, and a released buyer MUST treat each as a failed negotiation.
+
+#### Scenario: A temporary failure
+
+- **WHEN** the payments service cannot be reached at acceptance
+- **THEN** the route answers `503 payments_fee_quote_unavailable` and records nothing
+
+#### Scenario: A refused credential
+
+- **WHEN** the payments service refuses the storefront's credential at acceptance
+- **THEN** the route answers `409 payments_seller_fault` with no cause in the body, and the storefront logs the cause as an error
+
+#### Scenario: A force-accept is refused
+
+- **WHEN** an administrator force-accepts and the quote conflicts with the explicit fee
+- **THEN** the route answers `409 payments_fee_override_conflict` and records no acceptance
+
+#### Scenario: A released buyer is refused
+
+- **WHEN** a released buyer meets any of the three refusals
+- **THEN** its negotiation ends as failed and it approves nothing
 
 ### Requirement: A storefront's explicit fee is an expectation the quote must meet
 
@@ -92,12 +116,22 @@ A storefront configured with an explicit fee and a payments service that quotes 
 
 ### Requirement: A payments service without quotes settles at the explicit fee
 
-When a role's configuration asserts that its payments service issues no quotes, the storefront MUST derive a new checkout's mandate with its explicit fee, and the buyer MUST derive the mandate with its own explicit fee and refuse one that differs before approving. Neither MUST request or read a quote, and the storefront MUST NOT record quote evidence. Without an explicit fee the storefront MUST refuse a new paid acceptance `payments_fee_quote_unavailable`, naming the missing setting to its operator, and the buyer MUST refuse before approving. The approval MUST be prepared, recorded and re-sent as any other. No role MUST take this path because a quote failed, was not found, or could not be requested.
+When a role's configuration asserts that its payments service issues no quotes, the storefront MUST derive a new checkout's mandate with its explicit fee, and the buyer MUST derive the mandate with its own explicit fee and refuse one that differs before approving. Neither MUST request or read a quote, and the storefront MUST NOT record quote evidence. Without an explicit fee the storefront MUST refuse a new paid acceptance `payments_seller_fault`, naming the missing setting to its operator, and the buyer MUST refuse before approving. A payments service without quotes MUST meet the vendored contract except the quote routes, answering a repeated approval of the same transaction from the original operation and serving the payer a transaction read that says definitely when there is none; the operator's assertion covers this, and an ambiguous answer MUST be failed closed. A buyer's refusal for a differing fee MUST name its own setting. The approval MUST be prepared, recorded and re-sent as any other. No role MUST take this path because a quote failed, was not found, or could not be requested.
 
 #### Scenario: An independent provider issues no quotes
 
 - **WHEN** a storefront and a buyer both configured for a payments service without quotes state the same explicit fee and settle a paid offer
 - **THEN** the mandate carries that fee, no quote route is called, and the service's own admission decides the approval
+
+#### Scenario: A response is lost at a provider without quotes
+
+- **WHEN** an approval's response from a service without quotes is lost and the buyer repeats or resumes it
+- **THEN** the service answers from the original operation, with exactly one approval and one charge
+
+#### Scenario: A default buyer meets a provider without quotes
+
+- **WHEN** a buyer configured for a service that quotes buys where the service issues none and does not answer the exact `quote_not_found`
+- **THEN** it approves nothing and does not infer that the service issues no quotes
 
 #### Scenario: The buyer's fee differs
 
@@ -155,7 +189,7 @@ A buyer whose payments service quotes, as it does unless configured otherwise, M
 
 ### Requirement: A payment approval keeps one operation identity
 
-Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the operation key `approve-<transaction_id>`. The buyer MUST prepare the approval as one immutable request — its operation key, its exact encoded body, and the payments authority it is prepared for, the configured service origin, service identity and mode — and record it before its first send; every send, the first included, MUST send that prepared request's body unchanged through the payments kit's one operation for sending a prepared request, never a body built again. Every retry and resume of a recorded request MUST re-send exactly that request under the same key, whatever the configuration now states of the request and without re-checking the quote's status, so the payments service reconciles it with the original operation, and MUST send it only to the recorded authority: when the configured service origin or mode differs from it, or its service identity is no longer among the configured receipt identities (a retiring identity still is), the buyer MUST refuse before any send, naming the recorded authority, so the operator can restore it and resume. A buyer MUST NOT answer an uncertain outcome by starting another operation. Before a resume re-sends a recorded request, it MUST check that the request's mandate and transaction ID are those of the run's recorded settlement data and that the accepted Agreement binds that data, and otherwise MUST refuse before any send. A run whose recorded requests are malformed or in conflict MUST send nothing. Only one command at a time MUST read, record and send for a run: a fresh VM or API-credit buy holds the run from before its acceptance is logged until its settlement returns, a settlement resume (`settle`, or the settlement step of `buy --from`) from loading the run until it ends, and a bare-metal buy from preparing its approval through its last send. A settlement resume, or a bare-metal payment step, on a run another command holds MUST be refused at once, naming the run, having recorded no approval and sent none, and MAY be run again once the run is released. A run with no recorded request has sent none and approves as a new approval. A refusal of a recorded request as a reused key MUST be reported naming the conflict, never re-sent under another key.
+Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the operation key `approve-<transaction_id>`. The buyer MUST prepare the approval as one immutable request — its operation key, its exact encoded body, and the payments authority it is prepared for, the configured service origin, service identity and mode — and record it before its first send; every send, the first included, MUST send that prepared request's body unchanged through the payments kit's one operation for sending a prepared request, never a body built again. Every retry and resume of a recorded request MUST re-send exactly that request under the same key, whatever the configuration now states of the request and without re-checking the quote's status, so the payments service reconciles it with the original operation, and MUST send it only to the recorded authority: when the configured service origin or mode differs from it, or its service identity is no longer among the configured receipt identities (a retiring identity still is), the buyer MUST refuse before any send, naming the recorded authority, so the operator can restore it and resume. A buyer MUST NOT answer an uncertain outcome by starting another operation. Before a resume re-sends a recorded request, it MUST check that the request's mandate and transaction ID are those of the run's recorded settlement data and that the accepted Agreement binds that data, and otherwise MUST refuse before any send. A run whose recorded requests are malformed or in conflict MUST send nothing. Only one command at a time MUST read, record and send for a run: a fresh VM or API-credit buy holds the run from before its acceptance is logged until its settlement returns, a settlement resume (`settle`, or the settlement step of `buy --from`) from loading the run until it ends, and a bare-metal buy from preparing its approval through its last send. A settlement resume, or a bare-metal payment step, on a run another command holds MUST be refused at once, naming the run, having recorded no approval and sent none, and MAY be run again once the run is released. A run with no recorded request MUST NOT be assumed unsent. Before any new approval its resume MUST read the transaction for the accepted mandate's ID as payer at the run's original authority, adopt it without sending when its signed snapshot verifies exactly against the accepted Agreement, mandate, parties and transaction ID, and approve anew, through the checks of a new approval, only after a definite not-found from the proven original authority. On an ambiguous or unreadable answer, a snapshot that does not verify, another provider or an unproven authority it MUST hold, sending nothing and not suggesting a new checkout. The buyer MUST record its configured authority in the run log before it logs an acceptance; a run without authoritative evidence of its authority MUST NOT approve anew. A refusal of a recorded request as a reused key MUST be reported naming the conflict, never re-sent under another key.
 
 #### Scenario: A retry recovers the original operation
 
@@ -192,6 +226,21 @@ Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the
 - **WHEN** a run's recorded approval requests are malformed or differ from one another
 - **THEN** a resume sends nothing and refuses, naming the fault
 
+#### Scenario: A released run's approval is found
+
+- **WHEN** a run a released buyer wrote is resumed and its transaction is found and verifies exactly
+- **THEN** it is adopted, no approval is sent, and the run goes on to commit
+
+#### Scenario: A released run's approval is not found
+
+- **WHEN** a run with no evidence of its original authority is resumed and no transaction is found
+- **THEN** it holds, sends nothing and does not suggest a new checkout
+
+#### Scenario: An unsent run proves its authority
+
+- **WHEN** a run that recorded its authority but no request is resumed there and the service definitely has no such transaction
+- **THEN** it approves through the checks of a new approval
+
 #### Scenario: The logged request is the sent request
 
 - **WHEN** a buyer sends an approval for the first time
@@ -209,7 +258,7 @@ The storefront MUST record the signed quote that governs an acceptance, keyed by
 #### Scenario: A different quote is answered for recorded terms
 
 - **WHEN** the payments service answers a quote differing from the one already recorded for the negotiation and terms hash
-- **THEN** the acceptance is refused `payments_fee_quote_unavailable`, a payments integration fault is reported, and the recorded quote is unchanged
+- **THEN** the acceptance is refused `payments_seller_fault`, a payments integration fault is reported, and the recorded quote is unchanged
 
 #### Scenario: An acceptance fails after its quote was recorded
 

@@ -10,8 +10,9 @@ for each new paid checkout and honours it until the original approval deadline.
 
 - The storefront obtains Payments' signed fee quote inside acceptance, through an awaited
   preparation step the negotiation runtime runs before building the acceptance artifacts, verifies
-  it, and derives the mandate with its fee; without a valid quote it refuses the new paid booking,
-  retryably, and records nothing.
+  it, and derives the mandate with its fee; without a verified quote it refuses the new paid booking and
+  records nothing, saying whether a retry can help: temporary failure, seller fault or fee
+  conflict.
 - The buyer reads the same quote from Payments by its terms hash, verifies it against its own
   derivation of the Agreement, and approves naming it; against an older storefront it approves
   quote-less only while Payments' legacy admission admits it.
@@ -20,7 +21,12 @@ for each new paid checkout and honours it until the original approval deadline.
   quotes, a stated fee is an expectation, and a conflict refuses the booking, never retried without
   it. `fee_quotes = false` asserts an independent provider that issues no quotes, settled at the
   stated fee.
-- `check-payments` may show the provider's advisory fee schedule; no checkout depends on it.
+- A resume with no recorded approval request reads the transaction before any new approval, and
+  holds unless it can adopt a verified one or its original authority definitely has none.
+- `check-payments` fails for a quoting provider that does not serve the quote read, and may show
+  the provider's advisory fee schedule; no checkout depends on the schedule.
+- A provider without quotes must otherwise meet the contract, repeated approvals and a definite
+  transaction read included.
 - Every approval carries one operation key derived from its transaction id, and the buyer records
   the exact approval request, with the Payments authority it is prepared for, before its first
   send, sending it through one kit operation for a prepared request, so a retry or resume re-sends
@@ -31,7 +37,8 @@ for each new paid checkout and honours it until the original approval deadline.
   default keeps it.
 - `fee_bps` is ignored and reported, a compatibility path retiring on its release-handbook row's
   schedule; it leaves examples, charts and defaults.
-  Accepted deals keep their stored fee. SCM's wire does not change.
+  Accepted deals keep their stored fee. The settlement data on SCM's wire does not change; the
+  negotiation routes gain three refusals.
 
 ## Capabilities
 
@@ -46,7 +53,8 @@ for each new paid checkout and honours it until the original approval deadline.
   both retain it; accepted deals keep their fee.
 - `settlement-configuration`: an optional `fee_override_bps` and `fee_quotes` replace the required
   `fee_bps`, which is ignored and reported until it retires; the payments check's advisory schedule.
-- `deployment-state`: packaged payments configuration states no fee; a deployment may state its own.
+- `deployment-state`: packaged payments configuration states no fee; a deployment may state its own;
+  the payments check proves the quote read.
 - `buyer-orchestration`: payment buyers record the verified quote before approving and resume
   under the same operation.
 
@@ -80,8 +88,9 @@ for each new paid checkout and honours it until the original approval deadline.
 ## Dependencies
 
 The Payments fee-quote contract must be published before the wire-coupled work, round 2 of the
-cadence (`design.md`, D11); round 1 is independent of it. The contract lives in another repository,
-so it is a gate recorded in the change's index notes, not a `Depends on` entry. No rate activation,
+cadence (`design.md`, D11); round 1 is independent of it. It is the provider's to publish, so it is
+a gate recorded in the change's index notes, not a `Depends on` entry. Vendoring it also waits on an
+approved public provenance and a verified schema pin (`design.md`, D8). No rate activation,
 production promotion, live rental or credential action follows from this change.
 
 ## Impact
@@ -91,7 +100,9 @@ production promotion, live rental or credential action follows from this change.
   verifier, the seller stage, `PaymentApproval`, the settings, the fixture authority, the retention table and its migration segment, the vendored contract); the
   VM, bare-metal and API-credit storefronts' and buyers' payments stages, migration chains and
   resume paths; `tools/payments-lane-double`.
-- Wire: none of SCM's own; consumes the Payments quote contract.
+- Wire: SCM's settlement data is unchanged; the negotiation routes gain
+  `payments_fee_quote_unavailable`, `payments_seller_fault` and `payments_fee_override_conflict`,
+  carried by package version bumps and proven against released buyers. Consumes the quote contract.
 - Persistence: one kit-owned table in each payments storefront's database, by forward migration.
 - Configuration: `fee_override_bps` and `fee_quotes` added, optional; `fee_bps` ignored and
   reported, retiring on its release-handbook row's schedule by a later unit of work; examples,
@@ -113,6 +124,11 @@ production promotion, live rental or credential action follows from this change.
   `docs/development/ARCHITECTURE.md` (the fee's authority and the checkout flow);
   `openspec/specs/market-composition/architecture.md`, "Negotiation runtime composition" (the
   awaited preparation step).
+- Refusals (D1): `openspec/specs/settlement-servicing/spec.md` (codes, statuses and released
+  buyers' behaviour); `openspec/specs/market-composition/architecture.md`, "Negotiation runtime
+  composition" (the runtime's neutral refusal).
+- Buyer upgrade, recovery and rollback (D16, Migration Plan): the operator handbook's "Upgrading a
+  deployment" (the fee agreed outside SCM, resolving approvals before a buyer rollback).
 - D2: `openspec/specs/settlement-servicing/spec.md` (the buyer reads the quote by its terms hash);
   `kit/arkhai-payments/README.md`.
 - D3: `openspec/specs/settlement-servicing/spec.md` (adoption, the quote-less path, refusals).
