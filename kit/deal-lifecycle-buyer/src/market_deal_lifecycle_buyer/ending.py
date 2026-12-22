@@ -90,6 +90,23 @@ class BuyerEndJournal:
         return self._decode_plan(row[0])
 
 
+def _surrender_intent(
+    adapter: object, ended_at: int, signed: dict | None,
+) -> DeliveryEndIntent:
+    """The buyer's surrender claim, ``delivered`` as the seller's signed claim states it.
+
+    The seller states ``delivered`` from its retained first availability, so a
+    surrender before availability is ``delivered: false``. With no verifiable
+    seller claim the buyer states ``delivered: true``; a claim matching neither
+    is refused by the caller's verification.
+    """
+    delivered = DeliveryEndIntent(ended_at=ended_at, delivered=True, cause="payer")
+    if signed is None or not isinstance(adapter, DeliveryEndClaims) or adapter.verify_delivery_end(signed, delivered):
+        return delivered
+    undelivered = DeliveryEndIntent(ended_at=ended_at, delivered=False, cause="payer")
+    return undelivered if adapter.verify_delivery_end(signed, undelivered) else delivered
+
+
 async def end_rate(lifecycle: BuyerLifecycle, negotiation_id: str) -> EndDeliveryProgress:
     """Persist the ordinary stop before I/O; keep paid notice service intact."""
     deal = lifecycle._deal(negotiation_id)
@@ -163,8 +180,8 @@ async def end_delivery(lifecycle: BuyerLifecycle, negotiation_id: str) -> EndDel
             )
             if verified != acknowledgement or verified.operation_key != key + ":surrender":
                 raise ValueError("peer acknowledgement differs from its exact signed receipt")
-            intent = DeliveryEndIntent(ended_at=verified.receipt_at, delivered=True, cause="payer")
             adapter = lifecycle.disputes.resolve(deal.dispute) if deal.dispute else None
+            intent = _surrender_intent(adapter, verified.receipt_at, verified.signed_delivery_end_claim)
             # The exact seller-signed receipt acknowledges surrender even when
             # no dispute adapter is installed. That absence cannot confer a
             # refund; concurrence is interpreted only by an installed adapter.
@@ -207,11 +224,8 @@ async def end_delivery(lifecycle: BuyerLifecycle, negotiation_id: str) -> EndDel
                 return journal.save(plan, progress=plan.progress.model_copy(update={
                     "case": Rejected(reason="selected end is not buyer surrender; no automatic payer filing"),
                 })).progress
-            intent = DeliveryEndIntent(
-                ended_at=kept_acknowledgement.receipt_at,
-                delivered=True, cause="payer",
-            )
             signed = kept_acknowledgement.signed_delivery_end_claim
+            intent = _surrender_intent(adapter, kept_acknowledgement.receipt_at, signed)
             request = (adapter.concurrent_request(intent, signed) if isinstance(adapter, DeliveryEndClaims)
                        else adapter.build_request(intent))
             if isinstance(request, Rejected):

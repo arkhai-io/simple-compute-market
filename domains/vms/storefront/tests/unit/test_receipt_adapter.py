@@ -11,7 +11,8 @@ from market_deal_lifecycle.adapters import DeliveryEndIntent, DisputeAdapterTabl
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_identity import canonical_json
 from market_storefront.deal_lifecycle import VmDealLifecycle
-from market_deal_servicing import SellerDeal
+from market_deal_servicing import DeliveryRecord, EndSession, SellerDeal, create_schema
+from market_deal_servicing.evidence import transaction
 
 
 class Claims:
@@ -37,14 +38,22 @@ def accepted():
     binding = DisputeBinding("deal", filing["transaction"], DisputeAuthority.model_validate(peer.authority))
     return agreement, binding, signer
 
+@pytest.mark.parametrize("delivered", [False, True])
 @pytest.mark.parametrize("installed", [False, True])
-def test_receipt_claim_is_owned_by_the_resolved_adapter(installed, tmp_path):
+def test_receipt_claim_is_owned_by_the_resolved_adapter(installed, delivered, tmp_path):
     agreement, binding, signer = accepted()
     path = tmp_path / "seller.sqlite"
     deal = SellerDeal(negotiation_id="deal", commitment_ref=binding.commitment_ref, domain="fixture",
                       buyer=signer.identity, payment=PaymentSelector("fixture"), dispute=binding.authority)
-    with sqlite3.connect(path) as conn:
-        conn.execute("CREATE TABLE servicing_seller_deals (negotiation_id TEXT PRIMARY KEY, deal TEXT)")
+    with transaction(path) as conn:
+        create_schema(conn)
+        end = EndSession(conn)
+        end.register(DeliveryRecord(
+            negotiation_id="deal", commitment_ref=binding.commitment_ref, seller=signer.identity,
+            start_at=1799996400, term_end=1800003600,
+        ))
+        if delivered:
+            end.available("deal", at=1799998000, expected_revision=end.read("deal").revision, now=1799998000)
         conn.execute("INSERT INTO servicing_seller_deals VALUES (?,?)", ("deal", deal.model_dump_json()))
     claims = Claims()
     table = DisputeAdapterTable([(binding.authority.interface, lambda _: claims)] if installed else [])
@@ -54,7 +63,7 @@ def test_receipt_claim_is_owned_by_the_resolved_adapter(installed, tmp_path):
         conn.execute("BEGIN IMMEDIATE")
         result = VmDealLifecycle.receipt_claim(lifecycle, "deal", 1800000000)
     assert result == ({"owned_by": "selected-adapter"} if installed else None)
-    assert claims.calls == ([(DeliveryEndIntent(ended_at=1800000000, delivered=True, cause="payer"), signer)]
+    assert claims.calls == ([(DeliveryEndIntent(ended_at=1800000000, delivered=delivered, cause="payer"), signer)]
                             if installed else [])
 
 

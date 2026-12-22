@@ -81,6 +81,12 @@ def interrupt_command(
     )
 
 
+#: Why a seller's own refund, reversal or stop of a paid-term deal is refused.
+PAID_TERM_RETURN = (
+    "a paid-term deal is returned only by the dispute authority's ruling on its delivery_end filing"
+)
+
+
 def interrupt_operation_key(
     negotiation_id: str, *, actor: Identity, reason: str | None, interruption_kind: InterruptionKind | None,
 ) -> str:
@@ -427,6 +433,10 @@ class SellerServicing:
         self, command: LifecycleCommand, *, actor: Identity, reason: str | None = None,
     ) -> LifecycleOutcome:
         deal = await asyncio.to_thread(self._deal, command.negotiation_id)
+        if command.kind in {"reverse", "stop"} and await in_transaction(
+            self.path, lambda conn: EndSession(conn).is_paid_term(command.negotiation_id),
+        ):
+            return Rejected(reason=PAID_TERM_RETURN)
         if command.kind != "delivery_end" and await asyncio.to_thread(self._recorded, command):
             return await self._resubmit(deal, command)
         if command.kind == "notice" and "payee" not in deal.entitlements:

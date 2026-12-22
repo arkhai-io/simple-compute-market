@@ -968,23 +968,75 @@ agree. Touches:
 - `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/lifecycle.py` and
   `deal_controls.py`.
 
-- [ ] 8.1 Sign each storefront's surrender claim (`receipt_claim`) with `delivered` from
+- [x] 8.1 Sign each storefront's surrender claim (`receipt_claim`) with `delivered` from
       the deal's retained `available_at`: `false` where none was recorded. Verify by
       application integration in each storefront's lifecycle-ends tests: a surrender
       before availability embeds `delivered: false, cause: payer`, and one after it
       embeds `delivered: true, cause: payer`. A same-key retry keeps the claim and
       proof.
-- [ ] 8.2 Refuse, on a deal whose delivery record carries a paid term, both a
+
+      Note: both storefronts' `receipt_claim` read `available_at` from the delivery record.
+      Application integration, `before` and `after` availability with a same-key retry:
+      VM `test_lifecycle_ends.py`, bare metal `test_lifecycle_dispatch.py` (that module
+      holds the mediation double's helper). The test records availability on the delivery
+      record itself, not through the delivery path (the VM harness doubles it), so no
+      test here runs from a real delivery to a `true` surrender. In the `false` case the test
+      writes availability straight onto the ended record between the two calls, so a
+      claim signed again would differ and the equal retry shows it is retained. Both storefronts' `test_receipt_adapter.py` now build the
+      delivery record the claim reads. Both new surrender tests fail at section 7's commit on the
+      `false` case.
+      VM `test_lifecycle_admission.py`'s surrender before dispatch now expects `false`.
+      Both domain buyers' lower bound on the buyer kit is 0.5.0, the first that verifies
+      a `false` claim, and each takes a patch version.
+      For closeout (23.9): the `deal-lifecycle` architecture companion's surrender
+      description still says the receipt embeds `delivered=true`, and needs D10.
+      Outside the plan: the buyer kit built its surrender intent with `delivered: true`
+      and could not verify a `false` claim. `ending.py` now takes `delivered` from
+      whichever value the seller's signed claim verifies as; library integration
+      `test_end_recovery.py`, with and without a lost first response. With no seller claim
+      the buyer still states `true`.
+      For the owner and independent review, a compatibility gap: a released `marketplace-v0.5.0` buyer states `true`
+      unconditionally. Its surrender of an existing-rule deal before availability takes
+      effect at an upgraded seller, but it cannot verify the claim, reports delivery
+      unknown and files no payer case. The design says a deployed client refuses only the
+      new option; D10 as written does not cover this. The repository's package-versions
+      rule, "Before 1.0.0", owes a released client no compatibility.
+
+- [x] 8.2 Refuse, on a deal whose delivery record carries a paid term, both a
       seller-authenticated refund request and the `refund` failure action: no
       `reverse` is sent, and the deal's return follows its `delivery_end` filing. Keep
       both paths for every other deal. Verify by application integration in each
       storefront: a paid-term record's refund is refused with no `reverse`; an
       existing-rule deal's refund and failure action behave as today.
-- [ ] 8.3 Verification point: both storefronts' lifecycle and refund tests pass. The
+
+      Note: `EndSession.is_paid_term` is the one reading. VM: the refund route answers 409
+      and the `refund` failure action reports `skipped`, `paid_term`; bare metal:
+      `refund_payment` refuses 409. No `reverse` is sent. Application integration:
+      VM `test_payment_settlement.py` (refund refused; failed delivery with
+      `release_capacity` and `refund` sends no reversal and records one filing intent),
+      bare metal `test_payment_settlement_client.py` (refund refused). The filing intent
+      comes from the failure's end, which `release_capacity` records, not from the
+      `refund` action. The paid term is written onto the stored record, since no
+      production path sets one before section 16. Existing-rule refunds and failure
+      actions are covered by the suites' unchanged tests.
+      Outside the plan: the lifecycle submit path also refuses `reverse` and `stop` on a
+      paid-term deal (`SellerServicing.submit`), which an administrator command would
+      otherwise reach; library integration `test_watch_and_seller.py`.
+
+- [x] 8.3 Verification point: both storefronts' lifecycle and refund tests pass. The
       functional checks pass.
       End-to-end: `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing` run the
       buyer's surrender on delivered deals. No scenario refunds a paid-term deal until
       section 21.
+      Note: pre-commit on this tree: `after-functional-change` passed and `validate-local`
+      passed (`dist-clean`, `check-packaging`, every suite). Its `check-repository` failed
+      one of 8 checks, citations, on the launcher defect (`scripts/check_citations.py: 1:
+      Syntax error`); `make check-repository` run separately with
+      `CHANGE_WORKFLOW_PYTHON` set passed all 8. An earlier run stopped on a timing flake
+      in the API-credit storefront's close retry, recorded as unowned in the change
+      index. `failure_actions.py` and `deal_controls.py` needed no
+      change. End-to-end: as above; neither lane scenario surrenders before availability,
+      and no scenario refunds a paid-term deal until section 21. No validation owed.
 
 ## 9. Bare-metal settlement reads the signed duration (#378)
 

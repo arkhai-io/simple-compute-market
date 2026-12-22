@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -216,7 +216,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1084,7 +1084,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.1"
+version = "0.15.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -1114,7 +1114,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.1-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.15.2-py3-none-any.whl" },
 ]
 
 [[package]]

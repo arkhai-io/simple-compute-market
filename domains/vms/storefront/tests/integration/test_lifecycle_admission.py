@@ -41,7 +41,7 @@ async def test_final_end_before_dispatch_survives_reconciliation_and_restart(mak
         if cause == "buyer_surrender":
             ack = await buyer.end_delivery(NEGOTIATION, operation_key="end")
             assert ack.delivery.progress == "released"
-            assert ack.signed_delivery_end_claim["claim"]["delivered"] is True
+            assert ack.signed_delivery_end_claim["claim"]["delivered"] is False
         else:
             now = h.lifecycle.clock()
             with transaction(h.db.db_path) as conn:

@@ -59,10 +59,11 @@ class Peer:
     """The seller's lifecycle peer; ``version`` is the profile its receipts are
     signed under, 2 for a receipt kept before version 3."""
 
-    def __init__(self, *, lose_first=False, earlier_failure=False, version=3):
+    def __init__(self, *, lose_first=False, earlier_failure=False, version=3, delivered=True):
         self.lose_first = lose_first
         self.earlier_failure = earlier_failure
         self.version = version
+        self.delivered = delivered
         self.keys = []
         self.receipt = None
 
@@ -76,7 +77,7 @@ class Peer:
                "actor": SELLER.identity.model_dump(mode="json") if self.earlier_failure else BUYER.identity.model_dump(mode="json"),
                "cause": "operator_end" if self.earlier_failure else "buyer_surrender", "source": "end_delivery"}
         claim = None if self.earlier_failure else {"claim": {
-            "kind": "delivery_end", "ended_at": 102, "delivered": True, "cause": "payer",
+            "kind": "delivery_end", "ended_at": 102, "delivered": self.delivered, "cause": "payer",
         }}
         ack = EndDeliveryAcknowledgement(negotiation_id=negotiation_id, operation_key=operation_key,
                                         receipt_at=102, selected_end=end,
@@ -242,4 +243,21 @@ def test_rate_surrender_resends_its_one_journaled_stop_until_payments_answers(tm
         assert third.acknowledgement.receipt_at == 102
         await half(tmp_path, peer, dispute, rate=True, payment=payment).end("deal", surrender=True)
         assert len(payment.commands) == 3
+    asyncio.run(drive())
+
+
+@pytest.mark.parametrize("lose_first", [False, True])
+def test_a_surrender_before_delivery_files_the_sellers_undelivered_claim(tmp_path, lose_first):
+    """The seller signs ``delivered: false`` where it recorded no availability;
+    the buyer verifies that claim and files it with its concurrence."""
+    async def drive():
+        peer, dispute = Peer(delivered=False, lose_first=lose_first), Dispute()
+        progress = await half(tmp_path, peer, dispute).end_delivery("deal")
+        if lose_first:
+            progress = await half(tmp_path, peer, dispute).end_delivery("deal")
+        assert progress.delivery.status == progress.case.status == "accepted"
+        [command] = dispute.commands
+        assert command.payload["payload"]["request"]["delivered"] is False
+        assert command.payload["payload"]["concurrence"]["claim"]["delivered"] is False
+
     asyncio.run(drive())

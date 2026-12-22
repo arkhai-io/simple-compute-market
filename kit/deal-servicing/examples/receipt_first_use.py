@@ -72,7 +72,7 @@ async def main():
                     SQLITE_REPLAY_TABLE_MIGRATION.apply(conn)
                     EndSession(conn).register(DeliveryRecord(
                         negotiation_id="example", seller=seller.identity, commitment_ref=commitment,
-                        start_at=now - 100, committed_at=now - 100, term_end=now + 1000, progress="active",
+                        start_at=now - 100, committed_at=now - 100, available_at=now - 100, term_end=now + 1000, progress="active",
                     ))
                     SellerSession(conn).register(SellerDeal(
                         negotiation_id="example", commitment_ref=commitment, domain="fixture",

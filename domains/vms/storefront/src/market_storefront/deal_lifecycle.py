@@ -356,11 +356,12 @@ class VmDealLifecycle:
         # must not open a competing writer while building a local claim.
         with sqlite3.connect(self.path) as conn:
             binding = SellerSession(conn).read(negotiation_id).dispute_binding
+            delivered = EndSession(conn).read(negotiation_id).available_at is not None
         adapter = self.seller.disputes.resolve(binding) if binding else None
         if not isinstance(adapter, DeliveryEndClaims):
             return None
         return adapter.sign_delivery_end(
-            DeliveryEndIntent(ended_at=at, delivered=True, cause="payer"), self.signer,
+            DeliveryEndIntent(ended_at=at, delivered=delivered, cause="payer"), self.signer,
         )
 
     def reservation_deal(self, capacity_reservation_id, site_id):

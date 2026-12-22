@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
@@ -11,8 +12,8 @@ from market_deal_lifecycle_contracts.models import (
     OpenExtension, PaymentEvent, PaymentPartObservation, Pending, Rejected, Unknown,
 )
 from market_deal_servicing import (
-    Classification, DeliveryRecord, EndSession, FinalRequest, PhysicalResult, SellerDeal, SellerServicing,
-    SellerSession,
+    PAID_TERM_RETURN, Classification, DeliveryRecord, EndSession, FinalRequest, PaidTerm, PhysicalResult,
+    SellerDeal, SellerServicing, SellerSession,
 )
 from market_deal_servicing.evidence import EvidenceSession, transaction
 from market_deal_servicing.watch import WatchSession
@@ -578,3 +579,22 @@ async def test_a_case_filed_for_the_deal_is_appended_the_journaled_assertions(ri
     assert [(item.evidence_id, item.kind, item.classification) for item in appended] == [
         ("delivery_verification:ful", "delivery_verification", "seller_assertion"),
     ]
+
+
+@pytest.mark.parametrize("kind", ["reverse", "stop"])
+async def test_a_paid_term_deals_seller_sends_no_reversal_or_stop(rig, kind):
+    with transaction(rig["path"]) as conn:
+        end = EndSession(conn)
+        conn.execute("DELETE FROM servicing_delivery WHERE negotiation_id='deal'")
+        end.register(DeliveryRecord(
+            negotiation_id="deal", commitment_ref="commitment", seller=rig["seller"].identity,
+            start_at=100, term_end=1000, committed_at=100,
+            paid_term=PaidTerm(mode="start_utc", duration_seconds=900),
+        ))
+
+    outcome = await rig["service"]().submit(LifecycleCommand(
+        negotiation_id="deal", kind=kind, operation_key="refund", payload={"amount": "1"},
+    ), actor=rig["authority_signer"].identity)
+
+    assert outcome == Rejected(reason=PAID_TERM_RETURN)
+    rig["payment"].submit.assert_not_called()

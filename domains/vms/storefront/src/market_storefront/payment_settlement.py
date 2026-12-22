@@ -44,7 +44,8 @@ from market_arkhai_payments import (
     Refunded,
     reconcile_accepted_payments,
 )
-from market_deal_servicing import UntrustedListing
+from market_deal_servicing import PAID_TERM_RETURN, EndSession, UntrustedListing
+from market_deal_servicing.evidence import in_transaction
 from market_identity import Identity
 from market_arkhai_payments.models import SignedReceipt
 
@@ -339,6 +340,8 @@ class VmPaymentsCoordinator:
         thread = await self.db.load_negotiation_thread_row(negotiation_id=negotiation_id)
         if not isinstance(thread, dict):
             return {"action": "refund", "status": "skipped", "reason": "negotiation_unknown"}
+        if await self._is_paid_term(negotiation_id):
+            return {"action": "refund", "status": "skipped", "reason": "paid_term"}
         try:
             async with self._lock(negotiation_id):
                 result = await self._refund_locked(negotiation_id, thread, require_undelivered=True)
@@ -353,10 +356,17 @@ class VmPaymentsCoordinator:
             "settlement_ref": result.payload.get("settlement_ref"),
         }
 
+    async def _is_paid_term(self, negotiation_id: str) -> bool:
+        return await in_transaction(
+            self.db.db_path, lambda conn: EndSession(conn).is_paid_term(negotiation_id),
+        )
+
     async def _refund_locked(
         self, negotiation_id: str, thread: dict[str, Any], *, require_undelivered: bool
     ) -> PaymentSettleResult:
         raw, agreement, data = self._accepted(negotiation_id, thread)
+        if await self._is_paid_term(negotiation_id):
+            raise PaymentSettlementError(409, PAID_TERM_RETURN)
         record = await self.db.load_vm_settlement_evidence(negotiation_id=negotiation_id)
         if record is not None and record.status == "refunded":
             return PaymentSettleResult(200, self._refund_payload(negotiation_id, data))

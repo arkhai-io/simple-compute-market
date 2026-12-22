@@ -119,7 +119,9 @@ the effective authority stop, including nonzero payer notice. A lost stop is
 retried under the same key; hint acknowledgement is independent. Progress exposes
 `mode=normal_stop`, the authority's payment records and the separate `hint`.
 `end(id, surrender=True)` and `end_delivery(id)` use the receipt-time surrender
-and case path. Escalating a normal stop to surrender reuses its original stop.
+and case path. The buyer's surrender claim states `delivered` as the seller's
+verified signed claim does, `false` before the seller recorded availability, and
+`true` where the seller signed no claim. Escalating a normal stop to surrender reuses its original stop.
 Once-only deals retain that immediate-surrender behavior.
 
 `register_end_command` registers the canonical `end` verb on a domain's command

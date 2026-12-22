@@ -598,6 +598,7 @@ No change owns these yet.
 |---|---|
 | Verification of a real GPU workload on delivered compute: the delivery check proves the endpoint, host, tenant, buyer key and retrievable instructions, never that the accelerator the deal sold runs work | `verify-reserved-delivery-before-service`'s design, D4 and D14 |
 | Switching on the new prepaid timing rule once its external consumers have published and served their support and the buyer-side consumer's integrated acceptance has passed; until then the rule ships off | `verify-reserved-delivery-before-service`'s design, D17, D19 and D20 |
+| A retried API-credit listing close rewrites the closed listing's `updated_at`, so `test_a_close_retried_after_a_later_write_changes_nothing` (API-credit storefront) fails whenever its two calls fall in different seconds: seen once in a full local validation, passing alone. The close runs through the shared publication runtime | Implementation, section 8's checks |
 
 ### Unowned work found by Goal 8's design
 

@@ -38,6 +38,8 @@ from market_core.schemas import (
     SettlementOption,
     derive_settlement_option_id,
 )
+from market_deal_servicing import PAID_TERM_RETURN, EndSession
+from market_deal_servicing.evidence import in_transaction
 from market_identity import Identity
 
 ALKAHEST_MECHANISM = "alkahest.v1"
@@ -277,6 +279,10 @@ async def refund_payment(
         record=record,
         buyer_principal=Identity.model_validate(thread["buyer_principal"]),
     )
+    if await in_transaction(
+        service.db.db_path, lambda conn: EndSession(conn).is_paid_term(negotiation_id),
+    ):
+        raise SettlementRequestError(PAID_TERM_RETURN)
     payload = {
         "negotiation_id": negotiation_id,
         "settlement_ref": data.transaction_id,

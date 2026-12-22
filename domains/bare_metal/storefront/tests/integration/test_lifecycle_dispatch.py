@@ -610,3 +610,41 @@ async def test_owner_refusal_repeated_teardown_exact_report_and_callback_only_re
         assert after.delivery.progress == "released"
         assert after.delivery.site_reports == before.delivery.site_reports
     assert h.payments.count("reverse") == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_a_surrender_receipt_states_delivery_from_the_retained_availability(harness, delivered):
+    """The seller's embedded claim states what the record holds, and a same-key
+    retry keeps the claim and its proof."""
+    h = harness
+    h.serve()
+    await h.settle()
+    _mediation(h)
+    with transaction(h.runtime.db.db_path) as conn:
+        end = EndSession(conn)
+        assert end.read(h.negotiation_id).available_at is None
+        if delivered:
+            at = h.runtime.lifecycle.clock()
+            end.available(h.negotiation_id, at=at, expected_revision=end.read(h.negotiation_id).revision, now=at)
+
+    async with LifecycleClient(
+        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)),
+        transport=httpx.ASGITransport(app=h.app),
+    ) as buyer:
+        first = await buyer.end_delivery(h.negotiation_id, operation_key="surrender")
+        if not delivered:
+            # Write availability straight onto the ended record, which end
+            # service itself never does, so that a claim signed again would
+            # differ from the retained one.
+            with transaction(h.runtime.db.db_path) as conn:
+                conn.execute(
+                    "UPDATE servicing_delivery SET record=json_set(record, '$.available_at', ?) "
+                    "WHERE negotiation_id=?", (h.runtime.lifecycle.clock(), h.negotiation_id),
+                )
+                assert EndSession(conn).read(h.negotiation_id).available_at is not None
+        retry = await buyer.end_delivery(h.negotiation_id, operation_key="surrender")
+
+    claim = first.signed_delivery_end_claim["claim"]
+    assert (claim["delivered"], claim["cause"]) == (delivered, "payer")
+    assert retry.signed_delivery_end_claim == first.signed_delivery_end_claim

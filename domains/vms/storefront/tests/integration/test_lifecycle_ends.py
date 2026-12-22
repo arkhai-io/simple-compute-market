@@ -502,3 +502,49 @@ async def test_a_report_of_a_reservation_outside_any_deal_is_acknowledged_and_re
             assert end.view(NEGOTIATION).site_reports == []
     finally:
         container.resolved_service_peer_trust = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_a_surrender_receipt_states_delivery_from_the_retained_availability(make, delivered):
+    """The seller's embedded claim states what the record holds, and a same-key
+    retry keeps the claim and its proof."""
+    h = await make()
+    h.serve()
+    await h.settle()
+    await h.delivered()
+    agreement, _ = h.lifecycle.accepted(NEGOTIATION)
+    authority = decode_terms(agreement["settlement"]["lifecycle"]).adjudication.dispute
+    mediation = MediationContractFake()
+    h.lifecycle.clients[canonical_json(authority)] = MediationClient(
+        authority, MediationCredential(authority.identity, token=SecretStr("fixture-payee")),
+        transport=mediation.transport(),
+    )
+    h.lifecycle.credential_available = lambda candidate: candidate == authority
+    h.lifecycle.seller.credential_available = h.lifecycle.credential_available
+    with transaction(h.db.db_path) as conn:
+        end = EndSession(conn)
+        assert end.read(NEGOTIATION).available_at is None
+        if delivered:
+            at = h.lifecycle.clock()
+            end.available(NEGOTIATION, at=at, expected_revision=end.read(NEGOTIATION).revision, now=at)
+
+    async with LifecycleClient(
+        "http://test", BUYER, TrustedIdentitySet(identities=(SELLER.identity,)), transport=h.transport,
+    ) as buyer:
+        first = await buyer.end_delivery(NEGOTIATION, operation_key="surrender")
+        if not delivered:
+            # Write availability straight onto the ended record, which end
+            # service itself never does, so that a claim signed again would
+            # differ from the retained one.
+            with transaction(h.db.db_path) as conn:
+                conn.execute(
+                    "UPDATE servicing_delivery SET record=json_set(record, '$.available_at', ?) "
+                    "WHERE negotiation_id=?", (h.lifecycle.clock(), NEGOTIATION),
+                )
+                assert EndSession(conn).read(NEGOTIATION).available_at is not None
+        retry = await buyer.end_delivery(NEGOTIATION, operation_key="surrender")
+
+    claim = first.signed_delivery_end_claim["claim"]
+    assert (claim["delivered"], claim["cause"]) == (delivered, "payer")
+    assert retry.signed_delivery_end_claim == first.signed_delivery_end_claim

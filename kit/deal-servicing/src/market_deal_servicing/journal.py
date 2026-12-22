@@ -278,6 +278,18 @@ class EndSession:
             raise KeyError(negotiation_id)
         return DeliveryRecord.model_validate_json(row[1]).model_copy(update={"revision": row[0]})
 
+    def is_paid_term(self, negotiation_id: str) -> bool:
+        """Whether the deal is paid for under the paid-term rule.
+
+        Such a deal is returned only by the dispute authority's ruling on its
+        ``delivery_end`` filing, so its seller sends no refund, reversal or stop.
+        A deal with no delivery record is not one.
+        """
+        try:
+            return self.read(negotiation_id).paid_term is not None
+        except KeyError:
+            return False
+
     def _write(self, record: DeliveryRecord) -> DeliveryRecord:
         revision = record.revision + 1
         updated = record.model_copy(update={"revision": revision})

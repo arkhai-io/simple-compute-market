@@ -140,7 +140,9 @@ commitments remain running until their delivery end, independently of rate-start
 events.
 
 `submit` routes explicit financial commands through the payment adapter and cases
-through the dispute adapter. An operator `delivery_end` has no payload or `at`;
+through the dispute adapter. A paid-term deal, one whose delivery record carries
+a paid term, is returned only by the authority's ruling on its `delivery_end`
+filing, so `submit` rejects a `reverse` or `stop` for it. An operator `delivery_end` has no payload or `at`;
 it requires an administrator and reason, fixes the local receipt instant, and
 atomically records the end and the payee filing before any I/O. Drain
 `dispatch_filings` in the controller-owned watch step. It respects deferred starts

@@ -53,7 +53,8 @@ from market_storefront.failure_actions import (
 )
 from market_storefront.payment_settlement import VmPaymentsCoordinator
 from market_storefront.deal_lifecycle import VmDealLifecycle
-from market_deal_servicing import create_lifecycle_router, PhysicalResult
+from market_deal_servicing import create_lifecycle_router, EndSession, PhysicalResult
+from market_deal_servicing.evidence import transaction
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_storefront.publication_binding import prepare_vm_listing_binding
 from market_storefront.utils.migrations import migrate_storefront_database
@@ -878,3 +879,60 @@ async def test_a_refund_retried_after_a_later_settle_changes_nothing(make):
         snapshot=lambda: _servicing_snapshot(h),
     )
     assert h.payments.count("reverse") == 1
+
+
+# --- A paid-term deal is returned only by the dispute authority ----------------
+
+
+def _mark_paid_term(path, negotiation_id) -> None:
+    """Write a paid term straight onto the registered deal's delivery record."""
+    with transaction(path) as conn:
+        (raw,) = conn.execute(
+            "SELECT record FROM servicing_delivery WHERE negotiation_id=?", (negotiation_id,),
+        ).fetchone()
+        record = {**json.loads(raw), "paid_term": {
+            "mode": "verified_delivery", "readiness_seconds": 300, "duration_seconds": 3600,
+        }}
+        conn.execute(
+            "UPDATE servicing_delivery SET record=? WHERE negotiation_id=?",
+            (json.dumps(record), negotiation_id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_seller_refund_of_a_paid_term_deal_is_refused_without_a_reversal(make):
+    h = await make()
+    h.serve()
+    await h.settle()
+    await h.delivered()
+    _mark_paid_term(h.db.db_path, NEGOTIATION)
+
+    assert await _status_code(h.refund) == 409
+    assert h.payments.count("reverse") == 0
+    evidence = await h.db.load_vm_settlement_evidence(negotiation_id=NEGOTIATION)
+    assert evidence.status == "verified"
+
+
+@pytest.mark.asyncio
+async def test_the_refund_action_leaves_a_failed_paid_term_deal_to_its_delivery_end_filing(make):
+    h = await make(actions=("release_capacity", "emit_event", "refund"))
+    h.delivery.fail = True
+    h.delivery.started, h.delivery.release = asyncio.Event(), asyncio.Event()
+    h.serve()
+    try:
+        await h.settle()
+        await asyncio.wait_for(h.delivery.started.wait(), timeout=5)
+        _mark_paid_term(h.db.db_path, NEGOTIATION)
+    finally:
+        h.delivery.release.set()
+    await h.delivered()
+
+    assert await h.coordinator.refund_before_delivery(NEGOTIATION) == {
+        "action": "refund", "status": "skipped", "reason": "paid_term",
+    }
+    assert h.payments.count("reverse") == 0
+    evidence = await h.db.load_vm_settlement_evidence(negotiation_id=NEGOTIATION)
+    assert evidence.status == "verified"
+    with transaction(h.db.db_path) as conn:
+        filings = [intent for intent in EndSession(conn).intents(NEGOTIATION) if intent.kind == "filing"]
+    assert len(filings) == 1

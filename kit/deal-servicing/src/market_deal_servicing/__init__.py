@@ -13,7 +13,7 @@ from .schema import (
 from .watch import DealWatch, WatchSession
 from .seller import (
     InterruptionKind, InterruptRefused, InterruptResult, SellerDeal, SellerServicing, SellerSession,
-    interrupt_command, interrupt_operation_key,
+    PAID_TERM_RETURN, interrupt_command, interrupt_operation_key,
 )
 from .respondent import RespondentPoller
 from .servicing import (
@@ -45,5 +45,5 @@ __all__ = [
     "LIFECYCLE_TRANSPORT_NEGOTIATION", "LIFECYCLE_TRANSPORT_ROWS_DELETION", "delete_lifecycle_transport_rows",
     "UnresolvedFundingBound",
     "SellerDeal", "SellerServicing", "SellerSession", "DeliveryIngress", "SiteReportVerifier", "VerifiedSiteEnd",
-    "InterruptionKind", "InterruptRefused", "InterruptResult", "interrupt_command", "interrupt_operation_key",
+    "PAID_TERM_RETURN", "InterruptionKind", "InterruptRefused", "InterruptResult", "interrupt_command", "interrupt_operation_key",
 ]

@@ -38,6 +38,7 @@ from market_arkhai_payments import PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient, build_signed_receipt, dispute_lifecycle
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
+from market_deal_servicing.evidence import transaction
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet
 from source_sites import SourceSite, listing_source_projection, source_projections
@@ -704,3 +705,28 @@ async def test_the_buy_command_settles_over_a_run_log_a_later_command_reloads(
     assert teardown["acknowledgement"]["delivery"]["progress"] == "tearing_down"
     assert teardown["payment"]["status"] == "rejected"
     assert provisioning.terminated == [("reservation-pay", stable_ref(teardown["negotiation_id"], "terminate", "terminate"))]
+
+
+@pytest.mark.asyncio
+async def test_a_seller_refund_of_a_paid_term_deal_is_refused_without_a_reversal(harness):
+    harness.serve()
+    await harness.settle()
+    # Write a paid term straight onto the registered delivery record.
+    with transaction(harness.runtime.db.db_path) as conn:
+        (raw,) = conn.execute(
+            "SELECT record FROM servicing_delivery WHERE negotiation_id=?", (harness.negotiation_id,),
+        ).fetchone()
+        record = {**json.loads(raw), "paid_term": {
+            "mode": "verified_delivery", "readiness_seconds": 300, "duration_seconds": 3600,
+        }}
+        conn.execute(
+            "UPDATE servicing_delivery SET record=? WHERE negotiation_id=?",
+            (json.dumps(record), harness.negotiation_id),
+        )
+
+    assert await _status_code(harness.refund) == 409
+    assert harness.payments.count("reverse") == 0
+    settled = await harness.runtime.db.load_bare_metal_settlement_record(
+        negotiation_id=harness.negotiation_id
+    )
+    assert settled["status"] not in ("refunding", "refunded")
