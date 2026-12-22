@@ -78,12 +78,14 @@ class RequestInFlight(_RecordModel):
 
 class OverlayWritten(_RecordModel):
     """The operation's write of the overlay, recorded before it is made: the
-    SHA-256 of the exact bytes it writes, whether it creates the file, and its
-    backup of a file it does not create."""
+    SHA-256 of the exact bytes it writes, whether it creates the file, and, of a
+    file it does not create, its backup and the SHA-256 of the bytes it
+    replaces, ``None`` for a created file."""
 
     written_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     created: bool
     backup: str | None = None
+    original_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class ConnectionState(_RecordModel):

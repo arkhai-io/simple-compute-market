@@ -327,3 +327,101 @@ def test_every_problem_is_named_at_once(layout) -> None:
     assert (REGISTRY_SETTING, LAYER_OVERLAY, "key") in problems
     assert ("Settlement.arkhai_payments.api_key", LAYER_PUBLIC, "api_key_env") in problems
     assert SENTINEL not in str(refused.value)
+
+
+#: Spellings a storefront reads as ``REGISTRY``'s: its scheme and host in another
+#: case, and a trailing slash.
+RESPELLED = ["HTTPS://Registry.Example.Test", f"{REGISTRY}/"]
+
+
+def _auth(url: str, key: str) -> str:
+    return f'[registry.auth]\n"{url}" = "{key}"  # the seller\'s\n'
+
+
+def _refusal(layout, values, **options) -> str:
+    with pytest.raises(ManualValueRefusal) as refused:
+        install(
+            layout["overlay"],
+            values,
+            public=tomllib.loads(layout["public"].read_text()),
+            resolve=storefront_resolver(defaults=layout["defaults"], public=layout["public"]),
+            **options,
+        )
+    assert SENTINEL not in str(refused.value)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("spelling", RESPELLED)
+def test_a_manual_key_under_another_spelling_is_refused_naming_it(layout, spelling) -> None:
+    layout["overlay"].write_text(_auth(spelling, f"rk_manual_{SENTINEL}"), encoding="utf-8")
+
+    message = _refusal(layout, _introductions())
+
+    assert REGISTRY_SETTING in message
+    assert f'written as "{spelling}"' in message
+
+
+@pytest.mark.parametrize("spelling", RESPELLED)
+def test_replacing_manual_values_replaces_in_place_under_the_sellers_spelling(
+    layout, spelling
+) -> None:
+    overlay = layout["overlay"]
+    overlay.write_text(_auth(spelling, "rk_manual"), encoding="utf-8")
+    original = overlay.read_bytes()
+
+    written = install(
+        overlay,
+        _introductions(),
+        public=tomllib.loads(layout["public"].read_text()),
+        resolve=storefront_resolver(defaults=layout["defaults"], public=layout["public"]),
+        replace_manual=True,
+    )
+
+    text = overlay.read_text(encoding="utf-8")
+    assert tomllib.loads(text)["registry"]["auth"] == {spelling: f"rk_new_{SENTINEL}"}
+    assert "# the seller's" in text
+    assert written.backup is not None and written.backup.read_bytes() == original
+
+
+@pytest.mark.parametrize("replace_manual", [False, True])
+def test_two_spellings_of_one_registry_in_the_overlay_are_refused_naming_both(
+    layout, replace_manual
+) -> None:
+    layout["overlay"].write_text(
+        _auth(REGISTRY, "rk_one") + f'"{REGISTRY}/" = "rk_two"\n', encoding="utf-8"
+    )
+
+    message = _refusal(layout, _introductions(), replace_manual=replace_manual)
+
+    assert f'"{REGISTRY}" and "{REGISTRY}/"' in message
+
+
+@pytest.mark.parametrize("spelling", RESPELLED)
+def test_a_key_stated_below_under_another_spelling_is_refused_naming_it(layout, spelling) -> None:
+    layout["public"].write_text(_auth(spelling, "rk_public"), encoding="utf-8")
+
+    message = _refusal(layout, _introductions())
+
+    assert LAYER_PUBLIC in message
+    assert f'written as "{spelling}"' in message
+
+
+def test_an_owned_key_the_seller_respelled_is_still_the_connections(layout) -> None:
+    overlay = layout["overlay"]
+    public = tomllib.loads(layout["public"].read_text())
+    resolve = storefront_resolver(defaults=layout["defaults"], public=layout["public"])
+    install(overlay, _introductions(), public=public, resolve=resolve)
+    for backup in overlay.parent.glob("*.bak"):
+        backup.unlink()
+    overlay.write_text(
+        overlay.read_text(encoding="utf-8").replace(
+            f'"{REGISTRY}" = ', f'"{REGISTRY}/" = ', 1
+        ),
+        encoding="utf-8",
+    )
+
+    install(overlay, _introductions(), public=public, resolve=resolve)
+
+    assert tomllib.loads(overlay.read_text())["registry"]["auth"] == {
+        f"{REGISTRY}/": f"rk_new_{SENTINEL}"
+    }

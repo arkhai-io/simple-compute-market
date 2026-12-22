@@ -10,6 +10,11 @@ from pathlib import Path
 
 import pytest
 
+from core_storefront.connection.custody import (
+    CustodyError,
+    client_key_reference,
+    create_client_key,
+)
 from core_storefront.connection.inputs import ConnectionInputError, check_connection_inputs
 from core_storefront.connection.state import (
     ConnectionState,
@@ -259,3 +264,46 @@ def test_a_resumption_is_not_refused_by_its_own_record_and_backup(files, tmp_pat
     other = files["overlay"].with_name("storefront.secrets.toml.sc_other.bak")
     other.write_bytes(b"# a copy\n")
     assert f"its backup {other} remains" in _refused(files, tmp_path, resuming=resuming)
+
+
+@pytest.mark.parametrize("mode", [0o700, 0o750, 0o755, 0o770, 0o702, 0o777])
+def test_the_overlay_directory_is_held_to_the_rule_the_client_key_is_created_under(
+    files, tmp_path, mode
+) -> None:
+    """The inputs check refuses a directory exactly when the identity kit would
+    refuse to create the connection's client key in it."""
+    directory = files["overlay"].parent
+    directory.chmod(mode)
+    try:
+        try:
+            create_client_key(files["overlay"])
+        except CustodyError:
+            key_refused = True
+        else:
+            key_refused = False
+            client_key_path = Path(client_key_reference(files["overlay"]).locator)
+            client_key_path.unlink()
+
+        if key_refused:
+            assert str(directory) in _refused(files, tmp_path)
+        else:
+            _check(files)
+        assert key_refused == bool(mode & 0o022)
+    finally:
+        directory.chmod(0o700)
+
+
+@pytest.mark.parametrize("link", ["same path", "symlink", "hard link"])
+def test_a_configuration_that_is_the_overlay_is_refused_naming_both(files, tmp_path, link) -> None:
+    config = files["overlay"]
+    if link != "same path":
+        config = tmp_path / "linked.toml"
+        if link == "symlink":
+            config.symlink_to(files["overlay"])
+        else:
+            config.hardlink_to(files["overlay"])
+
+    message = _refused(files, tmp_path, config=config)
+
+    assert str(config) in message and str(files["overlay"]) in message
+    assert "are one file" in message

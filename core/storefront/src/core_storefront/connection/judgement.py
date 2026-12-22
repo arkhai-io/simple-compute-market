@@ -11,6 +11,8 @@ their own — a wallet key may be stated only in the overlay — and only the
 candidate is validated. The candidate is refused when:
 
 - the resolved configuration fails the storefront's validation;
+- the overlay states a registry the connection would write a key for under two
+  spellings of its URL;
 - the overlay itself states a credential the connection would install in its other
   form (``api_key_env`` where it would write ``api_key``), which replacing manual
   values does not reach, since the connection writes only the key itself;
@@ -23,10 +25,12 @@ candidate is validated. The candidate is refused when:
   resolved over them; or
 - the overlay already holds a value at a setting the connection would write, and
   its ownership mark does not list that setting with the value's digest, unless the
-  seller asked to replace manual values — the old value is then kept in the
-  operation's backup, which holds the whole old overlay.
+  seller asked to replace manual values — the value is then replaced where it
+  stands, under the seller's spelling of a registry's URL, and the old value kept
+  in the operation's backup, which holds the whole old overlay.
 
-Each refusal names the setting, its layer and its form, and never a value. Every
+Each refusal names the setting, its layer and its form, and where the seller
+spells it another way that spelling, and never a value. Every
 refusal is gathered before any is raised, so the seller sees them at once.
 """
 
@@ -39,6 +43,7 @@ from typing import Any, Protocol
 
 from core_storefront.connection.overlay import merge_connection_values, parse_overlay
 from core_storefront.connection.settings import (
+    ConnectionSetting,
     ConnectionValues,
     lookup,
     owned_digests,
@@ -94,6 +99,31 @@ class ManualValueRefusal(RuntimeError):
         )
 
 
+def _written_as(setting: ConnectionSetting, settings: Mapping[str, Any]) -> str:
+    """How a refusal names the seller's own spelling of ``setting``: nothing where
+    it is spelled as the connection spells it."""
+    found = setting.spellings(settings)
+    if not found or (len(found) == 1 and f'"{found[0]}"' in setting.setting):
+        return ""
+    return ", written as " + " and ".join(f'"{spelling}"' for spelling in found)
+
+
+def _spelled_twice(
+    current: Mapping[str, Any], values: ConnectionValues
+) -> Iterator[ManualValueProblem]:
+    for setting in values.settings():
+        if len(setting.spellings(current)) > 1:
+            yield ManualValueProblem(
+                setting=setting.setting,
+                layer=LAYER_OVERLAY,
+                form=setting.forms[0],
+                reason=(
+                    "is stated more than once"
+                    f"{_written_as(setting, current)}; keep one before connecting"
+                ),
+            )
+
+
 def _manual_overlay_values(
     current: Mapping[str, Any], values: ConnectionValues
 ) -> Iterator[ManualValueProblem]:
@@ -102,15 +132,16 @@ def _manual_overlay_values(
         held = setting.value(current)
         if held is None:
             continue
-        if owned.get(setting.setting) == sha256_hex(str(held)):
+        if setting.owned_digest(owned) == sha256_hex(str(held)):
             continue
         yield ManualValueProblem(
             setting=setting.setting,
             layer=LAYER_OVERLAY,
             form=setting.forms[0],
             reason=(
-                "holds a value this connection did not install; replace manual "
-                "values to overwrite it, its old value kept in the operation's backup"
+                f"holds a value this connection did not install{_written_as(setting, current)}; "
+                "replace manual values to overwrite it, its old value kept in the "
+                "operation's backup"
             ),
         )
 
@@ -145,8 +176,8 @@ def _stated_below(
                 layer=LAYER_PUBLIC if form in in_public else LAYER_LOWER,
                 form=form,
                 reason=(
-                    "is already stated below the secret overlay; remove it there "
-                    "before connecting"
+                    f"is already stated below the secret overlay{_written_as(setting, lower)}; "
+                    "remove it there before connecting"
                 ),
             )
 
@@ -206,7 +237,8 @@ def judge_candidate(
 
     current_settings = parse_overlay(current, overlay_path)
     candidate = merge_connection_values(current, values, overlay_path)
-    problems: list[ManualValueProblem] = list(_other_forms_in_overlay(current_settings, values))
+    problems: list[ManualValueProblem] = list(_spelled_twice(current_settings, values))
+    problems.extend(_other_forms_in_overlay(current_settings, values))
     if not replace_manual:
         problems.extend(_manual_overlay_values(current_settings, values))
     lower = resolve(None, validate=False)

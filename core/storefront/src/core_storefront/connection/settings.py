@@ -7,25 +7,32 @@ of the ``[[DisputeCredential]]`` bound to its authority's ``(interface, origin,
 account, record_key)``. Each is named in ``[StorefrontConnection.installed] owns``
 by its path, with the SHA-256 of the value installed there.
 
-Section and key names are read in any case, as a storefront's loader reads them;
-a registry's URL is matched exactly, being the key a storefront looks its write
-key up by.
+Section and key names are read in any case, as a storefront's loader reads them.
+A registry's URL is matched as a storefront matches it when it looks its write
+key up, by ``market_config.registry_url.normalize_registry_url``: a spelling that
+differs only in the case of the scheme or host, or in a trailing slash, names the
+same setting, and of two spellings the later wins.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterator, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 import tomlkit
+from market_config.registry_url import normalize_registry_url
 from tomlkit.items import AoT, Array, InlineTable, Item
 
 from core_storefront.connection_config import ConnectionCase, OwnedSetting
 
 PAYMENTS_KEY_SETTING = "Settlement.arkhai_payments.api_key"
 """The Payments key's path in the ownership mark."""
+
+_REGISTRY_PATH = re.compile(r'registry\.auth\."(?P<url>.+)"')
+_DISPUTE_PATH = re.compile(r"DisputeCredential\[(?P<binding>.+)\]\.api_key")
 
 #: The two forms a Payments or Mediation key is stated in: the key itself, or the
 #: name of the environment variable holding it.
@@ -155,6 +162,23 @@ class ConnectionSetting:
         """Write ``value`` at this setting in a TOML document."""
         raise NotImplementedError
 
+    def spellings(self, settings: Mapping[str, Any]) -> tuple[str, ...]:
+        """The names ``settings`` state this setting under, in their order, where
+        one setting can be written more than one way; otherwise none."""
+        return ()
+
+    def owned_digest(self, owned: Mapping[str, str]) -> str | None:
+        """The digest an ownership mark holds for this setting, ``None`` when it
+        does not list it."""
+        return owned.get(self.setting)
+
+    def effective_value(self, settings: Mapping[str, Any]) -> Any | None:
+        """The value resolved ``settings`` give this setting in the form a
+        connection installs, ``None`` when they give none or state another form."""
+        if self.stated(settings) != (self.forms[0],):
+            return None
+        return self.value(settings)
+
 
 @dataclass(frozen=True, slots=True)
 class RegistryKeySetting(ConnectionSetting):
@@ -170,16 +194,39 @@ class RegistryKeySetting(ConnectionSetting):
     def stated(self, settings: Mapping[str, Any]) -> tuple[str, ...]:
         return (REGISTRY_KEY_FORM,) if self.value(settings) is not None else ()
 
-    def value(self, settings: Mapping[str, Any]) -> Any | None:
+    @staticmethod
+    def _auth(settings: Mapping[str, Any]) -> Mapping[str, Any]:
         auth = lookup(lookup(settings, "registry"), "auth")
-        if not isinstance(auth, Mapping):
-            return None
-        return auth.get(self.url)
+        return auth if isinstance(auth, Mapping) else {}
+
+    def names(self, url: str) -> bool:
+        """Whether ``url`` is a spelling of this setting's registry."""
+        return normalize_registry_url(url) == normalize_registry_url(self.url)
+
+    def spellings(self, settings: Mapping[str, Any]) -> tuple[str, ...]:
+        return tuple(str(key) for key in self._auth(settings) if self.names(str(key)))
+
+    def value(self, settings: Mapping[str, Any]) -> Any | None:
+        found = self.spellings(settings)
+        return self._auth(settings)[found[-1]] if found else None
+
+    def owned_digest(self, owned: Mapping[str, str]) -> str | None:
+        exact = owned.get(self.setting)
+        if exact is not None:
+            return exact
+        for path, digest in owned.items():
+            match = _REGISTRY_PATH.fullmatch(path)
+            if match is not None and self.names(match["url"]):
+                return digest
+        return None
 
     def install(self, document: MutableMapping[str, Any], value: str) -> None:
         auth = document_table(document_table(document, "registry"), "auth", holds_values=True)
-        if self.url in auth:
-            set_document_value(auth, self.url, value)
+        found = self.spellings(document)
+        if found:
+            # Replaced under the spelling already there, so the table never
+            # names one registry twice.
+            set_document_value(auth, found[-1], value)
         else:
             auth[self.url] = value
 
@@ -238,6 +285,12 @@ class DisputeKeySetting(ConnectionSetting):
             if not any(lookup(entry, form) is not None for form in KEY_FORMS):
                 forms.append("binding")
         return tuple(forms)
+
+    def effective_value(self, settings: Mapping[str, Any]) -> Any | None:
+        # Two entries for one authority give no one value.
+        if len(tuple(self._entries(settings))) != 1:
+            return None
+        return ConnectionSetting.effective_value(self, settings)
 
     def value(self, settings: Mapping[str, Any]) -> Any | None:
         for entry in self._entries(settings):
@@ -319,6 +372,23 @@ class ConnectionValues:
         )
 
 
+def setting_at(path: str) -> ConnectionSetting | None:
+    """The setting an ownership mark's ``path`` names, ``None`` for a path naming
+    no setting a connection installs."""
+    if path == PAYMENTS_KEY_SETTING:
+        return PaymentsKeySetting()
+    registry = _REGISTRY_PATH.fullmatch(path)
+    if registry is not None:
+        return RegistryKeySetting(registry["url"])
+    dispute = _DISPUTE_PATH.fullmatch(path)
+    if dispute is None:
+        return None
+    fields = dispute["binding"].split(", ")
+    if len(fields) != 4:
+        return None
+    return DisputeKeySetting(DisputeBinding(*fields))
+
+
 def owned_digests(overlay: Mapping[str, Any]) -> dict[str, str]:
     """The ownership mark an overlay holds: each listed setting's digest."""
     installed = lookup(lookup(overlay, "StorefrontConnection"), "installed")
@@ -364,5 +434,6 @@ __all__ = [
     "install_marker",
     "lookup",
     "owned_digests",
+    "setting_at",
     "sha256_hex",
 ]

@@ -2,15 +2,18 @@
 
 A connection command works on the storefront's own source files — its public
 configuration, its secret overlay and its credential — at paths the operator
-names, never on a running container's read-only mounts. Before anything is asked
-of the connection service, each input is checked where the command runs: a public
-configuration it cannot read or parse, an overlay or the directory beside it it
-cannot write (a missing overlay is fine while its directory is writable, since the
-installation creates it), a credential it cannot read, any path-valued setting
-the run reads that names no readable file here, and another operation on the
-overlay not yet ended — its backup or its state record still beside the overlay —
-are each refused, all named at once, so no approval is asked for what could not be
-installed or checked. The check changes nothing.
+names, never on a running container's read-only mounts. Before anything is
+asked of the connection service, each input is checked where the command runs:
+a public configuration it cannot read or parse, an overlay or the directory
+beside it it cannot write (a missing overlay is fine while its directory is
+writable, since the installation creates it), a directory beside it that
+another user owns or that its group or others can write, since the client key
+and device code are kept there, a configuration and an overlay that are one
+file, a credential it cannot read, any path-valued setting the run reads that
+names no readable file here, and another operation on the overlay not yet ended
+— its backup or its state record still beside the overlay — are each refused,
+all named at once, so no approval is asked for what could not be installed or
+checked. The check changes nothing.
 """
 
 from __future__ import annotations
@@ -88,6 +91,14 @@ def _writable_overlay(path: Path, problems: list[str]) -> None:
             f"the secret overlay's directory {directory} is not writable, and the "
             "overlay's backup, the state record and the client key are kept there"
         )
+    # The identity kit's rule for the directory of a secret file, which the
+    # client key's creation applies: held here so it is refused before approval.
+    held = directory.stat()
+    if held.st_uid != os.getuid() or stat.S_IMODE(held.st_mode) & 0o022:
+        problems.append(
+            f"the secret overlay's directory {directory} must be owned by the user "
+            "running the command and deny group and other writes"
+        )
     try:
         status = path.lstat()
     except FileNotFoundError:
@@ -98,6 +109,20 @@ def _writable_overlay(path: Path, problems: list[str]) -> None:
         problems.append(f"the secret overlay {path} is not a regular file")
     elif not os.access(path, os.R_OK | os.W_OK):
         problems.append(f"the secret overlay {path} is not readable and writable")
+
+
+def _same_file(config: Path, secrets_file: Path, problems: list[str]) -> None:
+    """A public configuration that is the overlay, by any path or link to it,
+    would take the connection's secrets."""
+    try:
+        same = config.samefile(secrets_file)
+    except OSError:
+        return
+    if same:
+        problems.append(
+            f"the configuration {config} and the secret overlay {secrets_file} are one "
+            "file: name the public configuration and the overlay separately"
+        )
 
 
 def _open_operations(
@@ -141,6 +166,7 @@ def check_connection_inputs(
     problems: list[str] = []
     public = _public_configuration(config, problems)
     _writable_overlay(secrets_file, problems)
+    _same_file(config, secrets_file, problems)
     _open_operations(secrets_file, resuming, problems)
     if not _readable_file(credential):
         problems.append(f"the storefront's credential {credential} is not a readable file")

@@ -439,8 +439,8 @@ document declaring them before it starts.
 ## 5. Bring it up
 
 `compose/seller.yml` bundles the storefront and provisioning services. It needs
-five operator-provided files: `config.seller.toml`; the SSH private key and host
-definitions document from the previous section, which it mounts into the
+six operator-provided files: `config.seller.toml`; the secret overlay described
+below; the SSH private key and host definitions document from the previous section, which it mounts into the
 provisioning service and names with `PROVISIONING_HOST_DEFINITIONS_PATH`; and the
 two signing credential files, each holding only its credential (unpadded base64url
 for `ed25519`, hexadecimal for `eip191`), which it mounts read-only where
@@ -448,11 +448,34 @@ for `ed25519`, hexadecimal for `eip191`), which it mounts read-only where
 missing, holds another principal's credential, or when `ARKHAI_IDENTITY_CREDENTIAL`
 is set in its environment. The stack also takes the public principals the
 provisioning service pins: its own, the storefront's (the `[identity.principal]`
-of `config.seller.toml`), and its administrator's. Pass absolute paths via env to
-avoid docker compose's relative-path-resolves-from-the-compose-file gotcha:
+of `config.seller.toml`), and its administrator's.
+
+The secret overlay holds the storefront's own secrets: registry write keys,
+wallet key, payments and dispute credentials. Keep it in a directory of its own,
+`seller-secrets/`, which Git ignores, copied from the committed example:
+
+```bash
+mkdir -m 700 seller-secrets
+cp storefront.secrets.toml.example seller-secrets/storefront.secrets.toml
+chmod 600 seller-secrets/storefront.secrets.toml
+# Uncomment and fill what your config.seller.toml uses, then hand the directory
+# to the storefront's container user, uid 1000 (skip this if you are uid 1000):
+sudo chown -R 1000:1000 seller-secrets
+```
+
+The directory stays owned by uid 1000 at mode 0700, writable by no group or
+other account, and holds nothing but the overlay and what is kept beside it. The
+stack mounts the overlay read-only and refuses to start when `SELLER_SECRETS_FILE`
+is unset or names no file. After editing the overlay, restart
+`seller-storefront`. `compose/seller.yml`'s header shows how a command that writes
+the overlay mounts the directory.
+
+Pass absolute paths via env to avoid docker compose's
+relative-path-resolves-from-the-compose-file gotcha:
 
 ```bash
 SELLER_CONFIG_PATH="$PWD/config.seller.toml" \
+SELLER_SECRETS_FILE="$PWD/seller-secrets/storefront.secrets.toml" \
 SELLER_SSH_PRIVKEY="$PWD/keys/id_ed25519" \
 SELLER_HOST_DEFINITIONS="$PWD/host-definitions.yaml" \
 SELLER_IDENTITY_CREDENTIAL_FILE="$PWD/keys/storefront.credential" \

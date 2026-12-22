@@ -13,6 +13,7 @@ from market_config import (
     StaleConfigurationError,
     atomic_write_with_backup,
     guarded_remove,
+    recover_guarded_removal,
 )
 
 ORIGINAL = b'[registry.auth]\n"https://registry.example" = "rk_original"\n'
@@ -192,3 +193,114 @@ def test_a_missing_file_raises_and_leaves_nothing(tmp_path: Path) -> None:
         guarded_remove(tmp_path / "storefront.secrets.toml", written_sha256=_digest(ORIGINAL))
 
     assert list(tmp_path.iterdir()) == []
+
+
+class _Stopped(BaseException):
+    """The process stopping: nothing after the point it is raised runs."""
+
+
+def _stopped_removal(path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A guarded removal of ``path`` stopped just after its rename; returns the
+    held file."""
+    held: list[Path] = []
+
+    def rename_then_stop(source: Path, destination: Path) -> None:
+        os.rename(source, destination)
+        held.append(destination)
+        raise _Stopped
+
+    # The stop leaves the holding directory, which the removal's own handling of
+    # a failed rename would remove.
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "rmdir", lambda self: None)
+        with pytest.raises(_Stopped):
+            guarded_remove(path, written_sha256=_digest(ORIGINAL), rename=rename_then_stop)
+    return held[0]
+
+
+def test_a_removal_stopped_after_its_rename_is_finished(tmp_path: Path, monkeypatch) -> None:
+    path = _overlay(tmp_path)
+    _stopped_removal(path, monkeypatch)
+
+    result = recover_guarded_removal(path, written_sha256=_digest(ORIGINAL))
+
+    assert result == GuardedRemoval(removed=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_edited_file_a_stopped_removal_holds_is_put_back(tmp_path: Path, monkeypatch) -> None:
+    path = _overlay(tmp_path, content=ORIGINAL + b"# the seller's edit\n")
+    _stopped_removal(path, monkeypatch)
+
+    result = recover_guarded_removal(path, written_sha256=_digest(ORIGINAL))
+
+    assert result == GuardedRemoval(removed=False, kept_at=path)
+    assert path.read_bytes() == ORIGINAL + b"# the seller's edit\n"
+    assert [item.name for item in tmp_path.iterdir()] == [path.name]
+
+
+def test_a_held_file_never_replaces_a_new_file_at_the_path(tmp_path: Path, monkeypatch) -> None:
+    path = _overlay(tmp_path, content=ORIGINAL + b"# edited\n")
+    held = _stopped_removal(path, monkeypatch)
+    path.write_bytes(b"# a new file the seller saved\n")
+
+    result = recover_guarded_removal(path, written_sha256=_digest(ORIGINAL))
+
+    assert result == GuardedRemoval(removed=False, kept_at=held)
+    assert path.read_bytes() == b"# a new file the seller saved\n"
+    assert held.read_bytes() == ORIGINAL + b"# edited\n"
+
+
+def test_two_changed_held_files_are_left_untouched(tmp_path: Path, monkeypatch) -> None:
+    held = []
+    for edit in (b"# first\n", b"# second\n"):
+        path = _overlay(tmp_path, content=ORIGINAL + edit)
+        held.append(_stopped_removal(path, monkeypatch))
+
+    result = recover_guarded_removal(path, written_sha256=_digest(ORIGINAL))
+
+    assert result is not None and result.removed is False and result.kept_at in held
+    assert not path.exists()
+    assert sorted(item.read_bytes() for item in held) == [
+        ORIGINAL + b"# first\n",
+        ORIGINAL + b"# second\n",
+    ]
+
+
+def test_only_this_files_private_holding_directories_are_looked_in(tmp_path: Path) -> None:
+    path = tmp_path / "storefront.secrets.toml"
+    empty = tmp_path / f".{path.name}.abc123.removing"
+    empty.mkdir(mode=0o700)
+    other = tmp_path / f".{path.name}.other.abc123.removing"
+    other.mkdir(mode=0o700)
+    (other / f"{path.name}.other").write_bytes(ORIGINAL)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    (elsewhere / path.name).write_bytes(ORIGINAL)
+    (tmp_path / f".{path.name}.linked.removing").symlink_to(elsewhere)
+
+    assert recover_guarded_removal(path, written_sha256=_digest(ORIGINAL)) is None
+
+    assert not empty.exists()
+    assert (other / f"{path.name}.other").exists()
+    assert (elsewhere / path.name).exists() and not path.exists()
+
+
+def test_a_backup_is_never_seen_partly_written(tmp_path: Path, monkeypatch) -> None:
+    path = _overlay(tmp_path)
+    chosen = tmp_path / "storefront.secrets.toml.sc_01.bak"
+    present: list[bool] = []
+    fsync = os.fsync
+
+    def observing(fd: int) -> None:
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            present.append(chosen.exists())
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", observing)
+
+    _replace(path, backup_path=chosen)
+
+    # Both files' bytes were synced before the backup's name existed.
+    assert present == [False, False]
+    assert chosen.read_bytes() == ORIGINAL

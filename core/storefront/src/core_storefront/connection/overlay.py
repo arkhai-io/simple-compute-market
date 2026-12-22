@@ -58,11 +58,13 @@ class OverlaySnapshot:
 @dataclass(frozen=True, slots=True)
 class OverlayWrite:
     """What an installation wrote: the digest of the overlay's new bytes, whether
-    it created the file, and the operation's backup, ``None`` for a created file."""
+    it created the file, and, ``None`` for a created file, the operation's backup
+    and the digest of the bytes replaced."""
 
     written_sha256: str
     created: bool
     backup: Path | None
+    original_sha256: str | None
 
     def recorded(self) -> OverlayWritten:
         """The write as the state record keeps it."""
@@ -70,6 +72,7 @@ class OverlayWrite:
             written_sha256=self.written_sha256,
             created=self.created,
             backup=None if self.backup is None else str(self.backup),
+            original_sha256=self.original_sha256,
         )
 
 
@@ -184,11 +187,12 @@ def _create_overlay(path: Path, content: bytes) -> None:
 def intended_write(snapshot: OverlaySnapshot, candidate: bytes, connection: str) -> OverlayWrite:
     """The write ``candidate`` makes over ``snapshot``, before it is made, so the
     state record can keep it ahead of the write."""
-    created = snapshot.content is None
+    original = snapshot.content
     return OverlayWrite(
         written_sha256=content_sha256(candidate),
-        created=created,
-        backup=None if created else backup_path(snapshot.path, connection),
+        created=original is None,
+        backup=None if original is None else backup_path(snapshot.path, connection),
+        original_sha256=None if original is None else content_sha256(original),
     )
 
 

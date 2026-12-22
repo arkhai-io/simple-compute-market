@@ -9,7 +9,8 @@ registry run with it requiring write keys and with it not, since the check
 judges the key either way: a write key granted; an unknown, a revoked and a read
 key each refused definitively, by the code the registry states; and the
 registry's admission refusing the request itself — a signature that does not
-verify (401) and a role the route does not admit (403) — each reported failed
+verify, a request that reaches the registry long after it was signed (401) and a
+role the route does not admit (403) — each reported failed
 and not definitive, saying nothing about the key. The check route not served,
 as by a registry older than it, runs once, since that registry reads no
 write-key mode: the same admission core over the listing validation route
@@ -27,8 +28,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
+import injected_time
 import pytest
 from fastapi import FastAPI
+from injected_time import InjectedTime
 from market_authenticated_requests import Unauthenticated, install
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
 from market_identity import Ed25519Signer, TrustedIdentitySet
@@ -96,6 +99,25 @@ class _ForgedSignature(httpx.BaseTransport):
         signature[0] ^= 0xFF
         request.headers["Signature"] = f"{label}=:{base64.b64encode(bytes(signature)).decode()}:"
         return self.served.handle_request(request)
+
+
+class _Delayed(httpx.BaseTransport):
+    """Delivers each request to ``served`` an hour after it was signed, by the
+    one time source both read."""
+
+    def __init__(self, served: _Served) -> None:
+        self.served = served
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        injected_time.install(InjectedTime(start=injected_time.now() + 3600))
+        return self.served.handle_request(request)
+
+
+@pytest.fixture
+def restored_time() -> Iterator[None]:
+    before = injected_time.installed()
+    yield
+    injected_time.install(before)
 
 
 @pytest.fixture
@@ -208,6 +230,19 @@ def test_a_request_whose_signature_does_not_verify_is_refused_saying_nothing_of_
     assert (result.status, result.code, result.definitive) == ("failed", REFUSED, False)
     (entry,) = result.registries
     assert "HTTP 401" in entry.action and URL in entry.action and URL in result.action
+    assert key not in json.dumps(result.to_json()) and key not in repr(result)
+
+
+def test_a_request_outside_the_registrys_clock_window_is_refused_saying_nothing_of_the_key(
+    registry, restored_time
+):
+    key, _ = _mint(registry, "write")
+
+    result = _check(_Delayed(registry), key)
+
+    assert (result.status, result.code, result.definitive) == ("failed", REFUSED, False)
+    (entry,) = result.registries
+    assert "HTTP 401" in entry.action and URL in entry.action
     assert key not in json.dumps(result.to_json()) and key not in repr(result)
 
 

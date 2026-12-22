@@ -15,6 +15,18 @@ scm-clean-room-transfer/
 # storefront.secrets.toml.example and filled with the seller's own credentials;
 # compose/seller.yml mounts it through SELLER_SECRETS_FILE.
 /storefront.secrets.toml
+# The seller-private directory that holds the overlay and what a command writing
+# it keeps beside it: an operation's backup, state record, client key and device
+# code, and a file or directory a stopped write left behind. None is ever
+# committed, wherever the overlay is kept.
+/seller-secrets/
+*.connection.json
+*.connection-client-key
+*.connection-device-code
+*.toml.*.bak
+*.secrets.toml.bak
+.*.tmp
+.*.removing/
 
 # Legacy local rehearsal params (private keys, RPC URLs, etc.).
 .rehearsal-params.local.md

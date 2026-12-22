@@ -1,12 +1,13 @@
 """The endpoint check: whether the storefront answers its health check at the URL
 its configuration names.
 
-The storefront's CLI reads the health check through its own storefront client;
-this operation knows only how the reading ends and the health response's shape,
-a ``status`` string and a ``checks`` mapping. An answer the client refuses as an
-error, or one that is not JSON or not of that shape, is a service error, and no
-answer is the endpoint unreachable. The URL
-is the storefront's public base URL; nothing else of the answer is reported.
+The storefront's CLI reads the health check's body as it was answered, through its
+own storefront client; this operation knows only how the reading ends and the
+health response's shape, a ``status`` string and a ``checks`` mapping, both
+stated by the answer itself. An answer the client refuses as an error, or one that
+is not JSON or not of that shape, is a service error, and no answer is the
+endpoint unreachable. The URL is the storefront's public base URL; nothing else
+of the answer is reported.
 """
 
 from __future__ import annotations
@@ -18,9 +19,8 @@ import httpx
 from core_storefront.connection.checks import SERVICE_ERROR, UNREACHABLE, CheckOperation, CheckResult
 
 
-#: What a health reading raises parsing an answer that is not JSON, or not a
-#: JSON object of the health response's fields.
-_UNREADABLE_ANSWER = (ValueError, TypeError, AttributeError)
+#: What a health reading raises parsing an answer that is not JSON.
+_UNREADABLE_ANSWER = (ValueError,)
 
 
 def endpoint_check(
@@ -30,8 +30,9 @@ def endpoint_check(
     errors: tuple[type[Exception], ...],
 ) -> CheckOperation:
     """The ``endpoint`` check of the storefront at ``url``, run by ``read_health``,
-    which returns the health response read, and raises one of ``errors`` for an
-    answer that is an error, or an ``httpx.TransportError`` where none came."""
+    which returns the health response's body as answered, and raises one of
+    ``errors`` for an answer that is an error, or an ``httpx.TransportError``
+    where none came."""
 
     def run() -> CheckResult:
         try:
@@ -50,8 +51,10 @@ def endpoint_check(
             )
         except _UNREADABLE_ANSWER:
             return _unreadable(url)
-        if not isinstance(getattr(health, "status", None), str) or not isinstance(
-            getattr(health, "checks", None), Mapping
+        if not (
+            isinstance(health, Mapping)
+            and isinstance(health.get("status"), str)
+            and isinstance(health.get("checks"), Mapping)
         ):
             return _unreadable(url)
         return CheckResult.ok("endpoint")

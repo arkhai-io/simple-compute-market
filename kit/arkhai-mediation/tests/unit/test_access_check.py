@@ -22,6 +22,7 @@ from market_deal_lifecycle.terms import DisputeAuthority
 from market_arkhai_mediation.access_check import (
     authority_origin,
     check_configured_mediation_access,
+    check_each_mediation_access,
     check_mediation_access,
 )
 from market_arkhai_mediation.client import MediationClient, MediationCredential
@@ -32,6 +33,7 @@ from market_arkhai_mediation.models import Filing
 PAYEE_TOKEN = "fixture-payee"
 PAYER_TOKEN = "fixture-payer"
 TOKEN_ENV = "SELLER_MEDIATION_TOKEN"
+OTHER_ACCOUNT = "44444444-4444-4444-8444-444444444444"
 
 
 class Recording:
@@ -316,3 +318,30 @@ async def _file_as_payer(fake: MediationContractFake) -> None:
     async with payer:
         await payer.file(Filing.model_validate(fake.data["filing"]["request"]),
                          idempotency_key="access-check-filing")
+
+
+def test_each_credential_at_one_origin_is_checked_under_its_own_binding():
+    """Two authorities share an origin: each is read with its own key, and the
+    refused one is named by its binding's public fields, never its key."""
+    fake = MediationContractFake()
+    good = credential(fake)
+    refused = credential(
+        fake, account=OTHER_ACCOUNT, api_key=SecretStr("sentinel-refused-key"),
+    )
+    authority = Recording(fake)
+
+    outcomes = check_each_mediation_access([good, refused], transport=authority.transport())
+
+    assert [outcome.ok for outcome in outcomes] == [True, False]
+    failed = outcomes[1]
+    assert failed.step == "refused"
+    assert f"account {OTHER_ACCOUNT}" in failed.detail
+    assert f"record_key {fake.authority['record_key']}" in failed.detail
+    assert "sentinel-refused-key" not in failed.json_line()
+    assert [r.headers["Authorization"] for r in authority.requests] == [
+        f"Bearer {PAYEE_TOKEN}", "Bearer sentinel-refused-key",
+    ]
+
+
+def test_no_mediation_credential_gives_no_outcome():
+    assert check_each_mediation_access([]) == ()

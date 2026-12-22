@@ -30,7 +30,7 @@ a secret through a browser, ticket or prompt.
   administrator signing, reports the connection it loaded and every credential checks (D2).
   An acknowledgement whose reply was lost is resolved by its exact retry, never assumed
   failed (D8).
-- The registry gains a write-key check that writes nothing, so a registry write key is verified
+- The registry gains a write-key check that changes no registry state, so a registry write key is verified
   without writing (D3).
 - The Payments and Mediation credential is installed only against origins the signed
   seller-services document names (D5).
@@ -60,7 +60,7 @@ a secret through a browser, ticket or prompt.
 
 ### Modified Capabilities
 
-- `registry-discovery`: adds the write-key check that writes nothing.
+- `registry-discovery`: adds the write-key check that changes no registry state.
 - `settlement-configuration`: adds the payout-readiness blocker of a connected paid
   storefront, its kind by cause, the `payout-status-probe` loop both readiness and
   acceptance read, and the refusal of a paid deal's acceptance without a current `ready`
@@ -164,7 +164,7 @@ Provisional destinations, for planning and review to confirm:
   the seller quickstarts' credential sections.
 - D2: the two-phase acknowledgement and the status field, to the `seller-connection`
   specification and companion.
-- D3: the write-key check that writes nothing, to the `registry-discovery` specification and its
+- D3: the write-key check that changes no registry state, to the `registry-discovery` specification and its
   architecture's "Write admission".
 - D4: consuming the provider through its vendored fixture, to the `seller-connection`
   companion.

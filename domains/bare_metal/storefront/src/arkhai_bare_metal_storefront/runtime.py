@@ -13,6 +13,7 @@ from typing import Any
 import injected_time
 from arkhai_compute.end_classification import classify_terminal_settlement
 from core_storefront.auth import AuthError
+from core_storefront.connection.reporting import reported_connection
 from core_storefront.identity_authority import (
     IdentityAuthorityError,
     InactiveConfiguredPrincipal,
@@ -1100,7 +1101,14 @@ def build_runtime_from_configuration(
         default_max_duration_seconds=active.pricing.default_max_duration_seconds,
         default_available_until_utc=active.pricing.default_available_until_utc,
         payments_livemode=payments_livemode(settlement_config),
-        storefront_connection=active.storefrontconnection.connection,
+        storefront_connection=reported_connection(
+            active.storefrontconnection.installed,
+            {
+                "registry": {"auth": active.registry.auth},
+                "Settlement": active.settlement,
+                "DisputeCredential": active.disputecredential,
+            },
+        ),
         introduction_delivery=introduction_delivery,
         introduction_custody=introduction_custody,
         introduction_rekey_interval_seconds=active.introduction_custody.rekey_interval_seconds,

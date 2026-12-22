@@ -7,7 +7,7 @@ client's ``check_write_access``. Each case runs with the registry requiring writ
 keys and with it not, since the check judges the key either way. Each judged
 check's ``[WRITE]`` line is read from the log records ``core_registry.writes``
 emits, as pytest captures them, and each case reads every table but the replay
-store's before and after the check to show it wrote nothing. The check re-runs an
+store's before and after the check to show it wrote nothing else. The check re-runs an
 exact retry, so its double-dispatch case shows that an exact retry after the key's
 revocation writes nothing and is answered as a check is answered now. The
 administrator's key routes, which set a case up with a key, are reached through
@@ -26,11 +26,12 @@ from injected_time import InjectedTime
 from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
 from registry_client import ListingRequest, RegistryClient, RegistryClientError
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch
+from sqlalchemy import create_engine, text
 
 from core_registry.api.write_attribution import WRITES_LOGGER
 from core_registry.config import settings
 from core_registry.main import app
-from tests.integration.conftest import ED25519_SECRET, database_snapshot
+from tests.integration.conftest import ED25519_SECRET, REPLAY_TABLE, database_snapshot
 from tests.integration.test_write_admission import _mint, _revoke
 
 T = 1_794_822_300
@@ -93,6 +94,15 @@ def _client(registry_authority, *, api_key: str | None) -> RegistryClient:
     )
 
 
+def _replay_entries(url: str) -> int:
+    engine = create_engine(url)
+    try:
+        with engine.connect() as connection:
+            return connection.execute(text(f'SELECT count(*) FROM "{REPLAY_TABLE}"')).scalar_one()
+    finally:
+        engine.dispose()
+
+
 def _line(**fields) -> dict:
     """A check's ``[WRITE]`` line: every field, ``null`` where it does not apply."""
 
@@ -129,6 +139,7 @@ async def test_a_write_scoped_key_is_granted_naming_it_and_nothing_is_written(
     key, key_id = await _mint("write")
     snapshot = database_snapshot(registry_database)
     before = snapshot()
+    replay_before = _replay_entries(registry_database)
 
     async with _client(registry_authority, api_key=key) as client:
         checked = await client.check_write_access()
@@ -136,6 +147,8 @@ async def test_a_write_scoped_key_is_granted_naming_it_and_nothing_is_written(
     assert (checked.granted, checked.scope, checked.key_id) == (True, "write", key_id)
     assert checked.write_key_required is write_key_required
     assert snapshot() == before
+    # The one thing the check leaves: its signed request's replay entry.
+    assert _replay_entries(registry_database) == replay_before + 1
     assert writes() == [
         (
             "INFO",

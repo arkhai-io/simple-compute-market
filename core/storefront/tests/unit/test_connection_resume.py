@@ -215,8 +215,9 @@ def test_a_write_that_may_have_landed_and_been_edited_is_rolled_back_past_the_wi
     assert resume_step(_writing(created=True), now=AT_CLOSE, overlay_sha256="b" * 64) == Lapse(
         case="paid", roll_back=True
     )
+    # Absent, a created overlay may be held aside by a removal stopped part way.
     assert resume_step(_writing(created=True), now=AT_CLOSE, overlay_sha256=None) == Lapse(
-        case="paid", roll_back=False
+        case="paid", roll_back=True
     )
 
 

@@ -61,11 +61,12 @@ test-integration: ## Run integration tests (no real infrastructure required — 
 	uv run --find-links $(DIST_DIR) pytest tests/integration/ -v
 
 # Starts compose/seller.yml's storefront container from the image SELLER_STACK_IMAGE
-# names, a build of this checkout's storefront; outside `test`, since it needs Docker
-# and that image. Fails, rather than skips, without either, and when any test skips.
+# names, a build of this checkout's storefront: external-process integration tests,
+# which `test-integration` skips without Docker and that image. This gate fails,
+# rather than skips, without either, and when any test skips.
 test-seller-stack: ## Run the seller Compose stack's storefront tests against SELLER_STACK_IMAGE; fails if any skips
 	SELLER_STACK_REQUIRED=1 SELLER_STACK_IMAGE="$(SELLER_STACK_IMAGE)" \
-	uv run --find-links $(DIST_DIR) pytest tests/seller_stack/ -v -rs
+	uv run --find-links $(DIST_DIR) pytest tests/integration/seller_stack/ -v -rs
 
 deploy: deploy-storefront
 

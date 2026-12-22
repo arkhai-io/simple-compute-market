@@ -713,6 +713,11 @@ class StorefrontClient(_StorefrontClientBase):
         """GET /health"""
         return HealthResponse.from_dict(await self._get("/health"))
 
+    async def get_health_body(self) -> Any:
+        """GET /health, its JSON as answered, with no field filled in: what tells
+        a storefront's health response from another service's answer."""
+        return await self._get("/health")
+
     def _system_status_role(self) -> str:
         """Role to assert for system status, which two callers may read.
 
@@ -2065,6 +2070,11 @@ class SyncStorefrontClient(_StorefrontClientBase):
     def get_health(self) -> HealthResponse:
         """GET /health"""
         return HealthResponse.from_dict(self._get("/health"))
+
+    def get_health_body(self) -> Any:
+        """GET /health, its JSON as answered, with no field filled in: what tells
+        a storefront's health response from another service's answer."""
+        return self._get("/health")
 
     def _system_status_role(self) -> str:
         """Role to assert for system status, which two callers may read.

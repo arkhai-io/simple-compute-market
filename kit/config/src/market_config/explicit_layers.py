@@ -18,9 +18,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from dynaconf import Dynaconf
-from dynaconf.loaders import env_loader, toml_loader
+from dynaconf.loaders import env_loader
+from dynaconf.loaders.base import BaseLoader
+from dynaconf.vendor import tomllib
 
 from .config_loader import storefront_config_files
+
+
+#: What the settings' history names an overlay held in memory as its source.
+HELD_OVERLAY_SOURCE = "secret overlay (in memory)"
 
 
 class StorefrontLayerError(ValueError):
@@ -45,6 +51,33 @@ def _named_file(path: Path) -> str:
     if not resolved.is_file() or not os.access(resolved, os.R_OK):
         raise StorefrontLayerError(f"configuration layer {resolved} is not a readable file")
     return str(resolved)
+
+
+class _HeldOverlayLoader(BaseLoader):
+    """Dynaconf's TOML loading of text, its source named by a fixed label:
+    Dynaconf otherwise names a text's source by the text itself, which holds the
+    overlay's secrets."""
+
+    def get_source_data(self, files):
+        (text,) = files
+        content = self.string_reader(text)
+        return {HELD_OVERLAY_SOURCE: content} if content else {}
+
+
+def _load_held_overlay(settings: Dynaconf, overlay: bytes) -> None:
+    """Merge ``overlay`` into ``settings`` as an included TOML file is merged,
+    leaving none of its text or values in the settings' history."""
+    _HeldOverlayLoader(
+        obj=settings,
+        env=settings.current_env,
+        identifier="toml",
+        extensions=(".toml",),
+        file_reader=tomllib.load,
+        string_reader=tomllib.loads,
+    ).load(filename=[overlay.decode("utf-8")], silent=False)
+    history = settings.loaded_by_loaders
+    for source in [key for key in history if key.identifier == HELD_OVERLAY_SOURCE]:
+        history[source] = {}
 
 
 def storefront_settings(
@@ -79,17 +112,9 @@ def storefront_settings(
         merge_enabled=True,
     )
     if layers is not None and isinstance(layers.overlay, bytes):
-        # An overlay held in memory goes through the loader an included file
-        # does, as text, then the environment is loaded again, as Dynaconf
+        # The environment is loaded again after the held overlay, as Dynaconf
         # loads it again after its includes, so it stays the last layer.
-        # Text ending in a newline is never read as a file name.
-        text = layers.overlay.decode("utf-8")
-        toml_loader.load(
-            settings,
-            env=settings.current_env,
-            silent=False,
-            filename=text if text.endswith("\n") else text + "\n",
-        )
+        _load_held_overlay(settings, layers.overlay)
         env_loader.load(settings, settings.current_env, silent=True)
     return settings
 

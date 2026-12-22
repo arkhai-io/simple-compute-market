@@ -11,7 +11,9 @@ before the key is judged, and says nothing about the key. A registry that does n
 the check answers it as an unknown route, 404 or 405, and its key is reported
 installed but not verified, naming the registry: nothing is known of the key
 there. Every other failure — a server error, throttling, an answer that fails its
-signature, or no answer — is an unknown, which says nothing about the key.
+signature, or no answer — is an unknown, which says nothing about the key. So is
+a success that does not state a granted write key: the check passes only on an
+answer whose ``granted`` is true and whose ``scope`` is ``write``.
 
 The registry is named by the URL the configuration names it by; the key is never
 reported, nor any text of the registry's answer.
@@ -127,7 +129,19 @@ def classify_write_access(
             f"the registry at {registry} did not answer: check that it is reachable "
             "and run the check again",
         )
+    except (KeyError, TypeError, ValueError):
+        return _no_grant(registry)
+    if answer.granted is not True or answer.scope != "write":
+        return _no_grant(registry)
     return RegistryCheck(registry, "ok", OK, write_key_required=answer.write_key_required)
+
+
+def _no_grant(registry: str) -> RegistryCheck:
+    return RegistryCheck(
+        registry, "failed", SERVICE_ERROR,
+        f"the registry at {registry} answered the check without stating a granted "
+        "write key, which does not judge the key: run the check again",
+    )
 
 
 def check_registry_write(

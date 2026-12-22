@@ -51,14 +51,16 @@ from core_storefront.connection.registry_write import (
     check_registry_write,
     seller_registry_clients,
 )
-from market_arkhai_mediation.access_check import check_configured_mediation_access
+from market_arkhai_mediation.access_check import (
+    check_configured_mediation_access,
+    check_each_mediation_access,
+)
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
 from market_deal_lifecycle.configuration import DisputeCredential, dispute_config
 from pydantic import ValidationError
 from storefront_client import StorefrontClientError, SyncStorefrontClient
-from storefront_client.models import HealthResponse
 
 from .cli_administrator import administrator_app, status
 from .cli_common import resolve_storefront_url
@@ -301,8 +303,8 @@ def _payments_check(account: str | None) -> CheckOperation:
 
 
 def _mediation_check() -> CheckResult:
-    """The Mediation access check at each origin an ``arkhai.mediation.v1``
-    dispute credential names."""
+    """The Mediation access check of each ``arkhai.mediation.v1`` dispute
+    credential."""
     try:
         credentials = dispute_credentials()
     except ValueError:
@@ -310,30 +312,15 @@ def _mediation_check() -> CheckResult:
             "mediation", CONFIGURATION,
             "the storefront's [[DisputeCredential]] entries cannot be read: correct them",
         )
-    origins = list(
-        dict.fromkeys(
-            credential.origin
-            for credential in credentials
-            if credential.interface == MEDIATION_INTERFACE
-        )
-    )
-    if not origins:
+    outcomes = check_each_mediation_access(credentials, transport=mediation_transport())
+    if not outcomes:
         return CheckResult.failed(
             "mediation", CONFIGURATION,
             f"no {MEDIATION_INTERFACE} [[DisputeCredential]] is configured: configure the "
             "credential of the storefront's dispute authority",
         )
     return combined_result(
-        "mediation",
-        [
-            access_result(
-                "mediation",
-                check_configured_mediation_access(
-                    lambda: credentials, origin, transport=mediation_transport()
-                ),
-            )
-            for origin in origins
-        ],
+        "mediation", [access_result("mediation", outcome) for outcome in outcomes]
     )
 
 
@@ -398,9 +385,9 @@ def _registry_write_check() -> CheckResult:
 
 
 def _endpoint_check(url: str) -> CheckOperation:
-    def read_health() -> HealthResponse:
+    def read_health() -> Any:
         with SyncStorefrontClient(url, transport=storefront_transport()) as client:
-            return client.get_health()
+            return client.get_health_body()
 
     return endpoint_check(url, read_health, errors=(StorefrontClientError,))
 

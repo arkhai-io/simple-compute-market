@@ -129,6 +129,10 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   `check_configured_mediation_access` takes a reader of the role's credentials
   and reports one that raises `ValueError` as the `configuration` step. A
   malformed origin raises `ValueError` from either.
+- `access_check.check_each_mediation_access(credentials)` checks each
+  `arkhai.mediation.v1` credential on its own, under its binding, and names a
+  failed one by account and record key. It returns nothing when the role
+  configures none.
 - The installed `contract` APIs expose exact schema/vector bytes, publication
   status and hashes. `models` exposes generated transport models. `claims` signs
   and verifies the published frame under both marketplace identity schemes;

@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import os
+import re
 import stat
 import tempfile
 from collections.abc import Callable, Mapping, MutableMapping
@@ -787,20 +788,6 @@ def _fsync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-def _create_file(path: Path, content: bytes, mode: int) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, mode)
-    try:
-        os.fchmod(fd, mode)
-        _write_all(fd, content)
-        os.fsync(fd)
-    except BaseException:
-        os.close(fd)
-        path.unlink(missing_ok=True)
-        raise
-    os.close(fd)
-
-
 def _write_temp(directory: Path, name: str, content: bytes, mode: int) -> Path:
     fd, raw_path = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=directory)
     path = Path(raw_path)
@@ -814,6 +801,17 @@ def _write_temp(directory: Path, name: str, content: bytes, mode: int) -> Path:
         raise
     os.close(fd)
     return path
+
+
+def _create_file(path: Path, content: bytes, mode: int) -> None:
+    """Create ``path`` whole, refusing one that exists: its bytes are staged in a
+    private file beside it and linked into place, so the path holds all of them
+    or does not exist, whenever the process stops."""
+    staged = _write_temp(path.parent, path.name, content, mode)
+    try:
+        os.link(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def _source_is_unchanged(
@@ -981,6 +979,69 @@ def _restore_held(held: Path, path: Path) -> Path:
     held.parent.rmdir()
     _fsync_directory(path.parent)
     return path
+
+
+def _holding_directories(path: Path) -> list[Path]:
+    """Each holding directory a guarded removal of ``path`` may have left: named
+    as the removal names them, a real directory, the caller's, and private."""
+    named = re.compile(rf"\.{re.escape(path.name)}\.[A-Za-z0-9_]+\.removing")
+    found = []
+    for entry in sorted(path.parent.iterdir()):
+        if named.fullmatch(entry.name) is None:
+            continue
+        status = entry.lstat()
+        if (
+            stat.S_ISDIR(status.st_mode)
+            and status.st_uid == os.geteuid()
+            and stat.S_IMODE(status.st_mode) & 0o077 == 0
+        ):
+            found.append(entry)
+    return found
+
+
+def _holds_written(held: Path, written_sha256: str) -> bool:
+    """Whether ``held`` is a regular file holding the bytes of that digest."""
+    return (
+        stat.S_ISREG(held.lstat().st_mode)
+        and hashlib.sha256(held.read_bytes()).hexdigest() == written_sha256
+    )
+
+
+def recover_guarded_removal(path: Path, *, written_sha256: str) -> GuardedRemoval | None:
+    """Finish a guarded removal of ``path`` that was stopped part way.
+
+    A removal stopped after its rename leaves the file in a private holding
+    directory beside the path. It is judged as ``guarded_remove`` judges it: the
+    written bytes are deleted; anything else is linked back to the path, which
+    replaces nothing there. An empty holding directory is removed. Returns what
+    was done with the files found, or ``None`` when no holding directory held
+    one. Where the directories cannot be judged safely — one holds something
+    other than the removed file, or more than one holds a changed file — nothing
+    in them is restored or deleted, and ``kept_at`` names the first such place.
+    """
+
+    written: list[Path] = []
+    changed: list[Path] = []
+    unknown: list[Path] = []
+    for holding in _holding_directories(path):
+        entries = list(holding.iterdir())
+        if not entries:
+            holding.rmdir()
+        elif [entry.name for entry in entries] != [path.name]:
+            unknown.append(holding)
+        elif _holds_written(entries[0], written_sha256):
+            written.append(entries[0])
+        else:
+            changed.append(entries[0])
+    if unknown or len(changed) > 1:
+        return GuardedRemoval(removed=False, kept_at=(unknown or changed)[0])
+    for held in written:
+        held.unlink()
+        held.parent.rmdir()
+    _fsync_directory(path.parent)
+    if changed:
+        return GuardedRemoval(removed=False, kept_at=_restore_held(changed[0], path))
+    return GuardedRemoval(removed=True) if written else None
 
 
 def migrate_settlement_config(

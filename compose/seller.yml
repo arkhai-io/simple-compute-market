@@ -30,14 +30,28 @@
 #                              /var/run/secrets/arkhai/provisioning-identity/credential,
 #                              which the seller profile's identity.credential_file
 #                              names.
-#   ./storefront.secrets.toml — the storefront's secret overlay: its registry
+#   ./seller-secrets/storefront.secrets.toml
+#                            — the storefront's secret overlay: its registry
 #                              write keys, wallet key, payments and dispute
 #                              credentials. Copy storefront.secrets.toml.example,
 #                              which holds no value, and fill what your
-#                              config.seller.toml uses; Git ignores the copy.
-#                              Mounted read-only at
+#                              config.seller.toml uses; Git ignores the
+#                              directory. Mounted read-only at
 #                              /etc/arkhai/storefront.secrets.toml, which the
 #                              storefront layers over config.seller.toml.
+#
+# seller-secrets/ is private to the seller: owned by uid 1000, the images'
+# appuser, at mode 0700, writable by no group or other account, and holding only
+# the overlay and what is kept beside it. The running service mounts the overlay
+# file alone, read-only. A command that writes the overlay runs as a one-off
+# container that mounts the directory writable, and names the overlay
+# /secrets/storefront.secrets.toml, so its atomic replacement, the backup and
+# state record it keeps beside the overlay, and its key files stay on the host:
+#   docker compose -f compose/seller.yml run --rm \
+#     -v "$PWD/seller-secrets:/secrets" seller-storefront <command>
+# with the variables below set as for `up`. A replaced overlay is a new file, so
+# the running storefront reads it once restarted:
+#   docker compose -f compose/seller.yml restart seller-storefront
 #
 # Required images (run `make build-seller` from the repo root):
 #   arkhai:storefront

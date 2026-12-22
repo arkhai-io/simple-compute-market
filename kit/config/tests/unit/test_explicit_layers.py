@@ -11,7 +11,9 @@ import os
 from pathlib import Path
 
 import pytest
+from dynaconf.utils.inspect import get_history
 from market_config.explicit_layers import (
+    HELD_OVERLAY_SOURCE,
     StorefrontLayerError,
     StorefrontLayers,
     storefront_settings,
@@ -63,6 +65,36 @@ def test_an_overlay_held_in_memory_wins_over_the_public_layers(defaults, tmp_pat
         "settings.toml",
         "storefront.toml",
     ]
+
+
+def test_an_overlay_held_in_memory_merges_as_the_same_overlay_in_a_file(defaults, tmp_path):
+    content = (
+        b'agent_id = "overlay"\npolicies = ["overlay"]\n'
+        b'Settlement.arkhai_payments.api_key = "dotted"\n\n'
+        b'[registry.auth]\n"https://registry.example.test" = "rk_overlay"\n\n'
+        b'[[DisputeCredential]]\nlabel = "overlay"\n'
+    )
+    path = tmp_path / "storefront.secrets.toml"
+    path.write_bytes(content)
+    public = (_public(tmp_path),)
+    keys = ("agent_id", "policies", "Settlement", "registry", "DisputeCredential")
+
+    held = _settings(defaults, StorefrontLayers(public=public, overlay=content))
+    filed = _settings(defaults, StorefrontLayers(public=public, overlay=path))
+
+    assert {key: held.get(key) for key in keys} == {key: filed.get(key) for key in keys}
+
+
+def test_an_overlay_held_in_memory_leaves_no_text_or_value_in_the_history(defaults, tmp_path):
+    content = b'[registry.auth]\n"https://registry.example.test" = "rk_sentinel_never_recorded"\n'
+
+    settings = _settings(
+        defaults, StorefrontLayers(public=(_public(tmp_path),), overlay=content)
+    )
+
+    history = get_history(settings)
+    assert HELD_OVERLAY_SOURCE in {entry["identifier"] for entry in history}
+    assert "rk_sentinel_never_recorded" not in repr(history)
 
 
 @pytest.mark.parametrize("overlay_form", ["in memory", "file"])

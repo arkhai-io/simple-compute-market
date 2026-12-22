@@ -14,6 +14,14 @@ configuration lists, names the connection the overlay's
 storefront only through the mounted overlay. A ``SELLER_SECRETS_FILE`` naming no
 file refuses the start and creates nothing at that path.
 
+The seller-private directory a command writes in is proven as the stack's header
+documents it: the directory is owned by the image's user at mode 0700, and a
+one-off ``run`` of the service mounts it writable and writes the overlay, the
+operation's backup and its state record through the library's own write
+functions. All three persist on the host, and the running storefront reads the
+replaced overlay once restarted. A container running as root hands the directory
+to the image's user and back, as the seller's ``sudo chown`` does.
+
 A test override replaces only the image, and what a test host cannot give the
 stack: the published port, bound to a loopback port Compose chooses, and the
 optional ZeroTier device and capabilities, which the entrypoint does without. It
@@ -41,7 +49,7 @@ from tests.credential_files import credential_file
 
 pytestmark = pytest.mark.asyncio
 
-REPO_ROOT = Path(__file__).resolve().parents[5]
+REPO_ROOT = Path(__file__).resolve().parents[6]
 STACK = REPO_ROOT / "compose/seller.yml"
 SERVICE = "seller-storefront"
 #: Inside the container nothing listens on the discard port, so every
@@ -248,6 +256,123 @@ async def test_the_stack_storefront_reports_the_connection_its_mounted_overlay_i
         stack.down()
 
     assert status.storefront_connection == connection
+
+
+#: The image's appuser, which owns the seller-private directory.
+_APPUSER = 1000
+
+#: Runs inside a one-off container of the service: the library's input check, its
+#: overlay write with the operation's backup, and its state record, over the
+#: directory mounted at /secrets.
+_WRITE = """
+import sys
+from pathlib import Path
+
+from core_storefront.connection.inputs import check_connection_inputs
+from core_storefront.connection.overlay import (
+    merge_connection_values, read_overlay, write_overlay,
+)
+from core_storefront.connection.settings import ConnectionValues
+from core_storefront.connection.state import (
+    ConnectionState, create_state_record, state_record_path,
+)
+
+connection, registry, key = sys.argv[1:]
+overlay = Path("/secrets/storefront.secrets.toml")
+check_connection_inputs(
+    config=Path("/etc/arkhai/storefront.toml"),
+    secrets_file=overlay,
+    credential=Path("/var/run/secrets/arkhai/storefront-identity/credential"),
+)
+values = ConnectionValues(
+    connection=connection, case="introductions", registry_keys={registry: key}
+)
+snapshot = read_overlay(overlay)
+write_overlay(
+    snapshot, merge_connection_values(snapshot.content, values, overlay), connection
+)
+create_state_record(
+    state_record_path(overlay),
+    ConnectionState(
+        connection=connection,
+        service_origin="https://connect.example.test",
+        environment="prod",
+        case="introductions",
+        registries=("arkhai",),
+        phase="started",
+    ),
+)
+"""
+
+
+def _as_root(image: str, directory: Path, *command: str) -> str:
+    """``command`` run as root over ``directory``, mounted at /private."""
+    result = subprocess.run(
+        [
+            "docker", "run", "--rm", "--user", "0:0", "--entrypoint", command[0],
+            "-v", f"{directory}:/private", image, *command[1:],
+        ],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+async def _reported_connection(stack: _Stack) -> str | None:
+    async with stack.admin_client() as admin:
+        await _answering(stack, admin)
+        return (await admin.get_system_status()).storefront_connection
+
+
+async def test_a_one_off_run_writes_the_private_directory_and_a_restart_reads_it(
+    tmp_path, seller_stack_image
+):
+    installed, replacement = f"sc_{secrets.token_hex(8)}", f"sc_{secrets.token_hex(8)}"
+    private = tmp_path / "seller-secrets"
+    private.mkdir(mode=0o700)
+    overlay = private / "storefront.secrets.toml"
+    original = _overlay(installed)
+    overlay.write_text(original, encoding="utf-8")
+    overlay.chmod(0o600)
+    stack = _Stack(tmp_path, image=seller_stack_image, secrets_file=overlay)
+    host_owner = f"{os.getuid()}:{os.getgid()}"
+    try:
+        _as_root(seller_stack_image, private, "chown", "-R", f"{_APPUSER}:{_APPUSER}", "/private")
+        started = stack.up()
+        assert started.returncode == 0, started.stderr
+        assert await _reported_connection(stack) == installed
+
+        written = stack.compose(
+            "run", "--rm", "--no-deps", "-T", "-v", f"{private}:/secrets",
+            "--entrypoint", "python", SERVICE,
+            "-c", _WRITE, replacement, _REFUSED, secrets.token_hex(16),
+        )
+        assert written.returncode == 0, written.stderr
+
+        kept = _as_root(
+            seller_stack_image, private, "stat", "-c", "%n %u %a",
+            "/private",
+            "/private/storefront.secrets.toml",
+            f"/private/storefront.secrets.toml.{replacement}.bak",
+            "/private/storefront.secrets.toml.connection.json",
+        )
+        assert kept.splitlines() == [
+            f"/private {_APPUSER} 700",
+            f"/private/storefront.secrets.toml {_APPUSER} 600",
+            f"/private/storefront.secrets.toml.{replacement}.bak {_APPUSER} 600",
+            f"/private/storefront.secrets.toml.connection.json {_APPUSER} 600",
+        ]
+        assert _as_root(
+            seller_stack_image, private,
+            "cat", f"/private/storefront.secrets.toml.{replacement}.bak",
+        ) == original
+
+        restarted = stack.compose("restart", SERVICE)
+        assert restarted.returncode == 0, restarted.stderr
+        assert await _reported_connection(stack) == replacement
+    finally:
+        stack.down()
+        _as_root(seller_stack_image, private, "chown", "-R", host_owner, "/private")
 
 
 async def test_a_secrets_file_naming_no_file_refuses_the_start_and_creates_nothing(

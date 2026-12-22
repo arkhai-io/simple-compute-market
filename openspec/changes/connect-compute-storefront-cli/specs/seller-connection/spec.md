@@ -65,6 +65,8 @@ its credential at the paths `--config`, `--secrets-file`, and the configuration'
 `[Identity] credential_file` or `--credential-file` name, the operator's own files rather
 than a running container's read-only mounts. Before it starts a connection, it MUST refuse a
 public configuration it cannot read, an overlay or a directory beside it it cannot write,
+a directory beside the overlay that another user owns or that its group or others can
+write, a public configuration and an overlay that are one file,
 and any path-valued setting the run reads, such as a `ca_bundle_path`, that does not name a
 readable file where the CLI runs, naming each.
 
@@ -76,16 +78,19 @@ secret and no service origin or principal — preserving every other value and c
 writing at mode 0600 through an atomic replacement that refuses a changed original.
 `owns` MUST list each setting the connection installed, by its path, with the SHA-256 of
 the value installed there; a value is the connection's only while its setting is listed and
-its digest matches. It MUST create a missing overlay exclusively, MUST keep each
+its digest matches. A registry's URL MUST be matched as the storefront matches it when it
+looks up the registry's write key, so spellings differing only in the case of the scheme or
+host, or in a trailing slash, name one setting. It MUST create a missing overlay exclusively, MUST keep each
 operation's exact backup as `<overlay>.<connection>.bak` at mode 0600 until the operation
-ends, and MUST refuse a new operation while another connection's backup exists, naming it.
+ends, a backup written whole or not at all, and MUST refuse a new operation while another
+connection's backup exists, naming it.
 No secret value MUST appear in its output, its state record or a log.
 
 Whenever it rolls an operation back — a lapse past the provider's window before the
 `installed` acknowledgement was sent, a check failing before that acknowledgement, or a
 definitive verification failure after it — the CLI MUST first compare the overlay with the
 digest of the bytes the operation wrote, which its state record keeps with whether the
-operation created the file. When they match, it MUST restore the operation's backup through
+operation created the file and, for one it did not, the digest of the bytes it replaced. When they match, it MUST restore the operation's backup through
 the same atomic replacement, writing no other backup, or remove the file the operation
 created through a guarded removal: it
 MUST move the file atomically to a private name in the same directory, compare the moved
@@ -93,7 +98,16 @@ bytes with the digest again, delete them only when they match, and otherwise put
 at the overlay's path without replacing any file there, keeping the private copy when the
 path is taken, and report the conflict as below. When they differ, it MUST NOT
 roll anything back: it MUST keep the backup, report a conflict naming the overlay, the
-backup and the connection's values, exit non-zero, and leave the operation in its phase.
+backup, the connection's values and the state that resolves it — a created file deleted, or
+the original bytes put back — exit non-zero, and leave the operation in its phase.
+
+A rollback run again, after it stopped or after the seller resolved a conflict, MUST end
+where the operation's write is already undone: an absent created overlay is removed, and an
+existing overlay holding its original bytes is restored, with or without its backup. Before
+it takes an absent created overlay as removed, the CLI MUST look in the private holding
+location a removal stopped part way left, and judge what it finds there as the guarded
+removal does, deleting only the written bytes, never replacing a file and changing nothing
+it cannot judge.
 
 #### Scenario: The first installation
 
@@ -140,6 +154,16 @@ backup and the connection's values, exit non-zero, and leave the operation in it
 - **WHEN** the verification of a connection whose installation created the overlay fails, and the overlay is as the CLI wrote it
 - **THEN** the CLI removes the overlay and keeps no backup
 
+#### Scenario: A conflict resolved by hand
+
+- **WHEN** the seller puts the overlay's original bytes back after a rollback conflict and runs the command again
+- **THEN** the rollback ends with the original bytes in place, whether or not the backup is still there
+
+#### Scenario: A removal stopped part way
+
+- **WHEN** the CLI stops after moving a created overlay aside and before judging it, and the command runs again
+- **THEN** it deletes the moved file when it holds the written bytes, and otherwise puts it back at the overlay's path and reports a conflict
+
 #### Scenario: The seller edits a created overlay while its rollback removes it
 
 - **WHEN** the seller's edit lands in a created overlay after the CLI compared it with the written digest and before the CLI removed it
@@ -152,16 +176,23 @@ through the storefront's own loader over the public configuration, the candidate
 and its environment, and MUST refuse, naming the setting, its layer and its form and never
 its value, when the resolved configuration fails validation, when a credential the
 connection would install is already stated in another layer or form, or when the overlay's
-list would drop a lower layer's entries. It MUST refuse to overwrite a credential the
+list would drop a lower layer's entries, or when the overlay states one registry's key
+under two spellings of its URL. It MUST refuse to overwrite a credential the
 overlay holds that the connection's ownership mark does not list with a matching digest,
 unless the seller passes `--replace-manual`, when the old value MUST be kept in the
-operation's backup; `--replace-manual` MUST NOT reach a value in another layer. A
+operation's backup, and a registry key MUST be replaced under the seller's spelling of its
+URL; `--replace-manual` MUST NOT reach a value in another layer. A
 storefront configured without a connection MUST work as before.
 
 #### Scenario: A manually installed registry key
 
 - **WHEN** the overlay holds a registry key the seller set by hand and a connection issues one for the same registry
 - **THEN** the CLI refuses without `--replace-manual`, naming `[registry.auth]` and the registry, and the overlay is unchanged
+
+#### Scenario: A registry key under another spelling
+
+- **WHEN** the overlay holds a registry key the seller set by hand under the registry's URL with a trailing slash
+- **THEN** the CLI refuses without `--replace-manual`, naming the seller's spelling, and with it replaces the key under that spelling
 
 #### Scenario: A Payments key given by environment variable
 
@@ -204,7 +235,8 @@ check passes. It MUST read that status through the administrator client, signed 
 where it is one of `[Identity.administrators]`; with neither, it MUST refuse before
 contacting anything, naming the missing administrator identity, and acknowledge nothing.
 A check's failure MUST be definitive only when its authority attributes the refusal to the
-credential itself: the registry write-key check's 401 or 403, or the Payments or Mediation
+credential itself: the registry write-key check's authenticated 401 `key_refused` or 403
+`key_not_write_scoped`, or the Payments or Mediation
 service's authentication refusal, a 401 or the code its vendored contract gives a rejected
 credential. Every other failed check — a server error, throttling, a refusal of the
 operation such as a payee account that is not the credential's, a transport or a
@@ -212,7 +244,15 @@ configuration failure — and a check that got no answer MUST change nothing, MU
 with its code and action, and MUST leave the operation `verifying`. A definitive failure
 MUST take precedence over the status: a status naming another connection, or none, only
 withholds `verified`. The storefront's signed system status MUST report the connection id
-from `[StorefrontConnection.installed]`, which is no secret.
+from `[StorefrontConnection.installed]`, which is no secret, only while every setting the
+marker owns resolves, over every configuration layer and the storefront's environment, to
+the value installed; otherwise it MUST report none and log the differing settings by name,
+with no value or digest.
+
+#### Scenario: An installed value is overridden
+
+- **WHEN** the storefront's environment gives a setting the connection installed another value
+- **THEN** its status reports no connection and its log names that setting alone
 
 #### Scenario: Installation is acknowledged
 
@@ -264,7 +304,9 @@ the provider's answer, reporting an expired or denied approval as that and never
 Past the provider's redemption window, which runs from issue, an operation that has
 redeemed, or begun to, and whose `installed` acknowledgement was not yet sent MUST send
 nothing more, MUST roll the overlay back as the installation requirement allows if it was
-written, and MUST be reported lapsed. An acknowledgement whose reply was lost MUST be resolved by its recorded
+written, and MUST be reported lapsed. The CLI MUST judge the window from the instant the
+issuing request was written ahead, kept across its exact retries, and MUST NOT judge it
+past the provider's ten minutes or a deadline the provider states. An acknowledgement whose reply was lost MUST be resolved by its recorded
 exact retry, at any time, and never assumed failed: the CLI MUST act on the outcome the
 provider recorded, taking the lapse only when the provider refuses it as lapsed, and change
 nothing when it is not answered. An operation acknowledged `installed`, or `verifying`,
@@ -321,7 +363,8 @@ MUST keep its original case. The client key and the start's device code MUST be 
 ### Requirement: A registry write key is verified without a write
 
 The CLI MUST verify a `registry-write` credential only through the registry's write-key
-check, which writes nothing. Against a registry that does not serve the check, the
+check, which changes no state at the registry beyond the replay entry of its signed
+request. The check passes only on an answer stating a granted write key. Against a registry that does not serve the check, the
 credential MUST be reported `installed`, not `verified`, naming the registry.
 
 #### Scenario: A registry without the check
@@ -333,11 +376,17 @@ credential MUST be reported `installed`, not `verified`, naming the registry.
 
 `check` MUST run the Payments and Mediation access checks, the settlement preflight, the
 registry write-key check, the storefront endpoint's reachability and, for a paid
-connection, payout status, none of which writes anything at any authority, and MUST print
+connection, payout status, none of which changes any authority's state, a signed check
+leaving only its replay entry, and MUST print
 one JSON document with no secret. Each check MUST report its name, `ok`,
 `failed` or `not_run`, its code and its action. A check it did not run — one that does not
-apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. Run
-without `--report`, `check` MUST write nothing anywhere. With `--report`, for a connected
+apply, or one its storefront does not supply — MUST be reported `not_run`, never `ok`. The
+Payments check MUST read the balance of the payee account `--account` names, and is
+`not_run` without it. The Mediation check MUST read with each configured Mediation
+credential on its own, under its full binding, and fail when any is refused, naming that
+authority by its public binding fields. The endpoint check MUST pass only on a health
+response that states its status and checks. Run without `--report`, `check` MUST write
+nothing of its own anywhere. With `--report`, for a connected
 storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
 connection service, its one write, which changes nothing at the registry, Payments,
 Mediation or the storefront. The document MUST carry a `report` entry: `sent`, `failed` with

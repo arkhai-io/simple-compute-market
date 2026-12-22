@@ -30,6 +30,7 @@ from core_storefront.administrator_signing import (
     refuse_seller_command,
     seller_signer,
 )
+from core_storefront.connection.reporting import reported_connection
 from core_storefront.connection_config import (
     SECTION as STOREFRONT_CONNECTION_SECTION,
     StorefrontConnectionConfig,
@@ -534,6 +535,20 @@ def storefront_connection(source: Dynaconf | None = None) -> StorefrontConnectio
     active = settings if source is None else source
     return storefront_connection_config(
         _plain_config_value(active.get(STOREFRONT_CONNECTION_SECTION))
+    )
+
+
+def reported_storefront_connection(source: Dynaconf | None = None) -> str | None:
+    """The connection the storefront reports: the installed marker's, while each
+    setting it installed still resolves to the value installed there."""
+    active = settings if source is None else source
+    return reported_connection(
+        storefront_connection(active).installed,
+        {
+            "registry": {"auth": active.get("registry.auth") or {}},
+            "Settlement": active.get("Settlement") or {},
+            "DisputeCredential": active.get("DisputeCredential") or [],
+        },
     )
 
 

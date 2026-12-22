@@ -54,7 +54,16 @@ def _roll_back(layout, written, settings):
         created=written.created,
         backup=written.backup,
         settings=settings,
+        original_sha256=written.original_sha256,
     )
+
+
+def _stopped_removal(overlay: Path) -> None:
+    """A removal of the created ``overlay`` stopped between moving it into its
+    private holding directory and judging it."""
+    holding = overlay.parent / f".{overlay.name}.abc123.removing"
+    holding.mkdir(mode=0o700)
+    overlay.rename(holding / overlay.name)
 
 
 def test_an_unchanged_overlay_is_restored_from_its_backup_and_no_other_backup_written(
@@ -157,3 +166,96 @@ def test_an_overlay_never_replaced_has_its_backup_discarded_and_nothing_else(lay
     assert rolled.outcome == "not_written"
     assert overlay.read_bytes() == ORIGINAL
     assert sorted(path.name for path in overlay.parent.iterdir()) == [overlay.name]
+
+
+def _listing(overlay: Path) -> list[str]:
+    return sorted(path.name for path in overlay.parent.iterdir())
+
+
+def test_a_created_overlay_already_gone_is_removed_however_often_run(layout) -> None:
+    written, settings = _install(layout)
+
+    assert _roll_back(layout, written, settings).outcome == "removed"
+    assert _roll_back(layout, written, settings).outcome == "removed"
+    assert _listing(layout["overlay"]) == []
+
+
+def test_a_removal_stopped_part_way_is_finished(layout) -> None:
+    written, settings = _install(layout)
+    _stopped_removal(layout["overlay"])
+
+    assert _roll_back(layout, written, settings).outcome == "removed"
+    assert _listing(layout["overlay"]) == []
+
+
+def test_an_edit_held_by_a_stopped_removal_is_put_back_and_kept(layout) -> None:
+    overlay = layout["overlay"]
+    written, settings = _install(layout)
+    edited = overlay.read_bytes() + b"\n[Edited]\nby = 'the seller'\n"
+    overlay.write_bytes(edited)
+    _stopped_removal(overlay)
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+
+    assert conflict.value.kept_at == overlay
+    assert overlay.read_bytes() == edited
+    assert _listing(overlay) == [overlay.name]
+
+
+def test_a_created_overlay_conflict_is_resolved_by_deleting_it(layout) -> None:
+    overlay = layout["overlay"]
+    written, settings = _install(layout)
+    overlay.write_bytes(overlay.read_bytes() + b"# edited\n")
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+    assert "delete the file at that path" in str(conflict.value)
+    overlay.unlink()
+
+    assert _roll_back(layout, written, settings).outcome == "removed"
+
+
+@pytest.mark.parametrize("backup_kept", [True, False], ids=["backup kept", "backup gone"])
+def test_a_conflict_is_resolved_by_putting_back_the_original_bytes(layout, backup_kept) -> None:
+    overlay = layout["overlay"]
+    overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+    overlay.write_bytes(overlay.read_bytes() + b"# edited\n")
+
+    with pytest.raises(RollbackConflict) as conflict:
+        _roll_back(layout, written, settings)
+    assert "put back the overlay's original bytes" in str(conflict.value)
+    overlay.write_bytes(ORIGINAL)
+    assert written.backup is not None
+    if not backup_kept:
+        written.backup.unlink()
+
+    rolled = _roll_back(layout, written, settings)
+
+    assert rolled.outcome == ("not_written" if backup_kept else "restored")
+    assert overlay.read_bytes() == ORIGINAL
+    assert _listing(overlay) == [overlay.name]
+
+
+def test_original_bytes_are_restored_beside_a_changed_backup_which_is_left(layout) -> None:
+    overlay = layout["overlay"]
+    overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+    assert written.backup is not None
+    written.backup.write_bytes(b"# the seller's own\n")
+    overlay.write_bytes(ORIGINAL)
+
+    assert _roll_back(layout, written, settings).outcome == "restored"
+    assert overlay.read_bytes() == ORIGINAL
+    assert written.backup.read_bytes() == b"# the seller's own\n"
+
+
+def test_a_completed_restore_run_again_stays_restored(layout) -> None:
+    overlay = layout["overlay"]
+    overlay.write_bytes(ORIGINAL)
+    written, settings = _install(layout)
+
+    assert _roll_back(layout, written, settings).outcome == "restored"
+    assert _roll_back(layout, written, settings).outcome == "restored"
+    assert overlay.read_bytes() == ORIGINAL

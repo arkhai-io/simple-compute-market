@@ -10,6 +10,7 @@ it ends with that backup discarded and the overlay untouched.
 
 from __future__ import annotations
 
+import os
 import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -189,4 +190,75 @@ def test_past_the_window_a_write_stopped_after_its_backup_discards_it_and_nothin
     assert sorted(path.name for path in layout["overlay"].parent.iterdir()) == [
         "storefront.secrets.toml",
         "storefront.secrets.toml.connection.json",
+    ]
+
+
+class _Stopped(BaseException):
+    """The process stopping: nothing after the point it is raised runs."""
+
+
+def _roll_back_recorded(layout, record: Path):
+    state = read_state_record(record)
+    assert state is not None and state.overlay is not None
+    backup = state.overlay.backup
+    return roll_back_overlay(
+        layout["overlay"],
+        written_sha256=state.overlay.written_sha256,
+        created=state.overlay.created,
+        backup=None if backup is None else Path(backup),
+        settings=(f'registry.auth."{REGISTRY}"',),
+        original_sha256=state.overlay.original_sha256,
+    )
+
+
+def _stop(*_args, **_kwargs):
+    raise _Stopped
+
+
+def test_a_restore_stopped_before_its_backup_was_discarded_ends_with_it_discarded(
+    layout, monkeypatch
+) -> None:
+    record = _interrupted_after_the_write(layout)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", _stop_at_backup(backup_path(layout["overlay"], CONNECTION)))
+        with pytest.raises(_Stopped):
+            _roll_back_recorded(layout, record)
+    assert layout["overlay"].read_bytes() == ORIGINAL
+
+    assert _roll_back_recorded(layout, record).outcome == "not_written"
+    assert layout["overlay"].read_bytes() == ORIGINAL
+    assert not backup_path(layout["overlay"], CONNECTION).exists()
+
+
+def _stop_at_backup(backup: Path):
+    unlink = Path.unlink
+
+    def stopping(self: Path, missing_ok: bool = False) -> None:
+        if self == backup:
+            raise _Stopped
+        unlink(self, missing_ok=missing_ok)
+
+    return stopping
+
+
+def test_a_removal_stopped_after_its_rename_lapses_to_a_rollback_that_finishes_it(
+    layout, monkeypatch
+) -> None:
+    layout["overlay"].unlink()
+    record = _interrupted_after_the_write(layout)
+    held = layout["overlay"].name
+    with monkeypatch.context() as patched:
+        # The removal renames the overlay aside, then the process stops.
+        patched.setattr(os, "fsync", _stop)
+        patched.setattr(os, "link", _stop)
+        with pytest.raises(_Stopped):
+            _roll_back_recorded(layout, record)
+    assert not layout["overlay"].exists()
+
+    _, step = _resume(layout, record, WRITTEN + REDEMPTION_WINDOW)
+    assert step == Lapse(case="paid", roll_back=True)
+
+    assert _roll_back_recorded(layout, record).outcome == "removed"
+    assert sorted(path.name for path in layout["overlay"].parent.iterdir()) == [
+        f"{held}.connection.json"
     ]

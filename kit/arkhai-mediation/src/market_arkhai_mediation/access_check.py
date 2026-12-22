@@ -14,7 +14,7 @@ import asyncio
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -181,6 +181,41 @@ def check_configured_mediation_access(
                                   transport=transport)
 
 
+def check_each_mediation_access(
+    credentials: Iterable[DisputeCredential],
+    *,
+    environment: Mapping[str, str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[MediationAccessOutcome, ...]:
+    """Check every ``arkhai.mediation.v1`` credential on its own, at the origin it
+    names, under its full binding.
+
+    A role's whole mediation access is checked this way, since two authorities
+    may share one origin. A failed outcome's ``detail`` names the authority by the
+    binding's public fields, its ``account`` and ``record_key``, never its key.
+    Empty when no such credential is configured. A credential whose origin is not
+    one raises ``ValueError``, as ``check_mediation_access`` does.
+    """
+
+    outcomes: list[MediationAccessOutcome] = []
+    for credential in credentials:
+        if credential.interface != INTERFACE:
+            continue
+        outcome = check_mediation_access(
+            [credential], credential.origin, environment=environment, transport=transport
+        )
+        if not outcome.ok:
+            outcome = replace(
+                outcome,
+                detail=(
+                    f"{outcome.detail} (the credential of account {credential.account}, "
+                    f"record_key {credential.record_key}, at {credential.origin})"
+                ),
+            )
+        outcomes.append(outcome)
+    return tuple(outcomes)
+
+
 async def _read_respondent(client: MediationClient) -> None:
     async with client:
         await client.respondent(RespondentAfter(after=""))
@@ -197,5 +232,6 @@ __all__ = [
     "MediationAccessOutcome",
     "authority_origin",
     "check_configured_mediation_access",
+    "check_each_mediation_access",
     "check_mediation_access",
 ]

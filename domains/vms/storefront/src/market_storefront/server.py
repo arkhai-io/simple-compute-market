@@ -86,7 +86,7 @@ from market_storefront.utils.config import (
     resolve_marketplace_signer,
     settings,
     settlement_config_mapping,
-    storefront_connection,
+    reported_storefront_connection,
     storefront_domain_registry,
 )
 from market_storefront.utils.migrations import require_compatible_storefront_database
@@ -379,7 +379,7 @@ def _build_vm_services(
     admissibility_default = parse_configured_admissibility_default()
     negotiation_multiplier_floor()
     default_premature_stop_penalty_periods()
-    installed_connection = storefront_connection().connection
+    installed_connection = reported_storefront_connection()
     refuse_retired_address_book_keys()
     require_coherent_release_model()
     seams.startup_refusal()

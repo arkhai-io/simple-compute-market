@@ -22,11 +22,11 @@ plus the window is past it. The rules:
   overlay's digest shows landed is installed with nothing written again, and
   otherwise the request is re-sent as its exact retry; past it, nothing more is
   sent and the operation lapses. A lapse rolls back a write that may have landed —
-  the overlay at its digest, the operation's backup there, or a created overlay
-  present at other bytes — and the rollback itself tells a write that never
-  replaced the overlay, or one edited since, apart; a write that certainly never
-  landed rolls nothing back. A re-sent request refused as lapsed lapses the same
-  way.
+  the overlay at its digest, the operation's backup there, or any write that
+  creates the overlay — and the rollback itself tells a write that never
+  replaced the overlay, or one edited or removed since, apart; a write that
+  certainly never landed rolls nothing back. A re-sent request refused as
+  lapsed lapses the same way.
 - ``installed`` with no acknowledgement sent: within the window the
   acknowledgement is sent; past it the operation lapses and rolls the overlay back.
 - An acknowledgement in flight, in ``acknowledging`` or ``verifying``, is re-sent
@@ -189,9 +189,9 @@ class _Overlay:
     def may_have_landed(self, state: ConnectionState) -> bool:
         if state.overlay is None:
             return False
-        if self.landed(state) or self.backup_present:
-            return True
-        return state.overlay.created and self.sha256 is not None
+        # A created overlay that is absent may still be held aside by a removal
+        # stopped part way, so only the rollback can tell.
+        return self.landed(state) or self.backup_present or state.overlay.created
 
 
 def _lapse(state: ConnectionState, roll_back: bool) -> Lapse:

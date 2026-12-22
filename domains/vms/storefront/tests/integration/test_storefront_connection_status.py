@@ -4,8 +4,8 @@ The storefront is composed from configuration over the degraded startup's
 dependencies, which refuse every connection, so nothing but the storefront itself
 answers. Its signed system status, read through the typed client signed as an
 administrator, names the connection its ``[StorefrontConnection.installed]``
-marker holds, or none; the storefront's principal alone, admitted as ``seller``,
-is refused it. A malformed marker refuses startup naming the setting, before the
+marker holds while the settings it lists resolve to the values it installed, or
+none; the storefront's principal alone, admitted as ``seller``, is refused it. A malformed marker refuses startup naming the setting, before the
 database is opened.
 
 Every key and principal here is a deterministic development value, never used on a
@@ -82,13 +82,14 @@ def storefront(tmp_path, monkeypatch, lifecycle_registry):
     credential = credential_file(tmp_path, _SEED)
 
     @asynccontextmanager
-    async def start(connection: dict | None):
+    async def start(connection: dict | None, *, key: str = "rk_example"):
         monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
         app = _app()
         configuration = {
             **_CONFIGURATION,
             "db_path": db_path,
             "identity.credential_file": credential,
+            "registry.auth": {"http://127.0.0.1:9": key},
         }
         with ExitStack() as stack:
             for key, value in configuration.items():
@@ -112,6 +113,18 @@ async def test_the_status_names_the_installed_connection(storefront):
 
     assert status.storefront_connection == CONNECTION
     assert validate_storefront_connection(status.to_dict()) == CONNECTION
+
+
+async def test_a_storefront_resolving_another_value_than_installed_reports_none(
+    storefront, caplog
+):
+    async with storefront(_INSTALLED, key="rk_overridden") as app:
+        async with _admin(app) as admin:
+            status = await admin.get_system_status()
+
+    assert validate_storefront_connection(status.to_dict()) is None
+    assert 'registry.auth."http://127.0.0.1:9"' in caplog.text
+    assert "rk_overridden" not in caplog.text
 
 
 async def test_a_storefront_with_no_connection_reports_none(storefront):

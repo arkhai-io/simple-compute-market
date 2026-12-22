@@ -463,18 +463,11 @@ class _Refused(Exception):
     """An answer the storefront client refuses as an error."""
 
 
-class _Health:
-    """A health response's shape: a status and its checks."""
-
-    def __init__(self, status: object = "ok", checks: object = None) -> None:
-        self.status, self.checks = status, {} if checks is None else checks
-
-
 def _reading(error: Exception | None = None, health: object = None):
     def read() -> object:
         if error is not None:
             raise error
-        return _Health() if health is None else health
+        return {"status": "ok", "checks": {}} if health is None else health
 
     return read
 
@@ -507,12 +500,14 @@ def test_the_endpoint_check_reports_how_the_health_reading_ended(error, status, 
     "reading",
     [
         _reading(ValueError("Expecting value: line 1 column 1")),
-        _reading(AttributeError("'list' object has no attribute 'get'")),
-        _reading(health=_Health(status=7)),
-        _reading(health=_Health(checks=["db"])),
-        _reading(health=object()),
+        _reading(health=["ok"]),
+        _reading(health={"status": 7, "checks": {}}),
+        _reading(health={"status": "ok", "checks": ["db"]}),
+        _reading(health={}),
+        _reading(health={"status": "ok"}),
     ],
-    ids=["not-json", "not-an-object", "status-not-text", "checks-not-a-mapping", "no-fields"],
+    ids=["not-json", "not-an-object", "status-not-text", "checks-not-a-mapping", "no-fields",
+         "no-checks"],
 )
 def test_an_answer_that_is_not_the_health_response_is_a_service_error(reading):
     result = endpoint_check(STOREFRONT_URL, reading, errors=(_Refused,))()
@@ -528,3 +523,24 @@ def test_an_endpoint_reading_raising_outside_its_errors_is_the_runs_check_error(
 
     assert (run.result("endpoint").status, run.result("endpoint").code) == ("failed", CHECK_ERROR)
     assert SENTINEL not in json.dumps(run.document())
+
+
+_GRANT = {"granted": True, "scope": "write", "key_id": 7, "write_key_required": True}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**_GRANT, "granted": False},
+        {**_GRANT, "granted": "false"},
+        {**_GRANT, "scope": "read"},
+        {name: value for name, value in _GRANT.items() if name != "granted"},
+        {},
+    ],
+    ids=["not-granted", "granted-as-text", "read-scope", "granted-missing", "empty"],
+)
+def test_an_answer_stating_no_granted_write_key_does_not_pass(body):
+    entry = classify_write_access(REGISTRY, lambda: WriteAccessCheckResponse.from_dict(body))
+
+    assert (entry.status, entry.code, entry.definitive) == ("failed", SERVICE_ERROR, False)
+    assert REGISTRY in entry.action

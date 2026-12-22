@@ -58,8 +58,9 @@ Facts the design rests on, read on this branch:
   admitted as `seller`.
 - **Credentials have two forms and several layers.** `[Settlement.arkhai_payments]` and a
   `[[DisputeCredential]]` each take `api_key` or `api_key_env`, never both; two
-  `[[DisputeCredential]]` bindings for one authority are refused; and a list in a higher
-  configuration layer replaces the lower list whole (`market_config.resolution`).
+  `[[DisputeCredential]]` bindings for one authority are refused. Both storefronts' loaders
+  concatenate a list stated in two configuration layers; `market_config.resolution`'s
+  replacement of a list is not what they load through.
 - **A negotiation refuses through two exceptions.** The acceptance hook refuses by raising
   `OfferUnfulfillableError`, answered 409 `offer_unfulfillable`, or
   `NegotiationUnavailableError`, answered 503 `listing_source_unavailable`
@@ -170,7 +171,9 @@ so a rotation at the service leaves nothing stale here (D6). **The ownership mar
 `owns`: each setting the connection installed, by its path, with the SHA-256 of the value
 installed there, which reveals nothing of a random key. A value is the connection's only
 while its setting is listed and its digest still matches; one the seller has since changed
-is the seller's (D12). The trailing comments are a courtesy to the reader, and nothing reads
+is the seller's (D12). A registry's URL is matched as the storefront matches it when it looks
+its write key up, so a spelling differing only in the case of the scheme or host, or in a
+trailing slash, names the same setting. The trailing comments are a courtesy to the reader, and nothing reads
 them.
 
 **Where the CLI runs.** The CLI works on the operator's own protected source files, never
@@ -183,8 +186,12 @@ credential_file`, or `--credential-file`) as explicit paths:
   documented one-off `docker compose run --rm` of the storefront's service that mounts the
   overlay writable. Nothing is copied: they are the files the deployment reads. The VM
   stack, `compose/seller.yml`, gains the secret overlay's read-only mount for its storefront,
-  from a gitignored copy of a committed `storefront.secrets.toml.example` beside the stack's
-  configuration, as `configuration.md`, "A stack's configuration lives in committed files",
+  from a copy of a committed `storefront.secrets.toml.example` in `seller-secrets/`, a
+  gitignored directory private to the seller, owned by the image's user (uid 1000) at 0700
+  and holding only the overlay and what is kept beside it. The running service mounts the
+  overlay file alone, read-only; the one-off run mounts the directory writable, so the
+  atomic replacement, the backup, the state record and the key files stay on the host, and
+  a restart loads the replaced overlay, as `configuration.md`, "A stack's configuration lives in committed files",
   gives a stack a person runs; the `.example` names every field and holds no secret. The
   mount names a variable that must be set, as the credential's does, and a missing file
   fails the stack's start clearly, naming it, never mounting the empty directory Docker
@@ -204,7 +211,9 @@ host paths.
 
 The client key, the device code and the state record are kept beside the overlay (D8).
 Before it starts a connection, the CLI refuses, naming each, a public configuration it
-cannot read, an overlay, or a directory beside it, it cannot write, and any path-valued
+cannot read, an overlay, or a directory beside it, it cannot write, a directory beside the
+overlay that another user owns or that its group or others can write, a public
+configuration and an overlay that are one file, and any path-valued
 setting the run reads — a `ca_bundle_path` among them — that does not name a readable file
 where the CLI runs, so no approval is asked for what cannot be installed or checked. It
 refuses to overwrite a value it did not install (D12). It writes
@@ -217,7 +226,8 @@ keeping `<file>.bak` as their default:
   backup, `<overlay>.<connection>.bak`, at 0600, through the atomic replacement's
   caller-chosen backup path, and removes it only when that operation ends: verified, rolled
   back, or disconnected. A backup left by another connection's operation refuses a new one
-  and is named, so two operations never overlap.
+  and is named, so two operations never overlap. A backup is written whole or not at all:
+  staged beside the overlay and linked into place.
 - **Recovery.** Each operation has a write-ahead state record (D8); `connect --resume`
   continues it. An operation that lapsed past the provider's window before its `installed`
   acknowledgement was sent, a check that fails before that acknowledgement, and a
@@ -232,14 +242,23 @@ keeping `<file>.bak` as their default:
   the seller has edited the overlay since — the CLI rolls nothing back: it keeps the backup,
   reports a conflict naming the overlay, the backup and the connection's marked values,
   exits non-zero, and leaves the operation in its phase, so the seller resolves it by hand
-  and runs the command again.
+  and runs the command again. The conflict names the state that resolves it: the created
+  file deleted, or the original bytes put back.
+- **A rollback run again ends where the write is already undone.** A created overlay that
+  is absent is removed. An existing overlay holding its original bytes, its backup gone, is
+  restored: the state record keeps the original file's SHA-256 beside the written one, so
+  a rollback stopped after its restore, or a seller who put the bytes back, is recognised.
 - **A created overlay is removed through a guarded removal.** A new `market_config`
   operation beside the atomic replacement renames the file to a private name in the same
   directory, compares the renamed bytes with the written digest, and deletes them only when
   they match. When they differ, it links the file back to the overlay's path without
   replacing anything there, keeps the private copy when a new file has taken the path, and
   reports the conflict as above. An edit either lands in the renamed file, where the
-  comparison finds it, or makes a new file at the path, which the removal never touches.
+  comparison finds it, or makes a new file at the path, which the removal never touches. A
+  removal stopped after its rename leaves the file in its private holding directory, so a
+  rollback looks there before it takes a created overlay as removed, and judges what it
+  finds as the removal would: the written bytes deleted, an edit linked back without
+  replacing anything, and nothing touched where what is there cannot be judged.
 
 The recurring lifecycle is built on the helper's atomic replacement and staleness check,
 parameterized as above, and on the guarded removal; it does not reuse the migration's
@@ -305,12 +324,14 @@ setting before the start in place of a path map (F3), were settled in the triage
 5. The seller restarts the storefront (or reloads the Secret).
 6. **`connect verify`** acknowledges `verified` only when the running storefront's signed
    status reports the connection it loaded, `[StorefrontConnection.installed] connection`,
-   and every credential's check passes again. A definitive failure, which ends the
+   and every credential's check passes again. The storefront reports that connection only
+   while every setting the marker owns resolves, over every layer and its environment, to
+   the value installed; otherwise it reports none, and logs the differing settings by name. A definitive failure, which ends the
    connection (D10), is only a refusal its authority attributes to the credential itself:
 
    | Check | Definitive |
    |---|---|
-   | `registry_write` | the write-key check's 401 (an unknown or revoked key) or 403 (a key without write scope) |
+   | `registry_write` | the write-key check's 401 with the code `key_refused` (an unknown or revoked key) or 403 with `key_not_write_scoped` (a key without write scope) |
    | `payments`, `mediation` | the service's authentication refusal: a 401, or the code its vendored contract gives a rejected credential |
 
    Every other failed check — a 5xx, a 429, a refusal of the operation such as a 403 for a
@@ -352,12 +373,21 @@ still revokes a working connection on a persistent misconfiguration.
 ### D3 — A registry write key is checked without writing, through a new registry route
 
 The registry serves `POST /api/v1/write-access/check`, a signed request with the key as its
-bearer, writing nothing. The write rule's judgement of a presented key — unknown or revoked
+bearer, changing no listing, publisher, key or other registry state: all it leaves is the
+replay entry every signed request leaves. The write rule's judgement of a presented key — unknown or revoked
 refused 401, read-scoped refused 403, write-scoped granted with its key — is one helper:
 `admit_write` calls it after its open-mode shortcut, as today, and the check route calls it
 unconditionally, so the check judges the presented key whether or not the registry requires
 write keys, and both are attributed in the registry's logs by the same code. A check with no
 bearer is refused 401. Ordinary writes keep their open-mode behaviour unchanged.
+
+Each refusal of a key states a code in its body beside its detail: `key_refused` (401, an
+unknown or revoked key), `key_not_write_scoped` (403) and `key_required` (401, no key),
+ordinary gated writes' refusals included. Only an authenticated answer stating
+`key_refused` or `key_not_write_scoped` under its status is a definitive judgement of the
+key, which invalidates that credential. Every other 401 or 403 — a signature, clock or role
+refusal among them — still refuses, publishes and grants nothing, and leaves the operation
+held. A success passes only when `granted` is true and `scope` is `write`.
 
 ```json
 {"granted": true, "scope": "write", "key_id": "key_7f3a…", "write_key_required": false}
@@ -613,7 +643,10 @@ overlay back (D10), `disconnecting`, which owes the provider that connection's d
   Once it has passed, an operation in `redeeming`, or in `installed` with its acknowledgement
   not yet sent, sends nothing more on `--resume`: the provider has revoked what it issued,
   so the CLI reports the connection lapsed, rolls the overlay back if it was written, as
-  D1's guarded rollback allows, and tells the seller to connect again.
+  D1's guarded rollback allows, and tells the seller to connect again. The CLI judges the
+  window from the instant the issuing request was written ahead, which precedes the issue,
+  and keeps that instant across exact retries: its own window never runs past the
+  provider's ten minutes or a deadline the provider states.
 - **An acknowledgement in flight.** An `installed` or `verified` acknowledgement whose reply
   was lost has an unknown outcome, never a failed one. `--resume` sends it again as its
   recorded exact retry, at any time, and acts on the outcome the provider recorded: recorded,
@@ -655,8 +688,12 @@ already says it.
 
 `check` runs the existing Payments and Mediation access checks, the settlement preflight,
 the registry write-key check (D3), the storefront endpoint's reachability and, for a paid
-connection, payout status. These probes are observational: none writes anything at any
-authority. Run bare, `check` writes nothing anywhere, as an operational command run bare
+connection, payout status. The Payments check reads the balance of the payee account
+`--account` names, and is `not_run` without it. The Mediation check reads with each
+configured Mediation credential on its own, under its full binding. The endpoint check
+passes only on a health response stating its status and checks. These probes are
+observational: none changes any authority's state, and a signed probe leaves only the
+replay entry every signed request leaves. Run bare, `check` writes nothing of its own anywhere, as an operational command run bare
 does (`operational-commands.md`, "An operational command changes nothing when run bare").
 With `--report`, for a connected storefront, it then sends its result as
 `arkhai.storefront-connection-checks.v1`, which the provider keeps as the storefront's
@@ -741,7 +778,9 @@ mechanism (its scope is empty), and both seller CLIs register thin commands, as
 `administrator` does. The lifecycle calls the client kit and the registry client, both
 scoped to nothing, directly; it reaches the Payments and Mediation access checks and the
 settlement preflight only through the checks port (D9), whose adapters each CLI's
-composition supplies over the calls it already makes. The client kit also supplies the
+composition supplies over the calls it already makes. The check of each configured
+Mediation credential under its own binding is `kit/arkhai-mediation`'s, which both CLIs'
+adapters call. The client kit also supplies the
 `payout-status-probe` (D6); each storefront composition registers it as a lifecycle loop,
 hands its last result to Arkhai payments' readiness as a readiness resource, so
 `kit/arkhai-payments` gains no dependency on the client kit, and reads it in its own
@@ -780,17 +819,19 @@ refuses, naming the setting, its layer and its form and never its value, when:
   install beside an `api_key_env` the public file states;
 - a credential the connection would install is already stated in another layer or form,
   such as a public `[[DisputeCredential]]` for the same authority;
-- the overlay's list would drop a lower layer's entries, as a higher list replaces a lower
-  one whole; or
+- the overlay's list would drop a lower layer's entries — no loader of either storefront
+  drops one today, since both concatenate lists, so this guards a loader that would;
+- the overlay states one registry's key under two spellings of its URL; or
 - the overlay already holds the key with no matching entry in the connection's ownership
-  mark (D1), unless the seller passes `--replace-manual`, when its old value goes to the
+  mark (D1), unless the seller passes `--replace-manual`, when it is replaced where it
+  stands, under the seller's spelling of a registry's URL, and its old value goes to the
   operation's backup.
 
 `--replace-manual` covers only a value in the overlay; a value in another layer is the
 seller's to remove, since the CLI writes only the overlay. The CLI cannot see the running
 storefront's own environment, such as a chart's environment values; a conflict there makes
-the storefront refuse to start, so its status never names the connection and `connect
-verify` acknowledges nothing (D2). The CLI asks the provider to revoke nothing it did not
+the storefront refuse to start, or resolve an owned setting to another value, so its status
+does not name the connection and `connect verify` acknowledges nothing (D2). The CLI asks the provider to revoke nothing it did not
 issue.
 
 Rejected: judging the overlay file alone with two named checks, `api_key_env` for Payments

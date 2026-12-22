@@ -78,6 +78,13 @@ without a write"). Touches `core/registry` only.
   `change-workflow` launcher's `/bin/sh` shebang; the same script run with the workflow's
   own Python reports every citation resolving.
 
+  Fixed after the implementation review of `5627779ec`:
+  - 48 O12: D3 and both deltas state that the check changes no registry state beyond the
+    replay entry of its signed request, and the granted-check case asserts exactly one
+    entry is added. No registry code changed. Evidence: `core/registry` `make test`
+    (integration among them), 412 passed, 388 skipped. The round's whole-repository checks
+    are recorded under section 6.
+
 ## 2. The installed marker and the storefront's status
 
 Delivers the public `[StorefrontConnection]` section with its `installed` marker, read and
@@ -175,6 +182,18 @@ both storefronts' status.
   The charts' render tests, which read the regenerated values schemas through `helm
   template`, are the suite this session could not run; the values-schema cases in each
   storefront's suite pass, and the committed schemas match the generator.
+
+  Fixed after the implementation review of `5627779ec`:
+  - 48 O1: both storefronts report the connection only while every setting the marker owns
+    resolves to the installed value (`core_storefront/connection/reporting.py`), and
+    otherwise report none and log the differing settings by name. A setting stated in
+    another form, or two `[[DisputeCredential]]` entries for one authority, differ. The
+    existing startup refusals are unchanged. Evidence: `core_storefront` unit
+    `test_connection_reporting.py`, and application integration
+    `test_storefront_connection_status.py` in both storefronts (VM storefront 1176 unit
+    passed, 1 skipped, and 792 integration passed, 3 skipped; bare metal 837 passed). Run
+    against `5627779ec`, the unit file does not import and each storefront's new override
+    case fails. The round's whole-repository checks are recorded under section 6.
 
 ## 3. `market_config`'s backup path, guarded removal and explicit layers
 
@@ -293,6 +312,20 @@ D14). Touches `kit/config` and both storefronts' settings sources.
   comparison of each lower layer's list entries with the resolved candidate's, which holds
   whatever the loaders do, and its unit test drives it through a resolution that drops
   one.
+
+  Fixed after the implementation review of `5627779ec`:
+  - 50 F7: an overlay held in memory is loaded under the fixed source `secret overlay (in
+    memory)` and leaves no value in the settings' history, with the TOML loader's merge (a
+    parity case against the same overlay in a file). It stays in memory; nothing is staged
+    on disk.
+  - 48 O4: the operation's backup is staged and linked into place, so it is whole or
+    absent; `recover_guarded_removal` finishes a removal stopped after its rename, in its
+    private holding directory only, deleting the written bytes, linking an edit back
+    without replacing, and touching nothing it cannot judge. The settlement migration's
+    behaviour is unchanged.
+  Evidence: `kit/config` unit tests, 299 passed. Run against `5627779ec`, the two changed
+  test files do not import. The round's whole-repository checks are recorded under section
+  6.
 
 ## 4. The install machinery and its custody
 
@@ -566,6 +599,27 @@ Touches `core/storefront` only: new modules under `core/storefront/src/core_stor
   them at collection. Two fresh-context checks ran over the section; what they found is
   fixed in the notes above, but for two points left to section 8 in the handoff: an
   `issued` answer in `started` before any write is recorded, and a replacement's `owns`.
+
+  Fixed after the implementation review of `5627779ec`:
+  - 48 O2: registry URLs are matched with `normalize_registry_url`, later entry winning,
+    in the judgement, the install and the ownership mark. A manual key under another
+    spelling is refused naming it and, with `--replace-manual`, replaced under it; two
+    spellings in one layer are refused naming both.
+  - 50 F4 and 48 O3: an absent created overlay is removed; `OverlayWritten` records the
+    replaced file's digest, so an overlay holding its original bytes with no backup is
+    restored; a lapse rolls back any creating write, since an absent created overlay may
+    be held aside; the conflict names the state that resolves it. Seller edits are kept,
+    and there is no force option.
+  - 48 O8: the inputs check refuses an overlay directory another user owns or group or
+    others can write, held to the identity kit's rule by a case comparing it with the
+    client key's creation (sharing the kit's function would have moved every exact pin on
+    `arkhai-kit-identity`), and a configuration and overlay that are one file.
+  - 48 O11: D's context and D12 state that both storefronts' loaders concatenate lists. No
+    code changed, and the discrepancy with `settlement-configuration` stays unowned.
+  Evidence: `core/storefront` unit and integration tests, 541 passed (the rollback file,
+  15 passed, rerun after its last docstring edit). Run against `5627779ec`, the new cases
+  fail: rollback 14, resume 1, judgement 9, inputs 6, interrupted install 2. The round's
+  whole-repository checks are recorded under section 6.
 
 ## 5. `check`, read-only when run bare
 
@@ -862,6 +916,34 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   check `not_supplied`, `--account` as the Payments check's input, which neither D9 nor the
   delta names, and the adapters both CLIs carry alike, which D11 leaves to review.
 
+  Fixed after the implementation review of `5627779ec`:
+  - 50 F3: the refusal codes are stated in D3, D2's table and the `seller-connection` and
+    `registry-discovery` deltas, with `check --account` in D9 and the delta; a case where
+    the request reaches the registry outside its clock window joins the signature and role
+    cases, refused as not definitive.
+  - 48 O7: the registry check passes only on `granted` true and `scope` `write`, and the
+    client refuses a `granted` that is not a boolean; the endpoint check reads the health
+    body as answered (`get_health_body`) and requires `status` and `checks`. `get_health`
+    is unchanged.
+  - 50 F5 and 48 O9: `check_each_mediation_access` in `kit/arkhai-mediation` checks each
+    Mediation credential on its own, naming a refused authority by account and record key;
+    both CLIs call it. `check-mediation` is unchanged.
+  Evidence: `core/storefront` as above (checks 6 new cases failing against `5627779ec`),
+  `kit/arkhai-mediation` unit 143 passed (does not import against `5627779ec`),
+  `core/storefront-client` 151 and `core/registry-client` 179 passed. The clock-refusal
+  case passes at both commits: it adds coverage of behaviour already there. The round's
+  whole-repository checks are recorded under section 6.
+
+- [ ] 5.5 Give `check`, in both storefronts' CLIs, the explicit inputs D1 names:
+  `--config`, `--secrets-file` and `--credential-file` (by default the configuration's
+  `[Identity] credential_file`), read through `check_connection_inputs` and the
+  explicit-layers resolution, so `check` judges the operator's own files. Verify at
+  application integration that a run over named files writes nothing.
+- [ ] 5.6 Supply bare metal's `settlement` check: a preflight that reads the storefront's
+  database and writes nothing to it, the no-write guarantee mandatory, with the VM
+  storefront's codes. Verify at application integration that the database and its
+  directory are unchanged by a run.
+
 ## 6. The VM Compose stack's secret overlay
 
 Delivers the secret overlay's read-only mount for the VM Compose seller's storefront, from
@@ -911,8 +993,8 @@ stack's configuration directory and `.gitignore`.
   starting the stack's storefront service alone, with a synthetic overlay holding an
   installed marker and the stack's other services absent or doubled, reads its status
   through the administrator client and finds the connection id. It starts no VM.
-  Done: `domains/vms/storefront/tests/seller_stack/test_seller_stack_secret_overlay.py`,
-  in a directory of its own outside `make test`'s `unit/` and `integration/`, gated as
+  Done: `domains/vms/storefront/tests/integration/seller_stack/test_seller_stack_secret_overlay.py`,
+  in a directory of its own among the integration tests, gated as
   the real-frp tests are: its `conftest.py` takes the image from `SELLER_STACK_IMAGE`,
   which nothing defaults, and skips without it, Docker or the image, and
   `SELLER_STACK_REQUIRED=1`, set by `make test-seller-stack` (root and the storefront's
@@ -952,6 +1034,48 @@ stack's configuration directory and `.gitignore`.
   is not yet named in `test-placement.md` or `TESTING.md`, and no CI gate builds the image
   its tests need (the unowned row).
 
+  Fixed after the implementation review of `5627779ec`:
+  - 50 F2: the VM Compose seller's overlay lives in `seller-secrets/`, private to the
+    seller, uid 1000 at 0700. The running service mounts the overlay file alone read-only;
+    a one-off `run` mounts the directory writable (D1, the stack's header). A seller-stack
+    case writes the overlay, backup and state record there through the library's write
+    functions from a one-off container, finds them on the host, and finds the storefront
+    reporting the replaced connection after a restart.
+  - 48 O5: Git ignores `seller-secrets/`, the root overlay, and each file a command keeps
+    beside an overlay wherever it is; the root build context leaves out `seller-secrets`
+    and the root overlay's files (`scripts/tests/test_secret_overlay_ignores.py`, `git check-ignore`).
+  - 50 F1: the seller quickstart's bring-up creates the directory and overlay and sets
+    `SELLER_SECRETS_FILE`; 12.1 keeps the connection procedures.
+  - 50 F6 and 48 O13: the stack tests are external-process integration tests at
+    `domains/vms/storefront/tests/integration/seller_stack/` (`test-levels.md`,
+    "Integration tests"; `testing-python.md`, "Test layout"; `test-placement.md`, "Test
+    file layout"), skipped in the default suite without Docker and the image, and required
+    by `make test-seller-stack`, which fails a skip. No CI job builds the image; the
+    unowned row stands.
+  Evidence: the storefront image built from the round's wheels with Buildx
+  (`arkhai:storefront-connect-compute-storefront-cli`) and `make test-seller-stack`
+  against it, external-process integration, 3 passed, none skipped; `scripts/tests` ignore
+  and Compose files, 27 passed (the ignore file, 19 failing against `5627779ec`).
+
+  Round checks for those fixes, under each section:
+  - `change-workflow run after-functional-change`: passed; the lockfiles moved with
+    `arkhai-kit-arkhai-mediation` 0.5.0.
+  - `change-workflow run pre-commit`: `after-functional-change` passed;
+    `pre-commit-functional` passed (`check-packaging`; `make test` passed, the scripts
+    suite 1571 passed, 1 skipped). Its `check-repository` failed: the engine drops
+    `MAKEFLAGS`, so `check-citations` ran the installed launcher with `/bin/sh`, and
+    `history wording` and one stale path in 6.2's note were real findings, both fixed.
+    `make check-repository` then run directly with the workflow's own Python as
+    `CHANGE_WORKFLOW_PYTHON` passed all eight checks, and
+    `openspec validate --strict` passed in the pre-commit run. The full suites were not
+    rerun for those two edits, a test docstring and this file.
+  - A fresh-context compliance check of the diff against `5627779ec` found no blocking
+    violation and six points. Fixed: the migration backup and the root overlay's files
+    left out of Git and the build context, a changed backup beside original bytes, the
+    conflict's wording for a created overlay, the delta scenario's wording, the Mediation
+    kit README, and two docstrings' wrapping. Its sixth, unfilled evidence, is these
+    notes.
+
 ## 7. The connection service's client kit
 
 Delivers `kit/storefront-connection-client` (distribution
@@ -966,7 +1090,9 @@ provider's reviewed publication.
   `kit/storefront-connection-client/src/market_storefront_connection_client/contract_data/`,
   with its publication record, as `kit/arkhai-payments` vendors Payments'. Where it differs
   from the contract `design.md`'s Context states on a route, a field, a retry rule or the
-  window, stop: it is a design question. Verify a contract test holds the vendored files to
+  window, stop: it is a design question. Where the published contract states an issue time, the
+  window's anchor (D8) takes it with a clock margin, within the provider's policy (48 O6,
+  D8). Verify a contract test holds the vendored files to
   their recorded digests.
 - [ ] 7.2 Create the package, its `pyproject.toml`, its entry in
   `docs/development/ARCHITECTURE.toml` as a thin client kit scoped to nothing, and its
@@ -1137,13 +1263,14 @@ behaviour is proven.
 - [ ] 12.1 `docs/seller-quickstart.md`, "2. Configure", and
   `docs/bare-metal-seller-quickstart.md`, "Prepare service credentials": the
   `[StorefrontConnection]` section; where the CLI runs in each deployment — the one-off
-  `docker compose run --rm` mounting the overlay writable, and for the chart the export of
+  `docker compose run --rm` mounting `seller-secrets/` writable, and for the chart the export of
   the Secrets' files, the release's rendered `storefront.json` as `--config`, the one-off
   `docker run` of the release's image and loading the written overlay back into its Secret;
   `connect`, the restart, `connect verify`, `check --report` as the seller's reporting
-  step, replace and `disconnect --connection <id> --apply`; and, for the VM Compose stack,
-  creating the overlay from its `.example` and setting `SELLER_SECRETS_FILE`, which an
-  operator updating the stack must do. Verify every command they give against 8.7's and
+  step, and replace and `disconnect --connection <id> --apply`. The VM Compose seller's
+  bring-up already creates `seller-secrets/` and its overlay and sets
+  `SELLER_SECRETS_FILE`, which has no default; the connection procedures wait for the
+  commands they name. Verify every command they give against 8.7's and
   11.1's cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
 - [ ] 12.2 Verify the section: `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.

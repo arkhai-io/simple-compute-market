@@ -4,8 +4,8 @@ and lifespan.
 The storefront is composed from its configuration files alone, the installed
 marker in its secret overlay; only the site's transport is replaced, and the loops start held. Its signed system status, read
 through the typed client signed as an administrator, names the connection the
-marker holds, or none; the storefront's principal alone, admitted as ``seller``,
-is refused it.
+marker holds while the settings it lists resolve to the values it installed, or
+none; the storefront's principal alone, admitted as ``seller``, is refused it.
 
 Every key and principal here is a development fixture, never used on a public
 network.
@@ -45,9 +45,11 @@ from storefront_configuration import (
 pytestmark = pytest.mark.asyncio
 
 CONNECTION = "sc_01JF8Q2W7KEXAMPLE"
-#: The marker in the overlay, listing the registry write key it owns; the key
-#: itself is no concern of the status.
+#: The overlay: the registry write key the connection installed, and the marker
+#: listing it.
 _MARKER = (
+    "[registry.auth]\n"
+    f'"{REGISTRY_URL}" = "rk_example"\n\n'
     "[StorefrontConnection.installed]\n"
     f'connection = "{CONNECTION}"\n'
     'case = "introductions"\n'
@@ -101,6 +103,18 @@ async def test_the_status_names_the_installed_connection(storefront):
 
     assert status.storefront_connection == CONNECTION
     assert validate_storefront_connection(status.to_dict()) == CONNECTION
+
+
+async def test_a_storefront_resolving_another_value_than_installed_reports_none(
+    storefront, caplog
+):
+    async with storefront(_MARKER.replace("rk_example", "rk_overridden")) as app:
+        async with _client(app, ADMIN) as admin:
+            status = await admin.get_system_status()
+
+    assert validate_storefront_connection(status.to_dict()) is None
+    assert f'registry.auth."{REGISTRY_URL}"' in caplog.text
+    assert "rk_overridden" not in caplog.text
 
 
 async def test_a_storefront_with_no_connection_reports_none(storefront):

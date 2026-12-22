@@ -19,3 +19,8 @@ dev-env/state
 # operator's machine; an image built from that checkout must not carry it.
 e2e-tests/config/config-real-vm-target.yml
 e2e-tests/config/config-real-provisioning-target.yml
+# The seller's secret overlay and what is kept beside it: never in a build context.
+seller-secrets
+storefront.secrets.toml*
+!storefront.secrets.toml.example
+.storefront.secrets.toml.*
