@@ -18,12 +18,13 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
+import typer
 from arkhai_vms_buyer import settle_cli
 from arkhai_vms_buyer.cli import app as buyer_app
 from arkhai_vms_buyer.run_log import list_runs
 from core_buyer.deal_helpers import SETTLEMENT_REQUEST_PREPARED, open_run_log
 from core_buyer.run_log import exclusive_run
-from market_arkhai_payments import PreparedApproval
+from market_arkhai_payments import PaymentApproval, PreparedApproval
 from market_arkhai_payments.buyer import APPROVAL_SEND_ATTEMPTS
 from typer.testing import CliRunner
 
@@ -66,11 +67,16 @@ def _resume_clock(monkeypatch, settled) -> FakeWaitClock:
     return clock
 
 
-async def _lost_approval(tmp_path, monkeypatch, world, url, payments) -> tuple[str, PreparedApproval]:
+async def _lost_approval(
+    tmp_path, monkeypatch, world, url, payments, *, approval_type=PaymentApproval,
+) -> tuple[str, PreparedApproval]:
     """Buy, every send's answer lost; return the run and the request its log recorded."""
     await world.publish()
     (summary,) = (await world.app.client.list_listings(status="open")).listings
-    install_buyer(tmp_path, monkeypatch, registry_listing(world, summary.listing_id, url), payments)
+    install_buyer(
+        tmp_path, monkeypatch, registry_listing(world, summary.listing_id, url), payments,
+        approval_type=approval_type,
+    )
     payments.lose_approval_responses = APPROVAL_SEND_ATTEMPTS
 
     bought = await asyncio.to_thread(
@@ -203,6 +209,44 @@ async def test_overlapping_resumes_send_one_request_and_the_second_refuses(tmp_p
 
         _ready(resumed)
         assert payments.sent_bodies[sent:] == [recorded.body]
+        assert payments.count("approve") == 1 and list(payments.operations) == [recorded.operation_key]
+        [approved] = [event for event in events(run_id) if event["event"] == "payment_approved"]
+        await settled.delivered(approved["negotiation_id"])
+
+
+async def test_a_resume_during_the_buy_is_refused_and_recovers_once_it_ends(tmp_path, monkeypatch):
+    payments = WallClockPayments(signer=PAYMENTS_SERVICE)
+    overlapping: list[str] = []
+
+    class ResumedBeside(PaymentApproval):
+        def approve(self, *args, **kwargs):
+            # The buy has logged its acceptance and recorded no request yet: a
+            # resume starting now would find none and prepare its own.
+            if not overlapping:
+                overlapping.append("started")
+                (run,) = list_runs()
+                try:
+                    settle_cli.run_settle_from_log(
+                        run_id=run.run_id, poll_interval=30, settlement_timeout=600,
+                    )
+                except typer.BadParameter as refusal:
+                    overlapping.append(str(refusal))
+            return super().approve(*args, **kwargs)
+
+    async with recurring_world(tmp_path) as world, settlement(world, payments=payments) as settled, \
+            served(world.app.app) as url:
+        run_id, recorded = await _lost_approval(
+            tmp_path, monkeypatch, world, url, payments, approval_type=ResumedBeside,
+        )
+        _resume_clock(monkeypatch, settled)
+
+        assert overlapping == ["started", f"run {run_id} is in use by another command; "
+                               "run it again once that ends"]
+
+        resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+        _ready(resumed)
+        assert payments.sent_bodies[-1] == recorded.body
         assert payments.count("approve") == 1 and list(payments.operations) == [recorded.operation_key]
         [approved] = [event for event in events(run_id) if event["event"] == "payment_approved"]
         await settled.delivered(approved["negotiation_id"])

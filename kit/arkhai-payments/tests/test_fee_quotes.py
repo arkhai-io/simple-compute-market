@@ -188,3 +188,24 @@ def test_a_fee_read_from_its_float_form_is_refused() -> None:
 
     assert isinstance(refused, FeeQuoteRefused)
     assert "malformed quote" in refused.reason
+
+
+@pytest.mark.parametrize(
+    "repeat",
+    [
+        ('"status": "active"', '"status": "expired", "status": "active"'),
+        ('"bps": ', '"bps": 1, "bps": '),
+    ],
+    ids=["top level", "inside the quote"],
+)
+def test_an_answer_repeating_a_name_is_refused(repeat: tuple[str, str]) -> None:
+    """The last value of each repeat is the signed one, so only the repeat is wrong."""
+    mandate = _mandate()
+    body = json.dumps({"status": "active", "quote": _quote(mandate)})
+    once, twice = repeat
+    assert body.count(once) == 1
+
+    refused = parse_fee_quote_answer(body.replace(once, twice).encode())
+
+    assert isinstance(refused, FeeQuoteRefused)
+    assert "malformed body" in refused.reason

@@ -32,6 +32,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import typer
 from arkhai_apicredits_buyer import buy_cli, common, payments, settle_cli, settlement_composition
 from arkhai_apicredits_buyer.cli import app as buyer_app
 from core_buyer import orchestration, orchestrator
@@ -383,6 +384,45 @@ async def test_overlapping_resumes_send_one_request_and_the_second_refuses(store
 
     assert resumed.exit_code == 0, resumed.output
     assert storefront.engine.sent_bodies[sent:] == [recorded.body]
+    _issued_once(storefront, run_id, recorded)
+
+
+async def test_a_resume_during_the_buy_is_refused_and_recovers_once_it_ends(
+    storefront, buyer, monkeypatch,
+) -> None:
+    overlapping: list[str] = []
+
+    class ResumedBeside(PaymentApproval):
+        def approve(self, *args, **kwargs):
+            # The buy has logged its acceptance and recorded no request yet: a
+            # resume starting now would find none and prepare its own.
+            if not overlapping:
+                overlapping.append("started")
+                (run,) = list_runs()
+                try:
+                    settle_cli.run_settle_from_log(
+                        identity=_IDENTITY, run_id=run.run_id, escrow_uid=None,
+                        evm_address=None, evm_private_key=None, chain_name=None,
+                        poll_interval=5, settlement_timeout=600,
+                    )
+                except typer.BadParameter as refusal:
+                    overlapping.append(str(refusal))
+            return super().approve(*args, **kwargs)
+
+    monkeypatch.setattr(
+        payments, "payment_approval",
+        lambda settings, payer: ResumedBeside(settings, payer, client_for_owner=storefront.engine),
+    )
+
+    run_id, recorded = await _lost_approval(storefront)
+
+    assert overlapping == [
+        "started", f"run {run_id} is in use by another command; run it again once that ends",
+    ]
+
+    resumed = await asyncio.to_thread(CliRunner().invoke, buyer_app, _resume(run_id))
+
+    assert resumed.exit_code == 0, resumed.output
     _issued_once(storefront, run_id, recorded)
 
 

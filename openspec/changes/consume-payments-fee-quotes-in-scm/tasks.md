@@ -1057,6 +1057,13 @@ Touches the three buyers:
     `domains/bare_metal/buyer/tests/test_run_log_recovery.py`;
   - `change-workflow run pre-commit consume-payments-fee-quotes-in-scm` reports no failure.
 
+  Recorded at the round 1 repeat triage: the criterion above that pre-commit reports no failure
+  is **not met**. A complete `change-workflow run pre-commit` with `CHANGE_WORKFLOW_PYTHON`
+  given through `MAKEFLAGS` reported a failure: `make check-repository`'s citation check, on its
+  interpreter. The engine removes `MAKEFLAGS` from the environment of the commands it runs, so
+  the override did not reach the check. Everything else in that run passed, and the same
+  `make check-repository`, run directly with the override, passes.
+
   End-to-end: `e2e_vm_payment_purchase`, `e2e_bare_metal_payment_deal` and
   `e2e_credits_payment_deal` approve through the recorded request, and `e2e_credits_payment_deal`'s
   run-log re-drive resumes from it. None loses a response or changes the authority; the lane's
@@ -1171,6 +1178,33 @@ Touches the three buyers:
     installs the new code and passes. See 7.3.
   - **Session size.** This session implemented one section, with three storefront harnesses and
     two full pre-commit runs; it did not compact.
+
+  **Round 1 repeat triage** (notes 41 and review 45, on `7b82ada3`):
+  - 41 O1: a fresh VM or API-credit buy holds the run lock from before its acceptance is
+    logged until its settlement returns. Each storefront suite has a case that resumes the run
+    while the buy is approving: refused as busy, then recovered once the buy ends.
+  - 41 O2 (section 3's parser): a fee-quote answer that repeats a name at any depth is refused
+    as malformed.
+  - 41 O3: 7.5 records the complete pre-commit run and its failure. The `Makefile`'s interpreter fault is an unowned gap
+    in `openspec/changes/README.md`.
+  - 45 F1: the two deltas state the run lock, the resume refusals, the conflicting-quote
+    refusal and the same-second retry. 45 F3: the proposal names two more destinations for D4.
+  - 45 F2: `test_payment_run_lock.py` holds a bare-metal run and shows the payment step refused,
+    then approving once the run is released.
+  - Evidence: `make -C kit/arkhai-payments test` (unit and library integration) 471 passed, mypy
+    and vectors clean; buyer unit suites VM 354, API credits 35, bare metal 89; the two
+    `test_payment_approval_recovery.py` modules (application integration) 6 and 7 passed.
+    `change-workflow run test-before` at `7b82ada3` fails there for both new parser cases and
+    both new overlap cases; the bare-metal case covers a lock that commit already had.
+    `make check-repository` passed every check with `CHANGE_WORKFLOW_PYTHON` given through
+    `MAKEFLAGS`. A fresh-context review of the diff found the deltas claiming more than the
+    lock covers, the buy's hold described as ending at the send, and two tests patching an
+    import; all fixed.
+  - `change-workflow run pre-commit` (`--base origin/dev`), complete: `after-functional-change`
+    passed; `pre-commit-functional` passed (`check-packaging` and the whole `make test`, local
+    evidence for tree `18c787443d81`); `pre-commit`: the change checks and strict validation
+    passed, `make check-repository` failed 1 of 8 checks, citations, as 7.5 records. Run
+    directly on the final tree with the override, all 8 pass.
 
 ## 8. Vendor the published fee-quote contract and verify quotes against its vectors
 

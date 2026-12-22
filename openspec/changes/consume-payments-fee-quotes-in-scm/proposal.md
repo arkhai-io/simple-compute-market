@@ -109,7 +109,10 @@ production promotion, live rental or credential action follows from this change.
   (the operation key and resume); `openspec/specs/settlement-servicing/architecture.md`, "Charge-first
   payment settlement" (the prepared request and its one sending path);
   `openspec/specs/buyer-orchestration/architecture.md`, "Persisted runs" (the prepared-approval
-  event and the resume to its authority).
+  event and the resume to its authority);
+  `openspec/specs/settlement-configuration/configuration.md` and the operator handbook's
+  "Draining payment deals before a receipt key change" (an unconfirmed approval is resumed before the retiring
+  receipt identity is removed, or its resume is refused until the entry is restored).
 - D5: `openspec/specs/settlement-servicing/spec.md`, `openspec/specs/buyer-orchestration/spec.md`
   (retention); `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment
   settlement" (the quote table); `openspec/specs/settlement-configuration/spec.md` and

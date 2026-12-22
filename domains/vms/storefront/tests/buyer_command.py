@@ -125,7 +125,10 @@ def write_buyer_config(
     return directory.parent
 
 
-def install_buyer(tmp_path, monkeypatch, listing: dict, payments: FakePaymentsClient) -> None:
+def install_buyer(
+    tmp_path, monkeypatch, listing: dict, payments: FakePaymentsClient,
+    *, approval_type: type[PaymentApproval] = PaymentApproval,
+) -> None:
     """Replace the buyer CLI's identity, registry and payments service, as the module says."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     # The buyer keeps its evidence beside its profile store; here, the test's.
@@ -147,7 +150,7 @@ def install_buyer(tmp_path, monkeypatch, listing: dict, payments: FakePaymentsCl
 
     def payment_buyer(policy) -> PaymentApproval:
         preference = getattr(policy, "option_preference", None)
-        return PaymentApproval(
+        return approval_type(
             ArkhaiPaymentsConfig.model_validate(policy.config.mechanism_config("arkhai_payments")),
             AccountId.model_validate(load_user_config()["vms"]["payer_account"]).root,
             client_for_owner=payments, terms_policy=preference,

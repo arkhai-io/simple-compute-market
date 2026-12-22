@@ -166,6 +166,19 @@ def fee_quote_request(mandate: Mandate, *, at: int, term_seconds: int) -> dict[s
     return {"terms": pre_fee_terms(mandate), "acceptance": {"at": at, "termSeconds": term_seconds}}
 
 
+def _unrepeated(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object's members, refusing a name it states twice.
+
+    A reader that keeps one of the two reads another document than a reader that
+    keeps the other, so an answer repeating a name says nothing this kit acts on.
+    """
+
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("a JSON object repeats a name")
+    return members
+
+
 def parse_fee_quote_answer(body: bytes) -> FeeQuoteAnswer | FeeQuoteRefused:
     """Read a quote answer: ``{"status": ..., "quote": <signed quote>}``.
 
@@ -176,7 +189,7 @@ def parse_fee_quote_answer(body: bytes) -> FeeQuoteAnswer | FeeQuoteRefused:
     if not body.strip():
         return FeeQuoteRefused("the payments service answered with an empty body")
     try:
-        value = json.loads(body)
+        value = json.loads(body, object_pairs_hook=_unrepeated)
     except ValueError:
         return FeeQuoteRefused("the payments service answered with a malformed body")
     if not isinstance(value, dict) or set(value) != {"status", "quote"}:

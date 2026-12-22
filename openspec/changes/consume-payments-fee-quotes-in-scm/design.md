@@ -204,7 +204,9 @@ no other path that sends an approval.
   has no proof before sending that two origins are one authority. Resuming also takes the run's
   exclusive lock across reading, recording and sending, so two overlapping resumes cannot prepare
   or send two requests, and checks the recorded settlement data against the accepted Agreement
-  before it sends.
+  before it sends. A fresh VM or API-credit buy holds the same lock from before its acceptance
+  is logged until its settlement returns, so no resume prepares a request beside it, and a
+  bare-metal buy holds it from preparing its approval through its last send.
 - **A run with no recorded request** has sent nothing, and approves as a new approval through
   D3's checks.
 

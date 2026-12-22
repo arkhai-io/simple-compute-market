@@ -26,7 +26,7 @@ from core_buyer import (
     query_registry_for_matches_multi,
     run_buy,
 )
-from core_buyer.deal_helpers import is_negotiation_complete
+from core_buyer.deal_helpers import hold_run, is_negotiation_complete
 from core_buyer.orchestration import make_negotiate_hook, make_settle_hook, make_escrow_settle_hook
 from core_buyer.run_log import RunLog
 from market_alkahest.plans import require_escrow_terms_fund_plan
@@ -738,16 +738,19 @@ def register(credits_app: typer.Typer) -> None:
         settle_hook = make_settle_hook(stages=BUYER_STAGES, invoke=invoke_stage)
 
         try:
-            result = run_buy(
-                config=config,
-                constraints=constraints,
-                provision=provision,
-                negotiate=negotiate_hook,
-                settle=settle_hook,
-                matches=matches,
-                max_matches_to_try=max_matches,
-                on_event=_observe,
-            )
+            # The run is held from before its acceptance is logged until its
+            # settlement returns, so no resume of it prepares another request.
+            with hold_run(run_log.run_id):
+                result = run_buy(
+                    config=config,
+                    constraints=constraints,
+                    provision=provision,
+                    negotiate=negotiate_hook,
+                    settle=settle_hook,
+                    matches=matches,
+                    max_matches_to_try=max_matches,
+                    on_event=_observe,
+                )
         except RuntimeError as exc:
             run_log.end("error", error=str(exc))
             typer.secho(f"Buy failed: {exc}", err=True, fg=typer.colors.RED)

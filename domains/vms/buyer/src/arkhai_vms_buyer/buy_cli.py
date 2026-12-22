@@ -35,6 +35,7 @@ from core_buyer.action_policy import (
     ACTION_REQUIRED_EXIT_CODE,
     BuyerActionRequired,
 )
+from core_buyer.deal_helpers import hold_run
 from market_alkahest.schemas import EscrowProposal
 from market_alkahest.token import TokenResolutionError, resolve_token
 from market_core.schemas import SettlementSelection
@@ -1046,16 +1047,19 @@ def register(app: typer.Typer) -> None:
             clock=clock,
         )
         try:
-            result = buy_orchestration()(
-                config=config,
-                constraints=constraints,
-                provision=provision,
-                negotiate=negotiate_hook,
-                settle=settle_hook,
-                matches=matches,
-                max_matches_to_try=max_matches,
-                on_event=_observe,
-            )
+            # The run is held from before its acceptance is logged until its
+            # settlement returns, so no resume of it prepares another request.
+            with hold_run(run_log.run_id):
+                result = buy_orchestration()(
+                    config=config,
+                    constraints=constraints,
+                    provision=provision,
+                    negotiate=negotiate_hook,
+                    settle=settle_hook,
+                    matches=matches,
+                    max_matches_to_try=max_matches,
+                    on_event=_observe,
+                )
         except BuyerActionRequired as exc:
             typer.secho(str(exc), err=True, fg=typer.colors.YELLOW)
             raise typer.Exit(ACTION_REQUIRED_EXIT_CODE) from exc
