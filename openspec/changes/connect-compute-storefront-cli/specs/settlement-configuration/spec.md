@@ -4,40 +4,51 @@
 
 A storefront whose configuration names an installed storefront connection with the case
 `paid` (`[StorefrontConnection.installed]`, `case = "paid"`) MUST treat Arkhai payments as
-unready, with the blocker `payout_not_ready`, unless it holds a payout status the connection
-service signed whose state is `ready` and which is still trusted: its `valid_until`, less the
-configured clock margin, has not passed on the storefront's clock.
+unready, with the blocker `payout_not_ready`, unless its payout status probe's last result is
+a status the connection service signed as ready and which is trusted at that moment, as "A
+payout status is trusted only inside its window under proven clock bounds" requires.
 
 The storefront MUST read that status apart from readiness evaluation, in its
 `payout-status-probe` lifecycle loop, registered only for a `paid` connection, with the
 pause and explicit step every storefront loop has. A step MUST resolve the service's origin
 and principals from the seller-services document its `[StorefrontConnection]` section pins,
 accepted as the seller CLI accepts it, request the payout status signed by the storefront's
-principal with every call bounded by a timeout, verify the answer, and keep it as the
-probe's last result. The loop's timer MUST step once per configured probe interval, and
-the probe's timeout plus the clock margin before a held `ready` status stops being trusted,
-and MUST NOT step sooner than one interval after its last step, whatever that instant
-computes. The interval, the timeout and the clock margin MUST be settings of `[StorefrontConnection]`,
-the interval 30 seconds and the margin 60 seconds by default. Arkhai payments readiness MUST
-read the probe's last result and MUST NOT call the connection service itself. A `ready`
-status MUST NOT be trusted once its `valid_until` less the clock margin has passed, whether
-or not the loops are held.
+principal, verify the answer, and keep it as the probe's last result. The loop's timer MUST
+start a step once per configured probe interval, the first at startup. One configured budget
+MUST bound the whole step, its document fetch, its status request and any retry included;
+every request MUST be a fresh one under a new request id, and an answer to an earlier request
+MUST NOT be used. Arkhai payments readiness MUST read the probe's last result and MUST NOT
+call the connection service itself.
 
-The blocker MUST state its kind from its cause: `authority` for a signed `pending`,
-`incomplete` or `error` status; `configuration` for a missing `[StorefrontConnection]`
-section, or a document that fails its signature or names another environment;
-`reachability` for no answer, a `ready` status no longer trusted with no fresh one, a
-`ready` status already untrusted when it arrives, under a code of its own saying the
-service's validity is shorter than the clock margin, a document that cannot be fetched or
-is served past its validity, or no probe since start.
-Every other mechanism's readiness, contact among them, MUST be unaffected.
+Only the last result counts. A step that gets no answer, an answer that does not verify or is
+outside the provider's published contract, or that fails a trust or clock check MUST end trust
+in any earlier ready status at once. So MUST an authenticated negative, a signed state the
+provider's published contract defines as payouts not being ready; a generic error, a refusal
+of the request and a transport failure MUST NOT be read as one. A newer ready status whose
+window has not opened MUST grant nothing; the ready status before it MAY still count, within
+its own window alone, only where the newer one verified, names the same connection, payee and
+mode, and states a `read_at` no earlier than its own.
+
+The blocker MUST state its kind from its cause: `authority` for an authenticated negative;
+`configuration` for a missing `[StorefrontConnection]` section, a document that names another
+environment, a document or an answer whose signature does not verify, no configured source of
+the host's clock proof, or no published operating bound of the provider's for the
+environment; `reachability` for every other cause, among them no answer, a generic error, a
+document that cannot be fetched or is served past its validity, no step since start, a ready
+status outside its window, a clock proof that is stale, disrupted or contradicted, and an
+answer outside the contract. The mechanism's public readiness detail MUST carry the cause's
+own reason, distinct for each, the action that clears it, and when the last step ran, and no
+action MUST tell an operator to loosen a time check. Every other mechanism's readiness,
+contact among them, MUST be unaffected, and so MUST the servicing of every deal already
+accepted.
+
 A storefront configured with no connection, or with an `introductions` connection, MUST read
-no payout status and MUST judge Arkhai payments readiness as before. An installed marker
-without a connection id or with an unknown case MUST be refused at startup.
+no payout status and no clock proof and MUST judge Arkhai payments readiness as before. An
+installed marker without a connection id or with an unknown case MUST be refused at startup.
 
 #### Scenario: Payouts are ready
 
-- **WHEN** a connected paid storefront's payout status probe holds a signed `ready` status within its validity
+- **WHEN** a connected paid storefront's payout status probe holds a signed ready status inside its window under current clock evidence
 - **THEN** Arkhai payments is ready and its options publish
 
 #### Scenario: Readiness calls nothing
@@ -52,58 +63,63 @@ without a connection id or with an unknown case MUST be refused at startup.
 
 #### Scenario: Payout status cannot be read
 
-- **WHEN** the connection service does not answer a connected paid storefront's payout status probe
-- **THEN** Arkhai payments is unready with the reachability blocker `payout_not_ready`, and its contact options still publish
+- **WHEN** the connection service does not answer a step while the probe holds a ready status whose window has not ended
+- **THEN** Arkhai payments is unready from that step on with the reachability blocker `payout_not_ready`, and its contact options still publish
+
+#### Scenario: A generic error
+
+- **WHEN** the connection service answers a step with a server error naming no payout state
+- **THEN** the blocker is `reachability`, and an open paid-only listing is held rather than closed
+
+#### Scenario: A replacement does not verify
+
+- **WHEN** a step's answer is signed by a principal the document does not list while the probe holds a ready status
+- **THEN** neither status is trusted, and the blocker is `configuration` with a reason naming the signature
 
 #### Scenario: The service answers again
 
-- **WHEN** a step of the payout status probe reads a signed `ready` status after the service stopped answering
+- **WHEN** a step reads a fresh signed ready status, inside its window under current clock evidence, after the service stopped answering
 - **THEN** Arkhai payments is ready again, without a restart
 
 #### Scenario: Payouts are not ready
 
-- **WHEN** a connected paid storefront's payout status probe reads a signed `pending` status
-- **THEN** Arkhai payments is unready with the authority blocker `payout_not_ready`
+- **WHEN** a step reads an authenticated negative
+- **THEN** Arkhai payments is unready at once with the authority blocker `payout_not_ready`
 
 #### Scenario: Payouts become ready
 
-- **WHEN** a step of the payout status probe reads a signed `ready` status after a `pending` one
+- **WHEN** a step reads a signed ready status after an authenticated negative and the status is inside its window
 - **THEN** Arkhai payments is ready from that step on
 
-#### Scenario: A ready status expires
+#### Scenario: A newer ready status is not yet in its window
 
-- **WHEN** the probe's last result is a `ready` status whose `valid_until` less the clock margin has passed and no fresh one was read, the loops held or not
-- **THEN** Arkhai payments is unready with the reachability blocker `payout_not_ready`
+- **WHEN** a step reads a coherent ready status whose window has not opened while the held one's has not ended
+- **THEN** the held status counts until its own window ends and no longer, and the newer one counts once its window opens
 
-#### Scenario: A ready status is renewed before it lapses
+#### Scenario: A step spends its budget on the document
 
-- **WHEN** a connected paid storefront holds a `ready` status and the connection service answers the probe within its timeout
-- **THEN** the probe reads a fresh `ready` status before the held one stops being trusted, and Arkhai payments stays ready throughout
-
-#### Scenario: A ready status shorter than the margin
-
-- **WHEN** the connection service answers every probe with a `ready` status whose `valid_until` less the clock margin has already passed when it arrives
-- **THEN** Arkhai payments is unready with a reachability blocker whose code says the service's validity is shorter than the margin, and the probe steps no sooner than one interval after its last step
+- **WHEN** the seller-services document's fetch uses a step's whole budget
+- **THEN** the step ends with no status read, and Arkhai payments is unready until a later step reads one
 
 #### Scenario: A published paid-only listing's payouts become not ready
 
-- **WHEN** an open listing whose only option is Arkhai payments loses its `ready` status to a signed `pending` one
-- **THEN** the listing is closed as `no_settlement_option`, and it reopens under the same listing identity on the first cycle after a `ready` status
+- **WHEN** an open listing whose only option is Arkhai payments loses its ready status to an authenticated negative
+- **THEN** the listing is closed as `no_settlement_option`, and it reopens under the same listing identity on the first cycle after a ready status is trusted, subject to every publication approval control that applies to it
 
 #### Scenario: A published paid-only listing's payout status cannot be read
 
-- **WHEN** an open listing whose only option is Arkhai payments loses its `ready` status because the connection service stops answering
+- **WHEN** an open listing whose only option is Arkhai payments loses its ready status because the connection service stops answering
 - **THEN** the listing is held on its last-published terms, and no listing gains a paid option
 
 #### Scenario: A manually configured storefront
 
 - **WHEN** a storefront with Arkhai payments configured and no connection runs its preflight
-- **THEN** no payout status is read and its readiness is judged as before
+- **THEN** no payout status or clock proof is read and its readiness is judged as before
 
 #### Scenario: An introductions connection
 
 - **WHEN** a storefront whose installed connection's case is `introductions` runs its preflight
-- **THEN** no payout status is read and Arkhai payments readiness is judged as before
+- **THEN** no payout status or clock proof is read and Arkhai payments readiness is judged as before
 
 #### Scenario: The service document cannot be resolved
 
@@ -115,47 +131,143 @@ without a connection id or with an unknown case MUST be refused at startup.
 - **WHEN** the installed marker names a case other than `paid` or `introductions`
 - **THEN** the storefront refuses to start, naming the setting
 
+### Requirement: A payout status is trusted only inside its window under proven clock bounds
+
+A connected paid storefront MUST trust a signed ready payout status only while two bounds are
+proven: its host's current clock proof, which gives the earliest and the latest the true time
+can be, its uncertainty and drift included, states until when it holds, and reports a
+disrupted clock; and the operating bound the payments service publishes with its reviewed
+contract for the environment, the most its clock can differ from the true time over a
+status's whole life. The status MUST be trusted only while the earliest instant less the
+operating bound is at or after its `read_at`, and the latest instant plus the operating bound
+is before its `valid_until`; equality at `valid_until` MUST be expired. A reading held in
+whole seconds MUST be rounded against trust at each end.
+
+Readiness and acceptance MUST each make that judgement at the moment they read, from a clock
+proof read then, with no call to any service. Where either bound is absent, where the proof is
+past the instant it holds until or reports a disruption, or where a verified answer's signing
+time or the status's own instants cannot be reconciled with the bounds, the status MUST NOT be
+trusted, and MUST NOT be trusted again until a probe step begun under current evidence has read
+a fresh one. Agreement between a signed answer's time and the bounds MUST NOT stand in for
+either. The storefront MUST NOT assume a value for a missing bound, extend or clamp a window,
+apply a leeway, or derive a bound from the rate or offset of earlier answers.
+
+A status without `read_at`, or whose `valid_until` is more than 60 seconds after its
+`read_at`, MUST be refused whole, and the answer's signing time MUST NOT stand in for
+`read_at`. Missing or failed clock evidence MUST NOT stop the storefront or keep it from
+starting.
+
+A `paid` configuration whose probe interval plus step budget is 60 seconds or more MUST be
+refused at startup, naming both settings. The interval and the budget MUST be settings of
+`[StorefrontConnection]`, 30 and 10 seconds by default, and no setting MUST state a clock
+margin.
+
+#### Scenario: A status inside its window
+
+- **WHEN** a status read at 12:00:00 and valid until 12:01:00 is judged while the host's proof gives 12:00:49.8 to 12:00:50.2 and the operating bound is 0.5 seconds
+- **THEN** it is trusted
+
+#### Scenario: Equality at the end
+
+- **WHEN** the same status is judged while the proof gives 12:00:59.1 to 12:00:59.5
+- **THEN** it is expired
+
+#### Scenario: Before the window opens
+
+- **WHEN** the same status is judged while the proof gives 12:00:00.4 to 12:00:00.8
+- **THEN** it is not yet trusted, and it is once the earliest instant reaches 12:00:00.5
+
+#### Scenario: A slow answer
+
+- **WHEN** a signed ready status arrives after its window has ended under the bounds
+- **THEN** it is not trusted, and the reason says the status had expired
+
+#### Scenario: The clock steps between two probe steps
+
+- **WHEN** the host's proof reports a disruption while the probe holds a trusted ready status
+- **THEN** the next readiness evaluation and the next acceptance find it untrusted, before any probe step runs
+
+#### Scenario: A stale proof
+
+- **WHEN** the instant until which the host's proof holds has passed and no newer proof is given
+- **THEN** no status is trusted, and the reason says the proof is stale, distinct from a missing and from a disrupted one
+
+#### Scenario: The proof returns
+
+- **WHEN** the host's proof becomes current again while the held status's window has not ended
+- **THEN** that status is not trusted, and a fresh ready status a later step reads is
+
+#### Scenario: The provider publishes no operating bound
+
+- **WHEN** a paid storefront runs against an environment with no published operating bound
+- **THEN** it starts, its introductions publish, its accepted deals are serviced, and Arkhai payments is unready with a configuration blocker whose reason names the missing bound
+
+#### Scenario: A status dated in the future
+
+- **WHEN** a verified answer states a `read_at` the bounds cannot have reached, given when it was signed
+- **THEN** it is refused as contradicting the clock evidence, and no earlier status stays trusted
+
+#### Scenario: A status with no read instant
+
+- **WHEN** a verified ready status states `valid_until` and no `read_at`
+- **THEN** it is refused as outside the contract, whatever its signing time
+
+#### Scenario: A schedule that can renew nothing
+
+- **WHEN** a storefront with a `paid` connection is configured with an interval of 50 seconds and a budget of 10
+- **THEN** it refuses to start, naming both settings
+
 ### Requirement: A connected paid storefront accepts no Arkhai payments deal without current payout readiness
 
 A storefront whose configuration names an installed storefront connection with the case
 `paid` MUST NOT accept a deal settling through Arkhai payments unless its payout status
-probe's last result, the one Arkhai payments readiness reads, is a payout status the
-connection service signed whose state is `ready` and which is still trusted. Its acceptance
+probe's last result, the one Arkhai payments readiness reads, is a ready status the
+connection service signed and which is trusted at the moment of acceptance. Its acceptance
 MUST read that result and MUST NOT call the connection service itself. Without one it MUST
 refuse the acceptance, whether or not the listing is open or held, with a retryable refusal
 the storefront answers 503 with `error` `payout_not_ready`, leaving the negotiation open and
-unchanged so the buyer may accept again; a signed not-ready status and an unknown one MUST be
-answered alike, telling the buyer nothing of the seller's payout state, and the storefront
+unchanged so the buyer may accept again; every cause MUST be answered alike, telling the
+buyer nothing of the seller's payout state or the storefront's clock, and the storefront
 client MUST classify the refusal as retryable by a new acceptance request, with a new
 request id. An exact retry of the refused request MUST be answered with its recorded 503,
-as the accept route answers every exact retry. Acceptance of every other mechanism,
-and acceptance at a storefront with no connection or an `introductions` connection, MUST be
-unaffected.
+as the accept route answers every exact retry. Acceptance of every other mechanism, deals
+already accepted, and acceptance at a storefront with no connection or an `introductions`
+connection, MUST be unaffected.
 
 #### Scenario: A held listing during an outage
 
 - **WHEN** a buyer accepts an Arkhai payments option of a held listing while the connection service does not answer the storefront's status request
 - **THEN** the storefront answers 503 `payout_not_ready`, leaves the negotiation open, and accepts no deal through Arkhai payments
 
-#### Scenario: Payouts pending at acceptance
+#### Scenario: Payouts not ready at acceptance
 
-- **WHEN** a buyer accepts an Arkhai payments option while the probe's last result is a signed `pending` status
+- **WHEN** a buyer accepts an Arkhai payments option while the probe's last result is an authenticated negative
 - **THEN** the storefront answers 503 `payout_not_ready` exactly as for an unknown status, naming no payout state
+
+#### Scenario: No clock proof at acceptance
+
+- **WHEN** a buyer accepts an Arkhai payments option while the host gives no current clock proof
+- **THEN** the storefront answers the same 503 `payout_not_ready`, naming nothing of its clock
 
 #### Scenario: Payout status returns
 
-- **WHEN** the buyer accepts again, by a new acceptance request, after a step of the payout status probe has read a fresh signed `ready` status
+- **WHEN** the buyer accepts again, by a new acceptance request, after a step of the payout status probe has read a fresh signed ready status that is trusted
 - **THEN** the deal is accepted
 
 #### Scenario: An exact retry of a refused acceptance
 
-- **WHEN** the buyer resends the refused acceptance with the same request id and body after a step has read a fresh signed `ready` status
+- **WHEN** the buyer resends the refused acceptance with the same request id and body after a step has read a fresh signed ready status
 - **THEN** the storefront answers the recorded 503 `payout_not_ready` again, and accepts no deal on that request
 
 #### Scenario: A ready status expires before acceptance
 
-- **WHEN** a buyer accepts an Arkhai payments option after the probe's last `ready` status has stopped being trusted
+- **WHEN** a buyer accepts an Arkhai payments option after the probe's last ready status has stopped being trusted
 - **THEN** the storefront refuses the acceptance with `payout_not_ready`
+
+#### Scenario: A deal accepted before the status was lost
+
+- **WHEN** a paid deal was accepted and the storefront then loses its payout status or its clock proof
+- **THEN** the deal is settled, delivered and serviced as before
 
 #### Scenario: A storefront without a paid connection
 
@@ -209,7 +321,7 @@ reports for it.
 
 #### Scenario: An authority states the seller cannot settle yet
 
-- **WHEN** a connected paid storefront's payout status probe reads a signed `pending`
-  status from the connection service
+- **WHEN** a connected paid storefront's payout status probe reads, signed by the connection
+  service, a state its published contract defines as payouts not being ready
 - **THEN** Arkhai payments' blocker is the authority blocker `payout_not_ready`, and status
   reports its kind as `authority`

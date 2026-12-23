@@ -34,9 +34,10 @@ payload failure other than this refusal MUST leave an open listing as it is.
 #### Scenario: An open listing loses its last option to an authority
 
 - **WHEN** an open VM listing's only mechanism, Arkhai payments, becomes unready for an
-  authority blocker, its connection service having signed that payouts are `pending`
+  authority blocker, its connection service having signed that payouts are not ready
 - **THEN** the listing is closed as `no_settlement_option`, and it reopens under the same
-  listing identity once a cycle builds its payload again
+  listing identity once a cycle builds its payload again, subject to every publication
+  approval control that applies to it
 
 #### Scenario: An open listing's mechanism is unreachable
 

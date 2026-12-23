@@ -79,7 +79,9 @@ variable, key or file and never a value: a loader control (a name ending `_FOR_D
 as an environment variable, bare or under a prefix the loader reads, or as a top-level key of
 a named file; a value, in the loader's environment or a named file, naming a file for the
 loader to read (`@read_file`); and a `dynaconf_hooks.py` beside a named file, which the
-loader would execute. The running storefront's loading is unchanged.
+loader would execute. Otherwise it MUST read the named files as the storefront's loader merges
+them. The running storefront's loading is unchanged: one that relies on any of these keeps
+running, and the CLI refuses its files rather than judge them.
 
 `connect` MUST install the redeemed credentials only into that secret overlay, merging only
 the values the connection owns — each registry's `[registry.auth]` entry,
@@ -242,10 +244,27 @@ the signed one MUST be refused, naming both. While the document names no `paymen
 a `paid` connect MUST be refused before it starts, naming the missing entry; an
 `introductions` connect MUST go ahead.
 
+A `paid` connect MUST also be refused before it starts, naming what is missing, where the
+storefront it connects would not hold paid publication and paid acceptance on payout
+readiness, where the provider publishes no operating bound for the configured environment,
+where the host gives no current clock proof where the CLI runs, and where the configured
+payout probe interval plus its step budget is 60 seconds or more. None of these MUST keep an
+`introductions` connect from going ahead.
+
 #### Scenario: The signed entry is absent
 
 - **WHEN** a seller runs `connect` for the case `paid` and the document has no `payments` entry
 - **THEN** the CLI refuses before starting, naming the missing entry
+
+#### Scenario: A paid connect without a clock proof
+
+- **WHEN** a seller runs `connect` for the case `paid` on a host that gives no current clock proof
+- **THEN** the CLI refuses before starting, naming the missing proof, nothing is started or issued, and the same seller's `introductions` connect goes ahead
+
+#### Scenario: A paid connect with a schedule that can renew nothing
+
+- **WHEN** a seller runs `connect` for the case `paid` with a probe interval of 55 seconds and a step budget of 10
+- **THEN** the CLI refuses before starting, naming both settings
 
 #### Scenario: A configured origin differs from the signed one
 
@@ -413,7 +432,11 @@ apply, or one its storefront does not supply — MUST be reported `not_run`, nev
 Payments check MUST read the balance of the payee account `--account` names, and is
 `not_run` without it. The Mediation check MUST read with each configured Mediation
 credential on its own, under its full binding, and fail when any is refused, naming that
-authority by its public binding fields. The endpoint check MUST pass only on a health
+authority by its public binding fields. The payout check MUST run one payout probe step and
+pass only where the status it reads is ready and trusted at that moment, under the clock proof
+where the command runs, by the rule `settlement-configuration` gives; a missing, stale or
+disrupted proof, or a missing operating bound, MUST be `failed` with a code of its own, never
+`ok`. The endpoint check MUST pass only on a health
 response that states its status and checks. Run without `--report`, `check` MUST write
 nothing of its own anywhere. With `--report`, for a connected
 storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
@@ -460,6 +483,16 @@ any of those credentials and no key in the output.
 
 - **WHEN** `check` runs with `SECRETS_FOR_DYNACONF` naming a third file
 - **THEN** the command exits 2 before any check, names the variable, and reads neither that file nor contacts any service
+
+#### Scenario: A storefront that relies on a loader control
+
+- **WHEN** a storefront runs with a loader control in its public configuration and the seller runs `check` over that file
+- **THEN** the command exits 2 naming the control, and the running storefront is unaffected
+
+#### Scenario: The payout check has no clock proof
+
+- **WHEN** a paid storefront's `check` runs where the host gives no current clock proof
+- **THEN** `payout` is `failed` with a code naming the missing proof, every other check is reported, and the command exits 1
 
 #### Scenario: A templated base URL
 

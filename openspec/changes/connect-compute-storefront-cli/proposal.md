@@ -38,10 +38,18 @@ a secret through a browser, ticket or prompt.
   `--report` sends the result to the connection service as the storefront's claim, its one
   write (D9). A
   connected paid storefront reads its payout status in a `payout-status-probe` loop,
-  holds its paid options on that status, and accepts no paid deal without a current
-  `ready` one, refusing it with a retryable 503 `payout_not_ready`; a signed not-ready status is a new `authority` blocker kind, which rules
-  the mechanism out as a configuration blocker does; contact offers and other mechanisms
-  publish independently (D6).
+  holds its paid options on that status, and accepts no paid deal without a ready one it can
+  trust at that moment, refusing it with a retryable 503 `payout_not_ready`; a signed
+  not-ready status is a new `authority` blocker kind, which rules the mechanism out as a
+  configuration blocker does; contact offers and other mechanisms publish independently, and
+  deals already accepted are serviced as before (D6).
+- A payout status is trusted only inside the 60-second window the payments service signed,
+  judged at every read under two proven bounds, the host's current clock proof and the
+  provider's published operating bound, with no margin assumed; without either, new paid
+  work is held and the operator is told which is missing. A paid seller's host must therefore
+  supply a clock proof, from a tool qualified under Compose and Kubernetes first (D17).
+  `connect` takes no `paid` case until the hold, the acceptance gate and that evidence are in
+  place; an `introductions` connection waits for none of it (D6, D16).
 - `connect --replace` and `disconnect --connection <id>` replace and end only the named
   connection, keeping the original credential until the replacement is verified;
   `disconnect` previews and acts only with `--apply`. After `installed`, a definitive
@@ -63,8 +71,8 @@ a secret through a browser, ticket or prompt.
 - `registry-discovery`: adds the write-key check that changes no registry state.
 - `settlement-configuration`: adds the payout-readiness blocker of a connected paid
   storefront, its kind by cause, the `payout-status-probe` loop both readiness and
-  acceptance read, and the refusal of a paid deal's acceptance without a current `ready`
-  payout status; adds the blocker kind `authority` to "Readiness blockers state their
+  acceptance read, the clock bounds a payout status is trusted under, and the refusal of a
+  paid deal's acceptance without a trusted ready payout status; adds the blocker kind `authority` to "Readiness blockers state their
   kind".
 - `storefront-publication`: a mechanism reporting an `authority` blocker is ruled out, as
   one reporting a configuration blocker is.
@@ -100,6 +108,11 @@ a secret through a browser, ticket or prompt.
   (D4, D16), and its seller-services document's `payments` entry before a paid
   connection installs (D5). These are in another repository and are not recorded under
   `Depends on`.
+- The paid half waits further, and none of this is met yet (D17): the reviewed vectors showing
+  the payout answer's `read_at` and its states; the payments service's reviewed operating
+  bound on its clock over each status's 60 seconds; the connection service's reviewed account
+  of its own verification and clock proof; and this change's own qualification of a host
+  clock proof tool.
 - A live connection needs a registry the connection service issues for, which waits on
   `recover-registry-key-issuance`; this change calls no issuance route.
 - Coordinated with two changes held on their own branches and not yet on this change's
@@ -130,9 +143,12 @@ proposal.
   loop, the acceptance gate, and the refusal's answer).
 - Deployment: the VM Compose stack, `compose/seller.yml`, gains a read-only secret overlay
   mount for its storefront from a gitignored copy of a committed `.example`, which an
-  operator updating the stack creates and names (D1, D14).
+  operator updating the stack creates and names (D1, D14). A paid connection also needs the
+  host's clock proof readable from the storefront's container, under Compose and the charts
+  (D17).
 - Configuration: a new public `[StorefrontConnection]` section, with the payout probe's
-  interval, timeout and clock margin; no secret setting changes shape.
+  interval and step budget and, once a tool is qualified, where the host's clock proof is; no
+  secret setting changes shape.
 - Wire: the provider's routes as a client; one new registry route; a new buyer-facing
   refusal, 503 `payout_not_ready`.
 - No migration: everything is new against `marketplace-v0.5.0` (D14).
@@ -191,3 +207,7 @@ Provisional destinations, for planning and review to confirm:
   reasoning.
 - D15: the connection lane's doubles, to `docs/development/TESTING.md`.
 - D16: no permanent destination — the implementation cadence is temporary sequencing.
+- D17: the clock rule and its evidence, to the `settlement-configuration` specification, its
+  `configuration.md` and its architecture's "Readiness, publication, and selection"; the
+  host's clock proof as a requirement of a paid connection, to the seller quickstarts and the
+  operator handbook; the clock proof port, to the `seller-connection` companion.
