@@ -672,11 +672,33 @@ account service's reviewed publication of an implementation that replays section
   serve-storefront-connections` reports no failure.
   End-to-end: none, and none is owed (D15).
 
+## 8a. Qualifying the clock evidence for paid readiness
+
+Delivers the service's own clock-evidence adapter and its qualification (D3, D16; design review
+55 F5). Paid readiness composition, paid starts and closeout wait for it; introductions do not.
+The connection service owns it. It waits on no consumer's work.
+
+- [ ] 8a.1 Evaluate candidate tools, one qualified independently for a storefront's clock checks
+  among them where there is one, on disposable Compose and Kubernetes installations; this may run
+  before dependent work. A candidate's qualification elsewhere is not evidence for this service.
+- [ ] 8a.2 Qualification gate: for one named tool and version and each deployment kind, record
+  evidence that the port gets a current uncertainty interval at each read, with no cache or
+  extrapolation; that it contains UTC as this process reads it; that loss of synchronization,
+  staleness, a clock step, a restart and a suspension each give no interval; and that the widest
+  interval and measured request times satisfy D3's inequalities with the producer's reviewed
+  `P`. Review gate: an independent review of that record before composition. Where no candidate
+  qualifies, stop and return to design; implement no new source.
+- [ ] 8a.3 The production adapter over the qualified source, and paid readiness composed with it
+  and section 9a's verification. Verify against the qualification's cases; no production
+  operation.
+
 ## 9a. The payout readiness adapter
 
 Delivers the adapter of the readiness port (D3). Service delta: "Payout status fails closed on
 anything but a verified ready answer". Waits for the payments service's reviewed publication of
-its signed, self-contained readiness answer, and for section 9.
+its signed, self-contained readiness answer, and for section 9. Its verification and tests
+against the clock-evidence double proceed on that reviewed publication (which must protect against
+incompatible change, D3); composing paid readiness waits for section 8a.
 
 - [ ] 9a.1 Alignment: vendor that publication under the service's `contract_data/` with its
   version and digest recorded, and confirm the answer verifies without the request that fetched
@@ -752,6 +774,8 @@ Delivers the service's deployment and its operator procedures (D5, D14, D18, D19
     naming both documents, in `openspec/specs/README.md`, "Capabilities".
   - D5, D11, D14, D18, D19: a new `configuration.md` beside that `spec.md`, every setting of 2.2
     with its type, default and refusal.
+  - D3's time-source exception: a new `clocks.md` beside that `spec.md`, the capability's own
+    guidance, with the rule it excepts and its reason.
   - D15: a new `testing.md` beside that `spec.md`, the levels and doubles; and
     `docs/development/TESTING.md`, "Private Service Dependencies", the service's doubles.
   - D1, D2, D3, D14, D17–D19: `openspec/specs/marketplace-identity/spec.md` (the archive), and
