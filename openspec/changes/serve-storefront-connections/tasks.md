@@ -237,8 +237,11 @@ owes; it claims no implementation. Touches `kit/identity` only.
   prior states, unmarked provisional readings, missing cases and weak assertions) were fixed,
   and its recheck found only gaps in the scenario list above, since filled. The last edit of
   that round, the paid gate shut in `approval_and_window_ended_account_held`, was checked by
-  the tests and not reread by the reviewer. Left open: the tests would not notice a grant
-  case's event step that states no `after`.
+  the tests and not reread by the reviewer; a later reading found it in D2's order, both grants
+  answering `410 consent_lapsed` with no paid call and the other connection's hold kept. A limit
+  of the grant tests: they require `after` on every message step and on no event step, so what an
+  event changes is checked through a later step's answer or `after`, or through the event's own
+  `after` where the case states one.
 
 ## 1b. The identity kit's version and its exact pins
 
@@ -246,12 +249,12 @@ Delivers the kit's new minor version, which its new public forms owe (`versionin
 "Semantic versioning"), and every package that pins it exactly moved with it. Mechanical and
 wide: twenty-five `pyproject.toml` files outside the kit pin `arkhai-kit-identity==0.9.0`.
 
-- [ ] 1b.1 Move `kit/identity/pyproject.toml` to 0.10.0, and every exact pin found by searching
+- [x] 1b.1 Move `kit/identity/pyproject.toml` to 0.10.0, and every exact pin found by searching
   the tracked `pyproject.toml` files for `arkhai-kit-identity==`; bump each package whose
   metadata that changes by one patch, and run `make lock`. Change no code. Verify: the search
   finds no pin of 0.9.0, `make check-version-bumps` and `make check-locks` pass, and `make
   check-packaging` passes.
-- [ ] 1b.2 Verify the section: every suite passes on the relocked tree through the functional
+- [x] 1b.2 Verify the section: every suite passes on the relocked tree through the functional
   checks `change-workflow run pre-commit serve-storefront-connections` runs.
   End-to-end: none adds evidence for the wire; the existing lanes show the repinned packages
   still work together, and no new scenario is owed (D15).
@@ -260,9 +263,23 @@ wide: twenty-five `pyproject.toml` files outside the kit pin `arkhai-kit-identit
   pins close further over the bumped packages: thirty packages take one patch bump each, among
   them `kit/capacity-publication`, `kit/delivery-apprise`, `kit/arkhai-payments`, `kit/config`
   and `kit/contact-exchange`, which pin no identity kit themselves. Only version and pin lines
-  of `pyproject.toml` files change before the relock. `make check-version-bumps
-  CHANGE_BASE=origin/dev` passed. The relock, `make check-locks`, `make check-packaging` and the
-  suites have not run on these edits, so 1b.1 and 1b.2 are open.
+  of `pyproject.toml` files changed, then `make lock` rewrote 56 `uv.lock` files. In them the
+  repository's own versions and pins moved, and one third-party dependency marker in
+  `domains/vms/storefront/uv.lock` was restated: `terminado` on `ptyprocess` lost
+  `os_name != 'nt'`, which every environment that lock supports satisfies.
+
+  1b.1 evidence: the search finds no pin of 0.9.0; `make check-version-bumps
+  CHANGE_BASE=origin/dev`, `make check-locks` and `make check-packaging` passed.
+
+  1b.2 evidence: `change-workflow run pre-commit serve-storefront-connections --base
+  origin/dev` passed on the relocked tree committed as section 1b, the packaging check and
+  `make test` among its steps. No test failed; some were skipped, and a skipped test is no
+  evidence. The default registry pass skipped 373 and the default introduction custody pass 116
+  that need PostgreSQL; `make test`'s PostgreSQL pass ran 373 and 116 and they passed. Skipped
+  and not run elsewhere in that run, for reasons its log does not print: 19 in the compute
+  IaC suite, 15 in the VM IaC suite, 15 in the grant admission plugin's, and one each
+  in the VM storefront's, the end-to-end package's own, and the scripts'. No end-to-end lane,
+  Helm release or hosted service ran.
   Outside the plan and left as it is: `core/storefront-client/README.md` names an identity kit
   pin, 0.6.0, that was already stale.
 
