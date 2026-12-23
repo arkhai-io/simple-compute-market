@@ -807,11 +807,34 @@ agree, so each use rests on two pieces of evidence, neither of them on the wire:
   and nothing the signer's running clock does later alters them; the service never asks the
   signer for its clock. The evidence's period must cover that lifetime. Payments owns the bound
   and its evidence. Payments states both endpoints rounded down, so `P` bounds the signed,
-  rounded value and includes what rounding drops. `P` is configuration that names its
-  qualification and the operator's activation record for that environment; a changed
-  qualification, activation or bound is another qualification. It has no default, and its absence,
-  a missing or withdrawn activation included, is not zero. A withdrawn activation is never
-  configured again.
+  rounded value and includes what rounding drops. The bound is the one the pinned reviewed
+  publication states, and the service takes `P` only from a matching activation record, below. It
+  has no default, and its absence is not zero.
+
+**An activation record says an environment may rely on the bound.** Payments' operator owns one
+record for each environment and hands it to every holder, each a party relying on the bound, after
+the deployment is qualified. It names the environment, the signing service's identity, the
+evidence's revision, the contract's version and digests, and `P`, and it survives only changes
+that do not affect the evidence. Here the holder is this service's operator, who configures the
+record; the account service relays answers and holds none. The service counts a record as present
+only where its environment, signing identity, contract version and digests are the ones the
+deployment pins, and its `P` equals the bound of the pinned reviewed publication. A record
+overrides and widens nothing: any mismatch is no record. A change to the evidence, the record or
+the bound is another qualification.
+
+- **Before a planned change** that affects the evidence, or a rollback, Payments' operator
+  withdraws the record and waits for every holder's confirmation that its paid readiness is
+  closed. Without every confirmation the change is not made.
+- **On finding a precondition false,** Payments' operator withdraws the record at once, and each
+  holder closes and contains without waiting for earlier answers to expire.
+- **A holder confirms** only after removing the record and verifying every instance: none still
+  holds it, and no request begun under it is still in flight. Closing the account service's paid
+  gate (D2) or switching this service off (D18) does not do this, since each leaves payout status
+  answering. A withdrawn record is never restored, which is the holder's duty: the service keeps
+  no memory of withdrawn records.
+- **A replacement** takes fresh evidence and an independent review of the new activation and its
+  qualification before it is configured. That review is apart from the local clock evidence's
+  review (D16), which a withdrawal also reopens.
 
 The answer is used only where all of these hold, on the exact signed values, with nothing rounded
 and no leeway:
@@ -909,10 +932,10 @@ qualification nothing is written. The answer that prompted it is not used: passi
 late enough, can pass.
 
 **A corrected or withdrawn qualification lowers nothing.** A corrected bound, or a replacement
-after a withdrawal, is another qualification, so every record is certified afresh before a
-`ready` is used under it, those whose negatives were covered before included. A withdrawal also
-reopens the review gate (D16): paid readiness is composed again only under a reviewed
-replacement.
+after a withdrawal, is another qualification, so every record of negative answers is certified
+afresh before a `ready` is used under it, those whose negatives were covered before included. A
+withdrawal also reopens the review gate (D16): paid readiness is composed again only under a
+reviewed replacement that has passed that gate.
 
 **When this can work.** Let `w` be `latest - earliest` at its widest in the request, `V` the signed
 lifetime `validUntil - readAt`, and `B` the time from Payments' read to the last instant at which
@@ -952,9 +975,9 @@ are, what `P` bounds and on what evidence, the two comparisons, the immediate re
 `readAt > latest + P`, a wait only on the original answer, that a `ready` answer's `readAt` is
 fixed before its evidence read and any other answer's after its last evidence read, without which
 two `readAt`s order no evidence, that every verdict, `ready` or not, is signed with both
-endpoints, each rounded down, that an error without them is no verdict, that each environment's
-use needs the operator's activation record, withdrawn for a change that affects the evidence or
-for a rollback, and how an incompatible change is made
+endpoints, each rounded down, that an error without them is no verdict, the bound `P`, that each
+environment's use needs the activation record above, with its ownership, contents, withdrawal
+before a change and the holders' confirmations, and how an incompatible change is made
 unverifiable here: a new version identifier that this verifier refuses, as it refuses any form it
 does not know. Until then none of this is a promise by Payments; it is what this design requires.
 
@@ -1012,6 +1035,10 @@ three kept values and what clears or never lowers them, and added the anchoring 
 to the publication's terms. Design review 63's triage, by the owner's answer under the same
 delegation, replaced coverage of past read instants with causal certification, and required
 signed endpoints of every verdict.
+
+The activation record, its check against the pinned publication, the closure a holder confirms and
+the separate review of a replacement were settled at design review 67's triage, by the owner's
+answer under existing delegated technical authority. They add no authority and no wire member.
 
 ### D4 — Registry keys are minted through a narrowly scoped, signed issuer principal
 
@@ -1549,7 +1576,8 @@ Provisional, for planning and review to confirm:
   unjudged negative and a replaced qualification each certified on a sample taken after the
   record was read, the prompting `ready` refused and a later one admitted, a negative recorded
   during certification kept on both engines, a corrected bound lowering nothing, an error without
-  signed endpoints recording nothing, a fast answer
+  signed endpoints recording nothing, an activation record that differs from the pins or from
+  the publication's bound, in either direction, counting as none, a fast answer
   admitted after a bounded wait on fresh evidence, a wait refused where the deadline or
   `validUntil` would pass first, evidence lost or a connection ended during a wait refusing the
   answer, no answer used by a second request, a connection already ended here keeping its end
@@ -1619,7 +1647,10 @@ section of its own before the readiness adapter's:
   suspension are each detected and give no interval; and the widest `w` and the measured request
   times satisfy D3's two inequalities with the reviewed `P`.
 - **Review gate.** The evidence is recorded and independently reviewed before paid readiness is
-  composed. A change of tool, version, deployment kind or bound reopens it.
+  composed. A change of tool, version, deployment kind or bound reopens it, and so does a
+  withdrawal of Payments' activation record (D3): the review then judges D3's two inequalities
+  with the replacement's `P` and that the local evidence still holds. It does not stand for the
+  review of the replacement activation.
 - **If none qualifies,** the change returns to design before any new source is implemented.
 
 No source, metric or number is chosen here, and nothing is operated in production.
@@ -1814,6 +1845,7 @@ A technical disposition under the owner's standing delegation, not a new owner q
 | Which keys are valid | Their issuers | The sealed set, for ten minutes | A revocation counts only on its issuer's confirmation (D10) |
 | Where the service is | The offline-signed seller-services document | The service serves its bytes | An unverifiable, older or expired document is refused (D5) |
 | Whether payouts are ready | Arkhai payments' signed answer | The service's relay | Anything unverified is a signed refusal, never a state, so paid access stays closed (D3) |
+| Whether an environment may rely on `P` | Payments' operator, by the activation record | The holder's configured copy | A mismatched record is none; a withdrawal not acted on leaves `ready` answers accepted (Risks) |
 | Whether a readiness answer is still current | This service, for its own use, on its local interval and the reviewed `P` | Payments' signed instants, as its claim | Without evidence the answer is refused, and no connection ends (D3) |
 | Why a standing record ended | The account service, by the first end it recorded | This service's own record of why its connection ended | The two may differ in name, and nothing is issued, revoked or retired on the difference (D17) |
 
@@ -1845,6 +1877,9 @@ A technical disposition under the owner's standing delegation, not a new owner q
   nothing, so a `ready` read before it can still be used within its validity (D3).
 - After a negative answer, `ready` returns only once a capture is proven later, at least the two
   bounds apart (D3).
+- Between a precondition of `P` becoming false and the holder removing the activation record, the
+  service can still answer `ready`, and nothing recalls an answer a storefront already holds.
+  Containing what relied on either is the operators', with no recall protocol (D3).
 - A held payout request occupies the service for up to its deadline (D3).
 - The account service may record `failed` for a connection this service ended as disconnected or
   lapsed (D17).
