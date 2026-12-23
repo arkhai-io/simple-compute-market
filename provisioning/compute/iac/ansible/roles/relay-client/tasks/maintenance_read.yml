@@ -1,0 +1,95 @@
+---
+# One read of the maintenance window an operator holds, made on the controller by
+# the provisioning client's read command: the administrator key's file and the
+# service it asks are the controller's, and neither reaches the target. The
+# window is proven only by the command's success with a proven verdict that
+# answers for exactly what was asked; anything else refuses, a command that could
+# not run included.
+#
+# The caller supplies relay_maintenance_request (the command's subcommand and
+# arguments), relay_maintenance_asked (the verdict's identities as asked),
+# relay_maintenance_opening and relay_maintenance_outcome (what a refusal says),
+# and relay_maintenance_marks_effect where the caller's effect follows.
+- name: Require what the maintenance read needs
+  ansible.builtin.assert:
+    that:
+      - relay_maintenance_service_url | default('') | length > 0
+      - relay_maintenance_service_principals is defined
+      - relay_maintenance_service_principals is not string
+      - relay_maintenance_service_principals | length > 0
+      - relay_maintenance_credential_file | default('') | length > 0
+    fail_msg: >-
+      {{ relay_maintenance_opening }}: the maintenance read needs
+      relay_maintenance_service_url, relay_maintenance_service_principals as a
+      list of SCHEME:IDENTIFIER, and relay_maintenance_credential_file.
+      {{ relay_maintenance_outcome }}
+
+# no_log, so that nothing the command wrote is shown beyond what the refusal
+# below takes from its verdict.
+- name: Read the maintenance window from the controller
+  ansible.builtin.command:
+    argv: >-
+      {{ [relay_maintenance_read_command] + relay_maintenance_request
+         + ['--service-url', relay_maintenance_service_url]
+         + (relay_maintenance_service_principals | map('regex_replace', '^', '--service-principal=') | list)
+         + ['--credential-file', relay_maintenance_credential_file,
+            '--credential-scheme', relay_maintenance_credential_scheme] }}
+  delegate_to: localhost
+  run_once: false
+  become: false
+  no_log: true
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  register: relay_maintenance_read
+
+# Output that is not the command's JSON is no verdict, and refuses below as such.
+- name: Parse the maintenance verdict
+  block:
+    - name: Read the verdict the command printed
+      ansible.builtin.set_fact:
+        relay_maintenance_verdict: >-
+          {{ relay_maintenance_read.stdout | from_json
+             if (relay_maintenance_read.stdout | default('')).startswith('{') else {} }}
+      no_log: true
+  rescue:
+    - name: Treat unreadable output as no verdict
+      ansible.builtin.set_fact:
+        relay_maintenance_verdict: {}
+
+- name: Require a proven window for what was asked
+  vars:
+    # A template that renders nothing is None, not an empty string.
+    relay_maintenance_differences: >-
+      {% for key, value in relay_maintenance_asked.items()
+      if relay_maintenance_verdict and (key in relay_maintenance_verdict or relay_maintenance_read.rc == 0)
+      and relay_maintenance_verdict.get(key) != value %}
+      the verdict answers for {{ key }} {{ relay_maintenance_verdict.get(key) }}, not {{ value }}.
+      {% endfor %}
+  ansible.builtin.assert:
+    that:
+      - relay_maintenance_read.rc == 0
+      - relay_maintenance_verdict.get('window') is sameas true
+      - relay_maintenance_differences | default('', true) | trim | length == 0
+    fail_msg: >-
+      {{ relay_maintenance_opening }}:
+      {% if not relay_maintenance_verdict %}the maintenance read returned no verdict
+      (exit status {{ relay_maintenance_read.rc | default('unknown') }}).
+      {% elif relay_maintenance_verdict.get('reasons') %}{{ relay_maintenance_verdict.reasons | join('; ') }}.
+      {% endif %}{{ relay_maintenance_differences | default('', true) | trim }}
+      {{ relay_maintenance_outcome }}
+
+# What was read is named in the run's output, since the read itself is no_log:
+# identities only.
+- name: Report the proven maintenance window
+  ansible.builtin.debug:
+    msg: >-
+      Maintenance window verified for
+      {% if relay_maintenance_asked.subcommand == 'host' %}host {{ relay_maintenance_asked.host_id }}: installed
+      relay {{ relay_maintenance_verdict.installed_relay_id }}, run relay
+      {{ relay_maintenance_asked.run_relay_id }}.{% else %}relay {{ relay_maintenance_asked.relay_id }}.{% endif %}
+
+- name: Record that the window was proven immediately before the effect
+  ansible.builtin.set_fact:
+    relay_maintenance_effect: true
+  when: relay_maintenance_marks_effect | default(false) | bool

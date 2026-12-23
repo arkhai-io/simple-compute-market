@@ -3,8 +3,10 @@
 # restart an installed frps: its binary not matching its pin, its configuration
 # or its unit differing from what this run renders. A restart of frps ends every
 # session through the relay, so such a run refuses, reporting what it would
-# restart and why. A relay host with nothing of frps on it is initialized, which
-# restarts nothing.
+# restart and why, unless relay_maintenance_window names the relay; given it, the
+# run reads the provisioning service's proof that the relay is drained before
+# anything of frps changes. A relay host with nothing of frps on it is
+# initialized, which restarts nothing.
 - name: Check the installed relay server binary against its pin
   ansible.builtin.include_role:
     name: frp-binary
@@ -56,6 +58,11 @@
       {{ frp_binary_verdict != 'absent' or frp_server_config_file.stat.exists
          or frp_server_unit_file.stat.exists }}
 
+- name: Decide whether this run needs a maintenance window
+  ansible.builtin.set_fact:
+    relay_maintenance_needed: "{{ frp_server_installed | bool and frp_server_restart_causes | length > 0 }}"
+    relay_maintenance_effect: false
+
 - name: Refuse to restart an installed frps without a maintenance window
   ansible.builtin.fail:
     msg: >-
@@ -67,23 +74,38 @@
       program may have been updated and restarted earlier in this run; while it
       restarts, frps admits no new proxy, and no established session is cut.
   when:
-    - frp_server_installed | bool
-    - frp_server_restart_causes | length > 0
+    - relay_maintenance_needed | bool
     - relay_maintenance_window is not defined
 
-# Preparation makes no read of the provisioning service, so a named window is
-# unchecked and proves nothing: no installed frps is restarted.
-- name: Refuse a maintenance window this preparation cannot check
-  ansible.builtin.fail:
-    msg: >-
-      relay_maintenance_window names {{ relay_maintenance_window }}, but relay
-      preparation cannot yet read the provisioning service to check that the
-      relay is drained, so it restarts no installed frps. frps would be restarted
-      because {{ frp_server_restart_causes | join('; ') }}. frps was not
-      changed. The admission program may have been updated and restarted earlier
-      in this run; while it restarts, frps admits no new proxy, and no
-      established session is cut.
-  when:
-    - frp_server_installed | bool
-    - frp_server_restart_causes | length > 0
-    - relay_maintenance_window is defined
+- name: Require the maintenance window to name one relay host of the run
+  ansible.builtin.assert:
+    that:
+      - >-
+        ansible_play_hosts_all | map('extract', hostvars)
+        | selectattr('relay_maintenance_window', 'defined')
+        | selectattr('relay_maintenance_window', 'equalto', relay_maintenance_window)
+        | list | length == 1
+    fail_msg: >-
+      relay_maintenance_window names {{ relay_maintenance_window }} for more than
+      one host of this run. A maintenance window is one relay's: limit the run to
+      its host. frps was not changed.
+  when: relay_maintenance_needed | bool
+
+# The relay's port is held to the port this frps binds, so a window on another
+# relay's server proves nothing for this one.
+- name: Read the maintenance window before anything of frps changes
+  ansible.builtin.include_role:
+    name: relay-client
+    tasks_from: maintenance_read
+  vars:
+    relay_maintenance_request: [relay, --relay, "{{ relay_maintenance_window }}"]
+    relay_maintenance_asked: >-
+      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int} }}
+    relay_maintenance_opening: >-
+      Maintenance window not verified for relay {{ relay_maintenance_window }}, for
+      the frps bound to port {{ frp_server_port }}
+    relay_maintenance_outcome: >-
+      frps was not changed. The admission program may have been updated and
+      restarted earlier in this run; while it restarts, frps admits no new proxy,
+      and no established session is cut.
+  when: relay_maintenance_needed | bool

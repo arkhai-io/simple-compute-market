@@ -170,6 +170,8 @@ elif verb in ("start", "restart"):
     unit = units.setdefault(name, {{"mode": "healthy"}})
     if verb == "restart" or not unit.get("active"):
         unit.update(active=True, invocation=uuid.uuid4().hex, nrestarts=0, entered=now)
+        # A unit given an after_restart mode behaves so from its next start on.
+        unit["mode"] = unit.pop("after_restart", unit.get("mode", "healthy"))
 elif verb == "stop":
     units.setdefault(name, {{}})["active"] = False
 if verb in ("enable", "disable", "start", "restart", "stop"):
@@ -374,6 +376,8 @@ class RelayRoleTest(unittest.TestCase):
         self.roles = self.work / "roles"
         unprivileged_roles(self.roles, self.releases.pins(), self.ROLES_UNDER_TEST)
         self.hosts = {}
+        # What a test adds to ansible-playbook's environment.
+        self.environment = {}
 
     def host(self, name="target"):
         host = Host(self.work, name)
@@ -394,7 +398,7 @@ class RelayRoleTest(unittest.TestCase):
         (self.work / "ansible.cfg").write_text("")
         env = {**_ansible_env(), "ANSIBLE_CONFIG": str(self.work / "ansible.cfg"),
                "ANSIBLE_STDOUT_CALLBACK": "default", "ANSIBLE_ROLES_PATH": str(self.roles),
-               "ANSIBLE_NOCOLOR": "true", "ANSIBLE_LOCALHOST_WARNING": "false"}
+               "ANSIBLE_NOCOLOR": "true", "ANSIBLE_LOCALHOST_WARNING": "false", **self.environment}
         return subprocess.run([ANSIBLE_PLAYBOOK, "-i", str(self.work / "inventory.yml"), str(playbook), *extra],
                               cwd=self.work, env=env, text=True, capture_output=True, check=False, timeout=240)
 
@@ -579,22 +583,13 @@ class TestTheBuyerClient(RelayRoleTest):
         host.report("Linux aarch64")
         host.prepared_as_released(mode="exec-fails")
         before = host.snapshot()
-        relay_two = {"frp_server_addr": "relay-2.example.invalid"}
-        causes = (f"its frpc at {host.versioned()} does not match its linux_arm64 pin; "
-                  "its baseline differs in serverAddr")
-        for window, texts in (
-            ({}, (WOULD_RESTART, causes,
-                  "A restart cuts every buyer session the client carries, so it is made only inside a "
-                  "maintenance window: disable the host, then rerun host preparation with "
-                  "relay_maintenance_window naming it. Nothing on the host was changed.")),
-            ({"relay_maintenance_window": "synthetic-host"},
-             ("relay_maintenance_window names synthetic-host, but host preparation cannot yet read the "
-              "provisioning service to check a maintenance window, so it restarts no installed client. "
-              f"frpc-buyers would be restarted because {causes}. Nothing on the host was changed.",)),
-        ):
-            with self.subTest(window=bool(window)):
-                run = self.run_play(self.entry(), overrides={"target": {**relay_two, **window}})
-                self.assert_failed_changing_nothing(run, host, before, *texts)
+        run = self.run_play(self.entry(), overrides={"target": {"frp_server_addr": "relay-2.example.invalid"}})
+        self.assert_failed_changing_nothing(
+            run, host, before, WOULD_RESTART,
+            f"its frpc at {host.versioned()} does not match its linux_arm64 pin; its baseline differs in serverAddr",
+            "A restart cuts every buyer session the client carries, so it is made only inside a "
+            "maintenance window: disable the host, then rerun host preparation with "
+            "relay_maintenance_window naming it. Nothing on the host was changed.")
 
     def test_preparation_initializes_an_empty_host(self):
         host = self.host()

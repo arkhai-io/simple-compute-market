@@ -34,8 +34,9 @@ WINDOW = ("A restart of frps ends every session through the relay, so it is made
           + CHANGED)
 
 
-@unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
-class TestRelayPreparation(RelayRoleTest):
+class RelayServerTest(RelayRoleTest):
+    """One faked relay host and the role's restart gate and frps tasks."""
+
     ROLES_UNDER_TEST = ("frp-binary", "relay-client", "relay-server")
 
     def setUp(self):
@@ -83,6 +84,9 @@ class TestRelayPreparation(RelayRoleTest):
         self.assertEqual(self.releases.requests, [])
         self.assertNotIn("public-fixture-relay-token", run.stdout + run.stderr)
 
+
+@unittest.skipIf(ANSIBLE_PLAYBOOK is None, UNAVAILABLE)
+class TestRelayPreparation(RelayServerTest):
     def test_an_arm64_relay_host_is_refused_before_any_package_plugin_or_binary_task(self):
         self.relay.report("Linux aarch64")
         before = self.relay.snapshot()
@@ -146,19 +150,11 @@ class TestRelayPreparation(RelayRoleTest):
         self.mark = len(self.relay.mutations())
         causes = (f"its frps at {self.frps()} does not match its linux_amd64 pin; "
                   "its configuration differs from this run")
-        for window, texts in (
-            ({}, (GATE, causes, WINDOW)),
-            ({"relay_maintenance_window": "synthetic-relay"},
-             ("relay_maintenance_window names synthetic-relay, but relay preparation cannot yet read the "
-              "provisioning service to check that the relay is drained, so it restarts no installed frps. "
-              f"frps would be restarted because {causes}. {CHANGED}",)),
-        ):
-            with self.subTest(window=bool(window)):
-                run = self.prepare(frp_auth_token="public-fixture-rotated-token", **window)
-                self.assert_refused_changing_nothing(run, before, *texts)
-                tasks = self.tasks_run(run)
-                self.assertTrue(tasks[-1].startswith("relay-server : Refuse "), tasks[-1])
-                self.assertNotIn("public-fixture-rotated-token", run.stdout + run.stderr)
+        run = self.prepare(frp_auth_token="public-fixture-rotated-token")
+        self.assert_refused_changing_nothing(run, before, GATE, causes, WINDOW)
+        tasks = self.tasks_run(run)
+        self.assertTrue(tasks[-1].startswith("relay-server : Refuse "), tasks[-1])
+        self.assertNotIn("public-fixture-rotated-token", run.stdout + run.stderr)
         self.assertEqual([call for call in self.relay.calls()[calls:] if not call.startswith("show ")], [])
 
 

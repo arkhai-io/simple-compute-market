@@ -21,6 +21,21 @@ def flatten(document):
             yield from flatten(task.get(key, []))
 
 
+def leaves(role, name="main"):
+    """A task file's tasks, those inside blocks included, each with the no_log
+    its blocks give it; the blocks themselves are left out."""
+    def walk(document, inherited):
+        for task in document:
+            if "block" in task:
+                suppressed = {**inherited, **{key: task[key] for key in ("no_log",) if key in task}}
+                for key in ("block", "rescue", "always"):
+                    yield from walk(task.get(key, []), suppressed)
+            else:
+                yield {**inherited, **task}
+
+    return list(walk(tasks(role, name), {}))
+
+
 def test_roles_have_named_parseable_tasks():
     for role in ("frp-binary", "relay-client", "relay-proxy", "relay-server"):
         for path in (ROLES / role / "tasks").glob("*.yml"):
@@ -64,22 +79,24 @@ def test_secret_bearing_tasks_are_suppressed():
         "relay-proxy": [],
     }
     for role, required in names.items():
-        found = {task["name"]: task for task in tasks(role)}
+        found = {task["name"]: task for task in leaves(role)}
         for name in required:
             assert found[name].get("no_log") is True
     # frps's configuration carries the relay's admission token, wherever it is
     # rendered, compared or written.
     for name in ("frps-gate", "frps"):
-        for task in tasks("relay-server", name):
+        for task in leaves("relay-server", name):
             if "ansible.builtin.template" in task and "frps.toml" in str(task):
                 assert task.get("no_log") is True, (name, task["name"])
     # Every task of the client's preparation and check that carries the token,
     # the admin password or the credentials read.
-    for name in ("main", "check"):
-        for task in tasks("relay-client", name):
+    # The check is read by its top-level tasks: its block suppresses them, and one
+    # refusal in it prints its fixed message on purpose.
+    for document in (leaves("relay-client"), tasks("relay-client", "check")):
+        for task in document:
             text = str(task)
             if any(secret in text for secret in ("frp_auth_token", "credentials", "url_password")):
-                assert task.get("no_log") is True, (name, task["name"])
+                assert task.get("no_log") is True, task["name"]
     for document in (tasks("relay-proxy", "add"), tasks("relay-proxy", "remove")):
         for task in document:
             if "ansible.builtin.include_role" not in task:
@@ -139,11 +156,15 @@ def test_relay_server_refuses_before_it_changes_anything():
 
 
 def test_relay_server_discloses_nothing_and_uses_one_port_window():
-    document = tasks("relay-server") + tasks("relay-server", "frps") + tasks("relay-server", "frps-gate") \
-        + tasks("relay-server", "platform")
+    document = leaves("relay-server") + leaves("relay-server", "frps") + leaves("relay-server", "frps-gate") \
+        + leaves("relay-server", "platform")
     for task in document:
         assert "delegate_to" not in task
-        assert not any(key in task for key in ("ansible.builtin.debug", "ansible.builtin.set_stats", "ansible.builtin.reboot"))
+        assert not any(key in task for key in ("ansible.builtin.set_stats", "ansible.builtin.reboot"))
+        # A debug task only marks a change: it prints a fixed message.
+        if "ansible.builtin.debug" in task:
+            assert set(task["ansible.builtin.debug"]) == {"msg"}
+            assert "{" not in task["ansible.builtin.debug"]["msg"], task["name"]
     text = str(document).lower()
     assert not any(word in text for word in ("certbot", "nginx", "dashboard"))
     assert "frp_auth_token" not in (ROLES / "relay-server/defaults/main.yml").read_text()
@@ -217,6 +238,15 @@ def test_a_proxy_is_added_only_after_the_read_only_client_check():
     script = (ROLES / "relay-client/files/unit_stability.py").read_text()
     assert '["systemctl", "show", unit, "--property="' in script
     assert script.count("subprocess.run(") == 1
+
+
+def test_the_maintenance_read_stays_on_the_controller_and_prints_nothing():
+    (read,) = [task for task in leaves("relay-client", "maintenance_read") if "ansible.builtin.command" in task]
+    assert read["delegate_to"] == "localhost"
+    assert read["become"] is False and read["no_log"] is True and read["changed_when"] is False
+    # The command is given the credential's file, never a value read from it.
+    assert "relay_maintenance_credential_file" in read["ansible.builtin.command"]["argv"]
+    assert "lookup" not in str(tasks("relay-client", "maintenance_read"))
 
 
 def test_teardown_reaches_neither_the_client_nor_its_binary():

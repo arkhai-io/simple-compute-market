@@ -14,8 +14,10 @@ refusals of them are what such tests show.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
+from pathlib import Path
 
 import pytest
 from compute_provisioning_client import ComputeProvisioningClient, maintenance_read
@@ -378,3 +380,45 @@ def test_a_credential_file_value_naming_no_file_is_refused_unrepeated(
     out, err = capsys.readouterr()
     assert status == 1 and json.loads(out)["window"] is False
     assert value[-20:] not in out + err
+
+
+# Host and relay preparation's tests fake this command from a committed file of
+# its options and verdicts; the cases below hold that file to the command.
+_PREPARATION_CONTRACT = json.loads(
+    (Path(__file__).parents[3] / "iac" / "tests" / "maintenance_read_contract.json").read_text()
+)
+
+
+@pytest.mark.parametrize("subcommand", ["host", "relay"])
+def test_preparation_tests_pass_the_options_the_command_takes(subcommand):
+    (commands,) = [
+        action for action in maintenance_read._parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+    ]
+    options = {
+        option for action in commands.choices[subcommand]._actions
+        for option in action.option_strings if option.startswith("--") and option != "--help"
+    }
+    arguments = _PREPARATION_CONTRACT["arguments"]
+    assert options == set(arguments["common"] + arguments[subcommand])
+
+
+async def test_preparation_tests_fake_the_host_verdict_the_command_returns():
+    verdict = await _host(Service(enabled=False, relays=[_relay("relay-a", enabled=False)]))
+    fixture = _PREPARATION_CONTRACT["verdicts"]["host"]
+    assert verdict["window"] is True
+    assert {key: type(value) for key, value in fixture.items() if key != "relays"} == {
+        key: type(value) for key, value in verdict.items() if key != "relays"
+    }
+    assert set(fixture) == set(verdict)
+
+
+async def test_preparation_tests_fake_the_relay_verdict_the_command_returns():
+    service = Service(relays=[_relay("relay-a", enabled=False)])
+    async with service.client() as client:
+        verdict = await maintenance_read.relay_verdict(client, relay_id="relay-a")
+    fixture = _PREPARATION_CONTRACT["verdicts"]["relay"]
+    assert verdict["window"] is True
+    assert {key: type(value) for key, value in verdict.items()} == {
+        key: type(value) for key, value in fixture.items()
+    }

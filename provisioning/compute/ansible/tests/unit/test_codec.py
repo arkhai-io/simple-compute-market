@@ -71,7 +71,12 @@ def test_role_control_inputs_are_reserved_even_when_no_relay_variables_are_emitt
     "relay_client_check_verdict", "relay_maintenance_window", "relay_maintenance_verdict",
     "relay_maintenance_read_command", "frp_server_config_file", "frp_server_unit_file",
     "frp_server_config_check", "frp_server_unit_check", "frp_server_restart_causes",
-    "frp_server_installed",
+    "frp_server_installed", "relay_maintenance_service_url", "relay_maintenance_service_principals",
+    "relay_maintenance_credential_file", "relay_maintenance_credential_scheme", "relay_maintenance_request",
+    "relay_maintenance_asked", "relay_maintenance_opening", "relay_maintenance_outcome",
+    "relay_maintenance_marks_effect", "relay_maintenance_effect", "relay_maintenance_needed",
+    "relay_maintenance_read", "relay_maintenance_differences", "relay_maintenance_installed_relay",
+    "frp_binary_gate_role", "frp_binary_gate_tasks",
 ])
 def test_the_relay_roles_selection_check_and_restart_names_are_refused_as_extras(key):
     with pytest.raises(ValueError, match=key):

@@ -1,0 +1,45 @@
+{
+  "arguments": {
+    "common": [
+      "--service-url",
+      "--service-principal",
+      "--credential-file",
+      "--credential-scheme"
+    ],
+    "host": [
+      "--host",
+      "--relay",
+      "--installed-relay-addr",
+      "--installed-relay-port"
+    ],
+    "relay": [
+      "--relay"
+    ]
+  },
+  "verdicts": {
+    "host": {
+      "subcommand": "host",
+      "host_id": "synthetic-host",
+      "run_relay_id": "synthetic-relay",
+      "installed_relay_addr": "relay.example.invalid",
+      "installed_relay_port": 7000,
+      "installed_relay_id": "synthetic-relay",
+      "host_enabled": false,
+      "relays": [],
+      "window": true,
+      "reasons": []
+    },
+    "relay": {
+      "subcommand": "relay",
+      "relay_id": "synthetic-relay",
+      "relay_addr": "relay.example.invalid",
+      "relay_port": 7000,
+      "enabled": false,
+      "active_lease_count": 0,
+      "drained": true,
+      "shared_relays": [],
+      "window": true,
+      "reasons": []
+    }
+  }
+}

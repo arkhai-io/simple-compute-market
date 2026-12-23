@@ -63,6 +63,15 @@
         state: directory
         mode: '0755'
 
+    # A caller whose running service this binary replaces names a task file to
+    # run here, so that its last check is made immediately before the binary is
+    # placed, after the download and verification that take time.
+    - name: Run the caller's check before the binary is placed
+      ansible.builtin.include_role:
+        name: "{{ frp_binary_gate_role }}"
+        tasks_from: "{{ frp_binary_gate_tasks }}"
+      when: frp_binary_gate_role | default('') | length > 0
+
     - name: Install the selected binary
       ansible.builtin.copy:
         src: "{{ frp_extracted_binary.stat.path }}"

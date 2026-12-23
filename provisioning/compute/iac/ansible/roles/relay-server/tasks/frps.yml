@@ -1,68 +1,128 @@
 ---
-# Installs and starts frps once frps-gate.yml has found that doing so restarts
-# no installed frps, then reports it running only after the bounded systemd
-# read and a connection to its bind port on loopback.
-- name: Install the pinned relay server binary
-  ansible.builtin.include_role:
-    name: frp-binary
+# Installs and starts frps once frps-gate.yml has found that doing so restarts no
+# installed frps or inside a checked maintenance window, then reports it running
+# only after the bounded systemd read and a connection to its bind port on
+# loopback.
+- name: Change frps, reading the maintenance window around a restart
   vars:
-    frp_binary_name: frps
+    relay_maintenance_request: [relay, --relay, "{{ relay_maintenance_window }}"]
+    relay_maintenance_asked: >-
+      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int} }}
+    relay_maintenance_opening: >-
+      Maintenance window not verified for relay {{ relay_maintenance_window }}, for
+      the frps bound to port {{ frp_server_port }}
+  block:
+    - name: Install the pinned relay server binary
+      ansible.builtin.include_role:
+        name: frp-binary
+      vars:
+        frp_binary_name: frps
+        frp_binary_gate_role: "{{ 'relay-client' if relay_maintenance_needed | default(false) | bool else '' }}"
+        frp_binary_gate_tasks: maintenance_read
+        relay_maintenance_marks_effect: true
+        relay_maintenance_outcome: >-
+          The binary was not placed, and frps was not reconfigured or restarted. The
+          admission program may have been updated and restarted earlier in this run;
+          while it restarts, frps admits no new proxy, and no established session is
+          cut.
 
-- name: Create the relay configuration and log directories
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "{{ item.mode }}"
-  loop:
-    - path: /etc/frp
-      mode: '0700'
-    - path: /var/log/frp
-      mode: '0755'
+    - name: Create the relay configuration and log directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - path: /etc/frp
+          mode: '0700'
+        - path: /var/log/frp
+          mode: '0755'
 
-- name: Deploy the relay server configuration
-  ansible.builtin.template:
-    src: frps.toml.j2
-    dest: /etc/frp/frps.toml
-    owner: root
-    group: root
-    mode: '0600'
-  no_log: true
-  notify: restart frps
+    # Where the installed binary is kept, the configuration write is the first change
+    # that leads to a restart, so the window is read again here.
+    - name: Read the maintenance window immediately before reconfiguring frps
+      ansible.builtin.include_role:
+        name: relay-client
+        tasks_from: maintenance_read
+      vars:
+        relay_maintenance_marks_effect: true
+        relay_maintenance_outcome: >-
+          frps was not changed. The admission program may have been updated and
+          restarted earlier in this run; while it restarts, frps admits no new proxy,
+          and no established session is cut.
+      when:
+        - relay_maintenance_needed | default(false) | bool
+        - frp_binary_verdict == 'reused'
 
-- name: Deploy the versioned relay server unit
-  ansible.builtin.template:
-    src: frps.service.j2
-    dest: /etc/systemd/system/frps.service
-    owner: root
-    group: root
-    mode: '0644'
-  notify: restart frps
+    - name: Deploy the relay server configuration
+      ansible.builtin.template:
+        src: frps.toml.j2
+        dest: /etc/frp/frps.toml
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      notify: restart frps
 
-- name: Apply changed relay configuration and version
-  ansible.builtin.meta: flush_handlers
+    - name: Deploy the versioned relay server unit
+      ansible.builtin.template:
+        src: frps.service.j2
+        dest: /etc/systemd/system/frps.service
+        owner: root
+        group: root
+        mode: '0644'
+      notify: restart frps
 
-- name: Enable and start the relay server
-  ansible.builtin.systemd:
-    name: frps
-    state: started
-    enabled: true
-    daemon_reload: true
+    # A replaced binary changes neither the configuration nor the unit, and the
+    # running frps keeps the old one until it is restarted.
+    - name: Restart a relay server whose binary was replaced
+      ansible.builtin.debug:
+        msg: frps was replaced, so it is restarted
+      changed_when: true
+      notify: restart frps
+      when:
+        - frp_server_installed | default(false) | bool
+        - frp_binary_verdict != 'reused'
 
-- name: Check the relay server stays running
-  ansible.builtin.include_role:
-    name: relay-client
-    tasks_from: stability
-  vars:
-    frp_unit_name: frps
-    frp_unit_log: /var/log/frp/frps.log
+    - name: Apply changed relay configuration and version
+      ansible.builtin.meta: flush_handlers
 
-- name: Require frps to accept connections on its bind port
-  ansible.builtin.wait_for:
-    host: 127.0.0.1
-    port: "{{ frp_server_port | int }}"
-    timeout: 5
-    msg: >-
-      frps is running but does not accept connections on 127.0.0.1:{{ frp_server_port }}.
-      See journalctl -u frps and /var/log/frp/frps.log on the host.
+    - name: Enable and start the relay server
+      ansible.builtin.systemd:
+        name: frps
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Check the relay server stays running
+      ansible.builtin.include_role:
+        name: relay-client
+        tasks_from: stability
+      vars:
+        frp_unit_name: frps
+        frp_unit_log: /var/log/frp/frps.log
+
+    - name: Require frps to accept connections on its bind port
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ frp_server_port | int }}"
+        timeout: 5
+        msg: >-
+          frps is running but does not accept connections on 127.0.0.1:{{ frp_server_port }}.
+          See journalctl -u frps and /var/log/frp/frps.log on the host.
+  always:
+    # A drain lifted or a lease taken while frps was changed is reported; the
+    # read cannot undo anything.
+    - name: Read the maintenance window after the change
+      ansible.builtin.include_role:
+        name: relay-client
+        tasks_from: maintenance_read
+      vars:
+        relay_maintenance_opening: >-
+          The maintenance window for relay {{ relay_maintenance_window }} closed
+          during relay preparation
+        relay_maintenance_outcome: >-
+          frps had already been changed: check what was admitted on the relay
+          meanwhile.
+      when: relay_maintenance_effect | default(false) | bool

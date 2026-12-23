@@ -937,26 +937,26 @@ service only inside a checked maintenance window"). Touches
 `roles/relay-client/tasks/main.yml`, `roles/relay-server/tasks/main.yml`, a shared
 task file for the read, and `iac/tests/`.
 
-- [ ] 6.1 Add `roles/relay-client/tasks/maintenance_read.yml` running
+- [x] 6.1 Add `roles/relay-client/tasks/maintenance_read.yml` running
   `relay_maintenance_read_command` (default `compute-provisioning-maintenance-read`)
   with `delegate_to: localhost`, `run_once: false`, `no_log: true` and
   `changed_when: false`, passing the credential file path the operator names and no
   credential value; parsing the verdict into `relay_maintenance_verdict`; refusing a
   verdict whose identities differ from those asked, and any non-zero exit, naming
   only the verdict's reasons. (D3, D14.)
-- [ ] 6.2 In `relay-client`'s preparation, replace 2.5's refusal-with-window by the
+- [x] 6.2 In `relay-client`'s preparation, replace 2.5's refusal-with-window by the
   window: read the installed relay through `client_config.py relay` on the target
   (never the token); run the `host` read with the host id, the run's relay id and the
   installed address and port; act only on a window verdict; repeat the read as the
   last task before the binary is placed or the unit restarted, refusing if it no
   longer proves the window; restart; read once more after the effect and report a
   window that closed during it, naming what changed. (D3, D13.)
-- [ ] 6.3 In `relay-server`, require `relay_maintenance_window` naming the relay id for
+- [x] 6.3 In `relay-server`, require `relay_maintenance_window` naming the relay id for
   a restart-causing change on an installed frps; run the `relay` read; act only when
   the returned id is the one asked, its `relay_port` equals `frp_server_port`, and it
   and every shared-endpoint record read drained; repeat before the effect and once
   after it, as 6.2. (D3, D13.)
-- [ ] 6.4 Add native tests (`iac/tests/test_maintenance_window.py`, in the gate's list)
+- [x] 6.4 Add native tests (`iac/tests/test_maintenance_window.py`, in the gate's list)
   with a faked read command printing fixture verdicts and recording its arguments:
   every scenario of the requirement — no window input; host enabled; unattributed
   lease; the run naming a relay the client does not dial; an unmappable baseline;
@@ -967,15 +967,68 @@ task file for the read, and `iac/tests/`.
   file's bytes absent from the run's output and from the target's filesystem, and the
   read never delegated to the target. Verify: `make test-provisioning-iac-native` (no
   skip). (D3, D11, D13.)
-- [ ] 6.5 Add a native test on a disposable fixture that rerunning preparation after
+- [x] 6.5 Add a native test on a disposable fixture that rerunning preparation after
   a failed first preparation refuses (the installed client's baseline differs, with
   and without a window), and that after the documented reset of 8.7 the rerun
   initializes the host (30 F1; D3).
-- [ ] 6.6 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
+- [x] 6.6 Verify the section: `make test-provisioning-iac`, `make build-provisioning`
   then `make test-provisioning-iac-native` (no skip), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. Library and
   external-process integration. End-to-end: none in the pipeline's lanes; the
   pipeline's `native-ansible-gate` job runs these native tests. None is owed.
+
+Section 6 notes. Evidence is library integration (real `ansible-playbook` running
+the shipped roles, with faked `systemctl`, admin API and read command); this corrects
+the level 6.6 names, since no test runs a real external service.
+
+- 6.1: `relay-client/tasks/maintenance_read.yml`, included by both roles. A verdict
+  whose identity is absent counts as differing only when the command succeeded, so a
+  failed command's refusal states its own reasons. Malformed output is treated as no
+  verdict.
+- 6.2: the window value is the operator's statement of the host id, so one value
+  naming two hosts of a run is refused, and the run's relay id is `relay_id`, which
+  host-setup playbooks do not supply. "Immediately before" is a check file
+  `frp-binary` runs before placing a binary (`frp_binary_gate_role`/`_tasks`), or,
+  where the installed binary is kept, a read before the baseline write. A replaced
+  binary on an installed service notifies its restart. The read after the effect runs
+  from `always`, only once an effect's read has succeeded.
+- A proven read prints which host or relay it proved, since the read itself is
+  `no_log`.
+- 6.3: as planned. The command takes no bind port; the role asks for
+  `relay_port == frp_server_port` among the verdict's identities.
+- 6.4: `iac/tests/test_maintenance_window.py`, 24 tests. The shared-endpoint and
+  unrecorded-host cases rest on fixture verdicts (the service holds one relay record
+  per address and port; the verdict's own judgement is the client package's unit and
+  integration suites). The 22 tests written first were run against the section's
+  starting roles, and 19 failed. `test_relay_assets.py` and `test_admission_role.py`
+  now read tasks inside blocks and admit fixed-message `debug` markers. The fake's
+  options and proven verdicts come from `iac/tests/maintenance_read_contract.json`,
+  which the client package's `tests/unit/test_maintenance_read.py` holds to the
+  command's parser and verdict keys and types.
+- 6.5: in the same module, on a disposable fixture; no real host was reset.
+- 6.6: `make build-provisioning` then `make test-provisioning-iac-native`: family
+  (unit and library integration), 74 run, 0 failed, 0 skipped; VM 93 run; passed.
+  `make test-provisioning-iac` (unit and static configuration): 55 passed, 74 skipped
+  (no local Ansible). `make test-compute-provisioning-client` (unit and application
+  integration): 127 passed. `make test-compute-provisioning-ansible`: 372 passed.
+  `make test-compute-provisioning`: 643 passed. `change-workflow run
+  pre-commit ... --base dev`: `after-functional-change`, `pre-commit-functional`
+  (dist-clean, `check-packaging`, `make test`, tree check) and `check-repository`'s
+  checks passed; the run recorded a failure on its one remaining command, OpenSpec
+  strict validation, which could not start because `bunx` tried to refresh its
+  cache, read-only to this step. The same pinned 1.14.0 CLI, run from that cache,
+  reported the change valid under `--strict`.
+
+End-to-end: none in the pipeline's lanes; the `native-ansible-gate` job runs these
+native tests. None is owed.
+
+Section 6 handoff: the operator's inputs are `relay_maintenance_window` (host id or
+relay id), `relay_id` (host preparation only), `relay_maintenance_service_url`,
+`relay_maintenance_service_principals` (a list of `SCHEME:IDENTIFIER`),
+`relay_maintenance_credential_file`, `relay_maintenance_credential_scheme` (default
+`ed25519`) and `relay_maintenance_read_command` (default
+`compute-provisioning-maintenance-read`, which must be installed on the controller).
+One window covers one host of a run. Section 8's procedures name all of these.
 
 ## 7. Run the real-frp gate on ARM64 and check the real archives
 

@@ -75,7 +75,7 @@ def test_program_restart_and_config_reload_are_mutually_coherent():
     assert "restart frps" not in str(document)
     imports = [task.get("ansible.builtin.import_tasks") for task in tasks("main")]
     assert imports.index("plugin.yml") < imports.index("frps.yml")
-    assert "Deploy the relay server configuration" in [task["name"] for task in tasks("frps")]
+    assert "Deploy the relay server configuration" in named("frps")
 
 
 def test_service_is_unprivileged_and_frps_consults_new_proxy_only():

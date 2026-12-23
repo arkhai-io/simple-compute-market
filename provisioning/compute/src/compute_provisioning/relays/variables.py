@@ -43,11 +43,20 @@ RELAY_JOB_RESERVED_VARIABLES = RELAY_SECRET_VARIABLES | frozenset({
     "relay_client_baseline_check", "relay_client_unit_file",
     "relay_client_unit_check", "relay_client_restart_causes",
     "relay_client_installed", "relay_client_status", "relay_client_check_verdict",
-    # The maintenance window a restart of an installed client or frps needs,
-    # and the names reserved for reading it: its verdict, the command, and the
-    # relay the installed client dials.
+    # The maintenance window a restart of an installed client or frps needs, and
+    # the read that checks it, which the controller runs: its command, the service
+    # and credential it uses, what it asks, its verdict, and the check made
+    # immediately before a binary is placed.
     "relay_maintenance_window", "relay_maintenance_verdict",
     "relay_maintenance_read_command", "relay_client_installed_relay",
+    "relay_maintenance_service_url", "relay_maintenance_service_principals",
+    "relay_maintenance_credential_file", "relay_maintenance_credential_scheme",
+    "relay_maintenance_request", "relay_maintenance_asked",
+    "relay_maintenance_opening", "relay_maintenance_outcome",
+    "relay_maintenance_marks_effect", "relay_maintenance_effect",
+    "relay_maintenance_needed", "relay_maintenance_read",
+    "relay_maintenance_differences", "relay_maintenance_installed_relay",
+    "frp_binary_gate_role", "frp_binary_gate_tasks",
     # Relay preparation: frps's restart gate and its admission plugin.
     "frp_server_config_file", "frp_server_unit_file", "frp_server_config_check",
     "frp_server_unit_check", "frp_server_restart_causes", "frp_server_installed",

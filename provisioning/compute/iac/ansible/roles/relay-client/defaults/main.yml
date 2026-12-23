@@ -6,3 +6,9 @@ relay_client_config: /etc/frp/frpc-buyers.toml
 # bound on any wait.
 relay_client_stable_seconds: 15
 relay_client_stable_bound: 60
+# The maintenance read preparation makes on the controller before it restarts an
+# installed client or frps; relay_maintenance_service_url,
+# relay_maintenance_service_principals and relay_maintenance_credential_file have
+# no default.
+relay_maintenance_read_command: compute-provisioning-maintenance-read
+relay_maintenance_credential_scheme: ed25519
