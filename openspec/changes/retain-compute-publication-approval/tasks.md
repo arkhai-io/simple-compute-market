@@ -17,6 +17,10 @@ of sale", "Publication approvals are durable and idempotent", "An operator previ
 approves publication"). Touches `kit/capacity-publication` and, for the per-option
 classification both domains' hooks share, `kit/settlement-runtime`.
 
+Triage note (sections 1–6): the change returned to design from the first round's triage
+(design.md, "Settled at the implementation triage"); the accepted corrections are under
+"Corrections carried to the replan" after section 6.
+
 - [x] 1.1 Add the terms document's version and digest to the kit
   (`kit/capacity-publication/src/market_capacity_publication/approvals.py`):
   `TERMS_DOCUMENT_VERSION = 1`, a function adding `"terms_document": 1` to a domain's
@@ -455,6 +459,11 @@ operator-mode scenarios of the modified requirements). Touches
     `world.composition.alkahest_blocker` sets a mechanism's readiness blocker,
     `world.set_settlement_clauses` and `replaced_setting` change terms.
 
+- Coverage correction: `e2e_listing_shapes` (27 passed), `e2e_compute_dynamic_listings`
+  (9) and `multi_registry` (21) ran in the pipeline at `dc6faac1`; `storefront` did
+  not run, as no lane selects it and the Helm release does not serve it. No end-to-end
+  scenario runs `operator` mode, which application integration proves.
+
 ## 3. The VM storefront's operator surface
 
 Delivers what a VM operator uses: the preview's entries, the approve and list routes,
@@ -677,6 +686,10 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
     follows task 1.5 and the delta's "a seller removes an option the storefront still
     admits", but not a literal reading of "a candidate whose configuration admits no
     settlement option" closing without approval.
+- Coverage correction: `e2e_bare_metal_deal` did not run: it needs a real whole host,
+  so no lane selects it. The bare-metal publication scenario that ran at `dc6faac1` is
+  `e2e_bare_metal_publication` (14 passed). Neither runs `operator` mode.
+
 ## 5. The bare-metal storefront's operator surface
 
 Delivers the bare-metal operator's preview entries, routes, wake, status entries and
@@ -755,6 +768,8 @@ Section 5 notes:
     in `operator` mode (the routes' tests do), or drives an unread registry against a
     pending change or a withdrawn rate treatment; a new candidate under an unread
     registry is driven through the routes.
+
+- Coverage correction: as under section 4, `e2e_bare_metal_deal` did not run.
 
 ## 6. Acceptance across both storefronts
 
@@ -843,6 +858,56 @@ Section 6 notes:
   strict expected failure in VM's journeys pins it. Bare metal shares the kit and was
   not driven through this case.
 
+Corrections carried to the replan (implementation triage of `dc6faac1`; none is made):
+
+- Capacity reopen (both VM stores' paths: capacity event, capacity-released route,
+  failed deal's release): in `operator` mode each skips a key marked `closed` through one
+  helper, the mark check and the reopen leaving no gap under a concurrent withdrawal;
+  only the gated cycle reopens it. Regressions per path, with positive controls.
+- Paused VM listings: one a registry accepted a publication of, evidenced by its stored
+  payload and never by `unpublished` rows, is reopened and republished as released; a
+  never-published one is reopened locally, its records cleared, and published only on
+  resume; an uncertain first publication stays held and out of convergence. Pause still
+  refuses negotiations; no seller-closed listing reopens; a reopen is reported only
+  when one happened; the delta defines "no registry holds". Every case in both modes.
+- VM readiness per listing, by publication's calculation: derived clauses for a
+  candidate, stored clauses or the exact stored escrow chains for a listing; an unknown
+  or contradictory selection never assumes readiness nor lets an unrelated chain's fault
+  withdraw an option; servicing status unchanged. Unused- and used-chain regressions.
+- Bare-metal refresh writes the approved resource shape, keeping the backing disclosure
+  and identity refusal; in `automatic` mode too, only to meet the permanent requirement
+  that a field a listing did not publish is never added (outside this change's scope).
+  Assert the stored row and both registries in both modes.
+- Previewed epoch and `operator`-mode payload convergence, as design.md settles them.
+  Tests: epoch raised during derivation, two writers, a stale request replayed across
+  epochs, missing epoch; stop after the narrowed write and after registry acceptance
+  before the record; an older send in flight; a lost first response, paused and not; one
+  of two registries behind; no accepted payload; old payloads and the signed-request
+  policy; matching, closed, held and `automatic` listings send nothing new.
+- Every clause removed: close as design.md settles it.
+- Approval routes: a gate hold (`dispute_authorities_unread`,
+  `settlement_mechanism_unknown`) replaces the noted payload reason, in the kit; the
+  strict expected failure becomes a passing test of both routes, with the bare-metal
+  case and a real no-option control.
+- A held key with no current candidate: retryable `candidate_unavailable`,
+  `no_candidate_derived`, nothing recorded; unknown keys and failed sites stay distinct;
+  D10 and the delta say so; both domains. It authorizes no automatic approval or retry.
+- Both storefronts' publish, restart, lost-response and upgrade journeys use a
+  disposable in-process registry (test-only dependency, relocked), read through the
+  buyer client: listing ID, count and every published signed term,
+  `available_until_utc` included, `rate_structure` on the storefront; with the
+  post-acceptance lost response and convergence recovery.
+- One combined journey per storefront over one site double: accept, withdraw the
+  selected option, refuse a new selection of it independently of availability while the
+  other option works, deliver, service and end the accepted deal on its terms; the
+  withdrawn option is not re-admitted.
+- A VM startup test through real startup: refused naming the missing approval migration,
+  database unchanged, the real migration command, then a start in `operator` mode with
+  the listing and approved terms retained; the direct check test stays.
+- The typed client declares an optional `publication_approval`, absent implying no
+  approval, asserted on VM and bare metal in both modes; one version step, pins and
+  locks, a collision check against the latest landing base; nothing published.
+
 ## 7. The charts' seller examples and the operator handbook
 
 Configures operator mode for new self-service storefronts in the charts' seller
@@ -927,7 +992,11 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   gathered, its result, and the scenarios that exercise the change's default-mode
   publication (`e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry`,
   `storefront`, `e2e_bare_metal_deal`), noting that operator mode is proven at
-  application integration (sections 2–6).
+  application integration (sections 2–6). Record every named scenario with its real
+  result, or as not run and why — `storefront` and `e2e_bare_metal_deal` included, and
+  `e2e_bare_metal_publication` as the bare-metal publication scenario that runs — with
+  no end-to-end coverage of `operator` mode. No evidence kind required the two unrun
+  ones; a scenario a gate does require and that has not run is recorded as owed.
 - [ ] 9.9 Promotion: write, and record in a design-promotion record in `design.md`:
   - `openspec/specs/storefront-publication/configuration.md`, a new section
     "Publication approval": both keys, their defaults and refusals, why `automatic` stays

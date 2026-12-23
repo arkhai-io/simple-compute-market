@@ -771,6 +771,41 @@ Two rounds:
 The risk-bearing gate and its proof come before any documentation, so round 1's
 review judges the behaviour alone.
 
+## Settled at the implementation triage
+
+The owner settled these while the first implementation round was triaged. Each amends
+the decisions above and the delta, which do not yet carry them.
+
+- **The previewed epoch is part of an approval (amends D2, D3, D10).** The preview and
+  list report each candidate's withdrawal epoch; the approve request and both CLIs'
+  `publish approve` carry it; the store compares it with the key's current epoch in the
+  transaction that inserts. A missing epoch is refused, with no default and no fallback,
+  and a different one records nothing and is refused `candidate_unavailable`, reason
+  `withdrawn_during_approval`. A request first run after a withdrawal is therefore
+  refused. The terms digest is unchanged. No tagged release carries these routes. A
+  signed timestamp is not used: it proves no order between machines. Rejected: the
+  epoch inside the digest, which changes what a digest means; recording the gap, which
+  contradicts D3.
+- **Convergence compares terms in `operator` mode (amends D9).** For the VM and
+  bare-metal storefronts, an open listing not held locally also diverges at a registry
+  whose last accepted payload differs, in canonical commercial content and without
+  signature or timing metadata, from what its stored listing would publish; a missing
+  payload differs. Sends of one listing are serialized across building, sending and
+  recording, and the record reads `failed`, an existing status, before the network
+  call. No approval or acknowledgement is inferred from a prior response; closes and
+  availability reconciliation are unchanged; `automatic` mode and API credits are
+  unchanged. The registry orders no publications, so a timed-out request it applies
+  after a later one is not detected. It needs a modified convergence requirement.
+  Rejected: marking records before a separate listing write, which convergence can
+  consume between the two.
+- **Removing every clause closes the listing (amends D4, D8).** When a seller
+  deliberately removes all of a listing's settlement choices, a cycle closes it without
+  approval through the existing no-option close, marked so that it reopens only on a
+  fresh approval. A removal of only some still awaits approval, unless the storefront
+  rules the option out. Unreadable, temporary or unknown input is no removal and holds
+  the listing. Accepted deals are serviced on their terms. How a deliberate removal is
+  told from input that cannot be read is the design's to state.
+
 ## Open Questions
 
 ### Q1 — A per-pool approval mode
