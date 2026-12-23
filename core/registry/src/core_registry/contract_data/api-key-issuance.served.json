@@ -1,0 +1,24 @@
+{
+  "contract": "api-key-issuance",
+  "versions": [
+    {
+      "version": "v1",
+      "openapi": "api-key-issuance.v1.openapi.json",
+      "cases": "api-key-issuance.v1.cases.json",
+      "operations": [
+        {
+          "method": "PUT",
+          "path": "/admin/api-keys/issuances/{issuance_id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/admin/api-keys/issuances/{issuance_id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/admin/api-keys/{key_id}"
+        }
+      ]
+    }
+  ]
+}
