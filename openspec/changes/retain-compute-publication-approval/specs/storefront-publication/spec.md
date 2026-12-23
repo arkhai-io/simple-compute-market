@@ -138,6 +138,11 @@ the binding at creation and governed by the backing requirements.
 - **THEN** the existing listing is neither closed nor updated to carry the field, because it made no commitment about it
 - **AND** listings published afterwards carry the field
 
+#### Scenario: A refresh meets a newly stated identity field
+
+- **WHEN** a published VM or bare-metal listing's asking rate changes while its source has begun stating an identity field the listing does not publish, in `automatic` mode or once an operator approves the new terms in `operator` mode
+- **THEN** the stored listing and every registry carry the new rate and not the new identity field
+
 #### Scenario: A pool returns with the opposite backing
 
 - **WHEN** a site's pool is recreated under an existing pool ID with backing opposite to the discriminator on listings bound from it
@@ -163,7 +168,10 @@ listing.
 Every path that reopens a listing MUST apply the same comparison first: a listing whose
 published identity differs from its source, or whose binding's backing disagrees with
 its source's, MUST NOT be reopened by any path, including one driven by a capacity
-event.
+event. A listing closed in `operator` mode for having no settlement option MUST NOT be
+reopened by any path but a publication cycle acting on a publication approval of its
+key's current withdrawal epoch, and no withdrawal MUST be able to take effect between
+another path's check of that condition and its reopening of the listing.
 
 Capacity-availability reconciliation and its close-before-reopen sequencing MUST
 apply only to capacity-backed listings. An unbacked listing's quantity is bounded by
@@ -201,6 +209,12 @@ prohibition does not exempt it from source-publication reconciliation.
 
 - **WHEN** a capacity event makes a closed listing's slice available again while a published identity field of that listing still differs from its source
 - **THEN** the listing is not reopened and the refusal is logged
+
+#### Scenario: Capacity returns to a listing closed for having no option
+
+- **GIVEN** a storefront in `operator` mode holding a capacity-backed VM listing closed for having no settlement option
+- **WHEN** a capacity event, a capacity-released callback, or a failed deal's release makes its slice available, with a withdrawal under the same key in progress or not
+- **THEN** the listing stays closed and no registry is told of it, while a listing reconciliation closed for availability alone reopens at its unchanged terms
 
 #### Scenario: Capacity deltas do not reach an unbacked listing
 
@@ -495,6 +509,213 @@ A rate change MUST NOT close a listing and publish it under a new identity.
 - **THEN** the listing keeps its approved rate and is reported awaiting approval, and is
   refreshed without an asking rate once an operator approves its digest
 
+### Requirement: Registries converge on each listing's local status
+
+This requirement governs VM, API-credit, and bare-metal publication.
+
+For those, a listing's local status is the publication decision and its registries
+follow it. A new listing MUST be recorded locally, with its durable binding, before any
+registry is told of it, so no registry can hold a listing the storefront has no record
+of. A close or reopen MUST change the local listing before any registry is told, and a
+local change that fails MUST be reported to its caller with no registry told — a
+seller's close is reported as retryable. Each registry's outcome for every publish,
+close, and reopen MUST be recorded durably. Every publication pass — each VM
+publication cycle, each API-credit capacity reconciliation, and each run of the
+bare-metal publication command — MUST then resend, to each configured registry whose
+recorded outcome disagrees with its listing's local status, exactly what that status
+implies — a close for a closed listing, and for an open one the listing republished and
+reopened — and to no other registry. A registry still unreachable stays recorded as
+diverged for the next pass.
+
+**Accepted terms in `operator` mode.** Where a VM or bare-metal storefront's publication
+approval is `operator`, a pass MUST also treat an open listing as diverged at each
+configured registry whose last accepted payload is not the listing document the domain
+builds from the stored listing now, compared as JSON values, and at each configured
+registry with no accepted payload recorded, except a VM listing withheld from registries.
+It MUST resend to those registries alone the listing's stored terms, freshly built,
+checked as registry repair checks a candidate, and freshly signed, and MUST NOT replay an
+earlier request. The compared documents MUST carry no
+signature, request identity or time. A resend MUST NOT require, record or imply a
+publication approval.
+
+**Sends in `operator` mode.** Such a storefront MUST make one listing's publications,
+closes and reopens at registries one at a time across its process, whichever path asks
+for them, each from building what it sends to recording every registry's outcome:
+
+- what a send carries MUST be built, once its turn comes, from the listing as then
+  stored: its close when closed, nothing when open and withheld, and otherwise its terms;
+- before the first request of a publication or a reopen, each target registry's record
+  MUST be written as failed, keeping its last accepted payload, and a send whose record
+  cannot be written first MUST NOT be made;
+- a registry's acceptance MUST be recorded with the payload that was sent, never with
+  terms stored since;
+- a reopen MUST be recorded as published only once the registry has taken both the
+  republished listing and its open status;
+- a local close MUST NOT wait for a send in progress.
+
+In `automatic` mode, and for API credits, convergence MUST compare recorded outcomes
+alone, as the first paragraphs state.
+
+#### Scenario: A registry misses a close
+
+- **WHEN** a listing closes locally and one of its registries fails the close
+- **THEN** the next publication pass sends the close to that registry alone
+
+#### Scenario: A registry misses a reopen
+
+- **WHEN** a listing reopens locally and one registry fails to reopen it
+- **THEN** the next publication pass republishes and reopens the listing at that registry alone
+
+#### Scenario: A local close fails
+
+- **WHEN** the local close of a listing fails
+- **THEN** no registry is told, and a seller's close is reported as retryable with the listing unchanged
+
+#### Scenario: A new listing's local record fails
+
+- **WHEN** publication derives a new listing and recording it locally fails
+- **THEN** no registry is told of the listing
+
+#### Scenario: A bare-metal registry that missed a close is repaired by the next run
+
+- **GIVEN** a bare-metal listing closed locally whose registry close failed
+- **WHEN** the operator runs bare-metal publication again
+- **THEN** the close is resent to that registry, and to no other
+
+#### Scenario: A storefront stops after storing narrowed terms
+
+- **GIVEN** a storefront in `operator` mode that withdrew a ruled-out option from a published listing and stopped before telling any registry
+- **WHEN** it restarts and a publication cycle runs, finding the stored listing unchanged
+- **THEN** each registry still holding the withdrawn option is sent the listing's stored terms, without any approval, and none advertises the option afterwards
+
+#### Scenario: A storefront stops after a registry's acceptance
+
+- **WHEN** a storefront in `operator` mode stops after a registry accepted a publication and before recording it
+- **THEN** the next pass resends the listing's stored terms to that registry under the same listing ID, and the registry holds one listing at those terms
+
+#### Scenario: A storefront stops before a new listing's first send
+
+- **WHEN** a storefront in `operator` mode stops after storing an approved new listing and before any registry's record is written
+- **THEN** the next pass publishes the listing to every configured registry, and no second listing is bound under its derivation key
+
+#### Scenario: One of two registries is behind
+
+- **WHEN** one of an open listing's two registries last accepted earlier terms and the other the stored ones, in `operator` mode
+- **THEN** the next pass resends the listing to the first registry alone
+
+#### Scenario: Newer terms are stored while a send is in flight
+
+- **GIVEN** a storefront in `operator` mode with a publication of a listing in flight
+- **WHEN** the listing's newer approved terms are stored before the registry answers
+- **THEN** the acceptance is recorded with the terms that were sent, and the newer terms are sent once that send is recorded, never before
+
+#### Scenario: A listing closes while a send is in flight
+
+- **WHEN** a listing closes in `operator` mode while a publication of it is in flight
+- **THEN** the local close commits at once, and the registries are told of it after that publication's outcome is recorded, so none is left holding the listing open
+
+#### Scenario: A registry holds a payload an earlier release built
+
+- **WHEN** a storefront enters `operator` mode holding published listings whose recorded payloads an earlier release built differently, or never kept
+- **THEN** the next pass resends each such listing once at its stored terms under its listing ID, none awaits approval, and the pass after it sends nothing
+
+#### Scenario: Every registry holds the stored terms
+
+- **WHEN** a pass runs in `operator` mode and every registry's last accepted payload is what its open listing would publish
+- **THEN** nothing is sent
+
+#### Scenario: Terms differ in automatic mode
+
+- **WHEN** a registry recorded as holding a listing published last accepted earlier terms, and the storefront's publication approval is `automatic`
+- **THEN** convergence sends it nothing on that account
+
+### Requirement: A compute candidate with no settlement option yields no listing
+
+VM and bare-metal publication MUST refuse a candidate, whatever its backing, whose
+payload carries no settlement option and no accepted escrow, through a typed refusal
+recorded with the candidate's site, pool, and source resource; a candidate left with no
+admissible clause MUST be refused the same way. When the candidate's listing is open, each
+mechanism of the candidate's admissible clauses — its pool's override, or the configured
+clauses where it has none, after admissibility for its backing — MUST be classified from
+the refusal's readiness blockers, and a mechanism outside them MUST NOT be classified:
+ruled out by configuration when the storefront's configuration excludes it or it reports
+any configuration blocker, and unknown when every blocker it reports is a reachability
+blocker. When every mechanism is ruled out by configuration, or no clause is configured,
+the listing MUST be closed through reconciliation as `no_settlement_option` and MUST
+reopen under the same identity on the first cycle whose payload builds again; when any
+mechanism is unknown, the listing MUST be held, keeping its last-published terms. A
+payload failure other than this refusal MUST leave an open listing as it is.
+
+Where the storefront's publication approval is `operator`, such a candidate's open
+listing MUST close, as `no_settlement_option` and without approval, only when the
+storefront rules out every option of the listing's approved terms or its seller is
+proven to have removed every settlement choice, as "An approved listing keeps its
+approved terms while a change awaits approval" requires; otherwise it MUST be held at its
+approved terms less any the storefront rules out. A listing so closed MUST reopen only on
+a publication approval of its key's current withdrawal epoch.
+
+#### Scenario: An unbacked candidate's origin has no contact
+
+- **WHEN** an unbacked candidate's only admissible mechanism is contact exchange and its
+  origin site has no configured contact
+- **THEN** no listing is derived, and the site's derivation records a refusal naming the
+  candidate's pool and resource
+
+#### Scenario: An open listing loses its last option to configuration
+
+- **WHEN** an open bare-metal listing's only configured mechanism becomes unready for a
+  configuration blocker, and the storefront's publication approval is `automatic`
+- **THEN** the listing is closed as `no_settlement_option`, and it reopens under the same
+  listing identity once a cycle builds its payload again
+
+#### Scenario: An open listing's mechanism is unreachable
+
+- **WHEN** an open VM listing's only mechanism is unready because its chain cannot be
+  reached
+- **THEN** the listing stays open on its last-published terms and the site's derivation
+  records a hold
+
+#### Scenario: An unreachable mechanism beside one ruled out by configuration
+
+- **WHEN** an open listing published with only an Alkahest option loses it because its
+  chain cannot be reached, while a contact-exchange section is configured with no contact
+  for the listing's origin
+- **THEN** the listing is held on its last-published terms, not closed
+
+#### Scenario: A mechanism with both kinds of blocker
+
+- **WHEN** an open listing's only mechanism is unready for a missing oracle and its chain
+  cannot be reached
+- **THEN** the listing is closed as `no_settlement_option`
+
+#### Scenario: An unreachable mechanism the candidate could never publish
+
+- **WHEN** an open unbacked bare-metal listing's only admissible mechanism, contact
+  exchange, is configured away while Alkahest's chain cannot be reached
+- **THEN** the listing is closed as `no_settlement_option`, not held
+
+#### Scenario: A pool override leaves no admissible clause
+
+- **WHEN** an open unbacked bare-metal listing's pool override names only a mechanism
+  bare metal fulfils through capacity, and the storefront's publication approval is
+  `automatic`
+- **THEN** the candidate is refused as having no settlement option, and the listing is
+  closed as `no_settlement_option`
+
+#### Scenario: A payload fails for another reason
+
+- **WHEN** building an open listing's payload raises an error that is not the
+  no-settlement-option refusal
+- **THEN** the failure is reported and the listing is left as it is
+
+#### Scenario: A pool override leaves no admissible clause in operator mode
+
+- **WHEN** an open unbacked bare-metal listing's pool override comes to name only a
+  mechanism bare metal fulfils through capacity, the storefront still admits the option
+  the listing publishes, and its publication approval is `operator`
+- **THEN** the candidate is refused as having no settlement option, and the listing is held
+  at its approved terms, since a clause that is stated is no removal
+
 ## ADDED Requirements
 
 ### Requirement: A compute storefront's publication approval is configured
@@ -536,10 +757,10 @@ request approving the terms it states.
 
 ### Requirement: A publication approval binds a candidate's identity and terms of sale
 
-A publication approval MUST name a candidate's derivation key and a terms digest. The
-terms document MUST be a JSON object holding `"terms_document": 1` beside the identity
-and term fields the domain's own listing comparison names, `rate_structure` among them;
-its digest MUST be the SHA-256 digest of its RFC 8785 canonical JSON, written `sha256:`
+A publication approval MUST name a candidate's derivation key, a terms digest, and the
+key's withdrawal epoch its operator was shown with them. The terms document MUST be a JSON object holding `"terms_document": 1` beside the identity
+and term fields the domain's own listing comparison names, `rate_structure` among them,
+and no epoch; its digest MUST be the SHA-256 digest of its RFC 8785 canonical JSON, written `sha256:`
 followed by 64 lowercase hexadecimal digits. Each domain MUST supply that document and
 its digest through the publication kit's hook, so that approval and refresh share one
 definition of a term of sale. A change to the fields a domain's comparison names, or to
@@ -559,8 +780,12 @@ approval.
 Each derivation key MUST have a withdrawal epoch, which each withdrawal of a ruled-out
 settlement option in `operator` mode MUST raise before the listing write that withdraws
 it commits, or in the same transaction, so that no listing is narrowed under an epoch
-an earlier approval still names. An approval MUST record the epoch it was made in, and only an approval of the
-key's current epoch MUST authorize publication.
+an earlier approval still names. The storefront MUST compare the epoch an approval names
+with the key's current epoch in the transaction that records the approval, and MUST
+record nothing when they differ, whether the withdrawal between them came while the
+request was being answered or before it first ran. Only an approval of the key's current
+epoch MUST authorize publication. An epoch MUST be reported beside terms only as read
+before those terms were derived, or as the reporting cycle's own withdrawal raised it.
 
 An approval whose digest is not the candidate's current digest MUST be refused, naming
 the current digest, and a cycle MUST publish or apply only terms whose digest an
@@ -570,7 +795,7 @@ settlement options the storefront rules out.
 #### Scenario: An operator approves the previewed terms
 
 - **GIVEN** a storefront in `operator` mode whose preview reports a candidate with digest D
-- **WHEN** an operator approves the candidate's derivation key at D and a cycle runs
+- **WHEN** an operator approves the candidate's derivation key at D, in the epoch the preview reported, and a cycle runs
 - **THEN** exactly one listing is published with the previewed terms, and after a restart the registry reads back that listing
 
 #### Scenario: Terms change after the preview
@@ -583,6 +808,18 @@ settlement options the storefront rules out.
 
 - **WHEN** an approval at D is recorded and the candidate's digest becomes D′ before the next cycle
 - **THEN** the cycle publishes nothing and reports the candidate awaiting approval at D′
+
+#### Scenario: A withdrawal commits while an approval is being answered
+
+- **GIVEN** an approval of a candidate's current digest D, naming the key's epoch
+- **WHEN** a cycle withdraws an option under that key, raising its epoch, after the route derived the candidate and before it records the approval
+- **THEN** nothing is recorded and the approval is refused as `candidate_unavailable`, reason `withdrawn_during_approval`, and the option's later return at D awaits a fresh approval
+
+#### Scenario: An approval signed before a withdrawal first runs after it
+
+- **GIVEN** an operator's signed approval of digest D in epoch 0 that was delayed
+- **WHEN** an option is withdrawn, raising the epoch to 1, the option returns so that the digest is D again, and the delayed request then runs for the first time
+- **THEN** nothing is recorded, and D is published only once an operator previews again and approves it in epoch 1
 
 #### Scenario: A backed listing reopens with unchanged terms
 
@@ -600,7 +837,8 @@ A publication approval MUST be recorded in the storefront's database, keyed by
 derivation key, terms digest and withdrawal epoch, with the administrator subject that
 approved it and when, before the request is answered. Recording an approval MUST NOT
 publish anything; the publication cycle publishes. Repeating an approval within an
-epoch MUST change nothing; an approval of the same digest in a later epoch MUST be
+epoch MUST change nothing; an exact retry of an approve request that ran MUST be answered
+its recorded outcome, a refusal included, and MUST NOT run again; an approval of the same digest in a later epoch MUST be
 recorded as a new approval, and an earlier epoch's approvals MUST be kept, within their
 retention, as the record of who approved what. A publication that fails MUST leave its approval in place. A storefront MUST NOT store
 pending candidates: each cycle derives them. A listing stored by the storefront MUST be
@@ -665,6 +903,23 @@ an approval of the key's current epoch, even of a digest approved before the wit
 A listing reconciliation closed for availability MUST reopen at unchanged terms without
 approval.
 
+**Removal of every settlement choice.** When a cycle proves that a published listing's
+seller has removed every settlement choice, the listing MUST close as having no
+settlement option, without approval and whatever the readiness of its stored options'
+mechanisms, by the same close and with the same rise of its key's withdrawal epoch, and
+MUST reopen only on an approval of the key's current epoch. A removal is proven only when
+the cycle derived the listing's candidate — its site's resource-pool projection held, its
+pool's declarations resolved and unheld, any stored override read — and read every source
+that may state the listing's settlement clauses or accepted escrows, and together they
+state none: the highest-precedence source stating a list states an empty one, or none
+states any. A settlement field that is present and cannot be read MUST prove nothing, even
+where resolution falls through it: with no choice left, the listing MUST be held at its
+approved terms and reported as `settlement_clauses_unreadable`. A source that is not held
+or cannot be read, a clause that cannot be compiled, and clauses that are stated but name
+only mechanisms the storefront rules out or the listing's backing does not admit MUST NOT
+be read as a removal. A seller's removal of some choices and not others MUST await
+approval, except for an option the storefront rules out.
+
 Each domain's publication hook MUST classify every option of a listing's stored
 approved terms on its own, its mechanism first: the mechanism is ruled out when the
 storefront does not compose, configure or enable it, or when it is unready with any
@@ -676,6 +931,13 @@ the rate servicing declaration no longer servicing a treatment it names; otherwi
 is kept. A ruled-out option MUST be withdrawn; an unknown mechanism rules nothing out
 and its option MUST be kept, so a listing with no option ruled out MUST be held at its
 last terms. Accepted deals MUST be serviced under the terms they were accepted on.
+
+Readiness MUST be judged for the gate as publication judges it for the same candidate or
+listing: over the clauses the candidate derived, or a stored listing's own clauses, or,
+for a listing storing none, the exact chains its stored escrows name. A fault of a chain
+or mechanism none of them selects MUST neither hold nor withdraw anything, and a selection
+that cannot be determined, or that contradicts the stored options, MUST be judged unknown,
+never ready.
 
 While any option of a published listing's approved terms has an unknown mechanism, the
 listing MUST be held at its approved terms less any ruled-out options: no changed term
@@ -691,8 +953,9 @@ the same way, its ruled-out options still withdrawn, and its site's derivation M
 report the hold as `dispute_authorities_unread`. So no terms digest offered for
 approval depends on whether a dependency could be reached.
 
-A close MUST NOT need approval: a withdrawn source, a candidate whose
-configuration admits no settlement option, an identity or backing change,
+A close MUST NOT need approval: a withdrawn source, a listing every one of whose
+approved options the storefront rules out, a seller's proven removal of every settlement
+choice, an identity or backing change,
 reconciliation's availability close, the retirement of a listing the storefront does
 not hold open, and a seller's close MUST each proceed as without approval. A seller's
 reopen of a listing they closed MUST reopen it at its stored, approved terms, and a
@@ -730,6 +993,35 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 - **GIVEN** an approved listing in `operator` mode offering an Alkahest escrow option and an Arkhai payment option
 - **WHEN** its seller removes the Arkhai payment option from its declaration while the storefront's configuration and the mechanism's readiness still admit it
 - **THEN** the listing keeps the Arkhai payment option and the change is reported awaiting approval, whereas the configuration ruling the same mechanism out would withdraw the option at once
+
+#### Scenario: A seller removes every settlement choice
+
+- **GIVEN** an approved listing in `operator` mode offering an Alkahest escrow option and an Arkhai payment option, both admitted by the storefront, and a rental accepted under one of them
+- **WHEN** its seller empties or deletes the pool's settlement clauses, and neither the storefront's override nor its configuration states any
+- **THEN** the next cycle closes the listing as `no_settlement_option` without any approval, one of the mechanisms being unreachable or not, and the accepted rental is delivered, serviced and ended on its terms
+- **AND** when the seller states the same clauses again, the listing is reported awaiting approval and reopens only once an operator approves its digest, even one approved before
+
+#### Scenario: A settlement declaration cannot be read
+
+- **GIVEN** an approved, open listing in `operator` mode whose clauses its pool states
+- **WHEN** the pool comes to state its settlement clauses as a value that is not a list, and no other source states any
+- **THEN** the listing stays open at its approved terms and its site's derivation reports it held as `settlement_clauses_unreadable`
+
+#### Scenario: A source of settlement choices is unavailable
+
+- **WHEN** an approved listing's site projection is not held, or its pool's stored override cannot be read, in `operator` mode
+- **THEN** the listing is held under that condition's reason, and is not closed as having lost its settlement choices
+
+#### Scenario: Stated clauses name only a disabled mechanism
+
+- **WHEN** a seller replaces an approved listing's clauses, in `operator` mode, with one naming a mechanism the storefront does not enable, while the storefront still admits the option the listing publishes
+- **THEN** the listing is held at its approved terms, reported as `no_settlement_option`, and is not closed
+
+#### Scenario: A chain the listing does not use fails
+
+- **GIVEN** a VM storefront in `operator` mode with two chains configured and an approved listing whose escrows are on the first
+- **WHEN** the second chain becomes unreachable or misconfigured
+- **THEN** the listing keeps its options, is neither held nor closed, and a pending change of its terms can still be approved, whereas the same fault on the first chain holds it or withdraws its option
 
 #### Scenario: A ruled-out mechanism becomes ready again
 
@@ -784,19 +1076,28 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 ### Requirement: An operator previews and approves publication
 
 A publication preview MUST report, for each candidate awaiting publication approval,
-its site, its pool or Physical Resource, its derivation key, its identity, its terms
-and its terms digest, and, for a published listing with a pending change, its listing
-ID, its approved and pending digests, and the fields that differ. System status MUST
+its site, its pool or Physical Resource, its derivation key, its identity, its terms,
+its terms digest and its key's withdrawal epoch, and, for a published listing with a
+pending change, its listing ID, its approved and pending digests, its key's withdrawal
+epoch, and the fields that differ. System status MUST
 report each such entry as `awaiting_approval` in its site's `publication_derivation`.
 
 The storefront MUST expose authenticated administrator routes that record an approval
-of one derivation key at one digest and that list approvals and the candidates
-awaiting one. The approve route MUST derive the candidate's current terms before it
+of one derivation key at one digest in one withdrawal epoch and that list approvals and
+the candidates awaiting one. An approve request MUST state the epoch in its signed body as
+a non-negative whole number; one that states none, or any other value, MUST be refused
+with HTTP 422 before anything is derived, and MUST NOT be read as naming the current
+epoch. The approve route MUST derive the candidate's current terms before it
 answers, and MUST:
 
-- record the approval of the current digest in the key's current withdrawal epoch, and
-  succeed without change when it is already recorded in that epoch;
-- judge a key a listing holds against that listing's site alone;
+- record the approval of the current digest when the request names the key's current
+  withdrawal epoch, and succeed without change when it is already recorded in that epoch;
+- refuse an approval of the current digest naming any other epoch as the retryable
+  `candidate_unavailable`, reason `withdrawn_during_approval`, record nothing, and not
+  name the current epoch;
+- judge a key a listing holds against that listing's site alone, and refuse one whose site
+  derives but yields no candidate for it as the retryable `candidate_unavailable`, reason
+  `no_candidate_derived`, and record nothing;
 - refuse a derivation key that no candidate derives and no listing holds as the
   retryable `candidate_unavailable`, naming every site whose derivation failed and its
   reason, when any configured site's derivation failed in that request, and otherwise
@@ -806,24 +1107,32 @@ answers, and MUST:
   `candidate_unavailable`, naming the reason, and record nothing;
 - refuse a key whose candidate or listing is held, as `settlement_mechanism_unknown` or
   `dispute_authorities_unread`, whatever digest the request gives, as the retryable
-  `candidate_unavailable`, naming the hold's reason, and record nothing;
+  `candidate_unavailable`, naming the hold's reason and not the reason the candidate's
+  payload could not be built, and record nothing;
 - refuse a digest not of the form `sha256:` and 64 lowercase hexadecimal digits as
   `terms_digest_malformed`;
 - refuse a well-formed digest that is not the current one as `terms_digest_stale`,
   naming the current digest.
 
-The list route MUST report approvals and candidates per site, MUST report each
-candidate or listing that is held as held, with its hold's reason, and MUST report a
+The list route MUST report approvals and candidates per site, each awaiting candidate
+with its key's withdrawal epoch, MUST report each
+candidate or listing that is held as held, with its hold's reason as the gate names it, and MUST report a
 site whose derivation failed as failed, with its reason, never as having no candidates. `market-storefront publish approve` and `bare-metal-storefront publish
 approve` MUST record an approval through those routes, signed with the operator's
-administrator credential, and MUST open no database. A recorded approval MUST wake the
+administrator credential, MUST require the epoch as they require the digest, MUST NOT
+resend a refused approval, and MUST open no database. A recorded approval MUST wake the
 publication loop; while the lifecycle loops are held it MUST wait for a stepped cycle
 or a resume.
 
 #### Scenario: An operator previews a candidate awaiting approval
 
 - **WHEN** an operator runs `publish --dry-run` against a storefront in `operator` mode with a new eligible candidate
-- **THEN** the report names the candidate's derivation key, identity, terms of sale and terms digest, and status reports it as `awaiting_approval`
+- **THEN** the report names the candidate's derivation key, identity, terms of sale, terms digest and withdrawal epoch, and status reports it as `awaiting_approval`
+
+#### Scenario: An approval states no epoch
+
+- **WHEN** an approve request states a current digest and no epoch, or an epoch that is not a non-negative whole number
+- **THEN** it is refused with HTTP 422 and nothing is recorded, and each storefront's `publish approve` run without `--epoch` refuses before sending anything
 
 #### Scenario: An operator approves a candidate that cannot be derived
 
@@ -835,6 +1144,17 @@ or a resume.
 - **GIVEN** a new candidate in `operator` mode held as `settlement_mechanism_unknown`, one ready and one unknown admissible mechanism
 - **WHEN** an operator approves its derivation key at any well-formed digest, and then lists approvals
 - **THEN** the approval is refused as retryable `candidate_unavailable`, naming `settlement_mechanism_unknown`, no digest is named as current, nothing is recorded, and the list reports the candidate held with that reason
+
+#### Scenario: A listing with no derivable option is held on an unread registry
+
+- **GIVEN** a published listing in `operator` mode whose only option carries a registry's recommended dispute authorities, and a storefront restarted while no registry can be read
+- **WHEN** an operator lists approvals, and approves the listing's key at any digest
+- **THEN** both answers name `dispute_authorities_unread`, not `no_settlement_option`, and nothing is recorded
+
+#### Scenario: An operator approves a held key with no candidate
+
+- **WHEN** every configured site derives and an operator approves the key of a listing whose source is withdrawn or whose capacity is taken
+- **THEN** the approval is refused as retryable `candidate_unavailable`, reason `no_candidate_derived`, and nothing is recorded, now or later, without another approval
 
 #### Scenario: An operator approves an unmatched key while a site fails
 
@@ -859,7 +1179,7 @@ or a resume.
 
 #### Scenario: An operator approves while the loops run
 
-- **WHEN** an operator runs `publish approve` with a candidate's current derivation key and digest and the loops are not held
+- **WHEN** an operator runs `publish approve` with a candidate's current derivation key, digest and epoch and the loops are not held
 - **THEN** the publication loop wakes and publishes the listing without waiting for its interval
 
 #### Scenario: An operator approves while the loops are held
@@ -869,14 +1189,43 @@ or a resume.
 
 ### Requirement: A cycle never publishes a paused VM listing no registry holds
 
-In either publication approval mode, a VM publication cycle that refreshes a paused
-listing no registry holds — a listing its seller created paused, or a carried paused
-successor — to approved terms, or by the withdrawal of a settlement option the
-storefront rules out, MUST write the listing's refreshed terms locally and MUST NOT
-publish it to any registry. Its seller's resume MUST publish its stored terms.
+A paused VM listing is withheld from registries when no registry is recorded as having
+accepted a publication of it: no record of it keeps an accepted payload and none reads
+published. A record that reads unpublished or failed MUST NOT be taken as evidence of an
+acceptance, nor, beside a kept payload, as evidence against one.
+
+In either publication approval mode, a VM publication cycle, its convergence included,
+and any other path but its seller's own request MUST NOT publish a withheld listing — one
+its seller created paused, a carried paused successor, or one whose only publication's
+outcome is unknown. A cycle that refreshes one to approved terms, or withdraws a
+settlement option the storefront rules out, MUST write the refreshed terms locally; one
+reconciliation closed MUST reopen locally, subject to publication approval, when its
+source supports it. Its seller's resume MUST publish its stored terms.
+
+A paused listing some registry is recorded as having accepted is not withheld: it MUST be
+refreshed, closed and reopened with its source and published as an unpaused listing is,
+subject to publication approval, and its pause MUST go on refusing new negotiations. A
+cycle MUST report a listing as reopened only when it reopened it.
 
 #### Scenario: A listing created paused is refreshed before its resume
 
 - **GIVEN** a VM listing its seller created paused, which no registry holds
 - **WHEN** its source's asking rate changes, in `automatic` mode or in `operator` mode once an operator approves the new digest, and publication cycles run before its seller resumes it
 - **THEN** each cycle refreshes the listing locally and publishes it to no registry, and on the seller's resume it is published at its refreshed terms
+
+#### Scenario: A published listing is paused before its source goes and returns
+
+- **GIVEN** a VM listing a registry accepted, which its seller then paused
+- **WHEN** its source is disabled, a cycle closes it, and its source returns with the same terms, in either mode
+- **THEN** a cycle reopens and republishes it, still paused, and its seller's resume is not refused
+
+#### Scenario: A withheld listing's source goes and returns
+
+- **GIVEN** a VM listing its seller created paused, which no registry holds
+- **WHEN** its source is disabled, a cycle closes it, and its source returns with the same terms, in either mode
+- **THEN** a cycle reopens it locally, no pass publishes it, and its seller's resume publishes it at its stored terms
+
+#### Scenario: A listing is paused while its first publication's outcome is unknown
+
+- **WHEN** a VM listing's first publication ends with no answer from any registry, and its seller pauses it before the next pass, in either mode
+- **THEN** no pass publishes it, and its seller's resume does

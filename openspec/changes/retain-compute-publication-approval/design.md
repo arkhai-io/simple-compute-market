@@ -78,7 +78,17 @@ The release record read is the repository's release tags: `marketplace-v0.5.0`,
 tagged 2026-12-13, carries autonomous publication, the process-local lifecycle pause,
 shape-bearing VM derivation keys, and the core `listings` table with
 `closed_by CHECK IN ('seller','reconciliation')`
-(`core/storefront/src/core_storefront/migrations.py`).
+(`core/storefront/src/core_storefront/migrations.py`), and keeps, per listing and
+registry, the payload the registry last accepted
+(`publications.published_payload_json`). It carries no approval route, command, table
+or key, so every form this change gives them is revised with no compatibility path.
+
+The landing branch, read at `813a6d17` for compatibility and not merged, changes no
+requirement of `storefront-publication` or `market-composition` and no source of the
+publication kit, the core storefront or either publication cycle. Merging it conflicts
+in the change index alone. Two versions collide without a textual conflict: it takes
+the umbrella chart to 0.10.0 and the bare-metal chart to 0.7.0 with other contents than
+this change does, so the merge bumps both again.
 
 Related work:
 
@@ -144,6 +154,25 @@ coordinator under the same rule (workflow log seq 86–96):
 - 36 F3 measures an earlier-epoch approval's age from its key's latest withdrawal (D3).
 - 36 F4 states the paused VM listing's local refresh as a requirement of its own,
   covering a listing created paused (D2, D7).
+
+The first implementation round, sections 1–6, was triaged (`59-implementation`, with the
+owner's reading `57-implementation-owner` and the validation `61-validation`), and the
+change returned to design. Each amendment below names its finding, and
+"Settled at the implementation triage" says where each accepted finding landed.
+- 59 F9 is the owner's own decision, relayed by the coordinator (workflow log seq
+  194–196): a seller who removes every settlement choice closes the listing, and only a
+  fresh approval reopens it (D4, D8).
+- 59 F1 to F8 were settled as the triage records, on the owner's word relayed by the
+  coordinator under the same standing rule: 59 F4 binds the previewed epoch (D3, D10),
+  59 F5 has `operator`-mode convergence compare terms (D9), 59 F3 defines a withheld
+  listing (D2, D7), 59 F2 judges readiness per listing (D4), 59 F1 keeps reopens outside
+  the cycle behind the mark (D3), 59 F6 writes only what was approved (D6), and 59 F7 and
+  F8 correct what the routes name (D10). 59 F10 to F13 are tests and a typed client
+  field (D11, D14).
+- What those settlements left the design to state — how a deliberate removal is proven,
+  what a payload comparison reads, how sends are serialized and recorded, and that a
+  configured registry holding no record of a listing counts as behind — is this
+  design's, for its review to weigh, and is marked "stated here".
 
 ### D1 — Publication approval is a storefront setting, automatic by default
 
@@ -255,7 +284,8 @@ kinds of successor:
     publishes its stored terms (26 F4; 36 F4). That holds in either mode: a cycle in
     automatic mode publishing such a listing breaks the released requirement that it
     stays withheld until its seller resumes it, a defect predating this change that the
-    same check corrects, outside its stated scope.
+    same check corrects, outside its stated scope. D7 defines which paused listings no
+    registry holds.
   - A term of its source that differs from them is a `terms_differ` change like any
     other: in operator mode it awaits a fresh approval of its own (D4).
   - Tests cover both carried states, before and after the seller's resume or reopen,
@@ -319,8 +349,15 @@ withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
   still-pending change must be given again. The reverse order is refused, since a
   listing narrowed under an unraised epoch would let an earlier approval re-add the
   option.
-- An approval records the epoch it was made in, and the gate honours only approvals of
-  the key's current epoch. Earlier rows stay as the record of who approved what.
+- An approval records the epoch its operator previewed, and the gate honours only
+  approvals of the key's current epoch. Earlier rows stay as the record of who approved
+  what.
+- **An approval names the previewed epoch (59 F4).** The approve request states the
+  epoch the preview or the list reported beside the digest (D10), and the store compares
+  it with the key's current epoch in the transaction that inserts the row. A different
+  one inserts nothing. So neither a withdrawal that commits while the route derives, nor
+  a request signed before a withdrawal and first run after it, can put an approval into
+  an epoch its operator never saw.
 - So a withdrawn option that returns, whose digest is one approved before the
   withdrawal, needs a fresh approval, recorded as a new row.
 - A listing whose key is marked `closed` reopens only on an approval of the current
@@ -328,12 +365,23 @@ withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
   availability is not marked, and reopens at unchanged terms without approval, as D2's
   table says.
 - Automatic mode never raises an epoch.
+- **Every reopen outside the cycle honours the mark (59 F1).** VM reopens a listing in
+  three places the gate is not asked: a capacity event
+  (`services/publication_service.py`), the capacity-released route
+  (`controllers/admin_controller.py`) and a failed deal's release
+  (`failure_actions.py`). In operator mode each leaves a key marked `closed` alone,
+  through one storefront helper, so only the gated cycle reopens it, on a current-epoch
+  approval. Reading the mark and committing the listing's reopen happen under the
+  listing's lock (D9), as raising the epoch with the mark and the close do, so no
+  withdrawal falls between the check and the write. Ordinary availability reopens, and
+  automatic mode, are unchanged. Bare metal reopens nowhere but in its cycle and on its
+  seller's resume.
 
 Pending candidates are not stored: each cycle derives them, reports them (D11) and
 holds them back. Approving is an idempotent insert within an epoch; repeating it
 changes nothing. The
-approve route refuses a digest that differs from the candidate's latest derivation,
-and the cycle's own check at publish, refresh and reopen is the guard, so an approval
+approve route refuses a digest that differs from the candidate's latest derivation and
+an epoch that differs from the key's, and the cycle's own check at publish, refresh and reopen is the guard, so an approval
 that races a terms change still publishes nothing stale. A failed publication consumes
 no approval. The row remains the record of who approved which terms and when.
 
@@ -405,6 +453,18 @@ Alternatives rejected:
 - *Letting a withdrawn option return at a digest approved before (18 F2).* It needs no
   state, but reverses the owner's condition on 09 F4 that a re-added option needs
   approval.
+- *Reading the epoch when the row is inserted (D3 as first implemented; 59 F4).* An
+  approval derived before a withdrawal lands in the epoch after it and re-adds what the
+  withdrawal removed.
+- *The route reading the epoch before it derives, with no epoch in the request (59 F4).*
+  It covers a withdrawal during the derivation, but not a request delayed past one,
+  which then names nothing that says what its operator saw.
+- *Refusing a request whose signed time is not later than the latest withdrawal
+  (59 F4).* A signer's timestamp is its own clock's claim and orders nothing against the
+  storefront's (`docs/guidance/engineering/adversarial-design.md`, "A timestamp is its
+  source's claim").
+- *The epoch inside the terms document (59 F4).* It would make a digest name when it was
+  approved, not what, and change every digest at a withdrawal that changed no term.
 
 ### D4 — An approved listing keeps its approved terms while a change waits
 
@@ -464,13 +524,62 @@ the storefront restarts, and an unread registry is read again until a read succe
 so the hold arises when a storefront starts during a registry outage and lifts with
 the re-read.
 
+**Removing every settlement choice closes the listing (59 F9).** A seller who removes
+all of a listing's settlement choices leaves nothing a digest could name, so the change
+could never be approved, and the listing would go on being bought on terms its seller
+has withdrawn. Decided by the owner, relayed by the coordinator: the next cycle closes
+it, without approval, through the no-option close above — the epoch raised and the key
+marked `closed` first, then reconciliation's close as `no_settlement_option` — so it
+returns only on a fresh approval. Accepted rentals are serviced on their terms.
+
+Only a proven removal closes. What proves one is stated here, and it is always
+something the storefront read, never something it could not:
+
+- The candidate was derived in this cycle: its site's resource-pool projection is held,
+  the pool's declarations resolve, nothing else holds the pool, and any stored override
+  was read. A held generation is what the site declared, whether or not its latest poll
+  succeeded, as it is when it withdraws a source.
+- Every tier that may state the listing's settlement clauses or accepted escrows
+  (`kit/resource-pools-contracts/src/market_resource_pools_contracts/listing_terms.py`)
+  was read, and together they state none: the highest tier stating a list states an
+  empty one, or no tier states any. A pool's declaration is written whole, so a clause
+  list its seller deleted is as deliberate as one its seller emptied, and the storefront
+  closes on either today (`openspec/specs/storefront-publication/spec.md`, "A storefront
+  that cannot publish refuses to start").
+- The mechanisms' readiness and the registries' answers do not enter into it. A proven
+  removal closes a listing whose stored option's mechanism is unknown, and neither hold
+  above delays it.
+
+Everything else is no removal, and closes nothing on this ground:
+
+| What the cycle meets | What it does in operator mode |
+|---|---|
+| The site's projection is not held, or the pool or its override cannot be read | Holds the listing under that condition's own reason, as today |
+| A tier states a settlement field of the wrong shape, which resolution falls through, and what is left states no choice | Holds the listing at its approved terms, reported as `settlement_clauses_unreadable`: the empty result rests on input nobody could read |
+| A clause that cannot be compiled | Refuses the payload as `payload_unbuildable` and leaves the listing, as today |
+| Some choices are removed and others stay | Awaits approval of the new digest, like any narrowing by the seller |
+| Clauses are stated, but none can be published: each names a mechanism the storefront rules out, or one the pool's backing does not admit | Judges the stored options as before: a ruled-out one is withdrawn, and while one is still admitted the listing is held at its approved terms, reported as `no_settlement_option` |
+
+The one shared resolver both storefronts call answers whether a candidate's settlement
+choices are stated, absent, or resting on an unreadable tier, so VM and bare metal
+cannot tell a removal apart differently, and the refusal carries that answer to the
+gate (D6). Automatic mode closes on an empty resolution as it does today.
+
 **The domain hook classifies each approved option (18 F4; 26 F3).** A fresh derivation
 cannot tell a ruled-out option from an unknown one: the payload builder drops both
 whenever a peer is ready (`publication_artifacts` compiles only ready mechanisms), and
 `RefusedCandidates` sees a candidate only once no option remains. So each domain's hook
 takes the listing's stored approved terms with the current configuration and each
-mechanism's `MechanismReadiness`, and classifies every approved option on its own. Its
-mechanism comes first:
+mechanism's `MechanismReadiness`, and classifies every approved option on its own.
+
+Readiness is judged per listing, by the calculation publication uses (59 F2): over the
+clauses the candidate derived, or over a stored listing's own clauses, or, for one that
+stores none, the exact chains its stored escrows name. A fault on a chain none of them
+selects neither holds nor withdraws anything. A selection that cannot be determined, or
+that contradicts the stored options, is unknown: it is never taken for ready, and it
+withdraws nothing. The readiness deal servicing and status read is unchanged.
+
+An option's mechanism comes first:
 
 - **ruled out** — not composed, not configured or not enabled, or unready with any
   blocker other than a reachability one: a configuration or authority blocker rules a
@@ -494,7 +603,7 @@ The refreshed listing is its own baseline (D3).
 ```json
 {"action": "awaiting_approval", "site_id": "california-1", "pool_id": "gpu-west",
  "listing_id": "lst_8c1e…", "derivation_key": "vm:california-1:gpu-west:shape:sha256:41ab…",
- "approved_digest": "sha256:9f2c…", "pending_digest": "sha256:b07d…",
+ "approved_digest": "sha256:9f2c…", "pending_digest": "sha256:b07d…", "epoch": 2,
  "fields": ["asking_rate"],
  "terms": {"asking_rate": {"amount": "2.40", "asset": "USDC", "per": "hour"}, "…": "…"}}
 ```
@@ -537,6 +646,16 @@ Alternatives rejected:
 - *Narrow D2's rationale to mechanism readiness and document the registry case
   (36 F1).* No machinery, but an approval could drop an authority during a registry
   outage.
+- *Keep a listing open when its seller removes every choice (59 F9).* The owner chose the
+  close: there is no digest to approve, so the listing would sell withdrawn terms until
+  someone closed it by hand.
+- *Close whenever no option can be derived (59 F9).* It reads an outage, a malformed
+  hint or a disabled mechanism as the seller's decision.
+- *Require an explicit empty list as proof (59 F9).* A seller who deletes the clause
+  list has removed every choice just as deliberately, and the listing would stay open on
+  them.
+- *Judge every configured chain (D4 as first implemented; 59 F2).* An unrelated chain's
+  fault would withdraw an option publication still offers.
 
 ### D5 — The seller quickstarts change in the last round, after #427
 
@@ -590,10 +709,22 @@ domain's own paths call (26 F1):
 - **What the domain contributes.** The hook building a candidate's identity-and-terms
   document and digest from its own comparison, and the narrowed document from the
   stored approved terms with each option classified (D4); a write of the narrowed
-  terms; and a reopen at the stored terms, which no path makes today, since every
-  reopen writes the fresh derivation first.
+  terms; a reopen at the stored terms, which no path makes today, since every
+  reopen writes the fresh derivation first; whether a refused candidate's seller is
+  proven to have removed every settlement choice (D4; 59 F9); and whether a stored
+  listing is withheld from registries (D7; 59 F3), which only VM ever answers yes.
+- **What is written is what was approved (59 F6).** A refresh or reopen stores and
+  publishes the approved document's terms and no identity field beyond those the listing
+  already published. Bare metal's refresh wrote the whole fresh resource, which could add
+  one no approval named; it writes the approved shape, keeping the disclosure of its
+  binding's backing and the refusal of a changed identity. The correction holds in
+  automatic mode too, only to meet the permanent requirement that reconciliation adds no
+  identity field a listing did not publish, outside this change's stated scope.
 - **The epoch's seam.** The kit's store raises a key's epoch, and marks a no-option
   close, before the domain's listing write commits, or in the same transaction (D3).
+- **Sends and convergence.** Comparing accepted payloads, serializing a listing's sends
+  and recording them (D9) are the kit's publication runtime's, which each compute
+  storefront asks for in operator mode only.
 
 No domain keeps an approval record, an epoch, a gate decision or a route of its own.
 Both compute cycles call the same kit gate.
@@ -627,54 +758,200 @@ successor, so the delta states it as a requirement of its own, "A cycle never
 publishes a paused VM listing no registry holds", not inside the shape requirement
 (36 F4).
 
+**Which paused listings no registry holds (59 F3).** The rule above first read it as
+"no registry's record is `published`". A close leaves every record `unpublished`, so a
+listing that was published, then paused, then closed by reconciliation passed for one
+its seller had withheld, and neither the cycle nor its seller could bring it back. A
+paused VM listing is *withheld* when no registry is recorded as having accepted a
+publication of it. A record shows an acceptance by the accepted payload it keeps
+(`publications.published_payload_json`), or by reading `published`, which is all a record
+written before those payloads were kept has; one that reads `unpublished` or `failed`
+shows nothing by itself. In either mode:
+
+- A paused listing some registry accepted is not withheld. It is refreshed, closed and
+  reopened with its source, and republished, as a released storefront does; its pause
+  goes on refusing negotiations, and in operator mode its reopen still passes the gate.
+- A withheld listing is refreshed, narrowed, closed and reopened locally, no registry
+  told. A local reopen leaves no record that would read as a registry behind it, so
+  convergence does not publish it either; its seller's resume does.
+- A paused listing whose only publication has an unknown outcome is withheld: a registry
+  may hold it, but nothing shows that one does, so nothing is sent until its seller
+  resumes it. A close is still sent to each registry, since closing is always safe.
+- No listing its seller closed is reopened, and a cycle reports a reopen only when one
+  happened.
+
+A listing published by a release that kept no payload, paused, and closed before any
+later publication has neither evidence, so it returns withheld, for its seller to resume.
+
+The automatic-mode half restores released behaviour this change's first round broke, and
+extends the correction D2 records.
+
 ### D8 — Closes need no approval; a seller's own create approves its terms
 
 A close never needs approval, and neither does the withdrawal of a settlement option
-the storefront rules out (D4): a withdrawn source, no settlement option the
-configuration admits, an identity or backing change, reconciliation's availability
-close, the `retire_unheld` sweep, and a seller's close all happen as they do today. A
+the storefront rules out (D4): a withdrawn source, every approved option ruled out, a
+seller's proven removal of every settlement choice (59 F9), an identity or backing
+change, reconciliation's availability close, the `retire_unheld` sweep, and a seller's
+close all happen as they do today. A
 seller's own listing create approves the terms it states, because the seller submits
 them explicitly. A seller's reopen of a listing they closed reopens it at its stored,
 approved terms; a pending change of its terms still waits for its own approval. A
-listing closed for having no settlement option is not reopened at unchanged terms as
-an availability close is: it needs a fresh approval (D3, D4; 18 F2).
+listing closed for having no settlement option, a seller's removal of every choice
+included, is not reopened at unchanged terms as an availability close is: it needs a
+fresh approval (D3, D4; 18 F2, 59 F9).
 
 Rationale. Withdrawal must never wait on an operator, and the storefront's durable
 seller close is unchanged. A reopen does not show the seller any changed terms, so it
 does not approve them (restated from "a seller's create or reopen is an approval",
 confirmed by the owner).
 
-### D9 — Recovery reuses local-record-first and convergence
+### D9 — Recovery reuses local-record-first, and operator-mode convergence compares terms
 
-No new recovery machinery. An approval does not publish: the cycle does, and a new
-listing is recorded locally before any registry is told, so a lost registry response
-is repaired by convergence, a repeated approval is an idempotent insert, the
+An approval does not publish: the cycle does, and a new listing is recorded locally
+before any registry is told, so a repeated approval is an idempotent insert, the
 derivation key binds one listing per candidate, and a restart re-derives pending
-candidates and finds approvals in the database.
+candidates and finds approvals in the database. Repair stays where it is, in the
+publication runtime's convergence at every pass's end
+(`kit/capacity-publication/src/market_capacity_publication/publication.py`). What
+changes is what it can see.
+
+**Convergence compares accepted terms (59 F5).** Today it compares each registry record's
+status with the listing's. A storefront stopped between writing a listing's narrowed or
+approved terms and republishing them leaves each record `published` and the next cycle's
+comparison `unchanged`, so registries go on advertising an option the storefront has
+withdrawn. In operator mode, for the VM and bare-metal storefronts, an open listing that
+is not withheld (D7) is therefore also diverged at each configured registry whose last
+accepted payload is not what its stored listing would publish now.
+
+- *What is compared, stated here.* The listing document a publication sends, which the
+  domain's publication candidate builds from the stored listing — its resource,
+  accepted escrows, settlement options, demands, bounds and published prices — against
+  the document the registry last accepted
+  (`publications.published_payload_json`), as JSON values, member order aside and
+  integers exactly. The kit reads no term of either. Neither carries a signature, a
+  request identity or a time: the registry client adds those as it sends, and a test
+  holds that no recorded payload gains one. So a later signature is no difference, and a
+  changed term always is.
+- *What a missing payload means, stated here.* It differs. That covers a publication
+  whose outcome is unknown, a record written before accepted payloads were kept, and a
+  configured registry with no record of the listing at all, which is what a stop between
+  storing a new listing and its first send leaves. A registry the operator adds to the
+  configuration therefore receives the open listings at the next pass, which is what
+  configuring it asks for; an approval names terms, not registries.
+- *What is sent.* The stored terms as they stand, freshly built and freshly signed, to
+  the registries that are behind and to no other. A stored listing is its own approved
+  baseline (D3), so a resend needs no approval and grants none. An earlier request is
+  never replayed.
+
+**Sends of one listing are serialized (59 F5).** The kit holds one lock per listing for
+the process, shared by every runtime the storefront builds, so the cycle, convergence,
+the sweep's closes, a capacity event, and a seller's create, resume, reopen or close
+take turns. A storefront is one process over one single-writer database
+(`docs/guidance/repository/service-databases.md`), so the process is the whole scope.
+A turn covers building, sending to every target registry and recording each outcome:
+
+- A turn builds what it sends once it holds the lock, from the listing as then stored:
+  its close once it is closed, nothing while it is open and withheld, and otherwise its
+  terms.
+  A sender that waited therefore never sends terms stored before the turn it waited for.
+- Before the first network call of a publication or a reopen, each target's record is
+  written `failed`, an existing status, its last accepted payload kept. A stop anywhere
+  after that leaves a record convergence resends, whether or not the registry took the
+  request. A send whose record cannot be written first is not made.
+- An acceptance is recorded with the payload that was sent, never with terms stored
+  since, so a late answer acknowledges only what it accepted and the next pass sends the
+  rest.
+- A reopen is two requests, the listing and then its open status. Its record reads
+  `published` only once the registry has taken both, the accepted payload being kept
+  from the first (stated here).
+- A local close commits before its turn, so a withdrawal and a seller's close never wait
+  on a registry; only telling the registries does.
+
+**What stays as it is.** Explicit closes and availability reconciliation, the sweep's
+rule, automatic mode and API credits: none compares payloads or takes the lock. No status,
+column or migration is added, so an image rolled back to one that knows only today's
+statuses reads every record. A deployment that turns operator mode on resends each
+listing whose recorded payload an earlier release built differently, or never kept, once,
+at its stored terms under its own listing ID.
+
+**The limit.** The registry replaces a listing's document in the order it applies
+requests and offers no way to order them, so a timed-out publication it applies after a
+later accepted one replaces newer terms, and the storefront cannot tell. Nothing here
+claims otherwise. That limit, and automatic mode's window, are unowned gaps in the change
+index.
+
+Rationale. Comparing facts after the write leaves no marker to lose: a stop at any point
+leaves either a payload that differs or a record that says `failed`.
+
+Alternatives rejected (59 F5):
+
+- *Mark the records behind before the listing write.* Convergence can consume the mark
+  between the two commits and leave the gap it was meant to close.
+- *One transaction over the listing write and the records.* It closes the stop after the
+  write, but not an older send still in flight that then acknowledges the newer terms.
+- *Record the gap and keep status convergence alone (D9 as first settled).* "A ruled-out
+  option is withdrawn" would hold at the storefront and not where buyers read it.
+- *A new status for a send in progress.* `failed` already means "resend", and a new one is
+  unknown to an image rolled back over the database.
+- *Compare in automatic mode too.* It is the released behaviour, outside this change.
 
 ### D10 — The operator previews, then approves by key and digest
 
 - The preview (`market-storefront publish --dry-run`, `bare-metal-storefront publish
   --dry-run`, and the administrator dry-run route) reports, for each candidate that
   awaits approval, its site, pool or Physical Resource, derivation key, identity,
-  terms and terms digest, and for a published listing with a pending change, its
-  approved and pending digests and the fields that differ.
+  terms, terms digest and withdrawal epoch, and for a published listing with a pending
+  change, its approved and pending digests, its epoch and the fields that differ.
 - An administrator route in `kit/capacity-publication` records an approval of one
-  derivation key at one digest, and another lists approvals and the candidates
-  awaiting one. Each storefront's CLI gains `publish approve <derivation-key> --terms
-  <digest>`, signed with the operator's existing administrator credential and
-  profile, as the storefront's other administrator commands are.
+  derivation key at one digest in one epoch, and another lists approvals and the
+  candidates awaiting one. Each storefront's CLI gains `publish approve <derivation-key>
+  --terms <digest> --epoch <n>`, signed with the operator's existing administrator
+  credential and profile, as the storefront's other administrator commands are.
+- **The previewed epoch travels with the digest (59 F4).** It is bound at every step from
+  what the operator reads to what is recorded:
+
+  | Step | How the epoch is carried |
+  |---|---|
+  | The preview, the list route and system status | Each awaiting entry carries `epoch`, read before the terms beside it are derived, or the epoch the reporting cycle's own withdrawal raised. Read after them, it could pair terms derived before a withdrawal with the epoch after it. A held entry carries none: nothing about it can be approved |
+  | The approve request | `epoch`, required, a non-negative whole number. The request's signature covers its body, so it covers the epoch |
+  | The typed client, async and sync | A required argument with no default |
+  | Both CLIs | `--epoch`, required; the preview prints the whole command to run |
+  | The store | Compared with the key's current epoch and inserted in one transaction (D3) |
+
+  ```json
+  {"derivation_key": "storefront-derivation.v1:41ab…",
+   "terms_digest": "sha256:b07d…", "epoch": 2}
+  ```
+
+  A request with no epoch, or one of any other kind, is refused HTTP 422 before anything
+  is derived, never read as the current one. No release carries the route (Context), so
+  no request without an epoch is owed a reading, and the administrator role it needs is
+  the one it needed before.
 - **The approve route's outcomes (09 F3).** The route derives the candidate's current
   terms before it answers. Each refusal carries a stable code:
 
   | Request | Outcome |
   |---|---|
-  | The candidate's current digest | Recorded, or already recorded; both succeed, and repeating changes nothing |
+  | The candidate's current digest, in the key's current epoch | Recorded, or already recorded; both succeed, and repeating changes nothing |
+  | The candidate's current digest, in any other epoch | Refused as retryable, `candidate_unavailable`, reason `withdrawn_during_approval`; nothing is recorded, and the current epoch is not named (59 F4) |
   | A derivation key no candidate derives and no listing holds | Refused, `candidate_unknown` |
   | A key whose candidate cannot be derived now: its site's projection not held, its declaration unreadable, or its payload unbuildable | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded against terms the route could not check |
+  | A key a listing holds, whose site derives but yields no candidate for it: its source withdrawn, or its capacity taken | Refused as retryable, `candidate_unavailable`, reason `no_candidate_derived`; nothing is recorded (59 F8) |
   | A key whose candidate or listing the gate holds, `settlement_mechanism_unknown` or `dispute_authorities_unread` (D4), whatever digest the request gives | Refused as retryable, `candidate_unavailable`, naming the hold's reason; nothing is recorded, and no outage-shaped digest is named as current (36 F2) |
   | A digest not of the form `sha256:` and 64 lowercase hexadecimal digits | Refused, `terms_digest_malformed` |
   | A well-formed digest that is not the current one, including one under an earlier document version | Refused, `terms_digest_stale`, naming the current digest |
+
+  Retryable means an operator may approve once the reason has cleared, after a fresh
+  preview; no command resends an approval on its own. After `withdrawn_during_approval`
+  the same request can never succeed, since an epoch only rises: the operator previews
+  again and approves what that shows. An exact retry of a request that ran is answered
+  its recorded outcome, a refusal included, and never runs again.
+
+  **The gate's hold is the reason named (59 F7).** Where the gate holds the listing bound
+  under a key, both routes name that hold, as the cycle and status do, and not the reason
+  the key's payload could not be built: a storefront that restarts with no registry read
+  can derive no option at all, and `no_settlement_option` would send its operator to the
+  wrong repair. The kit decides it once for both storefronts.
 
   **An unmatched key while a site fails (18 F1).** A derivation key is a fixed-size
   hash of its site and source (`build_storefront_derivation_key`), so the route cannot
@@ -702,7 +979,10 @@ Convention: the existing `publish` commands, the kit's administrator routes, and
 
 System status reports each candidate awaiting approval, and each published listing
 with a pending change, as an `awaiting_approval` entry in its site's
-`publication_derivation`, through `SiteDerivationLog`, beside the reported mode (D1).
+`publication_derivation`, through `SiteDerivationLog`, beside the reported mode (D1). The
+entry carries the epoch the preview's does (D10). The canonical storefront client
+declares the mode as an optional typed field, absent for a storefront that reports none,
+which says nothing about approval (59 F13).
 
 Convention: the derivation log's holds, refusals and reports.
 
@@ -722,9 +1002,9 @@ not from site projections, and no self-service quickstart covers it.
 
 ### D14 — Implementation cadence
 
-Two rounds:
+Three rounds:
 
-- **Round 1, two sessions.** Session one: the kit's approval store and its migration,
+- **Round 1, two sessions, implemented and triaged.** Session one: the kit's approval store and its migration,
   the configuration key, the gate, the preview's identity, terms and digest, the
   routes, the status entries, and the VM side with its CLI. Session two: bare metal
   with its CLI, then the acceptance suite across both domains against disposable local
@@ -764,47 +1044,76 @@ Two rounds:
   retention limit set, an earlier epoch's approval is pruned once its key's latest
   withdrawal is past the limit, an old earlier-epoch approval behind a recent
   withdrawal is kept, and a current-epoch one is always kept (26 F5; 36 F3).
-- **Round 2, one session.** The charts' seller examples, the operator handbook, the
+- **Round 2, two sessions: the corrections the first round's triage accepted.** Session
+  one: the kit — the epoch in the contract, routes, client and store, the lock, the
+  recording and the payload comparison, the removal's proof and the hold's precedence —
+  and the VM side with its CLI, its withheld listings, its per-listing readiness and its
+  reopens outside the cycle. Session two: bare metal with its CLI, then the acceptance
+  suite across both domains, whose publish, restart, lost-response and upgrade journeys
+  read a disposable in-process registry through the buyer's client (59 F10). It proves,
+  beside round 1's list:
+  - *the epoch (59 F4):* a withdrawal during the route's derivation; two writers, a
+    withdrawal and an approval, on independent connections, in each order; a request
+    signed before a withdrawal and first run after it, its option returned and its digest
+    current again; an exact retry across epochs; a missing and a malformed epoch; the
+    epoch printed by both CLIs' previews and required by both approve commands;
+  - *convergence (59 F5):* a stop after the narrowed write, and one after a registry's
+    acceptance before its record; a new listing stopped before its first send; an older
+    send in flight while newer terms are stored; a lost first response, paused and not;
+    one of two registries behind; no accepted payload; a payload an earlier release
+    built; a close racing a publication; and nothing sent for a listing whose payloads
+    match, that is closed, held or withheld, or in automatic mode;
+  - *removal (59 F9):* an emptied and a deleted clause list each closing at once, with an
+    unknown mechanism beside it too, and reopening only on a fresh approval, a digest
+    approved before included; a partial removal waiting; a projection not held, an
+    unreadable override, a malformed hint field over an empty configuration, a clause
+    that cannot be compiled and clauses naming a disabled mechanism closing nothing on
+    that ground; and an accepted rental serviced and ended on its terms after the close;
+  - *the rest:* each VM reopen path after a no-option close and beside a concurrent
+    withdrawal, with the ordinary availability reopen as its control (59 F1); an unused
+    and a used chain failing (59 F2); a published-then-paused, a never-published and an
+    uncertain listing through close and return, in both modes (59 F3); the stored row and
+    both registries after a bare-metal refresh that meets a newly stated identity field,
+    in both modes (59 F6); both routes under an unread registry with a real no-option
+    control (59 F7); a held key with no candidate beside an unknown key and a failed site
+    (59 F8); one journey per storefront, over one site double, accepting under an option,
+    withdrawing it, refusing a new selection of it independently of availability while
+    the other option works, and ending the deal on its terms (59 F11); a VM start refused
+    on a database lacking the approval migration, then started once migrated (59 F12);
+    and the typed mode in both storefronts and both modes (59 F13).
+- **Round 3, one session.** The charts' seller examples, the operator handbook, the
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
 
-The risk-bearing gate and its proof come before any documentation, so round 1's
-review judges the behaviour alone.
+The risk-bearing gate and its proof come before any documentation, so the reviews of
+rounds 1 and 2 judge the behaviour alone. The corrections are a round of their own, with
+their own review and full validation, because they change the approval's contract and
+how every compute publication is sent; its split into sessions follows round 1's.
 
 ## Settled at the implementation triage
 
-The owner settled these while the first implementation round was triaged. Each amends
-the decisions above and the delta, which do not yet carry them.
+Where each finding the triage of the first implementation round accepted is carried. The
+conditions its disposition set are in the decision named; the plan carries its work and
+tests (D14).
 
-- **The previewed epoch is part of an approval (amends D2, D3, D10).** The preview and
-  list report each candidate's withdrawal epoch; the approve request and both CLIs'
-  `publish approve` carry it; the store compares it with the key's current epoch in the
-  transaction that inserts. A missing epoch is refused, with no default and no fallback,
-  and a different one records nothing and is refused `candidate_unavailable`, reason
-  `withdrawn_during_approval`. A request first run after a withdrawal is therefore
-  refused. The terms digest is unchanged. No tagged release carries these routes. A
-  signed timestamp is not used: it proves no order between machines. Rejected: the
-  epoch inside the digest, which changes what a digest means; recording the gap, which
-  contradicts D3.
-- **Convergence compares terms in `operator` mode (amends D9).** For the VM and
-  bare-metal storefronts, an open listing not held locally also diverges at a registry
-  whose last accepted payload differs, in canonical commercial content and without
-  signature or timing metadata, from what its stored listing would publish; a missing
-  payload differs. Sends of one listing are serialized across building, sending and
-  recording, and the record reads `failed`, an existing status, before the network
-  call. No approval or acknowledgement is inferred from a prior response; closes and
-  availability reconciliation are unchanged; `automatic` mode and API credits are
-  unchanged. The registry orders no publications, so a timed-out request it applies
-  after a later one is not detected. It needs a modified convergence requirement.
-  Rejected: marking records before a separate listing write, which convergence can
-  consume between the two.
-- **Removing every clause closes the listing (amends D4, D8).** When a seller
-  deliberately removes all of a listing's settlement choices, a cycle closes it without
-  approval through the existing no-option close, marked so that it reopens only on a
-  fresh approval. A removal of only some still awaits approval, unless the storefront
-  rules the option out. Unreadable, temporary or unknown input is no removal and holds
-  the listing. Accepted deals are serviced on their terms. How a deliberate removal is
-  told from input that cannot be read is the design's to state.
+| Finding | Settled as | Carried by |
+|---|---|---|
+| 59 F1 (57 O1) | A reopen outside the cycle leaves a key marked `closed` alone | D3 |
+| 59 F2 (57 O4) | Readiness is judged per listing, by publication's calculation | D4 |
+| 59 F3 | A paused listing is withheld only while no registry ever accepted it | D2, D7 |
+| 59 F4 (57 O2) | An approval names the previewed epoch, compared as it is inserted | D3, D10 |
+| 59 F5 (57 O5) | Operator-mode convergence compares accepted terms; sends are serialized | D9 |
+| 59 F6 (57 O3) | A bare-metal refresh writes only the approved shape | D6 |
+| 59 F7 (57 O6) | The routes name the gate's hold | D10 |
+| 59 F8 | A held key with no candidate is `candidate_unavailable`, `no_candidate_derived` | D10 |
+| 59 F9 | Removing every settlement choice closes the listing (the owner's decision) | D4, D8 |
+| 59 F10 (57 O8) | The journeys read a real in-process registry | D14 |
+| 59 F11 (57 O9) | One journey joins an accepted deal and its option's withdrawal | D14 |
+| 59 F12 (57 O7) | A VM start is refused on an unmigrated database, then succeeds | D14 |
+| 59 F13 | The typed client declares the mode | D11 |
+| 61 N1 | The task notes state the end-to-end coverage that ran | the plan |
+
+No finding was waived, and no other policy moved.
 
 ## Open Questions
 

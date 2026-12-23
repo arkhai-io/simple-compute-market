@@ -26,16 +26,25 @@ existing deals serviced.
   carried successor keeps its predecessor's approved terms and publishes only on its
   seller's resume or reopen; a cycle refreshes any paused VM listing no registry holds,
   one its seller created paused included, without publishing it, in either mode, which
-  also corrects a cycle publishing it in automatic mode today (D2, D7).
+  also corrects a cycle publishing it in automatic mode today; a paused listing some
+  registry accepted keeps closing, reopening and republishing with its source (D2, D7).
 - **Approvals are durable and separate from listings.** An approval is a row keyed by
-  derivation key and terms digest, recording who approved and when; a stored listing
+  derivation key, terms digest and withdrawal epoch, recording who approved and when; a stored listing
   is its own approved baseline, because every way a row comes to be stored approves its
   terms, so the migration adds tables and backfills nothing. Approvals are scoped to a
   key's withdrawal epoch, so a withdrawn settlement option, or a listing closed for
   having none, returns only on a fresh approval; an approval of an earlier epoch is
   retained as `[capacity].publication_approval_retention_seconds` configures, its age
-  measured from its key's latest withdrawal, with no limit by default (D3). A repeated approval or a lost publication response publishes nothing twice,
-  through the existing local-record-first rule and registry convergence (D9).
+  measured from its key's latest withdrawal, with no limit by default. An approval names
+  the epoch its operator previewed, compared as it is recorded, so none carries across a
+  withdrawal, and no path outside the publication cycle reopens a listing closed for
+  having no option (D3). A repeated approval publishes nothing twice, through the
+  existing local-record-first rule (D9).
+- **Registries end up with the approved terms, whatever interrupts a send.** In operator
+  mode, convergence compares what each registry last accepted with what the stored listing
+  would publish, and resends where they differ; one listing's sends take turns, each
+  recorded as failed until its registry answers. Automatic mode and API credits converge
+  as they do today (D9).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
@@ -45,20 +54,24 @@ existing deals serviced.
   so an unreachable mechanism's option is kept while a ruled-out one is withdrawn; while
   a mechanism is unknown, or a registry whose recommended dispute authorities the
   options carry is unread, a change or a new candidate is held rather than offered for
-  approval; deal servicing is untouched (D4, D8).
+  approval. A seller who removes every settlement choice closes the listing at the next
+  cycle, and only a fresh approval reopens it; input that cannot be read is never taken
+  for a removal. Deal servicing is untouched (D4, D8).
 - **The operator previews, then approves.** The preview reports each candidate
-  awaiting approval with its identity, terms and digest; `publish approve
-  <derivation-key> --terms <digest>`, signed with the operator's existing
-  administrator credential, records the approval and wakes the publication loop, and
-  refuses an unknown key, an underivable or held candidate, a malformed digest and a
-  stale one each with its own code, an unmatched key being retryable while any site's
+  awaiting approval with its identity, terms, digest and withdrawal epoch; `publish
+  approve <derivation-key> --terms <digest> --epoch <n>`, signed with the operator's
+  existing administrator credential, records the approval and wakes the publication loop,
+  and refuses an unknown key, an underivable or held candidate, an epoch a withdrawal has
+  passed, a malformed digest and a stale one each with its own code or reason, an unmatched key being retryable while any site's
   derivation fails;
   system status reports the mode and every candidate awaiting approval (D10, D11).
 - **The gate is the publication kit's.** `kit/capacity-publication` owns the store,
   the gate's decision, the routes and the status entries; each domain's publish,
   reconcile and refusal paths call the gate, and each domain supplies its
-  identity-and-terms hook, a write of narrowed terms and a reopen at stored terms
-  (D6). The lifecycle pause and the listing pause are
+  identity-and-terms hook, a write of narrowed terms, a reopen at stored terms, and
+  whether a seller removed every choice or a listing is withheld. A bare-metal refresh
+  writes only what was approved, in automatic mode too, where the permanent identity
+  requirement already asks it (D6). The lifecycle pause and the listing pause are
   unchanged (D7).
 - **The seller quickstarts replace their pause recipe** with preview and approve, in
   the last implementation round, after the documentation-only #427 lands (D5).
@@ -69,9 +82,10 @@ existing deals serviced.
 
 - `storefront-publication`: the publication approval mode, what an approval binds, its
   durable record, approved listings while a change waits, the preview and status
-  entries; the publication loop's requirement qualified by the mode.
-- `market-composition`: the kit owns publication approval beside the capacity and
-  publication lifecycle.
+  entries; the publication loop's, registry convergence's and the no-settlement-option
+  requirements qualified by the mode.
+- `market-composition`: the kit owns publication approval, and the order and repair of a
+  listing's registry sends, beside the capacity and publication lifecycle.
 
 ### New Capabilities
 
@@ -88,8 +102,9 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
 - Terms changed after the preview refuse the stale approval; a second, already
   approved pool stays current; a withdrawal and existing deal servicing continue while
   an approval is pending.
-- A repeated approval, a lost publication response, and an interruption publish no
-  duplicate; an unavailable or unbuildable candidate is held, distinct from a
+- A repeated approval, a lost publication response, and an interruption at any point of a
+  send publish no duplicate, and each registry ends holding the listing's stored terms, read
+  back from the registry itself; an unavailable or unbuildable candidate is held, distinct from a
   deliberate withdrawal.
 - An upgrade keeps previously published listings, compared by captured identity and
   signed terms; a storefront in automatic mode publishes as before.
@@ -99,6 +114,11 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
 - A settlement option the configuration rules out is withdrawn without approval while
   the listing's other pending change still waits; a seller's own removal of an option
   or a rate awaits approval.
+- An approval previewed before a withdrawal records nothing after it, however late it
+  arrives.
+- A seller's removal of every settlement choice closes the listing at the next cycle while
+  an accepted rental runs to its end, and only a fresh approval reopens it; an outage, a
+  malformed declaration or a disabled mechanism closes nothing on that ground.
 - A withdrawn option whose mechanism returns, and a listing closed for having no option,
   publish again only on a fresh approval, while an availability close reopens without
   one.
@@ -106,13 +126,17 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   without approval; a change, or a new candidate, waits out an unreachable mechanism or
   an unread registry without being offered for approval, and its approval is refused
   while it is held; a carried paused successor, and a VM listing created paused, are
-  refreshed locally and published only on their seller's resume.
+  refreshed locally and published only on their seller's resume, while a published listing
+  paused since returns with its source.
 
 ## Non-Goals
 
 - Approval by marketplace staff, a seller application, new hosts, inventory, rate
   editing or billing policy.
 - Any live registry publication, real rental or provider action.
+- Comparing accepted terms, or ordering sends, in automatic mode or for API credits, and
+  any change to the registry's protocol, which orders no publications of one listing. Both
+  are unowned gaps in the change index.
 - API-credit publication (D13), a per-pool approval mode, and carrying an approval to
   the successor of an open, unpaused pre-shape listing (design, Open Questions).
 - Seller guide improvements other than the approval recipe, and the account and
@@ -183,23 +207,27 @@ production examples, and the engineering guidance's `configuration.md`.
 - D3: the durable approval record and the stored listing as its approved baseline, to
   `openspec/specs/storefront-publication/spec.md` and its companion, a new section
   "Publication approval"; the approval record's retention setting to the
-  storefront-publication `configuration.md`'s "Publication approval".
-- D4: approved terms kept while a change waits, to
-  `openspec/specs/storefront-publication/spec.md` and the companion's "Holding or
-  closing a listing the storefront cannot fully derive".
+  storefront-publication `configuration.md`'s "Publication approval"; the previewed epoch
+  an approval names, and why it is no part of the digest, to the companion's same section.
+- D4: approved terms kept while a change waits, and what proves a seller removed every
+  settlement choice, to `openspec/specs/storefront-publication/spec.md` and the
+  companion's "Holding or closing a listing the storefront cannot fully derive".
 - D5: the approval recipe, to `docs/seller-quickstart.md` and
   `docs/bare-metal-seller-quickstart.md`.
 - D6: the kit's ownership, to `openspec/specs/market-composition/spec.md` and
   `openspec/specs/market-composition/architecture.md`, "Storefront composition kit".
-- D7: the reconcile path's local refresh of a paused VM listing no registry holds, to
+- D7: the reconcile path's local refresh of a paused VM listing no registry holds, and
+  which paused listings those are, to
   `openspec/specs/storefront-publication/spec.md`, "A cycle never publishes a paused VM
   listing no registry holds", and the companion's "Autonomous publication"; the
   lifecycle pause keeps its recorded requirements unchanged.
 - D8: closes needing no approval, and what a seller's create and reopen approve, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Durable seller
   close".
-- D9: no permanent destination — recovery is the existing "Registries converge on each
-  listing's local status", which a scenario of the delta exercises.
+- D9: the comparison of accepted terms and the serialized, recorded sends, to
+  `openspec/specs/storefront-publication/spec.md`, "Registries converge on each listing's
+  local status", and the companion's "Registry convergence", with the limit that a registry
+  orders no publications.
 - D10: the preview and approve commands and routes, to
   `openspec/specs/storefront-publication/spec.md` and `docs/operator-handbook.md`,
   "Administering a storefront from an operator's machine".
