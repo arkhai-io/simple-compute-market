@@ -38,6 +38,7 @@ The paths this change creates:
 - `domains/compute/storefront-connection-service/`
 - `kit/identity/src/market_identity/storefront_connection_consent.py`
 - `kit/identity/src/market_identity/fixtures/storefront_connection_consent/`
+- `kit/identity/tests/unit/build_connection_vectors.py`
 - `helm/charts/storefront-connection-service/`
 - `compose/storefront-connection.yml`
 
