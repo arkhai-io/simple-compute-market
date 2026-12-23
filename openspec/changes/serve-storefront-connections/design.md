@@ -107,7 +107,12 @@ authority to issue:
   its validity, and no mint authority outlives it. It does not shorten the installation window
   (D8): the first acknowledgement alone may follow its expiry, before the window's own end,
   and gains no secret access, mint or authority by it. It is never renewed, extended or
-  reused. Its validity runs from the approval instant, which the wire states.
+  reused. Its validity runs from the approval instant, which the wire states. The account
+  service judges both bounds on its own clock, from the approval instant, inclusive, to the end,
+  exclusive, and answers a grant before the first `409 consent_not_approved`, recording
+  nothing. This service requires the verified record and judges the end alone, earlier by its
+  clock tolerance (D8): a lower bound on its clock would refuse a fresh approval for ordinary
+  skew and protect nothing, since the account service judges every paid mint.
 - **The standing record** is the seller's approval as provenance for a connected storefront,
   and carries its end. It authorizes no later mint, replacement or credential. Credentials
   already issued stay subject to their issuers' own expiry and revocation, to the seller's
@@ -161,7 +166,12 @@ storefront_connections_off` are non-final: they mean ask again, and prove nothin
 
 **The other request and answer bodies.** Their member layout is fixed by the identity kit's
 published vectors; D2 shows a delivery. Each is exact: an undefined member is `422
-malformed_request`. `standing` is `{id, state, cause}` as in the state read.
+malformed_request`. `standing` is `{id, state, cause}` as in the state read, `cause` being left
+out, never `null`, while the record is `active`. A connection, an attempt, an approval and a
+standing record are each named by an identifier of 1 to 128 ASCII characters, the first a letter
+or digit and the rest letters, digits, `_`, `.`, `:` or `-`; another spelling is `422
+malformed_request`. A refusal's whole body is `{"code": "<the code>"}`, the profile's own
+refusals keeping the profile's form.
 
 | Operation | Request body | Answer |
 |---|---|---|
@@ -187,7 +197,7 @@ malformed_request`. `standing` is `{id, state, cause}` as in the state read.
 | Switched off for storefront connections, at a consent request or a first grant (D18) | `503 storefront_connections_off`, not final |
 | Pending consent requests at their cap | `429 consent_requests_limited` |
 | A pending code that can no longer be opened, until the request expires | `503 consent_code_unavailable` |
-| A pending consent read too soon | `slow_down` |
+| A pending consent read too soon; apart from the cap on pending requests | `400 slow_down` |
 | Another attempt on the connection while one is outstanding, uncertain, or once a key exists | `409 grant_in_progress`, `503 issuance_unresolved`, `409 grant_exists` |
 | A first grant while the account's paid issuance is held | `503 issuance_unresolved` |
 | The key provider definitively issues nothing, for the paid key or for its prerequisite (D2) | `502 grant_refused` |
@@ -259,7 +269,8 @@ operation, or otherwise, it is silence.
   paid request names exactly the payee-only readiness permission of Arkhai payments' reviewed
   publication, equal to the name both sides are configured with; an introductions request
   carries `[]`. The seller sees it apart from the delivered permissions, and this service never
-  receives that key (D3).
+  receives that key (D3). A `retained` permission that is also among the delivered ones is `422
+  malformed_request`: one detail cannot say a permission is both delivered and never delivered.
 - **The details digest** is the SHA-256 of the whole details as RFC 8785 canonical JSON (the
   identity kit's `canonical_json`), in unpadded base64url, as every digest of this wire is. The
   grant, the acknowledgement report and the withdrawal name it, so a request about other
@@ -304,16 +315,24 @@ as evidence beside the connection.
 ```
 
 `approval.state` is `pending`, `approved`, `denied` or `expired`; `standing` and `record` are
-null until approval. `standing.state` is `active`, `revoking` or `ended`, and carries a
-`cause` — `withdrawn`, `disconnected`, `replaced`, `lapsed` or `failed` — exactly when it is not
-`active`; `ended` means every revocation owed is confirmed. A read of a pending consent sooner
-than `interval` is refused `slow_down`, which this service treats as no answer (D10). There is
-no second read and no second signal.
+null until approval. `approved` is answered only while the approval holds. From its
+`valid_until` on the read answers `expired`, with that `valid_until`, the consent record and the
+standing record kept, so an `expired` approval with a record was given and has ended, and one
+without was never given. The approval's end alone changes nothing of the standing record; only
+the lapse of a never-used paid approval does (D2), and nothing is minted again. `standing.state`
+is `active`, `revoking` or `ended`, and carries a `cause` — `withdrawn`, `disconnected`,
+`replaced`, `lapsed` or `failed` — exactly when it is not `active`. A record that has begun to
+end reads `revoking` while any revocation the account service owes is unconfirmed, a lapsed one
+included, and `ended` once every one is confirmed. Its cause is the first recorded and never
+changes (D17). A read of a pending consent sooner than `interval` is refused `400 slow_down`,
+which this service treats as no answer (D10). There is no second read and no second signal.
 
 **The withdrawal** is the one way this service ends a connection at the account service. It
 names the connection, the standing record, the details digest and a cause this service may
 state: `disconnected`, `lapsed` or `failed`. `withdrawn` is the seller's and `replaced` follows
-from a recorded `verified` report (D17). It revokes every key the account service holds for the
+from a recorded `verified` report (D17). One that finds the record already ending is answered
+with the standing record as it is, its first cause included, and changes neither. It revokes
+every key the account service holds for the
 connection by exact id, ends only that connection, and adds no power to the withdrawal the
 account service already grants this caller.
 
@@ -423,9 +442,10 @@ attempt's original one and never moves.
    **The lapse of a never-used paid approval.** A paid approval is eligible where no paid key was
    ever minted under it and, at its `valid_until`, no issuance under it, paid or prerequisite, is
    outstanding or of unknown outcome. An eligible approval's standing record lapses, cause
-   `lapsed`, at the instant `valid_until`, whenever the account service's own work records it.
+   `lapsed`, at the instant `valid_until`, whenever the account service's own work records it: it
+   reads `revoking` until the retained key's revocation is confirmed, then `ended`.
    Only an explicit end accepted before that instant supersedes the lapse, one sent with the cause
-   `lapsed` included. An end arriving at or after it finds the record already ended and changes
+   `lapsed` included. An end arriving at or after it finds the record already ending and changes
    neither the cause nor the answer to a grant, so a first grant is judged at case 3, `410
    consent_lapsed`. An explicit end of a connection whose approval is not eligible still wins at
    case 2. A recorded attempt keeps its answer, and the lapse moves no deadline and permits no
@@ -446,16 +466,36 @@ attempt's original one and never moves.
    the answer for the paid call's own unknown outcome. The prerequisite's issuance is the account
    service's own obligation, recorded, held and reconciled apart from the attempt:
 
-   - **A hold is cleared only by its own evidence.** The account's paid issuance is held while any
-     paid or prerequisite issuance of that account is in flight or unknown, or a possibly delivered
-     key is unsettled (item 6). Each is its own obligation. A `not_minted`, a definite failure or a
-     confirmed revocation settles the one issuance it names and no other.
+   - **A hold is cleared only by its own evidence.** The table under "The account's paid hold"
+     gives each. A `not_minted`, a definite failure or a confirmed revocation settles the one
+     issuance it names and no other.
    - **An unknown outcome stays unknown.** Silence, elapsed time and a closed attempt never make
      it a failure, and reconciling it later changes no answer already recorded for the attempt.
    - **A cancellation frees nothing.** A withdrawal of the connection clears no hold, so a grant
      for a new connection of that account is still refused at case 7. The withdrawn connection's
      standing record stays `revoking` until the prerequisite is settled; a key found issued is
      revoked by exact id, and nothing revives the standing record, a revoked key or the attempt.
+
+   **The account's paid hold.** The account's paid issuance is held, without a gap, from the
+   transaction that records an attempt until that attempt is settled, and while a prerequisite's
+   issuance is in flight or unknown. Each hold is its own obligation, cleared by its own proof:
+
+   | What holds the account | What alone clears it |
+   |---|---|
+   | A recorded attempt with no paid key issued | The account service's own record that none was and none can be: the attempt closed before any paid call, or the key provider's definitive refusal of the one made |
+   | A paid key whose mint was answered and which was never sent | The account service's own record that the attempt carries no send mark, closed in the same transaction to any later send. The key's revocation is still owed |
+   | A paid key that may have been sent: its attempt is marked | This service's verified `acknowledged` status for that binding, or the confirmed revocation of that exact key |
+   | A paid call of unknown outcome | The definitive proof that nothing was issued or, where a key is found issued, the confirmed revocation of that exact key: its secret is lost, so it is never sent |
+   | A prerequisite in flight or of unknown outcome | The definitive proof that nothing was issued or the finding of the key it issued, which the connection then holds; where the connection had begun to end before an unknown one was found issued, the confirmed revocation of that exact key |
+
+   A verified `sealed` clears nothing: the copy may still be withdrawn. A key the account service
+   knows and has only to revoke, a retained key at an ordinary end among them, is no uncertain
+   issuance and holds no account by itself; its revocation is owed, and its standing record reads
+   `revoking`, until confirmed.
+
+   A hold refuses only the first grant of another attempt (case 7). It never delays the attempt it
+   comes from: that attempt's one paid call, its delivery, its sealing, the redemption and the
+   acknowledgement go on under their own gates, and the pre-call judgement does not read it.
 
    This service does not see the prerequisite and needs no form for it. D8 states what it does
    with each answer.
@@ -494,7 +534,11 @@ attempt's original one and never moves.
    | The same attempt again once the prerequisite is settled, either way | `503 issuance_unresolved` | unchanged; that hold alone cleared |
    | A grant for another connection of the account, after the attempt's `not_minted` is read and the prerequisite is still unknown | `503 issuance_unresolved` | not recorded; account held |
    | The connection withdrawn while its prerequisite is unknown, then a grant for a new connection of the account | standing `revoking`, never `ended`; `503 issuance_unresolved` | account held |
-   | That prerequisite is found issued | standing `revoking`, then `ended` once that exact key's revocation is confirmed | nothing minted for the closed attempt |
+   | That prerequisite is found issued | standing `revoking`, then `ended` once that exact key's revocation is confirmed | account held until that confirmation; nothing minted for the closed attempt |
+   | A grant for another connection of the account while a minted key is not yet marked, is `awaiting`, or is verified `sealed` | `503 issuance_unresolved` each time | not recorded |
+   | The same, once the verified status is `acknowledged`, or once the exact key's revocation is confirmed | `minted` | one paid call for the new attempt |
+   | A minted key never sent, its attempt closed to sending | the other connection's grant is judged with that hold cleared | the unsent key's revocation still owed, its standing record `revoking` |
+   | An ordinary end with a known retained key's revocation unconfirmed, then a grant for another connection | judged with no hold from that key | the first connection's standing record `revoking` |
    | A recorded attempt named under another binding | `409 consent_mismatch` | unchanged |
 
 2. **The delivery.** The account service sends the key in one signed request, as
@@ -540,9 +584,14 @@ attempt's original one and never moves.
  "first_acknowledgement": {"kind": "installed", "at": "2026-12-22T10:04:12Z"}}
 ```
 
-   `key_id` is null only while this service has not learned it, never in `sealed` or
-   `acknowledged`. `first_acknowledgement` is present exactly in `acknowledged`. An answer that
-   does not verify, or whose binding differs, is evidence of nothing.
+   `key_id` is null only while this service has not learned it, in `awaiting` or `fenced`, and
+   never in `sealed`, `acknowledged` or `withdrawn`, each of which had a key. A null one is
+   compared on the rest of the binding, an attempt having at most one key; any other must be the
+   attempt's. `first_acknowledgement` is present exactly in `acknowledged`. An answer that does
+   not verify, or whose binding differs, is evidence of nothing. So is a terminal status that
+   contradicts another already verified for the attempt or an acknowledgement already recorded:
+   the account service acts on neither side of it, keeps what it holds and raises it to its
+   operator.
 
 ```text
 awaiting -> sealed | fenced            fenced:    never sealed, and never can be
@@ -568,20 +617,25 @@ sealed   -> acknowledged | withdrawn   withdrawn: the copy was destroyed without
    refuses it `409 delivery_fenced`; so does one for a `fenced` or `withdrawn` attempt, changing
    nothing. One for a `sealed` or `acknowledged` attempt under a new request id is `409
    delivery_concluded`. A differing binding is `409 delivery_mismatch` and leaves the attempt as
-   it was. No refused secret is kept, and no refusal is evidence of the attempt's state: the
-   account service reads the status.
+   it was. No refused secret is kept, and no refusal of a delivery or a fence, `422
+   malformed_request` included, is evidence of the attempt's state: the account service reads the
+   status. That is a property of the two operations and not of a code, since `malformed_request`
+   is also a refusal of the account service's own.
 6. **When a key may be revoked.** The account service durably marks an attempt before its first
    send. With no mark nothing is in flight, and it revokes the key at once by exact id. With a
    mark, a lost receipt, a refusal, a restart or a passed bound leaves the outcome unknown, and
    it revokes only on this service's authenticated `fenced` or `withdrawn` for that binding, or
    because the connection was withdrawn. Silence, `awaiting`, `sealed`, an unverifiable answer
    and elapsed time revoke nothing and clear no hold. It learns `fenced` by asking for the
-   fence, so a lost delivery is settled as soon as this service answers. While a marked attempt
-   has no verified `sealed`, `acknowledged`, `fenced` or `withdrawn` status, the account service
-   reconciles it by reading the signed status, at the latest when a report for it arrives, and
-   repeats at a bounded interval with backoff for as long as the obligation stands. It reads and
-   does not fence while it may still send, since a fence refuses a delivery in flight. Reading
-   mints nothing; a spent retry budget or silence clears nothing. In an ending connection, a
+   fence, so a lost delivery is settled as soon as this service answers. Until a marked attempt
+   has a verified `acknowledged`, `fenced` or `withdrawn` status, or its exact key's revocation is
+   confirmed, the account service reconciles it by reading the signed status, at the latest when a
+   report for it arrives, and repeats at a bounded interval with backoff for as long as the
+   obligation stands. A verified `sealed` proves delivery for a report (D17) and does not end the
+   reads: they go on to the `acknowledged` that clears the hold, or the `withdrawn` that revokes.
+   A read sends, mints and renews nothing. It reads and
+   does not fence while it may still send, since a fence refuses a delivery in flight. A spent
+   retry budget or silence clears nothing. In an ending connection, a
    confirmed, authoritative revocation of the exact key ends the read and fence duties for that
    key alone. It discharges no other issuance, cleanup, standing or reporting obligation, and
    silence discharges none. A `sealed` attempt past
@@ -631,12 +685,19 @@ Rejected:
   this service had ended the connection.
 - **`attempt_pending` for an unknown prerequisite**: it would say the paid key may exist, and hold
   the attempt open on an issuance it does not name.
+- **Clearing the hold on `sealed`**: a sealed copy can still be withdrawn, and the hold would open
+  while the key's fate is undecided.
+- **Leaving the hold open between the mint and the send mark**: another connection's grant could
+  mint in the gap.
+- **Holding the account for every revocation owed**: a known key awaiting its revocation is no
+  uncertain issuance, and one slow confirmation would stop every paid connection of the account.
 - **A code of its own for the prerequisite**: it would put the account service's internal issuance
   on the wire, for no different action by this service.
 
-The cost of item 6 is stated: while this service is silent, a possibly delivered key stays live
-and the account service's hold on that account's paid issuance stands until this service
-answers or the seller withdraws.
+The costs are stated. While this service is silent, a possibly delivered key stays live and the
+account service's hold on that account's paid issuance stands until this service answers or, the
+seller having withdrawn, the exact key's revocation is confirmed. And an account connects one paid
+storefront at a time: a second paid grant waits for the first storefront's acknowledgement.
 
 Decided by the owner, relayed by the coordinator (workflow log seq 11–12), as the second part
 of the account service's consent prerequisite; the delivery's direction is the owner's answer to
@@ -645,8 +706,9 @@ dispositions under the owner's standing delegation, not new owner quotes and no 
 are the order of a first grant's checks, the closing of an attempt at a shut paid gate and the
 answers for its prerequisite, which add no operation, code or authority. The switched-off
 refusal, which adds one code, the paid gate's definition, the never-used approval's lapse, the
-reads while an issuance is in flight and the end of the read and fence duties are technical
-dispositions under the same delegation, adding no operation or authority.
+reads while an issuance is in flight, the end of the read and fence duties, the proofs that clear
+each hold and the reads that go on past `sealed` are technical dispositions under the same
+delegation, adding no operation or authority.
 
 ### D3 — Payout readiness is Arkhai payments' signed read-only answer, and paid access stays closed until it is verified
 
@@ -660,10 +722,88 @@ evidence read. Three parties each do one part:
   verbatim in its own signed answer to `payout_readiness`. It never delivers the key, and this
   service holds no readiness credential and calls Payments directly for nothing.
 - **This service verifies Payments' own signature** inside the relay, under the Payments signer
-  it pins, and that the answer is for the connection's payee and its environment and is current
-  on its own clock, with no leeway. The account service's signature alone is never readiness.
+  it pins, that the answer is for the connection's payee and its environment, and that it is
+  current on trusted clock evidence, below. The account service's signature alone is never
+  readiness.
 - **The answer to the storefront** carries the state and `read_at`, with a `valid_until` never
   later than Payments' own: no relay extends upstream validity.
+
+**An answer is current only where the clocks prove it.** `readAt` and `validUntil` are instants
+on Payments' clock, and this service reads its own. A plain comparison would trust the two to
+agree, so each use rests on two pieces of evidence, neither of them on the wire:
+
+- **The local interval.** At each verification, a clock-evidence port gives the interval
+  `[earliest, latest]` that the present instant lies in, read then from a trusted source that
+  states its own current uncertainty. It is never carried over or extrapolated from an earlier
+  reading.
+- **The signer's bound, `P`.** The most Payments' signing clock can differ from true time, in
+  either direction, as a reviewed qualification states it from evidence independent of the
+  signer's own word, with the period it holds for. That period must cover the answer's whole
+  signed lifetime, `readAt` to `validUntil`. `P` is configuration that names its qualification.
+  It has no default, and its absence is not zero.
+
+The answer is used only where all of these hold, on the exact signed values, with nothing rounded
+and no leeway:
+
+```text
+earliest - P >= readAt        equality is admitted
+latest   + P <  validUntil    equality is refused
+the process's own time reading lies in [earliest, latest]
+```
+
+If true time is anywhere in the interval and Payments' clock anywhere within `P` of it, that
+clock then reads an instant inside the signed validity. Since `P` is never negative, the process's
+own reading is inside it too, so the strict local check still holds. The storefront's own checks
+of the answer stay its own.
+
+**What closes it.** A missing, stale, unsynchronized or out-of-range interval; a clock step, or a
+reading that contradicts an earlier one or the process's own time; no `P`, or one whose period does
+not cover the lifetime; and either comparison failing: each is answered `503
+storefront_connection_unavailable`. One offset measurement, of either clock and however good, is a
+probe: it shows the offset at one moment and bounds nothing after it, so it is neither the
+interval's source nor evidence for `P`. Uncertainty ends no connection and revokes nothing, and an
+introductions connection reads none of this.
+
+**A fast reply may arrive before it can be proven.** A fresh, authentic answer can fail the lower
+comparison alone, because too little time has passed since `readAt`. The service may then wait on
+that same answer, inside the same request:
+
+- It waits only where every other check passed, and only for `readAt + P - earliest`, on the
+  monotonic clock.
+- One deadline bounds the whole request. It is fixed when the request arrives and leaves a stated
+  reserve for the checks, the signing and the return. The service does not begin a wait that would
+  pass the deadline, or one after which the upper comparison could no longer hold.
+- After a wait it takes a fresh interval and judges everything again: both comparisons, `P`'s
+  period, and that the connection is still current. A comparison still short by the interval's
+  growth may wait again inside the same deadline, and at the deadline the answer is the refusal.
+- The answer lives in that request's memory alone, never cached, recorded, shared with another
+  request or used again. A wait holds no lock and no database transaction. It fetches nothing, and
+  neither `readAt` nor `validUntil` moves, so it makes no new lifetime.
+
+**When this can work.** Let `w` be `latest - earliest` at its widest in the request, `V` the signed
+lifetime `validUntil - readAt`, and `B` the time from Payments' read to the last instant at which
+this service can still verify, sign and return inside its deadline. The two comparisons can hold
+together only if
+
+```text
+w + 2P < V        some instant proves the answer current
+w + 2P <= B       the worst case reaches that instant inside the request
+```
+
+In the second, Payments' clock may run `P` ahead, the comparison asks `P` more, and `earliest` may
+trail true time by `w`; the time the answer took to arrive counts toward it. The storefront's
+client currently allows about 10 seconds for the whole request and Payments' validity is 60, so
+the request is the tighter limit. The service's deadline must be shorter than that client's by the
+transit both ways. No value of `P`, `w` or the reserve is assumed here. The readiness adapter's
+alignment (D16) computes both inequalities from the reviewed `P`, the qualified local source and
+the measured times. Where the first fails, paid readiness is not composed. Where only the second
+fails, some honest answers would be refused, so it is not composed either: the way out is a tighter
+qualification or a reviewed change of the client's budget, never a weaker comparison.
+
+**The port is this service's own**, beside the process's one time source and not part of it: the
+time component stays as it is, and the port returns an interval or a typed reason there is none. A
+test double, named as one and refused outside tests, gives stated intervals and faults. A
+production adapter is composed only once its source is qualified (D6).
 
 **The answer must stand alone.** The adapter needs a Payments answer that is self-contained: a
 signed artifact verifiable without the request that fetched it, naming the payee, the
@@ -673,14 +813,16 @@ request could not be verified here. The Payments gate (D6) is not met without it
 Only Payments' own signed state is relayed as a state, under the names Payments' reviewed
 publication gives (this design names none but `ready`, the one state a paid connection acts
 on). An answer it cannot verify, a stale one, an unreachable Payments or account service, or an
-absent readiness publication is answered with a signed refusal, `503
-storefront_connection_unavailable`, never as a state, so the storefront's payout hold stays
+absent readiness publication, like one the clocks do not prove current, is answered with a signed
+refusal, `503 storefront_connection_unavailable`, never as a state, so the storefront's payout
+hold stays
 closed and the CLI classes the answer as `reachability`, holding a listing on its last-published
 terms as its design settled, while a signed state other than `ready` remains Payments' verdict.
 Nothing is recorded, so a retry reads afresh.
 
 **Readiness is independent of the grant.** A paid start is accepted only where the consent, the
-paid grant and readiness are all composed, and is otherwise refused `payments_not_issuable`, as
+paid grant and readiness are all composed, readiness including a qualified clock-evidence adapter
+and a `P` whose period has not ended, and is otherwise refused `payments_not_issuable`, as
 is one the account service refuses `paid_connections_not_offered`. From the delivery on,
 `installed` and `verified` alike, payout status depends on readiness alone, so withdrawing the
 grant's configuration closes no existing connection's readiness. An introductions connection
@@ -690,15 +832,23 @@ The adapter waits for the account service's and Payments' reviewed publications,
 proposals.
 
 Rejected: a key holding onboarding power kept for the read, which is broader than readiness;
-relaying an unsigned read, which gives the storefront no answer it can bound in time; and
-answering an outage as a signed `error`, which presents silence as Payments' verdict and
+relaying an unsigned read, which gives the storefront no answer it can bound in time; comparing
+Payments' instants with this service's clock alone, which trusts an agreement nothing shows; a
+clock tolerance on `validUntil`, which uses an answer past its end; dropping the lower comparison
+because a verified answer must have been signed before it arrived, which leaves a `readAt` stated
+too late undetected and the answer's use too long; keeping an answer for the next request, a cache
+that spends a lifetime its reader cannot see; asking again until an answer passes, since each new
+one starts as short; new wire members for either party's uncertainty, since a signer's word about
+its own clock is not independent evidence; and answering an outage
+as a signed `error`, which presents silence as Payments' verdict and
 closes and reopens every paid listing around each outage (design review 07 F5, alternative 1
 chosen over having the CLI reclassify `error`).
 
 Decided by the owner, relayed by the coordinator (workflow log seq 13–14), as Arkhai payments'
 prerequisite. The account service's custody of the readiness key and
 its verbatim relay are technical dispositions under the owner's standing delegation, not new
-owner quotes.
+owner quotes. So are the clock evidence and the bounded wait, which add no wire member, no
+authority of Payments or the account service, and no lifetime.
 
 ### D4 — Registry keys are minted through a narrowly scoped, signed issuer principal
 
@@ -826,6 +976,8 @@ another's wire waits for that wire's reviewed publication (D13), and the rest go
 |---|---|---|
 | The consent, its state read, the restricted paid grant, its key state and revocation, the delivery client and its use of the fence, the acknowledgement reports and the readiness relay (D1–D3, D17) | The account service | The consent, paid-grant and readiness adapters |
 | The signed, self-contained read-only payout readiness and its verification vectors (D3) | Arkhai payments | The readiness adapter |
+| `P`: a reviewed qualification of the greatest error of Payments' signing clock, from evidence independent of the signer, with its period (D3) | The qualification of that signer, outside this change | The readiness adapter |
+| A qualified source of the local interval for the clock this service runs on (D3) | The operator of the deployment, outside this change | The readiness adapter |
 | The registry issuance recovery's reviewed publication | `recover-registry-key-issuance` | The registry issuer adapter |
 | The scoped registry issuer principal (D4) | `admit-registry-key-issuers` | The registry issuer adapter |
 
@@ -851,8 +1003,10 @@ possibly following the approval's expiry, before the window's end, and `installe
 `verified` later, still preceded by its own verification of the running storefront's signed
 status and every credential's checks (D7, D8; 16 F4, 20 F1); the mapping of Payments' published
 payout states to its own vocabulary, `pending`, `incomplete` and `error` today (D3; N7);
-`expired_token` for a set that could not complete; and `reachability` for a `503
-storefront_connection_unavailable` payout answer. It is a named, reviewed return to design that
+`expired_token` for a set that could not complete; `reachability` for a `503
+storefront_connection_unavailable` payout answer; and its own checks of a payout answer's
+instants, with its time budget for that request, which this service's deadline must fit inside
+(D3). It is a named, reviewed return to design that
 resolves these before any coupling, and this service's publication is not vendored by the CLI
 until it has. The account service's implementation is coupled to this wire: it implements
 nothing the wire decides before the wire's reviewed publication, how the pending user code is
@@ -945,7 +1099,8 @@ and no role on its answers, and its own requests to the account service sign as
   replaces once the account service has recorded it (D10, D17).
 - **Checks.** `arkhai.storefront-connection-checks.v1`, kept as the storefront's claim, gating
   nothing.
-- **Payout status.** D3.
+- **Payout status.** D3. A request may be held for D3's bounded wait and is answered, or refused,
+  inside its one deadline.
 - **Disconnect.** Answers `revoking` or `disconnected` with the instant it was recorded.
 
 A request id once used is bound to its operation, resource and body digest: an exact repeat
@@ -1048,13 +1203,17 @@ design consumes.
   `consent_lapsed`, `grant_window_lapsed` and `paid_connections_not_offered` at a grant end it
   with no further attempt: every other key is revoked and the withdrawal's cause is `failed`.
   Polls answer `503 issuance_unresolved` until the revocations are confirmed, then
-  `expired_token`. A seller's withdrawal before delivery ends it with polls answering
+  `expired_token`. An attempt the account service's fence moved to `fenced` while the connection is
+  still live here ends it in the same way, since that attempt can never deliver: the fence changes
+  the attempt alone, and this service's next poll or recovery step ends the connection, cause
+  `failed`. A seller's withdrawal before delivery ends it with polls answering
   `access_denied` once confirmed.
 - **A grant answered `issuance_unresolved` ends nothing and starts nothing.** Polls answer `503
   issuance_unresolved`. This service may repeat the grant under the same attempt while every
   create-capable gate holds, and never opens another attempt because of it. Once it will not
   send again, it reads the key state, and the set ends as one incomplete at the window's end. The
-  same holds for `storefront_connections_off`, and for `grant_in_progress`, `grant_exists` and `grant_closed`, which one attempt per
+  same holds for `storefront_connections_off`, for `consent_not_approved`, and for
+  `grant_in_progress`, `grant_exists` and `grant_closed`, which one attempt per
   connection does not meet in order. Where the cause is a prerequisite the repeat cannot
   succeed, and the seller waits for the window's end: this service cannot tell the cases apart,
   and ending early on an answer that proves nothing would treat it as a refusal.
@@ -1103,8 +1262,12 @@ window by design review 07 F3: no custody is extended.
   each storefront poll and on its recovery duty's interval, accepting that interval as the
   detection lag (design review 07 F9, alternative 1); a connection whose standing record is
   `revoking` or `ended`, `verified` ones included, is ended the same way, each key revoked by
-  exact id and counted only on confirmation, and ends `replaced` where the cause is `replaced`
-  and `disconnected` otherwise. An approval's expiry after the set was delivered
+  exact id and counted only on confirmation. A connection that has already begun to end here
+  keeps the end it recorded, whatever cause the standing record states. One still live here ends
+  by the cause: `replaced` as `replaced`; `failed` or `lapsed`
+  before its set was delivered as `expired`, polls answering `expired_token`; and otherwise
+  `disconnected`. The stated cause is kept beside the end. An approval's expiry after the set
+  was delivered
   ends nothing. An account service that does not answer has said nothing: silence grants nothing
   and never revokes by itself, so the last verified state stands, while delivery and issuance
   wait for a fresh verified one (design review 12 N8).
@@ -1193,7 +1356,8 @@ Provisional, for planning and review to confirm:
 
 - **Unit:** the state machine and every transition, the request-identity rule, the client
   proof, the bounds, the seller-services verifier's sequence, expiry and environment
-  refusals.
+  refusals, and D3's comparisons at each boundary: equality at `readAt` admitted and at
+  `validUntil` refused, `P` applied to both sides, and a missing `P` or period refused.
 - **Integration, on SQLite and PostgreSQL:** each route against doubles of the issuers built
   from their vectors — one redemption, the exact repeat within and after the window, a repeated
   start superseding a pending device code and answered as applied after it, all or nothing with
@@ -1215,7 +1379,14 @@ Provisional, for planning and review to confirm:
   binding released only by an authoritative terminal end, a silent account service revoking
   nothing, an approval that lapses after delivery ending nothing, a recorded answer arriving
   past its `validUntil` read as current state, a global start cap and rate, a consent withdrawn
-  or lapsed after completion, a payout answer refused as stale, a fence and a delivery racing on
+  or lapsed after completion, a payout answer refused as stale, each kind of missing, stale,
+  stepped or contradictory clock evidence closing payout status and nothing else, a fast answer
+  admitted after a bounded wait on fresh evidence, a wait refused where the deadline or
+  `validUntil` would pass first, evidence lost or a connection ended during a wait refusing the
+  answer, no answer used by a second request, a connection already ended here keeping its end
+  under any standing cause, a live undelivered one ended `expired` on a standing cause `failed`,
+  an attempt fenced by the account service ending its live connection, a withdrawal answered with
+  another first cause taken as final, a fence and a delivery racing on
   one attempt with one winner, a repeated fence changing nothing, a fence for an unknown or
   mismatched attempt changing nothing, a `verified` replacement whose predecessor is retired
   only on the account service's recorded answer or its own `replaced` standing, a lost report
@@ -1227,6 +1398,9 @@ Provisional, for planning and review to confirm:
 - **Contract:** the producer vectors replayed against the served service (D13), and the consent
   and paid-grant vectors, the fingerprint and digest vectors among them, replayed by the identity
   kit's own tests (D16).
+
+Waits and deadlines are driven on injected monotonic time through the clock-evidence double,
+never slept. The double proves this service's handling and qualifies no clock.
 
 No live account, payment, registry or credential operation.
 
@@ -1240,15 +1414,21 @@ Three rounds, each reviewed before the next:
    the state read, the grant and key state, the delivery, status and fence, the acknowledgement
    report, the withdrawal, the readiness relay's envelope with Payments' answer carried as opaque
    bytes, and the digest and fingerprint functions. No round 1 vector signs or verifies a
-   Payments message: those come from Payments' own publication. Its review is the reviewed publication the account service's coupled work waits
+   Payments message: those come from Payments' own publication. Its first session's vectors were
+   reviewed and returned the round to design; one correction session, planned against this design,
+   settles every reading they marked provisional or unstated, and the round's review is of the
+   corrected whole. That review is the reviewed publication the account service's coupled work waits
    for, so that service does not wait for this one to be built.
 2. **Round 2, one session: the service against ports**, with no adapter composed: its database
    and record, the six storefront routes, the three delivery routes and their admission, the
    state machine and its recovery duty, the reports, the sealed delivery, the off switch, the
-   seller-services signer, verifier and serving, and its producer publication with its vectors.
+   seller-services signer, verifier and serving, the clock-evidence port with its double and D3's
+   comparisons and bounded wait, and its producer publication with its vectors.
 3. **Round 3, two sessions, each starting only once its producer's reviewed publication is
    vendored.** First, the registry issuer adapter (D4). Second, the account service's consent,
-   paid-grant and readiness adapters (D1–D3), then the chart, Compose entry and the operator
+   paid-grant and readiness adapters (D1–D3), the readiness adapter only once the two clock
+   qualifications of D6 are reviewed and D3's two inequalities hold for them, then the chart,
+   Compose entry and the operator
    documents.
 
 Rejected: the wire and the service in one round, one review fewer, which leaves the account
@@ -1291,6 +1471,32 @@ fact from silence.
   as never approved only on a verified state read showing no standing record with the approval
   `denied` or `expired`, or on `connection_not_found` under D1's conditions. Until then it keeps
   reading, and a standing record that appears is withdrawn as `failed`.
+- **An end by custody status.** A verified status for the exact attempt stating `fenced` or
+  `withdrawn`, for a connection with no recorded acknowledgement, makes the account service, in
+  one transaction, begin the standing record's end if it has not begun and owe the revocation of
+  the exact key. The record reads `ended` only once every revocation owed is confirmed. The cause
+  is the one already recorded, and `failed` where none is: a status says that the attempt is dead
+  and not why, so the account service never infers `withdrawn`, `disconnected` or `lapsed` from
+  it, from silence or from its own clock, the lapse of a never-used approval (D2) apart.
+- **One cause, the first recorded.** The account service orders every end of a standing record —
+  the seller's withdrawal, this service's, a replacement's retirement, a status, a never-used
+  approval's lapse — in one sequence, the lapse at its own instant. The first gives the cause and
+  no later one changes it, moves the record back or cancels a revocation. A later end is still
+  accepted: it adds any revocation not yet owed, each by exact id and once, and is answered with
+  the record as it stands.
+- **Two records, each with one authority.** This service and the account service may end one
+  connection for one event and record different words for it. After a disconnect or a window's
+  lapse, a status read can reach the account service before this service's withdrawal does; the
+  standing record then says `failed`, and this service's connection says `disconnected` or
+  `install_unconfirmed`. Neither is corrected from the other: the standing cause states which end
+  the account service recorded first, `failed` meaning one shown to it with no cause stated, and
+  the reason a connection ended here is this service's own record, the one a storefront is
+  answered from. No issuance, revocation or retirement turns on the difference: only `replaced`
+  retires a predecessor, and no status or withdrawal of this service states it. This service
+  writes the withdrawal, with its actual cause, in the transaction that ends the connection and
+  sends it without waiting for a status read, so the difference arises only when that message is
+  overtaken or lost, and it takes the signed standing record as the withdrawal's final answer
+  whatever cause that names.
 - **No lapse from loss of contact.** The account service ends an unacknowledged connection only
   on this service's stated end, this service's `withdrawn` or `fenced` status (D2), or a
   withdrawal. It never ends an introductions connection, or a paid one whose key may have been
@@ -1314,12 +1520,22 @@ fact from silence.
 The storefront's `verified` acknowledgement is answered when this service records it and does
 not wait for the report.
 
+Round 1's sequence vectors (D16) show an end by status before the withdrawal, after it, and with
+the withdrawal repeated, each with the standing record's cause, the key's state and the hold after
+every step, and a status contradicting a recorded acknowledgement.
+
 Rejected:
 
 - **Retiring on the acknowledgement alone**: a concurrent withdrawal of the replacement leaves
   the seller with neither connection.
 - **The account service lapsing an introductions connection by a timer**: a lost report would
   end a working connection there, and its keys here with it.
+- **A later explicit cause replacing `failed`**: the standing record would then say two things
+  about one end over time, its reader could not tell a correction from a contradiction, and
+  nothing acts on the better word.
+- **Answering no status until the withdrawal is answered**: it would delay the revocation of a
+  dead key for a label.
+- **A cause in the custody status**: a second way to state an end, beside the withdrawal.
 - **The account service reading a connection-level status first**: another route, and a
   dependency of introductions on the paid delivery's configuration.
 
@@ -1395,12 +1611,14 @@ A technical disposition under the owner's standing delegation, not a new owner q
 |---|---|---|---|
 | Who the seller is | The account service | The consent's account | No consent, no issuance |
 | Whether a mint happened, and whether its key is revoked | The account service, by exact key id | This service's attempt record | Unknown stays unknown: the connection stays uncertain and issues nothing (D2) |
-| Whether a delivered key was sealed, fenced or acknowledged, and whether the window passed | This service | The account service's send mark and the bound status it verified | The key is not revoked and the hold stands until this service answers or the seller withdraws (D2, D17) |
+| Whether a delivered key was sealed, fenced or acknowledged, and whether the window passed | This service | The account service's send mark and the bound status it verified | The key is not revoked and the hold stands until this service answers, or the seller withdraws and the key's revocation is confirmed (D2, D17) |
 | Whether a withdrawal came before a verification | The account service, in one transaction | This service's recorded acknowledgement | The predecessor keeps working (D17) |
 | What the storefront may receive | The account service's consent, on the wire SCM publishes | The service's copy of the record | Nothing outside it is issued; a lapsed consent delivers nothing (D8) |
 | Which keys are valid | Their issuers | The sealed set, for ten minutes | A revocation counts only on its issuer's confirmation (D10) |
 | Where the service is | The offline-signed seller-services document | The service serves its bytes | An unverifiable, older or expired document is refused (D5) |
 | Whether payouts are ready | Arkhai payments' signed answer | The service's relay | Anything unverified is a signed refusal, never a state, so paid access stays closed (D3) |
+| Whether a readiness answer is still current | This service, for its own use, on its local interval and the reviewed `P` | Payments' signed instants, as its claim | Without evidence the answer is refused, and no connection ends (D3) |
+| Why a standing record ended | The account service, by the first end it recorded | This service's own record of why its connection ended | The two may differ in name, and nothing is issued, revoked or retired on the difference (D17) |
 
 ## Risks / Trade-offs
 
@@ -1411,7 +1629,16 @@ A technical disposition under the owner's standing delegation, not a new owner q
 - A stale seller-services document stays acceptable until its `validUntil` (D5).
 - Domain records are kept without a purge; replay state is bounded (D11).
 - While this service does not answer, a possibly delivered paid key stays live and its account's
-  paid issuance stays held; the seller's withdrawal is the way out (D2).
+  paid issuance stays held; the seller's withdrawal, once the key's revocation is confirmed, is
+  the way out (D2).
+- An account connects one paid storefront at a time, each waiting for the last one's
+  acknowledgement or its key's confirmed revocation (D2).
+- Paid readiness depends on two clock qualifications nobody has yet given. If they are too wide for
+  the request's budget, payout status stays closed until one is tightened or the budget is changed
+  under review (D3).
+- A held payout request occupies the service for up to its deadline (D3).
+- The account service may record `failed` for a connection this service ended as disconnected or
+  lapsed (D17).
 - Where the key provider can never prove an uncertain mint's outcome, that connection never
   closes and holds any connection it was to replace, which keeps working (D2, D10).
 - One unresolved issuance holds every paid grant of its account, and a seller whose prerequisite
