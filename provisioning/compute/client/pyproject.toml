@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-provisioning-client"
-version = "0.14.1"
+version = "0.15.0"
 license = "MIT"
 description = "Typed async and sync clients for the compute provisioning family's routes."
 requires-python = ">=3.12"
@@ -18,6 +18,11 @@ dependencies = [
     "httpx>=0.27",
     "pydantic>=2",
 ]
+
+[project.scripts]
+# The read host and relay preparation make before restarting a relay service,
+# installed where preparation runs, on the Ansible controller.
+compute-provisioning-maintenance-read = "compute_provisioning_client.maintenance_read:main"
 
 [build-system]
 requires = ["hatchling"]

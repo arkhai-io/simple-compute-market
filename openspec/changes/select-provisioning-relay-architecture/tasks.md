@@ -823,7 +823,7 @@ of "Host preparation restarts a relay service only inside a checked maintenance
 window"). Touches `provisioning/compute/client/` (`arkhai-compute-provisioning-client`)
 and `provisioning/compute/service/tests/integration/`.
 
-- [ ] 5.1 Add `compute_provisioning_client/maintenance_read.py` and the console script
+- [x] 5.1 Add `compute_provisioning_client/maintenance_read.py` and the console script
   `compute-provisioning-maintenance-read` in `provisioning/compute/client/pyproject.toml`,
   with subcommands `host --host <id> --relay <id> --installed-relay-addr <addr>
   --installed-relay-port <port>` and `relay --relay <id>`, each taking
@@ -838,7 +838,16 @@ and `provisioning/compute/service/tests/integration/`.
   exits non-zero on refusal, on an absent host or relay, a malformed response, an
   unavailable service, or a response lacking a field the verdict needs. It never
   prints or writes the credential. (D14, D3.)
-- [ ] 5.2 Add unit tests in `provisioning/compute/client/tests/unit/` for the verdict
+
+  Done. Beside the flags named here the command takes `--service-url`,
+  `--service-principal <scheme>:<identifier>` (repeatable) and
+  `--credential-scheme` (default `ed25519`), which the typed client needs, and
+  reads the credential file as `secret_file.v1`. The installed address is
+  compared after trimming and lower-casing, the service's own normalization. A
+  host window needs the host disabled in both branches, the drained-relay one
+  included (the spec's "The host is still enabled" is unconditional); a relay
+  reported drained while it lists active leases is refused.
+- [x] 5.2 Add unit tests in `provisioning/compute/client/tests/unit/` for the verdict
   logic on typed responses: host disabled with no lease naming it and none
   unattributed (window); host enabled; a lease naming the host on another relay; an
   unattributed lease with the relay not drained, and drained (fallback); an
@@ -847,20 +856,77 @@ and `provisioning/compute/service/tests/integration/`.
   mismatch reported for the caller; a response lacking `drained`; and the output
   holding no credential bytes. Verify: `make test-compute-provisioning-client`. (D14,
   D11.)
-- [ ] 5.3 Add application-integration tests,
+
+  Unit: `tests/unit/test_maintenance_read.py`, 20 functions, through the real
+  typed client over a doubled HTTP service; the double states where it answers
+  what the service cannot (two records at one endpoint, answers that
+  contradict each other). Also covers both subcommands through the real client
+  factory, the credential never printed, and an unusable `--credential-file`
+  refused before any request without echoing its value.
+  `make test-compute-provisioning-client`: 123 passed.
+- [x] 5.3 Add application-integration tests,
   `provisioning/compute/service/tests/integration/test_maintenance_read_api.py`
   beside `test_relay_drain_api.py`: the command's functions against the running
   service through the typed client, for a disabled host with its lease released, an
   enabled host, an unattributed lease, a drained relay and a shared-endpoint record.
   Verify: `make test-provisioning` passes with them. (D14, D11.)
-- [ ] 5.4 Bump `arkhai-compute-provisioning-client`'s version as
+
+  Application integration: `test_maintenance_read_api.py`, 5 tests, leases
+  written through the service's own port allocator. The planned shared-endpoint
+  case cannot be set up: the service holds one relay record per address and
+  port (a unique constraint, and a refusal at the route), so the fifth test
+  shows that refusal instead. `relay`'s shared-record rule is proven at unit
+  level only. `make test`, in the pre-commit: provisioning 755 unit and 726
+  integration passed.
+- [x] 5.4 Bump `arkhai-compute-provisioning-client`'s version as
   `docs/guidance/repository/package-versions.md` asks for an added command, run
   `make lock` and `make check-packaging`, and verify the console script is in the
   built wheel's entry points. (Repository obligation: package versions.)
-- [ ] 5.5 Verify the section: `make test-compute-provisioning-client`, `make
+
+  0.14.1 to 0.15.0 (a new public command, minor before 1.0). `make lock`
+  rewrote five locks; in the VM storefront's it also dropped a
+  `marker = "os_name != 'nt'"` from `terminado`'s `ptyprocess` dependency, which
+  is the installed `uv`'s own output and not this command's. The built wheel's
+  `entry_points.txt` holds the console script.
+- [x] 5.5 Verify the section: `make test-compute-provisioning-client`, `make
   test-provisioning`, `make check-packaging` and `change-workflow run pre-commit
   select-provisioning-relay-architecture` pass. Unit and application integration.
   End-to-end: none exercises it, and none is owed.
+
+  `make test-compute-provisioning-client` (123 passed), `make test-provisioning`
+  and `change-workflow run pre-commit` with `--base dev` passed, the latter
+  with `make test`, `check-packaging` and `check-repository`'s checks;
+  `make check-architecture` passed. `change-workflow run test-before` cannot
+  create its worktree here (as 1.6); every test imports the new module, so
+  none could pass at the round's base. End-to-end: none exercises the command,
+  and none is owed. The fresh-context check found a traceback that could print
+  part of a mistyped credential, another on a repeated principal, a window
+  given on contradictory answers, an unattributed-lease reason naming no
+  remedy, the untested `host` path through the real factory, and the double's
+  unstated deviation: all fixed. It noted the `uv.lock` marker above, kept.
+
+Correction to 5.5's `test-before` note, which stands for this sandbox: an
+independent run, reported by the coordinator and not made by the implementing
+session, ran `test-before` natively in an isolated clone at the round's base
+74d236d6 with byte-identical tests. The client unit file failed there at
+collection (`ImportError`, no `maintenance_read`). The API integration file
+first passed all 5 at the base, because a seeded 0.15.0 client wheel shadowed
+the rebuilt one, so that run shows nothing; with the newer wheel set aside in
+the disposable clone only and `TEST_BEFORE_DIST=dist-compute-provisioning-client`
+installing 0.14.1, it failed at collection (`ModuleNotFoundError`,
+`compute_provisioning_client.maintenance_read`). Both failures show the module's
+absence, not a behavioural assertion failing without the change.
+
+Section 5 handoff:
+
+- The `host` subcommand takes no bind port: whoever gates an `frps` restart
+  checks itself that the relay's `relay_port` equals the port `frps` binds.
+- A host verdict is the operator's claim about which host is being prepared:
+  the command answers for the `--host` it is given.
+- The verdict's keys are the contract host preparation reads: `window`,
+  `reasons`, and the identities asked (`host_id`, `run_relay_id`,
+  `installed_relay_addr`, `installed_relay_port`, `installed_relay_id`; or
+  `relay_id`, `relay_addr`, `relay_port`).
 
 ## 6. Restart only inside a checked maintenance window
 
