@@ -765,10 +765,10 @@ restarts before approval", "A publication response is lost", "A storefront upgra
 published listings", "An approval is repeated", "Another pool's approved listing is
 unaffected"). Touches only tests.
 
-- [ ] 6.1 Add the VM journeys to
+- [x] 6.1 Add the VM journeys to
   `domains/vms/storefront/tests/integration/test_publication_approval_journeys.py` and the
   bare-metal journeys to
-  `domains/bare_metal/storefront/tests/test_publication_approval_journeys.py`, each in
+  `domains/bare_metal/storefront/tests/integration/test_publication_approval_journeys.py`, each in
   operator mode through the real application, its database and the `publish` commands,
   reading back with the buyer's client: new inventory previewed, the storefront restarted
   before approval, nothing at any registry; the exact preview approved, one listing
@@ -781,7 +781,23 @@ unaffected"). Touches only tests.
   response lost, publishing no duplicate; an interruption between the epoch's raise and
   the narrowed write re-adding no option (26 F1); and the same inventory in automatic
   mode publishing without any command.
-- [ ] 6.2 Add the upgrade journey to both files: a database at the chain's floor (each
+  - Done: both files, application integration through the real `publish` commands.
+    Corrected from the plan: the bare-metal file sits under `tests/integration/`, as
+    the test layout rule requires, and its deal journey takes its servicing fixtures
+    from the recurring payments world rather than `test_restart_recovery.py`'s seeded
+    Alkahest deal, so the deal is accepted from a listing the gate published. The deal
+    journey shows servicing by a buyer's stop at the payment authority, which only a
+    servicing pass records. Also covered in both, from the section 4 and 5 handoffs:
+    accepting at the approved price while a higher one waits, a withdrawn rate
+    treatment, an unreadable declaration or member, and an unread registry, each
+    beside a pending change.
+  - VM's journeys run in `tests.publication_app`, which mounts the storefront's
+    routers and admission without the application's lifespan, so a VM restart runs no
+    startup refusal or database compatibility check. Bare metal's run the served
+    application with its lifespan. In the deal journeys the site that places the
+    deal's capacity is a different double from the projected one, so a delivered deal
+    does not make its listing read as unavailable.
+- [x] 6.2 Add the upgrade journey to both files: a database at the chain's floor (each
   storefront's `tests/floor_database.py`), brought to the head of the chain this change
   starts from and holding listings published there, its listings' IDs and signed terms
   captured, migrated, and started in operator mode; every
@@ -789,11 +805,43 @@ unaffected"). Touches only tests.
   approval recorded under a terms document of an earlier version matches nothing and its
   candidate awaits approval at the current digest ("An approval predates a
   terms-document version").
-- [ ] 6.3 Verification point: both storefronts' suites pass with the journeys
+  - Done: in both files, passing. The listings published before the migration are
+    published by the current code over the chain cut before the approval migration:
+    VM through the publication harness, bare metal through the cycle the loop composes
+    from the runtime, since its application refuses a database behind its chain. The
+    harnesses take the migration step as a parameter (`migrate_database`). A published
+    release's own code is not run.
+- [x] 6.3 Verification point: both storefronts' suites pass with the journeys
   (application integration), and `change-workflow run pre-commit` reports no failure.
   End-to-end: no end-to-end scenario runs operator mode; the acceptance is proven here,
   at application integration with the in-process doubles, as D14 settles, and the
   automatic-mode scenarios named in sections 2 and 4 cover the default.
+  - Done: `make -C domains/vms/storefront test` (1194 unit passed, 1 skipped; 838
+    integration passed) and `make -C domains/bare_metal/storefront test` (882 passed),
+    before the last edits to the journey files, which pre-commit's run of every suite
+    covers. VM's journeys then: 11 passed and the one expected failure below; bare
+    metal's: 11 passed.
+    `change-workflow run pre-commit --base origin/feat/improve-seller-quickstarts`
+    passed the relock, `check-packaging`, every suite and the strict OpenSpec
+    validation. It exited 1 on the citation check alone, which fails as launched under
+    `/bin/sh`; all eight checks of `make check-repository` pass with
+    `CHANGE_WORKFLOW_PYTHON` naming the engine's interpreter.
+    End-to-end scenarios: confirmed, none runs operator mode, and none is owed. No
+    `Owed by validation:` lines.
+
+Section 6 notes:
+
+- Open, for review: a defect in section 3's and 5's routes, found by VM's
+  unread-registry journey and left unfixed, since this section changes only tests. A
+  storefront relying on registry recommendations, whose only clause is a payment
+  clause, restarts while no registry can be read: a fresh derivation then has no option
+  at all. The cycle and system status hold the listing as
+  `dispute_authorities_unread`, and the approval is refused as retryable with nothing
+  recorded, but the list and approve routes name the hold `no_settlement_option`,
+  where D10 and the delta name the gate's hold. The kit's `ApprovalKeys` keeps the reason the
+  storefront noted for a key with no terms over the gate's hold on its listing. A
+  strict expected failure in VM's journeys pins it. Bare metal shares the kit and was
+  not driven through this case.
 
 ## 7. The charts' seller examples and the operator handbook
 

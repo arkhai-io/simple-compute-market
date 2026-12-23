@@ -75,9 +75,11 @@ SELLER_SECRET_HEX = "11" * 32
 SELLER_SIGNER = Eip191Signer(bytes.fromhex(SELLER_SECRET_HEX))
 ADMIN_SIGNER = Eip191Signer(bytes.fromhex("33" * 32))
 
-def _runtime(path: str) -> BareMetalStorefrontRuntime:
+def _runtime(
+    path: str, *, migrate_database=migrate_storefront_database
+) -> BareMetalStorefrontRuntime:
     domain = get_market_domain_contract()
-    migrate_storefront_database(path)
+    migrate_database(path)
     return BareMetalStorefrontRuntime(
         db=SQLiteClient(path, domain=domain),
         domain=domain,
@@ -301,7 +303,9 @@ async def test_health_is_truthful_about_uncomposed_authorities(tmp_path) -> None
     assert health.site_projections == {}
 
 
-def _sited_runtime(path: str, sites: dict) -> BareMetalStorefrontRuntime:
+def _sited_runtime(
+    path: str, sites: dict, *, migrate_database=migrate_storefront_database
+) -> BareMetalStorefrontRuntime:
     """A runtime holding the projections of ``sites``, which startup loads.
 
     The state wakes the runtime's publication loop, as the composition root
@@ -309,7 +313,7 @@ def _sited_runtime(path: str, sites: dict) -> BareMetalStorefrontRuntime:
     """
     wake = PublicationWake()
     return dataclasses.replace(
-        _runtime(path),
+        _runtime(path, migrate_database=migrate_database),
         publication_wake=wake,
         site_bindings=tuple(
             BareMetalSiteBinding(
@@ -790,7 +794,10 @@ async def test_status_reports_a_running_loop_whose_timer_cycles_fail(
     }
 
 
-def _derivation_runtime(tmp_path, monkeypatch, sites: dict, **changes):
+def _derivation_runtime(
+    tmp_path, monkeypatch, sites: dict, *,
+    migrate_database=migrate_storefront_database, **changes
+):
     """A runtime over ``sites`` publishing under Alkahest to a recorded
     registry, each cycle composed as production composes it, its loops held."""
     composition, clauses = alkahest_publication(tmp_path, monkeypatch, SELLER_SIGNER)
@@ -805,7 +812,10 @@ def _derivation_runtime(tmp_path, monkeypatch, sites: dict, **changes):
         ),
     }
     return dataclasses.replace(
-        _sited_runtime(str(tmp_path / "storefront.db"), sites), **{**fields, **changes}
+        _sited_runtime(
+            str(tmp_path / "storefront.db"), sites, migrate_database=migrate_database
+        ),
+        **{**fields, **changes},
     )
 
 

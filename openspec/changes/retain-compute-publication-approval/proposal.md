@@ -144,7 +144,7 @@ The paths this change creates, as its plan names them:
 - `domains/bare_metal/storefront/tests/test_publication_approval_hook.py`
 - `domains/bare_metal/storefront/tests/test_publication_approval.py`
 - `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`
-- `domains/bare_metal/storefront/tests/test_publication_approval_journeys.py`
+- `domains/bare_metal/storefront/tests/integration/test_publication_approval_journeys.py`
 
 ## Dependencies and Related Changes
 

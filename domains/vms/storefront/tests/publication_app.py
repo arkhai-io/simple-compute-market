@@ -642,6 +642,7 @@ async def publication_app(
     settlement_configuration: Mapping[str, Any] | None = None,
     settlement_composition_factory: Callable[[Mapping[str, bool]], Any] = SettlementCompositionDouble,
     custody_keyset: str | None = None,
+    migrate_database: Callable[[Path], Any] = migrate_storefront_database,
 ) -> AsyncIterator[PublicationApp]:
     """Run the VM storefront app for publication tests.
 
@@ -666,7 +667,9 @@ async def publication_app(
     ``unreachable_sites`` fail their projections from the first load, as sites
     a restarting storefront cannot reach; a test clears ``failing`` to bring
     one back. A second app over the same ``tmp_path`` reopens the first's
-    database, which is how a test restarts the storefront.
+    database, which is how a test restarts the storefront. ``migrate_database``
+    brings that database to a chain's head, the image's own unless a test
+    passes an earlier chain.
     """
     negotiation = negotiation or contacts is not None
     pools: list[dict[str, Any]] = []
@@ -724,7 +727,7 @@ async def publication_app(
         registry = storefront_config.storefront_domain_registry()
         # A second app over the same path finds the database migrated and
         # applies nothing.
-        migrate_storefront_database(tmp_path / "storefront.db")
+        migrate_database(tmp_path / "storefront.db")
         db = SQLiteClient(db_path=str(tmp_path / "storefront.db"), registry=registry)
         composition = settlement_composition_factory(
             mechanism_fulfillment
