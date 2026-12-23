@@ -983,7 +983,9 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
 - [ ] 9.6 Campaign index currency: update this change's row in
   `openspec/changes/README.md` ("Changes with no campaign") to its closeout status and
   notes, run `make check-change-index`, and record the update in the design-promotion
-  record.
+  record. Narrow the unowned gap row on what a listing pause means for publication to
+  what stays open, whether pausing should withdraw a published listing, since how a
+  published paused listing follows its source is settled (81 F6).
 - [ ] 9.7 Packaging: run `make check-packaging`, then
   `make check-architecture-change CHANGE=retain-compute-publication-approval`, resolving
   every failure; the change touches no `.agents/`, `.claude/` or `.codex/` path, so

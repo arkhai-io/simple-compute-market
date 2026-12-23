@@ -524,13 +524,15 @@ publication cycle, each API-credit capacity reconciliation, and each run of the
 bare-metal publication command — MUST then resend, to each configured registry whose
 recorded outcome disagrees with its listing's local status, exactly what that status
 implies — a close for a closed listing, and for an open one the listing republished and
-reopened — and to no other registry. A registry still unreachable stays recorded as
-diverged for the next pass.
+reopened — and to no other registry, except that a VM listing withheld from registries
+MUST NOT be republished or reopened at any; a close of it MUST still be sent. A registry
+still unreachable stays recorded as diverged for the next pass.
 
 **Accepted terms in `operator` mode.** Where a VM or bare-metal storefront's publication
 approval is `operator`, a pass MUST also treat an open listing as diverged at each
-configured registry whose last accepted payload is not the listing document the domain
-builds from the stored listing now, compared as JSON values, and at each configured
+configured registry whose last accepted payload is not the listing document a
+publication of the stored listing would send now, built by the same builder the send
+uses and without sending, compared as JSON values, and at each configured
 registry with no accepted payload recorded, except a VM listing withheld from registries.
 It MUST resend to those registries alone the listing's stored terms, freshly built,
 checked as registry repair checks a candidate, and freshly signed, and MUST NOT replay an
@@ -552,6 +554,12 @@ for them, each from building what it sends to recording every registry's outcome
 - a reopen MUST be recorded as published only once the registry has taken both the
   republished listing and its open status;
 - a local close MUST NOT wait for a send in progress.
+
+In that mode each local write of a listing's status or terms, and each check such a
+write rests on, MUST be one step for the process under a per-listing lock apart from the
+send's turn. That lock MUST NOT be held across a request to any service or while waiting
+for a turn, so a slow registry delays no withdrawal. Both rest on a storefront being one
+process and the one writer of its database.
 
 In `automatic` mode, and for API credits, convergence MUST compare recorded outcomes
 alone, as the first paragraphs state.
@@ -613,6 +621,16 @@ alone, as the first paragraphs state.
 
 - **WHEN** a listing closes in `operator` mode while a publication of it is in flight
 - **THEN** the local close commits at once, and the registries are told of it after that publication's outcome is recorded, so none is left holding the listing open
+
+#### Scenario: A send and the comparison build one document
+
+- **WHEN** a registry accepts a publication of a listing in `operator` mode and nothing about the listing changes
+- **THEN** the next pass finds the registry's accepted payload equal to the built one and sends nothing, while a changed rate or settlement option builds a different document
+
+#### Scenario: A removal closes while a send is held open
+
+- **WHEN** a seller removes every settlement choice of a listing whose publication is waiting on a registry, in `operator` mode
+- **THEN** the local close commits without waiting, no other path reopens the listing, and the registry is sent the close once that publication's outcome is recorded
 
 #### Scenario: A registry holds a payload an earlier release built
 
@@ -912,7 +930,8 @@ the cycle derived the listing's candidate — its site's resource-pool projectio
 pool's declarations resolved and unheld, any stored override read — and read every source
 that may state the listing's settlement clauses or accepted escrows, and together they
 state none: the highest-precedence source stating a list states an empty one, or none
-states any. A settlement field that is present and cannot be read MUST prove nothing, even
+states any. A settlement field that is present and cannot be read, and a `pricing`
+container that could hold one and is not a mapping, MUST prove nothing, even
 where resolution falls through it: with no choice left, the listing MUST be held at its
 approved terms and reported as `settlement_clauses_unreadable`. A source that is not held
 or cannot be read, a clause that cannot be compiled, and clauses that are stated but name
@@ -1006,6 +1025,12 @@ rechecking the storefront's configuration whatever terms a listing advertises.
 - **GIVEN** an approved, open listing in `operator` mode whose clauses its pool states
 - **WHEN** the pool comes to state its settlement clauses as a value that is not a list, and no other source states any
 - **THEN** the listing stays open at its approved terms and its site's derivation reports it held as `settlement_clauses_unreadable`
+
+#### Scenario: A pricing container cannot be read
+
+- **GIVEN** an approved, open listing in `operator` mode whose clauses its pool states, with no override or configuration stating any
+- **WHEN** the pool comes to state `pricing`, `pricing.gpu` or `pricing.gpu.<model>` as a value that is not a mapping
+- **THEN** the listing stays open at its approved terms, reported as `settlement_clauses_unreadable`, whereas a stated empty clause list closes it
 
 #### Scenario: A source of settlement choices is unavailable
 
@@ -1190,9 +1215,23 @@ or a resume.
 ### Requirement: A cycle never publishes a paused VM listing no registry holds
 
 A paused VM listing is withheld from registries when no registry is recorded as having
-accepted a publication of it: no record of it keeps an accepted payload and none reads
-published. A record that reads unpublished or failed MUST NOT be taken as evidence of an
-acceptance, nor, beside a kept payload, as evidence against one.
+accepted a publication of it: no record of it keeps an accepted payload, none reads
+published, and no retained legacy acceptance names it. A record that reads unpublished or
+failed MUST NOT be taken as evidence of an acceptance, nor, beside a kept payload or a
+retained acceptance, as evidence against one.
+
+The storefront's migration MUST retain, for each listing and registry whose publication
+record reads published and keeps no accepted payload, that the registry accepted it, so a
+later failed send or close leaves the acceptance known. The migration MUST add without
+changing any publication record or recording any publication approval, MUST have no
+further effect when run again, and MUST infer no acceptance from a record in any other
+state: a listing whose legacy record had already failed stays withheld until its seller
+resumes it.
+
+While a withheld listing stays paused, a registry that received a publication with no
+answer MAY show terms since changed. A negotiation or acceptance MUST NOT rest on them, an
+explicit close MUST still be sent, and the seller's resume MUST send only the terms then
+permitted.
 
 In either publication approval mode, a VM publication cycle, its convergence included,
 and any other path but its seller's own request MUST NOT publish a withheld listing — one
@@ -1200,7 +1239,8 @@ its seller created paused, a carried paused successor, or one whose only publica
 outcome is unknown. A cycle that refreshes one to approved terms, or withdraws a
 settlement option the storefront rules out, MUST write the refreshed terms locally; one
 reconciliation closed MUST reopen locally, subject to publication approval, when its
-source supports it. Its seller's resume MUST publish its stored terms.
+source supports it. Its seller's resume MUST publish its stored terms, as permitted under
+the requirement that acceptance and resume respect current permissions.
 
 A paused listing some registry is recorded as having accepted is not withheld: it MUST be
 refreshed, closed and reopened with its source and published as an unpaused listing is,
@@ -1225,7 +1265,62 @@ cycle MUST report a listing as reopened only when it reopened it.
 - **WHEN** its source is disabled, a cycle closes it, and its source returns with the same terms, in either mode
 - **THEN** a cycle reopens it locally, no pass publishes it, and its seller's resume publishes it at its stored terms
 
+#### Scenario: A legacy listing's resend gets no answer
+
+- **GIVEN** a paused VM listing whose publication record, written before accepted payloads were kept, read published when the storefront migrated
+- **WHEN** a resend to that registry gets no answer, in either mode
+- **THEN** the listing is still not withheld, and the next pass sends to the registry again
+
+#### Scenario: A legacy record had already failed
+
+- **WHEN** the storefront migrates a paused listing whose only record reads failed and keeps no payload
+- **THEN** no acceptance is retained and only its seller's resume publishes it
+
 #### Scenario: A listing is paused while its first publication's outcome is unknown
 
 - **WHEN** a VM listing's first publication ends with no answer from any registry, and its seller pauses it before the next pass, in either mode
 - **THEN** no pass publishes it, and its seller's resume does
+
+### Requirement: Acceptance and resume respect current permissions
+
+In `operator` mode, every acceptance of a negotiation on a VM or bare-metal listing — an
+opening or a counter the seller accepts, a buyer's accept and an administrator's
+force-accept, on threads opened before a withdrawal included — MUST be refused when the
+listing is not open or its key is marked closed for having no settlement option, when
+the settlement option or accepted escrow it would commit is no longer one the stored
+listing offers, or when the storefront's current judgement would close the listing or
+withdraw that option whether or not a publication cycle has applied it. The judgement
+MUST rest on what the storefront holds and make no network call, and the check MUST be
+one step with recording the agreed terms, so that no withdrawal takes effect between
+them. A hold, or a change awaiting approval, MUST NOT by itself refuse an acceptance at
+the approved terms. The check MUST only refuse: it MUST NOT admit what another check
+refuses, the listing-source check, settlement's recheck, payment readiness and payout
+among them. An agreement already recorded MUST NOT be rechecked, and its obligations
+MUST be delivered, serviced and ended on its terms.
+
+A seller's resume or reopen MUST first apply any close or withdrawal that judgement finds
+due, raising the key's withdrawal epoch as a cycle would, and MUST send no withdrawn
+term; a listing so closed MUST be refused as one reconciliation closed.
+
+In `automatic` mode, and for API credits, acceptance and resume MUST behave as without
+publication approval.
+
+#### Scenario: A negotiation in flight meets a close
+
+- **WHEN** a negotiation is open on a listing in `operator` mode, the listing closes, and the buyer accepts or an administrator force-accepts
+- **THEN** the acceptance is refused and no agreement is recorded
+
+#### Scenario: A removal no cycle has applied yet
+
+- **WHEN** a seller removes the option a negotiation selected, or every settlement choice, and the thread is accepted before the next cycle
+- **THEN** a proven removal of every choice or a ruled-out option refuses the acceptance, while a partial removal awaiting approval leaves the approved terms acceptable
+
+#### Scenario: A temporary hold
+
+- **WHEN** a listing is held for an unknown mechanism and a buyer accepts on another option of its approved terms
+- **THEN** this check does not refuse it, and payment readiness, settlement and every other check apply as before
+
+#### Scenario: A resume before the next cycle
+
+- **WHEN** the configuration rules out an option of a paused listing and its seller resumes it before any cycle
+- **THEN** the option is withdrawn and the key's epoch raised before anything is sent, and no registry receives it

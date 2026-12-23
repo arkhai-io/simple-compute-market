@@ -174,6 +174,19 @@ change returned to design. Each amendment below names its finding, and
   configured registry holding no record of a listing counts as behind — is this
   design's, for its review to weigh, and is marked "stated here".
 
+The design review `81-design` was triaged against the design as returned from
+implementation, and its findings amended it, each on the owner's standing rule relayed
+by the coordinator (workflow log seq 209–225):
+- 81 F1 separates the state lock from the send turn (D3, D9).
+- 81 F2 keeps a legacy acceptance in a record of the kit's own (D7).
+- 81 F3 excepts withheld listings from status convergence (D9).
+- 81 F4 names the core builder the comparison and the send share (D9).
+- 81 F5 bounds the convergence promise for withheld listings (D7).
+- 81 F6 narrows the pause gap in the change index at closeout.
+- Checking those dispositions, the triage added that acceptance and resume respect the
+  storefront's current permissions (D15) and that a wrong-shaped `pricing` container
+  proves no removal (D4).
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -372,9 +385,11 @@ withdrawal epoch, 0 while `publication_withdrawals` holds no row for it.
   (`failure_actions.py`). In operator mode each leaves a key marked `closed` alone,
   through one storefront helper, so only the gated cycle reopens it, on a current-epoch
   approval. Reading the mark and committing the listing's reopen happen under the
-  listing's lock (D9), as raising the epoch with the mark and the close do, so no
-  withdrawal falls between the check and the write. Ordinary availability reopens, and
-  automatic mode, are unchanged. Bare metal reopens nowhere but in its cycle and on its
+  listing's state lock (D9), as raising the epoch with the mark and the listing write
+  it accompanies do, so no withdrawal falls between the check and the write (81 F1).
+  A cycle that finds an open listing whose key is marked `closed`, left by a stop
+  between the mark and the close, completes the close, whatever its source then states.
+  Ordinary availability reopens, and automatic mode, are unchanged. Bare metal reopens nowhere but in its cycle and on its
   seller's resume.
 
 Pending candidates are not stored: each cycle derives them, reports them (D11) and
@@ -418,7 +433,8 @@ A stored listing is its own approved baseline, because of how a row comes to be 
 A never-approved candidate is therefore one with no listing under its key. A stored
 listing's terms are its baseline, but a listing closed for having no settlement option
 returns only on a fresh approval, as the withdrawal epoch above requires. The
-migration adds the two tables only, with no backfill, and
+migration adds these two tables, with no backfill into them, and the acceptance record
+of D7, and
 switching a storefront from `automatic` to `operator` needs none either. Which
 migration chain carries the table — core's, or each storefront's until
 `unify-vm-and-bare-metal-storefronts` merges them — is planning's. Planning chose a
@@ -555,10 +571,16 @@ Everything else is no removal, and closes nothing on this ground:
 | What the cycle meets | What it does in operator mode |
 |---|---|
 | The site's projection is not held, or the pool or its override cannot be read | Holds the listing under that condition's own reason, as today |
-| A tier states a settlement field of the wrong shape, which resolution falls through, and what is left states no choice | Holds the listing at its approved terms, reported as `settlement_clauses_unreadable`: the empty result rests on input nobody could read |
+| A tier states a settlement field of the wrong shape, or a `pricing` container that would hold one is not a mapping, which resolution falls through, and what is left states no choice | Holds the listing at its approved terms, reported as `settlement_clauses_unreadable`: the empty result rests on input nobody could read |
 | A clause that cannot be compiled | Refuses the payload as `payload_unbuildable` and leaves the listing, as today |
 | Some choices are removed and others stay | Awaits approval of the new digest, like any narrowing by the seller |
 | Clauses are stated, but none can be published: each names a mechanism the storefront rules out, or one the pool's backing does not admit | Judges the stored options as before: a ruled-out one is withdrawn, and while one is still admitted the listing is held at its approved terms, reported as `no_settlement_option` |
+
+A wrong-shaped container is unreadable, not absent: a pool write accepts `pricing`,
+`pricing.gpu` or `pricing.gpu.<model>` that is not a mapping, and resolution reads past
+it as if nothing were there. A level that could not hold this candidate's terms, such
+as a model path for a candidate that names no model, is no source of it. Every level
+absent, or a stated empty list, is as much a removal as before.
 
 The one shared resolver both storefronts call answers whether a candidate's settlement
 choices are stated, absent, or resting on an unreadable tier, so VM and bare metal
@@ -725,6 +747,10 @@ domain's own paths call (26 F1):
 - **Sends and convergence.** Comparing accepted payloads, serializing a listing's sends
   and recording them (D9) are the kit's publication runtime's, which each compute
   storefront asks for in operator mode only.
+- **Locks, acceptance and resume.** The state lock and send turn (D9), the legacy
+  acceptance record (D7) and the judgement acceptance and resume ask for (D15) are the
+  kit's. Each domain wires the judgement into the negotiation runtime's guard and its
+  resume and reopen paths.
 
 No domain keeps an approval record, an epoch, a gate decision or a route of its own.
 Both compute cycles call the same kit gate.
@@ -780,8 +806,32 @@ shows nothing by itself. In either mode:
 - No listing its seller closed is reopened, and a cycle reports a reopen only when one
   happened.
 
-A listing published by a release that kept no payload, paused, and closed before any
-later publication has neither evidence, so it returns withheld, for its seller to resume.
+**A legacy acceptance outlives a failed send (81 F2).** A record written before
+accepted payloads were kept shows acceptance only by reading `published`, and a failed
+send or close rewrites that. The publication kit's migration therefore also creates an
+acceptance record of its own, keyed by listing ID and registry URL, and copies into it
+exactly the publication records that read `published` and keep no payload. A listing
+with an entry is not withheld.
+- The migration is additive and runs again without effect. It follows core's migration
+  that added the payload column, changes no publication record, so what convergence
+  retries is unchanged in either mode, and records no publication approval.
+- A record that already read `failed` or `unpublished` when the migration ran shows no
+  acceptance. Its listing, if paused, stays withheld until its seller resumes it.
+- Rolling back past the migration is restoring the backup taken before the upgrade, as
+  for the approval tables.
+
+Alternatives rejected: leaving such a record `published` after a failed send, which
+ends the retry `automatic` mode makes; the same in `operator` mode only, which leaves
+`automatic` mode and a failed close losing the evidence; and documenting the loss alone.
+
+**What a withheld listing may leave at a registry (81 F5).** A first publication whose
+response was lost may have reached the registry. While its listing stays paused,
+nothing is sent, so a registry may show terms since narrowed or refreshed until the
+seller's resume, which sends the terms then permitted (D15). No new negotiation or
+acceptance rests on them. This limit is the withheld listing's alone: a listing with a
+known acceptance follows its source, and an explicit close, a removal's included, is
+sent to every registry. Sending a close on each withdrawal instead would let a lost
+response decide what a pause does to publication.
 
 The automatic-mode half restores released behaviour this change's first round broke, and
 extends the correction D2 records.
@@ -821,14 +871,24 @@ approved terms and republishing them leaves each record `published` and the next
 comparison `unchanged`, so registries go on advertising an option the storefront has
 withdrawn. In operator mode, for the VM and bare-metal storefronts, an open listing that
 is not withheld (D7) is therefore also diverged at each configured registry whose last
-accepted payload is not what its stored listing would publish now.
+accepted payload is not what its stored listing would publish now. A withheld listing is
+also outside status convergence's republish and reopen, in either mode, though its
+records read `failed`; a close is still sent (81 F3).
 
 - *What is compared, stated here.* The listing document a publication sends, which the
   domain's publication candidate builds from the stored listing — its resource,
   accepted escrows, settlement options, demands, bounds and published prices — against
   the document the registry last accepted
   (`publications.published_payload_json`), as JSON values, member order aside and
-  integers exactly. The kit reads no term of either. Neither carries a signature, a
+  integers exactly. The kit reads no term of either.
+- *One builder (81 F4).* `core_storefront.registry_publication` gains a public builder
+  returning the request exactly as a send records it, without sending.
+  `publish_listing_to_registries` sends what it builds and the kit compares what it
+  builds, so the two cannot drift. `arkhai-core-storefront` takes a minor version and
+  its dependents their bounds, pins and locks, reconciled with any other pending
+  version of it when the landing branch is merged; nothing is published. A second copy
+  of the field selection in the kit is rejected: a drift would resend everything, or
+  never notice a stale registry. Neither carries a signature, a
   request identity or a time: the registry client adds those as it sends, and a test
   holds that no recorded payload gains one. So a later signature is no difference, and a
   changed term always is.
@@ -843,14 +903,34 @@ accepted payload is not what its stored listing would publish now.
   baseline (D3), so a resend needs no approval and grants none. An earlier request is
   never replayed.
 
-**Sends of one listing are serialized (59 F5).** The kit holds one lock per listing for
-the process, shared by every runtime the storefront builds, so the cycle, convergence,
-the sweep's closes, a capacity event, and a seller's create, resume, reopen or close
-take turns. A storefront is one process over one single-writer database
-(`docs/guidance/repository/service-databases.md`), so the process is the whole scope.
+**Two locks per listing (59 F5; 81 F1).** A storefront is one process over one
+single-writer database (`docs/guidance/repository/service-databases.md`), so a lock held
+in the process is the whole scope, and both rest on that premise. The kit holds each,
+shared by every runtime the storefront builds.
+
+- The **send turn** orders a listing's requests to registries, so the cycle,
+  convergence, the sweep's closes, a capacity event, and a seller's create, resume,
+  reopen or close take turns.
+- The **state lock** makes a local check and the write that rests on it one step. It
+  covers every local write of a listing's status or terms in `operator` mode, a close,
+  a narrowing and a reopen with their epoch raise and mark, the three reopens outside
+  the cycle (D3), and acceptance and resume (D15). It covers local reads and writes
+  only: it is never held across a request to a registry, site, chain or payment
+  service, nor while waiting for a send turn.
+- The only order between them is send turn then state lock: a turn takes the state lock
+  to read the listing it builds from and releases it before its first request. Nothing
+  holding the state lock waits for a turn, so neither can deadlock.
+- Both die with the process. Recovery rests on what is durable and in what order it was
+  written: epoch and mark before the listing write (D3), the local write before any
+  send, and each record `failed` before its request.
+
+A lock shared by both, with a close waiting for sends, would let a slow registry delay a
+withdrawal. One conditional database write for the reopen guard would put the kit's
+table into core's listing write.
+
 A turn covers building, sending to every target registry and recording each outcome:
 
-- A turn builds what it sends once it holds the lock, from the listing as then stored:
+- A turn builds what it sends once it holds the turn, from the listing as then stored:
   its close once it is closed, nothing while it is open and withheld, and otherwise its
   terms.
   A sender that waited therefore never sends terms stored before the turn it waited for.
@@ -865,11 +945,12 @@ A turn covers building, sending to every target registry and recording each outc
   `published` only once the registry has taken both, the accepted payload being kept
   from the first (stated here).
 - A local close commits before its turn, so a withdrawal and a seller's close never wait
-  on a registry; only telling the registries does.
+  on a registry; only telling the registries does. A late answer to an earlier publish
+  is recorded before the close's turn, so it cannot erase the close still owed.
 
-**What stays as it is.** Explicit closes and availability reconciliation, the sweep's
-rule, automatic mode and API credits: none compares payloads or takes the lock. No status,
-column or migration is added, so an image rolled back to one that knows only today's
+**What stays as it is.** The rules of explicit closes, availability reconciliation and
+the sweep are unchanged, and automatic mode and API credits compare no payloads and take
+neither lock. Convergence adds no status, column or migration, so an image rolled back to one that knows only today's
 statuses reads every record. A deployment that turns operator mode on resends each
 listing whose recorded payload an earlier release built differently, or never kept, once,
 at its stored terms under its own listing ID.
@@ -1085,10 +1166,79 @@ Three rounds:
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
 
+Round 2 also proves what the design review `81-design` settled, in both domains unless
+one is named:
+- a close, and a removal, commit while a send is held open, and the close reaches the
+  registries afterwards; each of the three VM reopen paths racing a withdrawal in each
+  order; no lock held across a request or a wait for a turn; and recovery from a stop
+  after the mark and before the close (81 F1);
+- the migration over databases holding each legacy record state, run twice; no
+  publication record or approval changed; a paused legacy listing whose resend gets no
+  answer is sent to again, in both modes; a record already `failed` stays withheld; and
+  the upgraded database refused by the earlier image (81 F2);
+- a withheld listing sent no republish or reopen by status convergence, in both modes
+  (81 F3);
+- a payload just recorded by a real publish comparing equal to the built one, and a
+  changed rate or option comparing different (81 F4);
+- a paused listing with an unknown first outcome, beside one with a known acceptance
+  and one explicitly closed; its resume sending the permitted terms only (81 F5);
+- every acceptance path refused after a close, a narrowing and a removal not yet
+  applied, on a thread opened before it, each order of a concurrent withdrawal; a held
+  listing and a pending change accepting at approved terms with another gate still
+  refusing; an accepted rental unaffected; and resume and reopen sending no withdrawn
+  terms (D15);
+- a wrong-shaped `pricing`, `pricing.gpu` and `pricing.gpu.<model>` over an empty
+  configuration closing nothing, beside an emptied list that closes (D4).
+
 The risk-bearing gate and its proof come before any documentation, so the reviews of
 rounds 1 and 2 judge the behaviour alone. The corrections are a round of their own, with
 their own review and full validation, because they change the approval's contract and
 how every compute publication is sent; its split into sessions follows round 1's.
+
+### D15 — Acceptance and resume respect what the storefront permits now
+
+In `operator` mode the gate also judges a listing before a negotiation on it is accepted
+and before a seller's resume or reopen publishes it. A cycle applies a withdrawal only
+when it next runs, and a negotiation opened earlier carries terms from then. An opening
+alone checks that the listing is open: the released acceptance of a thread already open
+runs the listing-source check, which compares neither status nor settlement options,
+and a resume publishes the stored terms as they are.
+
+**The judgement** is the gate's, from what the storefront holds: the stored listing,
+the key's mark, the site projections held, stored overrides, configuration and each
+mechanism's last known readiness. It makes no network call.
+
+**Acceptance.** Every acceptance passes it at the negotiation runtime's one acceptance
+chokepoint — an opening the seller accepts, a counter the seller's policy accepts, a
+buyer's accept and an administrator's force-accept — under the state lock, held from the
+check until the agreed terms are recorded, so no withdrawal falls between them. Any
+acceptance hold at the site is placed after the lock is released. It refuses when:
+- the listing is not open, or its key is marked `closed`;
+- the settlement option or accepted escrow the acceptance would commit is no longer
+  one the stored listing offers, so after an approved change of that option the buyer
+  negotiates again on the current terms;
+- the judgement would close the listing, a proven removal included, or withdraw that
+  option, though no cycle has applied it yet.
+
+A held listing, or one with a change awaiting approval, is refused on neither ground: its
+approved terms stand. This check only refuses. Every other gate, the source check,
+settlement's recheck, payment readiness and payout among them, applies as before, so a
+hold here opens nothing another gate forbids. An agreement already recorded is never
+rechecked: accepted rentals are delivered, serviced and ended on their terms.
+
+**Resume and reopen.** A seller's resume or reopen applies, under the state lock, any
+close or narrowing the judgement finds due, epoch and mark included, and then publishes
+only what remains. A listing it closes is refused as any reconciliation close is.
+
+The negotiation runtime takes the guard as an optional hook each compute domain supplies
+in `operator` mode, so the kit names no domain. `automatic` mode and API credits supply
+none and behave as released. That leaves `automatic` mode accepting a thread opened
+before a close, an unowned gap in the change index.
+
+Alternatives rejected: the listing-source check alone, which is not atomic with the
+write; refusing only in the cycle, which leaves the window between a removal and the
+next cycle; and applying it in `automatic` mode, which changes released behaviour
+outside this change.
 
 ## Settled at the implementation triage
 
@@ -1114,6 +1264,19 @@ tests (D14).
 | 61 N1 | The task notes state the end-to-end coverage that ran | the plan |
 
 No finding was waived, and no other policy moved.
+
+## Settled at design review 81
+
+| Finding | Settled as | Carried by |
+|---|---|---|
+| 81 F1 | A state lock apart from the send turn | D3, D9 |
+| 81 F2 | A legacy acceptance record the kit's migration backfills | D7 |
+| 81 F3 | Status convergence excepts withheld listings | D9, delta |
+| 81 F4 | One core builder for the send and the comparison | D9 |
+| 81 F5 | The convergence promise excludes withheld listings | D7, proposal |
+| 81 F6 | The pause gap row is narrowed at closeout | the plan |
+
+The triage's own additions are D15 and D4's container rule. No finding was waived.
 
 ## Open Questions
 

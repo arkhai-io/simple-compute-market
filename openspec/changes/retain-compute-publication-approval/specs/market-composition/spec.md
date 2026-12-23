@@ -20,7 +20,8 @@ returning a candidate's identity-and-terms document and its terms digest, built 
 domain's own listing comparison, and the same document for a listing's approved terms
 less the options the storefront now rules out, classifying every approved option on its
 own from the storefront's configuration and its mechanism's readiness; a write of those
-narrowed terms; a reopen at a listing's stored terms; whether a refused candidate's seller
+narrowed terms; the wiring of the kit's judgement into the negotiation runtime's
+acceptance guard and into its resume and reopen paths; a reopen at a listing's stored terms; whether a refused candidate's seller
 is proven to have removed every settlement choice, answered by the one clause resolver the
 compute storefronts share; and whether a stored listing is withheld from registries. It
 MUST NOT keep an approval
@@ -31,7 +32,11 @@ MUST compare the epoch an approval names with the key's current one in the trans
 that records it. The comparison of accepted payloads in convergence, the turn each
 listing's registry sends take, and the records written before and after them in `operator`
 mode MUST be the kit's too, one turn per listing for the process whatever runtime a
-storefront builds, so no domain orders or repairs its own sends. The lifecycle
+storefront builds, so no domain orders or repairs its own sends. The kit MUST likewise
+own the per-listing lock under which local publication state is checked and written, the
+retained record of legacy registry acceptances, and the judgement of current permissions
+acceptance and resume ask for. The document a send carries and the one convergence
+compares MUST come from one core storefront builder. The lifecycle
 pause and a listing's pause MUST NOT carry approval.
 
 #### Scenario: Both compute storefronts gate through the kit
@@ -48,3 +53,21 @@ pause and a listing's pause MUST NOT carry approval.
 
 - **WHEN** a storefront in `operator` mode whose lifecycle loops were paused restarts
 - **THEN** its loops resume as the loop pause requires, and the kit's gate still withholds every candidate without an approval
+
+### Requirement: Acceptance is guarded at the negotiation runtime's chokepoint
+
+The negotiation runtime MUST accept an optional domain guard and, when one is supplied,
+MUST hold it around every acceptance it records, from before the first durable write of
+the acceptance until the agreed terms are recorded, and MUST NOT place a hold or call
+any service while holding it. A refusal by the guard MUST record nothing of the
+acceptance. The kit MUST NOT require a domain to supply one.
+
+#### Scenario: Every acceptance passes the guard
+
+- **WHEN** a domain supplies a guard that refuses a listing
+- **THEN** an accepted opening, an accepted counter, a buyer's accept and a force-accept on it each record no accepted message and no agreed terms
+
+#### Scenario: A domain supplies no guard
+
+- **WHEN** a storefront in `automatic` mode, or the API-credit storefront, accepts a negotiation
+- **THEN** the acceptance proceeds as it does without a guard

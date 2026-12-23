@@ -42,9 +42,17 @@ existing deals serviced.
   existing local-record-first rule (D9).
 - **Registries end up with the approved terms, whatever interrupts a send.** In operator
   mode, convergence compares what each registry last accepted with what the stored listing
-  would publish, and resends where they differ; one listing's sends take turns, each
-  recorded as failed until its registry answers. Automatic mode and API credits converge
-  as they do today (D9).
+  would publish, built by the builder the send itself uses, and resends where they
+  differ; one listing's sends take turns, each recorded as failed until its registry
+  answers, and a separate short lock keeps local checks and writes atomic without ever
+  waiting on a send. A paused listing whose first publication got no answer is the one
+  exception: a registry may show older terms until its seller resumes it. A legacy
+  acceptance is retained by an additive migration. Automatic mode and API credits
+  converge as released (D7, D9).
+- **Acceptance and resume respect current permissions.** In operator mode no
+  negotiation, one already open included, is accepted on a closed listing or withdrawn
+  terms, and a resume sends none; accepted rentals continue. Automatic mode is unchanged
+  (D15).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
@@ -85,7 +93,8 @@ existing deals serviced.
   entries; the publication loop's, registry convergence's and the no-settlement-option
   requirements qualified by the mode.
 - `market-composition`: the kit owns publication approval, and the order and repair of a
-  listing's registry sends, beside the capacity and publication lifecycle.
+  listing's registry sends, beside the capacity and publication lifecycle; the
+  negotiation runtime gains an optional acceptance guard.
 
 ### New Capabilities
 
@@ -104,7 +113,7 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
   an approval is pending.
 - A repeated approval, a lost publication response, and an interruption at any point of a
   send publish no duplicate, and each registry ends holding the listing's stored terms, read
-  back from the registry itself; an unavailable or unbuildable candidate is held, distinct from a
+  back from the registry itself, a withheld listing excepted until its seller resumes it; an unavailable or unbuildable candidate is held, distinct from a
   deliberate withdrawal.
 - An upgrade keeps previously published listings, compared by captured identity and
   signed terms; a storefront in automatic mode publishes as before.
@@ -119,6 +128,8 @@ the normal CLI path, for both VM and bare-metal storefronts in operator mode:
 - A seller's removal of every settlement choice closes the listing at the next cycle while
   an accepted rental runs to its end, and only a fresh approval reopens it; an outage, a
   malformed declaration or a disabled mechanism closes nothing on that ground.
+- A negotiation open before a close or withdrawal is not accepted on what was withdrawn,
+  and a resume sends no withdrawn term.
 - A withdrawn option whose mechanism returns, and a listing closed for having no option,
   publish again only on a fresh approval, while an availability close reopens without
   one.
@@ -234,6 +245,10 @@ production examples, and the engineering guidance's `configuration.md`.
 - D11: the `awaiting_approval` entries, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Autonomous
   publication".
+- D15: what acceptance and resume recheck, to
+  `openspec/specs/storefront-publication/spec.md` and the companion's "Publication
+  approval"; the runtime's guard to `openspec/specs/market-composition/spec.md` and its
+  architecture's "Negotiation runtime composition".
 - D12: "publication approval" named in the storefront-publication companion's new
   section; no shared-vocabulary row, since the term is one capability's.
 - D13: no permanent destination — the requirements name the VM and bare-metal
