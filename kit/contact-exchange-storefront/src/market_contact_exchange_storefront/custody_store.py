@@ -38,7 +38,9 @@ from market_introduction_custody import (
 from market_introduction_custody import (
     IntroductionNotRevealedError as CustodyNotRevealedError,
 )
+from market_schema_migrations import connect_read_only
 from sqlalchemy import Connection, Engine, create_engine
+from sqlalchemy.pool import NullPool
 
 from .introduction_routes import (
     IntroductionNotRevealedError,
@@ -217,6 +219,25 @@ def open_custody_store(db_path: str | Path, keyset_text: str | None) -> CustodyI
         engine.dispose()
         raise
     return CustodyIntroductionStore(engine, IntroductionCustody(keyset))
+
+
+def check_custody_keys(db_path: str | Path, keyset_text: str | None) -> None:
+    """The keyset refusals of :func:`open_custody_store`, without opening custody.
+
+    The database is opened read-only, so neither it nor its directory changes,
+    and a database that does not exist is not created. A preflight run apart
+    from the storefront reads this.
+    """
+
+    keyset = load_keyset(keyset_text, setting=KEYSET_SETTING)
+    engine = create_engine(
+        "sqlite://", creator=lambda: connect_read_only(db_path), poolclass=NullPool
+    )
+    try:
+        with engine.connect() as conn:
+            check_stored_keys(conn, keyset)
+    finally:
+        engine.dispose()
 
 
 def redact_restored_introductions(

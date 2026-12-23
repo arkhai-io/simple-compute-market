@@ -35,7 +35,7 @@ dependencies = [
     "arkhai-kit-storefront==0.13.2",
     "arkhai-kit-negotiation-runtime==0.6.4",
     "arkhai-kit-contact-exchange==0.6.3",
-    "arkhai-kit-contact-exchange-storefront==0.1.0",
+    "arkhai-kit-contact-exchange-storefront==0.2.0",
     "arkhai-kit-delivery==0.3.2",
     "arkhai-kit-delivery-apprise==0.2.2",
     # The first version whose ledger takes the pool reader its capacity-reservation

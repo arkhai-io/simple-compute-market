@@ -704,7 +704,14 @@ connection, payout status. The Payments check reads the balance of the payee acc
 configured Mediation credential on its own, under its full binding. The endpoint check
 passes only on a health response stating its status and checks. These probes are
 observational: none changes any authority's state, and a signed probe leaves only the
-replay entry every signed request leaves. Run bare, `check` writes nothing of its own anywhere, as an operational command run bare
+replay entry every signed request leaves. `check` judges only the files `--config` and
+`--secrets-file` name, over the packaged defaults and the environment, and refuses before any
+check an input it cannot read or the loader would not read as named; it asks no write access
+of them. The endpoint is `--storefront-url`, else the configuration's `base_url`, packaged
+default included. Bare metal's settlement preflight also reads the storefront's database,
+read-only: a database not at this image's migrations, or absent where the command runs, or a
+custody keyset lacking a stored contact's key, fails `settlement` and the run, every other
+check still reported. Run bare, `check` writes nothing of its own anywhere, as an operational command run bare
 does (`operational-commands.md`, "An operational command changes nothing when run bare").
 With `--report`, for a connected storefront, it then sends its result as
 `arkhai.storefront-connection-checks.v1`, which the provider keeps as the storefront's

@@ -15,7 +15,12 @@ from core_storefront.connection.custody import (
     client_key_reference,
     create_client_key,
 )
-from core_storefront.connection.inputs import ConnectionInputError, check_connection_inputs
+from core_storefront.connection.inputs import (
+    ConnectionInputError,
+    check_connection_inputs,
+    check_layer_files,
+    configured_path_settings,
+)
 from core_storefront.connection.state import (
     ConnectionState,
     OverlayWritten,
@@ -307,3 +312,101 @@ def test_a_configuration_that_is_the_overlay_is_refused_naming_both(files, tmp_p
 
     assert str(config) in message and str(files["overlay"]) in message
     assert "are one file" in message
+
+
+@pytest.mark.parametrize("name", ["storefront.conf", "storefront", "storefront.yaml", "storefront.JSON"])
+def test_a_configuration_the_loader_would_pass_over_is_refused(files, tmp_path, name) -> None:
+    config = tmp_path / name
+    config.write_text(files["config"].read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert "must be named .toml or .json" in _refused(files, tmp_path, config=config)
+
+
+def test_an_overlay_the_loader_would_pass_over_is_refused(files, tmp_path) -> None:
+    overlay = files["overlay"].with_name("overlay.txt")
+    overlay.write_text("", encoding="utf-8")
+    overlay.chmod(0o600)
+
+    assert "must be named .toml" in _refused(files, tmp_path, secrets_file=overlay)
+
+
+def test_an_overlay_that_does_not_parse_is_refused_without_its_text(files, tmp_path) -> None:
+    files["overlay"].write_text('api_key = "sk_canary\n', encoding="utf-8")
+
+    message = _refused(files, tmp_path)
+
+    assert "cannot be parsed as TOML" in message and "sk_canary" not in message
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads and writes a file whatever its mode")
+def test_a_reading_command_accepts_an_overlay_it_could_not_write(files, tmp_path) -> None:
+    """A command that writes nothing asks only to read: a read-only overlay in a
+    read-only directory, beside another operation's record and backup."""
+    directory = files["overlay"].parent
+    (directory / f"{files['overlay'].name}.sc_other.bak").write_text("", encoding="utf-8")
+    state_record_path(files["overlay"]).write_text("{}", encoding="utf-8")
+    files["overlay"].chmod(0o400)
+    directory.chmod(0o500)
+    try:
+        before = _directory_state(tmp_path)
+        _check(files, read_only=True)
+        check_layer_files(config=files["config"], secrets_file=files["overlay"])
+        assert _directory_state(tmp_path) == before
+    finally:
+        directory.chmod(0o700)
+
+
+def test_a_reading_command_refuses_a_missing_overlay(files, tmp_path) -> None:
+    missing = files["overlay"].with_name("new.secrets.toml")
+
+    message = _refused(files, tmp_path, secrets_file=missing, read_only=True)
+
+    assert str(missing) in message
+    with pytest.raises(ConnectionInputError):
+        check_layer_files(config=files["config"], secrets_file=missing)
+
+
+def test_no_credential_named_anywhere_is_refused(files, tmp_path) -> None:
+    message = _refused(files, tmp_path, credential=None, read_only=True)
+
+    assert "--credential-file" in message
+
+
+def test_path_settings_are_found_by_pattern_in_any_case() -> None:
+    settings = {
+        "SETTLEMENT": {
+            "books": {"anvil": "/books/anvil.json", "unset": ""},
+            "service": {"ca_bundle_path": "/ca/service.pem"},
+        },
+        "CREDENTIALS": [{"origin": "a"}, {"origin": "b", "ca_bundle_path": "/ca/b.pem"}],
+    }
+
+    assert configured_path_settings(
+        settings,
+        ("Settlement.books.*", "Settlement.service.ca_bundle_path", "Credentials.*.ca_bundle_path"),
+    ) == [
+        ("Settlement.books.anvil", "/books/anvil.json"),
+        ("Settlement.service.ca_bundle_path", "/ca/service.pem"),
+        ("Credentials[1].ca_bundle_path", "/ca/b.pem"),
+    ]
+    assert configured_path_settings({}, ("Settlement.books.*",)) == []
+
+
+@pytest.mark.parametrize("named", ["config", "overlay"])
+def test_a_local_sibling_the_loader_would_read_over_a_named_file_is_refused(
+    files, tmp_path, named
+) -> None:
+    path = files[named]
+    sibling = path.with_name(f"{path.stem}.local{path.suffix}")
+    sibling.write_text("", encoding="utf-8")
+
+    assert str(sibling) in _refused(files, tmp_path)
+
+
+def test_a_path_the_loader_would_read_as_a_pattern_is_refused(files, tmp_path) -> None:
+    directory = tmp_path / "a[1]"
+    directory.mkdir()
+    config = directory / "storefront.toml"
+    config.write_text(files["config"].read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert "pattern" in _refused(files, tmp_path, config=config)

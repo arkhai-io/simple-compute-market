@@ -1,24 +1,26 @@
 """`bare-metal-storefront check` reports every readiness check and writes nothing.
 
-Application integration: the command runs in process over its real
-configuration read, the configuration files the server reads written under a
-temporary ``XDG_CONFIG_HOME``, the registry key, the payments key, the dispute
-credential and the installed marker in the secret overlay. Only the command
-module's transport factories are replaced, the network under the real clients:
-``payments_transport`` for the payments service, ``mediation_transport`` for the
-dispute authority, ``registry_transport`` for a registry that signs its answer
-to the write-key check as the registry the configuration pins, and
-``storefront_transport`` for the running storefront's health route, recorded by
-the URL it was reached at. This storefront's ``check`` supplies no settlement
-preflight, which reads the runtime's settlement composition over its database,
-and no payout check, so each is reported ``not_run``; a composition supplying
-no Mediation check is shown through the command's own ``check_operations``
-under the core runner. After every case run through the command, the temporary
-directory holding the configuration files, the credential file, the
-database path the configuration names, and the home and XDG data, state and
-cache directories the case points there, is exactly as it was, file by file and
-mode by mode, and every request each service received is asserted, so nothing
-was sent but the checks' own reads.
+Application integration: the command runs in process over the configuration and
+secret overlay `--config` and `--secrets-file` name, the registry key, the
+payments key, the dispute credential and the installed marker in the overlay,
+and over a database `bare-metal-storefront`'s own migration chain built, whose
+path the configuration names. The files in the fixed configuration directory do
+not parse, so a command reading one fails. Only the command module's transport factories are
+replaced, the network under the real clients: ``payments_transport`` for the
+payments service, ``mediation_transport`` for the dispute authority,
+``registry_transport`` for a registry that signs its answer to the write-key
+check as the registry the configuration pins, and ``storefront_transport`` for
+the running storefront's health route, recorded by the URL it was reached at.
+The settlement preflight runs the shipped composition and reads the database.
+This storefront's ``check`` supplies no payout check, so it is reported
+``not_run``; a composition supplying no Mediation check is shown through the
+command's own ``check_operations`` under the core runner. After every case run
+through the command, the temporary directory holding the configuration files,
+the credential file, the database and its directory, and the home and XDG data,
+state and cache directories the case points there, is exactly as it was, entry
+by entry: names, modes, bytes and modification times, so no file was written,
+created or removed, a journal included. Every request each service received is
+asserted, so nothing was sent but the checks' own reads.
 
 Every key, principal and URL here is a development fixture, never used on a
 public network.
@@ -26,7 +28,9 @@ public network.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -34,13 +38,24 @@ import httpx
 import injected_time
 import pytest
 from core_storefront.connection.checks import run_checks
+from market_config.explicit_layers import StorefrontLayers
+from market_contact_exchange_storefront import IntroductionRecord
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_identity import Ed25519Signer, sign_market_response, stated_request_binding, verify_market_request
 from typer.testing import CliRunner
 
 import arkhai_bare_metal_storefront.cli as cli
-from arkhai_bare_metal_storefront.config import load_storefront_settings
-from storefront_configuration import REGISTRY, REGISTRY_URL, publishable_configuration, write_configuration
+from arkhai_bare_metal_storefront.config import load_storefront_settings, settings_source
+from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
+from custody_keysets import HARNESS_KEYSET, custody_store, keyset_text
+from floor_database import create_floor_database
+from storefront_configuration import (
+    REGISTRY,
+    REGISTRY_URL,
+    SELLER_CREDENTIAL,
+    publishable_configuration,
+    write_configuration,
+)
 
 SERVICE = Ed25519Signer(b"\x07" * 32)
 PAYMENTS_KEY = "sk_test_bare_metal_check_canary"
@@ -91,11 +106,16 @@ def _marker(case: str) -> str:
     return f'[StorefrontConnection.installed]\nconnection = "{CONNECTION}"\ncase = "{case}"\n'
 
 
-def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
-    """Every path under ``root`` with its mode and, for a file, its bytes."""
+def _tree(root: Path) -> dict[str, tuple[int, int, bytes | None]]:
+    """``root`` and every path under it, with its mode, modification time and,
+    for a file, its bytes."""
     return {
-        str(path.relative_to(root)): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
-        for path in sorted(root.rglob("*"))
+        str(path.relative_to(root)): (
+            path.stat().st_mode,
+            path.stat().st_mtime_ns,
+            path.read_bytes() if path.is_file() else None,
+        )
+        for path in [root, *sorted(root.rglob("*"))]
     }
 
 
@@ -174,19 +194,53 @@ def _home_in(monkeypatch, root: Path) -> None:
         monkeypatch.setenv(variable, str(root / name))
 
 
+class _Operator:
+    """The operator's own files: the public configuration, the secret overlay,
+    the credential beside the database, and the database."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.database = root / "database" / "storefront.db"
+        self.credential = root / "database" / "storefront.credential"
+        self.config = root / "xdg" / "arkhai" / "storefront.json"
+        self.secrets = self.config.with_name("storefront.secrets.toml")
+
+    @property
+    def arguments(self) -> list[str]:
+        return ["--config", str(self.config), "--secrets-file", str(self.secrets)]
+
+
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
-    """Write the storefront's configuration and answer the directory holding it,
-    its credential file and the database path it names."""
+    """Write the storefront's files and its migrated database, and point the
+    fixed configuration directory at a decoy."""
 
     _home_in(monkeypatch, tmp_path)
 
-    def configure(*, payments: bool, secrets: str) -> Path:
-        document = publishable_configuration(tmp_path / "never.db")
+    def configure(
+        *, payments: bool, secrets: str, settlement: dict[str, Any] | None = None,
+        extra: dict[str, Any] | None = None, custody_keyset: str = HARNESS_KEYSET,
+    ) -> _Operator:
+        operator = _Operator(tmp_path)
+        operator.database.parent.mkdir()
+        migrate_storefront_database(operator.database)
+        document = publishable_configuration(operator.database)
         if payments:
             document["Settlement"]["arkhai_payments"] = _payments()
-        write_configuration(monkeypatch, tmp_path, document, secrets=secrets)
-        return tmp_path
+            document["Settlement"]["priority"].append("arkhai.payments.v1")
+        if settlement is not None:
+            document["Settlement"] = settlement
+        document.update(extra or {})
+        write_configuration(
+            monkeypatch, tmp_path, document, secrets=secrets, custody_keyset=custody_keyset
+        )
+        decoy = tmp_path / "decoy" / "arkhai"
+        decoy.mkdir(parents=True)
+        # Unparsable, so reading either file fails the command.
+        for name in ("storefront.toml", "storefront.secrets.toml"):
+            (decoy / name).write_text("not = = toml\n", encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(decoy.parent))
+        return operator
 
     return configure
 
@@ -200,9 +254,12 @@ def _install(monkeypatch, world: _World, *, registry=None, payments=None, storef
     )
 
 
-def _invoke(monkeypatch, world: _World, *, registry=None, payments=None, storefront=None, arguments=()):
+def _invoke(
+    monkeypatch, world: _World, operator: _Operator, *, registry=None, payments=None,
+    storefront=None, arguments=(),
+):
     _install(monkeypatch, world, registry=registry, payments=payments, storefront=storefront)
-    return runner.invoke(cli.app, ["check", *arguments])
+    return runner.invoke(cli.app, ["check", *operator.arguments, *arguments])
 
 
 def _checks(result) -> dict[str, dict[str, Any]]:
@@ -231,55 +288,54 @@ def _sent(*, payments=(), mediation=(), registry=(CHECK,), storefront=(HEALTH,))
 
 
 def test_an_introductions_storefront_runs_no_paid_check_and_writes_nothing(monkeypatch, configured):
-    root = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("introductions"))
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("introductions"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 0, result.output
     checks = _checks(result)
     for name in ("payments", "mediation", "payout"):
         assert _outcome(checks[name]) == ("not_run", "not_applicable"), name
-    assert _outcome(checks["settlement"]) == ("not_run", "not_supplied")
+    assert _outcome(checks["settlement"]) == ("ok", "ok")
     assert checks["registry_write"]["registries"] == [
         {"registry": REGISTRY_URL, "status": "ok", "code": "ok", "action": None, "write_key_required": True}
     ]
     assert _outcome(checks["endpoint"]) == ("ok", "ok")
     assert world.sent == _sent()
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_paid_storefront_runs_every_check_it_supplies(monkeypatch, configured):
-    root = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 0, result.output
     checks = _checks(result)
-    for name in ("payments", "mediation", "registry_write", "endpoint"):
+    for name in ("payments", "mediation", "settlement", "registry_write", "endpoint"):
         assert _outcome(checks[name]) == ("ok", "ok"), name
     # The payout check is the connection service's, which this composition
     # does not supply.
-    for name in ("settlement", "payout"):
-        assert _outcome(checks[name]) == ("not_run", "not_supplied"), name
+    assert _outcome(checks["payout"]) == ("not_run", "not_supplied")
     assert world.sent == _sent(payments=[BALANCE], mediation=[RESPONDENT])
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_storefront_configured_by_hand_runs_the_paid_checks_and_no_payout(monkeypatch, configured):
     """Arkhai payments configured, and no connection: Payments and Mediation
     apply, judged by the configuration alone, and the payout check, which only a
     paid connection has, does not."""
-    root = configured(payments=True, secrets=SECRETS + _dispute_credential())
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _dispute_credential())
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 0, result.output
     checks = _checks(result)
@@ -288,14 +344,17 @@ def test_a_storefront_configured_by_hand_runs_the_paid_checks_and_no_payout(monk
     assert _outcome(checks["payout"]) == ("not_run", "not_applicable")
     assert world.sent == _sent(payments=[BALANCE], mediation=[RESPONDENT])
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_composition_supplying_no_mediation_check_reports_it_not_run(monkeypatch, configured):
-    configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
+    operator = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
     world = _World()
     _install(monkeypatch, world)
-    operations = cli.check_operations(load_storefront_settings(), account=ACCOUNT, storefront_url_option=None)
+    settings = load_storefront_settings(
+        settings_source(StorefrontLayers(public=(operator.config,), overlay=operator.secrets))
+    )
+    operations = cli.check_operations(settings, account=ACCOUNT, storefront_url_option=None)
     del operations["mediation"]
 
     run = run_checks(operations)
@@ -306,11 +365,11 @@ def test_a_composition_supplying_no_mediation_check_reports_it_not_run(monkeypat
 
 
 def test_paid_checks_with_no_dispute_credential_fail_mediation_as_configuration(monkeypatch, configured):
-    root = configured(payments=True, secrets=SECRETS + _marker("paid"))
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _marker("paid"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
@@ -318,17 +377,17 @@ def test_paid_checks_with_no_dispute_credential_fail_mediation_as_configuration(
     assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["mediation"]
     assert world.sent == _sent(payments=[BALANCE])
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_refused_payments_check_exits_one_printing_every_check_and_no_credential(
     monkeypatch, configured
 ):
-    root = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _dispute_credential() + _marker("paid"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, payments=world.payments(403), arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, payments=world.payments(403), arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
@@ -336,7 +395,7 @@ def test_a_refused_payments_check_exits_one_printing_every_check_and_no_credenti
     assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["payments"]
     _secrets_absent(result.output)
     assert world.sent == _sent(payments=[BALANCE], mediation=[RESPONDENT])
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 @pytest.mark.parametrize(
@@ -350,11 +409,11 @@ def test_a_refused_payments_check_exits_one_printing_every_check_and_no_credenti
     ids=["key-refused", "key-not-write-scoped", "admission-refused"],
 )
 def test_a_registry_refusing_the_check_fails_it_naming_the_registry(monkeypatch, configured, status, body, code):
-    root = configured(payments=False, secrets=SECRETS)
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS)
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, registry=world.registry(status, body))
+    result = _invoke(monkeypatch, world, operator, registry=world.registry(status, body))
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
@@ -363,7 +422,7 @@ def test_a_registry_refusing_the_check_fails_it_naming_the_registry(monkeypatch,
     assert _outcome(checks["payments"]) == ("not_run", "not_applicable")
     _secrets_absent(result.output)
     assert world.sent == _sent()
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 @pytest.mark.parametrize(
@@ -380,11 +439,11 @@ def test_a_registry_refusing_the_check_fails_it_naming_the_registry(monkeypatch,
 def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
     monkeypatch, configured, status, content, code
 ):
-    root = configured(payments=False, secrets=SECRETS)
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS)
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, storefront=world.storefront(status, content))
+    result = _invoke(monkeypatch, world, operator, storefront=world.storefront(status, content))
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
@@ -392,56 +451,56 @@ def test_an_endpoint_that_does_not_answer_healthy_fails_naming_its_url(
     assert BASE_URL in checks["endpoint"]["action"]
     assert world.sent == _sent()
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_the_storefront_url_flag_names_the_endpoint_checked(monkeypatch, configured):
-    root = configured(payments=False, secrets=SECRETS)
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS)
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--storefront-url", "http://seller.test:9000/"])
+    result = _invoke(monkeypatch, world, operator, arguments=["--storefront-url", "http://seller.test:9000/"])
 
     assert result.exit_code == 0, result.output
     assert world.sent == _sent(storefront=[("GET", "http://seller.test:9000/health")])
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_malformed_account_is_refused_before_anything_is_sent(monkeypatch, configured):
-    root = configured(payments=True, secrets=SECRETS + _marker("paid"))
-    before = _tree(root)
+    operator = configured(payments=True, secrets=SECRETS + _marker("paid"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", "not-an-account"])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", "not-an-account"])
 
     assert result.exit_code == 2, result.output
     assert "--account" in result.output
     assert world.sent == _sent(registry=(), storefront=())
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_configuration_that_does_not_validate_exits_two_before_anything_is_sent(monkeypatch, configured):
-    root = configured(payments=False, secrets=SECRETS + _marker("not-a-case"))
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS + _marker("not-a-case"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world)
+    result = _invoke(monkeypatch, world, operator)
 
     assert result.exit_code == 2, result.output
     assert "storefrontconnection" in result.output.lower()
     _secrets_absent(result.output)
     assert world.sent == _sent(registry=(), storefront=())
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
 def test_a_paid_connection_taking_no_arkhai_payments_fails_payments_and_mediation(monkeypatch, configured):
-    root = configured(payments=False, secrets=SECRETS + _dispute_credential() + _marker("paid"))
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS + _dispute_credential() + _marker("paid"))
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world, arguments=["--account", ACCOUNT])
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
@@ -451,23 +510,244 @@ def test_a_paid_connection_taking_no_arkhai_payments_fails_payments_and_mediatio
     assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["payments", "mediation"]
     assert world.sent == _sent()
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
 
 
-def test_a_credential_file_that_cannot_be_read_fails_the_registry_check_as_configuration(
+def test_a_credential_that_is_not_the_configured_principal_s_fails_what_signs_with_it(
     monkeypatch, configured
 ):
-    root = configured(payments=False, secrets=SECRETS)
-    (root / "storefront.credential").unlink()
-    before = _tree(root)
+    operator = configured(payments=False, secrets=SECRETS)
+    operator.credential.write_text("0x" + "22" * 32 + "\n", encoding="utf-8")
+    before = _tree(operator.root)
     world = _World()
 
-    result = _invoke(monkeypatch, world)
+    result = _invoke(monkeypatch, world, operator)
 
     assert result.exit_code == 1, result.output
     checks = _checks(result)
-    assert _outcome(checks["registry_write"]) == ("failed", "configuration")
-    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["registry_write"]
+    for name in ("settlement", "registry_write"):
+        assert _outcome(checks[name]) == ("failed", "configuration"), name
     assert world.sent == _sent(registry=())
     _secrets_absent(result.output)
-    assert _tree(root) == before
+    assert _tree(operator.root) == before
+
+
+def test_the_credential_file_flag_names_the_credential_signed_with(monkeypatch, configured):
+    operator = configured(payments=False, secrets=SECRETS)
+    operator.credential.write_text("0x" + "22" * 32 + "\n", encoding="utf-8")
+    exported = operator.root / "exported.credential"
+    exported.write_text(SELLER_CREDENTIAL + "\n", encoding="utf-8")
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator, arguments=["--credential-file", str(exported)])
+
+    assert result.exit_code == 0, result.output
+    for name in ("settlement", "registry_write"):
+        assert _outcome(_checks(result)[name]) == ("ok", "ok"), name
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+def _refused_before_anything(result, world: _World, *named: str) -> None:
+    assert result.exit_code == 2, result.output
+    # The usage error wraps its message in a box; compare without its framing.
+    text = "".join(result.output.replace("│", "").split())
+    for name in named:
+        assert "".join(name.split()) in text, result.output
+    assert world.sent == _sent(registry=(), storefront=())
+    _secrets_absent(result.output)
+
+
+@pytest.mark.parametrize("problem", ["missing overlay", "unparsable overlay", "missing credential"])
+def test_an_input_the_command_cannot_read_is_refused_before_any_check(
+    monkeypatch, configured, problem
+):
+    operator = configured(payments=False, secrets=SECRETS)
+    if problem == "missing overlay":
+        operator.secrets.unlink()
+        named = str(operator.secrets)
+    elif problem == "unparsable overlay":
+        operator.secrets.write_text(f'[registry.auth]\nkey = "{REGISTRY_KEY}\n', encoding="utf-8")
+        named = "cannot be parsed as TOML"
+    else:
+        operator.credential.unlink()
+        named = "is not a readable file"
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    _refused_before_anything(result, world, named)
+    assert _tree(operator.root) == before
+
+
+def test_a_path_setting_that_names_no_file_here_is_refused_naming_it(monkeypatch, configured):
+    operator = configured(payments=True, secrets=SECRETS + _marker("paid"))
+    document = json.loads(operator.config.read_text(encoding="utf-8"))
+    document["Settlement"]["arkhai_payments"]["ca_bundle_path"] = "/nonexistent/ca.pem"
+    operator.config.write_text(json.dumps(document), encoding="utf-8")
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator, arguments=["--account", ACCOUNT])
+
+    _refused_before_anything(result, world, "Settlement.arkhai_payments.ca_bundle_path")
+    assert _tree(operator.root) == before
+
+
+def test_the_inputs_must_be_named(monkeypatch, configured):
+    operator = configured(payments=False, secrets=SECRETS)
+    before = _tree(operator.root)
+    world = _World()
+    _install(monkeypatch, world)
+
+    result = runner.invoke(cli.app, ["check"])
+
+    assert result.exit_code == 2, result.output
+    assert world.sent == _sent(registry=(), storefront=())
+    assert _tree(operator.root) == before
+
+
+# The settlement preflight's reading of the database.
+
+
+def test_an_enabled_mechanism_that_is_not_ready_fails_settlement_by_its_blocker(
+    monkeypatch, configured
+):
+    secrets = f'[registry.auth]\n"{REGISTRY_URL}" = "{REGISTRY_KEY}"\n'
+    operator = configured(payments=True, secrets=secrets)
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert _outcome(checks["settlement"]) == ("failed", "not_ready")
+    assert "arkhai.payments.v1 (arkhai_payments.api_key_missing)" in checks["settlement"]["action"]
+    assert world.sent == _sent(mediation=[])
+    assert _tree(operator.root) == before
+
+
+def test_no_enabled_mechanism_leaves_settlement_not_applicable(monkeypatch, configured):
+    operator = configured(
+        payments=False, secrets=SECRETS, settlement={"schema_version": 1, "priority": []},
+    )
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 0, result.output
+    assert _outcome(_checks(result)["settlement"]) == ("not_run", "not_applicable")
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize("state", ["absent", "behind"])
+def test_a_database_not_at_the_chain_fails_settlement_and_is_left_as_it_is(
+    monkeypatch, configured, state
+):
+    operator = configured(payments=False, secrets=SECRETS)
+    operator.database.unlink()
+    if state == "behind":
+        create_floor_database(operator.database)
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 1, result.output
+    checks = _checks(result)
+    assert _outcome(checks["settlement"]) == ("failed", "configuration")
+    assert "bare-metal-storefront-migrate" in checks["settlement"]["action"]
+    assert (str(operator.database) in checks["settlement"]["action"]) == (state == "absent")
+    assert [name for name, entry in checks.items() if entry["status"] == "failed"] == ["settlement"]
+    assert operator.database.exists() == (state == "behind")
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize("keyset", ["holding", "lacking"])
+def test_the_custody_keyset_must_hold_every_key_a_stored_contact_names(
+    monkeypatch, configured, keyset
+):
+    overlay_keyset = HARNESS_KEYSET if keyset == "holding" else keyset_text()
+    operator = configured(payments=False, secrets=SECRETS, custody_keyset=overlay_keyset)
+    store = custody_store(operator.database)
+    asyncio.run(
+        store.reveal(
+            IntroductionRecord(
+                obligation_ref="aa" * 32,
+                agreement_ref="neg-check",
+                buyer_contact={"email": "buyer@bare-metal-test.invalid"},
+                seller_contact={"email": "seller@bare-metal-test.invalid"},
+                introduction_package={"channel": "email"},
+            )
+        )
+    )
+    store.dispose()
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    entry = _checks(result)["settlement"]
+    if keyset == "holding":
+        assert (result.exit_code, _outcome(entry)) == (0, ("ok", "ok")), result.output
+    else:
+        assert (result.exit_code, _outcome(entry)) == (1, ("failed", "configuration")), result.output
+    assert "buyer@bare-metal-test.invalid" not in result.output
+    assert overlay_keyset not in result.output
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+def test_alkahest_inputs_with_no_section_fail_settlement_as_configuration(monkeypatch, configured):
+    operator = configured(
+        payments=False, secrets=SECRETS, extra={"Chains": {"anvil": {"rpc_url": "http://chain.test"}}},
+    )
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 1, result.output
+    assert _outcome(_checks(result)["settlement"]) == ("failed", "configuration")
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+def test_a_database_a_writer_holds_is_read_and_left_unchanged(monkeypatch, configured):
+    """Another connection holds the write lock, as a running storefront may,
+    while ``check`` reads the database."""
+    operator = configured(payments=False, secrets=SECRETS)
+    writer = sqlite3.connect(operator.database, isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        before = _tree(operator.root)
+        world = _World()
+
+        result = _invoke(monkeypatch, world, operator)
+
+        assert result.exit_code == 0, result.output
+        assert _outcome(_checks(result)["settlement"]) == ("ok", "ok")
+        assert world.sent == _sent()
+        assert _tree(operator.root) == before
+    finally:
+        writer.close()
+
+
+def test_an_environment_value_that_cannot_be_read_is_refused_without_its_text(monkeypatch, configured):
+    operator = configured(payments=False, secrets=SECRETS)
+    monkeypatch.setenv("STOREFRONT_PORT", "@int environment-canary")
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "environment-canary" not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+    assert _tree(operator.root) == before

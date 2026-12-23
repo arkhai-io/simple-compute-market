@@ -19,6 +19,7 @@ from market_contact_exchange_storefront import (
     CustodyIntroductionStore,
     IntroductionRecord,
     SQLiteSellerDispatchClaims,
+    check_custody_keys,
     open_custody_store,
     rekey_cycle,
     rekey_preview,
@@ -27,6 +28,7 @@ from market_contact_exchange_storefront import (
     retention_preview,
 )
 from market_introduction_custody import KeysetConfigurationError, MissingKeysError
+from sqlalchemy.exc import OperationalError
 from tink import aead, json_proto_keyset_format, secret_key_access
 from tink.testing import keyset_builder
 
@@ -103,6 +105,41 @@ async def test_a_keyset_lacking_a_stored_contact_s_key_is_refused_naming_it(
     with pytest.raises(MissingKeysError) as refused:
         open_custody_store(database, Rotation().before)
     assert str(rotation.old_key) in str(refused.value)
+
+
+def _state(directory: Path) -> dict[str, tuple[int, int, bytes | None]]:
+    return {
+        str(path): (
+            path.stat().st_mode,
+            path.stat().st_mtime_ns,
+            path.read_bytes() if path.is_file() else None,
+        )
+        for path in [directory, *sorted(directory.rglob("*"))]
+    }
+
+
+async def test_the_keys_are_checked_without_changing_the_database(database: Path) -> None:
+    rotation = Rotation()
+    store = open_custody_store(database, rotation.before)
+    await store.reveal(_record("aa" * 32))
+    store.dispose()
+    before = _state(database.parent)
+
+    check_custody_keys(database, rotation.after)
+    with pytest.raises(MissingKeysError) as refused:
+        check_custody_keys(database, Rotation().before)
+    with pytest.raises(KeysetConfigurationError):
+        check_custody_keys(database, None)
+
+    assert str(rotation.old_key) in str(refused.value)
+    assert _state(database.parent) == before
+
+
+def test_checking_the_keys_of_no_database_creates_none(tmp_path: Path) -> None:
+    missing = tmp_path / "absent.db"
+    with pytest.raises(OperationalError):
+        check_custody_keys(missing, Rotation().before)
+    assert not missing.exists()
 
 
 async def test_a_keyset_retaining_the_stored_key_opens_and_reads(database: Path) -> None:

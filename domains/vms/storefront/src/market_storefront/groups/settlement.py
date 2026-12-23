@@ -17,7 +17,7 @@ from market_storefront.groups.contact import contact_app  # noqa: E402
 settlement_app.add_typer(contact_app, name="contact")
 
 
-def _settlement_context() -> tuple[Any, SettlementConfig, dict[str, Any]]:
+def _settlement_context(source: Any = None) -> tuple[Any, SettlementConfig, dict[str, Any]]:
     # Imported when the command runs, after the root `--config` option: the
     # storefront's settings resolve when its config module is first imported,
     # and each of these imports it.
@@ -25,16 +25,19 @@ def _settlement_context() -> tuple[Any, SettlementConfig, dict[str, Any]]:
     from market_storefront.settlement_composition import (
         build_storefront_settlement_registry,
     )
+    # Loaded only when the command runs, as the two imports above are.
     from market_storefront.utils.config import (
         CHAINS,
+        configured_chains,
         get_evm_wallet_address,
         get_evm_wallet_private_key,
         settings,
         settlement_config_mapping,
     )
 
+    active = settings if source is None else source
     registry = build_storefront_settlement_registry()
-    config = registry.resolve(settlement_config_mapping(), role="seller")
+    config = registry.resolve(settlement_config_mapping(active), role="seller")
     resources: dict[str, Any] = {}
     alkahest = config.mechanism_config("alkahest")
     # The command is an explicit check, so it reads the wallet and chains of a
@@ -43,11 +46,11 @@ def _settlement_context() -> tuple[Any, SettlementConfig, dict[str, Any]]:
     if alkahest is not None:
         resources.update(
             {
-                "chains": CHAINS,
-                "default_chain": getattr(settings, "chain_name", None),
+                "chains": CHAINS if source is None else configured_chains(source),
+                "default_chain": getattr(active, "chain_name", None),
                 "wallet": {
-                    "address": get_evm_wallet_address(),
-                    "private_key": get_evm_wallet_private_key(),
+                    "address": get_evm_wallet_address(active),
+                    "private_key": get_evm_wallet_private_key(active),
                 },
                 "signs_transactions": True,
                 # The same models the server's composition hands readiness.
@@ -59,10 +62,15 @@ def _settlement_context() -> tuple[Any, SettlementConfig, dict[str, Any]]:
     return registry, config, resources
 
 
-def settlement_readiness() -> tuple[SettlementConfig, tuple[MechanismReadiness, ...]]:
+def settlement_readiness(
+    source: Any = None,
+) -> tuple[SettlementConfig, tuple[MechanismReadiness, ...]]:
     """The settlement preflight: every installed mechanism's readiness, as the
-    storefront's configuration states it, observed without mutation."""
-    registry, config, resources = _settlement_context()
+    storefront's configuration states it, observed without mutation.
+
+    ``source`` is the settings judged; the process's own where none is given.
+    """
+    registry, config, resources = _settlement_context(source)
     statuses = asyncio.run(
         registry.ordered_readiness(config, role="seller", resources=resources)
     )

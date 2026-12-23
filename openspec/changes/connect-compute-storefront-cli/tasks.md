@@ -931,6 +931,8 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   configuration that does not validate as a usage error, but a configuration file that
   is not TOML reaches them as the loader's own `TOMLDecodeError`, exit 1 with a
   traceback; that predates this change.
+  Corrected by 5.5 and 5.6: `check` reads the named files, not the fixed ones; bare metal
+  supplies `settlement`; and the VM endpoint defaults to the resolved `base_url`.
 - [x] 5.4 Verify the section: 5.1–5.3's suites pass, and `change-workflow run pre-commit
   connect-compute-storefront-cli` reports no failure.
   End-to-end: none; the existing `check-payments` and `check-mediation` commands are
@@ -978,15 +980,68 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   with the rebuilt registry client, where it answered `ok`. The round's whole-repository
   checks are recorded under section 6.
 
-- [ ] 5.5 Give `check`, in both storefronts' CLIs, the explicit inputs D1 names:
+- [x] 5.5 Give `check`, in both storefronts' CLIs, the explicit inputs D1 names:
   `--config`, `--secrets-file` and `--credential-file` (by default the configuration's
   `[Identity] credential_file`), read through `check_connection_inputs` and the
   explicit-layers resolution, so `check` judges the operator's own files. Verify at
   application integration that a run over named files writes nothing.
-- [ ] 5.6 Supply bare metal's `settlement` check: a preflight that reads the storefront's
+  Done: both `check` commands require `--config` and `--secrets-file`, take
+  `--credential-file`, and resolve them over the packaged defaults and the environment;
+  unreadable inputs exit 2 before any check. `check_connection_inputs(read_only=True)` asks
+  no write access and ignores other operations, and requires the overlay to exist;
+  `check_layer_files` runs before resolution. For every command using the inputs check, a
+  file the loader would not read as named is refused: another suffix (case included), `*`,
+  `?` or `[` in the path (the loader expands them), or a `.local` sibling (the loader reads
+  it over the file). Each CLI names the path settings it reads; core's
+  `configured_path_settings` only matches patterns. The endpoint is `--storefront-url`,
+  else the resolved `base_url`, packaged default included (8000, where the VM command fell
+  back to 8001). The VM command loads its import-time settings inside `named_layers`, so the
+  fixed files are never read, and refuses the root `--config`. D9 and the
+  `seller-connection` delta state the behaviour. Judged by `settlement`, not refused up
+  front: bare metal's `db_path`, so a run without the database still reports every check.
+  Evidence: application integration, `tests/integration/test_check_command.py` through
+  `CliRunner` with doubles only at the command's transport factories: bare metal 34 passed,
+  VM 24 passed, one VM case in a process of its own; the watched tree (files, modes, bytes
+  and modification times) is unchanged. Unit: `core/storefront`
+  `test_connection_inputs.py` and `test_connection_checks.py`. Full suites:
+  `core/storefront` 566, bare metal 852, VM 1176 unit (1 skipped) and 801 integration
+  (3 skipped). `test-before` at 27581b4aa: bare metal's file 33 failed, VM's 21 failed and
+  2 passed (`TEST_BEFORE_DIST=dist`), core's inputs file does not import.
+- [x] 5.6 Supply bare metal's `settlement` check: a preflight that reads the storefront's
   database and writes nothing to it, the no-write guarantee mandatory, with the VM
   storefront's codes. Verify at application integration that the database and its
   directory are unchanged by a run.
+  Done: `settlement_preflight.py` composes the settlement root as the runtime does, through
+  `settlement_inputs.py`, which the runtime now uses too, with no chain client, probe or
+  registry read. From the database, read-only, it takes the migration state and, with
+  contact exchange configured, whether the custody keyset holds every stored contact's key
+  (`check_custody_keys`, new in `arkhai-kit-contact-exchange-storefront` 0.2.0, both
+  storefronts' pins moved, `make lock`). Either failure, or a composition refused, is
+  `configuration`; an unready mechanism is `not_ready`; none enabled is `not_applicable`
+  (core's `settlement_result`, which the VM check uses too). The CLI imports the preflight
+  inside the check, since two existing tests require the other commands to load no database
+  module. Evidence: application integration in the same bare-metal file over a database the
+  storefront's chain migrated: ready, not ready, none enabled, absent (none created),
+  behind, custody key held and missing, Alkahest inputs with no section, and a writer
+  holding the lock; the database and its directory unchanged in each. Library integration:
+  `kit/contact-exchange-storefront` `test_custody_loops.py`, 132 passed in the project; it
+  does not import at 27581b4aa. `make check-architecture` passed.
+  Deferred, unowned by a task: the VM `settlement` check reads no database, as
+  `settlement status` reads none, so it passes a VM storefront whose database is not
+  migrated or whose custody keyset cannot open its contacts, which startup refuses. D9
+  gives `check` the settlement preflight, which for VM is that command's, and 5.6 asks the
+  database reading of bare metal alone. Neither storefront's preflight
+  probes a chain.
+  End-to-end: none runs `check`; no scenario is added.
+
+  Round checks for 5.5 and 5.6: `change-workflow run pre-commit --base origin/dev` under the
+  coordinator's heavy lock: `after-functional-change` and `pre-commit-functional`
+  (`check-packaging`; `make test`) passed, and strict OpenSpec validation. It reports failed:
+  its `make check-repository` fails at `citations` alone, the engine dropping `MAKEFLAGS` so
+  the installed launcher runs under `/bin/sh`. `make check-repository` run directly with the
+  workflow's own Python as `CHANGE_WORKFLOW_PYTHON` passed all eight checks. Fresh-context
+  compliance checks, the last reading every listed guidance file, found the fixed-file
+  reads, the loader's `.local`, suffix and pattern cases, and test claims fixed above.
 
 ## 6. The VM Compose stack's secret overlay
 

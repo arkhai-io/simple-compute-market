@@ -66,7 +66,10 @@ its credential at the paths `--config`, `--secrets-file`, and the configuration'
 than a running container's read-only mounts. Before it starts a connection, it MUST refuse a
 public configuration it cannot read, an overlay or a directory beside it it cannot write,
 a directory beside the overlay that another user owns or that its group or others can
-write, a public configuration and an overlay that are one file,
+write, a public configuration and an overlay that are one file, a public
+configuration or overlay the storefront's settings loader would not read as named (another
+suffix than `.toml` or `.json`, `.toml` for the overlay; a path holding `*`, `?` or `[`; a
+`.local` sibling the loader would read over it),
 and any path-valued setting the run reads, such as a `ca_bundle_path`, that does not name a
 readable file where the CLI runs, naming each.
 
@@ -413,10 +416,26 @@ its code, `not_run` for a storefront with no connection, or `not_requested` when
 check's result. The check names are `payments`, `mediation`,
 `settlement`, `registry_write`, `endpoint` and `payout`.
 
+`check` MUST read the configuration only from the files `--config` and `--secrets-file` name,
+over the packaged defaults and the environment as the storefront merges them, signing with the
+credential `--credential-file`, else the configuration's `[Identity] credential_file`, names.
+Before any check it MUST refuse, exiting 2 with no secret in its message, a configuration,
+overlay or credential it cannot read, one the loader would not read as named, and a path
+setting the run reads that names no readable file. It asks no write access of any input. The
+endpoint check MUST read the health route at `--storefront-url`, else at the configuration's
+`base_url`, its packaged default included. A settlement preflight that reads the storefront's
+database MUST open it read-only; a database it cannot use fails `settlement` and the run,
+every other check still reported.
+
 The Mediation check MUST refuse a binding (one authority's interface, origin, account and
 record key) that more than one `[[DisputeCredential]]` states: it MUST report it `failed` as
 a configuration problem, naming it by its public binding fields, with no request made under
 any of those credentials and no key in the output.
+
+#### Scenario: The storefront database is not where `check` runs
+
+- **WHEN** a bare-metal storefront's `check` finds no database at its `db_path`
+- **THEN** `settlement` is `failed`, every other check is reported, the command exits 1, and no database is created
 
 #### Scenario: A dispute credential stated twice
 

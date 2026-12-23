@@ -117,7 +117,7 @@ def _plain_config_value(value: Any) -> Any:
 
 def settlement_config_mapping(source: Dynaconf | None = None) -> dict[str, Any]:
     """Return the one canonical settlement table for registry resolution."""
-    active = source or settings
+    active = settings if source is None else source
     raw = active.get("settlement")
     if raw is None:
         return {}
@@ -224,6 +224,12 @@ def _build_chains(s: Dynaconf) -> dict[str, ChainConfig]:
     """Build the typed CHAINS dict from the merged dynaconf settings."""
     raw = s.get("chains")
     return chains_from_config({"chains": _coerce_chains_table(raw)})
+
+
+def configured_chains(source: Dynaconf) -> dict[str, ChainConfig]:
+    """The chains ``source`` configures, as :data:`CHAINS` holds them for the
+    process's own settings."""
+    return _build_chains(source)
 
 
 settings: Dynaconf = _build_settings()

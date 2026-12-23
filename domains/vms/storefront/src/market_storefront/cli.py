@@ -38,19 +38,30 @@ from core_storefront.connection.checks import (
     CONFIGURATION,
     INPUT_NOT_GIVEN,
     NOT_APPLICABLE,
-    NOT_READY,
+    PAID_CHECKS,
     CheckName,
     CheckOperation,
     CheckResult,
+    CheckRun,
     access_result,
     combined_result,
+    not_applicable_checks,
     run_storefront_checks,
+    settlement_result,
 )
 from core_storefront.connection.endpoint import endpoint_check
+from core_storefront.connection.inputs import (
+    ConnectionInputError,
+    check_connection_inputs,
+    check_layer_files,
+    configured_path_settings,
+)
 from core_storefront.connection.registry_write import (
     check_registry_write,
     seller_registry_clients,
 )
+from core_storefront.connection_config import StorefrontConnectionConfigError
+from dynaconf.utils.parse_conf import DynaconfFormatError, DynaconfParseError
 from market_arkhai_mediation.access_check import (
     check_configured_mediation_access,
     check_each_mediation_access,
@@ -58,12 +69,12 @@ from market_arkhai_mediation.access_check import (
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
+from market_config.explicit_layers import StorefrontLayers
 from market_deal_lifecycle.configuration import DisputeCredential, dispute_config
 from pydantic import ValidationError
 from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 from .cli_administrator import administrator_app, status
-from .cli_common import resolve_storefront_url
 from .cli_logs import logs_app
 from .cli_publish import register as register_publish_command
 from .groups.config import config_app
@@ -72,6 +83,7 @@ from .groups.escrow import escrow_app
 from .groups.network import network_app
 from .groups.pool_overrides import pool_override_app
 from .groups.settlement import settlement_app, settlement_readiness
+from .settings_source import named_layers, settings_source
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -152,9 +164,10 @@ def serve_cmd(
 # ---------------------------------------------------------------------------
 
 
-def payments_section() -> Any:
-    """The storefront's ``[Settlement.arkhai_payments]`` section, read from the
-    configuration ``serve`` reads, or ``None`` when it configures none.
+def payments_section(source: Any = None) -> Any:
+    """The storefront's ``[Settlement.arkhai_payments]`` section, read from
+    ``source``, else from the configuration ``serve`` reads, or ``None`` when it
+    configures none.
 
     A configuration that cannot be read raises ``ValueError``.
     """
@@ -162,7 +175,7 @@ def payments_section() -> Any:
     # storefront's settings resolve when its config module is first imported.
     from market_storefront.utils.config import settlement_config_mapping
 
-    return settlement_config_mapping().get("arkhai_payments")
+    return settlement_config_mapping(source).get("arkhai_payments")
 
 
 def payments_transport() -> httpx.BaseTransport | None:
@@ -204,9 +217,9 @@ def check_payments_cmd(
 # ---------------------------------------------------------------------------
 
 
-def dispute_credentials() -> list[DisputeCredential]:
-    """The storefront's ``[[DisputeCredential]]`` entries, read from the
-    configuration ``serve`` reads, its secret overlay included.
+def dispute_credentials(source: Any = None) -> list[DisputeCredential]:
+    """The storefront's ``[[DisputeCredential]]`` entries, read from ``source``,
+    else from the configuration ``serve`` reads, its secret overlay included.
 
     A configuration that cannot be read raises ``ValueError``.
     """
@@ -214,7 +227,8 @@ def dispute_credentials() -> list[DisputeCredential]:
     # storefront's settings resolve when its config module is first imported.
     from market_storefront.utils.config import settings
 
-    return list(dispute_config(settings.as_dict(), role="seller").credentials)
+    active = settings if source is None else source
+    return list(dispute_config(active.as_dict(), role="seller").credentials)
 
 
 def mediation_transport() -> httpx.AsyncBaseTransport | None:
@@ -268,12 +282,12 @@ def storefront_transport() -> httpx.BaseTransport | None:
     return None
 
 
-def _takes_payments() -> bool:
+def _takes_payments(source: Any) -> bool:
     """Whether ``[Settlement.arkhai_payments]`` is configured and enabled. A
     section that cannot be read or does not validate is taken as configured,
     so the Payments check runs and reports it."""
     try:
-        section = payments_section()
+        section = payments_section(source)
     except ValueError:
         return True
     if section is None:
@@ -284,7 +298,7 @@ def _takes_payments() -> bool:
         return True
 
 
-def _payments_check(account: str | None) -> CheckOperation:
+def _payments_check(source: Any, account: str | None) -> CheckOperation:
     def run() -> CheckResult:
         if account is None:
             return CheckResult.not_run(
@@ -295,93 +309,97 @@ def _payments_check(account: str | None) -> CheckOperation:
         return access_result(
             "payments",
             check_configured_payments_access(
-                payments_section, account, transport=payments_transport()
+                lambda: payments_section(source), account, transport=payments_transport()
             ),
         )
 
     return run
 
 
-def _mediation_check() -> CheckResult:
+def _mediation_check(source: Any) -> CheckOperation:
     """The Mediation access check of each ``arkhai.mediation.v1`` dispute
     credential."""
-    try:
-        credentials = dispute_credentials()
-    except ValueError:
-        return CheckResult.failed(
-            "mediation", CONFIGURATION,
-            "the storefront's [[DisputeCredential]] entries cannot be read: correct them",
+
+    def run() -> CheckResult:
+        try:
+            credentials = dispute_credentials(source)
+        except ValueError:
+            return CheckResult.failed(
+                "mediation", CONFIGURATION,
+                "the storefront's [[DisputeCredential]] entries cannot be read: correct them",
+            )
+        outcomes = check_each_mediation_access(credentials, transport=mediation_transport())
+        if not outcomes:
+            return CheckResult.failed(
+                "mediation", CONFIGURATION,
+                f"no {MEDIATION_INTERFACE} [[DisputeCredential]] is configured: configure the "
+                "credential of the storefront's dispute authority",
+            )
+        return combined_result(
+            "mediation", [access_result("mediation", outcome) for outcome in outcomes]
         )
-    outcomes = check_each_mediation_access(credentials, transport=mediation_transport())
-    if not outcomes:
-        return CheckResult.failed(
-            "mediation", CONFIGURATION,
-            f"no {MEDIATION_INTERFACE} [[DisputeCredential]] is configured: configure the "
-            "credential of the storefront's dispute authority",
-        )
-    return combined_result(
-        "mediation", [access_result("mediation", outcome) for outcome in outcomes]
-    )
+
+    return run
 
 
-def _settlement_check() -> CheckResult:
+def _settlement_check(source: Any) -> CheckOperation:
     """The settlement preflight ``settlement status`` runs: every enabled
-    mechanism ready."""
-    try:
-        _config, statuses = settlement_readiness()
-    except ValueError:
-        # A settlement section that does not resolve, such as an enabled
-        # mechanism missing from its priority; its text may quote a value.
-        return CheckResult.failed(
-            "settlement", CONFIGURATION,
-            "the storefront's [Settlement] configuration does not resolve: run "
-            "`market-storefront settlement status` to see why",
-        )
-    enabled = [status for status in statuses if status.enabled]
-    if not enabled:
-        return CheckResult.not_run("settlement", NOT_APPLICABLE)
-    unready = [status for status in enabled if not status.ready]
-    if unready:
-        named = "; ".join(
-            f"{status.mechanism} ({', '.join(blocker.code for blocker in status.blockers) or 'unready'})"
-            for status in unready
-        )
-        return CheckResult.failed(
-            "settlement", NOT_READY,
-            f"not ready: {named}: run `market-storefront settlement status` for each blocker",
-        )
-    return CheckResult.ok("settlement")
+    mechanism ready.
+
+    It reads no database, as ``settlement status`` reads none: whether the
+    database is migrated and the custody keyset covers its stored contacts is
+    checked where the storefront starts."""
+
+    def run() -> CheckResult:
+        try:
+            _config, statuses = settlement_readiness(source)
+        except ValueError:
+            # A settlement section that does not resolve, such as an enabled
+            # mechanism missing from its priority; its text may quote a value.
+            return CheckResult.failed(
+                "settlement", CONFIGURATION,
+                "the storefront's [Settlement] configuration does not resolve: run "
+                "`market-storefront settlement status` to see why",
+            )
+        return settlement_result(statuses, inspect="market-storefront settlement status")
+
+    return run
 
 
-def _registry_write_check() -> CheckResult:
-    # Imported when the command runs, after the root `--config` option: the
-    # storefront's settings resolve when its config module is first imported.
-    from market_storefront.utils.config import (
-        get_registry_authorities,
-        resolve_marketplace_signer,
-        settings,
-    )
-
-    try:
-        keys = {str(url): str(key) for url, key in dict(settings.get("registry.auth") or {}).items()}
-        authorities = get_registry_authorities()
-        signer = resolve_marketplace_signer() if any(keys.values()) else None
-    except (KeyError, TypeError, ValueError, OSError):
-        # The credential loader refuses a missing or unreadable file as a
-        # ValueError; an OSError from any other read is configuration too. No
-        # refusal's text is reported, which may quote a value.
-        return CheckResult.failed(
-            "registry_write", CONFIGURATION,
-            "correct [registry] and [Identity] in the storefront's configuration, "
-            "and make the credential file it names readable here",
+def _registry_write_check(source: Any) -> CheckOperation:
+    def run() -> CheckResult:
+        # Imported when the check runs: the module loads settings when first
+        # imported, which ``check`` does inside ``named_layers``.
+        from market_storefront.utils.config import (
+            get_registry_authorities,
+            resolve_marketplace_signer,
         )
-    if signer is None:
-        return CheckResult.not_run("registry_write", NOT_APPLICABLE)
-    return check_registry_write(
-        keys,
-        authorities,
-        client=seller_registry_clients(signer, transport=registry_transport()),
-    )
+
+        try:
+            keys = {
+                str(url): str(key)
+                for url, key in dict(source.get("registry.auth") or {}).items()
+            }
+            authorities = get_registry_authorities(source)
+            signer = resolve_marketplace_signer(source) if any(keys.values()) else None
+        except (KeyError, TypeError, ValueError, OSError):
+            # The credential loader refuses a missing or unreadable file as a
+            # ValueError; an OSError from any other read is configuration too. No
+            # refusal's text is reported, which may quote a value.
+            return CheckResult.failed(
+                "registry_write", CONFIGURATION,
+                "correct [registry] and [Identity] in the storefront's configuration, "
+                "and make the credential file it names readable here",
+            )
+        if signer is None:
+            return CheckResult.not_run("registry_write", NOT_APPLICABLE)
+        return check_registry_write(
+            keys,
+            authorities,
+            client=seller_registry_clients(signer, transport=registry_transport()),
+        )
+
+    return run
 
 
 def _endpoint_check(url: str) -> CheckOperation:
@@ -392,19 +410,53 @@ def _endpoint_check(url: str) -> CheckOperation:
     return endpoint_check(url, read_health, errors=(StorefrontClientError,))
 
 
-def check_operations(*, account: str | None, storefront_url: str | None) -> dict[CheckName, CheckOperation]:
-    """The checks this storefront's ``check`` supplies."""
+#: The path-valued settings ``check`` reads: the address books the settlement
+#: preflight reads, and, for the paid checks, the CA bundles the Payments and
+#: Mediation checks read.
+_ADDRESS_BOOKS = ("Settlement.alkahest.address_books.*",)
+_PAID_BUNDLES = (
+    "Settlement.arkhai_payments.ca_bundle_path",
+    "DisputeCredential.*.ca_bundle_path",
+)
+
+
+def _path_settings(source: Any, excluded: tuple[CheckName, ...]) -> list[tuple[str, str]]:
+    paid = not set(PAID_CHECKS) <= set(excluded)
+    return configured_path_settings(
+        source.as_dict(), _ADDRESS_BOOKS + (_PAID_BUNDLES if paid else ())
+    )
+
+
+def check_operations(
+    source: Any, *, account: str | None, storefront_url: str | None
+) -> dict[CheckName, CheckOperation]:
+    """The checks this storefront's ``check`` supplies, over the settings
+    ``source`` resolves."""
+    url = storefront_url or str(source.get("base_url"))
     return {
-        "payments": _payments_check(account),
-        "mediation": _mediation_check,
-        "settlement": _settlement_check,
-        "registry_write": _registry_write_check,
-        "endpoint": _endpoint_check(resolve_storefront_url(storefront_url, default_port=8001)),
+        "payments": _payments_check(source, account),
+        "mediation": _mediation_check(source),
+        "settlement": _settlement_check(source),
+        "registry_write": _registry_write_check(source),
+        "endpoint": _endpoint_check(url),
     }
 
 
 @app.command("check")
 def check_cmd(
+    context: typer.Context,
+    config: Path = typer.Option(
+        ..., "--config", help="The storefront's public configuration (.toml or .json)."
+    ),
+    secrets_file: Path = typer.Option(
+        ..., "--secrets-file", help="The storefront's secret overlay (.toml)."
+    ),
+    credential_file: Path | None = typer.Option(
+        None,
+        "--credential-file",
+        help="The storefront's credential (default: the configuration's "
+        "[Identity] credential_file).",
+    ),
     account: str | None = typer.Option(
         None,
         "--account",
@@ -415,44 +467,92 @@ def check_cmd(
         None,
         "--storefront-url",
         "-a",
-        help="Storefront base URL whose endpoint is checked (default: base_url "
-        "from storefront.toml).",
+        help="Storefront base URL whose endpoint is checked (default: the "
+        "configuration's base_url).",
     ),
 ) -> None:
     """Check the storefront's readiness from its configuration, writing nothing.
 
-    Runs the Payments and Mediation access checks, the settlement preflight,
-    the registry write-key check of each [registry.auth] key and the endpoint's
-    reachability, and prints one JSON document with every check and no secret:
-    a check this command does not run, or that does not apply, is not_run. The
-    Payments and Mediation checks do not apply to a storefront connected for
-    introductions, or unconnected and taking no Arkhai payments; a paid
-    connection taking none fails them as configuration. The payout check applies
-    only to a paid connection. Exits 1 on any failed check, having printed every
-    one. Nothing is written: no file, listing or storefront state, and at a
-    registry only the replay record its admission keeps of the signed check.
+    Reads the configuration `--config` and `--secrets-file` name, over the
+    packaged defaults and the environment as the storefront merges them, and
+    never the files under the configuration directory. Runs the Payments and
+    Mediation access checks, the settlement preflight, the registry write-key
+    check of each [registry.auth] key and the endpoint's reachability, and
+    prints one JSON document with every check and no secret: a check this
+    command does not run, or that does not apply, is not_run. The Payments and
+    Mediation checks do not apply to a storefront connected for introductions,
+    or unconnected and taking no Arkhai payments; a paid connection taking none
+    fails them as configuration. The payout check applies only to a paid
+    connection. Exits 1 on any failed check, having printed every one, and 2,
+    before any check, on an input it cannot read. Nothing is written: no file,
+    listing or storefront state, and at a registry only the replay record its
+    admission keeps of the signed check.
     """
-    # Imported when the command runs, after the root `--config` option: the
-    # storefront's settings resolve when its config module is first imported.
-    from market_storefront.utils.config import storefront_connection
-
+    if context.parent is not None and context.parent.params.get("config_file"):
+        raise typer.BadParameter(
+            "give the configuration as `check --config`", param_hint="--config"
+        )
     if account is not None:
         try:
             AccountId.model_validate(account)
         except ValidationError as exc:
             raise typer.BadParameter("not a payments account id", param_hint="--account") from exc
     try:
-        connection = storefront_connection()
-    except ValueError as exc:
+        check_layer_files(config=config, secrets_file=secrets_file)
+    except ConnectionInputError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    run = run_storefront_checks(
-        check_operations(account=account, storefront_url=storefront_url),
-        installed=connection.installed,
-        takes_payments=_takes_payments(),
-    )
+    layers = StorefrontLayers(public=(config,), overlay=secrets_file)
+    with named_layers(layers):
+        run = _run_check(
+            layers, config=config, secrets_file=secrets_file,
+            credential_file=credential_file, account=account, storefront_url=storefront_url,
+        )
     typer.echo(json.dumps(run.document(), indent=2))
     if run.failed:
         raise typer.Exit(code=1)
+
+
+def _run_check(
+    layers: StorefrontLayers,
+    *,
+    config: Path,
+    secrets_file: Path,
+    credential_file: Path | None,
+    account: str | None,
+    storefront_url: str | None,
+) -> CheckRun:
+    """Resolve the named files, refuse the inputs they name, and run the checks."""
+    try:
+        # Imported inside ``named_layers``: the module loads settings when first
+        # imported, which are then the named files'.
+        from market_storefront.utils.config import storefront_connection
+
+        source = settings_source(layers)
+        if credential_file is not None:
+            source.set("identity.credential_file", str(credential_file))
+        connection = storefront_connection(source)
+        takes_payments = _takes_payments(source)
+        excluded = not_applicable_checks(connection.installed, takes_payments=takes_payments)
+        credential = source.get("identity.credential_file")
+        check_connection_inputs(
+            config=config,
+            secrets_file=secrets_file,
+            credential=None if not credential else Path(str(credential)),
+            path_settings=_path_settings(source, excluded),
+            read_only=True,
+        )
+    except (ConnectionInputError, StorefrontConnectionConfigError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except (ValueError, DynaconfFormatError, DynaconfParseError) as exc:
+        # Another refusal's text may quote a value.
+        raise typer.BadParameter(
+            "the configuration `--config` and `--secrets-file` name cannot be read"
+        ) from exc
+    return run_storefront_checks(
+        check_operations(source, account=account, storefront_url=storefront_url),
+        installed=connection.installed,
+        takes_payments=takes_payments,
+    )
 
 
 # ---------------------------------------------------------------------------

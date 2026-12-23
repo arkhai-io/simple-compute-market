@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,22 +15,32 @@ from core_storefront.connection.checks import (
     CONFIGURATION,
     INPUT_NOT_GIVEN,
     NOT_APPLICABLE,
+    PAID_CHECKS,
     CheckName,
     CheckOperation,
     CheckResult,
     access_result,
     combined_result,
+    not_applicable_checks,
     run_storefront_checks,
 )
 from core_storefront.connection.endpoint import endpoint_check
+from core_storefront.connection.inputs import (
+    ConnectionInputError,
+    check_connection_inputs,
+    check_layer_files,
+    configured_path_settings,
+)
 from core_storefront.connection.registry_write import (
     check_registry_write,
     seller_registry_clients,
 )
+from dynaconf.utils.parse_conf import DynaconfFormatError, DynaconfParseError
 from market_arkhai_mediation.access_check import check_each_mediation_access
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
+from market_config.explicit_layers import StorefrontLayers
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 from market_deal_lifecycle.configuration import dispute_config
 from pydantic import ValidationError
@@ -41,6 +52,7 @@ from .config import (
     BareMetalConfigurationError,
     BareMetalStorefrontSettings,
     load_storefront_settings,
+    settings_source,
 )
 from .config_migration import config_app
 from .deals_cli import deals_app
@@ -156,13 +168,15 @@ def publish_cmd(
     typer.echo(json.dumps(report, sort_keys=True))
 
 
-def payments_section() -> Any:
-    """The storefront's ``[Settlement.arkhai_payments]`` section, read from the
-    configuration files ``serve`` reads, or ``None`` when it configures none.
+def payments_section(settings: BareMetalStorefrontSettings | None = None) -> Any:
+    """The storefront's ``[Settlement.arkhai_payments]`` section, read from
+    ``settings``, else from the configuration files ``serve`` reads, or ``None``
+    when it configures none.
 
     A configuration that cannot be read raises ``ValueError``.
     """
-    return load_storefront_settings().settlement.get("arkhai_payments")
+    active = load_storefront_settings() if settings is None else settings
+    return active.settlement.get("arkhai_payments")
 
 
 def payments_transport() -> httpx.BaseTransport | None:
@@ -228,7 +242,9 @@ def _takes_payments(section: Any) -> bool:
         return True
 
 
-def _payments_check(account: str | None) -> CheckOperation:
+def _payments_check(
+    settings: BareMetalStorefrontSettings, account: str | None
+) -> CheckOperation:
     def run() -> CheckResult:
         if account is None:
             return CheckResult.not_run(
@@ -239,7 +255,7 @@ def _payments_check(account: str | None) -> CheckOperation:
         return access_result(
             "payments",
             check_configured_payments_access(
-                payments_section, account, transport=payments_transport()
+                lambda: payments_section(settings), account, transport=payments_transport()
             ),
         )
 
@@ -306,15 +322,42 @@ def _endpoint_check(url: str) -> CheckOperation:
     return endpoint_check(url, read_health, errors=(StorefrontClientError,))
 
 
+def _settlement_check(settings: BareMetalStorefrontSettings) -> CheckOperation:
+    def run() -> CheckResult:
+        # Imported here because the preflight reads the database: the other
+        # commands load none of the storefront's database modules.
+        from .settlement_preflight import settlement_preflight
+
+        return settlement_preflight(settings)
+
+    return run
+
+
+#: The path-valued settings ``check`` reads: the address books the settlement
+#: preflight reads, and, for the paid checks, the CA bundles the Payments and
+#: Mediation checks read.
+_ADDRESS_BOOKS = ("Settlement.alkahest.address_books.*",)
+_PAID_BUNDLES = (
+    "Settlement.arkhai_payments.ca_bundle_path",
+    "DisputeCredential.*.ca_bundle_path",
+)
+
+
+def _path_settings(source: Any, excluded: tuple[CheckName, ...]) -> list[tuple[str, str]]:
+    paid = not set(PAID_CHECKS) <= set(excluded)
+    return configured_path_settings(
+        source.as_dict(), _ADDRESS_BOOKS + (_PAID_BUNDLES if paid else ())
+    )
+
+
 def check_operations(
     settings: BareMetalStorefrontSettings, *, account: str | None, storefront_url_option: str | None
 ) -> dict[CheckName, CheckOperation]:
-    """The checks this storefront's ``check`` supplies. Its settlement preflight
-    is not among them: it reads the runtime's settlement composition over its
-    database, which ``check`` does not open."""
+    """The checks this storefront's ``check`` supplies."""
     return {
-        "payments": _payments_check(account),
+        "payments": _payments_check(settings, account),
         "mediation": _mediation_check(settings),
+        "settlement": _settlement_check(settings),
         "registry_write": _registry_write_check(settings),
         "endpoint": _endpoint_check(storefront_url(storefront_url_option, settings.base_url)),
     }
@@ -322,6 +365,18 @@ def check_operations(
 
 @app.command("check")
 def check_cmd(
+    config: Path = typer.Option(
+        ..., "--config", help="The storefront's public configuration (.toml or .json)."
+    ),
+    secrets_file: Path = typer.Option(
+        ..., "--secrets-file", help="The storefront's secret overlay (.toml)."
+    ),
+    credential_file: Path | None = typer.Option(
+        None,
+        "--credential-file",
+        help="The storefront's credential (default: the configuration's "
+        "[Identity] credential_file).",
+    ),
     account: str | None = typer.Option(
         None,
         "--account",
@@ -338,17 +393,21 @@ def check_cmd(
 ) -> None:
     """Check the storefront's readiness from its configuration, writing nothing.
 
-    Runs the Payments and Mediation access checks, the registry write-key check
-    of each [registry.auth] key and the endpoint's reachability, and prints one
-    JSON document with every check and no secret: a check this command does not
-    run, the settlement preflight among them, or that does not apply, is
-    not_run. The Payments and Mediation checks do not apply to a storefront
-    connected for introductions, or unconnected and taking no Arkhai payments; a
-    paid connection taking none fails them as configuration. The payout check
-    applies only to a paid connection. Exits 1 on any failed check, having
-    printed every one. Nothing is written: no file, listing or storefront state,
-    and at a registry only the replay record its admission keeps of the signed
-    check.
+    Reads the configuration `--config` and `--secrets-file` name, over the
+    packaged defaults and the environment as the storefront merges them, and
+    never the files under the configuration directory. Runs the Payments and
+    Mediation access checks, the settlement preflight, the registry write-key
+    check of each [registry.auth] key and the endpoint's reachability, and
+    prints one JSON document with every check and no secret: a check this
+    command does not run, or that does not apply, is not_run. The settlement
+    preflight also reads the storefront's database at `db_path`, read-only. The
+    Payments and Mediation checks do not apply to a storefront connected for
+    introductions, or unconnected and taking no Arkhai payments; a paid
+    connection taking none fails them as configuration. The payout check applies
+    only to a paid connection. Exits 1 on any failed check, having printed every
+    one, and 2, before any check, on an input it cannot read. Nothing is
+    written: no file, listing, database or storefront state, and at a registry
+    only the replay record its admission keeps of the signed check.
     """
     if account is not None:
         try:
@@ -356,13 +415,34 @@ def check_cmd(
         except ValidationError as exc:
             raise typer.BadParameter("not a payments account id", param_hint="--account") from exc
     try:
-        settings = load_storefront_settings()
-    except BareMetalConfigurationError as exc:
+        check_layer_files(config=config, secrets_file=secrets_file)
+        source = settings_source(StorefrontLayers(public=(config,), overlay=secrets_file))
+        if credential_file is not None:
+            source.set("identity.credential_file", str(credential_file))
+        settings = load_storefront_settings(source)
+        takes_payments = _takes_payments(settings.settlement.get("arkhai_payments"))
+        excluded = not_applicable_checks(
+            settings.storefrontconnection.installed, takes_payments=takes_payments
+        )
+        credential = settings.identity.credential_file
+        check_connection_inputs(
+            config=config,
+            secrets_file=secrets_file,
+            credential=None if not credential else Path(credential),
+            path_settings=_path_settings(source, excluded),
+            read_only=True,
+        )
+    except (ConnectionInputError, BareMetalConfigurationError) as exc:
         raise typer.BadParameter(str(exc)) from exc
+    except (ValueError, DynaconfFormatError, DynaconfParseError) as exc:
+        # Another refusal's text may quote a value.
+        raise typer.BadParameter(
+            "the configuration `--config` and `--secrets-file` name cannot be read"
+        ) from exc
     run = run_storefront_checks(
         check_operations(settings, account=account, storefront_url_option=storefront_url_option),
         installed=settings.storefrontconnection.installed,
-        takes_payments=_takes_payments(settings.settlement.get("arkhai_payments")),
+        takes_payments=takes_payments,
     )
     typer.echo(json.dumps(run.document(), indent=2))
     if run.failed:

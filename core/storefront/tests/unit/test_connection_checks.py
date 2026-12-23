@@ -11,6 +11,7 @@ registry client's own errors and an injected transport.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -37,6 +38,7 @@ from core_storefront.connection.checks import (
     not_applicable_checks,
     run_checks,
     run_storefront_checks,
+    settlement_result,
 )
 from core_storefront.connection.endpoint import endpoint_check
 from core_storefront.connection.registry_write import (
@@ -552,3 +554,32 @@ def test_an_answer_stating_no_granted_write_key_does_not_pass(body):
 
     assert (entry.status, entry.code, entry.definitive) == ("failed", SERVICE_ERROR, False)
     assert REGISTRY in entry.action
+
+
+@pytest.mark.parametrize(
+    "statuses, outcome",
+    [
+        ([], ("not_run", "not_applicable")),
+        ([("contact", False, False, ())], ("not_run", "not_applicable")),
+        ([("contact", True, True, ()), ("alkahest", False, False, ())], ("ok", "ok")),
+        ([("contact", True, True, ()), ("alkahest", True, False, ("alkahest.chain_missing",))],
+         ("failed", "not_ready")),
+    ],
+    ids=["none", "none-enabled", "every-enabled-ready", "one-unready"],
+)
+def test_the_settlement_preflight_judges_the_enabled_mechanisms(statuses, outcome) -> None:
+    result = settlement_result(
+        [
+            SimpleNamespace(
+                mechanism=mechanism, enabled=enabled, ready=ready,
+                blockers=[SimpleNamespace(code=code) for code in codes],
+            )
+            for mechanism, enabled, ready, codes in statuses
+        ],
+        inspect="storefront status",
+    )
+
+    assert (result.status, result.code) == outcome
+    if result.status == "failed":
+        assert "alkahest (alkahest.chain_missing)" in result.action
+        assert "storefront status" in result.action

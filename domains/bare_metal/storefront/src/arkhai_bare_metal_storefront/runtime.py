@@ -22,15 +22,11 @@ from core_storefront.identity_config import AdministratorTrust
 from core_storefront.service_peers import ServicePeerTrust, seed_service_peers
 from core_storefront.stage_log import stage_event
 from market_alkahest import (
-    ALKAHEST_CONFIG_KEY,
     AlkahestChainProbe,
     JsonRpcCall,
     ProbedChain,
-    ReleaseModelError,
-    alkahest_address_book,
     create_alkahest_registration,
     json_rpc_call,
-    wallet_account_address,
 )
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, payments_livemode
 from market_capacity_publication import (
@@ -100,6 +96,7 @@ from .pool_overrides import (
 )
 from .publication_service import BareMetalRegistryConfiguration
 from .settlement import build_bare_metal_settlement_plan
+from .settlement_inputs import seller_readiness_resources, settlement_inputs
 from .settlement_composition import (
     ALKAHEST_MECHANISM,
     BareMetalStorefrontSettlementComposition,
@@ -841,12 +838,6 @@ def _alkahest_client_policy(
     )
 
 
-def _alkahest_release_models(domain: MarketDomainContract) -> frozenset[str]:
-    """The release models the domain's Alkahest seller entry delivers."""
-    stage = domain.settlement.seller_stages.get(ALKAHEST_MECHANISM)
-    return frozenset(getattr(stage, "release_models", ()) or ())
-
-
 def seed_service_peer_trust(
     runtime: BareMetalStorefrontRuntime,
 ) -> tuple[InactiveConfiguredPrincipal, ...]:
@@ -921,42 +912,12 @@ def build_runtime_from_configuration(
             f"[Identity] credential_file holding its credential: {exc}",
         ) from exc
     settlement_config = active.settlement
-    try:
-        section_check = BareMetalStorefrontSettlementComposition.from_raw_config(
-            settlement_config,
-            resources={"marketplace_signer": signer, "claimant_principal": principal},
-        )
-    except ReleaseModelError as exc:
-        # A section selecting contradictory release models is incoherent: the
-        # refusal names the models rather than calling the section malformed.
-        raise RuntimeError(str(exc)) from exc
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("[Settlement] must be strict shared settlement config") from exc
-    # A configured Alkahest section, enabled or not, owns the obligations
-    # accepted under it. One that lacks its chains or key, or whose address
-    # names another account than its key, cannot settle, which Alkahest
-    # readiness reports by name while the storefront's other mechanisms run;
-    # with no section, those inputs would be a second, stale statement of what
-    # the settlement root says, which is incoherent.
-    alkahest_configured = section_check.configures(ALKAHEST_MECHANISM)
-    private_key = active.wallet.private_key.strip()
-    # An omitted address is the account the key signs as.
-    seller_evm_address = wallet_account_address(
-        {"address": active.wallet.address, "private_key": private_key}
-    )
-    supplied = {
-        "[Wallet].address": bool(active.wallet.address.strip()),
-        "[Chains]": bool(active.chains),
-        "[Wallet].private_key": bool(private_key),
-    }
-    if alkahest_configured:
-        alkahest_section = section_check.config.mechanism_config(ALKAHEST_CONFIG_KEY)
-        # Each chain's book, resolved once through the Alkahest kit and handed
-        # to everything that reads one: client construction, the probe,
-        # negotiation's plans, and escrow verification.
-        chain_config_paths = {
-            name: alkahest_address_book(alkahest_section, name) for name in active.chains
-        }
+    inputs = settlement_inputs(active, signer=signer, principal=principal)
+    private_key = inputs.private_key
+    seller_evm_address = inputs.seller_evm_address
+    chain_config_paths = inputs.chain_config_paths
+    alkahest_section = inputs.alkahest_section
+    if alkahest_section is not None:
         # The map starts empty and the probe owns it: its first step constructs
         # each chain's client, bounded, since a websocket client connects while
         # it is built and composition must not wait on a chain. The composition
@@ -983,13 +944,7 @@ def build_runtime_from_configuration(
             json_rpc=chain_json_rpc,
         )
     else:
-        stale = [name for name, present in supplied.items() if present]
-        if stale:
-            raise RuntimeError(
-                "Alkahest inputs are set but the settlement configuration has no "
-                "Alkahest section: " + ", ".join(stale)
-            )
-        chain_clients, chain_config_paths = {}, {}
+        chain_clients = {}
         chain_probe = None
     settlement_composition = BareMetalStorefrontSettlementComposition.from_raw_config(
         settlement_config,
@@ -1001,20 +956,11 @@ def build_runtime_from_configuration(
             site_id, pool_id,
         ),
         resources={
-            "marketplace_signer": signer,
-            "claimant_principal": principal,
-            # Bare metal signs its settlement transactions with this key, so
-            # readiness reports a missing key or chain; the composition's
-            # resources are never part of its repr.
-            "wallet": {"address": seller_evm_address, "private_key": private_key},
-            "signs_transactions": True,
-            "deliverable_release_models": _alkahest_release_models(selected_domain),
+            **seller_readiness_resources(
+                active, inputs, signer=signer, principal=principal, domain=selected_domain,
+            ),
             "clients": chain_clients,
             **({"chain_probe": chain_probe} if chain_probe is not None else {}),
-            "chains": {
-                name: chain.model_dump(exclude_none=True)
-                for name, chain in active.chains.items()
-            },
         },
     )
     try:

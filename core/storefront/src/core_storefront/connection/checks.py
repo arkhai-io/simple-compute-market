@@ -328,6 +328,42 @@ def access_result(name: CheckName, outcome: AccessOutcome) -> CheckResult:
     return CheckResult.failed(name, code, f"{detail}: {remedy}")
 
 
+class MechanismStatus(Protocol):
+    """One settlement mechanism's readiness, as the settlement runtime reports it."""
+
+    @property
+    def mechanism(self) -> str: ...
+
+    @property
+    def enabled(self) -> bool: ...
+
+    @property
+    def ready(self) -> bool: ...
+
+    @property
+    def blockers(self) -> Sequence[Any]: ...
+
+
+def settlement_result(statuses: Sequence[MechanismStatus], *, inspect: str) -> CheckResult:
+    """The settlement preflight's statuses as the ``settlement`` check: ``ok``
+    with every enabled mechanism ready. ``inspect`` names the command that shows
+    each blocker."""
+
+    enabled = [status for status in statuses if status.enabled]
+    if not enabled:
+        return CheckResult.not_run("settlement", NOT_APPLICABLE)
+    unready = [status for status in enabled if not status.ready]
+    if unready:
+        named = "; ".join(
+            f"{status.mechanism} ({', '.join(blocker.code for blocker in status.blockers) or 'unready'})"
+            for status in unready
+        )
+        return CheckResult.failed(
+            "settlement", NOT_READY, f"not ready: {named}: run `{inspect}` for each blocker"
+        )
+    return CheckResult.ok("settlement")
+
+
 def combined_result(name: CheckName, results: Sequence[CheckResult]) -> CheckResult:
     """One check run against several targets as one result: the first failure,
     else the first that was not run, else ``ok``. With no target at all, the
@@ -366,10 +402,12 @@ __all__ = [
     "CheckResult",
     "CheckRun",
     "CheckStatus",
+    "MechanismStatus",
     "RegistryCheck",
     "access_result",
     "combined_result",
     "not_applicable_checks",
     "run_checks",
     "run_storefront_checks",
+    "settlement_result",
 ]

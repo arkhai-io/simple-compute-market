@@ -265,7 +265,7 @@ requires-dist = [
     { name = "arkhai-kit-capacity-publication", specifier = "==0.14.2" },
     { name = "arkhai-kit-config", specifier = ">=0.7.0" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.6.3" },
-    { name = "arkhai-kit-contact-exchange-storefront", specifier = "==0.1.0" },
+    { name = "arkhai-kit-contact-exchange-storefront", specifier = "==0.2.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.6.0" },
     { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },
@@ -618,7 +618,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-contact-exchange-storefront"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -633,7 +633,7 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange_storefront-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange_storefront-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
