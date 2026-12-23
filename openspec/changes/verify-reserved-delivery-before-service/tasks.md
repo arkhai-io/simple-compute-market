@@ -1044,25 +1044,55 @@ Delivers #378's correction with its reproduction (D7; `settlement-servicing`,
 "Bare-metal settlement reads the signed duration from the Agreement"). Touches
 `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/settlement_service.py`.
 
-- [ ] 9.1 First add the exact signed-duration reproduction as a failing test (application
+- [x] 9.1 First add the exact signed-duration reproduction as a failing test (application
       integration through the bare-metal storefront's typed client). It takes an
       on-demand option whose authored `duration_seconds` was omitted, signed with the
       resolved 86400 seconds and approved. Settlement requested without
       `duration_seconds` is refused today with a 409 duration mismatch, leaving no
       delivery commitment. Record the failure in the section's notes.
-- [ ] 9.2 Make settlement take the paid duration from the Agreement's agreed top-level
+
+      Note: application integration, `test_rate_delivery.py`,
+      `test_a_deal_signed_without_a_duration_settles_for_the_agreed_one`; its world
+      states the pools' relative lease bound as 86400 s. Before the source change the
+      bare-metal storefront suite had that one failure (815 passed): the settle call
+      answered 409, "accepted physical terms differ from the Agreement". The refusal is
+      in `physical_terms`, ahead of the receipt check, so nothing is committed.
+- [x] 9.2 Make settlement take the paid duration from the Agreement's agreed top-level
       projection rather than comparing the message's absent `duration_seconds` with the
       resolved horizon. Keep the signed terms unchanged. Verify: 9.1's test passes,
       settlement proceeds with 86400 seconds, an exact retry adopts the same
       commitment, and a message whose stated duration differs from the Agreement's is
       still refused.
-- [ ] 9.3 Verification point: the reproduction and the bare-metal settlement tests pass.
+
+      Note: `physical_terms` holds the recorded terms to the Agreement's
+      `duration_seconds` and compares the signed message's duration only when it states
+      one. 9.1's test settles twice: the Agreement bytes are unchanged, the commit runs
+      86400 s, the retry reserves nothing more and provisioning begins once. A differing
+      stated duration cannot be negotiated through the application, so it is a unit
+      test, `tests/unit/test_settlement_terms.py` (doubles through the service's
+      constructor): omitted and equal durations pass, another is refused. Bare-metal
+      storefront suite: 819 passed. `run test-before --at ef6b8e4c` (the section's
+      starting commit; the integration test with its helper `recurring_world.py`):
+      9.1's test fails with the 409, and the unit test's omitted case fails; its other
+      two cases hold before and after. Against the round's base the file fails for
+      reasons of earlier sections, which shows nothing about this one.
+- [x] 9.3 Verification point: the reproduction and the bare-metal settlement tests pass.
       The functional checks pass. The section's notes record that the full source and
       both repeat attempts are for independent verification before product acceptance,
       and that the historical live operation is reconciled outside this change (D7).
       End-to-end: `e2e_bare_metal_recurring_purchase` settles a bare-metal on-demand
       deal but does not omit the duration; the focused test owns the reproduction, and
       no scenario is owed.
+
+      Note: pre-commit on this tree: `after-functional-change` and `validate-local`
+      passed (`dist-clean`, `check-packaging`, every suite). Its `check-repository` failed
+      one of 8 checks, citations, on the launcher defect recorded in the change index
+      (`scripts/check_citations.py: 1: Syntax error`); `make check-repository` run
+      separately with `CHANGE_WORKFLOW_PYTHON` set passed all 8.
+      #378's full source and both repeated attempts remain for independent verification
+      before product acceptance. The historical live operation is reconciled outside
+      this change (D7). End-to-end: as above, confirmed; no scenario is owed. No
+      validation owed.
 
 ## 10. The paid-term rule is explicit in the signed terms
 

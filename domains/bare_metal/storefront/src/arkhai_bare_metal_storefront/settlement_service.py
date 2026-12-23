@@ -182,8 +182,12 @@ class BareMetalSettlementService:
             )
         agreement = Agreement.model_validate_json(thread["agreement_bytes"])
         message = self.db._market_domain.codecs.message(agreement.provision_terms)
+        # The paid duration is the Agreement's. Its signed message states none
+        # when the seller resolved the horizon from the listing's bound, and may
+        # not state a different one.
         if (
-            message.duration_seconds != terms.duration_seconds
+            agreement.duration_seconds != terms.duration_seconds
+            or message.duration_seconds not in (None, agreement.duration_seconds)
             or message.access_method != terms.access_method
             or message.ssh_public_key != terms.ssh_public_key
             or message.access_ref != terms.access_ref

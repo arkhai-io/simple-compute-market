@@ -17,6 +17,7 @@ from datetime import datetime
 
 from market_arkhai_payments import PaymentSettlementData
 from market_arkhai_payments.fixtures import FakePaymentsClient
+from market_core.schemas import Agreement
 from market_deal_lifecycle.delivery import DeliveryAuthorization
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from market_deal_servicing import DeliveryRecord, EndSession
@@ -28,8 +29,14 @@ from recurring_world import MECHANISM, PAYMENTS_SERVICE, recurring_world
 PAYER = "11111111-1111-4111-8111-111111111111"
 
 
-async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
-    """Publish, then negotiate the on-demand option to acceptance through the buyer's typed client."""
+async def accepted_recurring_deal(
+    world, *, duration_seconds: int | None = 3600
+) -> tuple[str, PaymentSettlementData]:
+    """Publish, then negotiate the on-demand option to acceptance through the buyer's typed client.
+
+    With ``duration_seconds`` ``None`` the buyer's signed provision terms state
+    no duration, and the seller resolves the Agreement's from the listing's bound.
+    """
     report = await world.publish()
     (listing_id,) = [item["listing_id"] for item in report["actions"] if item["action"] == "publish"]
     options = (await world.admin.get_listing(listing_id)).extra["settlement_options"]
@@ -43,7 +50,8 @@ async def accepted_recurring_deal(world) -> tuple[str, PaymentSettlementData]:
         # One period at the clause's 2.5 an hour, in base units.
         initial_amount=625_000,
         provision_terms={"kind": "bare_metal.v2", "version": 1, "payload": {
-            "duration_seconds": 3600, "ssh_public_key": "ssh-ed25519 fixture", "access_method": "ssh",
+            **({} if duration_seconds is None else {"duration_seconds": duration_seconds}),
+            "ssh_public_key": "ssh-ed25519 fixture", "access_method": "ssh",
         }},
         settlement_selection={
             "option_id": on_demand["option_id"],
@@ -109,6 +117,37 @@ async def test_a_settled_recurring_deal_is_activated_then_billed_and_made_availa
     assert (activated["record_ref"], activated["activated_at"]) == (reservation, activated_at)
     assert payments.count("submit_event") == 1
     assert [part.started is not None for part in snapshot.parts] == [True]
+
+
+async def test_a_deal_signed_without_a_duration_settles_for_the_agreed_one(tmp_path):
+    payments = FakePaymentsClient(signer=PAYMENTS_SERVICE)
+    async with recurring_world(tmp_path, payments=payments, max_duration_seconds=86400) as world:
+        negotiation_id, data = await accepted_recurring_deal(world, duration_seconds=None)
+        thread = await world.db.load_negotiation_thread_row(negotiation_id=negotiation_id)
+        signed_bytes = thread["agreement_bytes"]
+        signed = Agreement.model_validate_json(signed_bytes)
+        assert signed.duration_seconds == 86400
+        assert signed.provision_terms["payload"].get("duration_seconds") is None
+        approve(payments, data)
+
+        first = await world.buyer.settle_agreement(negotiation_id)
+        reservations = len(world.capacity.reserve_calls)
+        retried = await world.buyer.settle_agreement(negotiation_id)
+
+        after = await world.db.load_negotiation_thread_row(negotiation_id=negotiation_id)
+        capacity, provisioning = world.capacity, world.provisioning
+
+    assert not first.pending and not retried.pending
+    assert after["agreement_bytes"] == signed_bytes
+    # One delivery commitment, adopted by the retry, for the agreed day.
+    assert len(capacity.reserve_calls) == reservations == 1
+    assert len(provisioning.begin_calls) == 1
+    lease_start, lease_end = (
+        datetime.fromisoformat(capacity.commit_calls[0][name].replace("Z", "+00:00"))
+        for name in ("lease_start_utc", "lease_end_utc")
+    )
+    assert (lease_end - lease_start).total_seconds() == 86400
+    assert {call["capacity_reservation_id"] for call in capacity.commit_calls} == {"reservation-a"}
 
 
 async def settled_undelivered_deal(tmp_path, payments) -> tuple[str, PaymentSettlementData, DeliveryRecord]:

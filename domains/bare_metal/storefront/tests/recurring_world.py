@@ -238,6 +238,7 @@ async def recurring_world(
     registry_recommendations: bool = False,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
+    max_duration_seconds: int = MAX_DURATION_SECONDS,
 ) -> AsyncIterator[RecurringWorld]:
     """The running bare-metal app over one bounded pool, publishing the configured
     Alkahest clause beside the three payment clauses of ``payment_clauses``.
@@ -267,7 +268,9 @@ async def recurring_world(
     from the world's registry double. ``unconfirmed_funding_seconds`` is the
     bound every pool's policy tags state, a number or ``none``; ``None`` states
     nothing. The storefront reads a deal's bound from its site projection
-    state, as its runtime wires it. A settled deal is
+    state, as its runtime wires it. ``max_duration_seconds`` is every pool's
+    relative lease bound, which the seller resolves as the horizon of a recurring
+    deal whose buyer states no duration. A settled deal is
     delivered through the real delivery path: the world's site places,
     commits and activates its reservation, and provisioning reports its
     fulfillment active, so billing starts at the payments engine and the deal
@@ -279,7 +282,7 @@ async def recurring_world(
         row = pool(pool_id, member(f"r{index}", pool_id), policy_tags={
             "capacity_bounds": {
                 "bare_metal": {
-                    "max_duration_seconds": MAX_DURATION_SECONDS,
+                    "max_duration_seconds": max_duration_seconds,
                     "available_until_utc": AVAILABLE_UNTIL,
                 },
             },
