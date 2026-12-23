@@ -806,8 +806,12 @@ agree, so each use rests on two pieces of evidence, neither of them on the wire:
   `validUntil` are one fixed signed pair, so `P` bounds both ends for the whole signed lifetime,
   and nothing the signer's running clock does later alters them; the service never asks the
   signer for its clock. The evidence's period must cover that lifetime. Payments owns the bound
-  and its evidence. `P` is configuration that names its qualification. It has no default, and its
-  absence is not zero.
+  and its evidence. Payments states both endpoints rounded down, so `P` bounds the signed,
+  rounded value and includes what rounding drops. `P` is configuration that names its
+  qualification and the operator's activation record for that environment; a changed
+  qualification, activation or bound is another qualification. It has no default, and its absence,
+  a missing or withdrawn activation included, is not zero. A withdrawn activation is never
+  configured again.
 
 The answer is used only where all of these hold, on the exact signed values, with nothing rounded
 and no leeway:
@@ -867,36 +871,48 @@ service may then wait on that same answer, inside the same request:
 
 **A later negative is not undone.** Two requests may hold answers at once, and a `ready` read
 earlier can be the one that finishes waiting. A negative answer is one whose Payments signature
-verifies for exactly that payee and environment and which states anything but `ready`. For each
-payee and environment the service durably keeps three values from negative answers:
+verifies for exactly that payee and environment, over `readAt` and `validUntil`, and which states
+anything but `ready`. For each payee and environment the service durably keeps one record from
+negative answers:
 
-- **the upper bound:** the greatest `readAt + P`, each by the reviewed bound that covered that
-  answer when it was seen;
-- **the uncovered instant:** the greatest `readAt` of a negative that no reviewed bound covered
-  when it was seen;
-- **the greatest `readAt`** of any negative.
+- **the upper bound:** an instant no capture of a recorded negative is later than, as far as the
+  record is certified;
+- **the unjudged mark:** set by a negative that no reviewed bound covered when it was recorded;
+- **the greatest `readAt`** of any negative;
+- **the certifying qualification:** the one under which the upper bound was last certified.
 
 A negative is recorded before its request is answered, whether or not it is proven current, and
 with or without clock evidence. One judged to contradict the bound records nothing; one that
-cannot be judged is recorded. The values only rise. A `ready` answer is used only where no
-uncovered instant stands and its own `readAt` less its covering bound is strictly after the upper
-bound; otherwise it is answered `503 storefront_connection_unavailable`. The values are read in
-the final judgement, after any wait. No answer is kept or served from them.
+cannot be judged is recorded. It is covered only where, on widths taken after it was received,
+the qualification's period holds from its `readAt` through `latest`: it then raises the upper
+bound to at least `readAt + P`, and a record it creates takes that qualification as certifying;
+no recording changes an existing record's certification. Any other sets the unjudged mark. Every recording advances the record's revision, one that
+changes no value included. The upper bound and the greatest `readAt` never fall.
 
-**What clears an uncovered instant** is proof that every outstanding uncovered negative it stands
-for is covered. Only their greatest is kept, so coverage of that one, or of any later answer,
-proves nothing about an earlier one where coverage has gaps or bounds differ. The reviewed
-qualification must cover, with no gap, every read instant from the first answer the publication
-admits through the uncovered instant; the greatest bound it states anywhere in that range raises
-the upper bound to at least the uncovered instant plus it, and only then is the instant cleared.
-Where that cannot be established, `ready` stays closed. No scan of past answers and no wire member
-serves this unless separately reviewed.
+A `ready` answer is used only where no record stands for its payee and environment, or the
+record has no unjudged mark, its certifying qualification is the configured one, and the
+answer's `readAt` less `P` is strictly after the upper bound; otherwise it is answered
+`503 storefront_connection_unavailable`, with no wait, since no wait moves `readAt`. The record
+is read in the final judgement, after any wait. No answer is kept or served from it.
 
-**A corrected or withdrawn qualification lowers and clears nothing.** A corrected bound raises
-the upper bound to at least the greatest negative `readAt` plus it, and never reduces it. A
-withdrawn one reopens the review gate (D16): paid readiness is composed again only under a
-reviewed replacement proven, in the same way, to cover every negative through the greatest
-`readAt`, raising the upper bound before any `ready` is used.
+**Certification is causal, and needs no history.** A recorded negative was captured before it was
+received, so before any instant observed after the record that holds it was read, however slow
+the signer's clock was. Where the final judgement of a `ready` answer finds the unjudged mark, or
+a certifying qualification other than the configured one, the service reads the record, then
+takes a fresh reading and widths, and writes, only if the revision is unchanged: the upper bound
+raised to the greatest of itself, that `latest` and the greatest `readAt + P`; the mark cleared;
+and the configured qualification as certifying. A negative recorded meanwhile changes the
+revision, so the write fails and the service reads and samples again within the request's
+deadline; a sample taken before the read is never used. Without widths and a composed
+qualification nothing is written. The answer that prompted it is not used: passing would need a
+`readAt` after `latest + P`, which contradicts the bound. A later call, with an answer captured
+late enough, can pass.
+
+**A corrected or withdrawn qualification lowers nothing.** A corrected bound, or a replacement
+after a withdrawal, is another qualification, so every record is certified afresh before a
+`ready` is used under it, those whose negatives were covered before included. A withdrawal also
+reopens the review gate (D16): paid readiness is composed again only under a reviewed
+replacement.
 
 **When this can work.** Let `w` be `latest - earliest` at its widest in the request, `V` the signed
 lifetime `validUntil - readAt`, and `B` the time from Payments' read to the last instant at which
@@ -935,7 +951,10 @@ request could not be verified here. The Payments gate (D6) is not met without it
 are, what `P` bounds and on what evidence, the two comparisons, the immediate refusal of
 `readAt > latest + P`, a wait only on the original answer, that a `ready` answer's `readAt` is
 fixed before its evidence read and any other answer's after its last evidence read, without which
-two `readAt`s order no evidence, and how an incompatible change is made
+two `readAt`s order no evidence, that every verdict, `ready` or not, is signed with both
+endpoints, each rounded down, that an error without them is no verdict, that each environment's
+use needs the operator's activation record, withdrawn for a change that affects the evidence or
+for a rollback, and how an incompatible change is made
 unverifiable here: a new version identifier that this verifier refuses, as it refuses any form it
 does not know. Until then none of this is a promise by Payments; it is what this design requires.
 
@@ -968,7 +987,11 @@ which would keep the same age bound under an accurate `P` and need no wait, but 
 answer whose `readAt` is not yet provably past; an interval read from a second source under a
 declared exception to the one-source rule, which carries a second notion of the present;
 waiting on a `readAt` past `latest + P`, which the qualification says cannot be; keeping an answer for the next request, a cache
-that spends a lifetime its reader cannot see; asking again until an answer passes, since each new
+that spends a lifetime its reader cannot see; clearing an unjudged negative on a qualification's
+past coverage, which would have to start at an instant no publication states, or, run only from
+the least to the greatest unjudged `readAt`, misses a capture by a slow clock after that range;
+discarding or resetting a recorded negative, or filtering it on the unqualified local reading,
+either of which can lose a real one; asking again until an answer passes, since each new
 one starts as short; new wire members for either party's uncertainty, since a signer's word about
 its own clock is not independent evidence; and answering an outage
 as a signed `error`, which presents silence as Payments' verdict and
@@ -985,8 +1008,10 @@ The meaning of `P`, the contradiction refusal, the later-negative order and the 
 terms were settled at design review 55's triage, by the owner's answer under existing delegated
 technical authority. Design review 59's triage, by the owner's answer under the same delegation,
 replaced that triage's declared time exception with widths about the one source's reading, set
-the three values the later-negative order keeps and what clears or never lowers them, and added
-the anchoring of each `readAt` to the publication's terms.
+three kept values and what clears or never lowers them, and added the anchoring of each `readAt`
+to the publication's terms. Design review 63's triage, by the owner's answer under the same
+delegation, replaced coverage of past read instants with causal certification, and required
+signed endpoints of every verdict.
 
 ### D4 — Registry keys are minted through a narrowly scoped, signed issuer principal
 
@@ -1521,8 +1546,10 @@ Provisional, for planning and review to confirm:
   or lapsed after completion, a payout answer refused as stale, each kind of missing, stale,
   stepped or contradictory clock evidence, a generation mismatch and an injected or mixed
   source closing payout status and nothing else, a negative recorded without clock evidence, an
-  uncovered negative keeping `ready` closed until its whole range is covered, a corrected bound
-  lowering nothing, a fast answer
+  unjudged negative and a replaced qualification each certified on a sample taken after the
+  record was read, the prompting `ready` refused and a later one admitted, a negative recorded
+  during certification kept on both engines, a corrected bound lowering nothing, an error without
+  signed endpoints recording nothing, a fast answer
   admitted after a bounded wait on fresh evidence, a wait refused where the deadline or
   `validUntil` would pass first, evidence lost or a connection ended during a wait refusing the
   answer, no answer used by a second request, a connection already ended here keeping its end
@@ -1809,8 +1836,13 @@ A technical disposition under the owner's standing delegation, not a new owner q
 - The change cannot close until the clock evidence is qualified and Payments' bound reviewed; if
   no tool qualifies it returns to design. Introductions are not held by either in deployment
   (D16).
-- A negative no reviewed bound covered keeps that payee's `ready` closed until coverage of its
-  whole range is proven, which may never happen (D3).
+- After a negative no reviewed bound covered, or under a new qualification, a payee's `ready`
+  returns only on a later call, once certified and captured late enough; with no widths or no
+  composed qualification it stays closed (D3).
+- A signed `readAt` far in the future, recorded because no evidence could judge it, keeps that
+  payee's `ready` closed until real time passes it; nothing resets it (D3).
+- An error without valid signed endpoints is no verdict: it fails its own request and records
+  nothing, so a `ready` read before it can still be used within its validity (D3).
 - After a negative answer, `ready` returns only once a capture is proven later, at least the two
   bounds apart (D3).
 - A held payout request occupies the service for up to its deadline (D3).
