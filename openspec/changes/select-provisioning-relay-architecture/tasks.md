@@ -1037,7 +1037,7 @@ Delivers the ARM64 real-frp gate job and the real-archive check (D5, D6, D11;
 `.github/workflows/tests.yml`, `iac/` (a network-only test and its target) and the
 root `Makefile`.
 
-- [ ] 7.1 Add `iac/tests/real/test_frp_real_archives.py`, excluded from the default
+- [x] 7.1 Add `iac/tests/real/test_frp_real_archives.py`, excluded from the default
   suite, and targets `test-real-archives` in `iac/Makefile` and
   `test-provisioning-iac-real-archives` in the root `Makefile`: fetch both pinned
   archives, verify each against its digest before extracting, check each extracted
@@ -1045,23 +1045,54 @@ root `Makefile`.
   binary's ELF machine field (x86-64 for `linux_amd64`, AArch64 for `linux_arm64`);
   fail when it cannot fetch rather than skip. Verify by running the target where the
   network is available. (D1, D11.)
-- [ ] 7.2 In `.github/workflows/tests.yml`, add the job `frp · real-frp gate (ARM64)`
+- [x] 7.2 In `.github/workflows/tests.yml`, add the job `frp · real-frp gate (ARM64)`
   on `ubuntu-24.04-arm`, the same steps as `frp-grant-admission-gate`, and run
   `make test-provisioning-iac-real-archives` in the existing gate job. Verify the
   workflow parses (`make check-repository`).
   (D5, D11.)
-- [ ] 7.3 Confirm frpc 0.61.1's `loginFailExit` default against the real-frp gate:
+- [x] 7.3 Confirm frpc 0.61.1's `loginFailExit` default against the real-frp gate:
   add a real-frp test in `tools/frp-grant-admission/tests/frp/` showing an `frpc`
   with no `loginFailExit` setting exiting when its server refuses the login, and
   record the result in `design.md`'s D4. Verify: `make test-frp-grant-admission-frp`
   where the network is available. (D4.)
-- [ ] 7.4 Verify the section: `make -C tools/frp-grant-admission test`, `make
+- [x] 7.4 Verify the section: `make -C tools/frp-grant-admission test`, `make
   test-provisioning-iac`, `make test-frp-grant-admission-frp` and `make
   test-provisioning-iac-real-archives` (network), and `change-workflow run
   pre-commit select-provisioning-relay-architecture` pass. External-process
   integration (real frp) and the real-archive check.
   End-to-end: none exercises it.
   Owed by validation (ci tests.yml): the jobs `frp · real-frp gate` and `frp · real-frp gate (ARM64)` pass, the ARM64 job's log showing the `linux_arm64` archive fetched and verified and the real-frp tests run, not skipped, and the gate job's log showing the real-archive check passing for both platforms.
+
+Section 7 notes.
+
+- 7.1: `iac/tests/real/test_frp_real_archives.py`, a real-archive check against the
+  published release: it ran and passed for `linux_amd64` and `linux_arm64`. With the
+  network refused (an unreachable proxy) it failed rather than skipped. The default
+  `iac` target passes `--ignore=tests/real`; a bare `pytest` there would collect it.
+  `iac/README.md` names the new target, ahead of 8.1.
+- 7.2: the ARM64 job repeats the gate job's steps, both frp targets; the real-archive
+  step runs in the AMD64 job, also when an earlier step fails.
+  `scripts/tests/test_tests_workflow.py`: 3 passed. No ARM64 runner is available
+  here, so the job has not run.
+- 7.3: `test_frpc_exits_by_default_when_its_server_refuses_the_login`
+  (external-process integration): frpc 0.61.1 with no `loginFailExit` exits when
+  real frps refuses its token. Recorded in D4 with the reason it is tested.
+- 7.4: `make test-frp-grant-admission-frp` (external-process integration): 16
+  passed. `make -C tools/frp-grant-admission test`: 203 passed, 16 skipped. `make
+  test-provisioning-iac`: 55 passed, 74 skipped (no local Ansible). `make
+  test-provisioning-iac-real-archives`: passed. `change-workflow run pre-commit ...
+  --base dev`: `after-functional-change`, `pre-commit-functional` and
+  `check-repository`'s checks passed; the run recorded a failure on its one
+  remaining command, OpenSpec strict validation, which `bunx` could not start on its
+  read-only cache, as in section 6. The same pinned 1.14.0 CLI, run from that cache,
+  reported the change valid under `--strict`.
+
+End-to-end: none exercises this section. The `Owed by validation:` line of 7.4
+stands as written.
+
+Section 7 handoff: `tools/README.md` still says the one gate job runs the frp
+targets; 8.6 changes it. The real frps runs are AMD64 only until the ARM64 job has
+run; ARM64 relays stay refused either way.
 
 ## 8. Document what preparation does and proves
 

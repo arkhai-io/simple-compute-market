@@ -365,8 +365,13 @@ reload.
 **What preparation proves.** Routine preparation's readiness evidence is the binary
 matching its pin, the stability read, the authenticated status answering, and for
 frps the loopback check. With frpc's `loginFailExit` at its default, true, a client
-that stays up has logged in to the relay; implementation confirms the default
-against the real-frp gate. Preparation proves no proxy registration, admission or
+that stays up has logged in to the relay. The real-frp gate confirms the default:
+`frpc` 0.61.1 with no `loginFailExit` setting, whose login real `frps` refuses,
+exits non-zero reporting that the login failed
+(`test_frpc_exits_by_default_when_its_server_refuses_the_login`). The
+default is tested rather than cited from frp's documentation because preparation's
+readiness rests on what the pinned release does, so a move of the pin runs it
+again. Preparation proves no proxy registration, admission or
 data path. It never enables a host: where its evidence cannot establish readiness the
 host stays disabled, and the operator enables it explicitly only after the approved
 controlled provisioning journey. Routine preparation adds no probe proxy; a

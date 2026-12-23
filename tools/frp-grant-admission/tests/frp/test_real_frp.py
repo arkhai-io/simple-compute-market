@@ -22,12 +22,16 @@ import pytest
 
 from tests.frp.stack import (
     RETRY_WAIT_SECONDS,
+    WAIT_SECONDS,
     FrpStack,
     Proxy,
     connect,
     exchange,
     grant,
     round_trip,
+    start_process,
+    stop,
+    wait_until,
 )
 from tests.rfc8032 import TEST_1, TEST_2
 
@@ -224,3 +228,25 @@ def test_an_frpc_reload_adding_a_proxy_causes_exactly_one_decision(frp_stack: Fr
     after = frp_stack.decisions()[before:]
     assert [(line["event"], line["proxy"]) for line in after] == [("admit", "second")]
     assert exchange(second_port, PAYLOAD) == PAYLOAD
+
+
+def test_frpc_exits_by_default_when_its_server_refuses_the_login(frp_stack: FrpStack) -> None:
+    # frpc's `loginFailExit` is left unset: by default a client that stays up has
+    # logged in to its server.
+    path = frp_stack.directory / "frpc-refused.toml"
+    path.write_text(
+        f'serverAddr = "127.0.0.1"\nserverPort = {frp_stack.ports.frps}\n'
+        'auth.token = "not-the-servers-token"\n'
+    )
+    process, output = start_process(
+        [str(frp_stack.binaries.frpc), "-c", str(path)], frp_stack.directory
+    )
+    try:
+        assert process.wait(WAIT_SECONDS) != 0
+        wait_until(
+            lambda: "login to the server failed" in output.text,
+            WAIT_SECONDS,
+            lambda: f"no refused login in frpc's output:\n{output.text}",
+        )
+    finally:
+        stop(process)

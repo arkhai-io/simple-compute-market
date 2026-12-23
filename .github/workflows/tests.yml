@@ -136,10 +136,32 @@ jobs:
 
   # The frps admission plugin's gate, which needs the network: real frps and frpc,
   # fetched and verified against the tool's pins, and its unit tests with each runtime
-  # dependency at its declared floor. Both fail rather than skip.
+  # dependency at its declared floor. It runs on each architecture the pins name, and
+  # fails rather than skips.
   frp-grant-admission-gate:
     name: frp · real-frp gate
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the repository's declared Python version
+        run: echo "UV_PYTHON=$(cat .python-version)" >> "$GITHUB_ENV"
+      - uses: astral-sh/setup-uv@v3
+        with:
+          version: "0.12.22"
+      - name: make test-frp-grant-admission-frp
+        run: make test-frp-grant-admission-frp
+      # Run whatever the real-frp step concluded, so one run reports both.
+      - name: make test-frp-grant-admission-floor
+        if: ${{ !cancelled() }}
+        run: make test-frp-grant-admission-floor
+      # The IaC roles' frp pins, for both platforms, against the released archives.
+      - name: make test-provisioning-iac-real-archives
+        if: ${{ !cancelled() }}
+        run: make test-provisioning-iac-real-archives
+
+  frp-grant-admission-gate-arm64:
+    name: frp · real-frp gate (ARM64)
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - name: Use the repository's declared Python version
