@@ -162,8 +162,26 @@ Prepare a relay-backed host with
 from `domains/bare_metal/provisioning/iac` with
 `ANSIBLE_CONFIG=ansible/ansible.cfg`, the operator-owned inventory and relay
 connection variables `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
-This prepares `frpc-buyers`; granting a relayed lease also ensures that client
-is prepared. If a bounded working-data policy is selected, supply its separate
+Prepare each relay-backed host this way before its first grant: a grant only
+checks the client, and fails on a host that is not prepared, naming what
+differs. The host may be `x86_64` or ARM64 (`aarch64`); preparation reads its
+architecture and installs the pinned binary for it, so leave `frp_platform`,
+`frp_archives` and `frp_version` out of your inventory.
+
+| Claim | Host preparation | A buyer's SSH through an admitted proxy |
+|---|---|---|
+| The client binary matches its pin for the host's architecture | proves it | |
+| `frpc-buyers` stays running, answers its admin API, and has logged in to the relay | proves it | |
+| The relay admits a lease's grant and registers its proxy | | proves it |
+| A buyer reaches this machine through the relay and authenticates | | proves it |
+
+Preparation never enables a host. Keep a host disabled where preparation cannot
+show it ready, and enable it yourself once a controlled provisioning journey has
+ended in an SSH connection through the relay. Changing the client on a host
+already prepared cuts its buyers' sessions, so preparation refuses that outside a
+maintenance window ([seller relay setup, "Changing a relay
+later"](seller-frp-setup.md#changing-a-relay-later)).
+If a bounded working-data policy is selected, supply its separate
 `bare_metal_working_data_policy` during host preparation. Do not put relay
 tokens or grant keys in pool provider extras. A host reached through a management tunnel in a pool without a
 buyer relay must explicitly set a tenant-reachable `public_host` and `public_port`;

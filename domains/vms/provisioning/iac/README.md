@@ -858,7 +858,10 @@ ansible-playbook -i inventory/ playbooks/host-kit/vm-setup.yaml \
 verified before extraction, and the native service unit runs the versioned binary.
 The relay-server configuration contains the operator-supplied token and is
 root-only. Changing the server configuration or binary version restarts frps;
-perform those changes with the relay drained.
+perform those changes with the relay drained. Relay preparation refuses them
+outside a
+[maintenance window](../../../../provisioning/compute/iac/README.md#the-maintenance-window)
+naming the relay.
 
 The family client uses `/etc/frp/frpc-buyers.toml` and `frpc-buyers.service`.
 Its per-host admin password is kept in the root-only configuration, and the

@@ -2299,6 +2299,28 @@ sequence:
 
 ## Upgrading from marketplace 0.5.0
 
+**Prepare relay-backed hosts before upgrading the provisioning service.** A grant
+and a VM create only check the buyer-facing client on their host, which host
+preparation alone prepares, so a host that is not prepared fails its
+deliveries. From the new
+release's checkout, run
+[`relay-client-check.yaml`](../provisioning/compute/iac/README.md#checking-hosts-without-changing-them)
+against every relay-backed host, once per relay where you run more than one; it
+changes nothing. Run host preparation for
+each host it names, as the
+[relay operations runbook](development/VALIDATION_RUNBOOK.md#prepare-the-buyer-client-on-each-host)
+gives it, and upgrade the provisioning service only when the check passes for
+every host. Disable a host before preparing it. Preparing a VM host also reboots
+it, so let its deliveries end and shut down any guest left running first, and
+pass every variable its earlier preparation had, since each run applies only its
+own. On a
+host never prepared the client is initialized, which restarts no client; a
+change to an installed client needs a
+[maintenance window](development/VALIDATION_RUNBOOK.md#open-a-maintenance-window).
+Preparation also refuses a `frp_version`, `frp_platform` or `frp_archives` in
+inventory or on the command line that differs from the official pin for the
+host's architecture, before it downloads or restarts anything: remove them.
+
 A deployment under the charts upgrades with its values unchanged. Three changes
 reach a storefront or provisioning service whose configuration an operator writes
 by hand, and each refuses startup until it is made, so make them before the

@@ -1099,50 +1099,93 @@ run; ARM64 relays stay refused either way.
 Delivers the operator-facing documentation of sections 1–7 (D2, D3, D4, D5, D13, D14;
 D12 places it in round 2). Touches only documents.
 
-- [ ] 8.1 `provisioning/compute/iac/README.md`: `frp-binary`'s per-target selection,
+- [x] 8.1 `provisioning/compute/iac/README.md`: `frp-binary`'s per-target selection,
   packaged pins, digest reuse, the exact-repeat no-op and refusals; `relay-client`'s
   preparation and `check.yml`, the stability read, preparation's maintenance input
   and window, the read command; `relay-proxy` add using the check; `relay-server`'s
   ARM64 refusal and drained-relay window; `relay-client-check.yaml`; the reserved
   names. (D1, D2, D3, D4, D10, D13.)
-- [ ] 8.2 `docs/bare-metal-seller-quickstart.md`, "Define the selected site" (the
+  Written; documents only, no suite exercises it.
+- [x] 8.2 `docs/bare-metal-seller-quickstart.md`, "Define the selected site" (the
   relay-backed host paragraph), and `docs/seller-quickstart.md`, "4. Prepare your KVM
   hosts": a host is prepared before its first grant, a grant no longer prepares one;
   ARM64 hosts supported; a table of what preparation proves against what only a
   buyer's SSH proves; preparation never enables a host. (D3, D4.)
-- [ ] 8.3 `docs/seller-frp-setup.md`, "Verifying" and "Changing a relay later": the
+  Written. ARM64 support is stated for the hosts that dial a relay as bare-metal
+  hosts; VM KVM hosts stay x86-64 only, so the VM quickstart claims no ARM64
+  host. The VM quickstart also states that preparing again reboots the host and
+  applies only that run's variables.
+- [x] 8.3 `docs/seller-frp-setup.md`, "Verifying" and "Changing a relay later": the
   stability read and its failure message, the maintenance window for a client or
   relay change, the proof table, ARM64 relays refused until proven. (D3, D4, D5.)
-- [ ] 8.4 `docs/development/VALIDATION_RUNBOOK.md`, "28. Prepare And Operate Buyer
+  Written. Differs from the plan: moving a relay's address or port is documented
+  as registering a new relay, since a repointed record leaves prepared hosts
+  unable to prove a window (the unowned row added to
+  `openspec/changes/README.md`).
+- [x] 8.4 `docs/development/VALIDATION_RUNBOOK.md`, "28. Prepare And Operate Buyer
   Relays": replace the override paragraph with the per-target pins and the
   exact-repeat no-op; add the maintenance window procedure (custodian, reconciled
   host state including a host definitions document stating `enabled: false`, the
   `relay_maintenance_window` input, the read command and its credential file, the
   reads before and after) for the client and for frps; ARM64 relays. (D2, D3, D5,
   D13, D14.)
-- [ ] 8.5 `docs/operator-handbook.md`, "Upgrading from marketplace 0.5.0": the staged
+  Written, with a "Prepare the buyer client on each host" subsection the plan did
+  not name, which the window and reset procedures rest on.
+- [x] 8.5 `docs/operator-handbook.md`, "Upgrading from marketplace 0.5.0": the staged
   prerequisite — run `relay-client-check.yaml` against every relay-backed host,
   prepare each host it names, upgrade the provisioning service only when it passes
   everywhere — and a mismatching `frp_platform`/`frp_archives`/`frp_version`
   refused. (D2, D3.)
-- [ ] 8.6 `tools/README.md`, "`frp-grant-admission/`": the gate runs on AMD64 and
+  Written.
+- [x] 8.6 `tools/README.md`, "`frp-grant-admission/`": the gate runs on AMD64 and
   ARM64. (D5, D8.)
-- [ ] 8.7 `docs/development/VALIDATION_RUNBOOK.md`, "28. Prepare And Operate Buyer
+  Written.
+- [x] 8.7 `docs/development/VALIDATION_RUNBOOK.md`, "28. Prepare And Operate Buyer
   Relays": the reset of a host or relay whose first preparation failed partway (30
   F1; D3). It applies only to a verified failed first preparation of a host with no
   active workload, no proxy block and no customer or service obligation, says to stop
   and ask when any of that is uncertain, and names what it removes (the unit, the
   baseline and the versioned binary) so that the rerun is an initialization. It is
   written, not run: no step resets a real host.
-- [ ] 8.8 The relay documents of 8.1–8.4 state that a relay run the frps gate
+  Written, not run: no step reset a host. The native fixture D3 names for a
+  rerun after a failed first preparation is section 6's.
+- [x] 8.8 The relay documents of 8.1–8.4 state that a relay run the frps gate
   refuses may already have updated and restarted the admission program, and that
   while it restarts frps admits no new proxy and cuts no established session (30
   F4; D13).
-- [ ] 8.9 Verify the section: `make check-doc-citations
+  Stated in the family IaC README, `seller-frp-setup.md` and runbook §28.
+- [x] 8.9 Verify the section: `make check-doc-citations
   CHANGE=select-provisioning-relay-architecture` and `change-workflow run pre-commit
   select-provisioning-relay-architecture` pass, and each documented command matches
   the playbook, variable and console-script names sections 1–7 shipped. End-to-end:
   none exercises it.
+  `make check-doc-citations CHANGE=select-provisioning-relay-architecture`,
+  `make check-comment-hygiene` and `change-workflow check index` pass.
+  `change-workflow run pre-commit ... --base dev` failed only at
+  `scripts/openspec validate`, which cannot write the read-only bun cache in this
+  step's sandbox (`EROFS`); the cached pinned 1.14.0 CLI, run directly,
+  reports the change valid. Two fresh-context checks compared the commands,
+  variables, flags and refusals with what sections 1-7 shipped.
+
+End-to-end: none exercises this section.
+
+Section 8 handoff:
+
+- `relay-client` and `check.yml` refusals end "Nothing on the host was changed."
+  On a VM host `vm-setup.yaml` has already applied its earlier tasks when the
+  role refuses. The runbook says so; the role's wording is unchanged.
+- D3 treats initialization as restarting nothing, which holds for the client; VM
+  preparation as a whole reboots the host, and the documents warn of it.
+- The client's stability wait is bounded by `relay_client_stable_bound` in total,
+  where D4 words it as the threshold plus a bound.
+- Outside the plan: the VM IaC README's relay paragraph now names the window.
+- Declined from the fresh-context checks: the proof table repeated across
+  quickstarts and the relay guide (8.2 and 8.3 ask for it); the window and reset
+  procedures sitting in the developer runbook (8.4 and 8.7 place them there, and
+  §28 already held operator steps).
+- Permanent specification and companion text, including the physical
+  provisioning companion's account of `relay-proxy` add preparing the client, is
+  closeout's.
 
 ## 9. L1 — client startup on ARM64 and AMD64 (live, DEV)
 

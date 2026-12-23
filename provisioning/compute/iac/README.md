@@ -13,17 +13,102 @@ network, fetches both archives `frp-binary` pins and checks each archive, its
 binaries and their ELF machines against the pins; an archive it cannot fetch fails
 it. The root `make test-provisioning-iac-real-archives` runs it.
 
+## `frp-binary`
+
 `frp-binary` takes `frp_binary_name` (`frpc` or `frps`) and returns
-`frp_binary_path`. Version 0.61.1 and linux_amd64 are the defaults. An operator
-can override `frp_platform` and the `frp_archives` mapping for another verified
-platform. Every entry needs a version-specific release URL and pinned SHA-256.
+`frp_binary_path` (`/usr/local/lib/frp/0.61.1/<name>` under the default
+`frp_install_root`), `frp_selected_platform` and `frp_binary_verdict`
+(`installed`, `reused` or `replaced`). It runs `uname -s -m` on the host the task
+runs on, never the controller, and selects `linux_amd64` (`x86_64`, `amd64`) or
+`linux_arm64` (`aarch64`, `arm64`); any other host is refused. The pins are data
+the role packages in `ansible/roles/frp-binary/files/frp-pins.yml`: each
+platform's release URL and archive SHA-256, and the SHA-256 of the `frpc` and
+`frps` inside it.
+
+An installed binary is reused only when its SHA-256 equals the pin for the host's
+platform, and reuse fetches nothing. Otherwise the role downloads the archive,
+verifies it, and verifies the extracted binary against its own pin before placing
+it. Its `check` task file, for a run that must change nothing, verifies the
+installed binary and never fetches.
+
+`frp_version`, `frp_platform` and `frp_archives` have no default. A value equal to
+the pin is accepted and changes nothing: the pinned version, the host's own
+platform, or an `frp_archives` entry whose `url` and `sha256` (and `binaries`,
+where given) equal the official pin of that name, another platform's included. Any
+other value, an entry under an unknown name, and a name the role sets for itself
+(its pins, selected platform, digests and verdicts) defined by inventory or `-e`
+are refused before any download, install, start or restart. No setting points the
+role at another archive.
+
+## `relay-client`
 
 `relay-client` requires `frp_server_addr` and `frp_auth_token`. It maintains
 `/etc/frp/frpc-buyers.toml` without discarding proxy blocks, retains a generated
 per-host admin password, and runs `frpc-buyers`. The admin port defaults to 740;
 it must also fall below the host's effective unprivileged-port boundary.
-A changed connection baseline or versioned unit restarts the client, so perform
-baseline changes after draining its leases. Proxy diffs reload it.
+
+The role's main tasks are host preparation, the only path that installs, replaces,
+reconfigures, enables or restarts the client. Its `check` task file changes
+nothing: it requires the installed binary to match its pin, the connection
+baseline to equal the run's inputs, the unit to equal its template, a stable
+running unit and an authenticated `/api/status` answering 200, and fails naming
+what differs. A grant and a VM create run the check through `relay-proxy` add, so
+a host is prepared before its first grant.
+
+A unit is stable when `systemctl show` reads it `active`/`running`, up for at
+least `relay_client_stable_seconds` (15), with `InvocationID` and `NRestarts`
+unchanged across the read. A unit not yet up that long is read again until it is,
+for at most `relay_client_stable_bound` (60) seconds. A failure names systemd's
+fields and the log paths, and leaves the unit's state, journal and log as they are.
+
+### The maintenance window
+
+A restart of `frpc-buyers` cuts every buyer session the host's client carries. On
+a host where the binary, the baseline or the unit already exists, preparation that
+would replace the binary, change the baseline or the unit, or restart the client
+refuses, naming the causes, unless it is given
+`relay_maintenance_window=<host id>`. A host with none of the three is
+initialized, which restarts nothing and needs no window. One window covers one
+host of a run. A VM host is prepared by `vm-setup.yaml`, which reboots it at its
+end whatever the client needed, and runs its other preparation before this role;
+a window says nothing of the host's guests. With the window, preparation also takes:
+
+| Input | What it names |
+|---|---|
+| `relay_id` | the relay whose address and token this run prepares the client with |
+| `relay_maintenance_service_url` | the provisioning service |
+| `relay_maintenance_service_principals` | a list of the service's `SCHEME:IDENTIFIER` principals |
+| `relay_maintenance_credential_file` | the controller file holding the administrator key |
+| `relay_maintenance_credential_scheme` | the key's scheme, `ed25519` by default |
+| `relay_maintenance_read_command` | the read command, `compute-provisioning-maintenance-read` by default |
+
+The read is the `compute-provisioning-maintenance-read` command of the
+`arkhai-compute-provisioning-client` distribution, installed on the controller. It
+runs on the controller only, its task is `no_log`, and it prints one JSON verdict,
+exiting 0 only when the window is proven. Its `host` subcommand, given the host id,
+the run's relay id and the relay address and port the installed client dials,
+proves that the host is disabled and that either the installed relay is drained,
+or no active lease on any relay names the host and every active lease on the
+installed relay records a host. Its `relay` subcommand, for `relay-server`, reads the
+relay and every other recorded relay sharing its address and port. Preparation
+reads before it changes anything, again as the last step before it places a
+binary or writes the baseline, and once after the effect, reporting a window that
+closed meanwhile. A read checks a window the operator holds; it holds nothing.
+
+### Checking hosts without changing them
+
+`ansible/playbooks/relay-client-check.yaml` runs the `check` task file against
+every host of the inventory group `relay_client_check_group` names, changes
+nothing, prints `ready` or the reason for each host, and fails for any host not
+ready. An unset, empty or unmatched group fails rather than checking nothing. Each
+host needs `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
+
+Preparation proves that the binary matches its pin, that the client stays running
+and that its admin API answers; with frpc's default `loginFailExit`, a client that
+stays up has logged in to its relay. It proves no proxy registration, admission or
+data path, and it never enables a host.
+
+## `relay-proxy` and `relay-server`
 
 `relay-proxy` takes `relay_proxy_action` (`add` or `remove`) and a full
 `relay_proxy_name`. An add also takes `relay_proxy_local_ip`,
@@ -35,6 +120,10 @@ at preparation and execution, including jobs with no relay. `relay_client_config
 is host configuration: configure it through operator inventory or host
 preparation, rather than a pool's provider extras. Unrelated provider options
 remain allowed. Raw operator Ansible `-e` remains Ansible's own authority.
+The reserved names also cover the role's selections, digests, pins and verdicts,
+the stability settings, and every `relay_maintenance_*` input, so no job's extra
+variables can open a maintenance window or choose a binary. An add first runs
+`relay-client`'s check, and writes no proxy block when it fails.
 
 Every proxy uses exact
 `# BEGIN/END ANSIBLE MANAGED RELAY PROXY <name>` markers.
@@ -54,6 +143,20 @@ the block is gone. Missing helpers and failed removals must fail cleanup.
 
 `relay-server` requires the operator's `frp_auth_token`; `frp_proxy_ports` is
 the common list of ranges for frps, ufw, and fail2ban. The role prepares native
-systemd frps. Admission must be installed and verified before serving buyers.
+systemd frps, waits for it to run stably and to accept connections on its bind
+port on loopback. It admits `linux_amd64` relay hosts; an ARM64 relay host is
+refused before any host effect. Admission must be installed and verified before
+serving buyers.
+
+A restart of frps ends every session through the relay, so where frps's binary,
+configuration or unit already exists, a run that would replace, reconfigure or
+restart it refuses unless `relay_maintenance_window=<relay id>` is given, with the
+read inputs above (not `relay_id`). The read requires the relay's `relay_port` to
+equal `frp_server_port` and that relay, and every other recorded relay sharing its
+endpoint, to read `drained: true`. The role installs and may restart the admission
+program before it reaches the frps gate, so a run the gate refuses may already
+have updated and restarted it; while it restarts, frps admits no new proxy and cuts
+no established session.
+
 Host and relay deployment, real frp traffic, and tenant isolation are separate
 validation from these local tests.

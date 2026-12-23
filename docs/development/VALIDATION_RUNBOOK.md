@@ -1328,10 +1328,14 @@ that boundary. Take no shortcut.
 Each operator runs its own buyer-only relay, distinct from any management relay;
 a buyer relay is not shared between operators. Buyer
 frps and frpc use the verified **0.61.1** pin. The family installs binaries at
-`/usr/local/lib/frp/0.61.1/{frps,frpc}` after checking the archive SHA-256.
-The default archive is linux_amd64; another platform requires an operator-supplied
-version-specific archive URL and independently verified digest in `frp_archives`,
-with the corresponding `frp_platform`. Never substitute an unchecked download.
+`/usr/local/lib/frp/0.61.1/{frps,frpc}`, choosing the official `linux_amd64` or
+`linux_arm64` archive from `uname` on the target and checking the archive's and
+the binary's SHA-256
+([`frp-binary`](../../provisioning/compute/iac/README.md#frp-binary)). An
+installed binary that matches its pin is kept. Leave `frp_version`,
+`frp_platform` and `frp_archives` out of inventory and command lines: a value
+that repeats the official pin changes nothing, and any other is refused before
+any download or restart. Never substitute an unchecked binary.
 
 A shared relay has one client token, so rotating it affects every operator's
 hosts; restarting frps to end one operator's sessions interrupts everyone.
@@ -1340,6 +1344,178 @@ management ports on another relay. Its management client's admin API must be off
 or authenticated. The buyer client is `frpc-buyers`, not a management client;
 its loopback admin API uses a privileged port and a generated per-host password
 in root-only configuration. See [seller relay setup](../seller-frp-setup.md).
+
+### Prepare the buyer client on each host
+
+Run host preparation for every relay-backed host before its first grant, and
+again after a change to the relay address, port or token it dials. A grant and a
+VM create check the client and never prepare it. For bare metal, from
+`domains/bare_metal/provisioning/iac`:
+
+```bash
+ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook \
+  -i <operator-inventory> ansible/playbooks/host-kit/host-setup.yaml \
+  --extra-vars @<owner-readable-relay-vars.yml> --limit <host>
+```
+
+For VM hosts, run `playbooks/host-kit/vm-setup.yaml` as the
+[seller quickstart](../seller-quickstart.md#4-prepare-your-kvm-hosts) gives it.
+The variables state `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
+VM host preparation runs the whole of `vm-setup.yaml` and reboots the host at its
+end, whether or not anything changed: run it only on a host whose guests have
+ended or are shut down. It applies only that run's variables, and one left out
+takes its default, so pass every variable the earlier preparation had, or keep
+them in inventory. The client is prepared near the end of that playbook, so
+a run that refuses there leaves the earlier preparation applied and the host not
+rebooted, although the refusal says nothing on the host was changed.
+
+To check every relay-backed host without changing any, from
+`provisioning/compute/iac`:
+
+```bash
+ANSIBLE_ROLES_PATH="$PWD/ansible/roles" ansible-playbook \
+  -i <operator-inventory> ansible/playbooks/relay-client-check.yaml \
+  --extra-vars relay_client_check_group=<relay-backed-group> \
+  --extra-vars @<owner-readable-relay-vars.yml>
+```
+
+It prints `ready` or the reason for each host and fails for any host not ready.
+Extra variables override inventory, so one run checks one relay's settings: with
+more than one relay, run it once per relay, with that relay's hosts as the group
+and its variables.
+
+**What preparation proves.** Host preparation proves that the client binary
+matches its pin, that `frpc-buyers` stays running and that its authenticated
+admin status answers; with frpc's default `loginFailExit`, a client that stays up
+has logged in to its relay. Relay preparation proves that the frps binary matches
+its pin, that frps stays running and that it accepts a connection on its bind port
+on loopback. Neither proves proxy registration, admission or a data path: only a
+buyer's SSH through an admitted proxy does. A VM host reboots after its
+preparation reads the client, so run `relay-client-check.yaml` once it is back.
+Preparation never enables a host.
+Keep the host disabled until the evidence you require exists, and enable it
+yourself after an approved controlled provisioning journey.
+
+### Open a maintenance window
+
+A restart of `frpc-buyers` cuts every buyer session on its host, and a restart of
+frps ends every session through the relay. Preparation that would replace,
+reconfigure or restart an installed one refuses, naming why, unless it is given
+`relay_maintenance_window` and proves the window open. A host with no client
+binary, baseline or unit, and a relay machine with no frps binary, configuration
+or unit, is initialized and needs no window for that. A window covers the client
+or frps alone: it says nothing of a VM host's guests, which the preparation's
+reboot stops.
+
+**Name a custodian.** The window is held by one person for the whole of
+preparation; the service does not hold it. A read checks the window and nothing
+stops another actor from changing it afterwards. For the whole of preparation the
+custodian enables no host and lifts no drain the window depends on, enables no
+relay record sharing the endpoint, and makes no provisioning release that applies
+host or relay definitions. Do not start without that exclusive, authorized window.
+
+**Reconcile the state first.** For a host window:
+
+1. Disable the host: `POST /api/v1/hosts/{host_id}/disable` as the service's
+   administrator. Where a host definitions document is configured, state the host
+   `enabled: false` there as well. An entry's `enabled` defaults to true, so a
+   later apply of a document that omits it enables the host again.
+2. Let the host's deliveries end. If the relay the host's client dials holds an
+   active lease that records no host, drain that relay: disable it with
+   `POST /api/v1/relays/{relay_id}/disable` and wait until it reads
+   `drained: true`.
+
+For a relay window, disable the relay and every other relay recorded at the same
+address and port, in every provisioning service that registers this server, and
+wait until each reads `drained: true`. A relay that a relay definitions document
+lists is disabled by its entry's `enabled: false` there, not through the API: an
+API disable is reverted when the document next changes. The same holds for a
+relay drained for a host window. Each operator of a shared relay does this
+in their own service; one service cannot read another's.
+
+**Give preparation the window.** Install the
+`arkhai-compute-provisioning-client` distribution on the Ansible controller, which
+provides `compute-provisioning-maintenance-read`. Add these to the preparation run,
+in an owner-readable variables file:
+
+```yaml
+relay_maintenance_window: <host id, or relay id for relay preparation>
+relay_id: <relay whose address and token this run gives the host>  # host preparation only
+relay_maintenance_service_url: <provisioning service URL>
+relay_maintenance_service_principals: ["<SCHEME:IDENTIFIER of the service>"]
+relay_maintenance_credential_file: <controller path of the administrator key>
+# relay_maintenance_credential_scheme: ed25519
+```
+
+The credential file holds the service administrator's private key, readable only
+by its owner, on the controller. The read command runs there; the key reaches no
+host and appears in no output. Limit the run to the one host the window names.
+
+**The reads.** Preparation reads the relay the installed client dials (the address
+and port only, never the token), and asks the service before it changes anything,
+again immediately before it places a binary or writes the baseline, and once after
+the effect. A refusal states what is open and leaves the client or frps as it
+was; on a VM host the preparation that runs before the client's has already been
+applied.
+A report after the effect that the window closed cannot undo the change: check
+what was admitted in the meantime. A host client's window needs the host disabled
+and either the installed relay drained, or no active lease naming the host and
+every active lease on the installed relay recording a host. A relay's needs it
+and every record sharing its endpoint drained, and its `relay_port` equal to
+`frp_server_port`.
+
+To run the same read by hand, without changing anything:
+
+```bash
+compute-provisioning-maintenance-read relay --relay <relay-id> \
+  --service-url <url> --service-principal <SCHEME:IDENTIFIER> \
+  --credential-file <administrator-key-file>
+```
+
+The `host` subcommand takes `--host`, `--relay`, `--installed-relay-addr` and
+`--installed-relay-port` in place of the relay. Both print a JSON verdict and
+exit 0 only for a proven window.
+
+A relay run that the frps gate refuses may already have updated and restarted
+the grant-admission program. While it restarts, frps admits no new proxy and
+cuts no established session.
+
+After preparation, check the hosts with `relay-client-check.yaml`, run the
+admission check below for a relay change, and enable what you disabled. Change a
+host definitions document's `enabled: false` only when you intend to enable the
+host: an entry that omits `enabled` enables it on the next apply.
+
+### Reset a failed first preparation
+
+A first preparation that failed partway can leave a binary, a baseline or a unit
+behind. A rerun then counts the client as installed, and where it would change or
+restart anything it asks for a maintenance window, which needs the host already
+recorded and its installed baseline readable. A rerun that passes needs no reset.
+Where the window cannot be proven for that reason, reset the host to an
+uninstalled state instead.
+
+Do this only when all of the following are verified: the host's first preparation
+failed; the host runs no active workload; its client configuration holds no
+proxy block (`# BEGIN ANSIBLE MANAGED RELAY PROXY`); and no customer or service
+obligation concerns it. If any of this is uncertain, stop and ask the operator
+who owns the host. A host that has ever been prepared successfully is not a
+failed first preparation.
+
+On the host, remove the unit, the baseline and the versioned binary:
+
+```bash
+sudo systemctl disable --now frpc-buyers
+sudo rm -f /etc/systemd/system/frpc-buyers.service
+sudo systemctl daemon-reload
+sudo rm -f /etc/frp/frpc-buyers.toml
+sudo rm -f /usr/local/lib/frp/0.61.1/frpc
+```
+
+Then rerun host preparation, which initializes the host without a window. For a
+relay machine whose first preparation failed, under the same conditions and with
+no client logged in to it, remove `frps.service`, `/etc/frp/frps.toml` and
+`/usr/local/lib/frp/0.61.1/frps` the same way and rerun relay preparation. Leave
+the grant-admission program as it is.
 
 ### Establish the signing authority
 
@@ -1418,7 +1594,8 @@ ANSIBLE_ROLES_PATH="$PWD/ansible/roles" ansible-playbook \
   --extra-vars @<owner-readable-relay-vars.yml>
 ```
 
-The relay needs Python 3.11 or later with venv/pip support. The role never
+The relay machine is x86-64: relay preparation refuses an ARM64 relay machine
+before changing it. It needs Python 3.11 or later with venv/pip support. The role never
 builds or fetches the plugin: it installs exported dependencies with
 `--require-hashes --only-binary=:all:` and the supplied wheel with `--no-deps`.
 The wheel is an operator-trusted input, not independently authenticated by its
@@ -1440,10 +1617,9 @@ change HUP-reloads an already-running unchanged program without restarting
 frps. Initial/program startup does not immediately send HUP. The role waits for
 the listener before preparing frps. frps's first plugin entry requires one
 restart, and a restart ends every session the server carries. Before
-introducing it to an active relay, drain the server: disable the relay in every
-provisioning service that registers this server, one per operator on a shared
-relay, and wait until each reads `drained: true`. Enable them again once
-admission is proven.
+introducing it to an active relay, [open a maintenance window](#open-a-maintenance-window)
+for the relay, which drains the server, and rerun with the window inputs. Enable
+the relays again once admission is proven.
 
 An ordinary role run refuses an existing listener change before publishing
 configuration or switching `current`. HUP retains the bound socket. To relocate
@@ -1453,6 +1629,13 @@ operator-managed reinstallation with the new listener and matching frps entry.
 Verify both services and admission before enabling the relays again. This is
 separate maintenance, not an automatic role/API migration. Do not delete active
 configuration simply to bypass the refusal during normal operation.
+
+Moving a relay's own address or port is a new relay, not an edit of the recorded
+one: host preparation matches the address and port its client dials to exactly
+one recorded relay, so a repointed record leaves prepared hosts unable to prove a
+window. The new relay has its own id and grant key, so its admission program is
+configured for them and proven before a pool points at it
+([seller relay setup](../seller-frp-setup.md#moving-a-relay-to-another-address-or-port)).
 
 ### Container relay
 
@@ -1630,13 +1813,17 @@ anywhere and open connections; without a grant it registers no proxy.
    it; running deliveries are untouched.
 2. Let the deals holding its leases end, or end them as above, until each relay
    read reports `drained: true`.
-3. Rotate the token on frps and every client baseline, and send each service the
-   signed `POST /api/v1/relays/{relay_id}/token` with
+3. Run relay preparation with the replacement token, inside a
+   [maintenance window](#open-a-maintenance-window) for the relay. The old token
+   admits logins until frps restarts with the replacement.
+4. Send each service the signed `POST /api/v1/relays/{relay_id}/token` with
    `{"token": "<replacement>"}`. The service refuses that request while the relay
-   holds an unreleased lease, and the old token admits logins until frps restarts
-   with the replacement.
-4. Run the admission check under "Prove admission before enabling a pool", then
-   enable the relays again with `POST /api/v1/relays/{relay_id}/enable`.
+   holds an unreleased lease.
+5. Disable each host that dials the relay and run host preparation for it with the
+   replacement token, inside its own window.
+6. Run the admission check under "Prove admission before enabling a pool" and
+   `relay-client-check.yaml`, then enable the hosts and, with
+   `POST /api/v1/relays/{relay_id}/enable`, the relays again.
 
 **A compromised signing key.** Whoever holds the key can sign grants within its
 issuer's range and audience. Stage and activate a new key first, as "Rotate keys

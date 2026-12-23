@@ -436,6 +436,46 @@ document declaring them before it starts.
    interrupting its sessions, and names any guest it could not converge, with
    the reason. The VM IaC README's "Guest network isolation" describes both.
 
+5. A host whose VMs buyers reach through your [relay](seller-frp-setup.md) is
+   prepared for that relay before its first grant: a grant only checks the
+   host's tunnel client, `frpc-buyers`, and fails on a host that is not
+   prepared, naming what differs. Keep the relay's address, port and token in an
+   owner-readable variables file and prepare the host with it:
+
+   ```bash
+   ansible-playbook -i <inventory> playbooks/host-kit/vm-setup.yaml \
+     -e @<owner-readable-relay-vars.yml> --limit kvm1
+   ```
+
+   The file states `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
+   This runs the whole of host preparation again and reboots the host at its
+   end, so run it while the host has no running guest. Each preparation applies
+   only its own run's variables, and one left out takes its default, so pass
+   every variable you gave the earlier preparation, such as `gpu_passthrough` or
+   step 4's `guest_allowed_private_destinations`, or keep them in your
+   inventory. Once the host is back from the reboot, check its client with
+   [`relay-client-check.yaml`](../provisioning/compute/iac/README.md#checking-hosts-without-changing-them).
+   To prepare a host that already serves buyers, follow
+   [seller relay setup, "Preparing hosts after a change"](seller-frp-setup.md#preparing-hosts-after-a-change),
+   which disables it first.
+   Leave `frp_platform`, `frp_archives` and `frp_version` out of it and of your
+   inventory; preparation installs the pinned binary for the host's
+   architecture.
+
+   | Claim | Host preparation | A buyer's SSH through an admitted proxy |
+   |---|---|---|
+   | The client binary matches its pin | proves it | |
+   | `frpc-buyers` stays running, answers its admin API, and has logged in to the relay | proves it | |
+   | The relay admits a lease's grant and registers its proxy | | proves it |
+   | A buyer reaches a guest through the relay and authenticates | | proves it |
+
+   Preparation never enables a host. Keep a host disabled where preparation
+   cannot show it ready, and enable it yourself once a controlled provisioning
+   journey has ended in an SSH connection through the relay. Changing the client
+   on a host already prepared cuts its buyers' sessions, so preparation refuses
+   that outside a maintenance window ([seller relay setup, "Changing a relay
+   later"](seller-frp-setup.md#changing-a-relay-later)).
+
 ## 5. Bring it up
 
 `compose/seller.yml` bundles the storefront and provisioning services. It needs
