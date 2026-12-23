@@ -1,10 +1,38 @@
 # Tasks
 
-Sections 1–6 depend on nothing of the provider's. Sections 7–12 implement the provider's
-wire and start only once the marketplace connection service has published its reviewed
-schema and test vectors, vendored in 7.1 (design D4, D16). No section performs a live
-provider, account, registry or credential operation, and no section runs the full VM lane
-while the integrated Webapp validation uses the VM (D15).
+Sections 1–6 are complete. Section 6a depends on nothing of the provider's, and neither
+does section 6b, which qualifies the host's clock proof and writes no code that reads one
+(design D16, D17). Sections 7–8c, the `introductions` half, start only once the marketplace
+connection service has published its reviewed schema and test vectors, vendored in 7.1 (D4).
+Sections 9–10c, the paid half, start only through the gate of 9.1. No section performs a
+live provider, account, registry or credential operation, deploys anything but a disposable
+local stack or cluster, or cuts a release, and no section runs the full VM lane while the
+integrated Webapp validation uses the VM (D15).
+
+Sections 7–13 were replanned against the reviewed design (D1–D18); none of their tasks had
+begun. Tasks that left section 11 or 12 are checked there as moved.
+
+Each verification task below names these by their short names:
+
+- **The section checks.** `change-workflow run pre-commit connect-compute-storefront-cli
+  --base origin/dev`, its result recorded as it reports it; and, since its last command runs
+  the installed workflow launcher under `/bin/sh` and so fails at `citations` alone, `make
+  check-repository CHANGE=connect-compute-storefront-cli CHANGE_BASE=origin/dev
+  CHANGE_WORKFLOW_PYTHON=<the installed workflow's own interpreter>`, given as a make
+  argument and passing all eight checks on the exact tree committed. The failure is recorded
+  beside the pass, never hidden, and any other failure is fixed. Strict OpenSpec validation
+  is among the first command's checks (D15).
+- **The seller-stack evidence.** `make dist-release-set`, `make build-storefront
+  IMAGE_SUFFIX=-connect-compute-storefront-cli` on the exact tree committed, then `make
+  test-seller-stack SELLER_STACK_IMAGE=<that tag>`, external-process integration, every test
+  run and none skipped; the image's tag and digest and the tree are recorded. No evidence
+  kind and no CI job runs these tests (the unowned row in `openspec/changes/README.md`), so
+  a later edit to a path outside the inert paths, a triage's fix included, repeats them on
+  its own tree (D15).
+
+A package a section changes is bumped at most once against the branch the change lands on
+([`versioning.md`, "One bump per unit of work"](../../../docs/guidance/engineering/versioning.md#one-bump-per-unit-of-work)),
+and relocked with `make lock`.
 
 ## 1. The registry's write-key check
 
@@ -1225,259 +1253,657 @@ stack's configuration directory and `.gitignore`.
     missing overlay beside a changed backup saying the backup held the original, fixed
     with a unit case, and one docstring's wrapping, also fixed.
 
+## 6a. The payout probe's settings
+
+Delivers `[StorefrontConnection]` with no clock margin, its probe interval and step budget
+meaning what D7 gives them, and both storefronts refusing to start on a `paid` connection
+whose schedule could never renew a payout status (D7, D14, D16; `settlement-configuration`'s
+"A payout status is trusted only inside its window under proven clock bounds", its schedule
+and its "no setting MUST state a clock margin"). Touches `core/storefront`, both storefronts'
+settings and their values-schema tests, and the three charts' generated values schemas. It
+corrects 2.1, whose record stands. Nothing reads the settings but this refusal until
+section 9.
+
+- [ ] 6a.1 Remove `payout_clock_margin_seconds` from `StorefrontConnectionConfig`
+  (`core/storefront/src/core_storefront/connection_config.py`) and the module docstring's
+  mention of a margin, with no number, alias or refusal in its place: no release carried it
+  (D14), and the section ignores a key it does not read. State beside the two settings what
+  they mean: `payout_probe_interval_seconds` (30), the time between the starts of two probe
+  steps, and `payout_probe_timeout_seconds` (10), one step's whole budget, its document fetch,
+  status request and retries included. Verify: `core/storefront/tests/unit/test_connection_config.py`,
+  unit: both defaults, each read in any case, each non-positive value refused naming its
+  setting, a stated margin ignored as any unread key is, and the model holding no field for
+  one.
+- [ ] 6a.2 Refuse a schedule that can renew nothing: one function in `connection_config.py`
+  taking an interval and a budget, which refuses where their sum is 60 seconds or more, the
+  longest a payout status lives, naming both settings and no value, so that a later `paid`
+  `connect` asks the same function before any marker exists. The section's reading applies it
+  only where the installed marker's case is `paid`; with no marker, or an `introductions`
+  one, the settings are read by nothing and refuse nothing. Verify: unit, in the same file,
+  sums just under, at and over 60 for a `paid` marker, 50 and 10 among them, and the same
+  schedules accepted for `introductions` and no marker; application integration through each
+  storefront's real startup, `tests/integration/test_storefront_connection_status.py` in
+  both: a `paid` marker with an interval of 50 and a budget of 10 refuses startup naming both
+  settings, before any database, loop or container, and the same schedule with an
+  `introductions` marker starts; and, in each `tests/integration/test_check_command.py`,
+  `check` over such a `paid` file exits 2 naming both settings and no value, sending nothing.
+- [ ] 6a.3 Regenerate the storefront, bare-metal storefront and umbrella charts' values
+  schemas with `make helm-values-schema` and amend both drift tests' expectations
+  (`domains/vms/storefront/tests/unit/test_values_schema.py`,
+  `domains/bare_metal/storefront/tests/test_values_schema.py`): the closed section offers no
+  margin key, so a chart's values refuse one. The schedule's refusal stays the service's
+  ([`helm.md`, "A chart's values schema types the chart's own values"](../../../docs/guidance/engineering/helm.md#a-charts-values-schema-types-the-charts-own-values)).
+  Correct the comment on the section in
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/config.py` where it no
+  longer holds. Verify: both schema tests (unit), `make test-deployment-packaging` (static
+  configuration), and no margin key left outside this change's directory, in the code
+  or in the schemas' any-case patterns.
+- [ ] 6a.4 Verify the section, and with it everything since the tree the last validation
+  record judged, the fixes made after it included (D15): 6a.1–6a.3's suites pass, the section
+  checks pass as stated above, and the seller-stack evidence is recorded for this section's
+  tree.
+  End-to-end: `storefront` and every deal scenario start storefronts with no connection,
+  whose settings must read as before; none runs a `paid` marker, and none is owed (D15).
+
+## 6b. The host clock proof's qualification
+
+Delivers the record of whether an existing tool gives the clock proof D17 needs, read from
+the storefront's own container on a local Compose stack and on a local Kubernetes cluster
+(D16, D17; `settlement-configuration`'s "A payout status is trusted only inside its window
+under proven clock bounds", its clock proof and generation). It depends on nothing of the
+provider's and nothing of section 7 onward. Its product is a section of `design.md`: it
+changes no production code, chart, stack file or setting, and names no setting, mount or
+reader, which are D17's to settle on these findings (design, "Open Questions").
+
+- [ ] 6b.1 Settle where the experiments run before any starts. They step a host's clock,
+  stop its time daemon, and suspend and restart it, so they run only on a disposable machine
+  or guest that nothing else uses, never on a shared host, on the VM the integrated Webapp
+  validation uses, or on a cluster another change's validation runs in (D15). The machine
+  runs Docker for the Compose half and a local cluster of its own for the Kubernetes half.
+  Where no such machine is available, stop, naming what is missing, and record nothing as
+  observed. Evidence: the environment as 6b.4 records it.
+- [ ] 6b.2 List the existing tools that could meet D17's port and what each one's
+  documentation states of each property, citing the documented source version, and choose
+  those worth running. A documented property is cited, not proven again
+  ([`testing.md`, "A dependency's documented guarantee is cited; a double of it is verified live"](../../../docs/guidance/engineering/testing.md#a-dependencys-documented-guarantee-is-cited-a-double-of-it-is-verified-live));
+  what is undocumented, or depends on the container or the host, is run. A time daemon's or
+  the kernel's error estimate alone does not qualify (D17). Evidence: the list, with why each
+  tool left out was left out.
+- [ ] 6b.3 Run the chosen tools in turn, each at one named source version and once in each
+  environment, until one qualifies on both or none is left, reading each from a container of
+  the storefront's image beside a reading of the clock that container's process reads. Show, for Compose and for Kubernetes separately:
+  - its bound is about that system clock, and covers uncertainty and drift until the
+    instant it holds until;
+  - its source's identity and its generation can be read on both sides of a reading of the
+    clock;
+  - it states when it observed and until when it holds, on which clock, and when and how
+    often it observes;
+  - a clock step in each direction, a stopped daemon, a suspended host and a restarted host
+    each read as no proof;
+  - the generation changes, and never repeats, across each of those, across a disruption and
+    recovery that no ordinary reader saw, and across a restart of the observer, and does not
+    change across a routine refresh;
+  - what independent evidence its time source is held to;
+  - what the host must run and the container must mount, and with what privilege; and
+  - what it does on a host lacking what it needs.
+
+  Evidence: one observation per item and environment, each made, failed or unproven naming
+  what was missing, never inferred from another. An item failed or unproven in either
+  environment leaves the tool unqualified.
+- [ ] 6b.4 Write the record into `design.md`, under D17, as "Qualification of the host's
+  clock proof", so that another operator can rest on it without repeating it: the operating
+  system, kernel, container runtime and cluster versions, the tool's source version and
+  configuration, the storefront image's source commit and digest, each experiment's commands,
+  and what each observed. It holds no host name, address, cluster name, account or raw log
+  ([`repository-content.md`, "In a public repository"](../../../docs/guidance/engineering/repository-content.md#in-a-public-repository)).
+  It says that the connection service may cite it and must still show for itself that its own
+  conditions are equivalent. It ends with which tool, if any, qualified on both, and what the
+  findings bear on: the tool, the setting that names the proof, the mounts and the
+  generation's supply. Each of those is left to D17: a tool qualified on both goes to design
+  to be named, and none qualifying returns the decision to design, with no substitute written
+  here. Later work cites this record and runs no second study.
+- [ ] 6b.5 Verify the section: every item of 6b.3 has its observation for each environment,
+  the disposable machine's stacks are taken down, no path outside the inert paths changed,
+  and the section checks pass as stated above.
+  End-to-end: none; nothing the pipeline deploys changes, and none is owed.
+
 ## 7. The connection service's client kit
 
-Delivers `kit/storefront-connection-client` (distribution
-`arkhai-kit-storefront-connection-client`, import `market_storefront_connection_client`):
-the vendored contract, the seller-services verifier, and the connection service's client
-(D4, D7, D11; `seller-connection`, "The connection service is found from a configured,
-signed document", "The provider's wire is held to its published fixture"). Waits for the
-provider's reviewed publication.
+Replanned against the reviewed design. Delivers `kit/storefront-connection-client`
+(distribution `arkhai-kit-storefront-connection-client`, import
+`market_storefront_connection_client`): the vendored contract, the seller-services verifier,
+and the connection service's client (D4, D7, D11; `seller-connection`, "The connection
+service is found from a configured, signed document", "The provider's wire is held to its
+published fixture"). Waits for the provider's reviewed publication.
 
-- [ ] 7.1 Identify the provider's reviewed publication — its version and the revision it
-  was reviewed at — and vendor its schema and vectors under
+- [ ] 7.1 Gate: identify the provider's reviewed publication — its version and the revision
+  it was reviewed at. With none published, or one not reviewed, stop: nothing in sections
+  7–8c starts on a draft, a private copy or an assumed message (D4). Vendor its schema and
+  vectors under
   `kit/storefront-connection-client/src/market_storefront_connection_client/contract_data/`,
-  with its publication record, as `kit/arkhai-payments` vendors Payments'. Where it differs
-  from the contract `design.md`'s Context states on a route, a field, a retry rule or the
-  window, stop: it is a design question. Where the published contract states an issue time, the
-  window's anchor (D8) takes it with a clock margin, within the provider's policy (48 O6,
-  D8). Verify a contract test holds the vendored files to
-  their recorded digests.
-- [ ] 7.2 Create the package, its `pyproject.toml`, its entry in
-  `docs/development/ARCHITECTURE.toml` as a thin client kit scoped to nothing, and its
-  place in the workspace and locks (`make lock`). Verify `make check-architecture` and
-  `make check-packaging` pass.
-- [ ] 7.3 The seller-services verifier: accept the document only when its signature
-  verifies under a configured directory principal, it is within its validity, and its
-  environment is the configured one; take the `storefront-connection` entry's origin,
-  verification URI and principals and the `payments` entry when present; ignore unknown
-  services. Verify with unit tests from the vendored vectors: a valid document, another
-  environment, another signer, an expired document, an unknown service ignored.
-- [ ] 7.4 The client: each route signed through `kit/identity`'s version 3 request profile
-  as `Market-Role: seller` with the service principal as audience, the
-  `Storefront-Client-Proof` header on redeem and acknowledge, every answer verified under
-  the version 3 response profile and refused past its `validUntil`, each refusal typed.
-  Verify with contract tests replaying every vendored vector — signed requests, responses,
-  client proofs and refusals — and no test framing or signing a provider message itself.
-- [ ] 7.5 Verify the section: 7.1–7.4's suites pass, and `change-workflow run pre-commit
-  connect-compute-storefront-cli` reports no failure.
+  with its publication record, as `kit/arkhai-payments` vendors Payments'. Compare it with
+  the contract `design.md`'s Context states and with "What the provider's wire settles" in
+  its Open Questions. A difference on a route, a field, a retry rule or the window, and an
+  open question the wire does not itself answer, is a design question: record it in
+  `design.md`, stop, and return to design before 7.2. The redemption window's anchor stays
+  D8's, the instant the issuing request was written ahead, with no clock margin; a deadline
+  the provider states can only shorten it. What the paid half needs of the publication is
+  9.1's to judge, and its absence holds nothing here. Verify: a contract test holds each
+  vendored file to its recorded digest.
+- [ ] 7.2 Create the package, its `pyproject.toml` with an `allowed-dependencies` list as the
+  other thin clients have, its entry in `manifests/release-components.json` in dependency
+  order with its row in `docs/guidance/repository/published-packages.md`, its Make targets in
+  `dist`, `test` and `init`, and its place in the locks (`make lock`). It is a thin client
+  kit scoped to nothing. A path the installed workflow protects, or that this step's sandbox
+  does not write, such as the Tests workflow's matrix that
+  `scripts/tests/test_tests_workflow.py` holds to `make test`'s targets, is the
+  orchestrator's to change, on the owner's word before the section starts, and the section
+  commits it. Verify: `make check-architecture`, `make check-packaging`, and `make
+  test-release-tooling`'s publish-matrix and workflow tests.
+- [ ] 7.3 The seller-services verifier: accept the document only when its signature verifies
+  under a configured directory principal, it is within its validity, and its environment is
+  the configured one; take the `storefront-connection` entry's origin, verification URI and
+  principals, and the `payments` entry when present; ignore unknown services; take nothing
+  from a registry; and state each refusal's cause apart, since D6's kinds later depend on it:
+  another environment, a well-formed signature by no configured principal, no signed document
+  at all, past its validity, and not fetched. Verify with unit tests from the vendored
+  vectors, one per cause, a valid document, and an unknown service ignored.
+- [ ] 7.4 The client: each route signed through `kit/identity`'s version 3 request profile as
+  `Market-Role: seller` with the service principal as audience, the `Storefront-Client-Proof`
+  header on redeem and acknowledge, every answer verified under the version 3 response
+  profile and refused past its `validUntil`, and each refusal typed, its times read from the
+  process's one time source. Verify with contract tests replaying every vendored vector —
+  signed requests, responses, client proofs and refusals — on an injected source set to the
+  vector's instant; no test frames or signs a provider message itself (D4, D15).
+- [ ] 7.5 Verify the section: 7.1–7.4's suites pass, and the section checks pass as stated
+  above.
   End-to-end: none; no lane runs the connection service, and none is owed (D15).
 
-## 8. `connect`, `verify`, replace and `disconnect`
+## 8. `connect` for an `introductions` storefront
 
-Delivers the connection lifecycle in both CLIs over sections 4 and 7: start, poll and
-redeem, install, the `installed` acknowledgement, `verify` with its administrator-signed
-status read and the definitive-failure table, replace, and `disconnect` with its named
-target and preview (D2, D5, D8, D10, D12, D13; `seller-connection`, every requirement but
-the `--report` write). Touches `core/storefront` and both seller CLIs, and adds the
-connection service's double under `core/storefront/tests/`.
+Replanned against the reviewed design. Delivers `connect` and `connect --resume` in both
+CLIs over sections 4, 5 and 7: discovery, start, poll and redeem, install, and the
+`installed` acknowledgement, refusing the case `paid` before anything starts (D1, D2, D7, D8,
+D12, D13, D16; `seller-connection`, "A connection starts signed by the storefront's principal
+with a fresh client key", "Issued credentials are installed into the existing secret overlay
+only", "A manually owned value is never overwritten silently", "An interrupted connection
+resumes from its state record", "Connecting never publishes"). Touches `core/storefront` and
+both seller CLIs, and adds the connection service's double under `core/storefront/tests/`.
 
 - [ ] 8.1 Build the connection service's double from the vendored vectors only (D4, D15),
   answering each route as the provider's table in `design.md` says, with controls for
-  approval, denial, expiry, a lost reply, the window, and an unanswered request.
-- [ ] 8.2 `connect`: discovery (7.3), the refusals before the start (4.1, 4.3), the `paid`
-  refusal without the signed `payments` entry and of a configured origin other than the
-  signed one (D5), the start with a fresh client key, the user code and verification URI
-  printed and nothing secret, polling, redeem, install (4.2), the checks (5), and the
-  `installed` acknowledgement, every request written ahead (4.5). `connect --resume`
-  continues by 4.5's rules.
-- [ ] 8.3 `connect verify`: the status read through the administrator client, refused
-  before contacting anything without an administrator identity; `verified` only when the
-  status names this connection and every check passes; a definitive failure as D2's table
-  defines it rolls back (4.4), restoring a replacement's predecessor first, then writes and
-  sends the disconnect (`disconnecting`), its report telling the seller to restart where
-  status named the connection; every other failure changes nothing and leaves `verifying`.
-- [ ] 8.4 `connect --replace` (D10): `replaces` the current connection, installs over its
-  values with the operation's backup, and rolls back on a check failing before `installed`.
-- [ ] 8.5 `disconnect --connection <id>` (D10): refused without `--connection` or with an
-  id the marker does not name; a preview without `--apply`; with `--apply` the signed
-  disconnect first, then removal of only the values whose `owns` digest still matches,
-  naming any the seller changed; nothing local changes when the service is unreachable.
-- [ ] 8.6 Register `connect` (with `verify`) and `disconnect` in both CLIs.
-- [ ] 8.7 Verify 8.1–8.6 with application integration cases in both CLIs against the
-  double, with VM and bare-metal fixtures, as D15 lists them: missing, expired and denied
-  approval; a `started` operation resumed after more than ten minutes that keeps polling
-  and reports the provider's expiry; an interrupted start; a lost redeem reply; an
-  interrupted install; a lost acknowledgement; a resume past the window before `installed`;
-  a lost `installed` reply resumed past the window; a lost `verified` reply; a resume in
-  `verifying` past the window; a definitive failure after `installed` rolled back then
-  disconnected, telling the seller to restart; an unknown check result, a Payments 500 and
-  a wrong-account 403 at `verify` each changing nothing; a disconnect resumed after no
-  answer; a rollback after the seller edited the overlay; a duplicate acknowledgement; a
-  failed replacement; an unreadable configuration, an unwritable overlay and an
-  unresolvable `ca_bundle_path`, each refused before the start; a chart seller's rendered
-  `storefront.json` as `--config`; `verify` with no administrator identity refused and an
-  unlisted storefront principal answered 403; a bare `disconnect` and a mismatched
-  `--connection` changing nothing; `disconnect --connection <id> --apply`; a `paid`
-  connect refused without the signed `payments` entry; and, after every case, no listing
-  written to any registry (D13).
-- [ ] 8.8 Verify the section: 8.7's suites pass, and `change-workflow run pre-commit
-  connect-compute-storefront-cli` reports no failure.
+  approval, denial, expiry, a lost reply, the window, and an unanswered request. Each control
+  is a deterministic step, and the CLI's time source is injected at the vectors' instants.
+  Verify: the double's answers are the vendored vectors' bytes (unit).
+- [ ] 8.2 `connect`, for the case `introductions`: discovery (7.3), the refusals before the
+  start (4.1, and 4.3 over `ConnectionValues` holding placeholders of the issued shapes,
+  judged again with the real values), the start with a fresh client key, the user code and
+  verification URI printed and nothing secret, polling, redeem, install (4.2), the credential
+  checks (section 5), and the `installed` acknowledgement, every request and the overlay
+  write recorded ahead (4.5). Payout readiness is no credential check (D2). Each composition
+  supplies the resolver of section 4's handoff, raising `ConfigurationRefused` with messages
+  that name settings and never values. The case `paid` is refused first, before discovery or
+  any prompt, saying paid connections are not available in this storefront's build.
+- [ ] 8.3 `connect --resume`, continuing by 4.5's rules, the case kept, and register
+  `connect` in `domains/vms/storefront/src/market_storefront/cli.py` and
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/cli.py` as thin commands.
+- [ ] 8.4 Verify 8.2–8.3 with application integration cases in both CLIs against the double,
+  as D15 lists them: a first connection and one over an existing overlay; missing, expired
+  and denied approval; a `started` operation resumed after more than ten minutes that keeps
+  polling and reports the provider's expiry; an interrupted start; a lost redeem reply; an
+  interrupted install; a lost acknowledgement; a resume past the window before `installed`; a
+  lost `installed` reply resumed past the window; a duplicate acknowledgement; a rollback
+  after the seller edited the overlay; a check failing before `installed`; an unreadable
+  configuration, an unwritable overlay and an unresolvable `ca_bundle_path`, each refused
+  before the start; a chart seller's rendered `storefront.json` as `--config`; a `paid`
+  connect refused with nothing sent, written or prompted; an answer signed by another
+  principal; and, after every case, no secret in the output, the state record or a log, and
+  no listing written to any registry (D13).
+- [ ] 8.5 Verify the section: 8.1–8.4's suites pass, and the section checks pass as stated
+  above.
   End-to-end: none; no lane runs the connection service, and none is owed (D15).
 
-## 9. The payout hold
+## 8a. `connect verify`, replace and `disconnect`
 
-Delivers the `authority` blocker kind, publication ruling a mechanism out on it, the
-`payout-status-probe` loop supplied by the client kit and registered by both compositions
-for a `paid` marker, and Arkhai payments' readiness reading its last result (D6, D7, D14;
+Delivers the rest of the connection's lifecycle in both CLIs (D2, D8, D10, D12, D18's status
+URL; `seller-connection`, "The acknowledgement is installed in the window and verified once
+the storefront runs on the keys", "A registry write key is verified without a write", "A
+replacement keeps the original credential until it is verified", "Disconnect ends only the
+selected connection", and the status-reading rule of "A paid connection is judged on the
+running storefront's report"). Touches `core/storefront`, `kit/arkhai-payments`,
+`kit/arkhai-mediation` and both seller CLIs.
+
+- [ ] 8a.1 One reading of the running storefront's status for every command that needs it, in
+  `core_storefront/connection/`: at `--storefront-url`, else the configured `base_url`,
+  through the administrator client signed as D2 says, accepting only an answer the configured
+  `[Identity.principal]` signed for that request. With no administrator identity, or an
+  unfilled `{ZEROTIER_IP}` template and no `--storefront-url`, it is refused before anything
+  is sent and no program is started, naming what is missing. Verify with unit tests of each
+  refusal and of which identity signs.
+- [ ] 8a.2 `connect verify`: `verified` only when the status names this connection and every
+  credential's check passes, never waiting on payout readiness; a definitive failure as D2's
+  table defines it rolls back (4.4), restoring a replacement's predecessor first, then writes
+  ahead and sends the disconnect (`disconnecting`), its report telling the seller to restart
+  where the status named the connection; every other failure changes nothing and leaves
+  `verifying`. Give the Payments and Mediation kits' access outcomes what D2's table reads,
+  the authentication refusal (a 401, or the code the vendored contract gives a rejected
+  credential), and classify it in `access_result`. A registry serving no check leaves its key
+  `installed` and nothing `verified`.
+- [ ] 8a.3 `connect --replace` (D10): `replaces` the current connection, installs over its
+  values with the operation's backup, and rolls back on a check failing before `installed`.
+  What becomes of a value the replaced connection owns and the replacement does not reissue
+  follows the answer 7.1 brought back from "What the provider's wire settles"; with no answer
+  recorded in `design.md`, this task does not start.
+- [ ] 8a.4 `disconnect --connection <id>` (D10): refused without `--connection` or with an id
+  the marker does not name; a preview without `--apply`; with `--apply` the signed disconnect
+  first, then removal of only the values whose `owns` digest still matches, naming any the
+  seller changed; nothing local changes when the service is unreachable. Register `connect
+  verify` and `disconnect` in both CLIs.
+- [ ] 8a.5 Verify 8a.1–8a.4 with application integration cases in both CLIs against 8.1's
+  double and each storefront's served status, as D15 lists them: a storefront not restarted,
+  then restarted; a lost `verified` reply; a resume in `verifying` past the window; a
+  definitive failure after `installed`, for a first connection and a replacement, rolled back
+  then disconnected, telling the seller to restart; an unknown check result, a Payments 500
+  and a wrong-account 403 each changing nothing; a disconnect resumed after no answer; a
+  failed replacement; `verify` with no administrator identity refused, an unlisted storefront
+  principal answered 403, another principal at the URL refused, and a templated `base_url`
+  with and without `--storefront-url`, nothing sent and the phase unchanged without it; a
+  bare `disconnect` and a mismatched `--connection` changing nothing; `disconnect
+  --connection <id> --apply` with every value unchanged and with one the seller changed; and
+  no listing written to any registry (D13).
+- [ ] 8a.6 Verify the section: 8a.5's suites and the changed kits' suites pass, and the
+  section checks pass as stated above.
+  End-to-end: none; no lane runs the connection service, and none is owed (D15).
+
+## 8b. `check --report`
+
+Delivers the report of `check`'s result as the storefront's claim, its one write (D9;
+`seller-connection`, "Readiness is checked without writing and reported as the storefront's
+claim"). Takes 11.1's report; its payout check is section 10a's. Touches `core/storefront`
+and both seller CLIs.
+
+- [ ] 8b.1 With `--report`, for a connected storefront, send the result as
+  `arkhai.storefront-connection-checks.v1` through 7.4's client; `report` is `sent`, `failed`
+  with its code, or `not_run` with no connection; run bare it is `not_requested` with the
+  report it would send; exit 1 on a failed report, printing every check. Until section 10a
+  supplies it, `payout` stays `not_run` `not_supplied` for a `paid` marker, never `ok`.
+  Verify with application integration cases in both CLIs against 8.1's double: an
+  `introductions` storefront's report sent with `payments`, `mediation` and `payout`
+  `not_run`; a storefront with no connection; a bare `check` sending nothing; a report
+  refused, and one unanswered, with every check printed.
+- [ ] 8b.2 Verify the section: 8b.1's suites pass, the section checks pass as stated above,
+  and the seller-stack evidence is recorded for this section's tree, the last here to change
+  the storefront's code.
+  End-to-end: none, and none is owed (D15).
+
+## 8c. The seller's connection procedures
+
+Delivers the seller's procedures for an `introductions` connection (D1, D9, D10, D14), once
+the behaviour is proven. Takes 12.1's procedures; the paid seller's are section 10c's.
+
+- [ ] 8c.1 `docs/seller-quickstart.md`, "2. Configure" and "5. Bring it up", and
+  `docs/bare-metal-seller-quickstart.md`, "Prepare service credentials", with a section
+  "Connecting the storefront" in each: the `[StorefrontConnection]` section; the named
+  administrator and reachable URL `connect verify` needs; where the CLI runs in each
+  deployment — the one-off `docker compose run --rm`, the VM stack's mounting
+  `seller-secrets/` writable, and for the chart the export of the Secrets' files, the
+  release's rendered `storefront.json` as `--config`, the one-off `docker run` of the
+  release's image, and loading the written overlay back into its Secret; `connect`, the
+  restart, `connect verify`, `check --report` as the seller's reporting step, and replace and
+  `disconnect --connection <id> --apply`. They say that the CLI connects `introductions` and
+  offer no paid connection. Verify every command they give against 8.4's, 8a.5's and 8b.1's
+  cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
+- [ ] 8c.2 Verify the section: the section checks pass as stated above.
+  End-to-end: none.
+
+## 9. The payout status, trusted only under proven clocks
+
+Replanned against the reviewed design; it replaces the clock-margin rule this section held.
+Delivers, in the client kit, the clock proof port, D17's rule as one function, and the
+payout probe, wired to nothing yet (D6, D11, D17;
+`settlement-configuration`, "A payout status is trusted only inside its window under proven
+clock bounds", and the probe's step and result rules in "A connected paid storefront holds
+Arkhai payments on payout readiness"). Touches `kit/storefront-connection-client` only.
+
+- [ ] 9.1 Gate for sections 9–10c. Before any of their code, confirm each of these is
+  published and reviewed, and record in `design.md`, D17, which publication gives it:
+  1. vectors showing the payout answer's `read_at`, `valid_until` and states, and which
+     states are authenticated negatives;
+  2. the payments service's operating bound for each environment, over the two signed
+     instants, with evidence that incompatible versions fail closed before any widening;
+  3. the ordering contract for a ready and a negative status, with the instants it signs;
+  4. the connection service's account of its own verification and clock proof;
+  5. section 6b's record, naming a tool qualified on Compose and on Kubernetes; and
+  6. the seller-services document's signed `payments` entry (D5).
+
+  Confirm too that D17 names the qualified tool, the setting that says where the proof is,
+  what the Compose stack and the charts mount, and what supplies the generation, reviewed,
+  and that this list has been amended with the tasks that build that reader, setting and
+  mounts and prove them in both stacks and by the charts' render tests. Any item missing:
+  stop with nothing written in these sections, naming it. None is assumed, stood in for by a
+  double, or taken from a draft, and no item is waived by the others. An item its publisher
+  cannot give returns D17 to design; the reader's tasks return this list to planning.
+- [ ] 9.2 Vendor what 9.1 confirmed beside 7.1's contract, the operating bound keyed by
+  environment and held to its digest, and read a payout answer strictly: a status with no
+  `read_at`, one living more than 60 seconds past it, or an undefined state is outside the
+  contract, whole. Verify with contract tests over the vendored vectors.
+- [ ] 9.3 The clock proof port, structural, giving evidence and no time: the bound on the
+  system clock's distance from UTC, when it was observed and until when it holds, whether the
+  clock was disrupted, the generation, the source's identity and the time source it applies
+  to (D11); and D17's rule, one pure function over a status, the proof read before and its
+  identity and generation read again after one reading `t` of the process's source, and the
+  operating bound, returning trusted, not yet open, expired, contradicted, or which evidence
+  is missing, stale, disrupted, changed or inapplicable. Verify with unit tests over a proof
+  double and an injected source, D15's list in full: the reading taken once; a proof observed
+  within the reading's second accepted and at the next refused; one ending within that
+  second; identity or generation changing around the reading; a proof for another time source,
+  and an unqualified one; each bound just inside, at and just past `read_at` and
+  `valid_until`, equality at the end expired; the whole-second interval rounded against
+  trust; each uncertainty moving both ends; a proof absent, stale or disrupted; a generation
+  changed between two reads with nothing read between, and a routine refresh keeping it; and
+  a contradiction told apart from a window not yet open.
+- [ ] 9.4 The probe: a step records the proof's identity and generation, resolves the service
+  through 7.3, keeping a verified document until its validity ends judged at D17's latest
+  instant, requests payout status under a new request id, verifies the answer, and keeps it
+  with the time it was taken, one monotonic budget bounding the whole step. A failed step ends
+  trust at once; an authenticated negative dominates until a fresh step reads a ready status
+  later by more than twice the bound on the ordering contract's instants, a failed step
+  between not clearing it; a newer ready status not yet in its window leaves a coherent held
+  one its own window alone; nothing survives a restart. Each cause of D6's table is its own
+  typed reason. Verify with unit tests on an injected source and a proof double: every cause;
+  a document fetch spending the whole budget; a slow answer in and past its window; a ready
+  status within twice the bound of a negative and beyond it; coherent and incoherent newer
+  statuses; an unsigned gateway error; and no request sent but the step's.
+- [ ] 9.5 Verify the section: 9.2–9.4's suites pass, `make check-architecture` passes, and the
+  section checks pass as stated above.
+  End-to-end: none; nothing composes the probe yet, and none is owed.
+
+## 9a. The publication hold
+
+Delivers the `authority` blocker kind, publication ruling a mechanism out on it, and both
+storefronts holding paid publication on the probe's last result (D6, D7, D13, D14;
 `settlement-configuration`, "A connected paid storefront holds Arkhai payments on payout
 readiness" and the modified "Readiness blockers state their kind"; `storefront-publication`,
-the modified "A compute candidate with no settlement option yields no listing").
+the modified "A compute candidate with no settlement option yields no listing"). Touches
+`kit/settlement-runtime`, `kit/capacity-publication` where it reads kinds,
+`kit/arkhai-payments`, and both compute storefronts' compositions.
 
-Held on a design revision as well as on the provider (90 O6): D6's default clock margin,
-60 seconds, is as long as the longest validity the provider gives a payout status, so no
-`ready` could be trusted. No clock setting is chosen until the timing rule is designed on
-verified synchronization and reviewed; this holds section 10 too.
-
-- [ ] 9.1 Add the kind `authority` to the settlement runtime's blocker kinds
-  (`kit/settlement-runtime/src/market_settlement_runtime/`), reported by status; and rule a
-  mechanism out on it in publication's classification, as a configuration blocker is
-  (the compute storefronts' no-settlement-option classification in `kit/capacity-publication`
-  or `core/storefront`, wherever it reads blocker kinds). Verify with unit tests: an
-  `authority` blocker rules its mechanism out; a `reachability` one still holds.
-- [ ] 9.2 The probe in the client kit: each step resolves the service through 7.3 (keeping
-  a verified document until its validity ends), requests payout status signed by the
-  storefront's principal with every call bounded by `payout_probe_timeout_seconds`,
-  verifies the answer, and keeps it with the instant taken from an injected clock; the
-  timer steps once per `payout_probe_interval_seconds` and a timeout plus
-  `payout_clock_margin_seconds` before a held `ready` stops being trusted, never sooner
-  than one interval after the last step. Verify with unit tests on an injected clock: the
-  schedule, the floor, and every result kind.
-- [ ] 9.3 Arkhai payments readiness reads the probe's last result through the readiness
-  resources (`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`), calls
-  nothing, and states `payout_not_ready`'s kind by cause as D6's table gives it, with the
-  short-validity `reachability` code; no marker or `introductions` reads nothing.
-- [ ] 9.4 Register `payout-status-probe` in both compositions only for a `paid` marker
-  (`market_storefront/lifecycle_steps.py`, `arkhai_bare_metal_storefront/lifecycle_steps.py`),
-  with the pause and explicit step every storefront loop has, and hand its last result to
-  readiness.
-- [ ] 9.5 Verify 9.2–9.4 with integration cases in both storefronts, with an injected
-  clock and explicit steps, as D15 lists them: pending to ready; ready to expired, read as
-  `reachability` with the loops held or not; a `ready` expired by the margin; a renewal
-  completing before trust ends; a `ready` shorter than the timeout and twice the margin
-  (no step sooner than one interval, the short-validity code); an outage to recovery with
-  the preflight calling nothing; a `paid` marker, an `introductions` marker, no marker and
-  an unresolvable document; a published paid-only listing closing on `pending` and held
-  when the service stops answering, contact options still publishing.
-- [ ] 9.6 Verify the section: 9.1–9.5's suites pass, `make check-architecture` passes, and
-  `change-workflow run pre-commit connect-compute-storefront-cli` reports no failure.
-  End-to-end: `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase` and
-  `e2e_credits_payment_deal` exercise Arkhai payments readiness for storefronts with no
-  connection, which must be unchanged; none exercises the hold, and none is owed (D15).
+- [ ] 9a.1 Add `authority` to `ReadinessBlockerKind`
+  (`kit/settlement-runtime/src/market_settlement_runtime/configuration.py`), reported by
+  status; a mechanism reporting one is ruled out as on a `configuration` blocker, and only
+  one whose every blocker is `reachability` is unknown. Check every reader of a kind,
+  `domains/apicredits/storefront`'s listing service among them. Verify with unit tests: an
+  `authority` blocker rules its mechanism out, alone and beside a `reachability` one, and a
+  `reachability` one alone still holds.
+- [ ] 9a.2 Arkhai payments' readiness
+  (`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`) reads the probe's
+  last result through the readiness resources, structurally, so the kit depends on no client
+  kit; judges it by 9.3's function at that moment; calls nothing; and states
+  `payout_not_ready` with its kind by cause, its own reason, the action that clears it, none
+  loosening a time check, and when the last step ran, allowlisted as public detail. No marker,
+  or `introductions`, reads neither status nor proof. Verify with unit tests of each row of
+  D6's table.
+- [ ] 9a.3 Register `payout-status-probe` in both compositions
+  (`market_storefront/lifecycle_steps.py`, `arkhai_bare_metal_storefront/lifecycle_steps.py`)
+  only for a `paid` marker, on the kit loop controller with its pause and explicit step, one
+  step per interval between starts and the first at startup, and hand its result to readiness
+  (`settlement_composition.py` in each).
+- [ ] 9a.4 Verify 9a.2–9a.3 with application integration cases in both storefronts, with an
+  injected source, a proof double through the port and explicit steps, as D15 lists them: a
+  `paid`, an `introductions` and no marker, and an unresolvable document; an authenticated
+  negative to ready; ready to expired, the loops held or not; ready to a missed answer, a
+  generic error and an answer that does not verify, each ending trust at once; a clock step
+  and a stale proof ending it between two steps; a proof lost and restored between two reads
+  and across a restart, restoring alone granting nothing; the document unreachable while the
+  status route answers, and the reverse; the preflight sending nothing; a missing proof and a
+  missing bound each leaving the storefront started, its introductions publishing and an
+  accepted deal serviced; a host's proof under injected time refusing no startup; and a
+  published paid-only listing closed on an authenticated negative and reopened under its
+  identity once a ready status is trusted, held through an outage and an unsigned gateway
+  answer, with contact options publishing throughout.
+- [ ] 9a.5 Verify the section: 9a.1–9a.4's suites pass, `make check-architecture` passes, and
+  the section checks pass as stated above.
+  End-to-end: `e2e_vm_payment_purchase`, `e2e_vm_recurring_purchase`,
+  `e2e_bare_metal_payment_deal` and `e2e_credits_payment_deal` exercise Arkhai payments
+  readiness for storefronts with no connection, which must be unchanged; none exercises the
+  hold, and none is owed (D15).
 
 ## 10. The acceptance gate
 
-Delivers the refusal of an Arkhai payments acceptance without a current `ready` status, as
-a typed retryable refusal answered 503 `payout_not_ready` (D6; `settlement-configuration`,
-"A connected paid storefront accepts no Arkhai payments deal without current payout
-readiness").
+Replanned against the reviewed design. Delivers the refusal of an Arkhai payments acceptance
+without a payout status trusted at that moment, as a typed retryable refusal answered 503
+`payout_not_ready` (D6, D11; `settlement-configuration`, "A connected paid storefront accepts
+no Arkhai payments deal without current payout readiness"). Touches
+`kit/negotiation-runtime`, `kit/storefront`, both compute storefronts, and
+`core/storefront-client`.
 
 - [ ] 10.1 Add the retryable refusal beside `NegotiationUnavailableError` in
   `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`; answer it 503 with
-  `error` `payout_not_ready`, the deal's mechanism and the hint, the negotiation left open,
-  in the VM `controllers/negotiate_controller.py` and the bare-metal `api.py`; classify it
-  in `core/storefront-client` as retryable by a new acceptance request.
-- [ ] 10.2 Each composition's acceptance hook reads the probe's last result synchronously
-  and raises the refusal for an Arkhai payments deal without a trusted `ready`, a signed
-  `pending` and an unknown status alike; every other mechanism and every storefront without
-  a `paid` marker unchanged.
-- [ ] 10.3 Verify with integration cases in both storefronts: a held listing's paid
-  acceptance refused during an outage; `pending` answered exactly as unknown; after a step
-  reads a fresh `ready`, an exact retry answered the same recorded 503 while a new request
-  is accepted; an expired `ready` refused; a storefront with no connection unchanged; and
-  the storefront client's classification.
-- [ ] 10.4 Verify the section: 10.3's suites pass, and `change-workflow run pre-commit
-  connect-compute-storefront-cli` reports no failure.
-  End-to-end: `e2e_vm_payment_purchase`, `e2e_buy` and `e2e_bare_metal_deal` exercise
-  acceptance at storefronts with no connection, unchanged; none exercises the refusal, and
-  none is owed (D15).
+  `error` `payout_not_ready`, the deal's mechanism and the hint, the negotiation left open, in
+  the VM `controllers/negotiate_controller.py`, the bare-metal `api.py`, and the administrator
+  routes both serve from `kit/storefront/src/market_storefront_kit/deal_control_routes.py`,
+  since an administrator's acceptance passes the same gate; classify it in
+  `core/storefront-client` as retryable by a new acceptance request with a new request id.
+- [ ] 10.2 Each composition's acceptance hook reads the probe's last result synchronously and
+  judges it by 9.3's function at that moment, raising the refusal for an Arkhai payments deal
+  without a trusted ready status, every cause alike and nothing of its cause in the answer.
+  Every other mechanism, every deal already accepted, and every storefront without a `paid`
+  marker are unchanged.
+- [ ] 10.3 Verify with application integration cases in both storefronts through the typed
+  client: a held listing's paid acceptance refused during an outage; an authenticated
+  negative, an expired status and a missing proof answered exactly alike; on every acceptance
+  path, the opening's, the buyer's and the administrator's; after a step reads a fresh trusted
+  status, an exact retry answered the same recorded 503 while a new request is accepted; a
+  deal accepted before the status was lost serviced to its end; a storefront with no
+  connection unchanged; and the client's classification.
+- [ ] 10.4 Verify the section: 10.1–10.3's suites pass, and the section checks pass as stated
+  above.
+  End-to-end: `e2e_vm_payment_purchase`, `e2e_buy` and `e2e_bare_metal_payment_deal`
+  exercise acceptance at storefronts with no connection, unchanged; none
+  exercises the refusal, and none is owed (D15).
 
-## 11. `check --report`
+## 10a. The storefront's report, paid `connect` and the payout check
 
-Delivers the report of `check`'s result as the storefront's claim, its one write, and the
-payout check through the probe (D9; `seller-connection`, "Readiness is checked without
-writing and reported as the storefront's claim").
+Delivers the administrator status report, the CLI's reading of it, and paid `connect`, which
+nothing before this section admits (D2, D5, D6, D7, D9, D18; `seller-connection`, "The
+Payments and Mediation credential is installed only against signed origins", "A paid
+connection is judged on the running storefront's report", and the payout check of "Readiness
+is checked without writing and reported as the storefront's claim"). It follows sections 9a
+and 10 because the report states that the build enforces both. Touches both storefronts'
+status, `core/storefront-client`, `core/storefront` and both seller CLIs.
 
-- [ ] 11.1 With `--report`, for a connected storefront, send the result as
-  `arkhai.storefront-connection-checks.v1` through 7.4's client; `report` is `sent`,
-  `failed` with its code, or `not_run` with no connection; exit 1 on a failed report,
-  printing every check. Supply the `payout` check from 9.2's probe run once. Verify with
-  application integration cases in both CLIs against 8.1's double: an `introductions`
-  storefront's report sent with `payments`, `mediation` and `payout` `not_run`; a bare
-  `check` sending nothing; a report refused or unanswered with every check printed.
-- [ ] 11.2 Verify the section: 11.1's suites pass, and `change-workflow run pre-commit
-  connect-compute-storefront-cli` reports no failure.
-  End-to-end: none, and none is owed (D15).
+- [ ] 10a.1 A storefront with a proof source configured reports in its signed status, to the
+  administrator role alone and with or without a connection, D18's fields: the proof's state
+  judged at the read, its configured environment, service document and Payments origin, and
+  its operating bound for that environment; and for a `paid` connection its payout judgement
+  and cause, the connection id and the status's payee. It adds no record, network call or
+  write. The client reads it typed, with its fixture beside
+  `storefront_client/fixtures/system_status.py`. Verify with application integration cases in
+  both storefronts: each proof state; no marker, `introductions` and `paid`; no proof source
+  and so no report; absent for a `service` reader and on `/health`; and no key, credential or
+  digest in it.
+- [ ] 10a.2 Paid `connect`: before anything starts, refuse, naming what is missing, a document
+  without the signed `payments` entry, a configured Payments or Mediation origin other than
+  the signed one, a schedule 6a.2's function refuses, no operating bound in the CLI's own
+  contract, and a report, read through 8a.1, whose proof is not current, whose inputs differ
+  from `--config`'s, or whose bound is absent or another value; no report, no administrator
+  identity, no answer and another principal each refuse it too. Then install the Payments and
+  Mediation credential with the registry keys, and replace 8.2's refusal of the case. A first
+  paid connection needs no key a connection issues.
+- [ ] 10a.3 `check`'s `payout` in both CLIs, from the same reading: `ok` only as D18 states,
+  otherwise `failed` with its own code, `input_not_given` with no usable URL included, and
+  never `not_run` for a `paid` connection; it sends no payout request and reads no proof of
+  its own.
+- [ ] 10a.4 Verify 10a.2–10a.3 with application integration cases in both CLIs, the CLI and
+  the storefront on different hosts, against 8.1's double extended from the vendored vectors,
+  as D15 lists them: a first paid connection from no marker and from `introductions`, each
+  with only the proof setting and the service origins configured; a proof on the CLI's host
+  only, and on the storefront's only; no bound, and another value than the CLI's; a missing
+  `payments` entry; an origin that differs; a schedule that can renew nothing; a templated
+  `base_url` with and without `--storefront-url`, nothing sent or started without it; no
+  administrator identity; no report; another principal at the URL; another or a previous
+  connection loaded; an input, an installed value or a payee differing from the files named; a
+  `check` whose proof is missing and a `check --report` carrying it; `connect verify`
+  acknowledging `verified` while payouts are held; a paid replacement, its definitive failure
+  and `disconnect --apply`; and an `introductions` connect going ahead in every one of those
+  refusals.
+- [ ] 10a.5 Verify the section: 10a.1–10a.4's suites pass, and the section checks pass as
+  stated above.
+  End-to-end: `storefront` reads the status of storefronts with no proof source, which must
+  carry no report; none runs a paid connection, and none is owed (D15).
 
-## 12. The seller documents
+## 10b. The rollback gate's proof
 
-Delivers the seller's procedures for connecting (D1, D9, D10, D14), written once the
-behaviour is proven.
+Delivers the proof, in each domain, that a storefront with an installed `paid` connection can
+be rolled back to the published release without selling unheld, or the finding that it
+cannot (D14, D15 "The rollback gate", Migration Plan). Touches `e2e-tests/` alone: a system
+test per domain, since it needs a storefront, its registry, its site and the payments double
+together, in no lane.
 
-- [ ] 12.1 `docs/seller-quickstart.md`, "2. Configure", and
-  `docs/bare-metal-seller-quickstart.md`, "Prepare service credentials": the
-  `[StorefrontConnection]` section; where the CLI runs in each deployment — the one-off
-  `docker compose run --rm` mounting `seller-secrets/` writable, and for the chart the export of
-  the Secrets' files, the release's rendered `storefront.json` as `--config`, the one-off
-  `docker run` of the release's image and loading the written overlay back into its Secret;
-  `connect`, the restart, `connect verify`, `check --report` as the seller's reporting
-  step, and replace and `disconnect --connection <id> --apply`. The VM Compose seller's
-  bring-up already creates `seller-secrets/` and its overlay and sets
-  `SELLER_SECRETS_FILE`, which has no default; the connection procedures wait for the
-  commands they name. Verify every command they give against 8.7's and
-  11.1's cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
-- [ ] 12.2 Verify the section: `change-workflow run pre-commit
-  connect-compute-storefront-cli` reports no failure.
+- [ ] 10b.1 A module for each domain under `e2e-tests/tests/e2e/roles/scenarios/vms/` and
+  `.../bare_metal/`, with a target of its own in `e2e-tests/Makefile` that takes the two
+  storefront images by digest, defaults neither, and fails on a missing image or a skip. The
+  newer side is an image built from the commit under test; the older is the published release
+  rolled back to, `marketplace-v0.5.0` or a later one if published by then, run from its
+  published artifacts and held to the digests its bill of materials records, never a rebuild
+  of its tag. It builds, pushes and cuts no release, and uses the lanes' doubles and
+  development values alone. No test signs a provider message (D4), so the record says how the
+  deal accepted before the rollback was accepted.
+- [ ] 10b.2 Run it over the Migration Plan's steps on both sides and in both domains, one
+  observation for each item D15 lists: the effective `enabled` under every configuration layer
+  and deployment override; startup with another mechanism, and the refusal with none; paid
+  terms withdrawn in the store and at every registry, from every clause tier, with Arkhai
+  payments alone and among others; an unreadable clause or input failing the withdrawal check
+  and so blocking; an operator approval mode, where a release has one, keeping no paid terms;
+  a fresh and an in-flight acceptance both refused; and the deal accepted before serviced to
+  its end by the older release. Evidence: the commit, both images' digests, the release's tag,
+  and each observation made, failed or unproven. One failed or unproven in a domain blocks
+  the rollback there and returns the question to design; nothing is worked around, and no
+  publication rule changes.
+- [ ] 10b.3 The proof that counts is over the commit a validation passed. Where that commit
+  differs from the one 10b.2 ran on in any path outside the inert paths, by a triage's fix or
+  a merge, 10b.2 is run again on an image of it, and its digest recorded, before any document
+  offers the rollback.
+- [ ] 10b.4 Verify the section: 10b.2's record is complete for both domains, `make
+  test-e2e-unit` passes and holds the modules out of every lane, the section checks pass as
+  stated above, and the seller-stack evidence is recorded for this section's tree.
+  End-to-end: the two modules this section adds, in no lane, since the pipeline has no
+  published release's images; the lanes' payment scenarios stand unchanged. None is owed.
+
+## 10c. The paid seller's documents
+
+Delivers the paid seller's procedures and what a paid connection needs of its host (D5, D6,
+D9, D17, D18), once the behaviour is proven. Takes 12.1's paid part.
+
+- [ ] 10c.1 `docs/seller-quickstart.md` and `docs/bare-metal-seller-quickstart.md`,
+  "Connecting the storefront": what a `paid` connect needs before it starts — a running
+  storefront with its clock proof source configured and mounted as D17 settled it, an
+  administrator named, its URL reachable from the CLI, and the Payments and Mediation origins
+  the signed document names; that a proof is needed for a paid connection and for nothing
+  else; what `payout_not_ready` tells an operator, cause by cause, with no action that
+  loosens a time check; and that a seller without a proof sells by introduction, or through a
+  manual paid configuration, as before. `docs/operator-handbook.md`, "Payments access", gains
+  "The host's clock proof": running the qualified tool, and reading its state in the status.
+  Neither offers the rollback, which 13.9 writes only on 10b's proof. Verify every command
+  against 10a.4's cases, and `make check-doc-citations CHANGE=connect-compute-storefront-cli`.
+- [ ] 10c.2 Verify the section: the section checks pass as stated above.
   End-to-end: none.
+
+## 11. `check --report` (moved)
+
+Its tasks moved so that each stands where its dependencies are met: the report with the
+`introductions` half, the payout check with the paid half.
+
+- [x] 11.1 (Moved to section 8b.) The `--report` write is 8b.1's; the payout check, which
+  reads the running storefront's report rather than running a probe (D18), is 10a.3's.
+- [x] 11.2 (Moved to section 8b.) The section's verification is 8b.2's and 10a.5's.
+
+## 12. The seller documents (moved)
+
+Its tasks moved with the behaviour each documents.
+
+- [x] 12.1 (Moved to section 8c.) The connection procedures are 8c.1's; the paid seller's are
+  10c.1's.
+- [x] 12.2 (Moved to section 8c.) The section's verification is 8c.2's and 10c.2's.
 
 ## 13. Closeout
 
-- [ ] 13.1 Comment hygiene: run `make check-comment-hygiene` over the change's diff and
-  remove any comment that narrates the change or names a task, section or decision.
-- [ ] 13.2 Import placement: confirm every import the change added is at module level, or
-  name the reason for each that is not.
-- [ ] 13.3 Documentation compliance: re-check D1–D16 against `openspec/README.md`'s
-  "Documentation placement" and each destination below.
-- [ ] 13.4 Narrative compression: shorten the completed tasks' notes to final behaviour.
+- [ ] 13.1 Comment hygiene: run `change-workflow check change-names` and `change-workflow
+  check task-references` for the change, and `make check-comment-hygiene`; a comment that
+  narrates the change, or names a task, section or decision, returns the change to
+  implementation.
+- [ ] 13.2 Import placement: confirm every import the change added is at module level, or has
+  its reason beside it; one that should move returns the change to implementation.
+- [ ] 13.3 Documentation compliance: re-check D1–D18 against `openspec/README.md`'s
+  "Documentation placement" and each destination below, and that each permanent document
+  written describes the current state.
+- [ ] 13.4 Narrative compression: shorten the completed tasks' notes to final behaviour,
+  keeping section 6b's record whole in `design.md`.
 - [ ] 13.5 Roadmap currency: no goal or gap row of `docs/development/ROADMAP.md` names this
   change; confirm none should, or record what it closes.
 - [ ] 13.6 Campaign index currency: update this change's row in
-  `openspec/changes/README.md` (no campaign) to the closeout's state, and run `make
-  check-change-index`.
+  `openspec/changes/README.md` (no campaign) to the closeout's state, keep the unowned rows it
+  found (the VM `check`'s database reading, the loaders' list merging, the seller-stack tests'
+  CI gate), and run `make check-change-index`.
 - [ ] 13.7 Packaging (`openspec/README.md`, "Packaging"): run `make check-packaging` and
   resolve every failure, then `make check-architecture-change
   CHANGE=connect-compute-storefront-cli`, which must find no exception row this change
   owns.
 - [ ] 13.8 End-to-end pipeline (`openspec/README.md`, "End-to-end pipeline"): record the
   pipeline run the latest passing validation gathered, its result, and the scenarios named
-  on the sections' `End-to-end:` lines.
+  on the sections' `End-to-end:` lines. Beside it, record the seller-stack evidence and the
+  rollback gate's, confirming each was made on a tree differing from the validated commit in
+  inert paths alone; one that was not returns the change to implementation.
 - [ ] 13.9 Promotion: write the design-promotion record and promote each decision to its
   destination, then run `make check-spec-index CHANGE=connect-compute-storefront-cli`:
-  - D1, D2, D5, D8, D9, D10, D12, D13: `openspec/specs/seller-connection/spec.md`, written by
-    the archive from the delta.
-  - D1, D2, D4, D8, D11: the capability's new companion, an `architecture.md` beside that
-    `spec.md` — sections on the overlay installation and its rollback, the two-phase
-    acknowledgement, the vendored fixture, the state record, and the placement;
+  - D1, D2, D5, D8, D9, D10, D12, D13, D18: `openspec/specs/seller-connection/spec.md`,
+    written by the archive from the delta.
+  - D1, D2, D4, D8, D11, D17's clock proof port, D18: the capability's new companion, an
+    `architecture.md` beside that `spec.md` — sections on the overlay installation and its
+    rollback, the two-phase acknowledgement, the vendored fixture, the state record, the
+    placement, the clock proof port, and the running storefront's report;
     `openspec/specs/README.md` gains the capability's row, naming its spec and companion.
   - D7: a new `configuration.md` beside that `spec.md`, the `[StorefrontConnection]` section
-    with every key and default.
+    with every key and default, the schedule's refusal, and the setting D17 names for the
+    proof.
   - D3: `openspec/specs/registry-discovery/spec.md` (the archive) and its
-    `architecture.md`, "Write admission".
+    `architecture.md`, "Write admission", with the key refusals' body codes.
   - D6: `openspec/specs/settlement-configuration/spec.md` (the archive), its
-    `configuration.md` (the probe's settings and `payout_not_ready`), and its
-    `architecture.md`, "Readiness, publication, and selection" (the `authority` kind and the
-    probe beside the chain probe); `openspec/specs/storefront-publication/spec.md` (the
-    archive) and its `architecture.md`, "Holding or closing a listing the storefront cannot
-    fully derive".
+    `configuration.md` ("An Alkahest section that cannot settle makes Alkahest unready", for
+    the third kind, and a new section on payout readiness, its causes and
+    `payout_not_ready`), and its `architecture.md`, "Readiness, publication, and selection"
+    (the `authority` kind and the probe beside the chain probe);
+    `openspec/specs/storefront-publication/spec.md` (the archive), its `architecture.md`,
+    "Reconciliation" and "Holding or closing a listing the storefront cannot fully derive",
+    and its `configuration.md`, "Storefront listing shapes and pool overrides", where a
+    blocker's kind is read; and
+    `docs/guidance/repository/deterministic-tests.md`, "Pause the loop, then advance it
+    explicitly", the `payout-status-probe` loop in both compute storefronts' rows.
+  - D17: `openspec/specs/settlement-configuration/spec.md` (the archive), its
+    `configuration.md` (what each clock cause means to an operator), and its
+    `architecture.md`, "Readiness, publication, and selection": the rule, what each party is
+    relied on for, what the bounds leave, and what section 6b's record showed of the qualified
+    tool, stated as facts of the system. The host's requirement is already in the operator
+    handbook and the quickstarts (10c.1).
   - D11: `docs/development/ARCHITECTURE.md`, "Kit areas", the client kit among the thin
-    client kits.
+    client kits, and its diagram, `docs/development/diagrams/kit-areas.drawio` with its
+    export.
+  - D14: the rollback gate and its sequence, `docs/operator-handbook.md`, "Upgrading a
+    deployment", as "Rolling back over a paid connection", linked from both quickstarts,
+    only for a domain whose 10b.3 proof passed on the validated commit; for any other, the
+    handbook says that such a rollback is not supported. Compatibility against the last
+    release has no permanent destination.
   - D15: `docs/development/TESTING.md`, "Private Service Dependencies", the connection
-    service's double.
-  - D9, D10 and D1's procedures are already in the seller quickstarts (12.1).
-  - D14, D16: no permanent destination.
-- [ ] 13.10 Guidance placement: the change adds no guidance; run `make check-guidance`.
+    service's double, and the rollback modules beside the scenarios in no lane.
+  - D9, D10 and D1's procedures are already in the seller quickstarts (8c.1).
+  - D16: no permanent destination.
+- [ ] 13.10 Guidance placement: read the guidance the change wrote — the two capability
+  `configuration.md` files, `published-packages.md`'s row and `deterministic-tests.md`'s —
+  against the layer test, and run `make check-guidance`.
 - [ ] 13.11 Documentation citations: run `make check-doc-citations
-  CHANGE=connect-compute-storefront-cli` and resolve every citation it reports.
-- [ ] 13.12 Archival: `change-workflow openspec archive connect-compute-storefront-cli`,
+  CHANGE=connect-compute-storefront-cli` and resolve every citation it reports, then
+  `change-workflow openspec validate connect-compute-storefront-cli --strict`.
+- [ ] 13.12 Archival: `change-workflow openspec archive connect-compute-storefront-cli -y`,
   merging the `seller-connection`, `registry-discovery`, `settlement-configuration` and
-  `storefront-publication` deltas, and confirm strict validation passes.
+  `storefront-publication` deltas, confirm strict validation passes, and read each merged
+  `spec.md` against the code shipped, fixing there any text behind it.

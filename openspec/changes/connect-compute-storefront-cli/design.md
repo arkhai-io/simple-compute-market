@@ -1532,3 +1532,13 @@ triage of review 129 (F1), each by the owner's word, relayed by the coordinator.
 - **Which tool gives the host's clock proof**, the setting that names where it is, and what
   the Compose stack and the charts mount for it, and what supplies its generation. Settled on the findings of round 4's
   qualification (D16, D17), before any code that reads a proof is planned.
+- **What the provider's wire settles** for the introductions half. Section 4's
+  implementation left three points to the published wire: whether every poll is the redeem,
+  on which rests installing an answer that arrives in `started` with no window judged before
+  its write is recorded; whether the request in flight, kept whole in the state record,
+  carries the device code; and whether a replacement may name fewer registries than the
+  connection it replaces, or another case, and, where it may, what becomes of the replaced
+  connection's values it does not reissue, which its ownership mark would no longer list.
+  Revisit when the reviewed vectors are vendored, before any code that consumes them: what the
+  wire does not itself answer is decided here, and nothing is assumed meanwhile. Recorded in
+  planning from section 4's handoff.
