@@ -44,12 +44,16 @@ a secret through a browser, ticket or prompt.
   configuration blocker does; contact offers and other mechanisms publish independently, and
   deals already accepted are serviced as before (D6).
 - A payout status is trusted only inside the 60-second window the payments service signed,
-  judged at every read under two proven bounds, the host's current clock proof and the
-  provider's published operating bound, with no margin assumed; without either, new paid
-  work is held and the operator is told which is missing. A paid seller's host must therefore
-  supply a clock proof, from a tool qualified under Compose and Kubernetes first (D17).
-  `connect` takes no `paid` case until the hold, the acceptance gate and that evidence are in
-  place; an `introductions` connection waits for none of it (D6, D16).
+  judged at every read under two proven bounds, the storefront host's current clock proof,
+  with a generation that changes across every lapse, and the provider's published bound on
+  the two signed instants, never widened within a compatible contract; without either, new
+  paid work is held and the operator is told which is missing. A paid seller's storefront
+  host must therefore supply a clock proof, from a tool qualified under Compose and
+  Kubernetes first (D17). The running storefront reports its proof and payout judgement in
+  its administrator status, and paid `connect` and `check` read them there, so a paid connect
+  needs a running storefront with an administrator named (D18). `connect` takes no `paid`
+  case until the hold, the acceptance gate and that evidence are in place; an
+  `introductions` connection waits for none of it (D6, D16).
 - `connect --replace` and `disconnect --connection <id>` replace and end only the named
   connection, keeping the original credential until the replacement is verified;
   `disconnect` previews and acts only with `--apply`. After `installed`, a definitive
@@ -110,8 +114,9 @@ a secret through a browser, ticket or prompt.
   `Depends on`.
 - The paid half waits further, and none of this is met yet (D17): the reviewed vectors showing
   the payout answer's `read_at` and its states; the payments service's reviewed operating
-  bound on its clock over each status's 60 seconds; the connection service's reviewed account
-  of its own verification and clock proof; and this change's own qualification of a host
+  bound on each status's two signed instants, with evidence that it cannot widen under a
+  compatible contract; the producer's reviewed ordering of a ready and a negative status; the
+  connection service's reviewed account of its own verification and clock proof; and this change's own qualification of a host
   clock proof tool.
 - A live connection needs a registry the connection service issues for, which waits on
   `recover-registry-key-issuance`; this change calls no issuance route.
@@ -146,6 +151,8 @@ proposal.
   operator updating the stack creates and names (D1, D14). A paid connection also needs the
   host's clock proof readable from the storefront's container, under Compose and the charts
   (D17).
+- Status: each storefront's signed system status gains, for administrators alone, the clock
+  proof's state and the payout judgement with its public inputs (D18).
 - Configuration: a new public `[StorefrontConnection]` section, with the payout probe's
   interval and step budget and, once a tool is qualified, where the host's clock proof is; no
   secret setting changes shape.
@@ -207,6 +214,8 @@ Provisional destinations, for planning and review to confirm:
   reasoning.
 - D15: the connection lane's doubles, to `docs/development/TESTING.md`.
 - D16: no permanent destination — the implementation cadence is temporary sequencing.
+- D18: the storefront's report and the CLI's reading of it, to the `seller-connection`
+  specification and companion, and its preconditions to the seller quickstarts.
 - D17: the clock rule and its evidence, to the `settlement-configuration` specification, its
   `configuration.md` and its architecture's "Readiness, publication, and selection"; the
   host's clock proof as a requirement of a paid connection, to the seller quickstarts and the

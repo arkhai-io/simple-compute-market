@@ -245,11 +245,12 @@ a `paid` connect MUST be refused before it starts, naming the missing entry; an
 `introductions` connect MUST go ahead.
 
 A `paid` connect MUST also be refused before it starts, naming what is missing, where the
-storefront it connects would not hold paid publication and paid acceptance on payout
-readiness, where the provider publishes no operating bound for the configured environment,
-where the host gives no current clock proof where the CLI runs, and where the configured
-payout probe interval plus its step budget is 60 seconds or more. None of these MUST keep an
-`introductions` connect from going ahead.
+running storefront it connects does not report that it holds paid publication and paid
+acceptance on payout readiness with a current clock proof, as "A paid connection is judged on
+the running storefront's report" requires, where the provider publishes no operating bound
+for the configured environment, and where the configured payout probe interval plus its step
+budget is 60 seconds or more. None of these MUST keep an `introductions` connect from going
+ahead.
 
 #### Scenario: The signed entry is absent
 
@@ -258,7 +259,7 @@ payout probe interval plus its step budget is 60 seconds or more. None of these 
 
 #### Scenario: A paid connect without a clock proof
 
-- **WHEN** a seller runs `connect` for the case `paid` on a host that gives no current clock proof
+- **WHEN** a seller runs `connect` for the case `paid` and the running storefront reports no current clock proof
 - **THEN** the CLI refuses before starting, naming the missing proof, nothing is started or issued, and the same seller's `introductions` connect goes ahead
 
 #### Scenario: A paid connect with a schedule that can renew nothing
@@ -278,7 +279,7 @@ acknowledge each one `installed`, signed by the principal and proven by the clie
 within the provider's redemption window, and MUST NOT acknowledge `verified` then.
 `connect verify` MUST acknowledge `verified` only when the running storefront's signed
 system status reports the connection it loaded as this connection and every credential's
-check passes. It MUST read that status through the administrator client, signed as
+check passes, and MUST NOT make either acknowledgement depend on payout readiness. It MUST read that status through the administrator client, signed as
 `[Administrator.credential]` where the configuration names one, otherwise as the storefront
 where it is one of `[Identity.administrators]`; with neither, it MUST refuse before
 contacting anything, naming the missing administrator identity, and acknowledge nothing.
@@ -424,7 +425,7 @@ credential MUST be reported `installed`, not `verified`, naming the registry.
 
 `check` MUST run the Payments and Mediation access checks, the settlement preflight, the
 registry write-key check, the storefront endpoint's reachability and, for a paid
-connection, payout status, none of which changes any authority's state, a signed check
+connection, the running storefront's payout judgement, none of which changes any authority's state, a signed check
 leaving only its replay entry, and MUST print
 one JSON document with no secret. Each check MUST report its name, `ok`,
 `failed` or `not_run`, its code and its action. A check it did not run — one that does not
@@ -432,11 +433,11 @@ apply, or one its storefront does not supply — MUST be reported `not_run`, nev
 Payments check MUST read the balance of the payee account `--account` names, and is
 `not_run` without it. The Mediation check MUST read with each configured Mediation
 credential on its own, under its full binding, and fail when any is refused, naming that
-authority by its public binding fields. The payout check MUST run one payout probe step and
-pass only where the status it reads is ready and trusted at that moment, under the clock proof
-where the command runs, by the rule `settlement-configuration` gives; a missing, stale or
-disrupted proof, or a missing operating bound, MUST be `failed` with a code of its own, never
-`ok`. The endpoint check MUST pass only on a health
+authority by its public binding fields. The payout check MUST read the running storefront's report,
+as "A paid connection is judged on the running storefront's report" requires, MUST send no
+payout status request and read no clock proof of its own, and MUST pass only where that
+storefront trusts a ready status at the moment of the read; a missing, stale or disrupted
+proof, or a missing operating bound, MUST be `failed` with a code of its own, never `ok`. The endpoint check MUST pass only on a health
 response that states its status and checks. Run without `--report`, `check` MUST write
 nothing of its own anywhere. With `--report`, for a connected
 storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
@@ -491,7 +492,7 @@ any of those credentials and no key in the output.
 
 #### Scenario: The payout check has no clock proof
 
-- **WHEN** a paid storefront's `check` runs where the host gives no current clock proof
+- **WHEN** a paid storefront's `check` runs and the running storefront reports no current clock proof
 - **THEN** `payout` is `failed` with a code naming the missing proof, every other check is reported, and the command exits 1
 
 #### Scenario: A templated base URL
@@ -533,6 +534,53 @@ any of those credentials and no key in the output.
 
 - **WHEN** every check of `check --report` passes and the connection service refuses or does not answer the report
 - **THEN** `check` prints every check's result with `report` `failed` and its code, and exits 1
+
+### Requirement: A paid connection is judged on the running storefront's report
+
+A storefront with a configured source of its host's clock proof MUST report in its signed
+system status, to the administrator role alone, the proof's state as current, stale,
+disrupted or missing, judged when the status is read, whether or not it has a connection. For
+a `paid` connection it MUST also report its payout judgement and cause at that read, with the
+environment, the service document, the Payments origin and the status's payee it judged
+under. The report MUST hold no key, credential or digest, MUST NOT be given to the `service`
+role, on the health route or to a buyer, and producing it MUST add no record, network call or
+write.
+
+A seller CLI MUST read it through the administrator client, signed as `connect verify` signs
+its status read, at `--storefront-url` or else the configured `base_url`, accepting only an
+answer signed by the configured `[Identity.principal]`. A `paid` `connect` MUST refuse
+unless the proof is current and the reported environment, service document and Payments origin
+equal those of `--config`. The payout check MUST pass only where the status names the
+connection the `--secrets-file` marker names, every value the marker owns matches its digest
+there, the reported inputs equal those of the files named, the payee equals `--account` where
+given, and the storefront judges a ready status trusted. No administrator identity, no
+answer, another principal, or a status with no report MUST refuse the connect and fail the
+check.
+
+#### Scenario: The CLI's host and the storefront's differ
+
+- **WHEN** the CLI's host has a clock proof and the storefront's has none
+- **THEN** a `paid` connect is refused before it starts
+
+#### Scenario: A chart seller's machine has no proof tool
+
+- **WHEN** the storefront reports a current proof and the CLI's host has none
+- **THEN** a `paid` connect goes ahead and `check` judges `payout` by the storefront's report
+
+#### Scenario: Another connection is loaded
+
+- **WHEN** `check` runs after a replacement is installed and before the storefront restarts
+- **THEN** `payout` is `failed`, whatever the report says of the previous connection
+
+#### Scenario: An older storefront
+
+- **WHEN** a `paid` connect reads a signed status that carries no report
+- **THEN** it is refused before it starts
+
+#### Scenario: A service peer reads the status
+
+- **WHEN** a site authority reads the storefront's status under the `service` role
+- **THEN** the answer carries no clock proof or payout report
 
 ### Requirement: A replacement keeps the original credential until it is verified
 

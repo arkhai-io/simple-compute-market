@@ -20,30 +20,39 @@ every request MUST be a fresh one under a new request id, and an answer to an ea
 MUST NOT be used. Arkhai payments readiness MUST read the probe's last result and MUST NOT
 call the connection service itself.
 
-Only the last result counts. A step that gets no answer, an answer that does not verify or is
+Only the last result counts, but for an authenticated negative it cannot be ordered after. A step that gets no answer, an answer that does not verify or is
 outside the provider's published contract, or that fails a trust or clock check MUST end trust
 in any earlier ready status at once. So MUST an authenticated negative, a signed state the
 provider's published contract defines as payouts not being ready; a generic error, a refusal
-of the request and a transport failure MUST NOT be read as one. A newer ready status whose
+of the request and a transport failure MUST NOT be read as one, and no answer that does not
+verify may be read as readiness or as a signed negative. After an authenticated negative, a
+ready status MUST NOT be trusted unless a step begun after it reads one later than the
+negative by more than twice the provider's operating bound, ordered by instants the
+producer's reviewed ordering contract signs and never by arrival or signing time; a failed
+step in between MUST NOT clear the negative. No status and no remembered negative MUST be
+carried over a restart. A newer ready status whose
 window has not opened MUST grant nothing; the ready status before it MAY still count, within
 its own window alone, only where the newer one verified, names the same connection, payee and
 mode, and states a `read_at` no earlier than its own.
 
-The blocker MUST state its kind from its cause: `authority` for an authenticated negative;
-`configuration` for a missing `[StorefrontConnection]` section, a document that names another
-environment, a document or an answer whose signature does not verify, no configured source of
-the host's clock proof, or no published operating bound of the provider's for the
-environment; `reachability` for every other cause, among them no answer, a generic error, a
-document that cannot be fetched or is served past its validity, no step since start, a ready
-status outside its window, a clock proof that is stale, disrupted or contradicted, and an
-answer outside the contract. The mechanism's public readiness detail MUST carry the cause's
+The blocker MUST state its kind from its cause: `authority` for an authenticated negative and
+for a ready status that does not yet outrank it; `configuration` for a missing
+`[StorefrontConnection]` section, a document that names another environment, a well-formed
+signed document no configured directory principal signed, or no configured source of the
+host's clock proof; `reachability` for every other cause, among them no answer, a generic
+error, a status answer that does not verify, an unsigned gateway error and one signed by a
+principal the document does not list included, a document that cannot be fetched, is served
+past its validity or is no signed document, no published operating bound of the provider's
+for the environment, no step since start, a ready status outside its window, a clock proof
+that is stale, disrupted or contradicted, and an answer outside the contract. The mechanism's public readiness detail MUST carry the cause's
 own reason, distinct for each, the action that clears it, and when the last step ran, and no
 action MUST tell an operator to loosen a time check. Every other mechanism's readiness,
 contact among them, MUST be unaffected, and so MUST the servicing of every deal already
 accepted.
 
 A storefront configured with no connection, or with an `introductions` connection, MUST read
-no payout status and no clock proof and MUST judge Arkhai payments readiness as before. An
+no payout status and MUST judge Arkhai payments readiness as before, reading no clock proof
+for it. An
 installed marker without a connection id or with an unknown case MUST be refused at startup.
 
 #### Scenario: Payouts are ready
@@ -74,7 +83,17 @@ installed marker without a connection id or with an unknown case MUST be refused
 #### Scenario: A replacement does not verify
 
 - **WHEN** a step's answer is signed by a principal the document does not list while the probe holds a ready status
-- **THEN** neither status is trusted, and the blocker is `configuration` with a reason naming the signature
+- **THEN** neither status is trusted, and the blocker is `reachability` with a reason naming the signature
+
+#### Scenario: A gateway answers unsigned
+
+- **WHEN** a proxy answers a step with an unsigned error page while an open paid-only listing is published
+- **THEN** new paid work is held and the blocker is `reachability`, so the listing is held rather than closed
+
+#### Scenario: A ready status too close to a negative
+
+- **WHEN** a step reads a ready status whose instant is within twice the operating bound of an authenticated negative's
+- **THEN** the negative stands with the `authority` blocker, until a step reads a ready status later than it by more than that
 
 #### Scenario: The service answers again
 
@@ -88,7 +107,7 @@ installed marker without a connection id or with an unknown case MUST be refused
 
 #### Scenario: Payouts become ready
 
-- **WHEN** a step reads a signed ready status after an authenticated negative and the status is inside its window
+- **WHEN** a step reads a signed ready status later than an authenticated negative by more than twice the operating bound, and the status is inside its window
 - **THEN** Arkhai payments is ready from that step on
 
 #### Scenario: A newer ready status is not yet in its window
@@ -135,22 +154,38 @@ installed marker without a connection id or with an unknown case MUST be refused
 
 A connected paid storefront MUST trust a signed ready payout status only while two bounds are
 proven: its host's current clock proof, which gives the earliest and the latest the true time
-can be, its uncertainty and drift included, states until when it holds, and reports a
-disrupted clock; and the operating bound the payments service publishes with its reviewed
-contract for the environment, the most its clock can differ from the true time over a
-status's whole life. The status MUST be trusted only while the earliest instant less the
-operating bound is at or after its `read_at`, and the latest instant plus the operating bound
-is before its `valid_until`; equality at `valid_until` MUST be expired. A reading held in
-whole seconds MUST be rounded against trust at each end.
+can be, its uncertainty and drift included, states until when it holds, reports a disrupted
+clock, and carries a generation; and the operating bound the payments service publishes with
+its reviewed contract for the environment, within which each of a status's `read_at` and
+`valid_until` stands of UTC as fixed at the issuer's observation, without reliance on how the
+issuer's clock runs afterwards. The status MUST be trusted only while the earliest instant
+less the operating bound is at or after its `read_at`, and the latest instant plus the
+operating bound is before its `valid_until`; equality at `valid_until` MUST be expired. A
+reading held in whole seconds MUST be rounded against trust at each end.
+
+The storefront MUST rely on the operating bound only under a reviewed publication that never
+widens it within a compatible contract: a wider bound arrives only in an incompatible version
+whose statuses the storefront's version refuses, shown by reviewed evidence that incompatible
+versions fail closed, and without that evidence no widening is permitted.
+
+The proof's generation MUST change across every lapse, disruption and restart of the proof's
+source or of its qualified observer, never repeating one, and MUST NOT change on a routine
+refresh of unbroken validity. A probe step MUST record it when it begins and MUST NOT keep an
+answer as trusted when it has changed by the time the answer is judged; every later judgement
+MUST compare it again. The storefront MUST NOT approximate it by polling the proof.
 
 Readiness and acceptance MUST each make that judgement at the moment they read, from a clock
-proof read then, with no call to any service. Where either bound is absent, where the proof is
-past the instant it holds until or reports a disruption, or where a verified answer's signing
-time or the status's own instants cannot be reconciled with the bounds, the status MUST NOT be
-trusted, and MUST NOT be trusted again until a probe step begun under current evidence has read
-a fresh one. Agreement between a signed answer's time and the bounds MUST NOT stand in for
-either. The storefront MUST NOT assume a value for a missing bound, extend or clamp a window,
-apply a leeway, or derive a bound from the rate or offset of earlier answers.
+proof read then, with no call to any service. Where either bound is absent, where the proof
+is past the instant it holds until or reports a disruption, or where its generation is not the
+one the status was read under, the status MUST NOT be trusted, and MUST NOT be trusted again
+until a probe step begun under current evidence has read a fresh one. A `read_at` later than
+the latest instant plus the operating bound contradicts the evidence: neither that status nor
+an earlier one MUST stay trusted, until such a step. A `read_at` later than the earliest
+instant less the bound, but not later than the latest plus it, MUST grant nothing and end
+nothing. An answer's signing time MUST NOT enter either judgement, and every answer's
+signature, freshness and expiry checks apply unchanged. The storefront MUST NOT assume a
+value for a missing bound, extend or clamp a window, apply a leeway, or derive a bound from
+the rate or offset of earlier answers.
 
 A status without `read_at`, or whose `valid_until` is more than 60 seconds after its
 `read_at`, MUST be refused whole, and the answer's signing time MUST NOT stand in for
@@ -197,15 +232,30 @@ margin.
 - **WHEN** the host's proof becomes current again while the held status's window has not ended
 - **THEN** that status is not trusted, and a fresh ready status a later step reads is
 
+#### Scenario: A disruption no reader saw
+
+- **WHEN** the host's clock is disrupted and resynchronized between two judgements, so that the next reads a current proof of another generation
+- **THEN** the held status is not trusted, and a fresh ready status a later step reads is
+
+#### Scenario: A routine refresh
+
+- **WHEN** the proof is renewed with its validity unbroken
+- **THEN** its generation is unchanged and the held status stays trusted within its window
+
 #### Scenario: The provider publishes no operating bound
 
 - **WHEN** a paid storefront runs against an environment with no published operating bound
-- **THEN** it starts, its introductions publish, its accepted deals are serviced, and Arkhai payments is unready with a configuration blocker whose reason names the missing bound
+- **THEN** it starts, its introductions publish, its accepted deals are serviced, and Arkhai payments is unready with a reachability blocker whose reason names the missing bound
 
 #### Scenario: A status dated in the future
 
-- **WHEN** a verified answer states a `read_at` the bounds cannot have reached, given when it was signed
+- **WHEN** a verified answer states a `read_at` of 12:00:00 while the proof gives 11:59:59.0 to 11:59:59.2 and the operating bound is 0.5 seconds
 - **THEN** it is refused as contradicting the clock evidence, and no earlier status stays trusted
+
+#### Scenario: A window not yet open is no contradiction
+
+- **WHEN** the same status is judged while the proof gives 12:00:00.4 to 12:00:00.8
+- **THEN** it grants nothing, and an earlier coherent ready status still counts within its own window
 
 #### Scenario: A status with no read instant
 
@@ -280,10 +330,11 @@ connection, MUST be unaffected.
 
 Every mechanism's readiness blocker MUST carry a kind: `configuration`, which the
 storefront's own configuration causes and only an operator can clear; `reachability`,
-raised because a dependency the mechanism needs could not be reached, or has not yet been
-probed, to determine readiness; or `authority`, which an authority the mechanism depends on
-states, under its signature, after it was reached, and which the seller clears at that
-authority rather than in the storefront's configuration. The kind MUST be set on every
+raised because readiness could not be determined, a dependency the mechanism needs not
+having been reached or probed yet, or no usable evidence being had from it; or `authority`,
+which an authority the mechanism depends on states, under its signature, after it was
+reached, and which the seller clears at that authority rather than in the storefront's
+configuration. The kind MUST be set on every
 blocker: by each mechanism's preflight on the blockers it reports, and by the settlement
 runtime on the `not_configured` and `disabled` blockers it builds itself, which are
 configuration blockers. Status MUST report it. A mechanism whose readiness contacts nothing

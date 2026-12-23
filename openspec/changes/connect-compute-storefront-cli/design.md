@@ -334,7 +334,9 @@ setting before the start in place of a path map (F3), were settled in the triage
 
 1. **Redeem** with the principal's signature and the client key's proof.
 2. **Install** the issued values (D1).
-3. **Check** each installed credential from the written file (D9).
+3. **Check** each installed credential from the written file (D9). Payout readiness is no
+   credential check: it belongs to the running storefront (D18), so neither acknowledgement
+   waits on it.
 4. **Acknowledge `installed`** within the 10-minute window, every credential named, never
    `verified`: the running storefront has not yet loaded them.
 5. The seller restarts the storefront (or reloads the Secret).
@@ -490,7 +492,8 @@ fresh one under a new request id, and an answer to an earlier request is never u
 verified document is kept until its validity ends and fetched again before then, so most
 steps make one call.
 
-**Only the last result counts.**
+**Only the last result counts, but for an authenticated negative it cannot be ordered
+after.**
 
 - **A failed step ends trust at once.** A missed answer, an answer that does not verify or is
   outside the contract, or a failed trust or clock check replaces a held ready status: new
@@ -500,6 +503,15 @@ steps make one call.
   reviewed vectors define as payouts not being ready. A generic error, a refusal of the
   request, and a transport failure are never read as one: they say nothing of the seller's
   payouts.
+- **A negative dominates until a ready status is unambiguously later.** Each instant is
+  within *P* of the true time (D17), so a ready and a negative status whose instants are
+  within twice *P* of each other cannot be ordered, and the negative wins. After a negative,
+  a ready status counts only when a fresh step reads one later than it by more than twice
+  *P*; a failed step in between does not clear it. The order is taken from instants the
+  producer's reviewed ordering contract signs, never inferred from arrival or signing
+  times; where the reviewed contract gives a negative no such instant, the rule returns to
+  design. No status and no remembered negative is carried over a restart: a fresh step is
+  required, and it is judged by the window alone.
 - **A newer ready status whose window has not opened** (D17's lower bound) grants nothing
   yet. The ready status before it still counts, within its own window alone, only where the
   newer one verified and the two are coherent: one connection, payee and mode, and a
@@ -528,9 +540,15 @@ blocker as it treats any mechanism's:
 
 | Cause | Kind | An open listing left with no other option |
 |---|---|---|
-| An authenticated negative | `authority` | Closes as `no_settlement_option` |
-| No `[StorefrontConnection]` section; a document that names another environment; a document or an answer whose signature does not verify; no clock proof source configured; no reviewed operating bound of the provider's for the environment (D17) | `configuration` | Closes as `no_settlement_option` |
-| No answer, or a generic error or refusal; a document that cannot be fetched or is served past its validity; no step yet since start; a ready status past its window or not yet in it; a clock proof that is stale, disrupted or contradicted; an answer outside the contract | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
+| An authenticated negative, and any ready status that does not yet outrank it | `authority` | Closes as `no_settlement_option` |
+| No `[StorefrontConnection]` section; a document that names another environment; a well-formed signed document no configured directory principal signed; no clock proof source configured | `configuration` | Closes as `no_settlement_option` |
+| No answer, or a generic error or refusal; a status answer that does not verify, an unsigned gateway error and one signed by a principal the document does not list included; a document that cannot be fetched, is served past its validity, or is no signed document at all; no reviewed operating bound of the provider's for the environment (D17); no step yet since start; a ready status past its window or not yet in it; a clock proof that is stale, disrupted or contradicted; an answer outside the contract | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
+
+`reachability` means readiness could not be determined. Under either kind no new paid
+option publishes and no paid deal is accepted; an answer that does not verify is never
+read as the seller's authorization or as a signed negative. Only the fate of an open
+listing differs, and only a real error of the storefront's own configuration, the
+directory trust it states included, closes it.
 
 A listing closed so reopens under the same identity on the first cycle after its cause is
 cleared and a ready status is trusted, subject to every publication approval control that
@@ -566,9 +584,10 @@ the client's classification says so. Every cause is answered alike: the buyer le
 that paid settlement is not available now, never the seller's payout state or the
 storefront's clock state.
 
-- **No marker, or `case = "introductions"`:** no status or clock proof is read and Arkhai
-  payments readiness is judged as before, so every manually configured storefront is
-  unchanged.
+- **No marker, or `case = "introductions"`:** no status is read and Arkhai payments
+  readiness is judged as before, reading no clock proof, so every manually configured
+  storefront is unchanged. A storefront with a proof source configured reads its proof for
+  its administrator status alone (D18).
 - **A malformed marker** — a missing connection id or an unknown case: the storefront refuses
   to start, as for any invalid configuration.
 - **A `paid` marker whose service cannot be resolved:** Arkhai payments is unready with
@@ -596,6 +615,11 @@ Rejected:
 - Keeping two kinds and closing a paid-only listing on an authenticated negative by a
   payout-specific publication rule, which puts one mechanism's detail into a classification
   that otherwise reads only kinds.
+- Labelling an unverifiable answer or a missing provider bound `configuration`: the
+  storefront's configuration causes neither, an unsigned gateway error is also a generic
+  error, and either would close listings on a fault that says nothing of the seller.
+- A third kind for evidence a dependency cannot supply: it changes the shared contract
+  again to reach the listing behaviour `reachability` already has.
 - Reading a generic error as an authenticated negative: it closes listings on a fault of the
   service that says nothing of the seller.
 - Leaving a still-valid ready status trusted through a failed step: it keeps taking paid work
@@ -632,7 +656,9 @@ each by the owner's word, relayed by the coordinator. The schedule and its budge
 trust on a failed step, the states taken from the reviewed vectors, the causes and their
 diagnostics, and the paid pieces shipping together replace the clock margin the triages of
 reviews 23 (F10) and 36 (F4) settled, on 90 O6, by the owner's word, relayed by the
-coordinator.
+coordinator. The unverifiable and missing-bound causes as `reachability` (F1), and the
+negative's dominance, on the producer's reviewed ordering contract, were settled in the
+triage of review 110, each by the owner's word, relayed by the coordinator.
 
 ### D7 — The connection service is found from a configured, pinned document
 
@@ -754,10 +780,11 @@ already says it.
 
 `check` runs the existing Payments and Mediation access checks, the settlement preflight,
 the registry write-key check (D3), the storefront endpoint's reachability and, for a paid
-connection, payout status. The payout check runs one probe step and judges it once by D17's
-rule, under the clock proof where the command runs: `ok` says the status was trusted there at
-that moment, not that the running storefront trusts it, and a missing or stale proof is
-`failed` with its own code, never `ok`. The Payments check reads the balance of the payee account
+connection, payout status. The payout check reads the running storefront's own judgement
+from its administrator status (D18): it sends no payout request and reads no clock proof of
+its own, and `ok` says that storefront, loaded with the files named, trusted a ready status
+at the moment of the read. A missing or stale proof is `failed` with its own code, never
+`ok`. The Payments check reads the balance of the payee account
 `--account` names, and is `not_run` without it. The Mediation check reads with each
 configured Mediation credential on its own, under its full binding. The endpoint check
 passes only on a health response stating its status and checks. These probes are
@@ -873,9 +900,10 @@ adapters call. The client kit also supplies the
 hands its last result to Arkhai payments' readiness as a readiness resource, so
 `kit/arkhai-payments` gains no dependency on the client kit, and reads it in its own
 acceptance hook. The rule of D17 is one function of the client kit, which both readers and
-`check` call; it takes the host's clock proof through a port the client kit defines, the
-earliest and latest instants, until when they hold, and whether the clock was disrupted, and
-each composition supplies the qualified tool's reader behind it. The retryable
+the status report (D18) call; it takes the host's clock proof through a port the client kit
+defines, the earliest and latest instants, until when they hold, whether the clock was
+disrupted, and the proof's generation (D17), and each composition supplies the qualified
+tool's reader behind it. The retryable
 `payout_not_ready` refusal (D6) is a type of
 `kit/negotiation-runtime`, beside its other refusals, which both storefronts' controllers
 map and the storefront client classifies. The atomic replacement's backup path and mode
@@ -982,10 +1010,10 @@ and names it, or the stack refuses to start, naming the variable; the seller qui
 says so, and nothing in a running storefront changes. A storefront configured without
 a connection reads its configuration as before. A registry older than D3's route leaves registry keys `installed`
 (D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
-so it reports no connection, which keeps `connect verify` from acknowledging `verified`, and
-holds no paid publication on payout readiness: a seller who connects `paid` on it publishes
-paid options without the hold until the storefront is upgraded. That is accepted, since the
-hold is new and the older storefront behaves as it does for a manual configuration.
+so it reports no connection, which keeps `connect verify` from acknowledging `verified`,
+and reports no clock proof in its status, so a `paid` connect against it is refused before
+the start and no paid connection publishes there without the hold (D18). An
+`introductions` connect asks it for no proof.
 
 Decided by the owner, relayed by the coordinator.
 
@@ -1012,8 +1040,11 @@ Provisional, for planning and review to confirm:
   `authority` blocker ruling its mechanism out, and D17's rule over a clock-proof double:
   each bound just inside, at and just past `read_at` and `valid_until`, equality at the end
   expired; whole-second readings rounded against trust; an uncertainty and a provider bound
-  each moving both ends; a proof absent, past its currency, disrupted, or contradicted by an
-  answer's signing time; a status dated in the future, one living longer than the contract
+  each moving both ends; a proof absent, past its currency or disrupted; a generation that
+  changed between two reads with nothing read in between, and a routine refresh that keeps
+  it; `read_at` after the latest instant plus the bound told apart from a window not yet
+  open; a ready status within twice the bound of a negative and one beyond it; an unsigned
+  gateway error held rather than closing; a status dated in the future, one living longer than the contract
   allows, and one with no `read_at`; and a schedule whose interval and budget reach 60
   seconds refused, naming both.
 - **Integration:** the registry route on SQLite and PostgreSQL, in both write-key modes,
@@ -1028,7 +1059,9 @@ Provisional, for planning and review to confirm:
   has not opened beside a coherent and an incoherent held one, the document unreachable while
   the status route answers and the reverse, and recovery only on a step that reads fresh
   evidence under a current proof, a proof restored alone granting nothing, the preflight
-  calling no service; a missing proof and a missing provider bound each leaving the
+  calling no service; a proof lost and restored between two reads, and one across a restart;
+  the status report under the administrator role and absent for a `service` reader; a
+  missing proof and a missing provider bound each leaving the
   storefront started, its introductions publishing and an accepted deal serviced;
   a published paid-only listing that closes when its status turns to an authenticated
   negative and is held when the service stops answering; and, during that hold, a paid acceptance refused
@@ -1060,7 +1093,12 @@ Provisional, for planning and review to confirm:
   mismatched `--connection` that change nothing, a `check --report` whose report fails,
   a `paid` connect refused before the start while its gates or evidence are not in place, and
   with a schedule that can renew nothing, a `check` whose payout proof is missing,
-  and `disconnect --connection <id> --apply`.
+  and `disconnect --connection <id> --apply`; and, with the CLI and the storefront on
+  different hosts, a `paid` connect and `check` judged by the storefront's proof alone: a
+  proof on the CLI's host only, on the storefront's only, no administrator identity, a
+  storefront reporting no proof, another principal at the URL, another or a previous
+  connection loaded, an input or an installed value differing from the files named, and
+  `connect verify` acknowledging `verified` while payouts are held.
 
 **The final tree of each round is validated whole**: the pipeline, local and Helm evidence;
 strict OpenSpec validation; every repository check, run with the installed workflow's own
@@ -1100,7 +1138,15 @@ Four rounds, each reviewed before the next. Round 1 is implemented.
      reviewed, and the signed `payments` entry is published (D5). It delivers together paid
      `connect`, the publication hold — the `authority` kind, the `payout-status-probe` loop,
      both its readers — the typed `payout_not_ready` refusal in the runtime, both controllers
-     and the storefront client, the payout check, and the paid seller's documents.
+     and the storefront client, the storefront's status report and the CLI's reading of it (D18),
+     the payout check, and the paid seller's documents.
+
+The paid half stays in this change. The split returns to the owner, as a decision of
+theirs, only if round 3 has validated while evidence the paid half depends on (D17's list,
+the host clock proof's qualification included, and the signed `payments` entry) is still
+absent. Splitting now would close nothing sooner, since round 3 waits on the provider's
+vectors too. Decided in the triage of review 110 (F6), by the owner's word, relayed by the
+coordinator.
 
 So the qualification waits on nothing that waits on it, and no round leaves a tree in which a
 paid connection can be installed without its gates.
@@ -1124,11 +1170,18 @@ the difference"), so it trusts a status only on evidence of how far the clocks c
 - **The host's clock proof** gives, at each read, the earliest and the latest the true time
   can be. It covers the clock's uncertainty and its drift since it was last synchronized,
   states until when it holds, and says when the clock was disrupted.
-- **The provider's operating bound**, *P*, is the most its clock can differ from the true
-  time, in either direction. The provider publishes it with its reviewed contract, for each
-  environment: its value, how it is enforced and monitored, that it holds over the whole 60
-  seconds of every status, steps and drift included, and that no status is signed while it
-  cannot be met.
+- **The provider's operating bound**, *P*, covers the two instants a status signs. The
+  payments service fixes `read_at` and `valid_until` conservatively against UTC at its
+  observation, before its first read, and each stands within *P* of UTC as of that
+  observation. Nothing relies on how the issuer's clock runs afterwards. The provider
+  publishes *P* with its reviewed contract, for each environment: its value, how it is
+  enforced and monitored, and that no status is signed while it cannot be met.
+
+*P* is never widened within a compatible contract. A wider bound needs an incompatible
+version whose statuses no storefront or relay of the earlier one accepts, and SCM relies on
+that only on reviewed evidence that incompatible versions fail closed. Without that
+guarantee on the reviewed wire, widening is not permitted until a separately reviewed
+incompatible upgrade. SCM assumes no value and edits no contract of the provider's.
 
 The status is trusted only while both hold, judged afresh by each reader at each read:
 
@@ -1147,47 +1200,59 @@ since 12:00:00.4 less 0.5 is before `read_at`; at 12:00:50.0 it is, 12:00:50.7 b
 the end; at 12:00:59.3 it has expired.
 
 **Freshness is strict.** The host's proof is read at the moment of each judgement, and one
-past the instant it holds until is no proof. A clock step the proof reports therefore ends
-trust at the next read, not at the next probe. A proof that was missing, stale or disrupted
-grants nothing when it returns until a probe step begun under the restored proof reads a
-fresh status.
+past the instant it holds until is no proof. A disruption can come and go between two
+reads, so the proof also carries a generation: the qualified source, or the observer
+qualified with it, changes it across every lapse, disruption and restart, never repeating
+one, and keeps it across a routine refresh of unbroken validity. A probe step records the
+generation when it begins, keeps its answer only if the generation is unchanged, and every
+later judgement compares it again. A status read under another generation is not trusted
+until a fresh step reads one. SCM does not approximate the generation by polling the proof.
 
-**A signed exchange can contradict the bounds, never establish them.** Where the signing time
-of a verified answer cannot be reconciled with the host's proof and the connection service's
-own bound, or a status is dated later than the bounds allow, trust ends as for a disrupted
-proof. Agreement grants nothing and narrows nothing.
+**A status can contradict the bounds, never establish them.** A `read_at` later than the
+latest instant plus *P* is possible under no true time: trust ends in that status and in
+any earlier one, until a later step reads a fresh one under current evidence. It is apart
+from a window not yet open, `read_at` after the earliest instant less *P* but no later than
+the latest plus *P*, which grants nothing and ends nothing. No signing time enters either
+test: the connection service's clock has no stated bound. Every answer's signature,
+freshness and expiry checks are unchanged.
 
-**What each party is relied on for.** The payments service, to keep *P* over each status's
-life and to sign none it cannot. The connection service, to verify what it relays with a
-clock proof of its own and to refuse where it has none; its reviewed publication shows how.
-The host's operator, to run a clock proof whose time source is checked against independent
-evidence, a healthy time daemon alone being none. If one of them lies or steps outside its
-bound unseen, the storefront can take new paid work on a status that has just ended, for at
-most the rest of what it believes the window to be.
+**What each party is relied on for.** The payments service, to keep each signed instant
+within *P*, to sign none it cannot, and never to widen *P* within a compatible contract.
+The connection service, to verify what it relays with a clock proof of its own and to
+refuse where it has none; its reviewed publication shows how, and SCM needs no number from
+it. Any wait of its own counts against the probe's budget; SCM adds none. The host's
+operator, to run a clock proof whose time source is checked against independent evidence, a
+healthy time daemon alone being none. If one of them lies or steps outside its bound
+unseen, the storefront can take new paid work on a status that has just ended, for at most
+the rest of what it believes the window to be.
 
 **The evidence is a prerequisite, and none of it is met.** Dependent work (D16) waits for:
 
 1. the provider's reviewed vectors, showing the connection service's payout answer carries
    `read_at` and `valid_until`; the answer's signing time never stands in for `read_at`;
-2. the payments service's reviewed operating bound, as above;
-3. the connection service's reviewed account of its own verification and clock proof; and
-4. a clock proof tool qualified on a local Compose stack and a local Kubernetes cluster.
+2. the payments service's reviewed operating bound, as above: what it covers, and that
+   incompatible versions fail closed before any widening;
+3. the producer's reviewed ordering contract for a ready and a negative status (D6);
+4. the connection service's reviewed account of its own verification and clock proof; and
+5. a clock proof tool qualified on a local Compose stack and a local Kubernetes cluster.
 
-The first three are published beside the wire contract and vendored with it (D4); the
-bound is no wire field, and a change of it is a new reviewed publication. A contract that
-cannot give one of them returns this decision to design.
+The first four are published beside the wire contract and vendored with it (D4); none adds
+a wire field of SCM's asking, and a change of the bound is a new reviewed publication. A
+contract that cannot give one of them returns this decision to design.
 
 **Qualifying the host's proof.** The qualification depends on none of the provider's evidence
 and precedes every line of code that reads a proof. It shows, for one named version of an
 existing tool, read from the storefront's own container under Compose and Kubernetes: that
 its bound covers uncertainty and drift; that it states its own currency; that a clock step, a
-stopped daemon, a suspended host and a restarted one each read as no proof; what independent
+stopped daemon, a suspended host and a restarted one each read as no proof; that the
+generation changes for each of these, for a disruption and recovery no ordinary reader saw
+and for a restart of the observer, and not for a routine refresh; what independent
 evidence its time source is held to; what the host must run and the container must mount; and
 what it does on a host lacking what it needs. Its findings are recorded in this design and
 reviewed before the paid work is planned further. Where no tool qualifies on both, the
 decision returns to design; none is written here in its place without that.
 
-A paid seller's host must therefore supply a current clock proof, which the seller documents
+A paid seller's storefront host must therefore supply a current clock proof, which the seller documents
 state as a requirement of a paid connection, and of nothing else.
 
 **What the bounds leave.** Renewing without a gap needs the interval, the step's budget, the
@@ -1211,12 +1276,71 @@ Rejected:
 - **Leaving the last decision to the payments service**, refusing approval to a payee whose
   payouts are not ready: it may stand behind both gates and replaces neither, since the deal
   is accepted first.
+- **A connection-service clock bound and a signing-time comparison**, a number no evidence
+  item supplies, for a check the signed `read_at` already makes without it.
+- **Trusting a status under any currently valid proof**, which lets one survive a lapse.
+- **Polling the proof to count its changes**, which misses what falls between two polls.
+- **Carrying *P* in the signed seller-services document**, a provider field signed by the
+  directory rather than by the service whose promise it is; or **accepting a stale vendored
+  bound** as a risk.
 - **Moving paid connection to a change of its own**, which changes this change's scope.
 
 Decided by the owner, relayed by the coordinator: that clock accuracy is verified before a
 paid rental is accepted, by the owner's own answer; the operating bounds and the host's
 proof, both ends of the window, the strict freshness, `read_at` with no stand-in, and the
-qualification before dependent work, by the owner's word on the coordinator's decisions.
+qualification before dependent work, by the owner's word on the coordinator's decisions. The
+bound over the two signed endpoints and its never widening (F5), the contradiction test
+without the signing time (F4) and the proof generation (F3) were settled in the triage of
+review 110, each by the owner's word, relayed by the coordinator.
+
+### D18 — The running storefront judges its clock proof; the CLI reads its status
+
+The host that sells is the storefront's, which for a chart seller is not the CLI's. So the
+proof is judged there alone, and the CLI reads the answer from the storefront's signed
+system status, under the administrator identity D2's `verify` already uses.
+
+A storefront with a proof source configured reports, to the administrator role only: its
+proof's state, current, stale, disrupted or missing, judged at the read; and, for a `paid`
+connection, the payout judgement by D17's rule at the read, with its cause, beside the
+connection id and the public inputs it judged: environment, service document, Payments
+origin and the payee the held status names. No key, credential or digest is in it. A
+`service`-role reader, `/health` and a buyer see none of it. Judging it reads the held
+probe result and the proof: no record, network call or write is added, and no new role or
+authority.
+
+- **Paid `connect`** reads it before starting, at `--storefront-url`, else `base_url`,
+  signed by the configured `[Identity.principal]`. It refuses unless the proof is current
+  and the reported environment, service document and Payments origin are those of
+  `--config`. No administrator identity, no answer, another principal, no proof source and
+  a storefront reporting no proof each refuse it.
+- **`check`'s `payout`** is `ok` only when the status names the connection the marker in
+  `--secrets-file` names, every value the marker owns still matches its digest there, the
+  reported inputs are those of the files named, the payee is `--account` where given, and
+  the storefront judges a ready status trusted. Anything else is `failed` with its code,
+  before the restart that loads the connection included.
+- **`connect verify`** depends on the loaded connection and the credential checks, never on
+  payout readiness, so a held storefront's keys are still verified.
+
+The CLI's host needs no proof tool, and the proof source is no path the CLI reads (D1). The
+storefront must be running, with its proof source configured and mounted, an administrator
+named in its configuration and its URL reachable from the CLI before a `paid` connect; the
+VM and bare-metal seller quickstarts state these. Nothing the connection issues is needed
+to start a storefront or read its status.
+
+One limit is kept: two deployments under one principal with identical inputs, an old host
+still answering at the URL say, cannot be told apart, and before connecting there is no
+connection id to tell them by. The early answer only avoids a wasted approval; the
+storefront that sells applies its own gates whatever the CLI was told.
+
+Rejected:
+
+- **Judging the proof where the CLI runs**, which tests the wrong host for a chart seller.
+- **Leaving the first proof judgement to `connect verify`**: a seller replacing a working
+  manual paid setup would learn of a missing proof only after paid sales had stopped.
+- **Dropping the early refusal**, for the same reason; and **running the CLI in the
+  cluster**, against D1's run over the seller's own files.
+
+Decided in the triage of review 110 (F2), by the owner's word, relayed by the coordinator.
 
 ## Questions a design answers
 
@@ -1227,6 +1351,7 @@ qualification before dependent work, by the owner's word on the coordinator's de
 | Where a key may be used | The signed seller-services document | The local configuration names an origin | A configured origin other than the signed one is refused (D5) |
 | Payout readiness | The payments service, through the connection service's signed answer | The storefront's `payout-status-probe` result, read by its blocker and its acceptance gate | An authenticated negative withdraws the paid option; an unknown or expired status publishes no new paid option and holds an open listing as any outage does; either way no paid deal is accepted (D6) |
 | Whether a payout status is still valid | The payments service, on its own clock, by the window it signed | The storefront's reading of its host's clock proof and the provider's published operating bound | Without current evidence of both the status is not trusted; a bound broken unseen can admit new paid work on a status that has just ended (D17) |
+| Whether this host's clock proof is current | The running storefront, reading its own proof (D18) | The CLI reads the storefront's signed status | Paid `connect` refuses and `check` fails; the storefront's own gates decide whatever the CLI was told |
 | What the storefront runs on | The running storefront's signed status | The CLI's state record | No `verified` acknowledgement until status names the connection (D2) |
 
 ## Risks / Trade-offs
@@ -1245,6 +1370,10 @@ qualification before dependent work, by the owner's word on the coordinator's de
 - During a connection-service outage a paid-only listing stays advertised but takes no paid
   booking (D6). One lost answer pauses new paid work the same way until the next good step,
   about an interval later.
+- A `paid` connect needs a running storefront with an administrator named (D18), and two
+  deployments with one principal and identical inputs cannot be told apart.
+- A restart forgets a remembered negative status (D6), so the first status read after it
+  is judged by its window alone.
 - A self-hosted seller needs a clock proof on the host to sell for payment through a
   connection (D17), a setup step beside the connection itself; one without it sells by
   introduction, or through a manual paid configuration, as before.
@@ -1269,5 +1398,5 @@ overlay holds.
   their Secrets' overlay and credential and loading the written overlay back (D1). It stays
   an explicit open question, kept so by the triage of review 23 (F2).
 - **Which tool gives the host's clock proof**, the setting that names where it is, and what
-  the Compose stack and the charts mount for it. Settled on the findings of round 4's
+  the Compose stack and the charts mount for it, and what supplies its generation. Settled on the findings of round 4's
   qualification (D16, D17), before any code that reads a proof is planned.
