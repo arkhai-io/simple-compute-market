@@ -283,6 +283,69 @@ wide: twenty-five `pyproject.toml` files outside the kit pin `arkhai-kit-identit
   Outside the plan and left as it is: `core/storefront-client/README.md` names an identity kit
   pin, 0.6.0, that was already stale.
 
+  Return to design after the round's review and the owner's notes, both of the commit of section
+  1b's record; the validation of that commit passed. Sections 1–1b and their evidence stand. The
+  vectors are not a reviewed publication, and no later section starts. A fresh design review,
+  planning and one correction round follow, with full checks, the owner's reading and an
+  implementation review. The dispositions are delegated technical decisions, no new owner
+  quotes.
+
+  For design:
+  - `slow_down` is HTTP 400, distinct from the consent-request cap.
+  - The account's paid issuance is held continuously from the recording of an attempt. The hold
+    for a possibly delivered paid key clears only on a verified `acknowledged` status bound to
+    it, or a confirmed revocation of the exact key. A verified `sealed` status settles no hold
+    and does not end status reads, which send, mint and renew nothing. Each independent hold
+    stands on its own proof, the never-issued and definitively never-sent cases among them,
+    whose proofs design states.
+  - A lapsed standing record reads `revoking`, cause `lapsed`, until revocation is confirmed,
+    then `ended`. An ordinarily known retained key awaiting revocation holds the whole account
+    by itself in no case; its revocation and standing obligations stand. A prerequisite of
+    unknown outcome found issued after a withdrawal keeps its hold until that exact key's
+    revocation is confirmed, as the identity delta states.
+  - After a given approval ends, a read states `expired` with the consent record and standing
+    record kept. D2's lapse of a never-used paid approval stays exactly as defined; nothing
+    else changes the standing record at expiry, and nothing is minted again.
+  - State the identifier alphabet and length, the `{code}`-only refusal body and the omitted
+    `cause` as the vectors have them; drop provisional markers only once each is settled.
+  - D17 stands: a verified status bound to the exact attempt stating `fenced` or `withdrawn`
+    for an unacknowledged connection makes the account service revoke the exact key and close
+    the standing record, `ended` only once every owed revocation is confirmed. A cause already
+    recorded is kept; otherwise `failed`, never a seller withdrawal or a lapse inferred from
+    status, silence or its clock. The connection service still sends its durable withdrawal
+    with the actual cause, reconciled idempotently.
+  - A conflict to settle there: if the status is read before that withdrawal, the first
+    recorded cause is `failed`, so a disconnect or a window lapse, which also fence or withdraw
+    an attempt, is never recorded as `disconnected` or `lapsed`, against D17's service-stated
+    cause. Only the lapse states that a later end changes no cause; design states that rule
+    generally or orders the two. D10 and the service delta also end a connection as
+    `disconnected` on any standing cause but `replaced`, which would mislabel a failure where
+    the account service asked for the fence and the connection here was still live.
+  - The account service checks both approval bounds on its own clock; the connection service
+    requires the verified record and checks the conservative end as specified, with no new
+    leeway.
+  - `withdrawn` requires the key id. A retained permission that is also delivered is refused
+    `malformed_request`.
+  - D3: a separately qualified evidence port with an explicit test double, the time capability
+    unchanged. At every paid readiness use it requires a reviewed producer accuracy bound valid
+    throughout the signed lifetime and fresh trusted evidence of local uncertainty, with strict
+    conservative expiry, no leeway, no probe taken as proof, no numeric assumption, no new wire
+    field and no extension by the relay, and fails closed when evidence is missing or
+    contradicted. A storefront's checks stay its own; introductions connections are
+    unaffected. No new lifecycle authority.
+
+  For the correction round, with no code changed before the design is reviewed:
+  - Delivery and fence refusals prove nothing, stated per operation.
+  - A vector for every declared operation and refusal pair, and introductions and replacement
+    consent requests and records, with a coverage test.
+  - Replay and require the after-states of event and message steps; pin request paths and the
+    set of cases; verify every embedded consent record against its signer and connection; keep
+    the prerequisite's hold in the vector and the test's model.
+  - A helper comparing an attempt's complete binding; a deterministic committed generator of the
+    signed vectors from synthetic development fixtures, with a reproduction test.
+  - `--refresh` in the wheel test; name the checks in the docstring citing the design's case
+    numbers; remove the stale version from `core/storefront-client/README.md`.
+
 ## 2. The service package, its configuration, database and credential files
 
 Delivers the executable, its settings and pins, its database with a forward-only migration chain
