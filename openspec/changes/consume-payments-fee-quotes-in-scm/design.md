@@ -99,8 +99,10 @@ The owner's product decisions for the fee, which this design applies:
   quote or becomes a second charge. Only the provider's own word that the operation is void admits
   one successor to it.
 - Both parties retain the signed quote that governed their checkout.
-- No quoted checkout is approved without its own buyer's signature, and no unrelated account can
-  block one.
+- No approval naming a quote is sent without its buyer's signature, and no unrelated account can
+  block a quoted checkout. While the provider's legacy admission is on, a quoted checkout can still
+  be approved unsigned, by the quote-less approval of an older buyer or of a buyer wrongly set
+  `fee_quotes = false` (D14, the Migration Plan's matrix).
 - The once-required `fee_bps` leaves every consumer's configuration through a stated retirement.
 - A role may deliberately state its fee: checked against a provider that quotes, and used with an
   independent provider that issues none, whose buyers see it before they approve.
@@ -689,7 +691,20 @@ Nothing here widens it. Its approval names no quote and carries no signed statem
 credential authorizes it, and this exception to D24 ends with the provider's legacy admission. An
 upgraded storefront whose provider quotes never accepts without a quote.
 A buyer stating an explicit fee compares it with the mandate's on this path too, before approving
-(D16). A provider asserted to issue no quotes is D18's path, not this one.
+(D16).
+
+A checkout an upgraded storefront quoted can also be approved quote-less, so unsigned, while legacy
+admission is on: by an older buyer, which knows no quote, where its storefront upgraded first; and by a
+buyer set `fee_quotes = false` in error against a quoting service, which reads none. The first is
+the legacy matrix. The second is a risk of the migration interval that a misconfiguration opens,
+never a supported or recommended way to pay. An upgraded buyer set correctly never turns a quoted
+checkout into a quote-less approval. Settled on design review 102 F1, under the owner's standing
+rule for routine reviewer recommendations, relayed by the coordinator (workflow log seq 257), which
+the coordinator applied (seq 258). Rejected: requiring the provider to refuse a quote-less approval
+of a deal that has a quote (refuses every older buyer at an upgraded storefront, against the
+matrix).
+
+A provider asserted to issue no quotes is D18's path, not this one.
 
 `quote_not_found` is an authenticated answer about the terms, not an unobtainable quote, so it
 opens the path; a missing route, an unsupported provider and every other answer do not. The same
@@ -976,7 +991,18 @@ funds. It is added to every check the change already owes, and replaces none.
   after it at the quoted fee, with one approval in effect. Two: the same request re-sent under its
   key returns that approval. Three: a new checkout on the same storefront, configuration and listing
   is quoted at the new rate. Four: every signed quote, receipt and snapshot verifies, `livemode`
-  false, against the contract pin the change vendored.
+  false, against the contract pin the change vendored. Five: before the first checkout's valid
+  approval, approvals naming its quote with no statement, with an altered signature and with another
+  key's are each refused and leave the payer no transaction, and the valid approval then succeeds.
+  The scenario builds those three requests itself, since SCM's client sends none of them, and sends
+  them only to the topology's own test-mode service from its own test accounts. The fifth
+  observation shares its assertion with the lane twin. It verifies the refusal the fixture authority
+  and the lane double stand in for
+  ([`testing.md`, "A dependency's documented guarantee is cited; a double of it is verified live"](../../../docs/guidance/engineering/testing.md#a-dependencys-documented-guarantee-is-cited-a-double-of-it-is-verified-live)).
+  Settled on design review 102 F2, under the owner's standing rule for routine reviewer
+  recommendations, relayed by the coordinator (workflow log seq 261), which the coordinator applied
+  (seq 262); rejected: relying on the provider's own tests and vectors (nothing of SCM's would show
+  the deployed service enforces the rule).
 - **Exact evidence.** For each checkout the assertion compares the fee of the quote, the mandate,
   the receipt and the snapshot, the terms hash, the transaction ID, the attested instants and the
   deadline, exactly. The summary names the SCM revision, the contract pin and each observation as
@@ -1057,7 +1083,11 @@ nothing.
 ([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
 The payer's credential authorizes the debit. The service requires both, and refuses a missing or
 invalid signature or another key before it holds anything. The signature is no defence against a
-stolen payments credential, whose thief could accept an Agreement of its own.
+stolen payments credential, whose thief could accept an Agreement of its own. Nor does it show more
+than the key's custody does: for a buyer whose key the account service holds, as it does until
+buyers hold their own
+([`ARCHITECTURE.md`, "Terms"](../../../docs/development/ARCHITECTURE.md#terms)), that service can
+sign too, so the signature shows consent only as far as the account service is trusted.
 
 **Recovery.** The signature is part of D4's recorded body, so a retry, a resume and D20's successor
 send it unchanged and need no signer. The statement leaves the operation key out, since the successor
@@ -1153,8 +1183,12 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 - When a fee cannot be quoted, only new paid bookings pause; accepted and outstanding obligations
   and contact-only listings continue.
 - Every consumer of a quoted checkout uses the same verified quote.
-- A quoted deal is bound only by its own buyer's signed authorization. A quote binds nobody, and no
-  unrelated party can stop another's deal.
+
+The design's own, following from D14 and D24 to D27, and a candidate for the same document:
+
+- An approval naming a quote binds its deal only with that buyer's signature; a quote-less approval,
+  admitted only by the provider's legacy admission or by a provider without quotes, rests on the
+  payer's credential alone. A quote binds nobody, and no unrelated party can stop another's deal.
 
 ## Risks / Trade-offs
 
@@ -1203,8 +1237,11 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   quote for each payee and deal and one approval for each payer, payee and deal, and accepting an
   identical repeat. A published contract without one of these returns this design to design.
 - SCM cannot check a provider's compatibility; `fee_quotes = false` asserts it (D13).
-- `fee_quotes = false` set in error against a quoting service bypasses the quote while that
-  service's legacy admission is on, at that service's current rate only (D13).
+- `fee_quotes = false` set in error against a quoting service bypasses the quote, and with it the
+  buyer's signature, while that service's legacy admission is on, at that service's current rate
+  only (D13, D14).
+- While legacy admission is on, an older buyer's approval of a quoted checkout carries no signature,
+  so the payer's credential alone approves it (D14).
 - `kit/arkhai-payments` and the lock files are also touched by open pull request #387; the
   version bump and lock are coordinated with it before implementation edits them.
 
