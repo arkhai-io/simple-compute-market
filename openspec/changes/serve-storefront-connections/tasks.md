@@ -677,20 +677,26 @@ account service's reviewed publication of an implementation that replays section
 Delivers the service's own clock-evidence adapter and its qualification (D3, D16; design review
 55 F5). Paid readiness composition, paid starts and closeout wait for it; introductions do not.
 The connection service owns it. It waits on no consumer's work.
+Note (design review 59): the adapter supplies error widths for the process time source's reading
+and no instant of its own (D3); planning carries that port shape, the three kept values of the
+later-negative order and their cases into round 2's tasks.
 
 - [ ] 8a.1 Evaluate candidate tools, one qualified independently for a storefront's clock checks
-  among them where there is one, on disposable Compose and Kubernetes installations; this may run
-  before dependent work. A candidate's qualification elsewhere is not evidence for this service.
+  among them where there is one, reusing that qualification effort where it fits, on disposable
+  Compose and Kubernetes installations; this may run before dependent work. A candidate's
+  qualification elsewhere is not evidence for this service.
 - [ ] 8a.2 Qualification gate: for one named tool and version and each deployment kind, record
-  evidence that the port gets a current uncertainty interval at each read, with no cache or
-  extrapolation; that it contains UTC as this process reads it; that loss of synchronization,
-  staleness, a clock step, a restart and a suspension each give no interval; and that the widest
-  interval and measured request times satisfy D3's inequalities with the producer's reviewed
-  `P`. Review gate: an independent review of that record before composition. Where no candidate
-  qualifies, stop and return to design; implement no new source.
-- [ ] 8a.3 The production adapter over the qualified source, and paid readiness composed with it
-  and section 9a's verification. Verify against the qualification's cases; no production
-  operation.
+  evidence that each reading of the installed wall source gets widths from current evidence of
+  one sample generation, read before and after it; that truncation, drift and suspended time are
+  included within stated coverage and the derived interval contains UTC; that loss of
+  synchronization, staleness, a generation mismatch, a clock step, a restart and a suspension
+  each give no interval; and that the widest interval and measured request times satisfy D3's
+  inequalities with the producer's reviewed `P`. Review gate: an independent review of that
+  record before composition. Where no candidate qualifies, stop and return to design; implement
+  no new source.
+- [ ] 8a.3 The production adapter over the qualified evidence. Paid readiness is composed with it
+  only after section 9a's verification (design review 59 F4), a step planning places after 9a.
+  Verify against the qualification's cases; no production operation.
 
 ## 9a. The payout readiness adapter
 
@@ -774,8 +780,6 @@ Delivers the service's deployment and its operator procedures (D5, D14, D18, D19
     naming both documents, in `openspec/specs/README.md`, "Capabilities".
   - D5, D11, D14, D18, D19: a new `configuration.md` beside that `spec.md`, every setting of 2.2
     with its type, default and refusal.
-  - D3's time-source exception: a new `clocks.md` beside that `spec.md`, the capability's own
-    guidance, with the rule it excepts and its reason.
   - D15: a new `testing.md` beside that `spec.md`, the levels and doubles; and
     `docs/development/TESTING.md`, "Private Service Dependencies", the service's doubles.
   - D1, D2, D3, D14, D17–D19: `openspec/specs/marketplace-identity/spec.md` (the archive), and

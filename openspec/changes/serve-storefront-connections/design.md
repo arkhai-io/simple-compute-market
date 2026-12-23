@@ -794,10 +794,12 @@ evidence read. Three parties each do one part:
 on Payments' clock, and this service reads its own. A plain comparison would trust the two to
 agree, so each use rests on two pieces of evidence, neither of them on the wire:
 
-- **The local interval.** At each verification, a clock-evidence port gives the interval
-  `[earliest, latest]` that the present instant lies in, read then from a trusted source that
-  states its own current uncertainty. It is never carried over or extrapolated from an earlier
-  reading.
+- **The local interval.** The present instant is the reading, `r`, of the process's one time
+  source, and of nothing else. A clock-evidence port supplies error widths for that same reading:
+  metadata about the installed source, never an instant of its own. `earliest` is `r` less the
+  width before it; `latest` is `r` plus the width after it, which includes the part of a second
+  the source's whole-second reading drops. Both widths include drift over the evidence sample's
+  age, time suspended included.
 - **The producer's bound, `P`.** The proven greatest error of the signed `readAt` against UTC at
   the moment Payments captured it, in either direction, as a reviewed qualification states it
   from evidence independent of the signer's own word, with the period it holds for. `readAt` and
@@ -813,26 +815,38 @@ and no leeway:
 ```text
 earliest - P >= readAt        equality is admitted
 latest   + P <  validUntil    equality is refused
-the process's own time reading lies in [earliest, latest]
 ```
 
+**The widths belong to the reading.** The adapter reads the evidence, reads `r`, and reads the
+evidence again, and uses the widths only where both evidence reads name one sample generation
+and state qualified coverage that holds. The generation covers the installed wall source and the
+clock it reads. A generation that does not match, a step, a replaced source, an injected source,
+a real and an injected part mixed, or a suspension since the sample gives no interval. The
+sample's age is measured as a duration that counts suspended time, and a width is used only
+inside the coverage its qualification states. No instant is carried over or extrapolated. Where
+an evidence interface returns instants of its own, none is taken as the present instant, and it
+qualifies only if its widths are shown to apply to the source's reading in the same generation.
+An injected instant has no qualified evidence, so the production adapter gives no interval for
+it: the process starts and runs as any injected process does, and only paid readiness stays
+closed.
+
 The upper comparison keeps the answer's age, from the moment `readAt` was captured, under its
-signed lifetime. The lower one holds the service to the producer's consumer rule, which asks both:
-an answer is not acted on until its `readAt` is provably past. Since `P` is never negative, the
-process's own reading is inside the signed validity too, so the strict local check still holds.
-The storefront's own checks of the answer stay its own.
+signed lifetime. The lower one is this design's requirement: an answer is not acted on until its
+`readAt` is provably past. `r` lies in the interval by construction and `P` is never negative, so
+the process's own reading is inside the signed validity too. The storefront's own checks of the
+answer stay its own.
 
 **A contradiction is refused at once.** While `P` holds, no `readAt` is later than `latest + P`.
 An answer stating one contradicts the qualification: it is refused immediately, with no wait, and
 orders nothing.
 
-**What closes it.** A missing, stale, unsynchronized or out-of-range interval; a clock step, or a
-reading that contradicts an earlier one or the process's own time; no `P`, or one whose period does
-not cover the lifetime; and either comparison failing: each is answered `503
-storefront_connection_unavailable`. One offset measurement, of either clock and however good, is a
-probe: it shows the offset at one moment and bounds nothing after it, so it is neither the
-interval's source nor evidence for `P`. Uncertainty ends no connection and revokes nothing, and an
-introductions connection reads none of this.
+**What closes it.** Evidence that is missing, stale, unsynchronized, out of its coverage or of
+another generation; a clock step, or a reading of the source earlier than one it already gave;
+no `P`, or one whose period does not cover the lifetime; and either comparison failing: each is
+answered `503 storefront_connection_unavailable`. One offset measurement, of either clock and
+however good, is a probe: it shows the offset at one moment and bounds nothing after it, so it
+is neither the source of the widths nor evidence for `P`. Uncertainty ends no connection and
+revokes nothing, and an introductions connection reads none of this.
 
 **A fast reply may arrive before it can be proven.** A fresh, authentic answer can fail the lower
 comparison alone, its `readAt` at or before `latest + P`: an overlap, not a contradiction. The
@@ -852,14 +866,37 @@ service may then wait on that same answer, inside the same request:
   neither `readAt` nor `validUntil` moves, so it makes no new lifetime.
 
 **A later negative is not undone.** Two requests may hold answers at once, and a `ready` read
-earlier can be the one that finishes waiting. For each payee and environment the service durably
-keeps the latest `readAt` among the verified answers, not contradictory, that state anything but
-`ready`, recording it before it answers that request, whether or not the answer is proven current.
-A `ready` answer is used only where its capture is proven later than that one's: the ready
-`readAt` less its bound is after the negative `readAt` plus its bound, each by the bound reviewed
-for its own lifetime. An earlier, equal or overlapping one, or one no reviewed bound can order, is
-answered `503 storefront_connection_unavailable`. The mark is read in the final judgement, after
-any wait. It is an ordering instant, not a kept answer: no answer is served from it.
+earlier can be the one that finishes waiting. A negative answer is one whose Payments signature
+verifies for exactly that payee and environment and which states anything but `ready`. For each
+payee and environment the service durably keeps three values from negative answers:
+
+- **the upper bound:** the greatest `readAt + P`, each by the reviewed bound that covered that
+  answer when it was seen;
+- **the uncovered instant:** the greatest `readAt` of a negative that no reviewed bound covered
+  when it was seen;
+- **the greatest `readAt`** of any negative.
+
+A negative is recorded before its request is answered, whether or not it is proven current, and
+with or without clock evidence. One judged to contradict the bound records nothing; one that
+cannot be judged is recorded. The values only rise. A `ready` answer is used only where no
+uncovered instant stands and its own `readAt` less its covering bound is strictly after the upper
+bound; otherwise it is answered `503 storefront_connection_unavailable`. The values are read in
+the final judgement, after any wait. No answer is kept or served from them.
+
+**What clears an uncovered instant** is proof that every outstanding uncovered negative it stands
+for is covered. Only their greatest is kept, so coverage of that one, or of any later answer,
+proves nothing about an earlier one where coverage has gaps or bounds differ. The reviewed
+qualification must cover, with no gap, every read instant from the first answer the publication
+admits through the uncovered instant; the greatest bound it states anywhere in that range raises
+the upper bound to at least the uncovered instant plus it, and only then is the instant cleared.
+Where that cannot be established, `ready` stays closed. No scan of past answers and no wire member
+serves this unless separately reviewed.
+
+**A corrected or withdrawn qualification lowers and clears nothing.** A corrected bound raises
+the upper bound to at least the greatest negative `readAt` plus it, and never reduces it. A
+withdrawn one reopens the review gate (D16): paid readiness is composed again only under a
+reviewed replacement proven, in the same way, to cover every negative through the greatest
+`readAt`, raising the upper bound before any `ready` is used.
 
 **When this can work.** Let `w` be `latest - earliest` at its widest in the request, `V` the signed
 lifetime `validUntil - readAt`, and `B` the time from Payments' read to the last instant at which
@@ -881,20 +918,13 @@ the measured times. Where the first fails, paid readiness is not composed. Where
 fails, some honest answers would be refused, so it is not composed either: the way out is a tighter
 qualification or a reviewed change of the client's budget, never a weaker comparison.
 
-**The port is this service's own**, beside the process's one time source and not part of it: the
-time component stays as it is, and the port returns an interval or a typed reason there is none.
-The process's time source stays the authority for every instant it stores, signs or sends, and
-signed instants are unchanged; the interval only adds a conservative bound to this one
-eligibility check. A test double, named as one and refused outside tests, builds its interval
-around the installed process source's instant, so setting or holding that source moves both, and
-gives stated widths and faults. A production adapter is composed only once its source is qualified
-(D16).
-
-**A declared exception.** "One time source per process" (`implementation.md`) is excepted for this
-capability, for this check alone: comparing another party's instant against this service's
-present needs a stated uncertainty the one source does not give. No other clock check is relaxed
-and the shared rule is unchanged. It is promoted to the capability's guidance, a new `clocks.md`
-beside its specification.
+**The port is this service's own and gives no time.** It returns the widths for one reading of
+the installed source, or a typed reason there are none, and the time component is unchanged.
+"One time source per process" (`implementation.md`) holds with no exception: every instant the
+service reads, stores, signs, sends or compares comes from that source. A test double, named as
+one and refused outside tests, supplies stated widths and faults for the installed source, so
+setting or holding that source moves the interval. A production adapter is composed only once it
+is qualified (D16).
 
 **The answer must stand alone.** The adapter needs a Payments answer that is self-contained: a
 signed artifact verifiable without the request that fetched it, naming the payee, the
@@ -903,7 +933,9 @@ request could not be verified here. The Payments gate (D6) is not met without it
 
 **The publication the adapter waits for** is reviewed, and states what `readAt` and `validUntil`
 are, what `P` bounds and on what evidence, the two comparisons, the immediate refusal of
-`readAt > latest + P`, a wait only on the original answer, and how an incompatible change is made
+`readAt > latest + P`, a wait only on the original answer, that a `ready` answer's `readAt` is
+fixed before its evidence read and any other answer's after its last evidence read, without which
+two `readAt`s order no evidence, and how an incompatible change is made
 unverifiable here: a new version identifier that this verifier refuses, as it refuses any form it
 does not know. Until then none of this is a promise by Payments; it is what this design requires.
 
@@ -933,7 +965,8 @@ relaying an unsigned read, which gives the storefront no answer it can bound in 
 Payments' instants with this service's clock alone, which trusts an agreement nothing shows; a
 clock tolerance on `validUntil`, which uses an answer past its end; dropping the lower comparison,
 which would keep the same age bound under an accurate `P` and need no wait, but would act on an
-answer whose `readAt` is not yet provably past and depart from the producer's consumer rule;
+answer whose `readAt` is not yet provably past; an interval read from a second source under a
+declared exception to the one-source rule, which carries a second notion of the present;
 waiting on a `readAt` past `latest + P`, which the qualification says cannot be; keeping an answer for the next request, a cache
 that spends a lifetime its reader cannot see; asking again until an answer passes, since each new
 one starts as short; new wire members for either party's uncertainty, since a signer's word about
@@ -948,9 +981,12 @@ its verbatim relay are technical dispositions under the owner's standing delegat
 owner quotes. So are the clock evidence and the bounded wait, which add no wire member, no
 authority of Payments or the account service, and no lifetime.
 
-The meaning of `P`, the contradiction refusal, the later-negative order, the declared time
-exception and the publication's terms were settled at design review 55's triage, by the owner's
-answer under existing delegated technical authority.
+The meaning of `P`, the contradiction refusal, the later-negative order and the publication's
+terms were settled at design review 55's triage, by the owner's answer under existing delegated
+technical authority. Design review 59's triage, by the owner's answer under the same delegation,
+replaced that triage's declared time exception with widths about the one source's reading, set
+the three values the later-negative order keeps and what clears or never lowers them, and added
+the anchoring of each `readAt` to the publication's terms.
 
 ### D4 — Registry keys are minted through a narrowly scoped, signed issuer principal
 
@@ -1079,7 +1115,7 @@ another's wire waits for that wire's reviewed publication (D13), and the rest go
 | The consent, its state read, the restricted paid grant, its key state and revocation, the delivery client and its use of the fence, the acknowledgement reports and the readiness relay (D1–D3, D17) | The account service | The consent, paid-grant and readiness adapters |
 | The signed, self-contained read-only payout readiness and its verification vectors (D3) | Arkhai payments | The readiness adapter |
 | `P`: a reviewed qualification of the greatest error of the signed `readAt` at capture, from evidence independent of the signer, with its period (D3) | Arkhai payments, outside this change | Paid readiness composition, paid starts and closeout |
-| A qualified source of the local interval, proven for this service's process and deployments (D3, D16) | The connection service, in this change | Paid readiness composition, paid starts and closeout |
+| Qualified error widths for the installed time source's reading, proven for this service's process and deployments (D3, D16) | The connection service, in this change | Paid readiness composition, paid starts and closeout |
 | The registry issuance recovery's reviewed publication | `recover-registry-key-issuance` | The registry issuer adapter |
 | The scoped registry issuer principal (D4) | `admit-registry-key-issuers` | The registry issuer adapter |
 
@@ -1483,7 +1519,10 @@ Provisional, for planning and review to confirm:
   nothing, an approval that lapses after delivery ending nothing, a recorded answer arriving
   past its `validUntil` read as current state, a global start cap and rate, a consent withdrawn
   or lapsed after completion, a payout answer refused as stale, each kind of missing, stale,
-  stepped or contradictory clock evidence closing payout status and nothing else, a fast answer
+  stepped or contradictory clock evidence, a generation mismatch and an injected or mixed
+  source closing payout status and nothing else, a negative recorded without clock evidence, an
+  uncovered negative keeping `ready` closed until its whole range is covered, a corrected bound
+  lowering nothing, a fast answer
   admitted after a bounded wait on fresh evidence, a wait refused where the deadline or
   `validUntil` would pass first, evidence lost or a connection ended during a wait refusing the
   answer, no answer used by a second request, a connection already ended here keeping its end
@@ -1540,15 +1579,18 @@ connection service owns its clock-evidence adapter and that adapter's qualificat
 section of its own before the readiness adapter's:
 
 - **Candidates.** Existing tools may be evaluated, one that qualifies independently for a
-  storefront's clock checks among them. The evaluation may run early, on disposable Compose and
+  storefront's clock checks among them, whose qualification effort may be reused. The evaluation
+  may run early, on disposable Compose and
   Kubernetes installations, before the work that depends on it. A tool qualified elsewhere is only
   a candidate: the connection service verifies its own process and deployments. It waits on no
   consumer's work, since consumers wait on this service's publication.
-- **Qualification gate.** For a named tool and version in named deployments: the port gets an
-  interval with current uncertainty at each read, with no cache or extrapolation; the evidence
-  shows the interval contains UTC as this process reads it; loss of synchronization, a stale
-  state, a clock step, a restart and a suspension are each detected and give no interval; and the
-  widest `w` and the measured request times satisfy D3's two inequalities with the reviewed `P`.
+- **Qualification gate.** For a named tool and version in named deployments: each reading of the
+  installed wall source gets widths from current evidence of one sample generation, read before
+  and after it; the widths include truncation, drift and suspended time within stated coverage,
+  with no instant cached or extrapolated; the evidence shows the derived interval contains UTC;
+  loss of synchronization, a stale state, a generation mismatch, a clock step, a restart and a
+  suspension are each detected and give no interval; and the widest `w` and the measured request
+  times satisfy D3's two inequalities with the reviewed `P`.
 - **Review gate.** The evidence is recorded and independently reviewed before paid readiness is
   composed. A change of tool, version, deployment kind or bound reopens it.
 - **If none qualifies,** the change returns to design before any new source is implemented.
@@ -1767,6 +1809,8 @@ A technical disposition under the owner's standing delegation, not a new owner q
 - The change cannot close until the clock evidence is qualified and Payments' bound reviewed; if
   no tool qualifies it returns to design. Introductions are not held by either in deployment
   (D16).
+- A negative no reviewed bound covered keeps that payee's `ready` closed until coverage of its
+  whole range is proven, which may never happen (D3).
 - After a negative answer, `ready` returns only once a capture is proven later, at least the two
   bounds apart (D3).
 - A held payout request occupies the service for up to its deadline (D3).
