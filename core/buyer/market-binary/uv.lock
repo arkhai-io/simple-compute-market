@@ -102,7 +102,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-buyer"
-version = "0.10.1"
+version = "0.10.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -123,12 +123,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_buyer-0.10.1-py3-none-any.whl" },
+    { path = "arkhai_apicredits_buyer-0.10.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-apicredits-domain"
-version = "0.11.2"
+version = "0.11.3"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -142,7 +142,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_domain-0.11.2-py3-none-any.whl" },
+    { path = "arkhai_apicredits_domain-0.11.3-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -163,7 +163,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -187,7 +187,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -214,7 +214,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -231,12 +231,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-core-registry-client"
-version = "0.16.1"
+version = "0.16.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -245,12 +245,12 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_registry_client-0.16.1-py3-none-any.whl" },
+    { path = "arkhai_core_registry_client-0.16.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-core-storefront-client"
-version = "0.32.0"
+version = "0.32.1"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -258,7 +258,7 @@ dependencies = [
     { name = "httpx" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront_client-0.32.0-py3-none-any.whl" },
+    { path = "arkhai_core_storefront_client-0.32.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -307,7 +307,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.10.4"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -321,7 +321,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.3-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.10.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -356,7 +356,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.5"
+version = "0.6.6"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -367,12 +367,12 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.5-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-contact-exchange"
-version = "0.6.3"
+version = "0.6.4"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -383,7 +383,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_contact_exchange-0.6.3-py3-none-any.whl" },
+    { path = "arkhai_kit_contact_exchange-0.6.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -442,7 +442,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-delivery"
-version = "0.3.2"
+version = "0.3.3"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -450,12 +450,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_delivery-0.3.2-py3-none-any.whl" },
+    { path = "arkhai_kit_delivery-0.3.3-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -469,7 +469,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.9.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -482,7 +482,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-policy"
-version = "0.7.4"
+version = "0.7.5"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -492,7 +492,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_kit_policy-0.7.4-py3-none-any.whl" },
+    { path = "arkhai_kit_policy-0.7.5-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -518,7 +518,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.9.4"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -529,7 +529,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -578,7 +578,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.1"
+version = "0.15.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -608,12 +608,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.1-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.15.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-vms-listings"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-alkahest" },
@@ -624,7 +624,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_vms_listings-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_vms_listings-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]

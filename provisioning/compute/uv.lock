@@ -90,7 +90,7 @@ dev = [
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.19.1"
+version = "0.19.2"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -98,7 +98,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.19.1-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.19.2-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -171,7 +171,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-config"
-version = "0.6.5"
+version = "0.6.6"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-settlement-runtime" },
@@ -182,7 +182,7 @@ dependencies = [
     { name = "tomlkit" },
 ]
 wheels = [
-    { path = "arkhai_kit_config-0.6.5-py3-none-any.whl" },
+    { path = "arkhai_kit_config-0.6.6-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -231,7 +231,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-identity"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -245,7 +245,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_identity-0.9.0-py3-none-any.whl" },
+    { path = "arkhai_kit_identity-0.10.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -287,7 +287,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-settlement-runtime"
-version = "0.9.3"
+version = "0.9.4"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -298,7 +298,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_settlement_runtime-0.9.3-py3-none-any.whl" },
+    { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
 ]
 
 [[package]]

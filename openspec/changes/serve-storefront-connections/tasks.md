@@ -148,7 +148,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   dependencies in an empty environment, load the vectors as package data and replay them.
   Verify with an integration test in `kit/identity/tests/integration/`, and `make
   check-architecture` finding no new dependency in the kit's allowlist.
-- [ ] 1a.5 Verify the section: 1a.1–1a.4's suites pass (unit; library integration), and
+- [x] 1a.5 Verify the section: 1a.1–1a.4's suites pass (unit; library integration), and
   `change-workflow run pre-commit serve-storefront-connections` reports no failure. The vectors
   are called a reviewed publication only once this round's implementation review is triaged and
   the round advances (D13, D16).
@@ -228,7 +228,17 @@ owes; it claims no implementation. Touches `kit/identity` only.
   or `withdrawn` status no vector gives a standing record a cause, and no vector shows a
   prerequisite issued that could not be sealed, neither being stated.
 
-  1a.5 is open until the pre-commit run on this section's tree.
+  1a.5 evidence: `change-workflow run pre-commit serve-storefront-connections --base
+  origin/dev` passed on the tree committed as section 1a, the worktree holding that tree before
+  and after: the packaging check and every suite, the kit's unit and library integration suites
+  among them, and the scoped documentation citation check.
+
+  Fresh-context review of section 1a: its findings on the vectors and their tests (inconsistent
+  prior states, unmarked provisional readings, missing cases and weak assertions) were fixed,
+  and its recheck found only gaps in the scenario list above, since filled. The last edit of
+  that round, the paid gate shut in `approval_and_window_ended_account_held`, was checked by
+  the tests and not reread by the reviewer. Left open: the tests would not notice a grant
+  case's event step that states no `after`.
 
 ## 1b. The identity kit's version and its exact pins
 
@@ -245,6 +255,16 @@ wide: twenty-five `pyproject.toml` files outside the kit pin `arkhai-kit-identit
   checks `change-workflow run pre-commit serve-storefront-connections` runs.
   End-to-end: none adds evidence for the wire; the existing lanes show the repinned packages
   still work together, and no new scenario is owed (D15).
+
+  Notes of section 1b. The kit is at 0.10.0 and its twenty-five exact pins moved with it. Exact
+  pins close further over the bumped packages: thirty packages take one patch bump each, among
+  them `kit/capacity-publication`, `kit/delivery-apprise`, `kit/arkhai-payments`, `kit/config`
+  and `kit/contact-exchange`, which pin no identity kit themselves. Only version and pin lines
+  of `pyproject.toml` files change before the relock. `make check-version-bumps
+  CHANGE_BASE=origin/dev` passed. The relock, `make check-locks`, `make check-packaging` and the
+  suites have not run on these edits, so 1b.1 and 1b.2 are open.
+  Outside the plan and left as it is: `core/storefront-client/README.md` names an identity kit
+  pin, 0.6.0, that was already stale.
 
 ## 2. The service package, its configuration, database and credential files
 
