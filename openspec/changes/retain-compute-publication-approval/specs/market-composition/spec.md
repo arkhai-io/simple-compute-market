@@ -23,7 +23,8 @@ own from the storefront's configuration and its mechanism's readiness; a write o
 narrowed terms; the wiring of the kit's judgement into the negotiation runtime's
 acceptance guard and into its resume and reopen paths; a reopen at a listing's stored terms; whether a refused candidate's seller
 is proven to have removed every settlement choice, answered by the one clause resolver the
-compute storefronts share; and whether a stored listing is withheld from registries. It
+compute storefronts share; the same proof for one stored listing, from the held site
+projection, stored override and configuration, with no site or registry call; and whether a stored listing is withheld from registries. It
 MUST NOT keep an approval
 record, withdrawal epoch, gate decision, or route of its own. The kit MUST NOT read the
 document's fields. The kit's store MUST raise a key's withdrawal epoch before the

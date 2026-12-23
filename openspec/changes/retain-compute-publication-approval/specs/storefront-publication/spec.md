@@ -981,6 +981,15 @@ reopen of a listing they closed MUST reopen it at its stored, approved terms, an
 pending change of its terms MUST still await its own approval. Settlement MUST keep
 rechecking the storefront's configuration whatever terms a listing advertises.
 
+A publication cycle that finds an open listing whose key is marked closed for having no
+settlement option MUST close it, whatever its source then states. A reopen of such a
+listing, a local reopen of one no registry holds included, MUST clear the mark with it.
+
+#### Scenario: A storefront stops between the mark and the close
+
+- **WHEN** a storefront stops after marking a listing's key closed and before closing the listing, its seller restores the settlement choices, and the next cycle runs
+- **THEN** the cycle closes the listing, and it reopens only on an approval of the key's current epoch
+
 #### Scenario: A price changes on an approved listing
 
 - **WHEN** an approved, published listing's asking rate changes from 2.10 to 2.40 in `operator` mode
@@ -1287,12 +1296,20 @@ In `operator` mode, every acceptance of a negotiation on a VM or bare-metal list
 opening or a counter the seller accepts, a buyer's accept and an administrator's
 force-accept, on threads opened before a withdrawal included — MUST be refused when the
 listing is not open or its key is marked closed for having no settlement option, when
-the settlement option or accepted escrow it would commit is no longer one the stored
-listing offers, or when the storefront's current judgement would close the listing or
-withdraw that option whether or not a publication cycle has applied it. The judgement
+what it would commit no longer matches what the stored listing offers, or when the
+storefront's current judgement would close the listing or withdraw that option or escrow
+whether or not a publication cycle has applied it. A settlement selection MUST match by
+its option ID and mechanism, so that a repriced option is refused. An escrow proposal
+MUST match a stored accepted escrow by chain and contract, with that entry's literal
+fields, and name a release condition the listing authorizes on that chain; a change to
+the entry's rate alone MUST NOT refuse it. The judgement MUST close or withdraw only for
+no settlement option left, a proven removal of every settlement choice, or a ruled-out
+option. A removal MUST be proven for the stored listing on the conditions a publication
+cycle proves one, and input that cannot be read MUST prove nothing. The judgement
 MUST rest on what the storefront holds and make no network call, and the check MUST be
 one step with recording the agreed terms, so that no withdrawal takes effect between
-them. A hold, or a change awaiting approval, MUST NOT by itself refuse an acceptance at
+them. A refusal by this check MUST be final, and it MUST NOT replace the refusal or reason
+another check of the same acceptance gives. A hold, or a change awaiting approval, MUST NOT by itself refuse an acceptance at
 the approved terms. The check MUST only refuse: it MUST NOT admit what another check
 refuses, the listing-source check, settlement's recheck, payment readiness and payout
 among them. An agreement already recorded MUST NOT be rechecked, and its obligations
@@ -1314,6 +1331,26 @@ publication approval.
 
 - **WHEN** a seller removes the option a negotiation selected, or every settlement choice, and the thread is accepted before the next cycle
 - **THEN** a proven removal of every choice or a ruled-out option refuses the acceptance, while a partial removal awaiting approval leaves the approved terms acceptable
+
+#### Scenario: An option is repriced during a negotiation
+
+- **WHEN** an approved change reprices the settlement option a negotiation selected, and the thread is accepted
+- **THEN** the acceptance is refused and the buyer negotiates again on the current terms
+
+#### Scenario: An escrow's rate changes during a negotiation
+
+- **WHEN** an approved change alters only the rate of the accepted escrow a negotiation pinned, and the buyer accepts the seller's counter
+- **THEN** this check does not refuse it, and the agreement records the countered amount
+
+#### Scenario: An escrow's token or release condition changes during a negotiation
+
+- **WHEN** an approved change alters the token or the authorized release condition of the accepted escrow a negotiation pinned, and the thread is accepted
+- **THEN** the acceptance is refused and no agreement is recorded
+
+#### Scenario: A removal cannot be read at acceptance
+
+- **WHEN** a listing's settlement declaration cannot be read when its thread is accepted
+- **THEN** this check does not refuse it as a removal, and every other check applies as before
 
 #### Scenario: A temporary hold
 

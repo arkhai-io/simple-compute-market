@@ -734,7 +734,8 @@ domain's own paths call (26 F1):
   terms; a reopen at the stored terms, which no path makes today, since every
   reopen writes the fresh derivation first; whether a refused candidate's seller is
   proven to have removed every settlement choice (D4; 59 F9); and whether a stored
-  listing is withheld from registries (D7; 59 F3), which only VM ever answers yes.
+  listing is withheld from registries (D7; 59 F3), which only VM ever answers yes; and
+  the removal proof for one stored listing from held state (D15; 90 F1).
 - **What is written is what was approved (59 F6).** A refresh or reopen stores and
   publishes the approved document's terms and no identity field beyond those the listing
   already published. Bare metal's refresh wrote the whole fresh resource, which could add
@@ -1190,6 +1191,17 @@ one is named:
 - a wrong-shaped `pricing`, `pricing.gpu` and `pricing.gpu.<model>` over an empty
   configuration closing nothing, beside an emptied list that closes (D4).
 
+It proves what `90-design` settled too, in both domains:
+- the stored-listing removal proof and a cycle agreeing over the same held state on an
+  emptied, a deleted, a wrong-shaped and an unreadable source, the proof making no site
+  or registry call (90 F1);
+- on each of the four acceptance paths, a repriced option refused; a changed token or
+  release condition refused; and an escrow entry's rate change alone accepting at the
+  countered amount and pinned rate, with a later round priced from the new entry; each
+  refusal final, and an existing check's refusal reason unchanged (90 F2);
+- a stop after the mark and before the close, completed by the next cycle, and the mark
+  cleared by each reopen, a local reopen of a withheld listing included (90 F3).
+
 The risk-bearing gate and its proof come before any documentation, so the reviews of
 rounds 1 and 2 judge the behaviour alone. The corrections are a round of their own, with
 their own review and full validation, because they change the approval's contract and
@@ -1206,7 +1218,24 @@ and a resume publishes the stored terms as they are.
 
 **The judgement** is the gate's, from what the storefront holds: the stored listing,
 the key's mark, the site projections held, stored overrides, configuration and each
-mechanism's last known readiness. It makes no network call.
+mechanism's last known readiness. It makes no network call. It applies three grounds to
+close or narrow, and no other: no settlement option left, a proven removal of every
+settlement choice, and a ruled-out option. A withdrawn source, an identity or backing
+change and lack of capacity stay with the listing-source check and the site's acceptance
+hold, as released.
+
+**Proving a removal for one stored listing (90 F1).** A cycle proves one from the
+candidate it derived (D4). The judgement derives none: each compute domain contributes
+an operation that answers the proof for one stored listing from its binding's site and
+pool. It requires what D4 requires of held state — the site's resource-pool projection
+held, the pool's declarations resolved and unheld, any stored override read — and asks
+the one shared clause resolver over every tier that may state the listing's clauses or
+accepted escrows. It reads no availability and no registry. Anything it cannot read, a
+wrong-shaped container included, proves nothing: the judgement does not refuse on this
+ground, and every other check applies as before. The cycle and this operation call the
+same resolver, so in both domains they agree on a removal over the same held state.
+Classifying options needs no new operation: the terms hook already takes a listing's
+stored terms (D4).
 
 **Acceptance.** Every acceptance passes it at the negotiation runtime's one acceptance
 chokepoint — an opening the seller accepts, a counter the seller's policy accepts, a
@@ -1214,11 +1243,31 @@ buyer's accept and an administrator's force-accept — under the state lock, hel
 check until the agreed terms are recorded, so no withdrawal falls between them. Any
 acceptance hold at the site is placed after the lock is released. It refuses when:
 - the listing is not open, or its key is marked `closed`;
-- the settlement option or accepted escrow the acceptance would commit is no longer
-  one the stored listing offers, so after an approved change of that option the buyer
-  negotiates again on the current terms;
-- the judgement would close the listing, a proven removal included, or withdraw that
-  option, though no cycle has applied it yet.
+- the pinned proposal no longer matches what the stored listing offers, as below;
+- the judgement would close the listing, a proven removal included, or withdraw the
+  option or escrow the acceptance would commit, though no cycle has applied it yet.
+
+**What a proposal matches (90 F2).** The match is the one the released checks make:
+- a settlement selection, by its option ID and mechanism. The ID digests the option's
+  price and terms, so a repriced option is no longer offered, and the buyer negotiates
+  again (`negotiation-protocol`, "The seller's reference amount is the selected option's
+  rate");
+- an escrow proposal, by what a round's escrow-shape check holds it to: a stored
+  accepted escrow on its chain at its contract, with that entry's literal fields, the
+  token included, and a release condition the listing authorizes on that chain.
+
+An accepted escrow entry has no identity, and a thread keeps the buyer's proposal, not
+the entry it was priced from. So a change to an entry's rate alone refuses nothing
+here: a buyer's accept takes the counter the seller already made, at the rate the
+proposal pinned, as released, and a later round is priced from the current entry. No
+agreement exists before acceptance, so no recorded obligation changes, and every other
+price check applies as before.
+
+Every refusal of the guard is final: it refuses only on something the storefront read,
+and a hold refuses nothing. The guard runs after the acceptance's existing checks,
+replaces none of their outcomes, and names a mismatch or a closed listing by the reason
+the existing check of it gives. A thread whose buyer message was recorded before a
+refusal can only be exited.
 
 A held listing, or one with a change awaiting approval, is refused on neither ground: its
 approved terms stand. This check only refuses. Every other gate, the source check,
@@ -1237,8 +1286,14 @@ before a close, an unowned gap in the change index.
 
 Alternatives rejected: the listing-source check alone, which is not atomic with the
 write; refusing only in the cycle, which leaves the window between a removal and the
-next cycle; and applying it in `automatic` mode, which changes released behaviour
-outside this change.
+next cycle; applying it in `automatic` mode, which changes released behaviour outside
+this change; judging stored options and the mark alone, leaving a removal to the next
+cycle, which keeps a removed choice buyable (90 F1); having each cycle record what it
+would close, which misses a change made since (90 F1); matching an escrow by chain and
+contract alone, which admits a changed token or release condition (90 F2); and keeping a
+copy of the priced entry on each thread, so a rate change ends an open escrow thread,
+which adds a column and a migration in core storefront for no recorded obligation
+(90 F2).
 
 ## Settled at the implementation triage
 
@@ -1277,6 +1332,16 @@ No finding was waived, and no other policy moved.
 | 81 F6 | The pause gap row is narrowed at closeout | the plan |
 
 The triage's own additions are D15 and D4's container rule. No finding was waived.
+
+## Settled at design review 90
+
+| Finding | Settled as | Carried by |
+|---|---|---|
+| 90 F1 | A domain operation proving removal for one stored listing from held state | D15, D6 |
+| 90 F2 | A selection matched by option ID, an escrow by the round's shape check; every guard refusal final | D15 |
+| 90 F3 | The delta states that a cycle completes an interrupted close and a reopen clears the mark | delta; the plan supersedes task 2.4's kept mark |
+
+No finding was waived.
 
 ## Open Questions
 
