@@ -105,9 +105,11 @@ a secret through a browser, ticket or prompt.
 - Confirm readiness for contact and paid setup without a write but the `check --report` report, a registry write key verified
   without a write, and that no charge or publication follows from connecting.
 - Preserve manual setup and every manually owned value.
-- Before any rollback with an installed paid connection is offered, prove in each domain
-  that disabling Arkhai payments for new work withdraws and refuses it on both releases while
-  accepted deals are still serviced; unproven, the rollback is blocked (Migration Plan).
+- Before any rollback with an installed paid connection is offered, prove in each domain,
+  on this change's validated build and the published release rolled back to, that disabling
+  Arkhai payments for new work withdraws and refuses it while accepted deals are still
+  serviced; unproven, or with no other mechanism enabled, the rollback is blocked (Migration
+  Plan).
 
 ## Dependencies
 

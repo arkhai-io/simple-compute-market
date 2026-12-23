@@ -165,9 +165,9 @@ when it was observed and until when it holds; whether the clock was disrupted; i
 generation; its source's identity; and the time source it applies to. Every instant of the
 judgement MUST come from the process's one time source. Each judgement MUST read the proof,
 read the source once, as `t`, and read the proof's source identity and generation again,
-trusting nothing where either changed. The proof MUST have been observed no later than `t`
-and hold beyond `t + 1`. The earliest instant MUST be `t` less the proof's bound and the
-latest `t + 1` plus it. The status MUST be trusted only while the earliest instant less the
+trusting nothing where either changed. The proof MUST have been observed before `t + 1`
+and hold beyond `t + 1`, its instants being readings of the clock it is about. The earliest
+instant MUST be `t` less the proof's bound and the latest `t + 1` plus it. The status MUST be trusted only while the earliest instant less the
 operating bound is at or after its `read_at`, and the latest instant plus the operating bound
 is before its `valid_until`; equality at `valid_until` MUST be expired.
 
@@ -229,6 +229,16 @@ margin.
 
 - **WHEN** the proof's generation or source identity differs between the reads around the time reading
 - **THEN** nothing is trusted
+
+#### Scenario: A proof observed within the current second
+
+- **WHEN** the source reads `t` and a current proof was observed after `t` and before `t + 1`
+- **THEN** the proof applies to the judgement
+
+#### Scenario: A proof observed at the next second
+
+- **WHEN** the source reads `t` and the proof states it was observed at `t + 1`
+- **THEN** no status is trusted
 
 #### Scenario: A proof that ends within the reading
 

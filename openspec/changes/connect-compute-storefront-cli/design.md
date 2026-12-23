@@ -1045,8 +1045,9 @@ Provisional, for planning and review to confirm:
   definitive-failure table (a registry 401 and 403 definitive; a Payments 500, 429 and
   wrong-account 403 unknown), the payout blocker's kind and reason for each cause, an
   `authority` blocker ruling its mechanism out, and D17's rule over a clock-proof double
-  and an injected time source: the reading taken once per judgement; a proof observed after
-  the reading, or ending within the second the reading stands for; a source identity or
+  and an injected time source: the reading taken once per judgement; a proof observed within
+  the second the reading stands for accepted, one observed at the next second or later
+  refused; one ending within that second; a source identity or
   generation that changes between the checks around the reading; a proof for another time
   source than the process's, and an unqualified one;
   each bound just inside, at and just past `read_at` and `valid_until`, equality at the end
@@ -1115,13 +1116,26 @@ Provisional, for planning and review to confirm:
   connection loaded, an input or an installed value differing from the files named, and
   `connect verify` acknowledging `verified` while payouts are held.
 
-**The rollback gate is proven in each domain**, VM and bare metal, across this change's
-release and the release rolled back to, run from that release's published artifacts, before
-any document offers a rollback with installed paid credentials: the effective
-`[Settlement.arkhai_payments].enabled` under every configuration layer; startup on both,
-with and without another mechanism enabled; paid options actually withdrawn at the
-registry; a fresh acceptance and one of a negotiation already in flight both refused on
-both; and a deal accepted before the rollback serviced to its end by the older release.
+**The rollback gate is proven in each domain**, VM and bare metal, across two exact sides,
+before any document offers a rollback with installed paid credentials: the build this change
+ships, from its validated commit with the image's digest recorded, and the existing published
+release rolled back to, run from its published artifacts. It creates no release. On both
+sides it proves:
+
+- the effective `[Settlement.arkhai_payments].enabled` under every configuration layer and
+  deployment override: the configuration files the deployment names, the secret overlay, and
+  the `STOREFRONT_` environment variables a Compose stack or chart sets;
+- startup with another mechanism enabled, and the refusal to start with none;
+- paid terms withdrawn, both in the storefront's store and at every registry, for listings
+  priced by Arkhai payments clauses from every tier that applies in the domain (configured
+  defaults, per-model defaults, pool hints and storefront pool overrides), where Arkhai
+  payments is the listing's only mechanism and where it is one of several;
+- a clause or other input that cannot be read, which leaves a listing as it was, failing the
+  withdrawal check and so blocking the rollback;
+- where the release has an operator approval mode, paid terms withdrawn in that mode too,
+  none kept while an approval is pending;
+- a fresh acceptance and one of a negotiation already in flight both refused; and
+- a deal accepted before the rollback serviced to its end by the older release.
 
 **The final tree of each round is validated whole**: the pipeline, local and Helm evidence;
 strict OpenSpec validation; every repository check, run with the installed workflow's own
@@ -1212,8 +1226,12 @@ Every instant of the judgement comes from the process's one time source
 (`implementation.md`, "One time source per process"; `injected-time`). Each reader, at each
 read, reads the proof, reads the source once, as `t`, and then reads the proof's source
 identity and generation again; a change in either, an observed clock step among them,
-grants nothing. The proof must apply to the whole interval `t` stands for: observed no later
-than `t`, and holding beyond `t + 1`, the source reading whole seconds. Within it:
+grants nothing. The source reads whole seconds, so `t` stands for every instant from `t` up
+to, not including, `t + 1`, and the proof must apply to that whole interval: observed before
+`t + 1`, and holding beyond `t + 1`. The proof is read before the source, so a genuine
+observation precedes `t + 1`, one within the current second included. The proof states both
+instants as readings of the clock it is about, so neither comparison crosses clocks. Within
+the interval:
 
 ```text
 earliest = t - U                  latest = t + 1 + U
@@ -1223,7 +1241,8 @@ latest   + P <  valid_until       and never once one of them could have; equalit
 ```
 
 The observation instant and the proof's end are compared with `t` only as a consistency
-guard on the proof; neither judges a status. Nothing is clamped, extended, or allowed a
+guard on the proof; neither judges a status, and the status window's two tests are unaffected
+by when within the second the proof was observed. Nothing is clamped, extended, or allowed a
 leeway, and no value stands in for a missing one.
 
 With invented figures, a status read at 12:00:00 and valid until 12:01:00, *U* of 0.2 and
@@ -1289,7 +1308,8 @@ uncertainty and drift; that its identity and generation can be read on both side
 reading of that clock; that it states its own currency; that a clock step, a
 stopped daemon, a suspended host and a restarted one each read as no proof; that the
 generation changes for each of these, for a disruption and recovery no ordinary reader saw
-and for a restart of the observer, and not for a routine refresh; what independent
+and for a restart of the observer, and not for a routine refresh; when and how often the
+tool observes, and the instants it states, on which clock; what independent
 evidence its time source is held to; what the host must run and the container must mount; and
 what it does on a host lacking what it needs. Its findings are recorded in this design and
 reviewed before the paid work is planned further. The record names the exact environment,
@@ -1344,7 +1364,8 @@ without the signing time (F4) and the proof generation (F3) were settled in the 
 review 110, each by the owner's word, relayed by the coordinator. The proof as evidence
 about the one time source, its interval and its binding to that source, replacing a proof
 that gave instants, was settled in the triage of review 121, by the owner's word, relayed by
-the coordinator.
+the coordinator, and the observation within the current second in the triage of review 129
+(F2), likewise.
 
 ### D18 — The running storefront judges its clock proof; the CLI reads its status
 
@@ -1441,9 +1462,9 @@ word, relayed by the coordinator.
   about an interval later.
 - A `paid` connect needs a running storefront with an administrator named (D18), and two
   deployments with one principal and identical inputs cannot be told apart.
-- A storefront with an installed paid connection may be unable to roll back: where the gate
-  of the Migration Plan fails or is unproven, as where the older release does not start with
-  no other mechanism enabled, the rollback is blocked.
+- A storefront with an installed paid connection may be unable to roll back: one with no
+  other valid mechanism enabled cannot, since it does not start with Arkhai payments off,
+  and any other is blocked where the gate of the Migration Plan fails or is unproven.
 - A restart forgets a remembered negative status (D6), so the first status read after it
   is judged by its window alone.
 - A self-hosted seller needs a clock proof on the host to sell for payment through a
@@ -1470,19 +1491,38 @@ so a rollback over one is gated. The operator, on the current release:
 1. sets `enabled = false` in `[Settlement.arkhai_payments]`, keeping the keys, the
    `[StorefrontConnection]` section and the marker, and does not disconnect while an
    accepted obligation needs them;
-2. checks the setting each release will resolve, over every configuration layer and the
-   environment, and that each starts on it, where no other mechanism is enabled too;
-3. restarts, and confirms that the paid options are withdrawn at every registry and that a
-   fresh acceptance and one of a negotiation in flight are both refused;
+2. checks the setting each release will resolve, over every configuration layer and
+   deployment override (the named configuration files, the secret overlay and the
+   `STOREFRONT_` environment a Compose stack or chart sets), and that another valid
+   mechanism is enabled;
+3. restarts, and confirms that the paid terms are gone from the storefront's listings and
+   from every registry, and that a fresh acceptance and one of a negotiation in flight are
+   both refused;
 4. rolls back, confirms the same again, and that the older release services the accepted
    paid deals.
+
+No publication clause needs removing. Publication drops a clause that reads in full and names
+a disabled mechanism before compiling it, on this code and on `marketplace-v0.5.0`, and bare
+metal builds nothing from such a mechanism: a listing with another usable mechanism
+republishes without the paid option, and one left with none closes as
+`no_settlement_option`. A clause that cannot be read leaves its listing as it was, which
+step 3 finds.
+
+The rollback is blocked where no other valid mechanism is enabled: both releases refuse to
+start with no enabled settlement mechanism (`storefront-publication`, "A storefront that
+cannot publish refuses to start"), so a seller whose only mechanism is Arkhai payments
+cannot roll back over an installed paid connection. It is blocked likewise where the actual
+withdrawal or acceptance checks of step 3 or 4 fail, an operator approval mode keeping paid
+terms included.
 
 The sequence is offered only once D15's proof of it passes in each domain. Where any step
 fails or is unproven, the rollback with installed paid credentials is blocked and the
 question returns to design. No document tells a seller to enable Arkhai payments again on a
-release without the hold. Nothing is rolled back by this change.
+release without the hold. Nothing is rolled back by this change, and no publication rule
+changes.
 
-Settled in the triage of review 121 (F2), by the owner's word, relayed by the coordinator.
+Settled in the triage of review 121 (F2), and its clause, startup and check conditions in the
+triage of review 129 (F1), each by the owner's word, relayed by the coordinator.
 
 ## Open Questions
 
