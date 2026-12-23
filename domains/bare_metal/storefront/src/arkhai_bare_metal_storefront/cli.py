@@ -35,12 +35,11 @@ from core_storefront.connection.registry_write import (
     check_registry_write,
     seller_registry_clients,
 )
-from dynaconf.utils.parse_conf import DynaconfFormatError, DynaconfParseError
 from market_arkhai_mediation.access_check import check_each_mediation_access
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
-from market_config.explicit_layers import StorefrontLayers
+from market_config.explicit_layers import StorefrontLayerError, StorefrontLayers
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 from market_deal_lifecycle.configuration import dispute_config
 from pydantic import ValidationError
@@ -432,13 +431,14 @@ def check_cmd(
             path_settings=_path_settings(source, excluded),
             read_only=True,
         )
-    except (ConnectionInputError, BareMetalConfigurationError) as exc:
+    except (ConnectionInputError, BareMetalConfigurationError, StorefrontLayerError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    except (ValueError, DynaconfFormatError, DynaconfParseError) as exc:
-        # Another refusal's text may quote a value.
+    except Exception:
+        # A value of the wrong type surfaces as whatever its reader raises, and
+        # that text, or a traceback, may quote it.
         raise typer.BadParameter(
             "the configuration `--config` and `--secrets-file` name cannot be read"
-        ) from exc
+        ) from None
     run = run_storefront_checks(
         check_operations(settings, account=account, storefront_url_option=storefront_url_option),
         installed=settings.storefrontconnection.installed,

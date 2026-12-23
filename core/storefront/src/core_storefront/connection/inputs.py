@@ -191,14 +191,21 @@ def configured_path_settings(
     A pattern is a dotted setting path, matched in any case, whose ``*`` stands
     for every key of a table or every entry of a list. Which settings a run
     reads is its composition's to name. An unset or empty path is left out.
+    Raises ``ConnectionInputError``, naming each setting stated as anything but
+    text and never its value, which may be a table holding a credential.
     """
 
     found: list[tuple[str, str]] = []
+    problems: list[str] = []
 
     def walk(value: Any, parts: list[str], name: str) -> None:
         if not parts:
-            if value:
-                found.append((name, str(value)))
+            if value is None or value == "":
+                return
+            if isinstance(value, str):
+                found.append((name, value))
+            else:
+                problems.append(f"{name} must be written as text")
             return
         part, rest = parts[0], parts[1:]
         if part != "*":
@@ -212,6 +219,8 @@ def configured_path_settings(
 
     for pattern in patterns:
         walk(settings, pattern.split("."), "")
+    if problems:
+        raise ConnectionInputError(problems)
     return found
 
 

@@ -61,7 +61,6 @@ from core_storefront.connection.registry_write import (
     seller_registry_clients,
 )
 from core_storefront.connection_config import StorefrontConnectionConfigError
-from dynaconf.utils.parse_conf import DynaconfFormatError, DynaconfParseError
 from market_arkhai_mediation.access_check import (
     check_configured_mediation_access,
     check_each_mediation_access,
@@ -69,7 +68,7 @@ from market_arkhai_mediation.access_check import (
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_arkhai_payments import ArkhaiPaymentsConfig, check_configured_payments_access
 from market_arkhai_payments.models import AccountId
-from market_config.explicit_layers import StorefrontLayers
+from market_config.explicit_layers import StorefrontLayerError, StorefrontLayers
 from market_deal_lifecycle.configuration import DisputeCredential, dispute_config
 from pydantic import ValidationError
 from storefront_client import StorefrontClientError, SyncStorefrontClient
@@ -84,6 +83,7 @@ from .groups.network import network_app
 from .groups.pool_overrides import pool_override_app
 from .groups.settlement import settlement_app, settlement_readiness
 from .settings_source import named_layers, settings_source
+from .utils.zerotier import ZEROTIER_IP_TOKEN
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -410,6 +410,14 @@ def _endpoint_check(url: str) -> CheckOperation:
     return endpoint_check(url, read_health, errors=(StorefrontClientError,))
 
 
+def _unresolved_endpoint_check() -> CheckResult:
+    return CheckResult.not_run(
+        "endpoint", INPUT_NOT_GIVEN,
+        f"base_url holds {ZEROTIER_IP_TOKEN}, which check does not resolve: pass "
+        "--storefront-url",
+    )
+
+
 #: The path-valued settings ``check`` reads: the address books the settlement
 #: preflight reads, and, for the paid checks, the CA bundles the Payments and
 #: Mediation checks read.
@@ -433,12 +441,15 @@ def check_operations(
     """The checks this storefront's ``check`` supplies, over the settings
     ``source`` resolves."""
     url = storefront_url or str(source.get("base_url"))
+    # The running storefront fills the token from ZeroTier; a read-only command
+    # starts no program to learn the address.
+    unresolved = not storefront_url and ZEROTIER_IP_TOKEN in url
     return {
         "payments": _payments_check(source, account),
         "mediation": _mediation_check(source),
         "settlement": _settlement_check(source),
         "registry_write": _registry_write_check(source),
-        "endpoint": _endpoint_check(url),
+        "endpoint": _unresolved_endpoint_check if unresolved else _endpoint_check(url),
     }
 
 
@@ -530,6 +541,11 @@ def _run_check(
         source = settings_source(layers)
         if credential_file is not None:
             source.set("identity.credential_file", str(credential_file))
+        # Refused before use: a refusal or a check's action quotes these two,
+        # and a table in either's place may hold a credential.
+        configured_path_settings(source.as_dict(), ("Identity.credential_file",))
+        if not isinstance(source.get("base_url"), str):
+            raise ConnectionInputError(["base_url must be written as text"])
         connection = storefront_connection(source)
         takes_payments = _takes_payments(source)
         excluded = not_applicable_checks(connection.installed, takes_payments=takes_payments)
@@ -541,13 +557,14 @@ def _run_check(
             path_settings=_path_settings(source, excluded),
             read_only=True,
         )
-    except (ConnectionInputError, StorefrontConnectionConfigError) as exc:
+    except (ConnectionInputError, StorefrontConnectionConfigError, StorefrontLayerError) as exc:
         raise typer.BadParameter(str(exc)) from exc
-    except (ValueError, DynaconfFormatError, DynaconfParseError) as exc:
-        # Another refusal's text may quote a value.
+    except Exception:
+        # A value of the wrong type surfaces as whatever its reader raises, and
+        # that text, or a traceback, may quote it.
         raise typer.BadParameter(
             "the configuration `--config` and `--secrets-file` name cannot be read"
-        ) from exc
+        ) from None
     return run_storefront_checks(
         check_operations(source, account=account, storefront_url=storefront_url),
         installed=connection.installed,

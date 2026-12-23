@@ -707,11 +707,21 @@ observational: none changes any authority's state, and a signed probe leaves onl
 replay entry every signed request leaves. `check` judges only the files `--config` and
 `--secrets-file` name, over the packaged defaults and the environment, and refuses before any
 check an input it cannot read or the loader would not read as named; it asks no write access
-of them. The endpoint is `--storefront-url`, else the configuration's `base_url`, packaged
-default included. Bare metal's settlement preflight also reads the storefront's database,
+of them. A loader control in the environment or a named file, a value naming a file for the
+loader to read, and a `dynaconf_hooks.py` beside a named file, which the loader would run,
+are refused by name, the controls as a class since the loader's releases differ in which of
+them change what is read; a path setting, the VM `base_url` or a credential file stated as
+anything but text is refused by name; and a configuration that does not resolve into the
+storefront's settings is refused with no value. The loader's additions stay the running
+storefront's, and a named-file run's refusal keeps it from judging files nobody named. It
+starts no other program. The endpoint is `--storefront-url`, else the configuration's
+`base_url`, packaged default included; a `{ZEROTIER_IP}` template with no `--storefront-url`
+is `not_run`, since filling it runs `zerotier-cli`. Bare metal's settlement preflight also
+reads the storefront's database,
 read-only: a database not at this image's migrations, or absent where the command runs, or a
 custody keyset lacking a stored contact's key, fails `settlement` and the run, every other
-check still reported. Run bare, `check` writes nothing of its own anywhere, as an operational command run bare
+check still reported. It opens only a rollback-journal database, judged from the file's
+header: a read-only open of a WAL database can create files beside it. Run bare, `check` writes nothing of its own anywhere, as an operational command run bare
 does (`operational-commands.md`, "An operational command changes nothing when run bare").
 With `--report`, for a connected storefront, it then sends its result as
 `arkhai.storefront-connection-checks.v1`, which the provider keeps as the storefront's

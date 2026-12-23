@@ -6,12 +6,16 @@ and no registry read, so it contacts nothing. From the storefront's database it
 reads whether the database is exactly at this image's migration chain and,
 where contact exchange is configured, whether the custody keyset holds every
 key a stored contact names, both of which startup requires. It opens the
-database read-only, so it changes neither the database nor its directory.
+database read-only, so it changes neither the database nor its directory. A
+read-only open of a database in WAL journal mode can still create files beside
+it, so the file's header is read first and such a database is not opened.
 """
 
 from __future__ import annotations
 
 import asyncio
+import stat
+from pathlib import Path
 
 from core_storefront.connection.checks import CONFIGURATION, CheckResult, settlement_result
 from market_contact_exchange import ContactSettlementConfig
@@ -36,8 +40,34 @@ def _configuration(action: str) -> CheckResult:
     return CheckResult.failed("settlement", CONFIGURATION, action)
 
 
+def _unopenable(path: str) -> str | None:
+    """Why the database at ``path`` must not be opened, from its file alone, or
+    ``None`` where it may be, or is absent."""
+    try:
+        if not stat.S_ISREG(Path(path).stat().st_mode):
+            return f"{path} is not a database file"
+        with Path(path).open("rb") as database:
+            header = database.read(100)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return f"the storefront database at {path} cannot be read where the command runs"
+    if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
+        return f"{path} is not a database file"
+    # The header's file format versions: 1 is a rollback journal, 2 is WAL.
+    if header[18] != 1 or header[19] != 1:
+        return (
+            f"the storefront database at {path} is not in a rollback-journal mode, and "
+            "check opens no other: a WAL database can gain files beside it when read"
+        )
+    return None
+
+
 def settlement_preflight(settings: BareMetalStorefrontSettings) -> CheckResult:
     """The ``settlement`` check: ``ok`` with every enabled mechanism ready."""
+    refusal = _unopenable(settings.db_path)
+    if refusal is not None:
+        return _configuration(refusal)
     try:
         require_compatible_storefront_database(settings.db_path)
     except IncompatibleStorefrontDatabase as exc:

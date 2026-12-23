@@ -751,3 +751,88 @@ def test_an_environment_value_that_cannot_be_read_is_refused_without_its_text(mo
     assert "environment-canary" not in result.output
     assert world.sent == _sent(registry=(), storefront=())
     assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"Identity": "CANARY"},
+        {"base_url": {"api_key": "CANARY"}},
+        {"chains": {"anvil": {"rpc_url": "http://127.0.0.1:1", "chain_id": ["CANARY"]}}},
+    ],
+    ids=["identity", "base-url", "chain-id"],
+)
+def test_a_value_of_the_wrong_type_exits_two_printing_no_value(monkeypatch, configured, extra):
+    operator = configured(payments=False, secrets=SECRETS, extra=extra)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "CANARY" not in result.output and "Traceback" not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def test_a_path_setting_stated_as_a_table_is_refused_without_its_value(monkeypatch, configured):
+    operator = configured(
+        payments=True,
+        secrets=SECRETS + '[Settlement.arkhai_payments.ca_bundle_path]\nkey = "CANARY"\n',
+    )
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "ca_bundle_path" in result.output and "CANARY" not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def test_a_loader_control_variable_is_refused_naming_it(monkeypatch, configured, tmp_path):
+    operator = configured(payments=False, secrets=SECRETS)
+    third = tmp_path / "third.toml"
+    third.write_text("not = = toml\n", encoding="utf-8")
+    monkeypatch.setenv("SECRETS_FOR_DYNACONF", str(third))
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "SECRETS_FOR_DYNACONF" in result.output
+    assert str(third) not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def test_a_wal_database_is_not_opened(monkeypatch, configured):
+    operator = configured(payments=False, secrets=SECRETS)
+    connection = sqlite3.connect(operator.database)
+    connection.execute("PRAGMA journal_mode=wal")
+    connection.close()
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 1, result.output
+    assert _outcome(_checks(result)["settlement"]) == ("failed", "configuration")
+    assert world.sent == _sent()
+    assert _tree(operator.root) == before
+
+
+@pytest.mark.parametrize(
+    "content", [b"", b"not a database", b"SQLite format 3\x00"],
+    ids=["empty", "other", "truncated"],
+)
+def test_a_database_without_a_readable_header_is_not_opened(monkeypatch, configured, content):
+    operator = configured(payments=False, secrets=SECRETS)
+    operator.database.write_bytes(content)
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 1, result.output
+    settlement = _checks(result)["settlement"]
+    assert _outcome(settlement) == ("failed", "configuration")
+    # The preflight's own refusal from the header, not SQLite's of an opened file.
+    assert "is not a database file" in settlement["action"]
+    assert _tree(operator.root) == before

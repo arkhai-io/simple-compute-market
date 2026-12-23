@@ -323,8 +323,8 @@ def test_a_default_penalty_multiple_that_is_not_a_positive_integer_is_refused_by
 
 
 # ---------------------------------------------------------------------------
-# Composites — AGENT_ID, AGENT_NAME, BASE_URL_OVERRIDE are computed once at
-# module load. get_agent_id() supports per-call override.
+# Composites — AGENT_ID and AGENT_NAME are computed once at module load,
+# BASE_URL_OVERRIDE once on first read. get_agent_id() supports per-call override.
 # ---------------------------------------------------------------------------
 
 

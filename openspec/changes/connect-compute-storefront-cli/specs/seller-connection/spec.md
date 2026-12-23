@@ -71,7 +71,15 @@ configuration or overlay the storefront's settings loader would not read as name
 suffix than `.toml` or `.json`, `.toml` for the overlay; a path holding `*`, `?` or `[`; a
 `.local` sibling the loader would read over it),
 and any path-valued setting the run reads, such as a `ca_bundle_path`, that does not name a
-readable file where the CLI runs, naming each.
+readable file where the CLI runs, naming each. A refusal of a setting stated as anything but
+text MUST name the setting and never its value. Wherever it resolves the named files, the
+CLI MUST refuse, before the settings loader reads any file, each of these, naming the
+variable, key or file and never a value: a loader control (a name ending `_FOR_DYNACONF`,
+`DYNACONF_INCLUDE`, `SETTINGS_MODULE`, `DYNACONF_SETTINGS` or `DYNACONF_SETTINGS_MODULE`),
+as an environment variable, bare or under a prefix the loader reads, or as a top-level key of
+a named file; a value, in the loader's environment or a named file, naming a file for the
+loader to read (`@read_file`); and a `dynaconf_hooks.py` beside a named file, which the
+loader would execute. The running storefront's loading is unchanged.
 
 `connect` MUST install the redeemed credentials only into that secret overlay, merging only
 the values the connection owns — each registry's `[registry.auth]` entry,
@@ -421,11 +429,17 @@ over the packaged defaults and the environment as the storefront merges them, si
 credential `--credential-file`, else the configuration's `[Identity] credential_file`, names.
 Before any check it MUST refuse, exiting 2 with no secret in its message, a configuration,
 overlay or credential it cannot read, one the loader would not read as named, and a path
-setting the run reads that names no readable file. It asks no write access of any input. The
-endpoint check MUST read the health route at `--storefront-url`, else at the configuration's
-`base_url`, its packaged default included. A settlement preflight that reads the storefront's
-database MUST open it read-only; a database it cannot use fails `settlement` and the run,
-every other check still reported.
+setting the run reads that names no readable file. A configuration the command cannot resolve
+into its storefront settings, a value of the wrong type included, MUST likewise exit 2, its
+message holding no value and no traceback; what a single check finds wrong fails that check. It asks no write access of any input, and MUST start no other program to resolve
+the configuration. The endpoint check MUST read the health route at `--storefront-url`, else
+at the configuration's `base_url`, its packaged default included. Where that `base_url` holds
+the `{ZEROTIER_IP}` template and no `--storefront-url` is given, `endpoint` MUST be `not_run`
+with the code `input_not_given` and an action naming `--storefront-url`, and MUST NOT count as
+a passed verification. A settlement preflight that reads the storefront's database MUST open
+it read-only, and MUST NOT open a database whose file header does not show a rollback-journal
+mode, a WAL database among them, or cannot be read; a database it cannot use fails
+`settlement` and the run, every other check still reported.
 
 The Mediation check MUST refuse a binding (one authority's interface, origin, account and
 record key) that more than one `[[DisputeCredential]]` states: it MUST report it `failed` as
@@ -436,6 +450,26 @@ any of those credentials and no key in the output.
 
 - **WHEN** a bare-metal storefront's `check` finds no database at its `db_path`
 - **THEN** `settlement` is `failed`, every other check is reported, the command exits 1, and no database is created
+
+#### Scenario: A path setting stated as a table
+
+- **WHEN** `[Settlement.arkhai_payments].ca_bundle_path` holds a table with a key in it and `check` runs
+- **THEN** the command exits 2 before any check, names the setting, and prints no value
+
+#### Scenario: A loader control variable
+
+- **WHEN** `check` runs with `SECRETS_FOR_DYNACONF` naming a third file
+- **THEN** the command exits 2 before any check, names the variable, and reads neither that file nor contacts any service
+
+#### Scenario: A templated base URL
+
+- **WHEN** a VM storefront's `base_url` holds `{ZEROTIER_IP}` and `check` runs without `--storefront-url`
+- **THEN** `endpoint` is `not_run` `input_not_given`, its action names `--storefront-url`, and no program is started
+
+#### Scenario: A database in WAL mode
+
+- **WHEN** a bare-metal storefront's database is in WAL mode and `check` runs
+- **THEN** `settlement` is `failed`, every other check is reported, and the database and its directory are unchanged
 
 #### Scenario: A dispute credential stated twice
 

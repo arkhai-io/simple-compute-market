@@ -13,6 +13,7 @@ read them through the explicit ``get_evm_wallet_*`` helpers only after that mech
 
 from __future__ import annotations
 
+import functools
 import logging
 import warnings
 from typing import Any
@@ -848,7 +849,8 @@ def refuse_seller_command_in_operator_mode(
 
 
 # ---------------------------------------------------------------------------
-# Composites — computed once at module load.
+# Composites — computed once: at module load, but for ``BASE_URL_OVERRIDE``, on
+# first read.
 # ---------------------------------------------------------------------------
 
 
@@ -881,6 +883,7 @@ def get_agent_id(explicit_value: str | None = None) -> str:
     return _validate_agent_id(settings.get("agent_id", ""))
 
 
+@functools.cache
 def _resolve_base_url() -> str:
     raw = str(settings.get("base_url", "http://localhost:8000"))
     zerotier = settings.get("zerotier_network") or None
@@ -900,4 +903,13 @@ def _resolve_base_url() -> str:
 
 AGENT_ID: str = get_agent_id()
 AGENT_NAME: str = str(settings.get("agent_name") or AGENT_ID)
-BASE_URL_OVERRIDE: str = _resolve_base_url()
+
+
+# ``BASE_URL_OVERRIDE`` is resolved when first read, not on import: resolving a
+# templated ``base_url`` runs ``zerotier-cli``, and a command that only reads the
+# configuration imports this module too.
+def __getattr__(name: str) -> str:
+    if name == "BASE_URL_OVERRIDE":
+        return _resolve_base_url()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+

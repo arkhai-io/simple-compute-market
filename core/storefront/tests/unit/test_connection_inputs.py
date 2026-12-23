@@ -410,3 +410,18 @@ def test_a_path_the_loader_would_read_as_a_pattern_is_refused(files, tmp_path) -
     config.write_text(files["config"].read_text(encoding="utf-8"), encoding="utf-8")
 
     assert "pattern" in _refused(files, tmp_path, config=config)
+
+
+@pytest.mark.parametrize(
+    "value", [{"api_key": "CANARY"}, ["CANARY"], 0, False, {}],
+    ids=["table", "list", "number", "boolean", "empty-table"],
+)
+def test_a_path_setting_that_is_not_text_is_refused_by_name_without_its_value(value) -> None:
+    with pytest.raises(ConnectionInputError) as refused:
+        configured_path_settings(
+            {"Settlement": {"service": {"ca_bundle_path": value}}},
+            ("Settlement.service.ca_bundle_path",),
+        )
+
+    assert "Settlement.service.ca_bundle_path" in str(refused.value)
+    assert "CANARY" not in str(refused.value)

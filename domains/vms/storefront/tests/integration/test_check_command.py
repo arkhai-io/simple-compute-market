@@ -26,6 +26,7 @@ public network.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -636,3 +637,122 @@ def test_an_environment_value_that_cannot_be_read_is_refused_without_its_text(mo
     assert "environment-canary" not in result.output
     assert world.sent == _sent(registry=(), storefront=())
     assert _tree(operator.root) == before
+
+
+def _set(document: dict[str, Any], path: str, value: Any) -> None:
+    *parents, last = path.split(".")
+    for name in parents:
+        document = document.setdefault(name, {})
+    document[last] = value
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        ("Settlement.arkhai_payments.ca_bundle_path", {"api_key": "CANARY"}),
+        ("base_url", {"api_key": "CANARY"}),
+        ("Identity.credential_file", {"key": "CANARY"}),
+        ("Identity", "CANARY"),
+    ],
+    ids=["ca-bundle", "base-url", "credential-file", "identity"],
+)
+def test_a_value_of_the_wrong_type_exits_two_printing_no_value(
+    monkeypatch, configured, setting, value
+):
+    operator = configured(payments=True, case=None)
+    document = json.loads(operator.config.read_text(encoding="utf-8"))
+    _set(document, setting, value)
+    operator.config.write_text(json.dumps(document), encoding="utf-8")
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "CANARY" not in result.output and "Traceback" not in result.output
+    # A scalar ``Identity`` states no setting to name.
+    if setting != "Identity":
+        assert setting.rsplit(".", 1)[-1] in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def test_a_loader_control_variable_is_refused_naming_it(monkeypatch, configured, tmp_path):
+    operator = configured(payments=False, case=None)
+    third = tmp_path / "third.toml"
+    third.write_text("not = = toml\n", encoding="utf-8")
+    monkeypatch.setenv("SECRETS_FOR_DYNACONF", str(third))
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    assert "SECRETS_FOR_DYNACONF" in result.output
+    assert str(third) not in result.output
+    assert world.sent == _sent(registry=(), storefront=())
+
+
+def _fresh_check(operator: _Operator, *arguments: str, path: str | None = None):
+    """``check`` in a process of its own, where the settings module is imported
+    for the first time."""
+    environment = dict(os.environ)
+    if path is not None:
+        environment["PATH"] = f"{path}{os.pathsep}{environment['PATH']}"
+    return subprocess.run(
+        [
+            sys.executable, "-B", "-c", "from market_storefront.cli import app; app()",
+            "check", *operator.arguments, *arguments,
+        ],
+        capture_output=True, text=True, timeout=60, check=False, env=environment,
+    )
+
+
+def test_a_value_the_settings_module_cannot_load_exits_two_printing_no_value(configured):
+    operator = configured(payments=False, case=None)
+    operator.edit_config(
+        chains={"anvil": {"rpc_url": "http://127.0.0.1:1", "chain_id": ["CANARY"]}}
+    )
+
+    completed = _fresh_check(operator)
+
+    assert completed.returncode == 2, completed.stderr
+    output = completed.stdout + completed.stderr
+    assert "CANARY" not in output and "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    "invalid", [False, True], ids=["valid-inputs", "invalid-inputs"]
+)
+@pytest.mark.parametrize("storefront_url", [None, "http://127.0.0.1:1"], ids=["configured", "flag"])
+def test_a_templated_base_url_starts_no_program(
+    configured, tmp_path_factory, storefront_url, invalid
+):
+    operator = configured(payments=False, case=None)
+    document = json.loads(operator.config.read_text(encoding="utf-8"))
+    del document["registry"]
+    document.update(base_url="http://{ZEROTIER_IP}:8000", zerotier_network="0000000000000000")
+    if invalid:
+        document["Identity"]["credential_file"] = str(operator.root / "absent.credential")
+    operator.config.write_text(json.dumps(document), encoding="utf-8")
+    operator.secrets.write_text("", encoding="utf-8")
+    # A stand-in for the program the running storefront asks for its address,
+    # first on the path, which records that it was started.
+    stubs = tmp_path_factory.mktemp("stubs")
+    started = stubs / "started"
+    for name in ("sudo", "zerotier-cli"):
+        stub = stubs / name
+        stub.write_text(f'#!/bin/sh\ntouch "{started}"\nexit 1\n', encoding="utf-8")
+        stub.chmod(0o700)
+    url = ["--storefront-url", storefront_url] if storefront_url else []
+
+    completed = _fresh_check(operator, *url, path=str(stubs))
+
+    assert not started.exists()
+    if invalid:
+        assert completed.returncode == 2, completed.stderr
+        return
+    checks = {entry["name"]: entry for entry in json.loads(completed.stdout)["checks"]}
+    if storefront_url is None:
+        assert completed.returncode == 0, completed.stderr
+        assert _outcome(checks["endpoint"]) == ("not_run", "input_not_given")
+        assert "--storefront-url" in checks["endpoint"]["action"]
+    else:
+        assert _outcome(checks["endpoint"]) == ("failed", "unreachable")

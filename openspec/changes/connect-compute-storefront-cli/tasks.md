@@ -1043,6 +1043,37 @@ section 11's. Touches `core/storefront`, `core/registry-client`, and both seller
   compliance checks, the last reading every listed guidance file, found the fixed-file
   reads, the loader's `.local`, suffix and pattern cases, and test claims fixed above.
 
+  Fixed after the implementation review of `18aea82a`:
+  - 90 O1: a path setting, the VM `base_url` and `credential_file` stated as anything but
+    text are refused by name, and any other configuration that does not resolve exits 2 with
+    no value or traceback, in both storefronts.
+  - 90 O2: named-layer resolution refuses every loader control, as an environment variable
+    (bare, under the storefront's prefix, or under `DYNACONF_`, which the loader always reads)
+    or a top-level key of a named file; an `@read_file` value, escaped or not, in either; and a
+    `dynaconf_hooks.py` beside a named file (found in triage), which the loader would execute.
+    Controls are refused by their `_FOR_DYNACONF` naming, with `_OTHER_CONTROLS`, rather than
+    one by one: the projects lock `dynaconf` 3.2.13, 3.3.2 and 3.3.5, and repeated compliance
+    checks kept finding further names that changed what was read. The running storefront's
+    loading is unchanged.
+  - 92 F1, 90 O3: a `{ZEROTIER_IP}` `base_url` with no `--storefront-url` is `endpoint`
+    `not_run` `input_not_given`; the VM `BASE_URL_OVERRIDE` is resolved when first read.
+  - 90 O4: bare metal's preflight reads the database header and opens only a
+    rollback-journal database.
+  - 90 O5 / 92 F2: the VM database reading is an unowned row of the change index; VM `check`
+    is no evidence that a VM storefront will start.
+  Evidence: unit, `kit/config` 372 passed and `core/storefront` 571; application
+  integration, bare metal's `check` file 43 passed and VM's with its config, publication
+  wiring and listings cases 138 (the last four fixes to `kit/config`'s refusal verified by
+  its suite). The new cases fail against `18aea82a` (`test-before`, wheels rebuilt).
+  `change-workflow run pre-commit --base origin/dev`: `after-functional-change` and
+  `pre-commit-functional` (`check-packaging`; `make test`) passed, and strict OpenSpec
+  validation. It reports failed: its `make check-repository` fails at `citations` alone, the
+  launcher run under `/bin/sh` as before; run directly with the workflow's own Python as
+  `CHANGE_WORKFLOW_PYTHON`, all eight checks passed. Fresh-context compliance checks, one
+  reading all 91 listed guidance files, found the `DYNACONF_` prefix, controls stated in a
+  named file, spellings of `@read_file`, and overstated documents and tests, all fixed; the
+  last found none. `make test-seller-stack` was not run.
+
 ## 6. The VM Compose stack's secret overlay
 
 Delivers the secret overlay's read-only mount for the VM Compose seller's storefront, from
@@ -1292,6 +1323,11 @@ for a `paid` marker, and Arkhai payments' readiness reading its last result (D6,
 `settlement-configuration`, "A connected paid storefront holds Arkhai payments on payout
 readiness" and the modified "Readiness blockers state their kind"; `storefront-publication`,
 the modified "A compute candidate with no settlement option yields no listing").
+
+Held on a design revision as well as on the provider (90 O6): D6's default clock margin,
+60 seconds, is as long as the longest validity the provider gives a payout status, so no
+`ready` could be trusted. No clock setting is chosen until the timing rule is designed on
+verified synchronization and reviewed; this holds section 10 too.
 
 - [ ] 9.1 Add the kind `authority` to the settlement runtime's blocker kinds
   (`kit/settlement-runtime/src/market_settlement_runtime/`), reported by status; and rule a
