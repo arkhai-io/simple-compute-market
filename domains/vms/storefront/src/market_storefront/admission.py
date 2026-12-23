@@ -182,6 +182,18 @@ def active_administrators(db_path: str, *, now: int) -> frozenset[Identity]:
     return frozenset(principals)
 
 
+def administrator_subject(db_path: str, principal: Identity, *, now: int) -> str:
+    """The configured administrator subject holding ``principal`` active at
+    ``now``; an admitted administrator request has exactly one."""
+
+    authority = StorefrontIdentityAuthority(db_path)
+    for subject in administrator_configs():
+        status = authority.status(authority=ADMINISTRATOR_AUTHORITY, subject=subject)
+        if principal in status.active_principals(now):
+            return subject
+    raise AuthError("no configured administrator subject holds the request's principal")
+
+
 def site_peer_principals(site_ids: Iterable[str]) -> frozenset[Identity]:
     """The service-peer principals that may act for any of ``site_ids`` now.
 

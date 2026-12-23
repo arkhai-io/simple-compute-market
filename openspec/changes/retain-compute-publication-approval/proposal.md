@@ -127,6 +127,8 @@ The paths this change creates, as its plan names them:
 - `kit/capacity-publication/src/market_capacity_publication/approval_contract.py`
 - `kit/capacity-publication/src/market_capacity_publication/approval_routes.py`
 - `kit/capacity-publication/src/market_capacity_publication/approval_client.py`
+- `kit/capacity-publication/src/market_capacity_publication/approval_derivation.py`
+- `kit/capacity-publication/tests/unit/test_approval_derivation.py`
 - `kit/capacity-publication/tests/unit/test_publication_gate.py`
 - `kit/capacity-publication/tests/unit/test_approval_routes.py`
 - `kit/capacity-publication/tests/integration`
@@ -141,7 +143,7 @@ The paths this change creates, as its plan names them:
 - `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_approval.py`
 - `domains/bare_metal/storefront/tests/test_publication_approval_hook.py`
 - `domains/bare_metal/storefront/tests/test_publication_approval.py`
-- `domains/bare_metal/storefront/tests/test_http_publication_approval.py`
+- `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`
 - `domains/bare_metal/storefront/tests/test_publication_approval_journeys.py`
 
 ## Dependencies and Related Changes

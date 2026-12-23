@@ -68,9 +68,7 @@ def app():
 def _invoke(app, monkeypatch, client, *args):
     monkeypatch.setattr(cli_publish, "_admin_client", lambda _url: client)
     monkeypatch.setattr(cli_publish, "_seller_client", lambda _url: client)
-    monkeypatch.setattr(
-        cli_publish, "resolve_storefront_url", lambda _url, default_port: "http://sf"
-    )
+    monkeypatch.setattr(cli_publish, "_resolve_url", lambda _url: "http://sf")
     return CliRunner().invoke(app, ["publish", *args])
 
 
@@ -205,9 +203,7 @@ def test_approve_sends_one_signed_approval_as_the_administrator(app, monkeypatch
         approved_at="2026-01-01T00:00:00.000Z", recorded=True, site_id="site-a",
     ).model_dump(mode="json"))
     monkeypatch.setattr(cli_publish, "_admin_client", lambda _url: client)
-    monkeypatch.setattr(
-        cli_publish, "resolve_storefront_url", lambda _url, default_port: "http://sf"
-    )
+    monkeypatch.setattr(cli_publish, "_resolve_url", lambda _url: "http://sf")
     monkeypatch.setattr(
         cli_publish, "_seller_client",
         lambda _url: pytest.fail("an approval is not the seller's"),

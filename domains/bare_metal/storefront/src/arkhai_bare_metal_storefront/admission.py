@@ -72,6 +72,18 @@ def service_peer_principals(
     return frozenset(principals)
 
 
+def administrator_subject(
+    runtime: BareMetalStorefrontRuntime, principal: Identity
+) -> str:
+    """The configured administrator subject naming ``principal``; an admitted
+    administrator request has exactly one."""
+    return next(
+        subject
+        for subject, principals in runtime.admin_principals.subjects.items()
+        if principal in principals
+    )
+
+
 class _ServicePeers:
     """Trusts any configured site's service peer; a callback naming one site
     checks the principal against that site's own peers after admission."""

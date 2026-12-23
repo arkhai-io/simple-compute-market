@@ -82,6 +82,19 @@ from market_authenticated_requests import (
     body_resource,
     path_resource,
 )
+from market_capacity_publication import (
+    PublicationApprovalRouteError,
+    PublicationApprovalRouteService,
+    SQLitePublicationApprovalStore,
+)
+from market_capacity_publication.approval_contract import (
+    PUBLICATION_APPROVALS_PATH,
+    ApprovalListResponse,
+    ApproveRequest,
+    ApproveResponse,
+    PublicationApprovalContractError,
+    publication_approval_contract,
+)
 from market_contact_exchange import (
     DELETE_INTRODUCTION_PAYLOADS_OPERATION,
     INTRODUCTION_END_OPERATION,
@@ -166,7 +179,10 @@ from .models import (
     BareMetalSettleResponse,
     BareMetalSettleStatusResponse,
 )
+from .admission import administrator_subject
 from .negotiation_runtime import BareMetalNegotiationRefusal, exact_selection
+from .publication import BareMetalPublicationError
+from .publication_composition import derive_publication_approvals
 from .runtime import BareMetalStorefrontRuntime
 from .lifecycle_records import acceptance_envelope
 from .settlement_composition import ALKAHEST_MECHANISM
@@ -1239,6 +1255,65 @@ async def delete_pool_override(request: Request) -> PoolOverrideDeleteResponse:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+# -- publication approvals ----------------------------------------------------
+# One path told apart by method, each admitted under the kit contract's
+# declaration, as the kit's client binds its requests.
+
+
+def _publication_approval_binding(bound: BoundRequest) -> RouteBinding:
+    try:
+        body = json.loads(bound.body) if bound.body else None
+        contract = publication_approval_contract(bound.method, bound.query, body)
+    except (ValueError, PublicationApprovalContractError) as exc:
+        raise ResourceUnbound(str(exc)) from exc
+    route = contract.route
+    return RouteBinding(
+        operation=contract.operation,
+        resource=contract.resource,
+        roles=frozenset(route.roles),
+        exact_retry=route.exact_retry,
+    )
+
+
+def _publication_approvals(
+    runtime: BareMetalStorefrontRuntime,
+) -> PublicationApprovalRouteService:
+    return PublicationApprovalRouteService(
+        SQLitePublicationApprovalStore(runtime.db.db_path),
+        mode=runtime.publication_approval_mode,
+        derive=lambda: derive_publication_approvals(runtime),
+        wake=runtime.publication_wake,
+    )
+
+
+async def approve_publication(body: ApproveRequest, request: Request) -> ApproveResponse:
+    """Record an approval of one derivation key at its candidate's current terms
+    digest, derived now, and wake the publication loop.
+
+    Refused with 404 for a key nothing derives or holds once every site
+    derived, 503 (retryable) for a candidate held or underivable or an unmatched
+    key while a site's derivation failed, 422 for a malformed digest, and 409
+    for one that is not current, naming the current digest.
+    """
+    runtime = _runtime(request)
+    principal = _admitted(request).request.principal
+    try:
+        return await _publication_approvals(runtime).approve(
+            body, approved_by=administrator_subject(runtime, principal)
+        )
+    except (PublicationApprovalRouteError, BareMetalPublicationError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+async def list_publication_approvals(request: Request) -> ApprovalListResponse:
+    """Each site's approvals and the candidates awaiting one or held."""
+    runtime = _runtime(request)
+    try:
+        return await _publication_approvals(runtime).list()
+    except (PublicationApprovalRouteError, BareMetalPublicationError) as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 async def pause(request: Request) -> AdminPauseResponse:
     runtime = _runtime(request)
     return TradingPauseRouteService(runtime.trading_pause).pause()
@@ -1515,6 +1590,14 @@ STOREFRONT_ROUTES: tuple[StorefrontRoute, ...] = (
     StorefrontRoute(
         "GET", "/api/v1/admin/identity/status", marketplace_identity_status,
         "admin_identity_status", _ADMIN, _RERUN, response_model=IdentityStatusResponse,
+    ),
+    StorefrontRoute(
+        "POST", PUBLICATION_APPROVALS_PATH, approve_publication,
+        contract=_publication_approval_binding, response_model=ApproveResponse,
+    ),
+    StorefrontRoute(
+        "GET", PUBLICATION_APPROVALS_PATH, list_publication_approvals,
+        contract=_publication_approval_binding, response_model=ApprovalListResponse,
     ),
     StorefrontRoute(
         "PUT", POOL_OVERRIDES_PATH, put_pool_override, contract=_pool_override_binding,

@@ -19,7 +19,10 @@ from typing import Any
 import pytest
 from market_capacity_publication import SiteDerivationLog, terms_digest
 from market_capacity_publication.approval_client import PublicationApprovalClient
+from market_core.schemas import derive_settlement_option_id
+from market_deal_lifecycle.configuration import DisputeConfig
 from market_settlement_runtime import ReadinessBlocker
+from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from storefront_client import StorefrontClientError
 
 import market_storefront.container as container
@@ -27,7 +30,14 @@ from market_storefront import lifecycle
 from market_storefront.startup import _start_lifecycle_loops
 
 from tests._settings_overrides import replaced_setting
-from tests.publication_app import SITE, SITE_B, pool, publication_app, settlement_clause
+from tests.publication_app import (
+    SITE,
+    SITE_B,
+    SettlementCompositionDouble,
+    pool,
+    publication_app,
+    settlement_clause,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -132,7 +142,7 @@ async def test_the_current_digest_is_recorded_once_and_a_repeat_succeeds(world):
     assert second.approved_at == first.approved_at
     ((key, digest, approved_by),) = _recorded(world)
     assert (key, digest) == (entry["derivation_key"], entry["terms_digest"])
-    assert approved_by == first.approved_by and approved_by
+    assert approved_by == first.approved_by == "operator"
     # Approving publishes nothing by itself: the next cycle does.
     assert await _listing_ids(world) == set() and world.registries.sent == []
     assert (await _cycle(world))["counts"] == {"publish": 1}
@@ -385,6 +395,72 @@ async def test_a_held_candidate_is_refused_at_any_digest_and_listed_as_held(worl
         entry["derivation_key"], "settlement_mechanism_unknown"
     )
     assert site.awaiting == [] and _recorded(world) == recorded
+
+
+class _UnreadableRegistry:
+    """A registry client whose descriptor read fails, so the registry is unread."""
+
+    urls = ["http://registry-a.test"]
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def get_descriptors(self, registries=None):
+        return {url: None for url in self.urls}
+
+
+class _DisputedComposition(SettlementCompositionDouble):
+    """The harness's composition with every option naming a dispute authority,
+    as a mechanism's lifecycle terms do, and registry recommendations on."""
+
+    def __init__(self, mechanism_fulfillment):
+        super().__init__(mechanism_fulfillment)
+        self.disputes = RegistryDisputePolicy(
+            DisputeConfig(use_registry_dispute_authorities=True)
+        )
+
+    async def publication_artifacts(self, resources, clauses=None):
+        accepted, options, readiness = await super().publication_artifacts(
+            resources, clauses
+        )
+        for option in options:
+            option["lifecycle"] = {"adjudication": {"dispute": {"origin": "x"}}}
+            option["option_id"] = derive_settlement_option_id(
+                settlement=option["settlement"],
+                price=option.get("price"),
+                lifecycle=option["lifecycle"],
+            )
+        return accepted, options, readiness
+
+
+async def test_an_unread_registry_holds_a_candidate_carrying_a_dispute_authority(
+    tmp_path, operator_mode
+):
+    async with publication_app(
+        tmp_path,
+        mechanism_fulfillment=_UNBACKED_PUBLISHABLE,
+        settlement_composition_factory=_DisputedComposition,
+    ) as world:
+        await world.composition.disputes.refresh(_UnreadableRegistry)
+        world.pools.append(pool("broker-a", backing="unbacked"))
+        report = await _cycle(world, dry_run=True)
+        listed = await _approvals(world).list_publication_approvals()
+        (held,) = listed.sites[0].held
+
+        status, detail = await _refused(
+            _approvals(world).approve_publication(held["derivation_key"], _DIGEST)
+        )
+
+        assert _of(report, "awaiting_approval") == []
+        assert (held["pool_id"], held["reason"]) == ("broker-a", "dispute_authorities_unread")
+        assert (status, detail["code"], detail["reason"]) == (
+            503, "candidate_unavailable", "dispute_authorities_unread"
+        )
+        assert detail.get("current_digest") is None
+        assert _recorded(world) == []
 
 
 # -- sites ------------------------------------------------------------------

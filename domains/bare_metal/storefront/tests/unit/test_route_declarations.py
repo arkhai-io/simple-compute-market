@@ -13,6 +13,10 @@ from typing import Any
 from compute_provisioning_contracts.lease_ends import LEASE_ENDED_CALLBACK
 from fastapi.routing import APIRoute
 from market_authenticated_requests import ContractAdmission, RouteAdmission
+from market_capacity_publication.approval_contract import (
+    PUBLICATION_APPROVAL_ROUTES,
+    PUBLICATION_APPROVALS_PATH,
+)
 from market_deal_lifecycle_contracts.routes import has_target
 from market_deal_servicing import LIFECYCLE_OPERATIONS
 from market_identity import ExactRetry
@@ -119,6 +123,14 @@ POOL_OVERRIDE_OPERATIONS = {
 }
 
 
+#: The publication approval routes, one path serving the operations the
+#: capacity-publication kit's contract binds.
+PUBLICATION_APPROVAL_OPERATIONS = {
+    "POST": ("admin_approve_publication", RECORDED, True),
+    "GET": ("admin_list_publication_approvals", RERUN, False),
+}
+
+
 def _app() -> Any:
     domain = get_market_domain_contract()
     return build_bare_metal_storefront_app(registry=build_bare_metal_storefront_registry(domain=domain))
@@ -173,13 +185,16 @@ def test_the_time_setting_route_is_declared_where_it_is_mounted() -> None:
     assert route.mounted_with_time
 
 
-def test_every_other_route_is_the_pool_overrides_or_marked_unauthenticated() -> None:
+def test_every_other_route_is_contract_bound_or_marked_unauthenticated() -> None:
     contract_bound = {
         (method, path) for method, path, admission in _routes() if isinstance(admission, ContractAdmission)
     }
     unmarked = {path for _, path, admission in _routes() if admission is None}
 
-    assert contract_bound == {(method, POOL_OVERRIDES_PATH) for method in POOL_OVERRIDE_OPERATIONS}
+    assert contract_bound == {
+        *((method, POOL_OVERRIDES_PATH) for method in POOL_OVERRIDE_OPERATIONS),
+        *((method, PUBLICATION_APPROVALS_PATH) for method in PUBLICATION_APPROVAL_OPERATIONS),
+    }
     assert unmarked == UNAUTHENTICATED
     assert set(UNAUTHENTICATED_PATHS) | {"/health"} == UNAUTHENTICATED - {
         "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc",
@@ -193,6 +208,16 @@ def test_the_pool_override_operations_are_the_tables() -> None:
         bound.setdefault(route.method, {})[operation] = (route.exact_retry, route.has_target)
 
     assert bound == POOL_OVERRIDE_OPERATIONS
+
+
+def test_the_publication_approval_operations_are_the_tables() -> None:
+    bound = {
+        route.method: (operation, route.exact_retry, route.has_target)
+        for operation, route in PUBLICATION_APPROVAL_ROUTES.items()
+        if route.roles == frozenset({ADMIN})
+    }
+
+    assert bound == PUBLICATION_APPROVAL_OPERATIONS
 
 
 def test_the_loop_pause_and_resume_precede_the_lifecycle_submit_matching_them() -> None:

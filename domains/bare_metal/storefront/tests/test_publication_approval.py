@@ -30,7 +30,6 @@ from arkhai_bare_metal_storefront.publication_composition import (
     publication_payload_builder,
 )
 from test_publication_cycle import (
-    ALKAHEST_AND_CONTACT,
     CONFIGURED_CLAUSES,
     CONFIGURED_CLAUSES_RAW,
     CONTACT_CLAUSE,
@@ -228,11 +227,27 @@ async def test_an_approval_of_terms_that_then_changed_publishes_nothing(storefro
     assert storefront.registries.operations() == []
 
 
-async def test_a_preview_records_nothing(storefront):
-    await storefront.run(dry_run=True)
-
+async def test_repeated_previews_report_the_same_entries_and_change_nothing(storefront):
+    """A preview reports each candidate awaiting approval and each listing's
+    pending change, and records no listing, approval, or epoch."""
+    first = _awaiting(await storefront.run(dry_run=True))
+    assert len(first) == 1
+    assert _awaiting(await storefront.run(dry_run=True)) == first
     assert storefront.listings() == {}
     assert _approval_rows(storefront) == [] and _epochs(storefront) == []
+
+    listing_id = await _approved_listing(storefront)
+    before = _row(storefront, listing_id)
+    rows = _approval_rows(storefront)
+    _publishing(storefront, anvil_alkahest(SIGNER), _clauses("2"))
+
+    pending = _awaiting(await storefront.run(dry_run=True))
+
+    assert _awaiting(await storefront.run(dry_run=True)) == pending
+    assert [item["listing_id"] for item in pending] == [listing_id]
+    assert storefront.registries.operations() == []
+    assert _row(storefront, listing_id) == before
+    assert _approval_rows(storefront) == rows and _epochs(storefront) == []
 
 
 async def test_a_candidate_with_an_unknown_admissible_mechanism_is_held(storefront):

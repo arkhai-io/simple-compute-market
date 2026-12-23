@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from core_storefront.publication_runner import NoSettlementOption, PublicationPayload
+from market_capacity_publication import SiteApprovalDerivation
 from market_resource_pools_contracts.backing import capacity_backing
 from market_settlement_runtime import parse_settlement_publication_clause
 
@@ -159,8 +160,18 @@ def compose_publication_cycle(
     )
 
 
+async def derive_publication_approvals(
+    runtime: BareMetalStorefrontRuntime,
+) -> list[SiteApprovalDerivation]:
+    """Every configured site's derivation now, as a preview of the publication
+    loop's cycle makes it, for the publication approval routes."""
+    factory = runtime.publication_cycle_factory or compose_publication_cycle
+    return await factory(runtime).derive_approvals()
+
+
 __all__ = [
     "build_publication_cycle",
     "compose_publication_cycle",
+    "derive_publication_approvals",
     "publication_payload_builder",
 ]

@@ -500,6 +500,8 @@ runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefr
   double builds no option naming a dispute authority. The hook's unit suite
   (`tests/unit/test_publication_approval_hook.py`) shows the hold itself, and the
   routes treat every hold alike.
+  Correction: `test_publication_approval_routes.py` drives that hold through the VM
+  routes, with a composition double whose options name a dispute authority.
 - [x] 3.3 Add `market-storefront publish approve <derivation-key> --terms <digest>` and
   `market-storefront publish approvals` to
   `domains/vms/storefront/src/market_storefront/cli_publish.py`, signed with the
@@ -681,23 +683,78 @@ Delivers the bare-metal operator's preview entries, routes, wake, status entries
 commands, as section 3 does for VM (D10, D11; "An operator previews and approves
 publication"). Touches `domains/bare_metal/storefront`.
 
-- [ ] 5.1 Report awaiting entries in bare metal's cycle report (`publication.py`) as 3.1
+- [x] 5.1 Report awaiting entries in bare metal's cycle report (`publication.py`) as 3.1
   does for VM. Verify with library-integration tests in `test_publication_approval.py`.
-- [ ] 5.2 Bind the kit's approve and list routes in
+  - Done: the cycle and the kit's gate already report both entry forms (section 4), so
+    the report changed nothing. An entry's identity is its site, pool, Physical Resource
+    and terms document. Library integration (`test_publication_approval.py`, repeated
+    previews of a candidate and of a pending change change nothing): passed.
+- [x] 5.2 Bind the kit's approve and list routes in
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`, as the
   pool-override routes are bound there, with a derivation hook running a preview of the
   cycle and a wake hook renewing `runtime.publication_wake`; system status reports the
   awaiting entries (D10, D11). Verify with application-integration tests through the
   kit's typed client in
-  `domains/bare_metal/storefront/tests/test_http_publication_approval.py`, the outcomes
+  `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`, the outcomes
   3.2 lists.
-- [ ] 5.3 Add `bare-metal-storefront publish approve <derivation-key> --terms <digest>`
+  - Done: the routes in `api.py`; the derivation hook is `derive_publication_approvals`
+    (`publication_composition.py`), which composes the loop's own cycle and calls its
+    `derive_approvals`, a preview that collects each derived key and reaches no
+    registry. Status already reports `awaiting_approval`. Application integration
+    through the kit's typed client (`test_http_publication_approval.py`, every outcome
+    of D10's table, an unread registry, a failed site, a listing whose site is not held
+    and one whose machine cannot be read among them): passed. Corrected from the plan:
+    the file sits under `tests/integration/`, as the test layout rule requires. The routes
+    are classified in `test_route_declarations.py` (unit) and
+    `test_administrator_reach.py` (application integration).
+- [x] 5.3 Add `bare-metal-storefront publish approve <derivation-key> --terms <digest>`
   and `bare-metal-storefront publish approvals` (`cli.py`, `publication_cli.py`), signed
   with the operator's administrator credential, and print the preview's awaiting entries
   (D10). Verify with `domains/bare_metal/storefront/tests/test_publication_cli.py`.
-- [ ] 5.4 Verification point: `make -C domains/bare_metal/storefront test` passes, and
+  - Done: `publish` is a command group whose bare form keeps its options. The preview's
+    awaiting entries are part of the JSON report the command already prints. Application
+    integration (`test_publication_cli.py`, the served storefront; and
+    `test_operator_cli.py`, both commands under an operator's
+    `[Administrator.credential]`): passed.
+- [x] 5.4 Verification point: `make -C domains/bare_metal/storefront test` passes, and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+  - Done: `change-workflow run pre-commit --base origin/feat/improve-seller-quickstarts`
+    passed the relock, `check-packaging`, every suite (`make test`, the bare-metal
+    storefront's among them) and the strict OpenSpec validation. Its citation check
+    fails only as this sandbox launches it, under `/bin/sh`, and `make check-citations`
+    and all eight checks of `make check-repository` pass with
+    `CHANGE_WORKFLOW_PYTHON` naming the engine's interpreter.
+    End-to-end scenarios: confirmed, none runs operator mode, and none is owed;
+    `e2e_bare_metal_deal` runs publication in `automatic` mode, whose behaviour the
+    section keeps. No `Owed by validation:` lines.
+
+Section 5 notes:
+
+- Fixed beside the section, in sections 1 to 4's code:
+  - Both approve routes recorded the signing principal as `approved_by`; they record the
+    administrator subject holding it (VM: the durable subject; bare metal: the
+    configured one).
+  - The rule for which keys a preview holds, which sites failed, and which listings a
+    pool or member hold covers is the kit's (`approval_derivation.py`, `ApprovalKeys`),
+    used by both storefronts, as is the printed form of a refused approval
+    (`approval_refusal_lines`): the client's error text truncates the current digest.
+    Kit unit (`test_approval_derivation.py`): passed.
+  - The VM publish command's tests replaced imported names; `cli_publish` defines
+    `_admin_client` and `_resolve_url`, and the tests replace those.
+  - `dispute_authorities_unread` is shown through each storefront's approve and list
+    routes (application integration), for a new candidate.
+- Left for section 6 and the independent review:
+  - A seller removing every clause while the mechanisms still admit the stored options
+    leaves the listing open at its approved terms (task 1.5, D4).
+  - A key a listing holds, whose site derives but yields no candidate for it (source
+    withdrawn, or capacity taken), answers `candidate_unknown`; D10's table gives that
+    code to a key no listing holds.
+  - No test negotiates or accepts at the approved price while a change waits.
+  - No bare-metal cycle test makes a published listing's machine declaration unreadable
+    in `operator` mode (the routes' tests do), or drives an unread registry against a
+    pending change or a withdrawn rate treatment; a new candidate under an unread
+    registry is driven through the routes.
 
 ## 6. Acceptance across both storefronts
 

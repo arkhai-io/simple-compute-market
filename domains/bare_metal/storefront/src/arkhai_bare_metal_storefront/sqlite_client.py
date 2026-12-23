@@ -119,6 +119,20 @@ class SQLiteClient(CoreSQLiteClient):
         site_ids: Collection[str],
     ) -> tuple[StorefrontListingBinding, ...]:
         """The bindings of open bare-metal listings originating at these sites."""
+        return await self._list_bare_metal_listing_bindings(site_ids, open_only=True)
+
+    async def list_bare_metal_listing_bindings(
+        self,
+        *,
+        site_ids: Collection[str],
+    ) -> tuple[StorefrontListingBinding, ...]:
+        """The bindings of bare-metal listings originating at these sites,
+        closed ones included."""
+        return await self._list_bare_metal_listing_bindings(site_ids, open_only=False)
+
+    async def _list_bare_metal_listing_bindings(
+        self, site_ids: Collection[str], *, open_only: bool
+    ) -> tuple[StorefrontListingBinding, ...]:
         sites = tuple(sorted(set(site_ids)))
         if not sites:
             return ()
@@ -135,11 +149,11 @@ class SQLiteClient(CoreSQLiteClient):
                            b.last_reconciled_at, b.capacity_backing
                     FROM storefront_listing_bindings b
                     JOIN listings l ON l.listing_id = b.listing_id
-                    WHERE b.offering_mode = ? AND l.status = 'open'
+                    WHERE b.offering_mode = ? AND (l.status = 'open' OR ? = 0)
                       AND b.site_id IN ({placeholders})
                     ORDER BY b.listing_id
                     """,
-                    (BARE_METAL_OFFERING_MODE, *sites),
+                    (BARE_METAL_OFFERING_MODE, int(open_only), *sites),
                 ).fetchall()
             return tuple(self._listing_binding_from_row(row) for row in rows)
 

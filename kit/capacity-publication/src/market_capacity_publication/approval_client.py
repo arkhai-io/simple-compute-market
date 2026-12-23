@@ -9,6 +9,7 @@ identical method signatures. Operations and resources come from
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from .approval_contract import (
@@ -95,4 +96,31 @@ class SyncPublicationApprovalClient:
         )
 
 
-__all__ = ["PublicationApprovalClient", "SyncPublicationApprovalClient"]
+def approval_refusal_lines(body: Any) -> list[str] | None:
+    """What a command prints for a refused approval, from the storefront's
+    signed answer ``body``: its code, whether to retry, and the current digest,
+    site, hold or failed sites it names; ``None`` for any other answer."""
+    detail = body.get("detail") if isinstance(body, Mapping) else None
+    if not (isinstance(detail, Mapping) and detail.get("code")):
+        return None
+    retry = ", retryable" if detail.get("retryable") else ""
+    lines = [f"Refused: {detail['code']}{retry}: {detail.get('message', '')}"]
+    for label, key in (
+        ("current terms digest", "current_digest"),
+        ("site", "site_id"),
+        ("reason", "reason"),
+    ):
+        if detail.get(key):
+            lines.append(f"{label}: {detail[key]}")
+    lines.extend(
+        f"failed site {site['site_id']}: {site['reason']}"
+        for site in detail.get("failed_sites") or ()
+    )
+    return lines
+
+
+__all__ = [
+    "PublicationApprovalClient",
+    "SyncPublicationApprovalClient",
+    "approval_refusal_lines",
+]

@@ -22,11 +22,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from typing import Any, TypeVar
 
 from core_storefront.publication_runner import (
-    NO_SETTLEMENT_OPTION,
     REOPEN_UNCHANGED,
     NoSettlementOption,
     PublicationPayload,
@@ -49,12 +48,8 @@ from arkhai_vms_listings.reconciler import (
 )
 from market_capability_admissibility import Declaration
 from market_capacity_publication import (
-    APPROVAL_UNREADABLE,
-    AWAITING_APPROVAL,
-    SETTLEMENT_MECHANISM_UNKNOWN,
-    PAYLOAD_UNBUILDABLE,
+    ApprovalKeys,
     BoundListing,
-    DerivedKey,
     GateAction,
     PublicationApprovalMode,
     PublicationCycleDriver,
@@ -67,6 +62,7 @@ from market_capacity_publication import (
     SiteProjectionState,
     SQLitePublicationApprovalStore,
     converge_registries,
+    payload_refusal_reason,
     retire_unheld_listings,
 )
 from market_resource_pools_contracts.backing import capacity_backing
@@ -169,26 +165,6 @@ def _terms_of(record: Mapping[str, Any]) -> dict[str, Any]:
     return {name: record.get(name) for name in TERM_LISTING_FIELDS}
 
 
-def _refusal_reason(refusal: Exception) -> str:
-    """The reason code a refused candidate's payload is recorded under."""
-    if not isinstance(refusal, NoSettlementOption):
-        return PAYLOAD_UNBUILDABLE
-    if refusal.ruled_out_by_configuration:
-        return NO_SETTLEMENT_OPTION
-    return SETTLEMENT_MECHANISM_UNKNOWN
-
-
-@dataclass(frozen=True)
-class _ApprovalKey:
-    """One derivation key a cycle reached, as the approval routes read it."""
-
-    #: Where its entry is recorded: its site, pool, and so on.
-    source: Mapping[str, Any]
-    terms_digest: str | None = None
-    hold: str | None = None
-    detail: Mapping[str, Any] = field(default_factory=dict)
-
-
 class VmPublicationCycle:
     """One publication cycle over the VM source."""
 
@@ -275,8 +251,8 @@ class VmPublicationCycle:
         self._availability: Mapping[tuple[str, str], int] | None = None
         self._sites: tuple[str, ...] = ()
         self._derived: dict[int, Any] = {}
-        self._approval_keys: dict[str, _ApprovalKey] | None = (
-            {} if collect_approval_keys else None
+        self._approval_keys: ApprovalKeys | None = (
+            ApprovalKeys() if collect_approval_keys else None
         )
 
     @property
@@ -379,17 +355,14 @@ class VmPublicationCycle:
         stored: Mapping[str, Any] | None,
         existing: Any,
     ) -> None:
-        """Keep a derived key's current terms digest and hold, read as the gate
-        reads them: for a bound listing, its identity refreshed with the fresh
-        terms, held by either side's hold."""
+        """Keep a derived key's current terms, read as the gate reads them: for
+        a bound listing, its identity refreshed with the fresh terms."""
         assert self._approval_keys is not None
         source = _derivation_source(candidate)
         key = derived.binding.derivation_key
         if stored is not None:
             source = {**source, "listing_id": existing.listing_id}
-        # Held until its terms are read: a read that raises leaves the key
-        # unavailable rather than unknown to the routes.
-        self._approval_keys[key] = _ApprovalKey(source=source, hold=APPROVAL_UNREADABLE)
+        self._approval_keys.unreadable(key, source)
         if stored is None:
             fresh = await self._approval.candidate_terms(derived)
             approved = None
@@ -400,97 +373,30 @@ class VmPublicationCycle:
                 binding_backing=capacity_backing(existing.capacity_backing),
             )
             approved = await self._approval.approved_terms(stored)
-        held = fresh.hold or (approved.hold if approved is not None else None)
-        detail = {
-            **(dict(fresh.detail) if fresh.hold else {}),
-            **(dict(approved.detail) if approved is not None and approved.hold else {}),
-        }
-        self._approval_keys[key] = _ApprovalKey(
-            source=source,
-            # A held candidate's digest moves with whether a dependency
-            # answered, so none is named as its current one.
-            terms_digest=None if held else fresh.terms.digest,
-            hold=held,
-            detail=detail,
-        )
+        self._approval_keys.note(key, source, fresh, approved)
 
     def _note_underivable(self, candidate: Mapping[str, Any], reason: str) -> None:
         """Keep a candidate that has a key but no terms to approve."""
         if self._approval_keys is not None:
-            self._approval_keys[vm_candidate_derivation_key(dict(candidate))] = _ApprovalKey(
-                source=_derivation_source(candidate), hold=reason
+            self._approval_keys.underivable(
+                vm_candidate_derivation_key(dict(candidate)),
+                _derivation_source(candidate),
+                reason,
             )
 
     async def _approval_derivations(self) -> list[SiteApprovalDerivation]:
-        """The kept keys and the bound listings, by configured site.
-
-        A listing whose key was not derived, because its pool or member is
-        held, is held for that reason: its terms cannot be derived now.
-        """
+        """The kept keys and the bound listings, by configured site."""
         assert self._approval_keys is not None
-        keys = dict(self._approval_keys)
-        awaiting: dict[str, dict[str, Any]] = {}
-        failed: dict[str, str] = {}
-        source_holds: list[dict[str, Any]] = []
-        for item in self.report.actions:
-            entry = {name: value for name, value in item.items() if name != "action"}
-            if item["action"] == AWAITING_APPROVAL:
-                awaiting[entry["derivation_key"]] = entry
-            elif item["action"] == "hold" and "listing_id" not in entry:
-                if entry.get("reason") == _SITE_PROJECTION_UNKNOWN:
-                    failed[entry["site_id"]] = entry["reason"]
-                elif "derivation_key" not in entry and entry.get("pool_id") is not None:
-                    source_holds.append(entry)
-
-        listing_keys: dict[str, set[str]] = {site_id: set() for site_id in self._sites}
+        listings = []
         for listing_id, _envelope in await self._db.list_listing_source_envelopes(
             offering_mode="vm"
         ):
             binding = await self._db.load_listing_binding(listing_id=listing_id)
-            if binding is None or binding.site_id not in listing_keys:
-                continue
-            listing_keys[binding.site_id].add(binding.derivation_key)
-            if binding.derivation_key in keys:
-                continue
-            for hold in source_holds:
-                if hold["site_id"] != binding.site_id:
-                    continue
-                member = hold.get("physical_resource_id")
-                if (
-                    member == binding.physical_resource_id
-                    if member is not None
-                    else hold["pool_id"] == binding.pool_id
-                ):
-                    keys[binding.derivation_key] = _ApprovalKey(
-                        source={
-                            "site_id": binding.site_id,
-                            "pool_id": binding.pool_id,
-                            "physical_resource_id": binding.physical_resource_id,
-                            "listing_id": listing_id,
-                        },
-                        hold=hold["reason"],
-                    )
-                    break
-
-        return [
-            SiteApprovalDerivation(
-                site_id=site_id,
-                failure=failed.get(site_id),
-                candidates=tuple(
-                    DerivedKey(
-                        derivation_key=key,
-                        terms_digest=kept.terms_digest,
-                        hold=kept.hold,
-                        awaiting=key in awaiting,
-                        entry=awaiting.get(key) or {**kept.source, **kept.detail},
-                    )
-                    for key, kept in keys.items()
-                    if kept.source["site_id"] == site_id
-                ),
-                listing_keys=frozenset(listing_keys[site_id]),
-            )
-            for site_id in self._sites
-        ]
+            if binding is not None:
+                listings.append((listing_id, binding))
+        return self._approval_keys.site_derivations(
+            self.report.actions, listings=listings, site_ids=self._sites
+        )
 
     # -- source callbacks (worker thread) --------------------------------
 
@@ -611,7 +517,7 @@ class VmPublicationCycle:
                     str(exc), mechanisms=(*exc.mechanisms, *ruled_out), unknown=exc.unknown
                 ) from exc
         except Exception as exc:
-            self._note_underivable(candidate, _refusal_reason(exc))
+            self._note_underivable(candidate, payload_refusal_reason(exc))
             return self._refusals.refuse(candidate, exc)
         self._derived[id(listing_resource)] = derived
         listing = derived.listing.model_dump(mode="json")

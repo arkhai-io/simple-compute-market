@@ -91,6 +91,15 @@ PAYLOAD_UNBUILDABLE = "payload_unbuildable"
 APPROVAL_UNREADABLE = "publication_approval_unreadable"
 
 
+def payload_refusal_reason(refusal: Exception) -> str:
+    """The reason code a refused candidate's payload is recorded under."""
+    if not isinstance(refusal, NoSettlementOption):
+        return PAYLOAD_UNBUILDABLE
+    if refusal.ruled_out_by_configuration:
+        return NO_SETTLEMENT_OPTION
+    return SETTLEMENT_MECHANISM_UNKNOWN
+
+
 def record_payload_refusal(
     report: PublicationCycleReport,
     source: Mapping[str, Any],
@@ -115,25 +124,25 @@ def record_payload_refusal(
     The refusal's text is each entry's ``error``, which is not part of what
     makes it the same entry from cycle to cycle.
     """
-    if not isinstance(refusal, NoSettlementOption):
-        report.record("refuse", **source, reason=PAYLOAD_UNBUILDABLE, error=str(refusal))
-        return
-    if refusal.ruled_out_by_configuration:
+    reason = payload_refusal_reason(refusal)
+    if reason == PAYLOAD_UNBUILDABLE:
+        report.record("refuse", **source, reason=reason, error=str(refusal))
+    elif reason == NO_SETTLEMENT_OPTION:
         report.record(
             "refuse",
             **source,
-            reason=NO_SETTLEMENT_OPTION,
+            reason=reason,
             mechanisms=list(refusal.mechanisms),
             error=str(refusal),
         )
-        return
-    report.record(
-        "hold" if listing_open else "refuse",
-        **source,
-        reason=SETTLEMENT_MECHANISM_UNKNOWN,
-        mechanisms=list(refusal.unknown),
-        error=str(refusal),
-    )
+    else:
+        report.record(
+            "hold" if listing_open else "refuse",
+            **source,
+            reason=reason,
+            mechanisms=list(refusal.unknown),
+            error=str(refusal),
+        )
 
 
 class ListingLookup(Protocol):

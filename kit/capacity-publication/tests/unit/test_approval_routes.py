@@ -22,6 +22,7 @@ from market_capacity_publication import (
 from market_capacity_publication.approval_client import (
     PublicationApprovalClient,
     SyncPublicationApprovalClient,
+    approval_refusal_lines,
 )
 from market_capacity_publication.approval_contract import (
     APPROVE_OPERATION,
@@ -303,3 +304,26 @@ def test_the_contract_declares_each_operations_retry_and_refuses_what_it_cannot_
     ):
         with pytest.raises(PublicationApprovalContractError):
             publication_approval_contract(method, query, body)
+
+
+def test_a_refused_approval_prints_its_code_and_what_it_names():
+    assert approval_refusal_lines({"detail": {
+        "code": "terms_digest_stale", "message": "stale", "site_id": "site-a",
+        "current_digest": DIGEST,
+    }}) == [
+        "Refused: terms_digest_stale: stale",
+        f"current terms digest: {DIGEST}",
+        "site: site-a",
+    ]
+    assert approval_refusal_lines({"detail": {
+        "code": "candidate_unavailable", "message": "held", "retryable": True,
+        "failed_sites": [{"site_id": "site-b", "reason": "site_projection_unknown"}],
+    }}) == [
+        "Refused: candidate_unavailable, retryable: held",
+        "failed site site-b: site_projection_unknown",
+    ]
+
+
+@pytest.mark.parametrize("body", [None, "text", {"detail": "not found"}])
+def test_any_other_answer_is_not_a_refused_approval(body):
+    assert approval_refusal_lines(body) is None

@@ -21,7 +21,10 @@ import json
 from typing import Any
 
 import typer
-from market_capacity_publication.approval_client import SyncPublicationApprovalClient
+from market_capacity_publication.approval_client import (
+    SyncPublicationApprovalClient,
+    approval_refusal_lines,
+)
 from rich import box
 from rich.console import Console
 from rich.table import Table
@@ -33,12 +36,20 @@ from .cli_common import (
     seller_client,
     storefront_failure_message,
 )
-from .cli_common import admin_client as _admin_client
+from .cli_common import admin_client
 
 PUBLICATION_LOOP = "publication"
 
 #: The seller command closing every open listing, as its refusal names it.
 ABORT_ALL_COMMAND = "market-storefront publish --abort-all"
+
+
+def _resolve_url(storefront_url: str | None) -> str:
+    return resolve_storefront_url(storefront_url, default_port=8001)
+
+
+def _admin_client(base_url: str) -> SyncStorefrontClient:
+    return admin_client(base_url)
 
 
 def _seller_client(base_url: str) -> SyncStorefrontClient:
@@ -155,25 +166,13 @@ def _emit(value: Any) -> None:
 def _failed(exc: Exception) -> typer.Exit:
     """Print why a request failed: a refused approval by its code, naming the
     current digest, hold or failed sites the storefront's signed answer states."""
-    body = exc.body if isinstance(exc, StorefrontClientError) else None
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if not (isinstance(detail, dict) and detail.get("code")):
-        typer.secho(storefront_failure_message(exc), err=True, fg=typer.colors.RED)
-        return typer.Exit(code=1)
-    retry = ", retryable" if detail.get("retryable") else ""
-    lines = [f"Refused: {detail['code']}{retry}: {detail.get('message', '')}"]
-    for label, key in (
-        ("current terms digest", "current_digest"),
-        ("site", "site_id"),
-        ("reason", "reason"),
-    ):
-        if detail.get(key):
-            lines.append(f"{label}: {detail[key]}")
-    lines.extend(
-        f"failed site {site['site_id']}: {site['reason']}"
-        for site in detail.get("failed_sites") or ()
+    lines = approval_refusal_lines(
+        exc.body if isinstance(exc, StorefrontClientError) else None
     )
-    typer.secho("\n".join(lines), err=True, fg=typer.colors.RED)
+    if lines is None:
+        typer.secho(storefront_failure_message(exc), err=True, fg=typer.colors.RED)
+    else:
+        typer.secho("\n".join(lines), err=True, fg=typer.colors.RED)
     return typer.Exit(code=1)
 
 
@@ -188,7 +187,7 @@ _STOREFRONT_URL = typer.Option(
 def _base_url(context: typer.Context, storefront_url: str | None) -> str:
     """The storefront a subcommand talks to: its own ``--storefront-url``, else
     the one given to ``publish``."""
-    return resolve_storefront_url(storefront_url or context.obj, default_port=8001)
+    return _resolve_url(storefront_url or context.obj)
 
 
 def register(app: typer.Typer) -> None:
@@ -226,7 +225,7 @@ def register(app: typer.Typer) -> None:
         console = Console()
         if abort_all and dry_run:
             raise typer.BadParameter("--abort-all cannot be combined with --dry-run")
-        base_url = resolve_storefront_url(storefront_url, default_port=8001)
+        base_url = _resolve_url(storefront_url)
         try:
             if abort_all:
                 closed = close_all_open_listings(base_url)

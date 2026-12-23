@@ -334,3 +334,24 @@ def test_status_lists_an_inactive_configured_principal(storefront, monkeypatch, 
             }
         ]
     }
+
+
+def test_an_operator_lists_and_approves_publication_with_its_own_key(
+    storefront, monkeypatch, tmp_path
+):
+    """The approval commands sign with the operator's credential and the
+    storefront admits them; a derivation key nothing derives is refused by its
+    code."""
+    key = _operator_key(tmp_path / "laptop")
+    with storefront(_administrators(operator=(ADMIN,), alice=(_OPERATOR,))) as base_url:
+        _operator_machine(monkeypatch, tmp_path / "laptop", base_url, credential=key)
+        listed = runner.invoke(cli, ["publish", "approvals"])
+        refused = runner.invoke(cli, [
+            "publish", "approve",
+            "storefront-derivation.v1:" + "0" * 62, "--terms", "sha256:" + "0" * 64,
+        ])
+
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.stdout)["mode"] == "automatic"
+    assert refused.exit_code == 1, refused.output
+    assert "Refused: candidate_unknown" in refused.output

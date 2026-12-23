@@ -5,11 +5,11 @@ Application integration: the real app runs with its lifespan on a loopback port
 and the storefront's ``base_url`` from the configuration files the server reads
 -- runs one cycle, or previews one, through the administrator API. The cycle the
 step runs is composed inside the storefront, by ``compose_publication_cycle``
-from its runtime, with only the cycle class replaced by ``RecordingCycle``, which
-records what it was handed and when it ran. So these tests prove the path from
-the command through the typed client to the step route, and the composition the
-storefront hands its cycle; the real cycle behind the step is
-``test_http_system.py``'s. The command opens no database: the configuration's
+from its runtime. Where a test replaces the cycle class with ``RecordingCycle``,
+which records what it was handed and when it ran, it proves the path from the
+command through the typed client to the step route, and the composition the
+storefront hands its cycle. The tests of ``--abort-all`` and of the approval
+commands run the real cycle. The command opens no database: the configuration's
 ``db_path`` names a file that never comes to exist, and running the command
 loads none of the storefront's database or runtime modules. Spec scenario "An
 operator runs the bare-metal publication command".
@@ -28,10 +28,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from core_storefront.identity_config import administrator_trust
 from core_storefront.multi_registry_client import (
     MultiRegistryClient,
     RegistryAuthorityTrust,
 )
+from market_capacity_publication import PublicationApprovalMode
 from market_identity import Eip191Signer, TrustedIdentitySet
 from storefront_client import SyncStorefrontClient
 from typer.testing import CliRunner
@@ -354,3 +356,55 @@ def test_without_the_storefront_identity_it_refuses_before_connecting(
 
     assert result.exit_code != 0
     assert "credential_file" in result.output
+
+
+def test_an_operator_previews_and_approves_through_the_command(monkeypatch, tmp_path):
+    """Under ``operator`` approval the preview names the candidate awaiting one;
+    ``publish approve`` records its digest, ``publish approvals`` lists it, a
+    stale digest is refused naming the current one, and the next cycle
+    publishes the approved listing once."""
+    site = Site(pool("pool-1", member("r1", "pool-1")))
+    runtime = dataclasses.replace(
+        _derivation_runtime(tmp_path, monkeypatch, {"site-a": site}),
+        publication_approval_mode=PublicationApprovalMode.OPERATOR,
+        admin_principals=administrator_trust({"operator": (SELLER.identity,)}),
+    )
+    stale = "sha256:" + "0" * 64
+    with serving(_app(runtime)) as base_url:
+        with _configured_for(monkeypatch, tmp_path, base_url):
+            previewed = runner.invoke(cli, ["publish", "--dry-run"])
+            (entry,) = [
+                item for item in json.loads(previewed.output)["actions"]
+                if item["action"] == "awaiting_approval"
+            ]
+            refused = runner.invoke(cli, [
+                "publish", "approve", entry["derivation_key"], "--terms", stale,
+            ])
+            approved = runner.invoke(cli, [
+                "publish", "approve", entry["derivation_key"],
+                "--terms", entry["terms_digest"],
+            ])
+            listed = runner.invoke(cli, ["publish", "approvals"])
+            published = runner.invoke(cli, ["publish"])
+            again = runner.invoke(cli, ["publish"])
+
+    assert previewed.exit_code == 0, previewed.output
+    assert refused.exit_code == 1, refused.output
+    assert "Refused: terms_digest_stale" in refused.output
+    assert f"current terms digest: {entry['terms_digest']}" in refused.output
+    assert approved.exit_code == 0, approved.output
+    assert json.loads(approved.output)["approved_by"] == "operator"
+    assert listed.exit_code == 0, listed.output
+    (listed_site,) = json.loads(listed.output)["sites"]
+    assert [item["derivation_key"] for item in listed_site["approvals"]] == [
+        entry["derivation_key"]
+    ]
+    assert json.loads(published.output)["counts"]["publish"] == 1
+    assert json.loads(again.output)["counts"].get("publish") is None
+
+
+def test_a_cycle_flag_is_refused_beside_an_approval_command():
+    result = runner.invoke(cli, ["publish", "--dry-run", "approvals"])
+
+    assert result.exit_code != 0
+    assert "do not apply to" in result.output

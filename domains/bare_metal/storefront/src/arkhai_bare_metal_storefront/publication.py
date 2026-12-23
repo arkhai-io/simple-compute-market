@@ -83,6 +83,7 @@ from core_storefront.sqlite_client import SellerClosedListingError
 from core_storefront.site_projections import ProjectionCacheView
 from market_capacity_publication import (
     RESOURCE_POOL,
+    ApprovalKeys,
     BoundListing,
     GateAction,
     PublicationApprovalMode,
@@ -91,11 +92,13 @@ from market_capacity_publication import (
     PublicationGate,
     ReconciliationPlan,
     RefusedCandidates,
+    SiteApprovalDerivation,
     SiteDerivationLog,
     SiteProjectionState,
     SQLitePublicationApprovalStore,
     backing_changed,
     converge_registries,
+    payload_refusal_reason,
     retire_unheld_listings,
 )
 from market_identity import Identity
@@ -134,6 +137,10 @@ MODEL_FAMILY = next(
 # Why reconciliation closes a listing, as the report names it.
 CLOSE_SOURCE_GONE = "source_gone"
 CLOSE_UNAVAILABLE = "unavailable"
+
+#: The report naming a resource whose view the site could not build: its
+#: declaration cannot be read, so its listing is held.
+VIEW_UNBUILDABLE = "publication_view_unbuildable"
 
 
 class BareMetalPublicationError(LifecycleRouteError):
@@ -278,6 +285,8 @@ class BareMetalPublicationCycle:
         self._driver = PublicationCycleDriver()
         self._classifications: dict[str, BareMetalSiteClassification] = {}
         self._held_pools: set[tuple[str, str]] = set()
+        # The keys a preview collects for the approval routes, else ``None``.
+        self._approval_keys: ApprovalKeys | None = None
         self._candidates: list[dict[str, Any]] = []
         self._pending: dict[int, dict[str, Any]] = {}
         # The record is read only where a mode or a retention limit needs it:
@@ -335,6 +344,42 @@ class BareMetalPublicationCycle:
         """
         self._dry_run = dry_run
         self.report.dry_run = dry_run
+        await self._derive()
+        if self._derivation is not None:
+            self._derivation.record(
+                self._registry.resolve_mode(BARE_METAL_OFFERING_MODE).contribution_id,
+                self.report,
+                self._site_ids,
+            )
+        self._enter_stage("converge")
+        await converge_registries(self._runtime, self.report)
+        await retire_unheld_listings(self._runtime, self.report)
+        await self._gate.prune()
+        return self.report.as_dict()
+
+    async def derive_approvals(self) -> list[SiteApprovalDerivation]:
+        """Each configured site's derivation as the publication approval routes
+        read it: a preview of this cycle, which reaches no registry and records
+        nothing."""
+        self._dry_run = True
+        self.report.dry_run = True
+        self._approval_keys = ApprovalKeys()
+        await self._derive()
+        listings = [
+            (binding.listing_id, binding)
+            for binding in await self._db.list_bare_metal_listing_bindings(
+                site_ids=self._site_ids
+            )
+        ]
+        return self._approval_keys.site_derivations(
+            self.report.actions,
+            listings=listings,
+            site_ids=self._site_ids,
+            holding_reports={VIEW_UNBUILDABLE},
+        )
+
+    async def _derive(self) -> None:
+        """Derive every configured site's candidates and act on each."""
         self._enter_stage("compose")
         # Read once, before any site, so every site in a cycle sees one view.
         self._overrides = await asyncio.to_thread(
@@ -377,17 +422,6 @@ class BareMetalPublicationCycle:
             logger.warning(
                 "bare-metal candidate %s failed: %s", _source_of(candidate), reason
             )
-        if self._derivation is not None:
-            self._derivation.record(
-                self._registry.resolve_mode(BARE_METAL_OFFERING_MODE).contribution_id,
-                self.report,
-                self._site_ids,
-            )
-        self._enter_stage("converge")
-        await converge_registries(self._runtime, self.report)
-        await retire_unheld_listings(self._runtime, self.report)
-        await self._gate.prune()
-        return self.report.as_dict()
 
     def _classify_site(self, site_id: str, view: ProjectionCacheView[Any]) -> None:
         """Accept and classify one site's held generation, or hold the site.
@@ -461,6 +495,24 @@ class BareMetalPublicationCycle:
             pool_asking_rates=reading.published_asking_rates(),
         )
         self._classifications[site_id] = classification
+        for item in classification.resources:
+            # A machine held, alone or with its pool, yields no candidate, but
+            # one whose shape reads still has a key, which no terms can be
+            # read for.
+            if item.shape_digest is not None and (
+                item.classification == HELD or item.pool_id in held_pools
+            ):
+                self._note_underivable(
+                    self._key(
+                        site_id, item.pool_id, item.physical_resource_id, item.shape_digest
+                    ),
+                    {
+                        "site_id": site_id,
+                        "pool_id": item.pool_id,
+                        "physical_resource_id": item.physical_resource_id,
+                    },
+                    held_pools.get(item.pool_id, "pool_unresolvable"),
+                )
         for item in classification.of(HELD):
             # A pool held whole is reported once, with its reasons, above; a
             # machine in it is reported too only for its own declaration. One
@@ -486,7 +538,7 @@ class BareMetalPublicationCycle:
                 site_id=site_id,
                 pool_id=unbuildable.pool_id,
                 physical_resource_id=unbuildable.physical_resource_id,
-                reason="publication_view_unbuildable",
+                reason=VIEW_UNBUILDABLE,
                 problems=list(unbuildable.problems),
             )
         for item in classification.resources:
@@ -540,15 +592,16 @@ class BareMetalPublicationCycle:
         site_id: str,
         reading: SitePoolReading,
         site_overrides: Mapping[str, BareMetalPoolOverride],
-    ) -> set[str]:
+    ) -> dict[str, str]:
         """Hold every pool a site's declarations leave unpublishable, each once
         per reason with what makes it so, and record each pool-level refusal and
-        report. Returns the pools held, whether or not they have members: a
-        held pool's open listings are neither refreshed nor closed."""
-        held: set[str] = set()
+        report. Returns the pools held, whether or not they have members, each
+        with its first reason: a held pool's open listings are neither refreshed
+        nor closed."""
+        held: dict[str, str] = {}
 
         def hold(pool_id: str, reason: str, problems: Sequence[str] = ()) -> None:
-            held.add(pool_id)
+            held.setdefault(pool_id, reason)
             self._held_pools.add((site_id, pool_id))
             self.report.record(
                 "hold",
@@ -728,6 +781,11 @@ class BareMetalPublicationCycle:
         try:
             payload = self._await(self._payload_builder(candidate))
         except Exception as exc:
+            self._note_underivable(
+                str(candidate["derivation_key"]),
+                _source_of(candidate),
+                payload_refusal_reason(exc),
+            )
             return self._refusals.refuse(candidate, exc)
         self._pending[id(listing_resource)] = candidate
         return payload
@@ -872,14 +930,27 @@ class BareMetalPublicationCycle:
             "available_until_utc": candidate.get("available_until_utc"),
         }
         existing = await self._db.load_listing_binding_by_derivation(derivation_key=key)
+        stored = (
+            await self._db.load_listing(listing_id=existing.listing_id)
+            if existing is not None
+            else None
+        )
+        if existing is not None and stored is None:
+            raise RuntimeError(f"listing {existing.listing_id!r} has a binding and no listing")
+        if self._approval_keys is not None:
+            await self._note_approval_key(
+                candidate,
+                fresh_resource,
+                fresh_terms,
+                publication_clauses,
+                stored,
+                existing.listing_id if existing is not None else None,
+            )
         if existing is None:
             return await self._gate_new_candidate(
                 candidate, fresh_resource, fresh_terms, publication_clauses
             )
         listing_id = existing.listing_id
-        stored = await self._db.load_listing(listing_id=listing_id)
-        if stored is None:
-            raise RuntimeError(f"listing {listing_id!r} has a binding and no listing")
         if stored.get("closed_by") == "seller":
             self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
             return {"status": REOPEN_UNCHANGED}
@@ -1030,6 +1101,41 @@ class BareMetalPublicationCycle:
                 return {"status": REOPEN_UNCHANGED}
         self._cleared.add(key)
         return None
+
+    async def _note_approval_key(
+        self,
+        candidate: Mapping[str, Any],
+        fresh_resource: Mapping[str, Any],
+        fresh_terms: Mapping[str, Any],
+        publication_clauses: Sequence[Mapping[str, Any]],
+        stored: Mapping[str, Any] | None,
+        listing_id: str | None,
+    ) -> None:
+        """Keep a derived key's current terms, read as the gate reads them: for
+        a bound listing, its identity with the fresh terms."""
+        assert self._approval_keys is not None
+        key = str(candidate["derivation_key"])
+        source = _source_of(candidate)
+        if listing_id is not None:
+            source = {**source, "listing_id": listing_id}
+        self._approval_keys.unreadable(key, source)
+        fresh = await self._approval.candidate_terms(
+            resource=fresh_resource,
+            terms=fresh_terms,
+            clauses=publication_clauses,
+            stored=stored,
+        )
+        approved = (
+            await self._approval.approved_terms(stored) if stored is not None else None
+        )
+        self._approval_keys.note(key, source, fresh, approved)
+
+    def _note_underivable(
+        self, key: str, source: Mapping[str, Any], reason: str
+    ) -> None:
+        """Keep a candidate that has a key but no terms to approve."""
+        if self._approval_keys is not None:
+            self._approval_keys.underivable(key, source, reason)
 
     async def _gated_listing(
         self,

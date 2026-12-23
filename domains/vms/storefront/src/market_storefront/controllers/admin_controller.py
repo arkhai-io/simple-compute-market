@@ -53,7 +53,7 @@ from market_contact_exchange import DELETE_INTRODUCTION_PAYLOADS_OPERATION, Obli
 from market_contact_exchange_storefront import INTRODUCTION_ROUTES
 from market_deal_lifecycle_contracts.models import EvidenceItem
 from market_deal_servicing.evidence import EvidenceSession, in_transaction
-from market_identity import ExactRetry, RotationRequest, canonical_json, principal_text
+from market_identity import ExactRetry, RotationRequest, canonical_json
 
 import market_storefront.container as _container
 from market_storefront.services.capacity_client import (
@@ -67,6 +67,7 @@ from market_storefront.services.publication_loop import (
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
 from market_storefront.utils.config import publication_approval_mode
 from market_storefront.admission import (
+    administrator_subject,
     ADMIN_ROLE,
     SERVICE_ROLE,
     admission,
@@ -1328,7 +1329,12 @@ class PublicationApprovalController:
         """
         try:
             return await self._approvals().approve(
-                body, approved_by=principal_text(admitted.request.principal)
+                body,
+                approved_by=administrator_subject(
+                    _container.resolved_sqlite_client.db_path,
+                    admitted.request.principal,
+                    now=injected_time.now(),
+                ),
             )
         except PublicationApprovalRouteError as exc:
             raise self._http(exc) from exc

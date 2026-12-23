@@ -238,6 +238,8 @@ async def recurring_world(
     registry_recommendations: bool = False,
     projected: Mapping[str, Any] | None = None,
     unconfirmed_funding_seconds: int | str | None = None,
+    runtime_changes: Mapping[str, Any] | None = None,
+    local_entry_beside_recommendations: bool = False,
 ) -> AsyncIterator[RecurringWorld]:
     """The running bare-metal app over one bounded pool, publishing the configured
     Alkahest clause beside the three payment clauses of ``payment_clauses``.
@@ -267,7 +269,11 @@ async def recurring_world(
     from the world's registry double. ``unconfirmed_funding_seconds`` is the
     bound every pool's policy tags state, a number or ``none``; ``None`` states
     nothing. The storefront reads a deal's bound from its site projection
-    state, as its runtime wires it. A settled deal is
+    state, as its runtime wires it. ``runtime_changes`` replaces runtime fields,
+    as a storefront's own configuration would, and
+    ``local_entry_beside_recommendations`` composes the local dispute entry with
+    registry recommendations on, so an option carries an authority whose
+    registry could still move it. A settled deal is
     delivered through the real delivery path: the world's site places,
     commits and activates its reservation, and provisioning reports its
     fulfillment active, so billing starts at the payments engine and the deal
@@ -296,6 +302,7 @@ async def recurring_world(
     with MonkeyPatch.context() as patches:
         runtime = _derivation_runtime(
             tmp_path, patches, {SITE: site}, capacity_client=capacity, fulfillment_client=provisioning,
+            **(runtime_changes or {}),
         )
         configured = runtime.settlement_composition
         registry = build_bare_metal_settlement_registry()
@@ -309,7 +316,10 @@ async def recurring_world(
             disputes=RegistryDisputePolicy(
                 DisputeConfig(use_registry_dispute_authorities=True)
                 if registry_recommendations
-                else DisputeConfig(entries=[DISPUTE_ENTRY])
+                else DisputeConfig(
+                    entries=[DISPUTE_ENTRY],
+                    use_registry_dispute_authorities=local_entry_beside_recommendations,
+                )
             ),
             # One declaration object for every door: publication, acceptance and
             # the payments stage the composition builds over it.

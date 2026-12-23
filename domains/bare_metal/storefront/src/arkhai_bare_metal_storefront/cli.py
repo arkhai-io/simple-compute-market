@@ -19,7 +19,13 @@ from .config import load_storefront_settings
 from .config_migration import config_app
 from .deals_cli import deals_app
 from .pool_override_cli import pool_override_app
-from .publication_cli import close_all_open_listings, run_publication_cycle
+from .publication_cli import (
+    approve_publication,
+    close_all_open_listings,
+    list_publication_approvals,
+    reporting_refusals,
+    run_publication_cycle,
+)
 
 app = typer.Typer(no_args_is_help=True)
 app.add_typer(deals_app, name="deals", help="Submit seller notice under the accepted Agreement.")
@@ -92,8 +98,20 @@ def serve_cmd(
     process.run(host=host, port=port, root_path=root_path)
 
 
-@app.command("publish")
+publish_app = typer.Typer()
+app.add_typer(publish_app, name="publish")
+
+_STOREFRONT_URL = typer.Option(
+    None,
+    "--storefront-url",
+    "-a",
+    help="Storefront base URL; defaults to the configured base_url.",
+)
+
+
+@publish_app.callback(invoke_without_command=True)
 def publish_cmd(
+    context: typer.Context,
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -107,12 +125,7 @@ def publish_cmd(
             "reopen a listing its seller closed; resume one to re-list it."
         ),
     ),
-    storefront_url: str | None = typer.Option(
-        None,
-        "--storefront-url",
-        "-a",
-        help="Storefront base URL; defaults to the configured base_url.",
-    ),
+    storefront_url: str | None = _STOREFRONT_URL,
 ) -> None:
     """Run, or preview, one cycle of the running storefront's publication loop.
 
@@ -120,6 +133,14 @@ def publish_cmd(
     loop's timer runs it; the command opens no database. ``--abort-all``
     instead closes every open listing as its seller.
     """
+    context.obj = storefront_url
+    if context.invoked_subcommand is not None:
+        if dry_run or abort_all:
+            raise typer.BadParameter(
+                "--dry-run and --abort-all do not apply to "
+                f"`publish {context.invoked_subcommand}`"
+            )
+        return
     if abort_all and dry_run:
         raise typer.BadParameter("--abort-all cannot be combined with --dry-run")
     with reporting_failures():
@@ -128,6 +149,38 @@ def publish_cmd(
         else:
             report = run_publication_cycle(storefront_url, dry_run=dry_run)
     typer.echo(json.dumps(report, sort_keys=True))
+
+
+@publish_app.command("approve")
+def publish_approve_cmd(
+    context: typer.Context,
+    derivation_key: str = typer.Argument(
+        ..., help="The candidate's derivation key, as a preview reports it."
+    ),
+    terms: str = typer.Option(
+        ...,
+        "--terms",
+        help="The terms digest being approved: sha256: and 64 hex digits.",
+    ),
+    storefront_url: str | None = _STOREFRONT_URL,
+) -> None:
+    """Approve a candidate's current terms, so publication may offer them."""
+    with reporting_failures(), reporting_refusals():
+        approved = approve_publication(
+            storefront_url or context.obj, derivation_key, terms
+        )
+    typer.echo(json.dumps(approved.model_dump(mode="json"), sort_keys=True))
+
+
+@publish_app.command("approvals")
+def publish_approvals_cmd(
+    context: typer.Context,
+    storefront_url: str | None = _STOREFRONT_URL,
+) -> None:
+    """List each site's approvals and the candidates awaiting or held."""
+    with reporting_failures(), reporting_refusals():
+        listed = list_publication_approvals(storefront_url or context.obj)
+    typer.echo(json.dumps(listed.model_dump(mode="json"), sort_keys=True))
 
 
 def payments_section() -> Any:
