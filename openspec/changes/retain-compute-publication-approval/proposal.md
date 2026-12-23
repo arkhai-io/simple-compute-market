@@ -180,6 +180,20 @@ The paths this change creates, as its plan names them:
 - `domains/bare_metal/storefront/tests/test_publication_approval.py`
 - `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`
 - `domains/bare_metal/storefront/tests/integration/test_publication_approval_journeys.py`
+- `kit/capacity-publication/src/market_capacity_publication/listing_locks.py`
+- `kit/capacity-publication/src/market_capacity_publication/permissions.py`
+- `kit/capacity-publication/tests/unit/test_listing_locks.py`
+- `kit/capacity-publication/tests/unit/test_permissions.py`
+- `kit/capacity-publication/tests/integration/test_registry_sends.py`
+- `kit/capacity-publication/tests/integration/test_registry_acceptances.py`
+- `kit/negotiation-runtime/tests/unit/test_acceptance_guard.py`
+- `domains/vms/storefront/src/market_storefront/services/publication_permissions.py`
+- `domains/vms/storefront/tests/registry_app.py`
+- `domains/vms/storefront/tests/integration/test_publication_permissions.py`
+- `domains/vms/storefront/tests/integration/test_publication_approval_startup.py`
+- `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_permissions.py`
+- `domains/bare_metal/storefront/tests/registry_app.py`
+- `domains/bare_metal/storefront/tests/integration/test_publication_permissions.py`
 
 ## Dependencies and Related Changes
 
@@ -201,7 +215,9 @@ The paths this change creates, as its plan names them:
 - [ ] No permanent documentation change
 
 Beside them: the operator handbook, both seller quickstarts, the charts' seller
-production examples, and the engineering guidance's `configuration.md`.
+production examples, the engineering guidance's `configuration.md`, the migrations listed
+in `docs/development/DEPLOYMENT_AND_CONFIG.md`, and the release handbook's pending
+retirements.
 
 ### Knowledge to promote
 
@@ -231,7 +247,9 @@ production examples, and the engineering guidance's `configuration.md`.
   which paused listings those are, to
   `openspec/specs/storefront-publication/spec.md`, "A cycle never publishes a paused VM
   listing no registry holds", and the companion's "Autonomous publication"; the
-  lifecycle pause keeps its recorded requirements unchanged.
+  lifecycle pause keeps its recorded requirements unchanged. The kit's two migrations (D3,
+  D7) to `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup", and the
+  legacy acceptance's retirement to `docs/release-handbook.md`, "Compatibility to retire".
 - D8: closes needing no approval, and what a seller's create and reopen approve, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Durable seller
   close".

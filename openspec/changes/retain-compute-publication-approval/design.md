@@ -820,6 +820,9 @@ with an entry is not withheld.
   acceptance. Its listing, if paused, stays withheld until its seller resumes it.
 - Rolling back past the migration is restoring the backup taken before the upgrade, as
   for the approval tables.
+- Planning chose a second migration of the kit's, after the approval tables', which stays
+  unedited, so a database that already ran the first gains the record by an ordinary
+  upgrade.
 
 Alternatives rejected: leaving such a record `published` after a failed send, which
 ends the retry `automatic` mode makes; the same in `operator` mode only, which leaves
@@ -1167,6 +1170,10 @@ Three rounds:
   configuration and companion text, then, after merging the landing branch once #427
   has landed, the seller quickstarts (D5).
 
+Planning chose, within round 2, that both storefronts' approve commands take the epoch in
+the commit that makes it required, since a required argument leaves no caller behind; the
+rest of bare metal's operator surface stays with the second session.
+
 Round 2 also proves what the design review `81-design` settled, in both domains unless
 one is named:
 - a close, and a removal, commit while a send is held open, and the close reaches the
@@ -1262,6 +1269,12 @@ here: a buyer's accept takes the counter the seller already made, at the rate th
 proposal pinned, as released, and a later round is priced from the current entry. No
 agreement exists before acceptance, so no recorded obligation changes, and every other
 price check applies as before.
+
+Both matches are made against the listing as it is stored when the acceptance is recorded,
+never the copy a thread keeps of the listing it opened on, which bare metal's continuations
+negotiate from. Planning chose `kit/policy` as the home of one public form of the
+escrow-shape comparison, which the round's own guard calls too, so neither storefront
+judges a proposal by a comparison of its own.
 
 Every refusal of the guard is final: it refuses only on something the storefront read,
 and a hold refuses nothing. The guard runs after the acceptance's existing checks,

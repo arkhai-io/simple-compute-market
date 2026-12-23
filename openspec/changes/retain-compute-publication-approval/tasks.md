@@ -72,6 +72,8 @@ Triage note (sections 1–6): the change returned to design from the first round
     a raise read back through a second store over the same file. The gate takes the
     store through an `ApprovalStore` protocol, so its unit tests use an in-memory
     double (`tests/unit/approval_doubles.py`).
+  - Superseded (6c.1, D3): an approval names the epoch its operator previewed, compared
+    as it is inserted; the store no longer reads the epoch for the caller.
 - [x] 1.4 Implement the gate in `approvals.py`: the mode (`automatic`, `operator`), the
   domain hook protocol D6 names — the identity-and-terms document of a candidate and of a
   listing's approved terms less its ruled-out options, with each approved option's
@@ -100,6 +102,9 @@ Triage note (sections 1–6): the change returned to design from the first round
     reopen succeeds, so a failed reopen keeps the key closed. When a withdrawal is due
     and the fresh digest is approved in the current epoch, the gate raises the epoch
     and answers `APPLY`. Unit (`test_publication_gate.py`, 35 tests): passed.
+  - Superseded (6c.1, 6e.1, 6e.2, D3, D4): the entries carry the epoch; a proven removal
+    of every settlement choice closes; a cycle completes an interrupted close; and every
+    reopen clears the `closed` mark with its write, not after a registry takes it.
 - [x] 1.5 Route refused candidates through the gate in `RefusedCandidates`
   (`kit/capacity-publication/src/market_capacity_publication/cycle.py`): in operator
   mode a refused candidate whose listing's approved terms keep an option is narrowed, one
@@ -127,6 +132,8 @@ Triage note (sections 1–6): the change returned to design from the first round
     (`domains/vms/storefront/tests/integration/test_publication_loop.py`,
     `domains/bare_metal/storefront/tests/test_http_system.py`), are given the new
     list in this section, since its pin moves reach them.
+  - Superseded (6e.1, D4): a refused candidate whose seller is proven to have removed
+    every settlement choice closes its listing instead of holding it.
 - [x] 1.6 Add the approve and list route service, its contract and its typed client, on
   the pool-override kit's pattern (`kit/pool-overrides/src/market_pool_overrides/`):
   `approval_contract.py` (paths, signed operations, resources),
@@ -155,6 +162,8 @@ Triage note (sections 1–6): the change returned to design from the first round
     (`test_approval_routes.py`): passed; the client's requests are checked against
     the contract's binding over a recording transport, and the client against a
     real route is application integration in sections 3 and 5.
+  - Superseded (6c.2, 6c.3, D10): the request states the epoch; the gate's hold is the
+    reason named; and a held key with no candidate answers `no_candidate_derived`.
 - [x] 1.7 Add the per-option classification both domains' hooks share to
   `kit/settlement-runtime/src/market_settlement_runtime/option_classification.py`: an
   approved option's mechanism is ruled out when not composed, configured or enabled, or
@@ -295,6 +304,8 @@ operator-mode scenarios of the modified requirements). Touches
   - Outside the plan: the harness's `SettlementCompositionDouble` gained `disputes`
     and reports an Alkahest blocker in `readiness()` as it already did in
     `publication_artifacts`, and the cycle report fixture admits `awaiting_approval`.
+  - Superseded (6f.3, D4): readiness is judged per listing, not over every configured
+    chain.
 - [x] 2.4 Call the gate from VM's cycle (`services/publication_loop.py`):
   `_publish_listing` before `_persist_new` persists a candidate no listing holds;
   `_reconcile_existing` after `compare_listing` and before it writes fresh terms,
@@ -354,6 +365,22 @@ operator-mode scenarios of the modified requirements). Touches
     delta's override and shape-edit scenarios, which reach the gate through the same
     comparison outcomes as a rate change (`terms_differ`) or a close (`identity_differs`,
     a new key).
+  - Superseded in follow-on corrections; the notes above record what was built, and where
+    they differ from this list, this list holds:
+    - a listing held locally does not keep its `closed` mark: every reopen clears it with
+      its write, a local reopen included (6e.2, 6f.2; D3, 90 F3);
+    - "held locally" is not "no `publications` row `published`" but "no registry recorded
+      as having accepted it", by a kept payload, a `published` record or a retained legacy
+      acceptance (6d.4, 6f.2; D7);
+    - `gate.reopened` awaited only once a reopen acted is replaced by a mark cleared with
+      the reopen's write, a failed send being convergence's to repair (6e.2; D9);
+    - an open listing whose comparison is `unchanged` is not finished with: its key's mark
+      closes it, and a registry behind its stored terms is resent them (6d.3, 6e.2);
+    - a listing whose seller removed every choice closes, where the refusal path held it
+      (6e.1, 6f.4; D4);
+    - an approval recorded at a digest alone, as these tests did, names an epoch (6c); and
+    - the two cases left to unit tests or not driven here, per-mechanism narrowing and an
+      unread registry, are driven through the cycle (6f.3, 6f.4).
 - [x] 2.5 Refresh a paused VM listing no registry holds locally in `_reconcile_existing`,
   in either mode, whether its seller created it paused
   (`services/listing_service.py`) or the carry-over bound it
@@ -382,6 +409,8 @@ operator-mode scenarios of the modified requirements). Touches
     test, and the creation of a paused listing is `test_listings_api.py`'s. The
     refresh test was shown to fail with `_held_locally` made always false (by hand;
     `test-before` cannot build the round's base here).
+  - Superseded (6f.2, D7): `_held_locally`'s rule withheld a listing that was published,
+    paused and then closed; evidence of an acceptance replaces it.
 - [x] 2.6 Make a seller's reopen of a listing they closed reopen it at its stored,
   approved terms in operator mode (`reopen_order` in `services/publication_service.py`,
   `resume_listing` in `controllers/listings_controller.py`), leaving a pending change to
@@ -395,6 +424,8 @@ operator-mode scenarios of the modified requirements). Touches
     and a seller's create in operator mode publishing at once with no approval
     recorded), run in the cycle's world rather than `test_listings_api.py`'s, whose
     fixtures mock the registries a publish needs.
+  - Superseded (6g.3, D15): in `operator` mode a resume or reopen first applies a close
+    or withdrawal that is due, then publishes what remains.
 - [x] 2.7 Verification point: `make -C domains/vms/storefront test` and the VM listings
   package's tests pass (unit, library integration over the cycle, application
   integration for the seller's routes), and `change-workflow run pre-commit` reports no
@@ -528,6 +559,7 @@ runs as a controllable storefront lifecycle loop"). Touches `domains/vms/storefr
   `tests/integration/test_operator_cli.py` (application integration, the served
   storefront) runs `publish approvals` and a refused `publish approve` under an
   operator's `[Administrator.credential]`. Both pass.
+  Superseded (6c.4, D10): the command requires `--epoch`, and the preview prints it.
 - [x] 3.4 Verification point: `make -C domains/vms/storefront test` passes (unit,
   library integration, and application integration through the typed client), and
   `change-workflow run pre-commit` reports no failure.
@@ -615,6 +647,8 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
     hook now uses it. Unit (`test_storefront_publication.py`,
     `test_publication_approval_hook.py`, `kit/settlement-runtime`'s
     `test_option_narrowing.py`): passed.
+  - Superseded (6h.1, D4, D6): the hook also answers whether every settlement choice was
+    removed.
 - [x] 4.4 Call the gate from bare metal's cycle
   (`domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication.py`):
   `_publish_listing` before `_publish_new`, `_reconcile_existing` after
@@ -641,6 +675,8 @@ refreshes the listing in place" in operator mode). Touches `domains/bare_metal` 
     at the approved price while a change waits, shown only by the stored listing being
     unchanged; and a declaration that cannot be read for a published listing, held by
     the cycle before the gate is asked.
+  - Superseded (6h.2, 6i.2, D6, D15): a refresh writes the approved shape, not the whole
+    fresh resource, and a seller's resume first applies what is due.
 - [x] 4.5 Verification point: `make -C domains/bare_metal/storefront test` and the
   bare-metal domain package's tests pass, and `change-workflow run pre-commit` reports no
   failure.
@@ -729,6 +765,7 @@ publication"). Touches `domains/bare_metal/storefront`.
     integration (`test_publication_cli.py`, the served storefront; and
     `test_operator_cli.py`, both commands under an operator's
     `[Administrator.credential]`): passed.
+  - Superseded (6c.4, D10): the command requires `--epoch`, and the preview prints it.
 - [x] 5.4 Verification point: `make -C domains/bare_metal/storefront test` passes, and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: none runs operator mode or the approve command, and none is owed (D14).
@@ -826,6 +863,7 @@ unaffected"). Touches only tests.
     from the runtime, since its application refuses a database behind its chain. The
     harnesses take the migration step as a parameter (`migrate_database`). A published
     release's own code is not run.
+  - Superseded (6j.2, D14): the journeys read a real registry's application in process.
 - [x] 6.3 Verification point: both storefronts' suites pass with the journeys
   (application integration), and `change-workflow run pre-commit` reports no failure.
   End-to-end: no end-to-end scenario runs operator mode; the acceptance is proven here,
@@ -858,7 +896,8 @@ Section 6 notes:
   strict expected failure in VM's journeys pins it. Bare metal shares the kit and was
   not driven through this case.
 
-Corrections carried to the replan (implementation triage of `dc6faac1`; none is made):
+Corrections carried to the replan (implementation triage of `dc6faac1`), each carried to
+a section below:
 
 - Capacity reopen (both VM stores' paths: capacity event, capacity-released route,
   failed deal's release): in `operator` mode each skips a key marked `closed` through one
@@ -908,11 +947,568 @@ Corrections carried to the replan (implementation triage of `dc6faac1`; none is 
   approval, asserted on VM and bare metal in both modes; one version step, pins and
   locks, a collision check against the latest landing base; nothing published.
 
+Where each correction above went: the capacity reopen, 6f; paused VM listings, 6d and
+6f; readiness per listing, 6f; the bare-metal refresh, 6h; the previewed epoch, 6c, and
+payload convergence, 6d; every clause removed, 6b, 6e, 6f and 6h; the routes' hold and
+the held key with no candidate, 6c; the real registry and the combined journey, 6j; the
+VM startup test, 6g; the typed mode, 6a. What the design reviews 81 and 90 added is in
+6a, 6b, 6d, 6e, 6g and 6i.
+
+The corrections, sections 6a–6j:
+
+- They correct sections 1 to 6 as the reviewed design now decides. Where a note above
+  describes behaviour one of them changes, a "Superseded" line under its task names the
+  section that holds; the note stays as the record of what was built.
+- Every section keeps every suite green at its own commit. A section that changes a
+  signature its callers use therefore moves those callers in the same commit, and says
+  which.
+- A new test of a defect is shown to fail with the correction undone by hand, and the
+  note says so: `change-workflow run test-before` cannot build this change's base here.
+- Work is bounded for a shared machine: one project's suite at a time, through its own
+  `make -C <project> test`, narrowed by file while a task is worked; no container, port
+  or live service, every registry and site in process; and `change-workflow run
+  pre-commit`, which runs every suite, once per section on its final tree, waited on with
+  `change-workflow wait`.
+- No section merges the landing branch. Versions are bumped once per package against the
+  landing base; those that collide with what the landing branch has since published are
+  settled when it is merged (8.1).
+
+## 6a. The core seams a send, its comparison and the reported mode share
+
+Delivers one public builder of the document a registry is sent, and the reported mode as
+a typed client field (D9 "One builder", D11; 81 F4, 59 F13; "Registries converge on each
+listing's local status", "The document a send carries and the one convergence compares
+MUST come from one core storefront builder"). Touches `core/storefront` and
+`core/storefront-client`, with the pins on them. Nothing calls the builder but the
+publish function until 6d.
+
+- [ ] 6a.1 In `core/storefront/src/core_storefront/registry_publication.py`, extract from
+  `publish_listing_to_registries` a public builder that takes the listing and the
+  injected request factory and returns the request in the serialized form
+  `multi_registry_client.py` records as the accepted payload, sending nothing; the publish
+  function sends what it builds, its storefront-URL checks and its results unchanged (D9;
+  81 F4). Bump `arkhai-core-storefront` to 0.23.0 and move
+  `kit/capacity-publication/pyproject.toml`'s exact pin. Verify with unit tests in
+  `core/storefront/tests/unit/test_registry_publication.py`: a published listing's
+  recorded payload equals the built one as JSON values, with `publication_terms` and with
+  JSON columns held as text; a changed rate, option, demand or bound builds another
+  document; the built and the recorded documents carry no signature, request identity or
+  time; and building opens no client.
+- [ ] 6a.2 Declare `publication_approval` as an optional field of the typed system status
+  in `core/storefront-client/src/storefront_client/` (the async and the sync client read
+  one model), absent for a storefront that reports none and never defaulted to a mode
+  (D11; 59 F13). Bump `arkhai-core-storefront-client` to 0.33.0, move
+  `provisioning/compute/service/pyproject.toml`'s exact pin with that service's patch
+  version, and raise both compute storefronts' lower bounds. Verify with unit tests in
+  `core/storefront-client/tests/test_system_status.py` (absent, each mode), and, through
+  the typed client over each application, in
+  `domains/vms/storefront/tests/integration/test_lifecycle_status.py` and
+  `domains/bare_metal/storefront/tests/test_http_system.py`, which read the field in both
+  modes in place of the response's extra members.
+- [ ] 6a.3 Verification point: `make -C core/storefront test`, `make -C
+  core/storefront-client test` (unit), both compute storefronts' status tests
+  (application integration), and `change-workflow run pre-commit` report no failure.
+  End-to-end: every publishing scenario sends through the extracted builder in
+  `automatic` mode — `e2e_listing_shapes`, `e2e_compute_dynamic_listings`,
+  `multi_registry`, `e2e_bare_metal_publication` and the API-credit lane's deal; none is
+  added or owed.
+
+## 6b. The foundation seams a removal and an acceptance are judged through
+
+Delivers what the gate and the acceptance check ask of lower kits: whether a listing's
+settlement choices are stated, absent or unreadable; one public escrow match; and the
+negotiation runtime's optional acceptance guard (D4 "Removing every settlement choice
+closes the listing", D15; 59 F9, 90 F2; "Acceptance is guarded at the negotiation
+runtime's chokepoint"). Touches `kit/resource-pools-contracts`, `kit/policy` and
+`kit/negotiation-runtime`, with the pins on them. Released behaviour is unchanged until a
+storefront supplies a guard or reads the answer.
+
+- [ ] 6b.1 In
+  `kit/resource-pools-contracts/src/market_resource_pools_contracts/listing_terms.py`,
+  have the one five-tier resolver also answer, for one candidate's model or none, whether
+  its clauses and accepted escrows together are *stated*, *absent* (the highest tier
+  stating a list states an empty one, or no tier states any) or resting on an
+  *unreadable* tier: a settlement field that is not a list, or a `pricing`,
+  `pricing.<family>` or `pricing.<family>.<model>` that is not a mapping where it could
+  hold this candidate's terms, with no choice left below it. What the resolver returns as
+  terms today is unchanged (D4). Bump to 0.8.0. Verify with unit tests in
+  `kit/resource-pools-contracts/tests/unit/test_listing_terms.py`, one per tier and shape:
+  empty and deleted lists at each tier; each wrong-shaped container over an empty and
+  over a stating lower tier; a model path for a candidate that names no model, which is
+  no source of it; accepted escrows stated beside empty clauses; and every existing
+  resolution case unchanged.
+- [ ] 6b.2 In `kit/policy/src/market_policy/scalar_policies.py`, make the comparison
+  `escrow_shape_guard` performs — chain and contract, the entry's literal fields, an
+  authorized release condition on that chain — one public function returning the matched
+  entry or the guard's own reason, which the guard calls, so a round and an acceptance
+  cannot judge a proposal differently; beside it, `selected_settlement_artifact` stays the
+  match of a selection by option ID and mechanism (D15 "What a proposal matches"; 90 F2).
+  The rate is no part of the match. Bump `arkhai-kit-policy` to 0.8.0. Verify with unit
+  tests in `kit/policy/tests/unit/test_escrow_shape_guard.py`: each guard reason is the
+  function's; an entry whose rate alone changed matches; a changed token and a changed
+  release condition do not; and the guard's existing cases pass unedited.
+- [ ] 6b.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, add to
+  `NegotiationDomainHooks` an optional acceptance guard, a context the runtime enters
+  around every acceptance it records — an accepted opening, an accepted counter, a
+  buyer's accept and `accept_administratively` — after the existing checks and before the
+  acceptance's first durable write, the accepted message included, and leaves once
+  `commit_agreed_terms` returns; `place_hold` and `persist_artifacts` run after it is left.
+  A refusal is raised as the runtime's final `OfferUnfulfillableError` with the guard's
+  reason, records no accepted message, no agreed terms and no terminal success, and
+  replaces no earlier refusal. With no guard the path is as released. A counter or opening
+  whose buyer message was already recorded can afterwards only be exited (D15). Bump
+  `arkhai-kit-negotiation-runtime` to 0.7.0, its exact pin on `arkhai-kit-policy` and the
+  three storefronts' exact pins on it moving with it. Verify with unit tests in
+  `kit/negotiation-runtime/tests/unit/test_acceptance_guard.py`, over the runtime's
+  in-memory repository: each of the four paths refused, recording nothing of the
+  acceptance; the guard entered before the accepted message and left before the hold, by
+  recorded order; the listing-source refusal kept when both would refuse; a refused thread
+  exited; and each path with no guard, and a preview, never entering one.
+- [ ] 6b.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  kit/policy test` and `make -C kit/negotiation-runtime test` (unit) pass, and
+  `change-workflow run pre-commit`, whose suites include all three storefronts over the
+  changed runtime, reports no failure.
+  End-to-end: every lane deal negotiates through the runtime with no guard; none is added
+  or owed.
+
+## 6c. An approval names the epoch its operator previewed
+
+Delivers the previewed withdrawal epoch bound from every report of a candidate to the
+recorded approval, and the routes' corrected reasons (D3 "An approval names the previewed
+epoch", D10, D11; 59 F4, F7, F8; "A publication approval binds a candidate's identity and
+terms of sale", "Publication approvals are durable and idempotent", "An operator previews
+and approves publication"). Touches `kit/capacity-publication` and, because the epoch is
+required with no default, both compute storefronts' commands and the tests that approve.
+It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's command form.
+
+- [ ] 6c.1 In `kit/capacity-publication/src/market_capacity_publication/approvals.py`,
+  have the store's `record_approval` take the previewed epoch as a required argument,
+  compare it with the key's current epoch and insert, in one `BEGIN IMMEDIATE`
+  transaction, answering a mismatch distinctly with nothing written; and have the gate's
+  `awaiting_approval` entries carry `epoch`, read before the terms beside it are derived,
+  or as the reporting cycle's own withdrawal raised it, and its `hold` entries carry none
+  (D3, D10). Verify with library-integration tests in
+  `kit/capacity-publication/tests/integration/test_approval_store.py`: a withdrawal and an
+  approval on independent connections, each order, synchronized at the write boundary with
+  bounded waits; a mismatch leaving every table unchanged; the same digest approved in a
+  later epoch as a new row; and with unit tests in
+  `kit/capacity-publication/tests/unit/test_publication_gate.py` for the entries' epoch,
+  a withdrawal in the same cycle included.
+- [ ] 6c.2 Carry the epoch through `approval_contract.py`, `approval_routes.py`,
+  `approval_client.py` and `approval_derivation.py`: `epoch` required in the signed body, a
+  non-negative whole number and nothing coerced to one, HTTP 422 before anything is
+  derived; the route reading each key's epoch before it derives the terms; a current digest
+  in any other epoch refused as the retryable `candidate_unavailable`, reason
+  `withdrawn_during_approval`, the current epoch not named; the list's awaiting entries
+  carrying it; and a required argument of the async and sync clients (D10; 59 F4). Verify
+  with unit tests in `kit/capacity-publication/tests/unit/test_approval_routes.py`: an
+  absent, negative, fractional, boolean, string and null epoch each refused with the
+  derivation never run (commented as rejection paths); a withdrawal during the
+  derivation; an exact retry answered its recorded outcome across epochs; and the refusal
+  naming no epoch.
+- [ ] 6c.3 In the kit's `ApprovalKeys` and route service, name the gate's hold
+  (`settlement_mechanism_unknown`, `dispute_authorities_unread`) over the reason a key's
+  payload could not be built, and answer a key a listing holds, whose site derives but
+  yields no candidate, as the retryable `candidate_unavailable`, reason
+  `no_candidate_derived`, recording nothing; an unknown key and a failed site answer as
+  before (D10; 59 F7, F8). Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_approval_derivation.py` and
+  `test_approval_routes.py`. In the same commit resolve the round's one expected failure:
+  the strict `xfail` on
+  `test_the_approval_routes_name_the_unread_registry_that_holds_a_listing`
+  (`domains/vms/storefront/tests/integration/test_publication_approval_journeys.py`) is
+  removed and the test extended to the approve route, with the bare-metal case and, in
+  both, a real `no_settlement_option` control; and a listing whose source is withdrawn and
+  one whose capacity is taken approved through each storefront's routes
+  (`test_publication_approval_routes.py`,
+  `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`).
+- [ ] 6c.4 Require `--epoch` in both `publish approve` commands
+  (`domains/vms/storefront/src/market_storefront/cli_publish.py`,
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_cli.py`), print
+  the epoch and the whole approve command for each awaiting entry of the preview and of
+  `publish approvals`, and never resend a refused approval (D10). Verify with
+  `domains/vms/storefront/tests/unit/cli/test_publish_command.py` and
+  `domains/bare_metal/storefront/tests/test_publication_cli.py`: a run without `--epoch`
+  sends nothing; the printed command, run as printed, records the approval; and
+  `withdrawn_during_approval` printed with its exit status. Verify through each
+  storefront's routes that an approval signed before a withdrawal and first run after it,
+  its option returned and its digest current again, records nothing, and that a fresh
+  preview's epoch then approves it.
+- [ ] 6c.5 Verification point: `make -C kit/capacity-publication test` (unit, library
+  integration), `make -C domains/vms/storefront test` and `make -C
+  domains/bare_metal/storefront test` (unit, application integration) pass, no test in the
+  change is an expected failure, and `change-workflow run pre-commit` reports no failure.
+  End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+
+## 6d. One listing's sends take turns, and convergence compares accepted terms
+
+Delivers the publication kit's two locks, its recorded sends, `operator` mode's payload
+convergence, and the retained evidence of a legacy acceptance (D7, D9; 59 F3, F5, 81 F1,
+F2, F3, F5; "Registries converge on each listing's local status", "A cycle never publishes
+a paused VM listing no registry holds", "Publication approval is kit-owned"). Touches
+`kit/capacity-publication` and the two compute storefronts' migration chains. The runtime
+takes the operator behaviour as an option a storefront asks for; none does until 6f and
+6h, but status convergence skips a withheld listing in either mode once a domain answers
+that one is.
+
+- [ ] 6d.1 Add the send turn and the state lock, each per listing, in
+  `kit/capacity-publication/src/market_capacity_publication/listing_locks.py`: one instance
+  a storefront's composition root builds and passes to every `PublicationRuntime` it
+  constructs, as it does the projection state; the state lock taken inside a turn and never
+  a turn inside it, refused where attempted; and neither held by a listing nothing is
+  working on (D9 "Two locks per listing"). Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_listing_locks.py`, synchronized on events with
+  bounds: two runtimes over one instance sharing a turn; different listings independent; a
+  cancelled holder releasing; and the inverted order refused rather than deadlocking.
+- [ ] 6d.2 In `publication.py`, for a runtime asked for operator behaviour, make each
+  publish, close and reopen one turn: build what is sent from the listing as stored once
+  the turn is held (its close when closed, nothing when open and withheld, else its terms,
+  through the domain's candidate and 6a.1's builder); write each target's record `failed`
+  with its last accepted payload kept before the first request, making no send whose record
+  cannot be written; record an acceptance with the payload sent; and record a reopen
+  `published` only after both its requests. Each local status or terms write and the check
+  it rests on happen under the state lock, which is released before any request; a local
+  close commits before its turn; and `retire_unheld`'s closes take turns. `automatic` mode
+  and API credits take neither lock and write no record before a send (D9). Verify with
+  unit tests in `kit/capacity-publication/tests/unit/test_publication.py` over a registry
+  double held at an event: a close committing while a publication waits, and reaching the
+  registry after it; newer terms stored during a send, the acceptance recorded with the
+  older and the newer sent next; a refused, a lost and a half-finished reopen; no state
+  lock held at any request; and the released call order in `automatic` mode.
+- [ ] 6d.3 In the same runtime's `publication_divergence` and `converge`, treat an open
+  listing in operator mode as behind at each configured registry whose last accepted
+  payload differs, as JSON values, from what 6a.1's builder builds for it now, or which has
+  no accepted payload or no record; resend to those alone, freshly built and signed, after
+  the binding and candidate checks repair makes; and in either mode send a withheld listing
+  no republish or reopen, its close still (D7, D9; 81 F3). Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_registry_convergence.py` and
+  library-integration tests over core's real database in
+  `kit/capacity-publication/tests/integration/test_registry_sends.py`, a stop being the
+  runtime abandoned at that point and a new one built over the same file: after the
+  narrowed write; after a registry's acceptance and before its record; after a new
+  listing's storage and before its first send; one of two registries behind; no accepted
+  payload; a payload an earlier release built, resent once and not again; and nothing sent
+  for a listing whose payloads match, that is closed or withheld, or in `automatic` mode.
+- [ ] 6d.4 Add the acceptance record: a second migration in
+  `kit/capacity-publication/src/market_capacity_publication/migrations.py`, after
+  `PUBLICATION_APPROVALS` and leaving it unedited, creating a table keyed by listing ID and
+  registry URL and copying into it exactly the `publications` rows reading `published` with
+  no accepted payload; the store's read of whether a listing has an entry; and the one
+  rule, for a domain to ask, of whether any registry is recorded as having accepted a
+  listing: a kept payload, a `published` record, or an entry (D7; 59 F3, 81 F2). Append it
+  to both chains
+  (`domains/vms/storefront/src/market_storefront/utils/migrations.py`,
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/migrations.py`), after
+  core's payload-column migration. Verify with library-integration tests in
+  `kit/capacity-publication/tests/integration/test_registry_acceptances.py`: a row of each
+  status, with and without a payload; the migration's own copy run twice; `publications`
+  and both approval tables byte-for-byte unchanged; and an entry surviving a failed send
+  and a failed close. Extend both storefronts'
+  `tests/integration/test_migration_chain.py` with a floor and a fresh database reaching
+  one schema, and the upgraded database refused as ahead by the chain without it.
+- [ ] 6d.5 Verification point: `make -C kit/capacity-publication test` (unit, library
+  integration) and both storefronts' migration tests (library integration) pass, and
+  `change-workflow run pre-commit` reports no failure.
+  End-to-end: `multi_registry` and `e2e_bare_metal_publication` run convergence and the
+  sweep in `automatic` mode, which this section keeps; none runs operator mode, and none is
+  owed.
+
+## 6e. The gate closes on a proven removal and judges what is permitted now
+
+Delivers the kit's half of removal and of current permissions: a proven removal closing
+through the no-option close, an interrupted close completed, the closed mark honoured
+outside the cycle, and the judgement acceptance and resume ask for (D3, D4, D6, D8, D15;
+59 F1, F9, 81 F1, 90 F1, F3; "An approved listing keeps its approved terms while a change
+awaits approval", "Source publication and capacity availability reconcile separately",
+"Acceptance and resume respect current permissions"). Touches `kit/capacity-publication`.
+It supersedes task 1.5's hold of a listing whose clauses are all gone.
+
+- [ ] 6e.1 In `approvals.py` and `cycle.py`, give the domain hook two answers about a
+  listing's settlement choices, for a refused candidate and for one stored listing, each
+  *removed*, *stated* or *unreadable*; and in `RefusedCandidates` and the gate, on
+  *removed*, raise the epoch with the mark and close as `no_settlement_option` whatever the
+  stored options' mechanisms report and ahead of either hold; on *unreadable*, hold as
+  `settlement_clauses_unreadable`; on *stated*, judge the stored options as before,
+  withdrawing the ruled-out ones and holding as `no_settlement_option` while one is
+  admitted (D4's table; 59 F9). Until a domain answers, in 6f and 6h, a missing answer
+  proves nothing; 6h.1 makes both required. `automatic` mode closes on an empty resolution
+  as released. Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_cycle.py` and `test_publication_gate.py`, one
+  per row of D4's table, with an unknown mechanism and an unread registry beside a removal,
+  a preview writing nothing, and a source's backing change still closing first.
+- [ ] 6e.2 In the gate, have a cycle that finds an open listing whose key is marked
+  `closed` complete the close, whatever its source then states; clear the mark with the
+  write of every reopen, a local reopen of a withheld listing included, under the state
+  lock; and offer one check-and-write, under that lock, for a reopen outside the cycle that
+  leaves a marked key alone (D3; 59 F1, 90 F3). This replaces 1.4's and 2.4's rule that a
+  mark clears only after a reopen a registry took. Verify with unit tests in
+  `test_publication_gate.py` and library-integration tests in `test_approval_store.py`: a
+  stop after the mark and before the close, completed by the next cycle though the source
+  restored its choices; a withdrawal and a reopen in each order; and a reopen whose send
+  fails leaving the mark clear, the send owed to convergence.
+- [ ] 6e.3 Add the judgement of current permissions in
+  `kit/capacity-publication/src/market_capacity_publication/permissions.py`: for one stored
+  listing, from its row, mark, held state, configuration and last known readiness and with
+  no network call, whether it is open and unmarked, and whether no option is left, a
+  removal is proven or an option is ruled out — those three grounds and no other; as a
+  context held under the state lock for an acceptance, given what the acceptance would
+  commit; and as the close or narrowing a resume or reopen applies first, epoch and mark
+  included, answering what may then be sent (D15). A hold, an unreadable source and a
+  pending change refuse nothing. Verify with unit tests in
+  `kit/capacity-publication/tests/unit/test_permissions.py`, over a hook double that fails
+  on any awaited service: each ground; each hold and unreadable source refusing nothing;
+  a withdrawal waiting until the context ends; and a resume that narrows, closes, or
+  changes nothing.
+- [ ] 6e.4 Verification point: `make -C kit/capacity-publication test` (unit, library
+  integration) passes, and `change-workflow run pre-commit` reports no failure.
+  End-to-end: none exercises the kit alone, and none is owed.
+
+## 6f. VM's cycle and its other writers follow the corrected gate
+
+Delivers operator mode's corrected publication in the VM storefront: withheld listings by
+evidence of acceptance, readiness per listing, removal, reopens behind the mark, and
+serialized sends (D2, D3, D4, D7, D9; 59 F1, F2, F3, F5, F9; the same requirements as 6d
+and 6e, for VM). Touches `domains/vms/storefront` and, where the resolver's answer is
+carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 to 2.5:
+`_held_locally`'s reading of `published` rows, readiness judged over every chain, and the
+`closed` mark a locally held listing kept.
+
+- [ ] 6f.1 Build the two locks in VM's composition root (`server.py`, `container.py`) and
+  give them to every `PublicationRuntime`, asked for operator behaviour in `operator` mode:
+  the cycle's (`services/publication_loop.py`) and those of a seller's create, resume,
+  reopen and close and of a capacity event (`services/publication_service.py`,
+  `services/listing_service.py`). Put each remaining local write of a listing's status or
+  terms under the state lock in that mode: the narrowed write
+  (`services/publication_approval.py`), the capacity closes and reopens
+  (`controllers/admin_controller.py`) and the failure path's (`failure_actions.py`) (D9).
+  Verify with library-integration tests in
+  `domains/vms/storefront/tests/integration/test_publication_approval.py`: a seller's
+  resume and a cycle publishing one listing at once make one send after the other, the
+  later carrying the stored terms; a seller's close and a removal each commit while a send
+  is held open; and `automatic` mode's sends are the released ones.
+- [ ] 6f.2 Replace `_held_locally` with the kit's evidence of acceptance (6d.4), in both
+  modes, for the cycle, its convergence and every sender but the seller's own request: a
+  paused listing some registry accepted is refreshed, closed, reopened through the gate and
+  republished with its source, its pause still refusing negotiations; a withheld one is
+  refreshed, narrowed, closed and reopened locally with nothing sent, leaving no record that
+  reads as a registry behind it, its mark cleared by that reopen; one with an unknown first
+  outcome is withheld, its close still sent; no seller-closed listing reopens; and a cycle
+  reports a reopen only when one happened (D7; 59 F3, 81 F2, F5, 90 F3). Verify in
+  `test_publication_approval.py`, each case in both modes: published then paused, created
+  paused, carried and first-send-unknown listings through close and return and then the
+  seller's resume; a legacy listing whose resend gets no answer sent to again at the next
+  pass; a legacy record already `failed` withheld until resume; and the close of a withheld
+  listing sent to each registry.
+- [ ] 6f.3 In `services/publication_approval.py`, judge readiness as publication judges it
+  for the same listing: over the clauses a candidate derived, or a stored listing's own, or,
+  for one storing none, the exact chains its stored escrows name; a selection that cannot
+  be determined, or that contradicts the stored options, is unknown; and the readiness deal
+  servicing and status read is unchanged (D4; 59 F2). Verify in
+  `domains/vms/storefront/tests/unit/test_publication_approval_hook.py` and
+  `test_publication_approval.py`: with two chains configured, an unused one unreachable and
+  misconfigured holding and withdrawing nothing, a used one holding and withdrawing; and a
+  contradictory selection never read as ready.
+- [ ] 6f.4 Answer both removal questions from the shared resolver (6b.1): for a refused
+  candidate, from the derivation that refused it; for one stored listing, from its binding's
+  site and pool over the held projection, stored override and configuration, reading no
+  availability and no registry, and *unreadable* wherever the projection is not held or the
+  pool or override cannot be read (D4, D6, D15; 90 F1). Verify in
+  `test_publication_approval_hook.py` that both answers agree over the same held state on
+  an emptied, a deleted, a wrong-shaped (`pricing`, `pricing.gpu`, `pricing.gpu.<model>` and
+  each clause list) and an unreadable source, the second calling no site; and in
+  `test_publication_approval.py` that an emptied and a deleted list each close the listing
+  at the next cycle, with an unknown mechanism too, and it returns only on an approval of
+  the current epoch, a digest approved before included; that a partial removal waits; and
+  that a projection not held, an unreadable override, a wrong-shaped container or list, a
+  clause that cannot be compiled and clauses naming a disabled mechanism close nothing,
+  each held under D4's reason.
+- [ ] 6f.5 Route VM's three reopens outside the cycle — a capacity event
+  (`services/publication_service.py`), the capacity-released route
+  (`controllers/admin_controller.py`) and a failed deal's release (`failure_actions.py`) —
+  through one storefront helper over 6e.2's check-and-write (D3; 59 F1). Verify, per path,
+  in `test_publication_approval.py`: a key marked `closed` left closed, unreported and
+  unsent; a concurrent withdrawal in each order, synchronized on events; and, as the
+  control, an availability close reopened at its unchanged terms, in both modes.
+- [ ] 6f.6 Verification point: `make -C domains/vms/storefront test` passes (unit, library
+  integration, application integration for the seller's routes), and `change-workflow run
+  pre-commit` reports no failure.
+  End-to-end: `e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry` and
+  `e2e_vm_payment_purchase` run VM publication and its capacity reopens in `automatic`
+  mode, whose one change is which paused listings are withheld; no scenario runs operator
+  mode, and none is owed (D14).
+
+## 6g. VM accepts and resumes only what it permits now, and starts only migrated
+
+Delivers the acceptance guard and the resume in the VM storefront, and its startup over a
+stale database (D15, D3; 90 F1, F2, 59 F12; "Acceptance and resume respect current
+permissions"). Touches `domains/vms/storefront`.
+
+- [ ] 6g.1 In `domains/vms/storefront/src/market_storefront/services/publication_permissions.py`,
+  wire 6e.3's judgement as the negotiation runtime's guard (`negotiation_runtime.py`), in
+  `operator` mode only: read the listing as now stored, never the thread's recorded copy;
+  match a settlement selection by its option ID and mechanism and an escrow proposal by
+  6b.2's function; and refuse a closed or marked listing, a mismatch, and a proven removal
+  or ruled-out option no cycle has applied, each by the reason the existing check of it
+  gives, `pinned_option_withdrawn` for a repriced or withdrawn option (D15). It replaces no
+  existing check: the listing-source check, plan materialization, settlement's recheck,
+  payment readiness and payout run as before. Verify with application-integration tests
+  through the typed client in
+  `domains/vms/storefront/tests/integration/test_publication_permissions.py`, on threads
+  opened before the change, over each of the four acceptance paths where it can arise: a
+  close; a narrowing; a removal and a ruling-out no cycle has applied; a repriced option; a
+  changed token and a changed release condition; each order of a concurrent withdrawal;
+  every refusal final with no agreement recorded, the thread then exited.
+- [ ] 6g.2 Verify, in the same file, what the guard must leave alone: an escrow entry's
+  rate change alone accepted at the seller's countered amount and the pinned rate, and a
+  later round priced from the new entry, beside a repriced option refused; a pending
+  change, an unknown mechanism, an unread registry and an unreadable declaration refusing
+  nothing at the approved terms, while the source check, payment readiness and settlement
+  still refuse on their own grounds and reasons; an accepted rental delivered, serviced and
+  ended after its option's withdrawal and its listing's close; and `automatic` mode
+  accepting as released.
+- [ ] 6g.3 Have a seller's resume and reopen (`controllers/listings_controller.py`,
+  `services/publication_service.py`) first apply, under the state lock, the close or
+  narrowing 6e.3 finds due, then send only what remains; a listing so closed is refused with
+  the conflict a reconciliation close gives (D15). A resume of a withheld listing publishes
+  it, and is the one path that does. Verify in the same file: an option ruled out before any
+  cycle withdrawn, its epoch raised, before anything is sent; a removal refusing the resume;
+  a paused listing with an unknown first outcome resumed at its permitted terms, beside one
+  with a known acceptance and one explicitly closed; and `automatic` mode as released.
+- [ ] 6g.4 Prove the stale-database startup through VM's real startup, in
+  `domains/vms/storefront/tests/integration/test_publication_approval_startup.py`: a
+  database at the chain's floor brought to the head before each of the two kit migrations,
+  holding a published listing, refuses the application's start naming the missing
+  migration and the command, its bytes unchanged; `market-storefront-migrate --check` lists
+  it and changes nothing; the real command migrates it; and the application starts in
+  `operator` mode with the listing published under its captured ID and terms and nothing
+  awaiting approval (D3, D7; 59 F12). The direct check's tests stay.
+- [ ] 6g.5 Verification point: `make -C domains/vms/storefront test` passes (unit, library
+  integration, application integration through the typed client), and `change-workflow run
+  pre-commit` reports no failure.
+  End-to-end: every VM lane deal is accepted with no guard, in `automatic` mode; none runs
+  operator mode, and none is owed (D14).
+
+## 6h. Bare metal's cycle writes only what was approved, and follows the corrected gate
+
+Delivers operator mode's corrected publication in the bare-metal storefront (D3, D4, D6,
+D8, D9; 59 F5, F6, F9, 90 F1; "A listing's identity is the physical resource it offers",
+and 6d's and 6e's requirements for bare metal). Touches `domains/bare_metal` and
+`domains/bare_metal/storefront`. It supersedes task 4.4's refresh of the whole fresh
+resource.
+
+- [ ] 6h.1 Build the two locks in the runtime (`runtime.py`) and give them to every
+  `PublicationRuntime`, asked for operator behaviour in `operator` mode — the cycle's
+  (`publication.py`) and a seller's pause, resume and close (`listing_controls.py`) — with
+  each local write of status or terms, the narrowed write's
+  (`publication_approval.py`) included, under the state lock; answer never withheld; answer
+  both removal questions as 6f.4 does, from the shared resolver, for a machine that may name
+  no GPU model; and make both answers required members of the kit's hook, both storefronts
+  now supplying them (D4, D6, D9). Verify in
+  `domains/bare_metal/storefront/tests/test_publication_approval.py` and
+  `test_publication_approval_hook.py`: the agreement cases and the closing and non-closing
+  sources of 6f.4; the one-send-after-another and close-during-a-send cases of 6f.1; a
+  paused bare-metal listing published as before; and a marked, open listing closed by the
+  next cycle.
+- [ ] 6h.2 Have a refresh and a reopen write and publish the approved document's shape —
+  the stored identity with the approved terms — keeping the disclosure of the binding's
+  backing and the refusal of a changed identity, in `automatic` mode too, which corrects a
+  released defect outside the change's stated scope and only as far as the permanent
+  requirement asks (D6; 59 F6). Verify with
+  `domains/bare_metal/tests/test_storefront_publication.py` (unit) and, in both modes, in
+  `domains/bare_metal/storefront/tests/test_publication_cycle.py`: a rate change meeting a
+  newly stated identity field leaves that field out of the stored row and of the document
+  each of two registries is sent, and a backing disclosure still reaches both.
+- [ ] 6h.3 Verification point: `make -C domains/bare_metal test` and `make -C
+  domains/bare_metal/storefront test` pass (unit, library integration), and
+  `change-workflow run pre-commit` reports no failure.
+  End-to-end: `e2e_bare_metal_publication` runs bare-metal publication in `automatic` mode,
+  the corrected refresh among it; none runs operator mode, and none is owed (D14).
+
+## 6i. Bare metal accepts and resumes only what it permits now
+
+Delivers the acceptance guard and the resume in the bare-metal storefront (D15; 90 F1, F2;
+"Acceptance and resume respect current permissions"). Touches
+`domains/bare_metal/storefront`.
+
+- [ ] 6i.1 In
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_permissions.py`,
+  wire the judgement as the runtime's guard (`negotiation_runtime.py`), in `operator` mode
+  only, as 6g.1 does. A bare-metal continuation resolves against the listing record its
+  opening was authorized on, so the guard reads the listing as now stored: an option
+  repriced since refuses in operator mode, where the released storefront kept the opening's
+  terms (D15). Verify with application-integration tests through the typed client in
+  `domains/bare_metal/storefront/tests/integration/test_publication_permissions.py`: the
+  cases of 6g.1 and 6g.2, a force-accept among them, and `automatic` mode accepting on the
+  opening's record as released.
+- [ ] 6i.2 Have `resume_listing` (`listing_controls.py`) apply what is due before it sends,
+  as 6g.3 does, for a paused and for a seller-closed listing. Verify in the same file with
+  6g.3's cases that apply, bare metal having no withheld listing.
+- [ ] 6i.3 Prove the stale-database startup as 6g.4 does, through the served application's
+  own startup, extending
+  `domains/bare_metal/storefront/tests/integration/test_migrate_command.py` for each of the
+  two kit migrations (D3, D7).
+- [ ] 6i.4 Verification point: `make -C domains/bare_metal/storefront test` passes (unit,
+  library integration, application integration through the typed client), and
+  `change-workflow run pre-commit` reports no failure.
+  End-to-end: the bare-metal lane's deals are accepted with no guard, in `automatic` mode;
+  `e2e_bare_metal_deal` needs a real whole host and no lane selects it; none runs operator
+  mode, and none is owed (D14).
+
+## 6j. Acceptance over a real registry
+
+Proves the corrected behaviour journey by journey, reading what buyers read from the
+registry's own application (D1, D3, D4, D7, D9, D14, D15; 59 F10, F11; the proposal's
+Acceptance; "A publication response is lost", "A storefront stops after storing narrowed
+terms", "A storefront upgrades with published listings", "A seller removes every
+settlement choice"). Touches tests, and both storefronts' `dev` groups and locks. It
+supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a registry back.
+
+- [ ] 6j.1 Add `arkhai-core-registry` to both compute storefronts' `dev` dependency groups,
+  never their runtime dependencies, and relock; and in each a `tests/registry_app.py`
+  running the registry's served application in process over a disposable SQLite database its
+  own migration chain built, through the storefront's real multi-registry client and an
+  in-process transport, two registries at once, each able to refuse, to drop an answer
+  after applying it and to be held at an event (D14; 59 F10). The harness is each
+  storefront's own, since shipping one from `core/registry` would release a test's needs.
+  Verify that a published listing is read back through the buyer's registry client with its
+  signature verified, and with `make check-architecture`.
+- [ ] 6j.2 Move both files' publish, restart, repeated-approval, lost-response, interrupted
+  and upgrade journeys
+  (`domains/vms/storefront/tests/integration/test_publication_approval_journeys.py`,
+  `domains/bare_metal/storefront/tests/integration/test_publication_approval_journeys.py`)
+  onto it, reading back through the buyer's client the listing ID, the count and every
+  published signed term, `available_until_utc` included, with `rate_structure` read at the
+  storefront. Add, in both: a response lost after the registry applied it, repaired to one
+  listing at the stored terms; a stop after the narrowed write, after a registry's
+  acceptance and before a new listing's first send, each repaired after a restart with no
+  approval; one of two registries down through a change and repaired alone; a close racing a
+  publication leaving neither registry open; and an approval previewed before a withdrawal
+  refused after it through the real commands (D3, D9; 59 F4, F5).
+- [ ] 6j.3 Add one combined journey to each file over one site double serving the
+  projection and the deal's placement alike: a buyer accepts under one option; the
+  configuration rules that option out; both registries stop offering it; a new selection of
+  it is refused for the withdrawal, independently of availability, while the other option is
+  negotiated; the mechanism returns and is not re-admitted without a fresh approval; the
+  seller then empties every clause and the listing closes at the next cycle; and the
+  accepted rental is delivered, serviced and ended on its terms throughout (D4, D8, D15;
+  59 F9, F11).
+- [ ] 6j.4 Verification point: both storefronts' suites pass with the journeys (application
+  integration over the in-process registry), and no test of this change is skipped or an
+  expected failure in them; every proof D14 lists for round 2, its additions from the design
+  reviews 81 and 90 included, is named in this file's notes with the test that shows it;
+  and `change-workflow run pre-commit` reports no failure.
+  End-to-end: no scenario runs operator mode; it is proven here at application integration,
+  as D14 settles, and none is owed. The `automatic`-mode scenarios sections 6a to 6i name
+  cover the default.
+
 ## 7. The charts' seller examples and the operator handbook
 
 Configures operator mode for new self-service storefronts in the charts' seller
 production examples and documents the commands for operators (D1, D10). Touches
-`helm/charts` and `docs/operator-handbook.md`.
+`helm/charts`, `helm/Chart.yaml` and `docs/operator-handbook.md`.
+
+Replanned against the reviewed design: the previewed epoch, removal, and what acceptance
+and resume recheck are part of what an operator is told.
 
 - [ ] 7.1 Set `publication_approval = "operator"` in the `capacity` section of
   `helm/charts/storefront/examples/production-values.yaml` and
@@ -922,15 +1518,26 @@ production examples and documents the commands for operators (D1, D10). Touches
   `helm/charts/storefront/tests/test_render.py` and
   `helm/charts/bare-metal-storefront/tests/test_render.py` that each example renders the
   key into the storefront's configuration and passes the values schema, and with
-  `make -C helm test-render`.
+  `make -C helm test-render`. The examples are packaged with their charts, so
+  `helm/charts/storefront/Chart.yaml` takes its version step and the umbrella's dependency
+  entry with it; the bare-metal chart and the umbrella already have theirs from 4.4.
 - [ ] 7.2 Document previewing and approving publication in `docs/operator-handbook.md`,
   "Administering a storefront from an operator's machine": the mode and its default, the
   preview's awaiting entries, `publish approve` and `publish approvals` for both
-  storefronts, each refusal code and what to do about it, that an approval waits for a
+  storefronts, `--epoch` and why the preview's command is run as printed, each refusal
+  code and reason and what to do about it, `withdrawn_during_approval` and
+  `no_candidate_derived` among them, that an approval waits for a
   stepped cycle or a resume while the loops are held, that a held candidate cannot be
-  approved until its mechanism or registry answers, and that the lifecycle pause is no
-  longer how a new listing is kept private (D10). Verify that every command and flag it
-  names matches `--help` of the commands as implemented, and with
+  approved until its mechanism or registry answers, and that a new listing is kept private
+  by the mode and not by the lifecycle pause (D10). Document beside it what an operator
+  meets in `operator` mode: a seller who removes every settlement choice closes the listing,
+  which returns only on a fresh approval, while input that cannot be read holds it (D4,
+  D8); an open negotiation on a closed listing or a withdrawn or repriced option is
+  refused, and accepted rentals continue (D15); switching the mode on resends each listing
+  whose recorded payload is missing or differs, once (D9); a paused listing whose first
+  publication got no answer may show older terms at a registry until its resume (D7); and
+  an upgrade is rolled back by restoring the backup taken before it. Verify that every
+  command and flag it names matches `--help` of the commands as implemented, and with
   `make check-doc-citations CHANGE=retain-compute-publication-approval`.
 - [ ] 7.3 Verification point: the chart render tests pass (`make -C helm test-render`),
   and `change-workflow run pre-commit` reports no failure.
@@ -946,12 +1553,25 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
 - [ ] 8.1 Before editing, fetch the landing branch and check whether #427 has landed on
   it. If it has, merge the landing branch into this branch. If it has not, stop and ask
   the owner whether to wait for it or to edit the guides as they stand on this branch
-  (D5; 09 F5).
+  (D5; 09 F5). No earlier section merges it. Whichever merge comes first, this one or the
+  change's own merge step, reconciles versions with what the landing branch has published
+  since, though Git reports no conflict: read each package and chart this change bumped at
+  the merge base, on the landing branch and here (`make check-version-bumps`,
+  `make check-release-versions`), and where both moved from one version, bump this change's
+  above the landing branch's, once, with every exact pin, lower bound and subchart entry on
+  it, then `make lock` and `make helm-values-schema`. Known at `813a6d17`: the umbrella
+  chart is 0.10.0, and the bare-metal and VM storefront charts 0.7.0, on both sides with
+  other contents, so each is bumped again; `core/registry` is 0.11.0 there, which only this
+  change's test locks follow; and `arkhai-core-storefront`, `arkhai-core-storefront-client`,
+  `arkhai-kit-resource-pools-contracts`, `arkhai-kit-policy`,
+  `arkhai-kit-negotiation-runtime`, the publication and settlement kits and the storefronts
+  had not moved. The packaging checks and every suite pass on the merged tree.
 - [ ] 8.2 In both quickstarts, set `publication_approval = "operator"` in the storefront
   configuration they write, and replace the recipe that keeps a first or changed listing
   private through the lifecycle pause — pausing every loop, stepping the site-projection
   loop, the dry run, resuming, and pausing again after a restart — with the preview's
-  awaiting entries and `publish approve`, including the restart and recovery section,
+  awaiting entries and the `publish approve` command it prints, `--epoch` included,
+  among them in the restart and recovery section,
   which no longer needs the pause; the lifecycle pause stays described only where it
   holds the loops for another reason (D5, D7). Verify that every command and flag the
   guides name matches `--help` of the commands as implemented, and with
@@ -968,9 +1588,11 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   a comment the change added that describes history rather than the current system,
   returns the change to implementation.
 - [ ] 9.2 Import placement: confirm the imports the change added in `kit/capacity-publication`,
-  `kit/settlement-runtime`, `domains/vms` and `domains/bare_metal` sit at module level; one
-  that should move returns the change to implementation.
-- [ ] 9.3 Documentation compliance: re-check D1–D14 against `openspec/README.md`,
+  `kit/settlement-runtime`, `kit/resource-pools-contracts`, `kit/policy`,
+  `kit/negotiation-runtime`, `core/storefront`, `core/storefront-client`, `domains/vms` and
+  `domains/bare_metal` sit at module level; one that should move returns the change to
+  implementation.
+- [ ] 9.3 Documentation compliance: re-check D1–D15 against `openspec/README.md`,
   "Documentation placement", and `AGENTS.md`, "Documentation placement", and confirm the
   operator handbook, the quickstarts and every document promotion writes describe the
   current state with no wording relative to the change.
@@ -994,7 +1616,7 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
   gathered, its result, and the scenarios that exercise the change's default-mode
   publication (`e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry`,
   `storefront`, `e2e_bare_metal_deal`), noting that operator mode is proven at
-  application integration (sections 2–6). Record every named scenario with its real
+  application integration (sections 2–6 and 6c–6j). Record every named scenario with its real
   result, or as not run and why — `storefront` and `e2e_bare_metal_deal` included, and
   `e2e_bare_metal_publication` as the bare-metal publication scenario that runs — with
   no end-to-end coverage of `operator` mode. No evidence kind required the two unrun
@@ -1006,18 +1628,33 @@ Replaces both quickstarts' pause-based recipe with preview and approve, after #4
     (D1, D2, D3);
   - `openspec/specs/storefront-publication/architecture.md`: a new section "Publication
     approval" (D3, D12: the approval record, epochs, the stored listing as its baseline,
-    the name); "Autonomous publication" (D1's hosted topology, D7's paused-listing
-    refresh, D11's awaiting entries); "Listing identity" (D2's shared definition of a
-    term of sale); "Holding or closing a listing the storefront cannot fully derive" (D4);
-    "Durable seller close" (D8);
+    the name; the previewed epoch an approval names and why it is no part of the digest;
+    and D15: what acceptance and resume recheck, what a proposal matches, and that
+    `automatic` mode rechecks neither); "Autonomous publication" (D1's hosted topology,
+    D7's paused-listing refresh and which paused listings are withheld, D11's awaiting
+    entries); "Registry convergence" (D9: accepted payloads compared through the send's own
+    builder, the send turn and the state lock and their order, records written before a
+    send, and the limit that a registry orders no publications); "Listing identity" (D2's
+    shared definition of a term of sale); "Holding or closing a listing the storefront
+    cannot fully derive" (D4, with what proves a seller removed every settlement choice); "Durable seller close" (D8);
   - `openspec/specs/market-composition/architecture.md`, "Storefront composition kit"
-    (D6);
+    (D6, and D9's locks and judgement as the publication kit's), and "Negotiation runtime
+    composition" (D15: the optional acceptance guard and what it is held around);
+  - `docs/development/DEPLOYMENT_AND_CONFIG.md`, "Migrations at startup": the two kit
+    migrations both compute chains append, in that section's list of the migrations after
+    the v0.3.0 baseline (D3, D7);
+  - `docs/release-handbook.md`, "Compatibility to retire": a row for the retained legacy
+    acceptances and the reading of a `published` record with no payload as an acceptance, at
+    that table's usual term, as `docs/guidance/engineering/retiring-compatibility.md`,
+    "Every path is added with its retirement", requires; a deployment still holding such a
+    record then finds its paused listing withheld until its seller resumes it (D7);
   - `docs/guidance/engineering/configuration.md`, a new section stating that a new key
     defaults to the behaviour the last release shipped (D1's principle);
   - the operator handbook (section 7) and the quickstarts (section 8) as written;
   - `openspec/specs/storefront-publication/spec.md` and
     `openspec/specs/market-composition/spec.md` by the archive's merge of the deltas
-    (D1–D4, D6–D8, D10, D11). Neither capability has an `index.md`, and no capability or
+    (D1–D4, D6–D11, D15), with each specification's "Evidence" naming the suites that
+    prove what they add. Neither capability has an `index.md`, and no capability or
     companion is added, so `openspec/specs/README.md` is unchanged; run
     `make check-spec-index CHANGE=retain-compute-publication-approval`.
 - [ ] 9.10 Guidance placement: read the section added to
