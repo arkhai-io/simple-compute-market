@@ -366,7 +366,8 @@ where it is one of `[Identity.administrators]`; with neither, it refuses before 
 anything, naming the missing administrator identity, acknowledges nothing, and leaves the
 operation in its phase. Only the status read is an administrator's: the acknowledgement is
 still signed by the storefront's principal with the client key's proof, so the storefront's
-authority and the administrator's stay apart.
+authority and the administrator's stay apart. Where there is no usable URL to read it at
+(D18), `verify` likewise refuses before contacting anything and keeps its phase.
 
 The storefront's signed system status gains the connection id it loaded, which is no
 secret. So a replaced connection's keys are revoked only after the storefront is serving on
@@ -541,7 +542,7 @@ blocker as it treats any mechanism's:
 | Cause | Kind | An open listing left with no other option |
 |---|---|---|
 | An authenticated negative, and any ready status that does not yet outrank it | `authority` | Closes as `no_settlement_option` |
-| No `[StorefrontConnection]` section; a document that names another environment; a well-formed signed document no configured directory principal signed; no clock proof source configured | `configuration` | Closes as `no_settlement_option` |
+| No `[StorefrontConnection]` section; a document that names another environment; a well-formed signed document no configured directory principal signed; no clock proof source configured, or one that does not apply to the process's time source or is not the qualified one (D17) | `configuration` | Closes as `no_settlement_option` |
 | No answer, or a generic error or refusal; a status answer that does not verify, an unsigned gateway error and one signed by a principal the document does not list included; a document that cannot be fetched, is served past its validity, or is no signed document at all; no reviewed operating bound of the provider's for the environment (D17); no step yet since start; a ready status past its window or not yet in it; a clock proof that is stale, disrupted or contradicted; an answer outside the contract | `reachability` | Held on its last-published terms, as during an outage of the Payments service |
 
 `reachability` means readiness could not be determined. Under either kind no new paid
@@ -693,8 +694,8 @@ the service origin, verification URI and service principals from it, and ignores
 it does not know. Nothing is taken from a registry. The running storefront reads the same
 section and resolves the service the same way for a `paid` connection's payout status (D6);
 the verifier is the client kit's (D11). The payout probe judges the document's end of
-validity at the latest instant its host's clock proof allows, so a slow clock never keeps an
-expired document in use there.
+validity at the latest instant D17 derives from the process's time reading and the host's
+clock proof, so a slow clock never keeps an expired document in use there.
 
 Rejected: refusing to start for want of a clock proof or a provider bound, which stops
 introductions and the servicing of accepted deals over evidence the configuration does not
@@ -784,7 +785,7 @@ connection, payout status. The payout check reads the running storefront's own j
 from its administrator status (D18): it sends no payout request and reads no clock proof of
 its own, and `ok` says that storefront, loaded with the files named, trusted a ready status
 at the moment of the read. A missing or stale proof is `failed` with its own code, never
-`ok`. The Payments check reads the balance of the payee account
+`ok`, and so is a status read with no usable URL (`input_not_given`, D18), never `not_run`. The Payments check reads the balance of the payee account
 `--account` names, and is `not_run` without it. The Mediation check reads with each
 configured Mediation credential on its own, under its full binding. The endpoint check
 passes only on a health response stating its status and checks. These probes are
@@ -901,9 +902,11 @@ hands its last result to Arkhai payments' readiness as a readiness resource, so
 `kit/arkhai-payments` gains no dependency on the client kit, and reads it in its own
 acceptance hook. The rule of D17 is one function of the client kit, which both readers and
 the status report (D18) call; it takes the host's clock proof through a port the client kit
-defines, the earliest and latest instants, until when they hold, whether the clock was
-disrupted, and the proof's generation (D17), and each composition supplies the qualified
-tool's reader behind it. The retryable
+defines, and the instant from the process's one time source. The port gives evidence and no
+time: the bound on the system clock's distance from UTC, when it was observed and until when
+it holds, whether the clock was disrupted, the proof's generation, its source's identity and
+the time source it applies to (D17). Each composition supplies the qualified tool's reader
+behind it. The retryable
 `payout_not_ready` refusal (D6) is a type of
 `kit/negotiation-runtime`, beside its other refusals, which both storefronts' controllers
 map and the storefront client classifies. The atomic replacement's backup path and mode
@@ -1012,10 +1015,14 @@ a connection reads its configuration as before. A registry older than D3's route
 (D3). A storefront older than this change ignores `[StorefrontConnection]` and its marker,
 so it reports no connection, which keeps `connect verify` from acknowledging `verified`,
 and reports no clock proof in its status, so a `paid` connect against it is refused before
-the start and no paid connection publishes there without the hold (D18). An
-`introductions` connect asks it for no proof.
+the start (D18). An `introductions` connect asks it for no proof.
 
-Decided by the owner, relayed by the coordinator.
+That refusal covers connecting alone. A release without the hold, rolled back to over an
+installed `paid` connection, would sell on the connection's key with no hold, so such a
+rollback passes the gate the Migration Plan states or does not happen.
+
+Decided by the owner, relayed by the coordinator. The rollback gate was settled in the
+triage of review 121 (F2), by the owner's word, relayed by the coordinator.
 
 ### D15 — Test levels and doubles
 
@@ -1037,7 +1044,11 @@ Provisional, for planning and review to confirm:
   naming it, while the storefront's own loading is unchanged, the
   definitive-failure table (a registry 401 and 403 definitive; a Payments 500, 429 and
   wrong-account 403 unknown), the payout blocker's kind and reason for each cause, an
-  `authority` blocker ruling its mechanism out, and D17's rule over a clock-proof double:
+  `authority` blocker ruling its mechanism out, and D17's rule over a clock-proof double
+  and an injected time source: the reading taken once per judgement; a proof observed after
+  the reading, or ending within the second the reading stands for; a source identity or
+  generation that changes between the checks around the reading; a proof for another time
+  source than the process's, and an unqualified one;
   each bound just inside, at and just past `read_at` and `valid_until`, equality at the end
   expired; whole-second readings rounded against trust; an uncertainty and a provider bound
   each moving both ends; a proof absent, past its currency or disrupted; a generation that
@@ -1094,11 +1105,23 @@ Provisional, for planning and review to confirm:
   a `paid` connect refused before the start while its gates or evidence are not in place, and
   with a schedule that can renew nothing, a `check` whose payout proof is missing,
   and `disconnect --connection <id> --apply`; and, with the CLI and the storefront on
-  different hosts, a `paid` connect and `check` judged by the storefront's proof alone: a
-  proof on the CLI's host only, on the storefront's only, no administrator identity, a
+  different hosts, a `paid` connect and `check` judged by the storefront's proof alone: a proof on the CLI's host only, on the storefront's only, a first `paid` connect that
+  succeeds with no prior connection and one from an `introductions` marker, each with only
+  the proof setting and the service origins configured and no issued key; a storefront with
+  no provider bound or another value than the CLI's; a templated `base_url` with and without
+  `--storefront-url` for `connect`, `check` and `connect verify`, nothing sent or started
+  without it and the phase unchanged; no administrator identity, a
   storefront reporting no proof, another principal at the URL, another or a previous
   connection loaded, an input or an installed value differing from the files named, and
   `connect verify` acknowledging `verified` while payouts are held.
+
+**The rollback gate is proven in each domain**, VM and bare metal, across this change's
+release and the release rolled back to, run from that release's published artifacts, before
+any document offers a rollback with installed paid credentials: the effective
+`[Settlement.arkhai_payments].enabled` under every configuration layer; startup on both,
+with and without another mechanism enabled; paid options actually withdrawn at the
+registry; a fresh acceptance and one of a negotiation already in flight both refused on
+both; and a deal accepted before the rollback serviced to its end by the older release.
 
 **The final tree of each round is validated whole**: the pipeline, local and Helm evidence;
 strict OpenSpec validation; every repository check, run with the installed workflow's own
@@ -1139,7 +1162,7 @@ Four rounds, each reviewed before the next. Round 1 is implemented.
      `connect`, the publication hold — the `authority` kind, the `payout-status-probe` loop,
      both its readers — the typed `payout_not_ready` refusal in the runtime, both controllers
      and the storefront client, the storefront's status report and the CLI's reading of it (D18),
-     the payout check, and the paid seller's documents.
+     the payout check, the rollback gate's proof (D15), and the paid seller's documents.
 
 The paid half stays in this change. The split returns to the owner, as a decision of
 theirs, only if round 3 has validated while evidence the paid half depends on (D17's list,
@@ -1167,9 +1190,11 @@ storefront is the party whose safety rests on that window, on clocks that are no
 (`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers
 the difference"), so it trusts a status only on evidence of how far the clocks can differ:
 
-- **The host's clock proof** gives, at each read, the earliest and the latest the true time
-  can be. It covers the clock's uncertainty and its drift since it was last synchronized,
-  states until when it holds, and says when the clock was disrupted.
+- **The host's clock proof** is evidence about one clock, the system clock that the
+  storefront's wall time source reads. It gives no time. It states how far that clock can be
+  from UTC, *U*, drift over its validity included; when it was observed and until when it
+  holds; whether the clock was disrupted; its generation; its source's identity; and which
+  time source it applies to.
 - **The provider's operating bound**, *P*, covers the two instants a status signs. The
   payments service fixes `read_at` and `valid_until` conservatively against UTC at its
   observation, before its first read, and each stands within *P* of UTC as of that
@@ -1183,30 +1208,46 @@ that only on reviewed evidence that incompatible versions fail closed. Without t
 guarantee on the reviewed wire, widening is not permitted until a separately reviewed
 incompatible upgrade. SCM assumes no value and edits no contract of the provider's.
 
-The status is trusted only while both hold, judged afresh by each reader at each read:
+Every instant of the judgement comes from the process's one time source
+(`implementation.md`, "One time source per process"; `injected-time`). Each reader, at each
+read, reads the proof, reads the source once, as `t`, and then reads the proof's source
+identity and generation again; a change in either, an observed clock step among them,
+grants nothing. The proof must apply to the whole interval `t` stands for: observed no later
+than `t`, and holding beyond `t + 1`, the source reading whole seconds. Within it:
 
 ```text
-earliest − P >= read_at          not before every clock within the bounds has reached it
-latest   + P <  valid_until      and never once one of them could have; equality is expired
+earliest = t - U                  latest = t + 1 + U
+
+earliest - P >= read_at           not before every clock within the bounds has reached it
+latest   + P <  valid_until       and never once one of them could have; equality is expired
 ```
 
-A reading held in whole seconds counts as the start of its second in the first line and as
-the end of it in the second. Nothing is clamped, extended, or allowed a leeway, and no value
-stands in for a missing one.
+The observation instant and the proof's end are compared with `t` only as a consistency
+guard on the proof; neither judges a status. Nothing is clamped, extended, or allowed a
+leeway, and no value stands in for a missing one.
 
-With invented figures, a status read at 12:00:00 and valid until 12:01:00, a host 0.2 seconds
-uncertain either way and *P* of 0.5: at 12:00:00.6 by the host's clock it is not yet trusted,
-since 12:00:00.4 less 0.5 is before `read_at`; at 12:00:50.0 it is, 12:00:50.7 being before
-the end; at 12:00:59.3 it has expired.
+With invented figures, a status read at 12:00:00 and valid until 12:01:00, *U* of 0.2 and
+*P* of 0.5: at a reading of 12:00:00 it is not yet trusted, since 11:59:59.8 less 0.5 is
+before `read_at`; at 12:00:01 and at 12:00:58 it is, 12:00:59.7 being before the end; at
+12:00:59 it has expired.
+
+**Real and injected time are never mixed.** A proof applies only to the time source it was
+made about, and the host's tool observes the system clock, so under injected time no proof a
+production setting can name applies. A test composes its own evidence for its injected
+source through the port; no setting selects test evidence. A proof that does not apply to
+the process's source, or comes from a source that is not the qualified one, grants no paid
+trust, as a `configuration` cause with a reason of its own. It refuses no startup and no
+time source: introductions publish and accepted deals are serviced.
 
 **Freshness is strict.** The host's proof is read at the moment of each judgement, and one
 past the instant it holds until is no proof. A disruption can come and go between two
 reads, so the proof also carries a generation: the qualified source, or the observer
 qualified with it, changes it across every lapse, disruption and restart, never repeating
 one, and keeps it across a routine refresh of unbroken validity. A probe step records the
-generation when it begins, keeps its answer only if the generation is unchanged, and every
-later judgement compares it again. A status read under another generation is not trusted
-until a fresh step reads one. SCM does not approximate the generation by polling the proof.
+source identity and generation when it begins, keeps its answer only if both are unchanged,
+and every later judgement compares them again. A status read under another generation is not
+trusted until a fresh step reads one. SCM does not approximate the generation by polling the
+proof.
 
 **A status can contradict the bounds, never establish them.** A `read_at` later than the
 latest instant plus *P* is possible under no true time: trust ends in that status and in
@@ -1241,15 +1282,20 @@ a wire field of SCM's asking, and a change of the bound is a new reviewed public
 contract that cannot give one of them returns this decision to design.
 
 **Qualifying the host's proof.** The qualification depends on none of the provider's evidence
-and precedes every line of code that reads a proof. It shows, for one named version of an
+and precedes every line of code that reads a proof. It shows, for one named source version of an
 existing tool, read from the storefront's own container under Compose and Kubernetes: that
-its bound covers uncertainty and drift; that it states its own currency; that a clock step, a
+its bound is about the system clock the storefront's process reads there, and covers
+uncertainty and drift; that its identity and generation can be read on both sides of a
+reading of that clock; that it states its own currency; that a clock step, a
 stopped daemon, a suspended host and a restarted one each read as no proof; that the
 generation changes for each of these, for a disruption and recovery no ordinary reader saw
 and for a restart of the observer, and not for a routine refresh; what independent
 evidence its time source is held to; what the host must run and the container must mount; and
 what it does on a host lacking what it needs. Its findings are recorded in this design and
-reviewed before the paid work is planned further. Where no tool qualifies on both, the
+reviewed before the paid work is planned further. The record names the exact environment,
+the tool's source version, each experiment and what was observed, so that another operator
+of the tool can rest on it without repeating them: the connection service's reviewed account
+(item 4) may cite it, and must still show for itself that its conditions are equivalent. Where no tool qualifies on both, the
 decision returns to design; none is written here in its place without that.
 
 A paid seller's storefront host must therefore supply a current clock proof, which the seller documents
@@ -1257,8 +1303,8 @@ state as a requirement of a paid connection, and of nothing else.
 
 **What the bounds leave.** Renewing without a gap needs the interval, the step's budget, the
 status's age when read, and four times the two uncertainties together to fit in the 60
-seconds. With the defaults that leaves 20 seconds for the age and four times the sum of *P* and the
-host's uncertainty. This is arithmetic on the schedule, not evidence of any clock; bounds too
+seconds. With the defaults that leaves 20 seconds for the age, four times the sum of *P* and the
+host's uncertainty, and at most two seconds lost to the whole-second reading. This is arithmetic on the schedule, not evidence of any clock; bounds too
 wide for it pause new paid work between steps and never widen the window.
 
 Rejected:
@@ -1279,6 +1325,10 @@ Rejected:
 - **A connection-service clock bound and a signing-time comparison**, a number no evidence
   item supplies, for a check the signed `read_at` already makes without it.
 - **Trusting a status under any currently valid proof**, which lets one survive a lapse.
+- **A proof that gives the true time's earliest and latest instants**, a second business
+  clock beside the process's source, which under injected time mixes real and injected
+  instants in one judgement; cross-checking it against the source still leaves it deciding
+  the window; and an exception to the one-source rule would contradict `injected-time`.
 - **Polling the proof to count its changes**, which misses what falls between two polls.
 - **Carrying *P* in the signed seller-services document**, a provider field signed by the
   directory rather than by the service whose promise it is; or **accepting a stale vendored
@@ -1291,7 +1341,10 @@ proof, both ends of the window, the strict freshness, `read_at` with no stand-in
 qualification before dependent work, by the owner's word on the coordinator's decisions. The
 bound over the two signed endpoints and its never widening (F5), the contradiction test
 without the signing time (F4) and the proof generation (F3) were settled in the triage of
-review 110, each by the owner's word, relayed by the coordinator.
+review 110, each by the owner's word, relayed by the coordinator. The proof as evidence
+about the one time source, its interval and its binding to that source, replacing a proof
+that gave instants, was settled in the triage of review 121, by the owner's word, relayed by
+the coordinator.
 
 ### D18 — The running storefront judges its clock proof; the CLI reads its status
 
@@ -1299,20 +1352,33 @@ The host that sells is the storefront's, which for a chart seller is not the CLI
 proof is judged there alone, and the CLI reads the answer from the storefront's signed
 system status, under the administrator identity D2's `verify` already uses.
 
-A storefront with a proof source configured reports, to the administrator role only: its
-proof's state, current, stale, disrupted or missing, judged at the read; and, for a `paid`
-connection, the payout judgement by D17's rule at the read, with its cause, beside the
-connection id and the public inputs it judged: environment, service document, Payments
-origin and the payee the held status names. No key, credential or digest is in it. A
-`service`-role reader, `/health` and a buyer see none of it. Judging it reads the held
-probe result and the proof: no record, network call or write is added, and no new role or
-authority.
+A storefront with a proof source configured reports, to the administrator role only and
+with or without a connection: its proof's state, current, stale, disrupted, missing or
+inapplicable to its time source, judged at the read; its configured environment, service
+document and Payments origin; and whether its own vendored provider contract holds an
+operating bound for that environment, with the value. For a `paid` connection it adds the
+payout judgement by D17's rule at the read, with its cause, the connection id and the payee
+the held status names. No key, credential or digest is in it. A `service`-role reader,
+`/health` and a buyer see none of it. Judging it reads the held probe result, the proof and
+the time source: no record, network call or write is added, and no new role or authority.
 
-- **Paid `connect`** reads it before starting, at `--storefront-url`, else `base_url`,
-  signed by the configured `[Identity.principal]`. It refuses unless the proof is current
-  and the reported environment, service document and Payments origin are those of
-  `--config`. No administrator identity, no answer, another principal, no proof source and
-  a storefront reporting no proof each refuse it.
+Only a build that enforces both the publication hold and the acceptance gate sends the
+report, so its presence says the storefront holds both (D6's "ship together").
+
+- **Where it is read.** Every status read, paid `connect`'s, `check`'s payout and `connect
+  verify`'s, goes to `--storefront-url`, else `base_url`, and accepts only an answer the
+  configured `[Identity.principal]` signed for that request. A `base_url` whose
+  `{ZEROTIER_IP}` template is unfilled, with no `--storefront-url`, is no usable URL: nothing
+  is sent and no program is started. `connect` refuses before the start; `check` reports
+  `payout` `failed` `input_not_given`; `verify` refuses before contacting anything,
+  acknowledges nothing and keeps its phase. Each names `--storefront-url`.
+- **Paid `connect`** reads it before starting. It refuses unless the proof is current, the
+  reported environment, service document and Payments origin are those of `--config`, and
+  both the storefront and the CLI hold an operating bound for the environment, of one value.
+  No administrator identity, no answer, another principal, no proof source and a storefront
+  reporting no proof each refuse it. A first paid connection, from no marker or from
+  `introductions`, needs only the proof source and the service origins configured, and no
+  key a connection issues.
 - **`check`'s `payout`** is `ok` only when the status names the connection the marker in
   `--secrets-file` names, every value the marker owns still matches its digest there, the
   reported inputs are those of the files named, the payee is `--account` where given, and
@@ -1341,6 +1407,9 @@ Rejected:
   cluster**, against D1's run over the seller's own files.
 
 Decided in the triage of review 110 (F2), by the owner's word, relayed by the coordinator.
+The report before a connection, with the storefront's bound (F1), and the rule for a status
+read with no usable URL (F3) were settled in the triage of review 121, each by the owner's
+word, relayed by the coordinator.
 
 ## Questions a design answers
 
@@ -1372,6 +1441,9 @@ Decided in the triage of review 110 (F2), by the owner's word, relayed by the co
   about an interval later.
 - A `paid` connect needs a running storefront with an administrator named (D18), and two
   deployments with one principal and identical inputs cannot be told apart.
+- A storefront with an installed paid connection may be unable to roll back: where the gate
+  of the Migration Plan fails or is unproven, as where the older release does not start with
+  no other mechanism enabled, the rollback is blocked.
 - A restart forgets a remembered negative status (D6), so the first status read after it
   is judged by its window alone.
 - A self-hosted seller needs a clock proof on the host to sell for payment through a
@@ -1388,9 +1460,29 @@ Decided in the triage of review 110 (F2), by the owner's word, relayed by the co
 
 ## Migration Plan
 
-None: every form is new (D14). Rollback is the previous release, which ignores
-`[StorefrontConnection]`, serves no write-key check, and keeps using whatever keys the
-overlay holds.
+No data or wire migration: every form is new (D14). Rollback is the previous release, which
+ignores `[StorefrontConnection]`, serves no write-key check, and keeps using whatever keys
+the overlay holds. A storefront with no installed `paid` connection rolls back as it is.
+
+A release without the hold would sell on an installed `paid` connection's key with no hold,
+so a rollback over one is gated. The operator, on the current release:
+
+1. sets `enabled = false` in `[Settlement.arkhai_payments]`, keeping the keys, the
+   `[StorefrontConnection]` section and the marker, and does not disconnect while an
+   accepted obligation needs them;
+2. checks the setting each release will resolve, over every configuration layer and the
+   environment, and that each starts on it, where no other mechanism is enabled too;
+3. restarts, and confirms that the paid options are withdrawn at every registry and that a
+   fresh acceptance and one of a negotiation in flight are both refused;
+4. rolls back, confirms the same again, and that the older release services the accepted
+   paid deals.
+
+The sequence is offered only once D15's proof of it passes in each domain. Where any step
+fails or is unproven, the rollback with installed paid credentials is blocked and the
+question returns to design. No document tells a seller to enable Arkhai payments again on a
+release without the hold. Nothing is rolled back by this change.
+
+Settled in the triage of review 121 (F2), by the owner's word, relayed by the coordinator.
 
 ## Open Questions
 

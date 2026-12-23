@@ -247,8 +247,8 @@ a `paid` connect MUST be refused before it starts, naming the missing entry; an
 A `paid` connect MUST also be refused before it starts, naming what is missing, where the
 running storefront it connects does not report that it holds paid publication and paid
 acceptance on payout readiness with a current clock proof, as "A paid connection is judged on
-the running storefront's report" requires, where the provider publishes no operating bound
-for the configured environment, and where the configured payout probe interval plus its step
+the running storefront's report" requires, where the CLI or the running storefront has no operating
+bound of the provider's for the configured environment or their values differ, and where the configured payout probe interval plus its step
 budget is 60 seconds or more. None of these MUST keep an `introductions` connect from going
 ahead.
 
@@ -282,7 +282,9 @@ system status reports the connection it loaded as this connection and every cred
 check passes, and MUST NOT make either acknowledgement depend on payout readiness. It MUST read that status through the administrator client, signed as
 `[Administrator.credential]` where the configuration names one, otherwise as the storefront
 where it is one of `[Identity.administrators]`; with neither, it MUST refuse before
-contacting anything, naming the missing administrator identity, and acknowledge nothing.
+contacting anything, naming the missing administrator identity, and acknowledge nothing. With
+no usable URL to read it at, as "A paid connection is judged on the running storefront's
+report" defines one, it MUST likewise refuse, naming `--storefront-url`, and keep its phase.
 A check's failure MUST be definitive only when its authority attributes the refusal to the
 credential itself: the registry write-key check's authenticated 401 `key_refused` or 403
 `key_not_write_scoped`, or the Payments or Mediation
@@ -436,8 +438,8 @@ credential on its own, under its full binding, and fail when any is refused, nam
 authority by its public binding fields. The payout check MUST read the running storefront's report,
 as "A paid connection is judged on the running storefront's report" requires, MUST send no
 payout status request and read no clock proof of its own, and MUST pass only where that
-storefront trusts a ready status at the moment of the read; a missing, stale or disrupted
-proof, or a missing operating bound, MUST be `failed` with a code of its own, never `ok`. The endpoint check MUST pass only on a health
+storefront trusts a ready status at the moment of the read; a missing, stale, disrupted or
+inapplicable proof, or a missing operating bound, MUST be `failed` with a code of its own, never `ok`. The endpoint check MUST pass only on a health
 response that states its status and checks. Run without `--report`, `check` MUST write
 nothing of its own anywhere. With `--report`, for a connected
 storefront, it MUST then send its result as `arkhai.storefront-connection-checks.v1` to the
@@ -538,24 +540,49 @@ any of those credentials and no key in the output.
 ### Requirement: A paid connection is judged on the running storefront's report
 
 A storefront with a configured source of its host's clock proof MUST report in its signed
-system status, to the administrator role alone, the proof's state as current, stale,
-disrupted or missing, judged when the status is read, whether or not it has a connection. For
-a `paid` connection it MUST also report its payout judgement and cause at that read, with the
-environment, the service document, the Payments origin and the status's payee it judged
-under. The report MUST hold no key, credential or digest, MUST NOT be given to the `service`
-role, on the health route or to a buyer, and producing it MUST add no record, network call or
-write.
+system status, to the administrator role alone and with or without a connection: the proof's
+state as current, stale, disrupted, missing or inapplicable to its time source, judged when
+the status is read; its configured environment, service document and Payments origin; and
+whether its own provider contract holds an operating bound for that environment, with the
+value. For a `paid` connection it MUST also report its payout judgement and cause at that
+read, the connection id and the status's payee. Only a build that enforces both the paid
+publication hold and the paid acceptance gate MUST send the report. It MUST hold no key,
+credential or digest, MUST NOT be given to the `service` role, on the health route or to a
+buyer, and producing it MUST add no record, network call or write.
 
-A seller CLI MUST read it through the administrator client, signed as `connect verify` signs
-its status read, at `--storefront-url` or else the configured `base_url`, accepting only an
-answer signed by the configured `[Identity.principal]`. A `paid` `connect` MUST refuse
-unless the proof is current and the reported environment, service document and Payments origin
-equal those of `--config`. The payout check MUST pass only where the status names the
-connection the `--secrets-file` marker names, every value the marker owns matches its digest
-there, the reported inputs equal those of the files named, the payee equals `--account` where
-given, and the storefront judges a ready status trusted. No administrator identity, no
-answer, another principal, or a status with no report MUST refuse the connect and fail the
-check.
+A seller CLI MUST read the status, for this report and for `connect verify`, at
+`--storefront-url` or else the configured `base_url`, through the administrator client,
+accepting only an answer the configured `[Identity.principal]` signed for that request. Where
+`base_url` holds an unfilled `{ZEROTIER_IP}` template and no `--storefront-url` is given,
+there is no usable URL: the CLI MUST send nothing and start no program, and MUST name
+`--storefront-url`; a `paid` `connect` MUST refuse before the start, the payout check MUST be
+`failed` with `input_not_given`, never `not_run`, and `connect verify` MUST refuse before
+contacting anything, acknowledge nothing and keep its phase.
+
+A `paid` `connect` MUST refuse unless the proof is current, the reported environment, service
+document and Payments origin equal those of `--config`, and the storefront and the CLI each
+hold an operating bound for the environment, of one value. A first paid connection, from no
+marker or an `introductions` one, MUST need no key a connection issues. The payout check MUST
+pass only where the status names the connection the `--secrets-file` marker names, every
+value the marker owns matches its digest there, the reported inputs equal those of the files
+named, the payee equals `--account` where given, and the storefront judges a ready status
+trusted. No administrator identity, no answer, another principal, or a status with no report
+MUST refuse the connect and fail the check.
+
+#### Scenario: A first paid connection
+
+- **WHEN** a storefront with no connection, or an `introductions` one, has a current proof, a bound and the service origins configured, and the seller runs a `paid` `connect`
+- **THEN** the report matches and the connection starts
+
+#### Scenario: The bounds differ
+
+- **WHEN** the running storefront reports no operating bound for the environment, or another value than the CLI's
+- **THEN** a `paid` connect is refused before it starts
+
+#### Scenario: No usable status URL
+
+- **WHEN** `base_url` holds `{ZEROTIER_IP}` and `--storefront-url` is not given
+- **THEN** a `paid` `connect` and `connect verify` refuse and `payout` is `failed` `input_not_given`, each naming `--storefront-url`, with nothing sent or started
 
 #### Scenario: The CLI's host and the storefront's differ
 

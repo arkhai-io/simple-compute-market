@@ -44,8 +44,9 @@ a secret through a browser, ticket or prompt.
   configuration blocker does; contact offers and other mechanisms publish independently, and
   deals already accepted are serviced as before (D6).
 - A payout status is trusted only inside the 60-second window the payments service signed,
-  judged at every read under two proven bounds, the storefront host's current clock proof,
-  with a generation that changes across every lapse, and the provider's published bound on
+  judged at every read of the process's one time source under two proven bounds, the storefront
+  host's current clock proof, evidence about that source's system clock that gives no time of
+  its own, with a generation that changes across every lapse, and the provider's published bound on
   the two signed instants, never widened within a compatible contract; without either, new
   paid work is held and the operator is told which is missing. A paid seller's storefront
   host must therefore supply a clock proof, from a tool qualified under Compose and
@@ -104,6 +105,9 @@ a secret through a browser, ticket or prompt.
 - Confirm readiness for contact and paid setup without a write but the `check --report` report, a registry write key verified
   without a write, and that no charge or publication follows from connecting.
 - Preserve manual setup and every manually owned value.
+- Before any rollback with an installed paid connection is offered, prove in each domain
+  that disabling Arkhai payments for new work withdraws and refuses it on both releases while
+  accepted deals are still serviced; unproven, the rollback is blocked (Migration Plan).
 
 ## Dependencies
 
@@ -152,7 +156,8 @@ proposal.
   host's clock proof readable from the storefront's container, under Compose and the charts
   (D17).
 - Status: each storefront's signed system status gains, for administrators alone, the clock
-  proof's state and the payout judgement with its public inputs (D18).
+  proof's state, its public inputs and provider bound, before any connection too, and the
+  payout judgement (D18).
 - Configuration: a new public `[StorefrontConnection]` section, with the payout probe's
   interval and step budget and, once a tool is qualified, where the host's clock proof is; no
   secret setting changes shape.
@@ -210,8 +215,8 @@ Provisional destinations, for planning and review to confirm:
   kit areas and the `seller-connection` companion.
 - D12: manual values preserved, to the `seller-connection` specification.
 - D13: connecting never publishes, to the `seller-connection` specification.
-- D14: no permanent destination — compatibility against the last release is this change's
-  reasoning.
+- D14: compatibility against the last release is this change's reasoning; the rollback gate
+  and its operator sequence, to the operator handbook and the paid seller's quickstarts.
 - D15: the connection lane's doubles, to `docs/development/TESTING.md`.
 - D16: no permanent destination — the implementation cadence is temporary sequencing.
 - D18: the storefront's report and the CLI's reading of it, to the `seller-connection`

@@ -38,8 +38,9 @@ mode, and states a `read_at` no earlier than its own.
 The blocker MUST state its kind from its cause: `authority` for an authenticated negative and
 for a ready status that does not yet outrank it; `configuration` for a missing
 `[StorefrontConnection]` section, a document that names another environment, a well-formed
-signed document no configured directory principal signed, or no configured source of the
-host's clock proof; `reachability` for every other cause, among them no answer, a generic
+signed document no configured directory principal signed, no configured source of the
+host's clock proof, or one that does not apply to the process's time source or is not the
+qualified source; `reachability` for every other cause, among them no answer, a generic
 error, a status answer that does not verify, an unsigned gateway error and one signed by a
 principal the document does not list included, a document that cannot be fetched, is served
 past its validity or is no signed document, no published operating bound of the provider's
@@ -153,15 +154,27 @@ installed marker without a connection id or with an unknown case MUST be refused
 ### Requirement: A payout status is trusted only inside its window under proven clock bounds
 
 A connected paid storefront MUST trust a signed ready payout status only while two bounds are
-proven: its host's current clock proof, which gives the earliest and the latest the true time
-can be, its uncertainty and drift included, states until when it holds, reports a disrupted
-clock, and carries a generation; and the operating bound the payments service publishes with
-its reviewed contract for the environment, within which each of a status's `read_at` and
-`valid_until` stands of UTC as fixed at the issuer's observation, without reliance on how the
-issuer's clock runs afterwards. The status MUST be trusted only while the earliest instant
-less the operating bound is at or after its `read_at`, and the latest instant plus the
-operating bound is before its `valid_until`; equality at `valid_until` MUST be expired. A
-reading held in whole seconds MUST be rounded against trust at each end.
+proven: its host's current clock proof, and the operating bound the payments service
+publishes with its reviewed contract for the environment, within which each of a status's
+`read_at` and `valid_until` stands of UTC as fixed at the issuer's observation, without
+reliance on how the issuer's clock runs afterwards.
+
+The clock proof MUST be evidence about the system clock the process's wall time source
+reads, and MUST give no time: its bound on that clock's distance from UTC, drift included;
+when it was observed and until when it holds; whether the clock was disrupted; its
+generation; its source's identity; and the time source it applies to. Every instant of the
+judgement MUST come from the process's one time source. Each judgement MUST read the proof,
+read the source once, as `t`, and read the proof's source identity and generation again,
+trusting nothing where either changed. The proof MUST have been observed no later than `t`
+and hold beyond `t + 1`. The earliest instant MUST be `t` less the proof's bound and the
+latest `t + 1` plus it. The status MUST be trusted only while the earliest instant less the
+operating bound is at or after its `read_at`, and the latest instant plus the operating bound
+is before its `valid_until`; equality at `valid_until` MUST be expired.
+
+A proof MUST NOT be applied to a time source it was not made about: under injected time no
+proof a production setting can name MUST apply, and no setting MUST select test evidence. A
+proof that does not apply, or is not from the qualified source, MUST grant no paid trust and
+MUST NOT refuse startup or the time source.
 
 The storefront MUST rely on the operating bound only under a reviewed publication that never
 widens it within a compatible contract: a wider bound arrives only in an incompatible version
@@ -170,9 +183,9 @@ versions fail closed, and without that evidence no widening is permitted.
 
 The proof's generation MUST change across every lapse, disruption and restart of the proof's
 source or of its qualified observer, never repeating one, and MUST NOT change on a routine
-refresh of unbroken validity. A probe step MUST record it when it begins and MUST NOT keep an
-answer as trusted when it has changed by the time the answer is judged; every later judgement
-MUST compare it again. The storefront MUST NOT approximate it by polling the proof.
+refresh of unbroken validity. A probe step MUST record it and the source's identity when it
+begins and MUST NOT keep an answer as trusted when either has changed by the time the answer
+is judged; every later judgement MUST compare them again. The storefront MUST NOT approximate it by polling the proof.
 
 Readiness and acceptance MUST each make that judgement at the moment they read, from a clock
 proof read then, with no call to any service. Where either bound is absent, where the proof
@@ -199,18 +212,33 @@ margin.
 
 #### Scenario: A status inside its window
 
-- **WHEN** a status read at 12:00:00 and valid until 12:01:00 is judged while the host's proof gives 12:00:49.8 to 12:00:50.2 and the operating bound is 0.5 seconds
+- **WHEN** a status read at 12:00:00 and valid until 12:01:00 is judged at a reading of 12:00:58, the proof's bound being 0.2 seconds and the operating bound 0.5
 - **THEN** it is trusted
 
 #### Scenario: Equality at the end
 
-- **WHEN** the same status is judged while the proof gives 12:00:59.1 to 12:00:59.5
+- **WHEN** the same status is judged at a reading of 12:00:59
 - **THEN** it is expired
 
 #### Scenario: Before the window opens
 
-- **WHEN** the same status is judged while the proof gives 12:00:00.4 to 12:00:00.8
-- **THEN** it is not yet trusted, and it is once the earliest instant reaches 12:00:00.5
+- **WHEN** the same status is judged at a reading of 12:00:00
+- **THEN** it is not yet trusted, and it is at a reading of 12:00:01
+
+#### Scenario: A step during a judgement
+
+- **WHEN** the proof's generation or source identity differs between the reads around the time reading
+- **THEN** nothing is trusted
+
+#### Scenario: A proof that ends within the reading
+
+- **WHEN** the source reads `t` and the proof holds only to some instant no later than `t + 1`
+- **THEN** no status is trusted
+
+#### Scenario: A host proof under injected time
+
+- **WHEN** a storefront on injected time is configured with the host's clock proof source
+- **THEN** it starts, its introductions publish, and Arkhai payments is unready with a configuration blocker naming the time source
 
 #### Scenario: A slow answer
 
@@ -249,12 +277,12 @@ margin.
 
 #### Scenario: A status dated in the future
 
-- **WHEN** a verified answer states a `read_at` of 12:00:00 while the proof gives 11:59:59.0 to 11:59:59.2 and the operating bound is 0.5 seconds
+- **WHEN** a verified answer states a `read_at` of 12:00:00 and is judged at a reading of 11:59:57, the proof's bound being 0.2 seconds and the operating bound 0.5
 - **THEN** it is refused as contradicting the clock evidence, and no earlier status stays trusted
 
 #### Scenario: A window not yet open is no contradiction
 
-- **WHEN** the same status is judged while the proof gives 12:00:00.4 to 12:00:00.8
+- **WHEN** the same status is judged at a reading of 12:00:00
 - **THEN** it grants nothing, and an earlier coherent ready status still counts within its own window
 
 #### Scenario: A status with no read instant
