@@ -16,11 +16,13 @@ the provider publishes them:
 
 - the payee creates a quote for the mandate's pre-fee terms `{from, to, parts, deal, nonce,
   expires}` with the attested acceptance `{at, termSeconds}`, where `expires == at + termSeconds`
-  and `at <= now < expires`; an identical request returns the stored quote, and a deal has one
-  quote;
+  and `at <= now < expires`, naming the buyer's signing key; an identical request returns the stored
+  quote, a payee has one quote for a deal, and a quote reserves nothing (D26, D27);
 - the quote is signed with the receipt key under its own protocol tag, so the receipt trust pins
   SCM already configures verify it;
-- the payer adopts it by naming it in its approval, under an `Idempotency-Key`; a quote-less
+- the payer adopts it by naming it in its approval, under an `Idempotency-Key`, with a statement
+  signed by the key the quote names, without which the approval is refused before anything is held
+  (D24); a quote-less
   approval is admitted at the current rate only while the provider's legacy admission is on;
 - payer and payee read a quote by its terms hash, with an `active` or `expired` status;
 - the payee may state the fee it expects in the request. A first issuance at another rate is refused
@@ -36,10 +38,10 @@ the provider publishes them:
   `approval_timeout`, distinct from a pending answer and from a lost one. The provider voids that
   operation, whose key gives the same answer from then on, and may admit the same request under
   another key;
-- a transaction has at most one approval in effect, at one ledger reference, however many keys name
-  it. An approval that took effect late is found by the payer's transaction read, and another key
-  for it is answered `deal_already_approved`. What a voided operation left behind may make the next
-  one time out too;
+- a payer, payee and deal have at most one approval in effect (D27), and so has a transaction, at one
+  ledger reference, however many keys name it. An approval that took effect late is found by the
+  payer's transaction read, and another key for it is answered `deal_already_approved`. What a
+  voided operation left behind may make the next one time out too;
 - the provider admits no approval term (`termSeconds`) above its limit, seven days unless it says
   otherwise.
 
@@ -64,6 +66,11 @@ Facts of the current code the design rests on:
   (`client.py`) strips the key's `approve-` prefix, and core's loader refuses a second, different
   recorded request for one negotiation (`core_buyer`'s `deal_helpers.py`). No release carries
   either: marketplace 0.5.0's buyers record no request.
+- **Every buyer holds its marketplace signer where it approves**, and refuses an Agreement whose
+  `buyer` is another principal, but `PaymentApproval` (`buyer.py`) is handed no signer. A resume
+  recovers the signer of the principal its run recorded.
+- **A seller delivers on the verified receipt alone.** Payment reconciliation advances a deal whose
+  buyer has not committed it, and a receipt carries no buyer signature.
 - **An approval term has no upper bound.** `PaymentsOptionParams` (`mandates.py`) defaults it to
   `P7D` and refuses only one that is not positive.
 
@@ -92,6 +99,8 @@ The owner's product decisions for the fee, which this design applies:
   quote or becomes a second charge. Only the provider's own word that the operation is void admits
   one successor to it.
 - Both parties retain the signed quote that governed their checkout.
+- No quoted checkout is approved without its own buyer's signature, and no unrelated account can
+  block one.
 - The once-required `fee_bps` leaves every consumer's configuration through a stated retirement.
 - A role may deliberately state its fee: checked against a provider that quotes, and used with an
   independent provider that issues none, whose buyers see it before they approve.
@@ -106,6 +115,7 @@ The owner's product decisions for the fee, which this design applies:
 - A seller's private view of its fee and proceeds, which no SCM surface presents beyond the payments
   check's advisory schedule (D15).
 - Granting `fees:read` to any credential.
+- Submitting an approval for a payer that does not send it itself (D25).
 - Resuming an interrupted bare-metal approval, which the bare-metal buyer does not do today.
 
 ## Decisions
@@ -116,15 +126,17 @@ The runtime awaits a mechanism preparation step after `_fix_acceptance_time` and
 `build_artifacts`. For `arkhai.payments.v1` the payments stage, in that step:
 
 1. derives the pre-fee terms from the accepted Agreement;
-2. creates the quote as the payee, naming the role's explicit fee as the expected fee when it states
-   one (D17), repeating the identical request as "The repeat is paced and bounded" below gives — an
-   identical request returns the stored quote, so the repeat is the same request;
+2. creates the quote as the payee, naming the Agreement's buyer key (D26), and the role's explicit
+   fee as the expected fee when it states one (D17), repeating the identical request as "The repeat
+   is paced and bounded" below gives — an identical request returns the stored quote, so the repeat
+   is the same request;
 3. derives the mandate with the quote's fee and verifies the quote through D8's one verifier: the
    signature and issuer against the receipt trust pins at its `issuedAt`, its `livemode` against the
    configured mode, its terms hash, its fee as the mandate's, its signed `transaction` as the
-   derived mandate's transaction ID, and its attested `at`, `termSeconds` and `expires` against its
-   own derivation, the storefront checking that it is the terms' payee and, when it states an
-   explicit fee, that the quote's fee equals it (D17);
+   derived mandate's transaction ID, the buyer key it names as the Agreement's (D26), and its
+   attested `at`, `termSeconds` and `expires` against its own derivation, the storefront checking
+   that it is the terms' payee and, when it states an explicit fee, that the quote's fee equals it
+   (D17);
 4. records the verified quote (D5), and hands the fully bound quote and mandate to
    `build_artifacts`.
 
@@ -233,9 +245,10 @@ buyer of a provider issuing no quotes.
 
 - **An `active` quote** is adopted only when it verifies through D8's one verifier: signature and
   issuer at `issuedAt` against the receipt trust pins, `livemode`, the terms hash and
-  `transaction` against the buyer's own derivation, the fee as the mandate's, and the attested
-  `at`, `termSeconds` and `expires` against the Agreement, the buyer checking that it is the
-  terms' payer. The buyer then approves naming the quote.
+  `transaction` against the buyer's own derivation, the fee as the mandate's, the buyer key it names
+  as the Agreement's (D26), and the attested `at`, `termSeconds` and `expires` against the
+  Agreement, the buyer checking that it is the terms' payer. The buyer then approves naming the
+  quote, with its signed statement (D24).
 - **An exact `404 quote_not_found`** means the seller's storefront issued none: an older
   storefront. The buyer approves without a quote, and Payments decides at its own current rate,
   only while Payments' legacy admission admits it; once it refuses `fee_quote_required`, the buyer
@@ -261,25 +274,26 @@ before Payments requires quotes, defeating the side-by-side transition); keeping
 Every approval, quoted or quote-less, carries `Idempotency-Key: approve-<transaction_id>`, following
 the client's `reverse-<transaction_id>` precedent (`client.py`), so no crash can mint a second key.
 The one other key an approval may ever have is its successor's, under D20's conditions alone.
-The key alone does not fix the request: the approval's body — the mandate, the quote reference and,
-by the buyer's `attach_agreement` policy at the time, the Agreement — is the request the key names.
-SCM requires the provider to bind the payer, the transaction id and the quote reference to the key,
-and re-sends the exact body, so recovery rests on no provider's view of what else may differ. Nor
-does the key identify where it was sent: a key is known only
-to the Payments service that received it. So before its first send the buyer records the exact
-approval request, the body as it will be sent, with the authority it is prepared for — the
+The key alone does not fix the request: the approval's body — the mandate, the quote reference with
+the buyer's signed statement (D24) and, by the buyer's `attach_agreement` policy at the time, the
+Agreement — is the request the key names. SCM requires the provider to bind the payer, the
+transaction id and the quote reference to the key, and re-sends the exact body, so recovery rests on
+no provider's view of what else may differ. Nor does the key identify where it was sent: a key is
+known only to the Payments service that received it. So before its first send the buyer records the
+exact approval request, the body as it will be sent, with the authority it is prepared for — the
 configured service origin, service identity and mode — in D5's run-log event; recording it marks
 that a send may have happened.
 
 **One prepared request, one sending path.** `kit/arkhai-payments`' client gains two operations.
 `prepare(mandate, agreement)` checks the Agreement's hash against the mandate, as approving does
-today, and returns an immutable prepared request: which attempt it is (D20), its mandate's
-transaction ID, the operation key, the exact encoded body, and the authority. The transaction ID is
-the body's mandate's and is never read out of a key. `send_prepared(prepared)` sends exactly that
-body under its key, and refuses before sending when the client's authority is not the prepared
-request's. `PaymentApproval` prepares, logs the prepared request, then sends it; a retry and a
-resume send the recorded prepared request through `send_prepared`, never rebuilding it. The logged
-bytes are the sent bytes because there is no other path that sends an approval.
+today, signs D24's statement with the buyer's signer when the approval names a quote, and returns an
+immutable prepared request: which attempt it is (D20), its mandate's transaction ID, the operation
+key, the exact encoded body, and the authority. The transaction ID is the body's mandate's and is
+never read out of a key. `send_prepared(prepared)` sends exactly that body under its key, and
+refuses before sending when the client's authority is not the prepared request's. `PaymentApproval`
+prepares, logs the prepared request, then sends it; a retry and a resume send the recorded prepared
+request through `send_prepared`, never rebuilding it. The logged bytes are the sent bytes because
+there is no other path that sends an approval.
 
 - **A retry** within the run re-sends that recorded request under the same key.
 - **A resume** that finds a recorded request, and no successor to it (D20), re-sends exactly those
@@ -452,12 +466,13 @@ index. Settled on design review 60 F5, by the owner, relayed by the coordinator 
 157). A Python `verify_fee_quote` mirrors the published verifier — signature and bindings only, no
 clock — and is tested against the published vectors. It is the one verifier both parties use (D1,
 D3): it checks the signature and issuer, the mode, the terms, the fee, the transaction against the
-derived mandate and the attested acceptance, and returns a typed, fully bound quote that its caller
-acts on, or a stated failure; each caller adds only its own role's account check. Before the
-contract is published, round 1's provisional port returns the same typed result. The kit's fixture
-authority and the payments-lane double gain quote creation with its expected fee and conflict, the
-quote read, the limit read (D21) and keyed quoted approval, refuse an attested instant their clock
-has not reached, and `check-generated` and `check-vectors` cover them. Every
+derived mandate, the buyer key against the Agreement's (D26) and the attested acceptance, and
+returns a typed, fully bound quote that its caller acts on, or a stated failure; each caller adds
+only its own role's account check. Before the contract is published, round 1's provisional port
+returns the same typed result. The kit's fixture authority and the payments-lane double gain quote
+creation with its expected fee and conflict, the quote read, the limit read (D21) and keyed quoted
+approval, which they admit only under a statement the quote's key signed (D24), refuse an attested
+instant their clock has not reached, and `check-generated` and `check-vectors` cover them. Every
 rate in SCM's public tests, examples, documents and logs is a generic synthetic rate, unrelated to
 any deployment's rate or activation policy.
 
@@ -506,20 +521,23 @@ the lanes' doubles serve quotes.
 - **Round 2, four sessions, all held** until Payments' signed contract and vectors, those of the
   approval timeout and its recovery included, are published and reviewed, with an approved public
   provenance and a verified pin (D8). It integrates the published contract and replaces `fee_bps`.
-  - *The contract session.* D8's vendoring and regenerated models, the client's quote creation with
+  - *The contract session.* D8's vendoring and regenerated models, D24's statement, signed and
+    verified against the published vectors, the buyer key in the request, the quote and the verifier
+    (D26), the client's quote creation with
     its expected fee and conflict refusal (D17) and quote read, the verifier tested against the
     published vectors in place of the provisional port, and the kit's fixture authority serving
     quotes.
   - *The switch session.* The three storefronts obtain and record the quote at acceptance (D1, D5)
-    and derive the mandate with its fee. The three buyers read, verify and adopt it, or take the
-    quote-less path (D3, D14), with the quote in the run-log event. `fee_override_bps` and
-    `fee_quotes` take effect in every storefront and buyer, with the conflict refusal, the buyer's
-    own comparison and the path without quotes, its fee shown to the buyer (D10, D12, D13, D16–D18).
-    A prepared request states its attempt, and the one successor is recorded, sent and recovered
-    (D20). Publication holds approval terms to the provider's limit (D21). `fee_bps` is ignored and
-    reported, its readiness blocker narrows to D18's case, and it leaves the examples, charts and
-    e2e settings. `check payments` reports whether Payments answers the quote read and the advisory
-    schedule (D15). The operator handbook's one checklist is written at closeout (D23).
+    and derive the mandate with its fee, naming the buyer's key (D26). The three buyers read, verify
+    and adopt it, hand their signer to the approval and sign it (D24), or take the quote-less path
+    (D3, D14), with the quote in the run-log event. `fee_override_bps` and `fee_quotes` take effect
+    in every storefront and buyer, with the conflict refusal, the buyer's own comparison and the
+    path without quotes, its fee shown to the buyer (D10, D12, D13, D16–D18). A prepared request
+    states its attempt, and the one successor is recorded, sent and recovered (D20). Publication
+    holds approval terms to the provider's limit (D21). `fee_bps` is ignored and reported, its
+    readiness blocker narrows to D18's case, and it leaves the examples, charts and e2e settings.
+    `check payments` reports whether Payments answers the quote read and the advisory schedule
+    (D15). The operator handbook's one checklist is written at closeout (D23).
   - *The lanes session.* The payments-lane double serves quote creation, the quote read and keyed
     quoted approval (D8). The lanes cover a step between two synthetic rates with an earlier quote
     just before and at its deadline, recovery from a lost response before and after the deadline, an
@@ -530,7 +548,10 @@ the lanes' doubles serve quotes.
     stating none. The double answers a programmed `approval_timeout`, so the lanes also show the
     successor approved once, an approval that took effect late adopted with no successor sent, a
     second timeout ending with no third key, and no successor after a lost, pending, conflicting or
-    expired answer (D20).
+    expired answer (D20). They show a quoted approval refused with no statement, an altered one or
+    another key's, holding nothing, a quote naming another key refused by both parties, and an
+    unrelated account's quote and approval under the same deal leaving the real checkout payable
+    (D24, D26, D27).
   - *The paired-evidence session.* It writes the paired scenario beside its lane twin, and records
     the observations of its run against both real services in test mode (D22). Round 2 is not
     complete, and closeout does not start, until each required observation is made.
@@ -549,6 +570,11 @@ section 3's rework; D21's unknown classification and its report join the option 
 three storefronts' publication, with the `storefront-publication` scenarios; D6's limit read joins
 the payments check, its command tests and the payments-lane double's limit route, which each lane's
 check needs before its first scenario.
+
+D24 to D27 land in round 2, in the same four sessions. They rework section 3's preparation, which
+gains the buyer's key; section 5's prepared request, whose body gains the statement and whose
+preparation gains a signer; and section 7's three buyers, which hand theirs over. Each session's work
+stays held behind the published contract, which must carry them (D8).
 
 Changed by the owner on planning's return. In the cut first chosen, round 1 retired the configured
 fee against the provisional port. Its validation could not pass, because every paid scenario in the
@@ -659,7 +685,9 @@ legacy admission at its current rate. The Migration Plan's matrix states every c
 requires quotes, only new paid bookings without a valid quote pause; valid issued quotes, accepted
 deals and recorded approvals continue.
 
-Nothing here widens it. An upgraded storefront whose provider quotes never accepts without a quote.
+Nothing here widens it. Its approval names no quote and carries no signed statement: the payer's
+credential authorizes it, and this exception to D24 ends with the provider's legacy admission. An
+upgraded storefront whose provider quotes never accepts without a quote.
 A buyer stating an explicit fee compares it with the mandate's on this path too, before approving
 (D16). A provider asserted to issue no quotes is D18's path, not this one.
 
@@ -812,12 +840,12 @@ pay. So a run may prepare one successor to its original request, when all of the
 | a reused key, an expired mandate or quote, a fee refusal, insufficient funds, or any other `4xx` | reports it by its type; no successor |
 
 **The successor is the same request.** Its body is the original's bytes, so the mandate, quote,
-parties and transaction are the same, and so are its authority, mode and issuer. Only the key
-differs: `approve-successor-<transaction_id>`, derived like the original's, so a crash or a second
-resume names the same successor and never a third key. The buyer confirmed exactly this request, so
-it is asked nothing more. SCM computes no ledger reference: it requires the provider to hold both
-keys to one transaction with at most one approval in effect, which is what makes a successor safe
-when the first approval succeeds late.
+signed statement, parties and transaction are the same, and so are its authority, mode and issuer.
+Only the key differs: `approve-successor-<transaction_id>`, derived like the original's, so a crash
+or a second resume names the same successor and never a third key. The buyer confirmed exactly this
+request, so it is asked nothing more. SCM computes no ledger reference: it requires the provider to
+hold both keys to one transaction with at most one approval in effect, which is what makes a
+successor safe when the first approval succeeds late.
 
 **The two are told apart by what is recorded, never by their keys.** Each prepared request states
 its attempt and its transaction ID. Reading one back checks both, and the key, against its body's
@@ -993,6 +1021,129 @@ Settled with design review 80's triage. Rejected: the whole cross-service order 
 twice, the two drift); commands alone (a seller or buyer cannot tell what order to work in, and one
 using an independent provider has no other checklist); a list per role.
 
+### D24 — A quoted approval carries the buyer's own signature
+
+A deal is not bound until the buyer has signed for it. The buyer signs with the marketplace key its
+Agreement already names, so nobody enrols, logs in again or holds another key, and the payer sends
+the signature inside the approval it authenticates as today (names provisional):
+
+```json
+{ "mandate": { … }, "quote": "c41e…07",
+  "authorization": {
+    "statement": { "issuer": { "scheme": "ed25519", "identifier": "<the payments service>" },
+                   "livemode": false, "transaction": "9f2c…41", "quote": "c41e…07",
+                   "submitter": "<the paying account>",
+                   "signer": { "scheme": "ed25519", "identifier": "<the buyer>" } },
+    "proof": { "scheme": "ed25519", "value": "…" } } }
+```
+
+| Bound | By |
+|---|---|
+| amount, asset, both accounts, fee, deal, deadline | `transaction`, the mandate's hash |
+| the seller's offer, and the key it names (D26) | `quote` |
+| which service, test or live | `issuer`, `livemode` |
+| who may send it | `submitter` (D25) |
+
+**How it is made.** `kit/arkhai-payments` builds and signs the statement when it prepares a new
+quoted approval, through the signer its caller hands it, framed by the identity kit under a protocol
+tag of its own, as receipts and quotes are. So it verifies as nothing else, and no marketplace
+message verifies as it. HTTP Message Signatures do not fit: the statement is kept, and may be read
+or sent apart from the request that first carried it. Both schemes a marketplace principal may have,
+Ed25519 and EIP-191, sign it. The buyer signs only after D3's checks and any confirmation. A signer
+that is not the Agreement's `buyer`, or not the key the quote names, prepares, records and sends
+nothing.
+
+**What it proves.** That this key agreed to these exact terms, and nothing else
+([`adversarial-design.md`, "A signed record is its signer's claim"](../../../docs/guidance/engineering/adversarial-design.md#a-signed-record-is-its-signers-claim)).
+The payer's credential authorizes the debit. The service requires both, and refuses a missing or
+invalid signature or another key before it holds anything. The signature is no defence against a
+stolen payments credential, whose thief could accept an Agreement of its own.
+
+**Recovery.** The signature is part of D4's recorded body, so a retry, a resume and D20's successor
+send it unchanged and need no signer. The statement leaves the operation key out, since the successor
+has another. The provider must accept a statement naming its retiring identity for as long as SCM may
+still send one (D4).
+
+**Never a downgrade.** An approval naming a quote is never sent unsigned, and a quote the buyer
+cannot sign for never becomes a quote-less approval. An approval naming none carries no statement:
+D14's legacy path, a temporary exception that ends with the provider's legacy admission, and D18's
+provider without quotes, whose contract has nowhere to carry one.
+
+The literal signature was decided by the owner, relayed by the coordinator (workflow log seq 240),
+and so was keeping automated buyers on their existing credentials (seq 244). Their form was settled
+under the owner's standing rule for technical recommendations, relayed by the coordinator (seq 248),
+which the coordinator applied to it (seq 249). Rejected: the payer's credential alone (the buyer
+signs nothing); an account certificate binding the key to the account (a separate login, and none
+exists for an EIP-191 key); a signature before acceptance (the seller fixes the instant and may
+change the price, so the buyer would sign terms it has not seen); requiring it of quote-less
+approvals now (refuses every released buyer, against the Migration Plan's matrix).
+
+### D25 — SCM's payer always submits its own approval
+
+The statement names one submitter. The VM, bare-metal and API-credit buyers each hold the payer's
+credential when they approve, so each names the paying account and sends the approval itself.
+
+The owner also approved that a seller or an authorized service may submit the buyer's signed
+authorization. SCM requires of the provider that this be possible only where the payer, under its own
+credential, has first authorized that one exact payment for that one named submitter; that it ends at
+the mandate's deadline and can be cancelled before it is used; and that it gives no standing
+authority. Passing a signed statement on is never permission to debit. No SCM party needs that route
+today, so SCM builds no caller of it; the statement would need no new form for one.
+
+Submission by another was decided by the owner, relayed by the coordinator (workflow log seq 240);
+the rest was settled under the owner's standing rule for technical recommendations, relayed by the
+coordinator (seq 248), which the coordinator applied to it (seq 249). Rejected: a caller of that
+route in this change (no party needs it); a statement naming no submitter (whoever holds it could
+try to use it); a standing permission for a key (new spending authority).
+
+### D26 — The seller names the buyer's key in the quote request
+
+The payments service reads no Agreement, so it cannot tell whether a signer is the Agreement's buyer.
+The seller can: it holds the Agreement. Its quote request names the Agreement's `buyer` principal,
+and the signed quote repeats it (names provisional):
+
+```http
+POST /fee-quotes
+{ "terms": { … }, "acceptance": { … }, "buyer": { "scheme": "ed25519", "identifier": "…" } }
+```
+
+D8's one verifier checks the quote's key against the Agreement's `buyer` for the storefront and the
+buyer alike. The key stays outside the terms hash, so D2's lookup is unchanged. A quote that names no
+key, or another, does not verify: the storefront answers it as a seller fault (D1), and the buyer
+approves nothing (D3). The service admits an approval of that quote only when that key signed it.
+
+A seller naming a wrong key or payer stops only its own sale, whose buyer needs a new checkout. The
+service learns the buyer's public key at acceptance, before the buyer pays and even if it never does,
+and may relate it to the paying account across deals. It learns nothing else of the Agreement, which
+is attached only under the existing policies.
+
+Decided under the owner's standing rule for technical recommendations, relayed by the coordinator
+(workflow log seq 248), which the coordinator applied to it (seq 249). Rejected: leaving the key
+unchecked (any key the payer presents would do); giving the service the Agreement (discloses the
+whole deal); having the seller check the signature before delivery (the receipt carries none, and
+the money is already held).
+
+### D27 — What SCM requires of the provider's one approval per deal
+
+- **A quote reserves nothing.** It holds no money, and no other party's approval or quote is refused
+  because of it.
+- **One quote for each payee and deal.** An identical request returns it; other terms, payer or key
+  under that payee and deal are refused.
+- **One approval for each payer, payee and deal**, whatever keys, submitters or routes name it,
+  quoted or not. An Agreement names one paying account and one payee account, and the deal is the
+  hash of the whole Agreement, so each accepted Agreement is paid at most once.
+- **Another account's use of the same deal changes nothing for them.** Counted by the deal alone, any
+  two accounts could close a deal they are no part of, even with valid signatures.
+
+The service relies on the seller's quote and the buyer's signature agreeing, since it cannot read the
+Agreement. During legacy admission an unrelated account may still pay the same seller, unsigned,
+under the same deal. That is no payment of this Agreement: both SCM parties read the exact
+transaction ID, which hashes the payer, and check the receipt's accounts.
+
+Decided under the owner's standing rule for technical recommendations, relayed by the coordinator
+(workflow log seq 248), which the coordinator applied to it (seq 249). It narrows no obligation
+already accepted. Rejected: counting by the deal alone (above).
+
 ## Principles
 
 Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promotion:
@@ -1002,6 +1153,8 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
 - When a fee cannot be quoted, only new paid bookings pause; accepted and outstanding obligations
   and contact-only listings continue.
 - Every consumer of a quoted checkout uses the same verified quote.
+- A quoted deal is bound only by its own buyer's signed authorization. A quote binds nobody, and no
+  unrelated party can stop another's deal.
 
 ## Risks / Trade-offs
 
@@ -1044,6 +1197,11 @@ Stated by the owner; candidates for `docs/development/ARCHITECTURE.md` at promot
   avoids it, and nothing enforces that (D4).
 - Rolling a buyer back loses D4's protection for a run the newer buyer wrote; only an instruction
   guards it, and nothing enforces it (Migration Plan).
+- A buyer that loses its marketplace key between acceptance and approval cannot pay that checkout
+  (D24).
+- D24 to D27 rest on the provider refusing an unsigned or wrongly signed quoted approval, keeping one
+  quote for each payee and deal and one approval for each payer, payee and deal, and accepting an
+  identical repeat. A published contract without one of these returns this design to design.
 - SCM cannot check a provider's compatibility; `fee_quotes = false` asserts it (D13).
 - `fee_quotes = false` set in error against a quoting service bypasses the quote while that
   service's legacy admission is on, at that service's current rate only (D13).
@@ -1153,4 +1311,9 @@ Settled on design review 60 F9, by the owner, relayed by the coordinator (workfl
   and `fees:read` are among these names, and so are `approval_timeout`, `deal_already_approved`,
   their statuses, whether those answers are signed or name the transaction, and how the provider
   states its approval-term limit. That the timeout is terminal, and that one transaction has at most
-  one approval in effect across keys, are requirements rather than names (D20).
+  one approval in effect across keys, are requirements rather than names (D20). The buyer key's
+  field, the statement's fields, protocol tag and refusals, and what a quote reference is, are names
+  too; what D24 to D27 bind is not.
+- Whether a seller or a dispute authority can later read the buyer's signed statement from the
+  provider. Nothing here depends on it: the buyer keeps the statement in its run log, and the seller
+  keeps the signed quote naming the key. Revisit when the published contract states it.

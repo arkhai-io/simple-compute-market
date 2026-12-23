@@ -33,7 +33,7 @@ A failure caused by the seller's own integration (an authentication or authoriza
 
 ### Requirement: The storefront obtains the fee quote at acceptance and fails closed
 
-When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the storefront's payments service is one that quotes, as it is unless configured otherwise, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and repeated only as "A quote request is repeated within a stated bound" says. Without a verified quote the storefront MUST refuse the acceptance as "Acceptance refusals say whether a retry can help" says, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee, `fee_bps` or an explicit one, or treat a failed quote as a service that issues none. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
+When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the storefront's payments service is one that quotes, as it is unless configured otherwise, the VM, bare-metal and API-credit storefronts MUST, after fixing `accepted_at` and before building or recording any acceptance artifact, request the payments service's signed fee quote for the mandate's pre-fee terms as the payee, attesting `floor(accepted_at)` and the option's approval term and naming the accepted Agreement's `buyer` principal as the key that may sign its approval, derive the mandate with the quote's fee, and MUST verify the quote through the payments kit's one fee-quote verifier: its signature and issuer against the configured receipt identities at its issue time, its mode against the configured mode, its terms hash, its fee as the mandate's, its transaction ID as the derived mandate's, the buyer key it names as the Agreement's `buyer` principal, and its attested acceptance and deadline against their own derivation, and that the storefront's account is its payee. The request MUST be made off the event loop, and repeated only as "A quote request is repeated within a stated bound" says. Without a verified quote the storefront MUST refuse the acceptance as "Acceptance refusals say whether a retry can help" says, record nothing, and leave the negotiation open; only a verified quote MAY yield an acceptance. An identical retry at the identical whole-second instant addresses the same deal and the same quote request, so it MAY adopt the quote the payments service first issued for that request, verified afresh and still within its deadline; an attempt at a later instant has a new deal and MUST NOT adopt an earlier attempt's quote. The storefront MUST NOT fall back to a configured fee, `fee_bps` or an explicit one, or treat a failed quote as a service that issues none. Servicing accepted deals, other mechanisms and contact-only listings MUST NOT depend on quoting.
 
 #### Scenario: A quote governs a new paid checkout
 
@@ -57,7 +57,7 @@ When negotiation accepts an Agreement selecting `arkhai.payments.v1` and the sto
 
 #### Scenario: A quote fails verification
 
-- **WHEN** the quote's signature, issuer, mode, terms hash, fee, transaction ID, or attested acceptance or deadline does not verify
+- **WHEN** the quote's signature, issuer, mode, terms hash, fee, transaction ID, buyer key, or attested acceptance or deadline does not verify, or it names no buyer key
 - **THEN** the acceptance is refused `payments_seller_fault`, nothing is recorded, and the storefront reports a payments integration fault
 
 #### Scenario: The payments service answers with no usable quote
@@ -208,7 +208,7 @@ When a role's configuration asserts that its payments service issues no quotes, 
 
 ### Requirement: The buyer adopts only the verified quote it reads from the payments service
 
-A buyer whose payments service quotes, as it does unless configured otherwise, MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify it through the payments kit's one fee-quote verifier: its signature and issuer against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, its fee as the mandate's, its attested acceptance instant, approval term and deadline against the accepted Agreement, and that the buyer's account is its payer. It MUST then approve naming that quote. Only when the payments service answers that no quote exists for the terms, its `quote_not_found`, MAY the buyer approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any new approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout, and any other answer — an error, an empty or malformed body, an unknown status, or a statement of another kind — reporting it as a payments integration fault and never approving without a quote on it. The buyer MUST NOT take the fee from configuration. A buyer stating an explicit fee MUST also refuse, before any new approval, a mandate whose fee differs from it, whether a quote was adopted or none exists for the terms; a resume of a recorded approval MUST NOT compare it.
+A buyer whose payments service quotes, as it does unless configured otherwise, MUST compute the terms hash of the mandate it derives without its fee, read the quote for that hash from the payments service as the payer, and, when the quote is `active`, verify it through the payments kit's one fee-quote verifier: its signature and issuer against its configured receipt identities at its issue time, its mode, its terms hash and transaction ID against its own derivation, its fee as the mandate's, the buyer key it names as the accepted Agreement's `buyer` principal, its attested acceptance instant, approval term and deadline against that Agreement, and that the buyer's account is its payer. It MUST then approve naming that quote, as "A quoted approval carries its buyer's signature" says. Only when the payments service answers that no quote exists for the terms, its `quote_not_found`, MAY the buyer approve without a quote, which the payments service decides at its own current rate only while its legacy admission admits it, and MUST report a refusal requiring a quote as the seller's storefront needing an upgrade. It MUST refuse, before any new approval, an expired, altered or unrelated quote, reporting an expired one as needing a new checkout, and any other answer — an error, an empty or malformed body, an unknown status, or a statement of another kind — reporting it as a payments integration fault and never approving without a quote on it. The buyer MUST NOT take the fee from configuration. A buyer stating an explicit fee MUST also refuse, before any new approval, a mandate whose fee differs from it, whether a quote was adopted or none exists for the terms; a resume of a recorded approval MUST NOT compare it.
 
 #### Scenario: A verified quote is adopted
 
@@ -227,7 +227,7 @@ A buyer whose payments service quotes, as it does unless configured otherwise, M
 
 #### Scenario: An altered or unrelated quote is refused
 
-- **WHEN** the quote's signature fails, or its terms, transaction ID, fee or attested acceptance differ from the buyer's derivation
+- **WHEN** the quote's signature fails, or its terms, transaction ID, fee, buyer key or attested acceptance differ from the buyer's derivation
 - **THEN** the buyer approves nothing and reports the quote as refused
 
 #### Scenario: The buyer's explicit fee differs
@@ -244,6 +244,56 @@ A buyer whose payments service quotes, as it does unless configured otherwise, M
 
 - **WHEN** the quote read fails, or answers with an empty or malformed body, an unknown status, or a statement of another kind
 - **THEN** the buyer approves nothing, with or without a quote, and reports a payments integration fault
+
+### Requirement: A quoted approval carries its buyer's signature
+
+An approval that names a fee quote MUST carry a statement signed by the marketplace principal the accepted Agreement names as its `buyer`, over the exact transaction ID, the quote, the payments service's identity and mode, and the one account that may submit it, under a protocol tag no other message uses. The payments kit MUST build and sign it with the signer the buyer composition supplies, only after the buyer's checks of the Agreement, the mandate and the quote and any confirmation the command asks for, and MUST prepare, record and send nothing when the signer is not that principal or not the key the quote names. The VM, bare-metal and API-credit buyers MUST name the paying account as the submitter and send the approval under the payer's own payments credential, which alone authorizes the debit: the statement MUST NOT be treated as permission to debit. The statement MUST be part of the prepared request's body, so every retry, resume and successor sends it unchanged and signs nothing again. An approval naming a quote MUST NOT be sent without the statement, and a buyer that cannot sign for a quote MUST NOT approve without one. An approval naming no quote, admitted by the payments service's legacy admission or by a service that issues no quotes, MUST carry none.
+
+SCM relies on the payments service to refuse, before anything is held, a quoted approval whose statement is missing, invalid, signed by another key than the quote names or submitted by another account than it names; the payments kit's fixture authority MUST hold the same rule.
+
+#### Scenario: A quoted approval is signed
+
+- **WHEN** a buyer whose signer is the Agreement's `buyer` principal approves a verified quote
+- **THEN** the approval carries its statement over that transaction, quote, service, mode and paying account, the payer's credential authenticates the request, and the deal has one approval
+
+#### Scenario: The signer is not the Agreement's buyer
+
+- **WHEN** the signer supplied for a new quoted approval is not the principal the Agreement and the quote name
+- **THEN** nothing is prepared, recorded or sent, with or without a quote
+
+#### Scenario: The statement is missing, altered or another key's
+
+- **WHEN** the payments service receives an approval naming a quote with no statement, an altered one, or one signed by a key the quote does not name
+- **THEN** it refuses the approval, holds nothing, and the buyer reports the refusal with no successor and no quote-less approval
+
+#### Scenario: A signed approval is recovered
+
+- **WHEN** a recorded quoted approval is re-sent, by a retry, a resume or its successor
+- **THEN** its body carries the statement first signed, byte for byte, and no signer is asked for another
+
+#### Scenario: An older storefront's checkout is approved
+
+- **WHEN** an upgraded buyer approves a checkout whose terms have no quote, while legacy admission is on
+- **THEN** the approval carries no statement and is decided by that admission at the service's current rate
+
+### Requirement: An unrelated account cannot block a quoted deal
+
+SCM relies on the payments service for these rules, and the payments kit's fixture authority MUST hold them: a fee quote reserves nothing; one payee has at most one quote for a deal, returned to an identical request and refused to one with other terms, another payer or another buyer key; and one payer, payee and deal have at most one approval in effect, whatever keys, submitters or routes name it. A quote or approval between other accounts under the same deal MUST NOT refuse, replace or satisfy theirs. Neither the storefront nor the buyer MUST treat an approval as payment of an accepted Agreement unless it is the exact transaction derived from that Agreement and its signed receipt names that Agreement's payer and payee accounts.
+
+#### Scenario: Another account quotes or approves the same deal
+
+- **WHEN** an unrelated account creates a quote, or a quote-less approval during legacy admission, naming the deal of an accepted Agreement
+- **THEN** that Agreement's own payer and payee can still quote and approve it once
+
+#### Scenario: The seller names a second payer or key
+
+- **WHEN** a payee that holds a quote for a deal requests another for the same deal with another payer, buyer key or terms
+- **THEN** the request is refused and the first quote stands
+
+#### Scenario: Another account's payment is not this Agreement's
+
+- **WHEN** an approval between other accounts names the deal of an accepted Agreement
+- **THEN** neither party takes it as that Agreement's payment, and nothing is delivered for it
 
 ### Requirement: A payment approval keeps one operation identity
 
@@ -306,7 +356,7 @@ Every approval of an `arkhai.payments.v1` mandate, quoted or not, MUST carry the
 
 ### Requirement: A void approval has at most one successor
 
-A buyer MUST prepare another approval request for a run only as the one successor to its recorded original, and only when: the recorded authority answered that original with the payments contract's exact terminal `approval_timeout`, over the client's verified connection and the payer's credential, the answer's own signature or binding verified where the contract gives one; the payer's transaction read at that authority then answered a definite not-found; the configured service is still the recorded origin and mode, with the recorded identity still among the configured receipt identities; the mandate's deadline has not passed; and the run records no successor. A lost or unreadable answer, a gateway's timeout, an untyped `5xx`, a pending answer, a conflict, an expiry, and any other refusal MUST NOT admit one. The successor MUST carry the original's exact body and authority, so its mandate, quote, parties and transaction, under the key `approve-successor-<transaction_id>`, and MUST be recorded as a successor before its first send, leaving the original's record as written. No run MUST ever have a third key.
+A buyer MUST prepare another approval request for a run only as the one successor to its recorded original, and only when: the recorded authority answered that original with the payments contract's exact terminal `approval_timeout`, over the client's verified connection and the payer's credential, the answer's own signature or binding verified where the contract gives one; the payer's transaction read at that authority then answered a definite not-found; the configured service is still the recorded origin and mode, with the recorded identity still among the configured receipt identities; the mandate's deadline has not passed; and the run records no successor. A lost or unreadable answer, a gateway's timeout, an untyped `5xx`, a pending answer, a conflict, an expiry, and any other refusal MUST NOT admit one. The successor MUST carry the original's exact body and authority, so its mandate, quote, signed statement, parties and transaction, under the key `approve-successor-<transaction_id>`, and MUST be recorded as a successor before its first send, leaving the original's record as written. No run MUST ever have a third key.
 
 After an `approval_timeout`, and on a `deal_already_approved` answer to either request, the buyer MUST read the transaction and adopt it only when its signed snapshot verifies exactly, as "A payment approval keeps one operation identity" says; on any answer but a definite not-found it MUST hold. A resume that finds a recorded successor MUST read the transaction first, adopt a verified one, re-send the successor's recorded request only on a definite not-found, and otherwise hold; it MUST NOT re-send the original. When the successor is itself answered `approval_timeout`, the run MUST be held after that read, reporting the run, its transaction ID and its approval deadline, and a later resume MUST use no other key. A recorded successor with no original before it, one whose body or authority is not the original's, or two that differ MUST send nothing. A successor rests on the payments service keeping at most one approval in effect for a transaction, whatever keys name it, which SCM relies on the service for; the payments kit's fixture authority MUST hold the same rule.
 

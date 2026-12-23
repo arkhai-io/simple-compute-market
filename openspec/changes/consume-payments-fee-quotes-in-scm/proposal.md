@@ -16,6 +16,12 @@ for each new paid checkout and honours it until the original approval deadline.
 - The buyer reads the same quote from Payments by its terms hash, verifies it against its own
   derivation of the Agreement, and approves naming it; against an older storefront it approves
   quote-less only while Payments' legacy admission admits it.
+- Every quoted approval carries a statement the buyer signs with the marketplace key its Agreement
+  already names, inside the payer's authenticated approval: no new login, and automated buyers keep
+  their credentials. The seller names that key when it asks for the quote, and both parties check it.
+- A quote reserves nothing, and the provider counts one approval for each payer, payee and deal, so an
+  unrelated account cannot block a checkout. Quote-less approvals stay unsigned only as the legacy
+  matrix and a provider without quotes already admit them.
 - The fee follows SCM's hint precedence without a default tier: a role's explicit
   `fee_override_bps`, then the provider's quoted fee. Arkhai leaves it unset. With a provider that
   quotes, a stated fee is an expectation, and a conflict refuses the booking, never retried without
@@ -76,6 +82,10 @@ for each new paid checkout and honours it until the original approval deadline.
   classifies its mechanism as ruled out or unknown for holding, closing, seeding and creating.
 - `buyer-orchestration`: payment buyers record the verified quote before approving and resume
   under the same operation, or its one recorded successor.
+- `market-composition`: a buyer composition hands its marketplace signer to the payment approval, for
+  the signed statement alone.
+- `marketplace-identity`: a marketplace key may sign a payment approval statement under a protocol of
+  its own, which authenticates no marketplace request.
 - `test-compatibility`: a live verification scenario holds a quote across a scheduled rate change at
   the real payments service in test mode.
 
@@ -86,6 +96,7 @@ for each new paid checkout and honours it until the original approval deadline.
 - Listing price, seller commercial terms and Stripe processing costs.
 - A seller's private view of its fee and proceeds, and granting `fees:read` to any credential.
 - Resuming an interrupted bare-metal approval.
+- An SCM caller that submits an approval for a payer not sending it itself.
 
 ## Acceptance
 
@@ -106,6 +117,9 @@ for each new paid checkout and honours it until the original approval deadline.
   takes no new paid booking without one.
 - A programmed terminal timeout yields one successor and one charge; a late approval is adopted; a
   second timeout ends held; and no lost, pending, conflicting or expired answer yields a successor.
+- Each buyer's quoted approval carries its signed statement; a missing, altered or other key's
+  statement holds nothing; a retry, a resume and a successor send the one first signed; and an
+  unrelated account's quote or approval under the same deal leaves the checkout payable once.
 - An option over the provider's approval-term limit is not published, and a long rental with a short
   approval term is.
 - A paired, isolated run of both real services in test mode, with no live funds, makes every
@@ -136,7 +150,8 @@ production promotion, live rental or credential action follows from this change.
   storefronts' classification of a refused option; `tools/payments-lane-double`; `e2e-tests` (the lane and paired scenarios).
 - Wire: SCM's settlement data is unchanged; the negotiation routes gain
   `payments_fee_quote_unavailable`, `payments_seller_fault` and `payments_fee_override_conflict`,
-  carried by package version bumps and proven against released buyers. Consumes the quote contract.
+  carried by package version bumps and proven against released buyers. Consumes the quote contract,
+  whose quote request gains the buyer's public key and whose approval gains the signed statement.
 - Persistence: one kit-owned table in each payments storefront's database, by forward migration.
 - Configuration: `fee_override_bps` and `fee_quotes` added, optional; `fee_bps` ignored and
   reported, retiring on its release-handbook row's schedule by a later unit of work; examples,
@@ -231,5 +246,21 @@ production promotion, live rental or credential action follows from this change.
   the first release with fee quotes).
 - D23: the operator handbook's "Upgrading a deployment" (the one checklist of outcomes), linked from
   `docs/seller-quickstart.md` and `docs/buyer-quickstart.md`.
-- Principles: `docs/development/ARCHITECTURE.md` (the fee is the provider's; an explicit fee is
+- D24: `openspec/specs/settlement-servicing/spec.md` (the signed statement);
+  `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment settlement" (what the
+  signature proves and what the payer's credential does);
+  `openspec/specs/buyer-orchestration/spec.md` (the run's signer);
+  `openspec/specs/market-composition/spec.md`; `openspec/specs/marketplace-identity/spec.md` and
+  `openspec/specs/marketplace-identity/architecture.md`, "Protocol ownership" (the statement's
+  protocol); `kit/arkhai-payments/README.md`; `docs/buyer-quickstart.md` (a lost key).
+- D25: `openspec/specs/settlement-servicing/spec.md` and
+  `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment settlement" (the payer
+  submits its own approval, and a statement is never permission to debit).
+- D26: `openspec/specs/settlement-servicing/spec.md` (the key named in the quote);
+  `kit/arkhai-payments/README.md` (what the provider learns).
+- D27: `openspec/specs/settlement-servicing/spec.md` and
+  `openspec/specs/settlement-servicing/architecture.md`, "Charge-first payment settlement" (one
+  approval for each payer, payee and deal); `docs/development/ARCHITECTURE.md`.
+- Principles: `docs/development/ARCHITECTURE.md` (a deal is bound only by its buyer's signed
+  authorization; the fee is the provider's; an explicit fee is
   never a fallback; only new paid bookings pause; one verified quote per checkout).
