@@ -1321,7 +1321,7 @@ section 9.
   each failing at 723dbc17; `make test-deployment-packaging` (static configuration, Helm
   4.3.0) passed, the scripts suite 1571 passed, 1 skipped. Outside this change's directory
   the key is left only in the tests that assert it is ignored or refused.
-- [ ] 6a.4 Verify the section, and with it everything since the tree the last validation
+- [x] 6a.4 Verify the section, and with it everything since the tree the last validation
   record judged, the fixes made after it included (D15): 6a.1–6a.3's suites pass, the section
   checks pass as stated above, and the seller-stack evidence is recorded for this section's
   tree.
@@ -1341,6 +1341,14 @@ section 9.
   `require_renewable_payout_schedule` before any marker exists. A storefront's tests read
   `core-storefront` from the wheelhouse, so a change there needs `make dist` and the
   storefront's `make reinit` first.
+  Seller-stack evidence, from the section's commit a7b7b149d (tree d133d5fd8): `make
+  dist-release-set`, `make build-storefront
+  IMAGE_SUFFIX=-connect-compute-storefront-cli`, giving
+  `arkhai:storefront-connect-compute-storefront-cli`, image id
+  `sha256:4c61824da5ccd16f1749925de6aaf64f1972ddbf06131fcd7fe4d9933d6690bb`, and `make
+  test-seller-stack` against it (external-process integration): 3 passed, none skipped.
+  End-to-end, confirmed: the pipeline's scenarios start storefronts with no connection,
+  which read these settings as before; none runs a `paid` marker, and none is owed.
 
 ## 6b. The host clock proof's qualification
 
