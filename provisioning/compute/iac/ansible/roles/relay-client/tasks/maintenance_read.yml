@@ -92,4 +92,10 @@
 - name: Record that the window was proven immediately before the effect
   ansible.builtin.set_fact:
     relay_maintenance_effect: true
-  when: relay_maintenance_marks_effect | default(false) | bool
+  # A host's read is made for each relay its client may dial: the window is
+  # proven once the last of them is.
+  when:
+    - relay_maintenance_marks_effect | default(false) | bool
+    - >-
+      relay_maintenance_endpoint is not defined
+      or relay_maintenance_endpoint == (relay_client_dialled.stdout | from_json | last)

@@ -12,6 +12,10 @@
 # client restarted, and once after. A host with nothing of the client on it is
 # initialized, which restarts nothing. Preparation never enables the host for
 # delivery: that stays its operator's decision.
+#
+# A restart owed is recorded on the host before the first write that owes it and
+# cleared only once the restarted client has passed every check, so a run that
+# stops in between leaves a restart the next run makes.
 - name: Require the relay address and admission token
   ansible.builtin.assert:
     that:
@@ -69,6 +73,12 @@
   check_mode: true
   register: relay_client_unit_check
 
+- name: Read whether a restart of the client is pending
+  ansible.builtin.stat:
+    path: "{{ relay_client_config }}.restart-pending"
+    get_checksum: false
+  register: relay_client_pending_restart
+
 - name: Work out what this run would restart
   ansible.builtin.set_fact:
     relay_client_restart_causes: >-
@@ -76,10 +86,12 @@
           ['its frpc at ' ~ frp_binary_path ~ (' is missing' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin')])
          + ([] if relay_client_baseline_check.stdout == 'match' else
           ['there is no client baseline' if relay_client_baseline_check.stdout == 'absent' else 'its baseline differs in ' ~ relay_client_baseline_check.stdout])
-         + (['its unit differs from its template'] if relay_client_unit_check.changed else []) }}
+         + (['its unit differs from its template'] if relay_client_unit_check.changed else [])
+         + (['a restart is pending from an earlier preparation that did not finish']
+            if relay_client_pending_restart.stat.exists else []) }}
     relay_client_installed: >-
       {{ frp_binary_verdict != 'absent' or relay_client_baseline_check.stdout != 'absent'
-         or relay_client_unit_file.stat.exists }}
+         or relay_client_unit_file.stat.exists or relay_client_pending_restart.stat.exists }}
 
 - name: Decide whether this run needs a maintenance window
   ansible.builtin.set_fact:
@@ -93,13 +105,29 @@
       host, because {{ relay_client_restart_causes | join('; ') }}. A restart cuts
       every buyer session the client carries, so it is made only inside a
       maintenance window: disable the host, then rerun host preparation with
-      relay_maintenance_window naming it. Nothing on the host was changed.
+      relay_maintenance_window naming it. This run did not change the buyer client.
   when:
     - relay_maintenance_needed | bool
     - relay_maintenance_window is not defined
 
-# The window value is the operator's statement of this host's id, which
-# preparation has no other way to know, so one value cannot stand for two hosts.
+# The read is asked about the id the window names, so that id must be the one
+# the inventory gives this host: relay_host_id, or its inventory name. A mistyped
+# window would otherwise prove another host's while this one's sessions are cut.
+# The inventory is trusted; nothing on the machine itself proves its id.
+- name: Require the maintenance window to name this host as the inventory does
+  ansible.builtin.assert:
+    that:
+      - relay_maintenance_window == (relay_host_id | default(inventory_hostname))
+    fail_msg: >-
+      relay_maintenance_window names {{ relay_maintenance_window }}, and the
+      inventory gives this host the id
+      {{ relay_host_id | default(inventory_hostname) }}. Set relay_host_id in this
+      host's inventory to the id the provisioning service records for it where
+      that differs from its inventory name. This run did not change the buyer
+      client.
+  when: relay_maintenance_needed | bool
+
+# One value cannot stand for two hosts of a run.
 - name: Require the maintenance window to name one host of the run
   ansible.builtin.assert:
     that:
@@ -111,7 +139,7 @@
     fail_msg: >-
       relay_maintenance_window names {{ relay_maintenance_window }} for more than
       one host of this run. A maintenance window is one host's: limit the run to
-      it. Nothing on the host was changed.
+      it. This run did not change the buyer client.
   when: relay_maintenance_needed | bool
 
 - name: Require the id of the relay this run names
@@ -120,20 +148,20 @@
       - relay_id | default('') | length > 0
     fail_msg: >-
       The maintenance read needs relay_id, the id of the relay whose address and
-      token this run prepares the client with. Nothing on the host was changed.
+      token this run prepares the client with. This run did not change the buyer client.
   when: relay_maintenance_needed | bool
 
 # The relay the client dials now may not be the one this run names, and its
-# leases are the ones a restart cuts. Only its address and port are read.
-- name: Read the relay the installed client dials
+# leases are the ones a restart cuts. Only addresses and ports are read.
+- name: Read the relays the client may dial
   ansible.builtin.command:
     argv:
       - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
       - -c
       - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
-      - relay
+      - dialled
       - "{{ relay_client_config }}"
-  register: relay_client_installed_relay
+  register: relay_client_dialled
   changed_when: false
   failed_when: false
   check_mode: false
@@ -142,43 +170,20 @@
 - name: Require the installed baseline to name its relay
   ansible.builtin.assert:
     that:
-      - relay_client_installed_relay.rc == 0
+      - relay_client_dialled.rc == 0
     fail_msg: >-
       Maintenance window not verified for host {{ relay_maintenance_window }}: the
-      relay its client dials cannot be read from {{ relay_client_config }}, so
-      which leases a restart would cut is unknown. Nothing on the host was
-      changed.
+      relay its client dials cannot be read from {{ relay_client_config }} and its
+      pending-restart record, so which leases a restart would cut is unknown. This
+      run did not change the buyer client.
   when: relay_maintenance_needed | bool
 
 - name: Change the buyer client, reading the maintenance window around a restart
-  vars:
-    relay_maintenance_request:
-      - host
-      - --host
-      - "{{ relay_maintenance_window }}"
-      - --relay
-      - "{{ relay_id }}"
-      - --installed-relay-addr
-      - "{{ (relay_client_installed_relay.stdout | from_json).serverAddr }}"
-      - --installed-relay-port
-      - "{{ (relay_client_installed_relay.stdout | from_json).serverPort | string }}"
-    relay_maintenance_asked: >-
-      {{ {'subcommand': 'host', 'host_id': relay_maintenance_window, 'run_relay_id': relay_id,
-          'installed_relay_addr': (relay_client_installed_relay.stdout | from_json).serverAddr,
-          'installed_relay_port': (relay_client_installed_relay.stdout | from_json).serverPort} }}
-    relay_maintenance_installed_relay: >-
-      {{ (relay_maintenance_verdict | default({})).get('installed_relay_id')
-         or (relay_client_installed_relay.stdout | from_json).serverAddr ~ ':'
-            ~ (relay_client_installed_relay.stdout | from_json).serverPort }}
-    relay_maintenance_opening: >-
-      Maintenance window not verified for host {{ relay_maintenance_window }}: its
-      client dials relay {{ relay_maintenance_installed_relay }} (installed
-      baseline), the run names relay {{ relay_id }}
   block:
     - name: Read the maintenance window before anything changes
-      ansible.builtin.include_tasks: maintenance_read.yml
+      ansible.builtin.include_tasks: host_window.yml
       vars:
-        relay_maintenance_outcome: Nothing on the host was changed.
+        relay_maintenance_outcome: This run did not change the buyer client.
       when: relay_maintenance_needed | bool
 
     - name: Install the pinned buyer client binary
@@ -186,8 +191,8 @@
         name: frp-binary
       vars:
         frp_binary_name: frpc
-        frp_binary_gate_role: "{{ 'relay-client' if relay_maintenance_needed | bool else '' }}"
-        frp_binary_gate_tasks: maintenance_read
+        frp_binary_gate_role: "{{ 'relay-client' if relay_client_restart_causes | length > 0 else '' }}"
+        frp_binary_gate_tasks: before_effect
         relay_maintenance_marks_effect: true
         relay_maintenance_outcome: The binary was not placed, and frpc-buyers was not reconfigured or restarted.
 
@@ -218,12 +223,12 @@
     # Where the installed binary is kept, the baseline write is the first change that
     # leads to a restart, so the window is read again here.
     - name: Read the maintenance window immediately before reconfiguring the client
-      ansible.builtin.include_tasks: maintenance_read.yml
+      ansible.builtin.include_tasks: before_effect.yml
       vars:
         relay_maintenance_marks_effect: true
         relay_maintenance_outcome: frpc-buyers was not replaced, reconfigured or restarted.
       when:
-        - relay_maintenance_needed | bool
+        - relay_client_restart_causes | length > 0
         - frp_binary_verdict == 'reused'
 
     # Updating only top-level fields preserves every leased proxy block.
@@ -249,16 +254,17 @@
         mode: '0644'
       notify: restart frpc-buyers
 
-    # A replaced binary changes neither the baseline nor the unit, and the running
-    # client keeps the old one until it is restarted.
-    - name: Restart a client whose binary was replaced
+    # A replaced binary changes neither the baseline nor the unit, and neither
+    # does a restart an earlier run still owes; the running client keeps what it
+    # started with until it is restarted.
+    - name: Restart a client owed a restart
       ansible.builtin.debug:
-        msg: frpc was replaced, so frpc-buyers is restarted
+        msg: frpc-buyers is owed a restart
       changed_when: true
       notify: restart frpc-buyers
       when:
         - relay_client_installed | bool
-        - frp_binary_verdict != 'reused'
+        - frp_binary_verdict != 'reused' or relay_client_pending_restart.stat.exists
 
     - name: Apply a changed baseline before any proxy reload
       ansible.builtin.meta: flush_handlers
@@ -309,17 +315,21 @@
           frpc-buyers did not answer its authenticated status on 127.0.0.1 (status
           {{ relay_client_status.status | default(-1) }}). See journalctl -u
           frpc-buyers and /var/log/frp/frpc-buyers.log on the host.
+
+    - name: Clear the pending restart, every check having passed
+      ansible.builtin.file:
+        path: "{{ relay_client_config }}.restart-pending"
+        state: absent
+        owner: root
+        group: root
   always:
     # The window is its operator's to hold: a host enabled or a lease taken while
     # the client was changed is reported, so that what was admitted then can be
     # checked. The read cannot undo anything.
     - name: Read the maintenance window after the change
-      ansible.builtin.include_tasks: maintenance_read.yml
+      ansible.builtin.include_tasks: host_window.yml
       vars:
-        relay_maintenance_opening: >-
-          The maintenance window for host {{ relay_maintenance_window }} closed
-          during host preparation (installed relay
-          {{ relay_maintenance_installed_relay }}, run relay {{ relay_id }})
+        relay_maintenance_after: true
         relay_maintenance_outcome: >-
           frpc-buyers had already been changed: check what was admitted on this
           host and its relays meanwhile.

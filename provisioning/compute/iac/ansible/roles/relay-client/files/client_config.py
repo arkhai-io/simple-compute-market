@@ -7,6 +7,8 @@ import re
 import secrets
 import sys
 
+#: Beside the baseline, the record that a restart of the client is owed.
+PENDING_SUFFIX = ".restart-pending"
 PASSWORD = re.compile(r'^webServer.password = "([a-f0-9]+)"$', re.M)
 
 
@@ -108,6 +110,58 @@ def relay(path):
     return result
 
 
+def pending_path(path):
+    return path.with_name(path.name + PENDING_SUFFIX)
+
+
+def pending_endpoints(path):
+    """The relays the client may still dial while a restart of it is pending.
+
+    Empty when nothing is pending or no baseline existed when it was recorded.
+    A record that is not exactly what ``mark`` writes is refused, so a damaged
+    one never narrows what a maintenance window has to prove.
+    """
+    record = pending_path(path)
+    if not record.exists():
+        return []
+    value = json.loads(record.read_text())
+    if not (isinstance(value, dict) and set(value) == {"version", "endpoints"}
+            and value["version"] == 1 and isinstance(value["endpoints"], list)):
+        raise ValueError("Client pending-restart record is invalid")
+    for entry in value["endpoints"]:
+        if not (isinstance(entry, dict) and set(entry) == {"serverAddr", "serverPort"}
+                and isinstance(entry["serverAddr"], str) and entry["serverAddr"]
+                and type(entry["serverPort"]) is int and 0 < entry["serverPort"] <= 65535):
+            raise ValueError("Client pending-restart record is invalid")
+    return value["endpoints"]
+
+
+def dialled(path):
+    """Every relay the running client may dial: the baseline's, then any other
+    a pending restart records."""
+    current = relay(path)
+    return [current] + [entry for entry in pending_endpoints(path) if entry != current]
+
+
+def mark(path):
+    """Record that a restart is pending, keeping every endpoint recorded before
+    and adding the baseline's, written before the baseline changes. The record
+    holds relay addresses and ports only."""
+    endpoints = pending_endpoints(path)
+    if path.exists():
+        current = relay(path)
+        if current not in endpoints:
+            endpoints = endpoints + [current]
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    staged = path.with_name(path.name + PENDING_SUFFIX + ".new")
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write(json.dumps({"version": 1, "endpoints": endpoints}) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(staged, pending_path(path))
+
+
 def credentials(path):
     text = path.read_text()
     result = {}
@@ -131,8 +185,10 @@ if __name__ == "__main__":
     elif action == "check":
         differing = check(config, json.load(sys.stdin))
         print("absent" if differing is None else ", ".join(differing) or "match")
-    elif action == "relay":
-        print(json.dumps(relay(config)))
+    elif action == "dialled":
+        print(json.dumps(dialled(config)))
+    elif action == "mark":
+        mark(config)
     elif action == "credentials":
         print(json.dumps(credentials(config)))
     else:

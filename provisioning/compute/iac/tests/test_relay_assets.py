@@ -136,7 +136,8 @@ def test_relay_server_refuses_before_it_changes_anything():
     frps task, and writes nothing."""
     main = tasks("relay-server")
     imports = [task.get("ansible.builtin.import_tasks") for task in main]
-    assert imports.index("platform.yml") < imports.index("plugin.yml") < imports.index("frps-gate.yml")
+    assert imports.index("platform.yml") < imports.index("bind_port.yml") < imports.index("plugin.yml") \
+        < imports.index("frps-gate.yml")
     gate = imports.index("frps-gate.yml")
     assert imports.index("frps.yml") == len(main) - 1
     writes = ("ansible.builtin.package", "ansible.builtin.template", "community.general.ufw", "ansible.builtin.systemd")
@@ -157,7 +158,8 @@ def test_relay_server_refuses_before_it_changes_anything():
 
 def test_relay_server_discloses_nothing_and_uses_one_port_window():
     document = leaves("relay-server") + leaves("relay-server", "frps") + leaves("relay-server", "frps-gate") \
-        + leaves("relay-server", "platform")
+        + leaves("relay-server", "platform") + leaves("relay-server", "bind_port") \
+        + leaves("relay-server", "before_effect")
     for task in document:
         assert "delegate_to" not in task
         assert not any(key in task for key in ("ansible.builtin.set_stats", "ansible.builtin.reboot"))
@@ -277,7 +279,7 @@ def test_the_relay_roles_host_files_are_root_owned():
     """The native tests run an unprivileged copy of these tasks without their
     root ownership; this holds the shipped tasks to it."""
     for role, name in (("relay-client", "main"), ("relay-client", "check"), ("relay-proxy", "helper"),
-                       ("relay-server", "frps"), ("relay-server", "frps-gate")):
+                       ("relay-server", "frps"), ("relay-server", "frps-gate"), ("relay-server", "before_effect")):
         for task in flatten(tasks(role, name)):
             for module in ("ansible.builtin.file", "ansible.builtin.copy", "ansible.builtin.template"):
                 if module in task:

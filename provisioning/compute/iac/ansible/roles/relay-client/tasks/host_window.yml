@@ -1,0 +1,36 @@
+---
+# The maintenance read of a host's buyer-facing client, made for every relay the
+# running client may dial (relay_client_dialled): the baseline's, and any a
+# pending restart records, since a restart cuts the sessions of whichever the
+# process holds. Every one must be proven. relay_maintenance_after selects the
+# wording of the read made after the effect.
+- name: Read the maintenance window for each relay the client may dial
+  ansible.builtin.include_tasks: maintenance_read.yml
+  loop: "{{ relay_client_dialled.stdout | from_json }}"
+  loop_control:
+    loop_var: relay_maintenance_endpoint
+  vars:
+    relay_maintenance_request:
+      - host
+      - --host
+      - "{{ relay_maintenance_window }}"
+      - --relay
+      - "{{ relay_id }}"
+      - --installed-relay-addr
+      - "{{ relay_maintenance_endpoint.serverAddr }}"
+      - --installed-relay-port
+      - "{{ relay_maintenance_endpoint.serverPort | string }}"
+    relay_maintenance_asked: >-
+      {{ {'subcommand': 'host', 'host_id': relay_maintenance_window, 'run_relay_id': relay_id,
+          'installed_relay_addr': relay_maintenance_endpoint.serverAddr,
+          'installed_relay_port': relay_maintenance_endpoint.serverPort} }}
+    relay_maintenance_installed_relay: >-
+      {{ (relay_maintenance_verdict | default({})).get('installed_relay_id')
+         or relay_maintenance_endpoint.serverAddr ~ ':' ~ relay_maintenance_endpoint.serverPort }}
+    relay_maintenance_opening: >-
+      {% if relay_maintenance_after | default(false) | bool %}The maintenance window for host
+      {{ relay_maintenance_window }} closed during host preparation (installed relay
+      {{ relay_maintenance_installed_relay }}, run relay {{ relay_id }}){% else %}Maintenance window
+      not verified for host {{ relay_maintenance_window }}: its client dials relay
+      {{ relay_maintenance_installed_relay }} (installed baseline), the run names relay
+      {{ relay_id }}{% endif %}

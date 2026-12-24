@@ -861,7 +861,10 @@ root-only. Changing the server configuration or binary version restarts frps;
 perform those changes with the relay drained. Relay preparation refuses them
 outside a
 [maintenance window](../../../../provisioning/compute/iac/README.md#the-maintenance-window)
-naming the relay.
+naming the relay, and never changes an installed frps's bind port. A window does
+not cover a KVM host's reboot at the end of its preparation: verify
+independently that it would interrupt no guest, session or obligation before
+running it.
 
 The family client uses `/etc/frp/frpc-buyers.toml` and `frpc-buyers.service`.
 Its per-host admin password is kept in the root-only configuration, and the

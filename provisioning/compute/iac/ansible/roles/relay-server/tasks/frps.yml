@@ -7,7 +7,8 @@
   vars:
     relay_maintenance_request: [relay, --relay, "{{ relay_maintenance_window }}"]
     relay_maintenance_asked: >-
-      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int} }}
+      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int,
+          'relay_addr': frp_server_addr | default('') | trim | lower} }}
     relay_maintenance_opening: >-
       Maintenance window not verified for relay {{ relay_maintenance_window }}, for
       the frps bound to port {{ frp_server_port }}
@@ -17,8 +18,8 @@
         name: frp-binary
       vars:
         frp_binary_name: frps
-        frp_binary_gate_role: "{{ 'relay-client' if relay_maintenance_needed | default(false) | bool else '' }}"
-        frp_binary_gate_tasks: maintenance_read
+        frp_binary_gate_role: "{{ 'relay-server' if frp_server_restart_causes | default([]) | length > 0 else '' }}"
+        frp_binary_gate_tasks: before_effect
         relay_maintenance_marks_effect: true
         relay_maintenance_outcome: >-
           The binary was not placed, and frps was not reconfigured or restarted. The
@@ -42,9 +43,7 @@
     # Where the installed binary is kept, the configuration write is the first change
     # that leads to a restart, so the window is read again here.
     - name: Read the maintenance window immediately before reconfiguring frps
-      ansible.builtin.include_role:
-        name: relay-client
-        tasks_from: maintenance_read
+      ansible.builtin.include_tasks: before_effect.yml
       vars:
         relay_maintenance_marks_effect: true
         relay_maintenance_outcome: >-
@@ -52,7 +51,7 @@
           restarted earlier in this run; while it restarts, frps admits no new proxy,
           and no established session is cut.
       when:
-        - relay_maintenance_needed | default(false) | bool
+        - frp_server_restart_causes | default([]) | length > 0
         - frp_binary_verdict == 'reused'
 
     - name: Deploy the relay server configuration
@@ -74,16 +73,19 @@
         mode: '0644'
       notify: restart frps
 
-    # A replaced binary changes neither the configuration nor the unit, and the
-    # running frps keeps the old one until it is restarted.
-    - name: Restart a relay server whose binary was replaced
+    # A replaced binary changes neither the configuration nor the unit, and
+    # neither does a restart an earlier run still owes; the running frps keeps
+    # what it started with until it is restarted.
+    - name: Restart a relay server owed a restart
       ansible.builtin.debug:
-        msg: frps was replaced, so it is restarted
+        msg: frps is owed a restart
       changed_when: true
       notify: restart frps
       when:
         - frp_server_installed | default(false) | bool
-        - frp_binary_verdict != 'reused'
+        - >-
+          frp_binary_verdict != 'reused'
+          or (frp_server_pending_restart | default({})).get('stat', {}).get('exists', false)
 
     - name: Apply changed relay configuration and version
       ansible.builtin.meta: flush_handlers
@@ -111,6 +113,13 @@
         msg: >-
           frps is running but does not accept connections on 127.0.0.1:{{ frp_server_port }}.
           See journalctl -u frps and /var/log/frp/frps.log on the host.
+
+    - name: Clear the pending restart, every check having passed
+      ansible.builtin.file:
+        path: /etc/frp/frps.toml.restart-pending
+        state: absent
+        owner: root
+        group: root
   always:
     # A drain lifted or a lease taken while frps was changed is reported; the
     # read cannot undo anything.

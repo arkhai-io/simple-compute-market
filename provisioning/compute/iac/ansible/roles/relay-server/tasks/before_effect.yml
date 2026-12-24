@@ -1,0 +1,27 @@
+---
+# What comes immediately before a write that owes frps a restart: the
+# maintenance window is read again, where one is needed, and then the pending
+# restart is recorded, so a run that fails or loses its connection before the
+# restart is made and checked leaves a restart the next run makes.
+- name: Read the maintenance window immediately before the change
+  ansible.builtin.include_role:
+    name: relay-client
+    tasks_from: maintenance_read
+  when: relay_maintenance_needed | default(false) | bool
+
+- name: Create the relay configuration directory for the pending-restart record
+  ansible.builtin.file:
+    path: /etc/frp
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Record that a restart of the relay server is pending
+  ansible.builtin.copy:
+    content: |
+      {"version": 1}
+    dest: /etc/frp/frps.toml.restart-pending
+    owner: root
+    group: root
+    mode: '0600'

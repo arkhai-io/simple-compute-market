@@ -48,7 +48,7 @@ RELAY_JOB_RESERVED_VARIABLES = RELAY_SECRET_VARIABLES | frozenset({
     # and credential it uses, what it asks, its verdict, and the check made
     # immediately before a binary is placed.
     "relay_maintenance_window", "relay_maintenance_verdict",
-    "relay_maintenance_read_command", "relay_client_installed_relay",
+    "relay_maintenance_read_command", "relay_client_dialled",
     "relay_maintenance_service_url", "relay_maintenance_service_principals",
     "relay_maintenance_credential_file", "relay_maintenance_credential_scheme",
     "relay_maintenance_request", "relay_maintenance_asked",
@@ -57,6 +57,12 @@ RELAY_JOB_RESERVED_VARIABLES = RELAY_SECRET_VARIABLES | frozenset({
     "relay_maintenance_needed", "relay_maintenance_read",
     "relay_maintenance_differences", "relay_maintenance_installed_relay",
     "frp_binary_gate_role", "frp_binary_gate_tasks",
+    # The host's recorded id, the relays a client may dial and the pending
+    # restarts, and the check that an installed frps keeps its bind port.
+    "relay_host_id", "relay_maintenance_endpoint", "relay_maintenance_after",
+    "relay_client_pending_restart", "frp_server_pending_restart",
+    "frp_server_pending_record",
+    "frp_server_bind_config", "frp_server_bind_unit", "frp_server_bind_port",
     # Relay preparation: frps's restart gate and its admission plugin.
     "frp_server_config_file", "frp_server_unit_file", "frp_server_config_check",
     "frp_server_unit_check", "frp_server_restart_causes", "frp_server_installed",

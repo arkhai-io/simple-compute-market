@@ -515,6 +515,16 @@ Round 1 triage, section 2 (`reviews/30-implementation.triage.md`):
   unit is written or restarted; a native test reruns preparation on the 0.5.0
   fixture and shows only the installed editor replaced and only a daemon-reload.
 
+Implementation round 2 triage, fixes in this section's code:
+
+- 50 F2: `relay-client-check.yaml` gains a run-once play on `hosts: all` that
+  refuses a run leaving out any host of the group.
+- 48 O4: `relay_client_stable_bound` is the total wait; each `systemctl show` is
+  given the fractional time left and none starts after it. A later read cut off
+  in the deadline's last second keeps the last verdict, so a failing unit is
+  still reported with systemd's fields.
+- 48 O5: refusals claim only what holds where they are raised.
+
 ## 3. Refuse an unproven relay architecture and check frps runs
 
 Delivers `relay-server`'s ARM64 refusal, digest reuse for frps, and its stability
@@ -1030,6 +1040,18 @@ relay id), `relay_id` (host preparation only), `relay_maintenance_service_url`,
 `compute-provisioning-maintenance-read`, which must be installed on the controller).
 One window covers one host of a run. Section 8's procedures name all of these.
 
+Implementation round 2 triage, fixes in this section's code:
+
+- 48 O1: `relay-server/tasks/bind_port.yml` refuses a changed or unreadable
+  installed `bindPort` before the admission program's install.
+- 50 F1: a host window must equal `relay_host_id` or the inventory name, and a
+  relay record's address the relay host's `frp_server_addr`; `relay_host_id` and
+  the new role names are reserved.
+- 48 O2: a `.restart-pending` record precedes the first write that owes a restart
+  and is cleared after every check; the per-lease check refuses while the
+  client's exists. A failed first preparation now needs a window or the reset
+  even with unchanged inputs.
+
 ## 7. Run the real-frp gate on ARM64 and check the real archives
 
 Delivers the ARM64 real-frp gate job and the real-archive check (D5, D6, D11;
@@ -1186,6 +1208,34 @@ Section 8 handoff:
 - Permanent specification and companion text, including the physical
   provisioning companion's account of `relay-proxy` add preparing the client, is
   closeout's.
+
+Implementation round 2 triage (48 O1-O5, 50 F1-F3):
+
+- 48 O3: the documents warn, before the procedure, that VM host preparation
+  reboots the host and that no relay read proves it safe; D3 and the delta bound
+  the window to the relay roles' restarts; the reboot is an unowned row.
+- 50 F3: an unowned row moves the runbook's section 28 operator procedures
+  together; the operator handbook links its warnings.
+- Evidence. Library integration (real `ansible-playbook`, faked systemd, admin
+  API and read command): `make build-provisioning` then `make
+  test-provisioning-iac-native`, 82 family tests run, 0 failed, 0 skipped, the
+  VM gate passing. Unit and static configuration: `make test-provisioning-iac`,
+  66 passed, 82 skipped (no local Ansible); `make test-compute-provisioning`,
+  643 passed; `make test-compute-provisioning-ansible`, 390 passed.
+- Against 546a7053, the new tests over the old roles in a disposable copy (the
+  harness's rooted-path counts set back): the selected native cases for the
+  pending record, the window's identity, the relay address and the check
+  playbook failed. The unit failures there include the changed signature of the
+  stability read, so they show the interface's absence as much as behaviour.
+- Fresh-context compliance check: found a damaged frps record accepted, a broken
+  sentence in the VM IaC README and a repeated quickstart warning; all fixed.
+- `change-workflow run pre-commit ... --base dev`, with
+  `BUN_INSTALL_CACHE_DIR` in a fresh sandbox directory: `after-functional-change`,
+  `pre-commit-functional` (dist-clean, `check-packaging`, `make test`, tree
+  check), OpenSpec strict validation and `check-repository` passed. The first
+  run failed history wording in one comment, since corrected.
+
+End-to-end: none exercises these fixes. No live step was run.
 
 ## 9. L1 — client startup on ARM64 and AMD64 (live, DEV)
 

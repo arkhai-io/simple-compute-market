@@ -26,6 +26,30 @@
     get_checksum: false
   register: frp_server_unit_file
 
+- name: Read whether a restart of the relay server is pending
+  ansible.builtin.stat:
+    path: /etc/frp/frps.toml.restart-pending
+    get_checksum: false
+  register: frp_server_pending_restart
+
+- name: Read the pending-restart record of the relay server
+  ansible.builtin.slurp:
+    src: /etc/frp/frps.toml.restart-pending
+  register: frp_server_pending_record
+  when: frp_server_pending_restart.stat.exists
+
+- name: Require the pending-restart record to be the one preparation writes
+  ansible.builtin.assert:
+    that:
+      - >-
+        frp_server_pending_record.content | b64decode | trim == '{"version": 1}'
+    fail_msg: >-
+      The relay server's pending-restart record is damaged, so what an earlier
+      preparation left is unknown. frps was not changed. The admission program may
+      have been updated and restarted earlier in this run; while it restarts, frps
+      admits no new proxy, and no established session is cut.
+  when: frp_server_pending_restart.stat.exists
+
 - name: Compare the installed relay server configuration with this run's
   ansible.builtin.template:
     src: frps.toml.j2
@@ -53,10 +77,12 @@
       {{ ([] if frp_binary_verdict == 'match' else
           ['its frps at ' ~ frp_binary_path ~ (' is missing' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin')])
          + (['its configuration differs from this run'] if frp_server_config_check.changed else [])
-         + (['its unit differs from its template'] if frp_server_unit_check.changed else []) }}
+         + (['its unit differs from its template'] if frp_server_unit_check.changed else [])
+         + (['a restart is pending from an earlier preparation that did not finish']
+            if frp_server_pending_restart.stat.exists else []) }}
     frp_server_installed: >-
       {{ frp_binary_verdict != 'absent' or frp_server_config_file.stat.exists
-         or frp_server_unit_file.stat.exists }}
+         or frp_server_unit_file.stat.exists or frp_server_pending_restart.stat.exists }}
 
 - name: Decide whether this run needs a maintenance window
   ansible.builtin.set_fact:
@@ -91,8 +117,21 @@
       its host. frps was not changed.
   when: relay_maintenance_needed | bool
 
-# The relay's port is held to the port this frps binds, so a window on another
-# relay's server proves nothing for this one.
+# A relay record is tied to this server by the address the inventory says it
+# serves and the port this frps binds. A drained record at another address proves
+# nothing here. The inventory is trusted; nothing on the machine proves it.
+- name: Require the address this relay server serves
+  ansible.builtin.assert:
+    that:
+      - frp_server_addr | default('') | trim | length > 0
+    fail_msg: >-
+      The maintenance read needs frp_server_addr in this relay host's inventory,
+      the address its frps serves, which the named relay must record. frps was not
+      changed. The admission program may have been updated and restarted earlier
+      in this run; while it restarts, frps admits no new proxy, and no established
+      session is cut.
+  when: relay_maintenance_needed | bool
+
 - name: Read the maintenance window before anything of frps changes
   ansible.builtin.include_role:
     name: relay-client
@@ -100,7 +139,8 @@
   vars:
     relay_maintenance_request: [relay, --relay, "{{ relay_maintenance_window }}"]
     relay_maintenance_asked: >-
-      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int} }}
+      {{ {'subcommand': 'relay', 'relay_id': relay_maintenance_window, 'relay_port': frp_server_port | int,
+          'relay_addr': frp_server_addr | default('') | trim | lower} }}
     relay_maintenance_opening: >-
       Maintenance window not verified for relay {{ relay_maintenance_window }}, for
       the frps bound to port {{ frp_server_port }}

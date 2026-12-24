@@ -32,7 +32,7 @@ VERSION = "0.61.1"
 PLATFORMS = ("linux_amd64", "linux_arm64")
 REAL_UNAME = shutil.which("uname")
 INSTRUCTION = "frp-binary now selects the official pin for the host"
-NOTHING = "Nothing was downloaded, installed, started or restarted."
+NOTHING = "No frp archive was downloaded, and no frp binary was installed, started or restarted."
 
 
 def binary(platform, name):

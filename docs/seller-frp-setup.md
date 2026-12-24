@@ -242,9 +242,11 @@ it, and fail for a host that is not prepared for its pool's relay, naming what
 differs. After a change to the address, port or token a host dials, run host
 preparation for that host with the new values before its next grant:
 
-1. Disable the host. For a VM host, also let every delivery on it end and shut
-   down any guest left running: `vm-setup.yaml` runs the whole of host
-   preparation and reboots the host at its end, whether or not anything changed.
+1. Disable the host. **Before preparing a VM host**, verify independently that
+   no guest, live session or delivery obligation on it would be interrupted:
+   `vm-setup.yaml` runs the whole of host preparation and reboots the host at its
+   end, whether or not anything changed, and the maintenance read, which sees only
+   relay leases, cannot prove that safe.
 2. Run host preparation (the bare-metal `host-kit/host-setup.yaml` or the VM
    `host-kit/vm-setup.yaml` playbook) with `frp_server_addr`, `frp_server_port`
    and `frp_auth_token` for the relay, inside a
@@ -271,7 +273,14 @@ as they are unless it is:
   drained, or no active lease names the host and every active lease on that relay
   records a host.
 - **For a relay**, it and every other relay recorded at the same address and port
-  are drained.
+  are drained, and its record matches the address and port this server serves.
+
+The window must also name the machine as your inventory does: a host's equals its
+`relay_host_id`, or its inventory name, and a relay host's inventory states
+`frp_server_addr`. A preparation that stops partway leaves its restart pending:
+grants refuse the host until preparation is rerun inside a window. The runbook's
+[window procedure](development/VALIDATION_RUNBOOK.md#open-a-maintenance-window)
+says what to check.
 
 Where a host definitions document is configured, state a disabled host
 `enabled: false` in it too, and where a relay definitions document lists a relay

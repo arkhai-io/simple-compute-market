@@ -1,0 +1,19 @@
+---
+# What comes immediately before a write that owes frpc-buyers a restart: the
+# maintenance window is read again, where one is needed, and then the pending
+# restart is recorded. The record outlives a run that fails or loses its
+# connection before the restart is made and checked, so a later run restarts the
+# client and a grant refuses it meanwhile.
+- name: Read the maintenance window immediately before the change
+  ansible.builtin.include_tasks: host_window.yml
+  when: relay_maintenance_needed | bool
+
+- name: Record that a restart of the buyer client is pending
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'client_config.py') }}"
+      - mark
+      - "{{ relay_client_config }}"
+  changed_when: true

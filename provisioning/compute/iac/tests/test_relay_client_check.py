@@ -59,9 +59,10 @@ ROOTED = {
         "cat /proc/sys/net/ipv4/ip_unprivileged_port_start": {"main.yml": 1, "check.yml": 1},
     },
     "relay-server": {
-        ": /etc/frp/frps.toml": {"frps-gate.yml": 2, "frps.yml": 1},
-        ": /etc/systemd/system/frps.service": {"frps-gate.yml": 2, "frps.yml": 1},
-        ": /etc/frp": {"frps.yml": 1},
+        ": /etc/frp/frps.toml": {"bind_port.yml": 1, "frps-gate.yml": 2, "frps.yml": 1},
+        ": /etc/frp/frps.toml.restart-pending": {"before_effect.yml": 1, "frps-gate.yml": 2, "frps.yml": 1},
+        ": /etc/systemd/system/frps.service": {"bind_port.yml": 1, "frps-gate.yml": 2, "frps.yml": 1},
+        ": /etc/frp": {"before_effect.yml": 1, "frps.yml": 1},
         ": /var/log/frp": {"frps.yml": 1},
     },
 }
@@ -74,7 +75,7 @@ OTHER_TENANT = (
     'remotePort = 7101\nmetadatas.grant = "synthetic-other-grant"\n'
     "# END ANSIBLE MANAGED RELAY PROXY bm-other-tenant\n"
 )
-NOT_PREPARED = "Run host preparation for this host with this relay, then retry. Nothing on the host was changed."
+NOT_PREPARED = "Run host preparation for this host with this relay, then retry. This run did not change the buyer client."
 WOULD_RESTART = "Host preparation would replace, reconfigure or restart frpc-buyers on this host, because"
 MUTATING = ("start", "restart", "stop", "enable", "disable", "daemon-reload", "reload", "reset-failed")
 
@@ -500,7 +501,7 @@ class TestTheBuyerClient(RelayRoleTest):
                     run, host, before, message.format(path=host.versioned()),
                     "See journalctl -u frpc-buyers and /var/log/frp/frpc-buyers.log on the host. "
                     "Run host preparation for this host to recover the client, then retry. "
-                    "Nothing on the host was changed.")
+                    "This run did not change the buyer client.")
                 self.assertNotIn("login to server success", run.stdout)
                 self.assertNotIn("bm-buyer-one", host.config.read_text())
 
@@ -513,7 +514,7 @@ class TestTheBuyerClient(RelayRoleTest):
         self.assert_failed_changing_nothing(
             run, host, before,
             f"The installed {host.root / 'install/client_config.py'} could not read the buyer client's admin "
-            "credentials", "Run host preparation for this host, then retry. Nothing on the host was changed.")
+            "credentials", "Run host preparation for this host, then retry. This run did not change the buyer client.")
         self.assertNotIn("bm-buyer-one", host.config.read_text())
 
     def test_the_check_runs_on_the_target_when_a_grant_is_delegated_through_the_nested_roles(self):
@@ -561,7 +562,7 @@ class TestTheBuyerClient(RelayRoleTest):
             run, host, before,
             "frpc-buyers did not answer its authenticated status on 127.0.0.1 (status 503). See journalctl -u "
             "frpc-buyers and /var/log/frp/frpc-buyers.log on the host. Run host preparation for this host to "
-            "recover the client, then retry. Nothing on the host was changed.")
+            "recover the client, then retry. This run did not change the buyer client.")
         self.assertNotIn("bm-buyer-one", host.config.read_text())
 
     def test_teardown_removes_a_block_whatever_the_clients_state(self):
@@ -589,7 +590,7 @@ class TestTheBuyerClient(RelayRoleTest):
             f"its frpc at {host.versioned()} does not match its linux_arm64 pin; its baseline differs in serverAddr",
             "A restart cuts every buyer session the client carries, so it is made only inside a "
             "maintenance window: disable the host, then rerun host preparation with "
-            "relay_maintenance_window naming it. Nothing on the host was changed.")
+            "relay_maintenance_window naming it. This run did not change the buyer client.")
 
     def test_preparation_initializes_an_empty_host(self):
         host = self.host()
@@ -663,6 +664,29 @@ class TestTheBuyerClient(RelayRoleTest):
             self.assertEqual(host.snapshot(), before[name], name)
             self.assertEqual(host.mutations(), [], name)
         self.assertEqual(self.releases.requests, [])
+
+    def test_the_check_playbook_requires_every_host_of_its_group(self):
+        self.host("prepared").prepared_as_released()
+        self.host("other").prepared_as_released()
+        before = {name: host.snapshot() for name, host in self.hosts.items()}
+        refusal = "so no host was checked and none is ready for an upgrade"
+        for name, group, limit in (("excluded", "prepared", "other"), ("narrowed", "all", "prepared"),
+                                   ("empty", "no_such_group", "prepared")):
+            with self.subTest(name):
+                run = self.run_play(None, playbook=CHECK_PLAYBOOK,
+                                    extra=("-e", f"relay_client_check_group={group}", "--limit", limit))
+                self.assertNotEqual(run.returncode, 0, run.stdout[-4000:])
+                text = " ".join((run.stdout + run.stderr).split())
+                self.assertIn(refusal, text)
+                self.assertNotIn(": ready", text)
+        for group, extra in (("all", ()), ("prepared", ("--limit", "prepared"))):
+            with self.subTest(covered=group):
+                run = self.run_play(None, playbook=CHECK_PLAYBOOK,
+                                    extra=("-e", f"relay_client_check_group={group}", *extra))
+                self.assert_ok(run)
+                self.assertIn('"msg": "prepared: ready"', " ".join(run.stdout.split()))
+        for name, host in self.hosts.items():
+            self.assertEqual(host.snapshot(), before[name], name)
 
 
 if __name__ == "__main__":

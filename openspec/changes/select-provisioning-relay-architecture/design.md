@@ -258,6 +258,41 @@ absent host or relay, a malformed response, an unmappable baseline, unknown leas
 evidence, or an older service lacking a read refuses. A host on which nothing of the
 client is installed is initialization, which restarts nothing and needs no window.
 
+**The window names the machine it restarts.** The reads are asked about ids an
+operator types, so each id is held to what the inventory states of the machine:
+a host's `relay_maintenance_window` equals its `relay_host_id`, or its inventory
+name, and a relay's record carries the `frp_server_addr` its relay host's
+inventory states, with the bind port. A missing or different value refuses. The
+inventory is trusted: nothing on a machine proves which record is its own.
+Settled in the implementation triage (50 F1); rejected there, comparing the
+host's registered SSH endpoint (fails behind jump hosts and aliases, and says
+nothing for a relay) and leaving the id the operator's bare assertion.
+
+**A restart owed outlives the run that owed it.** A handler is lost when a run
+stops between a write and the restart, and the files then read as current while
+the process is not. So before the first write that owes a restart, preparation
+records a root-only pending-restart file, holding relay addresses and ports and
+no credential, keeping every endpoint already recorded, and clears it only after
+the restarted unit passes every check. While it exists a rerun restarts the unit
+inside a window, a client's window is proven for every relay the record and the
+baseline name, a damaged record refuses, and the per-lease check refuses the
+host. A first preparation records it too, with no endpoint, so an interrupted one
+is not taken for a healthy or an empty host. Settled in the implementation triage
+(48 O2); rejected there, restarting on failure (nothing runs once the connection
+or controller is gone) and a manual restart on rerun (grants pass meanwhile and
+the old relay is forgotten).
+
+**An installed frps keeps its bind port.** The window is proven for the record at
+the port the run names, so preparation refuses a `frp_server_port` other than the
+installed `bindPort`, or an installed frps whose port cannot be read, before
+anything of the relay changes (48 O1; rejected there, proving both ports drained).
+
+**The window does not cover a VM host's reboot.** It governs the restarts
+`relay-client` and `relay-server` make. `vm-setup.yaml` reboots a VM host at its
+end, released behaviour this change leaves; the documents warn that the operator
+verifies independently that nothing would be interrupted, and gating the reboot
+is unowned work in the change index (48 O3).
+
 **Relay preparation reads its own relay.** `relay-server` has no host and no client
 baseline: it makes D14's relay read for the relay id its operator names, bound to the
 frps it prepares. It acts only when the returned id is the one it asked, the relay's
@@ -295,8 +330,8 @@ Maintenance window not verified for host gx10-01: its client dials relay
 example-buyer-relay (installed baseline), the run names relay example-relay-2.
 host is enabled; 1 active lease names this host (example-buyer-relay, port 6107);
 2 leases on example-buyer-relay record no host. Disable the host, wait for its
-leases to end or drain example-buyer-relay, then rerun host preparation. Nothing on
-the host was changed.
+leases to end or drain example-buyer-relay, then rerun host preparation. This run
+did not change the buyer client.
 ```
 
 **Teardown and exact return stay independent.** `relay-proxy` remove and its helper
@@ -347,7 +382,9 @@ bounded interval; for the client, the authenticated `/api/status` also answers 2
 for frps, a TCP connect to its bind port on loopback succeeds. On the per-lease path
 the read usually costs no wait; it waits out the remainder only for a unit up less
 than the threshold. After preparation's own start or restart it waits up to the
-threshold plus a bound (default 60 s). A healthy running unit is never changed.
+threshold. The whole read is bounded (default 60 s): each `systemctl show` is
+given only the time left, none starts after the bound, and a healthy running unit
+is never changed.
 
 Failure names systemd's fields and the log paths, never log contents:
 

@@ -58,7 +58,9 @@ a host is prepared before its first grant.
 A unit is stable when `systemctl show` reads it `active`/`running`, up for at
 least `relay_client_stable_seconds` (15), with `InvocationID` and `NRestarts`
 unchanged across the read. A unit not yet up that long is read again until it is,
-for at most `relay_client_stable_bound` (60) seconds. A failure names systemd's
+for at most `relay_client_stable_bound` (60) seconds. That is the whole wait:
+each `systemctl show` is given only the time left, and none starts after it. A
+failure names systemd's
 fields and the log paths, and leaves the unit's state, journal and log as they are.
 
 ### The maintenance window
@@ -69,13 +71,37 @@ would replace the binary, change the baseline or the unit, or restart the client
 refuses, naming the causes, unless it is given
 `relay_maintenance_window=<host id>`. A host with none of the three is
 initialized, which restarts nothing and needs no window. One window covers one
-host of a run. A VM host is prepared by `vm-setup.yaml`, which reboots it at its
-end whatever the client needed, and runs its other preparation before this role;
-a window says nothing of the host's guests. With the window, preparation also takes:
+host of a run.
+
+**Before preparing a VM host**, verify independently that no guest, live session
+or delivery obligation on it would be interrupted. `vm-setup.yaml` reboots the
+host at its end whatever the client needed, and runs its other preparation before
+this role. A window, and the read that checks it, cover only the restarts the
+relay roles make: they see relay leases, and cannot prove the reboot harmless.
+
+The window has to name the machine being restarted, which the inventory states
+and nothing on the machine proves. A host's window must equal `relay_host_id`,
+or the host's inventory name where that is unset. A relay host's inventory states
+`frp_server_addr`, the address its frps serves, which the named relay must
+record. A missing or different value refuses.
+
+Before the first write that owes a restart, preparation records a root-only
+`.restart-pending` file beside the client's baseline or `frps.toml`, holding
+relay addresses and ports and no credential, and removes it once the restarted
+unit has passed every check. While it exists, the next preparation restarts the
+unit inside a window, a client's window is proven for every relay the record and
+the baseline name, and the per-lease check refuses the host.
+
+An installed frps keeps its bind port: relay preparation refuses a
+`frp_server_port` that differs from the installed `bindPort`, or an installed
+frps whose port it cannot read, before changing anything. With the window,
+preparation also takes:
 
 | Input | What it names |
 |---|---|
 | `relay_id` | the relay whose address and token this run prepares the client with |
+| `relay_host_id` | the host's id in the provisioning service, where it differs from the inventory name |
+| `frp_server_addr` | for relay preparation, the address the relay server serves |
 | `relay_maintenance_service_url` | the provisioning service |
 | `relay_maintenance_service_principals` | a list of the service's `SCHEME:IDENTIFIER` principals |
 | `relay_maintenance_credential_file` | the controller file holding the administrator key |
@@ -100,7 +126,8 @@ closed meanwhile. A read checks a window the operator holds; it holds nothing.
 `ansible/playbooks/relay-client-check.yaml` runs the `check` task file against
 every host of the inventory group `relay_client_check_group` names, changes
 nothing, prints `ready` or the reason for each host, and fails for any host not
-ready. An unset, empty or unmatched group fails rather than checking nothing. Each
+ready. It checks the whole group or nothing: an unset, empty or unmatched group
+fails, and so does a `--limit` that leaves out any host of the group. Each
 host needs `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
 
 Preparation proves that the binary matches its pin, that the client stays running

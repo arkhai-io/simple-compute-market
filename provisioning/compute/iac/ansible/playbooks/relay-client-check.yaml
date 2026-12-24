@@ -26,6 +26,30 @@
           so no host was checked and none is ready for an upgrade: name the inventory
           group of the relay-backed hosts to check.
 
+# --limit can leave hosts of the group out of the run, or the guard above with
+# them, and the run would still exit 0. This play runs on whatever the limit
+# keeps, once, on the controller, and requires every host of the group.
+- name: Require every host of the group to be checked
+  hosts: all
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Require the run to include every host of relay_client_check_group
+      ansible.builtin.assert:
+        that:
+          - relay_client_check_group is defined and relay_client_check_group | length > 0
+          - query('ansible.builtin.inventory_hostnames', relay_client_check_group) | length > 0
+          - >-
+            query('ansible.builtin.inventory_hostnames', relay_client_check_group)
+            | difference(ansible_play_hosts_all) | length == 0
+        fail_msg: >-
+          This run does not include every host of relay_client_check_group
+          ({{ relay_client_check_group | default('not set') }}), so no host was
+          checked and none is ready for an upgrade: name a non-empty inventory
+          group, and run without a --limit that leaves any of its hosts out.
+      run_once: true
+      delegate_to: localhost
+
 - name: Check each relay-backed host's buyer-facing client
   hosts: "{{ relay_client_check_group }}"
   gather_facts: false

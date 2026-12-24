@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tomllib
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "ansible/roles/relay-client/files/client_config.py"
 spec = importlib.util.spec_from_file_location("client_config", MODULE)
@@ -149,9 +151,9 @@ def test_the_relay_read_prints_the_address_and_port_and_never_the_token(tmp_path
     client_config.prepare(config, values())
     config.write_text(config.read_text() + '# BEGIN ANSIBLE MANAGED RELAY PROXY tenant-example\n[[proxies]]\nname = "tenant-example"\nserverPort = 9\n# END ANSIBLE MANAGED RELAY PROXY tenant-example\n')
     before = config.read_bytes()
-    read = run("relay", config)
+    read = run("dialled", config)
     assert read.returncode == 0, read.stderr
-    assert json.loads(read.stdout) == {"serverAddr": "relay.example.invalid", "serverPort": 7000}
+    assert json.loads(read.stdout) == [{"serverAddr": "relay.example.invalid", "serverPort": 7000}]
     assert "public-fixture-token" not in read.stdout + read.stderr
     assert config.read_bytes() == before
     for broken in ('serverPort = "7000"', "serverPort = 0", 'serverAddr = ""', "serverAddr", "serverPort"):
@@ -160,7 +162,7 @@ def test_the_relay_read_prints_the_address_and_port_and_never_the_token(tmp_path
         config.write_text("\n".join(line for line in (
             (broken if " " in broken else None) if line.startswith(key + " ") else line
             for line in before.decode().splitlines()) if line is not None) + "\n")
-        refused = run("relay", config)
+        refused = run("dialled", config)
         assert refused.returncode != 0 and refused.stdout == "", broken
         assert "public-fixture-token" not in refused.stderr
 
@@ -184,3 +186,37 @@ def test_the_baseline_is_the_one_the_released_editor_writes(tmp_path):
     assert released_prepare(new) == "unchanged\n"
     password = client_config.credentials(new)["webServer.password"]
     assert new.read_text() == before.decode().replace(client_config.credentials(old)["webServer.password"], password)
+
+
+def test_a_pending_restart_keeps_every_endpoint_recorded_and_holds_no_secret(tmp_path):
+    config = tmp_path / "frpc-buyers.toml"
+    client_config.mark(config)
+    assert client_config.pending_endpoints(config) == []
+    client_config.prepare(config, values())
+    first = {"serverAddr": "relay.example.invalid", "serverPort": 7000}
+    client_config.mark(config)
+    client_config.prepare(config, {**values(), "serverAddr": "relay-2.example.invalid"})
+    client_config.mark(config)
+    client_config.mark(config)
+    second = {"serverAddr": "relay-2.example.invalid", "serverPort": 7000}
+    assert client_config.pending_endpoints(config) == [first, second]
+    assert client_config.dialled(config) == [second, first]
+    record = client_config.pending_path(config)
+    assert record.stat().st_mode & 0o777 == 0o600
+    assert values()["auth.token"] not in record.read_text()
+
+
+@pytest.mark.parametrize("text", [
+    "", "{}", '{"version": 2, "endpoints": []}', '{"version": 1, "endpoints": {}}',
+    '{"version": 1, "endpoints": [{"serverAddr": "", "serverPort": 7000}]}',
+    '{"version": 1, "endpoints": [{"serverAddr": "relay.example.invalid", "serverPort": "7000"}]}',
+])
+def test_a_damaged_pending_record_is_refused(tmp_path, text):
+    config = tmp_path / "frpc-buyers.toml"
+    client_config.prepare(config, values())
+    client_config.pending_path(config).write_text(text)
+    with pytest.raises(ValueError):
+        client_config.dialled(config)
+    with pytest.raises(ValueError):
+        client_config.mark(config)
+    assert client_config.pending_path(config).read_text() == text

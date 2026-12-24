@@ -130,6 +130,8 @@ class Window:
         return {
             "ansible_connection": "marked_local",
             "relay_maintenance_window": window,
+            # The id the inventory gives the host, which its window must name.
+            "relay_host_id": HOST_ID,
             "relay_id": RELAY_ID,
             "relay_maintenance_read_command": str(self.command),
             "relay_maintenance_service_url": SERVICE_URL,
@@ -183,6 +185,20 @@ class ClientWindowTest(RelayRoleTest):
             del inputs["relay_maintenance_window"]
         return self.run_play(tasks, overrides={"target": inputs}, extra=extra)
 
+    def pending(self):
+        return self.target.config.with_name(self.target.config.name + ".restart-pending")
+
+    def interrupt_after(self, role, before_task):
+        """Make the test's copy of ``role`` fail before ``before_task``, as a run
+        that loses its connection there would, when relay_test_interrupt is set."""
+        path = self.roles / role / "tasks" / ("main.yml" if role == "relay-client" else "frps.yml")
+        text = path.read_text()
+        marker = f"    - name: {before_task}\n"
+        self.assertEqual(text.count(marker), 1)
+        path.write_text(text.replace(
+            marker, "    - name: Interrupt the fixture run\n      ansible.builtin.fail:\n"
+            "        msg: fixture interruption\n      when: relay_test_interrupt | default(false)\n\n" + marker))
+
     def wrong_binary(self):
         """An ARM64 host left crash-looping on the AMD64 frpc."""
         self.target.report("Linux aarch64")
@@ -209,7 +225,7 @@ class ClientWindowTest(RelayRoleTest):
         for name, (read, texts) in cases.items():
             with self.subTest(name):
                 run = self.prepare(read, **overrides)
-                self.assert_refused(run, before, *texts, "Nothing on the host was changed.")
+                self.assert_refused(run, before, *texts, "This run did not change the buyer client.")
                 self.assertEqual(len(self.window.reads()), 1)
 
 
@@ -261,7 +277,7 @@ class TestClientWindowRefusals(ClientWindowTest):
         before = self.target.snapshot()
         run = self.prepare(host_answer())
         self.assert_refused(run, before, "the relay its client dials cannot be read from",
-                            "Nothing on the host was changed.")
+                            "This run did not change the buyer client.")
         self.assertEqual(self.window.reads(), [])
 
     def test_a_proven_verdict_answering_for_something_else_is_refused(self):
@@ -300,7 +316,7 @@ class TestClientWindowRefusals(ClientWindowTest):
             with self.subTest(name):
                 run = self.prepare(host_answer(), **{name: value})
                 self.assert_refused(run, before, f"host {HOST_ID}", "the maintenance read needs",
-                                    "Nothing on the host was changed.")
+                                    "This run did not change the buyer client.")
                 self.assertEqual(self.window.reads(), [])
         with self.subTest("relay_id"):
             run = self.prepare(host_answer(), relay_id="")
@@ -411,6 +427,75 @@ class TestClientWindowEffect(ClientWindowTest):
         self.assertIn(f"The maintenance window for host {HOST_ID} closed during host preparation", flat(run))
         self.assertEqual(len(self.window.reads()), 3)
 
+    def test_an_interrupted_change_is_restarted_by_the_next_run_and_refused_to_grants(self):
+        self.target.prepared_as_released()
+        self.interrupt_after("relay-client", "Deploy the versioned buyer client unit")
+        second, third = "relay-2.example.invalid", "relay-3.example.invalid"
+        # Two interrupted runs, each moving the baseline on: every relay the
+        # process may still dial is kept.
+        run = self.prepare(host_answer(), host_answer(), frp_server_addr=second, relay_test_interrupt=True)
+        self.assertIn("fixture interruption", flat(run))
+        answers = [host_answer(installed_relay_addr=second), host_answer()]
+        run = self.prepare(*answers, *answers, frp_server_addr=third, relay_test_interrupt=True)
+        self.assertIn("fixture interruption", flat(run))
+        record = json.loads(self.pending().read_text())
+        self.assertEqual([entry["serverAddr"] for entry in record["endpoints"]], [RELAY, second])
+        self.assertNotIn(TOKEN, self.pending().read_text())
+        self.assertNotIn("restart", [call.split(" ")[0] for call in self.target.mutations()])
+        before = self.target.snapshot()
+        check = self.run_play([{"name": "Check the client", "ansible.builtin.include_role": {
+            "name": "relay-client", "tasks_from": "check"}}], overrides={"target": {"frp_server_addr": third}})
+        self.assertNotEqual(check.returncode, 0, check.stdout[-5000:])
+        self.assertIn("A restart of the buyer-facing client is pending on this host", flat(check))
+        run = self.prepare(window=None, frp_server_addr=third)
+        self.assertIn("a restart is pending from an earlier preparation", flat(run))
+        self.assertEqual(self.target.snapshot(), before)
+        # A window is proven for each, the baseline's first: one refusal is enough.
+        proven = [host_answer(installed_relay_addr=addr) for addr in (third, RELAY, second)]
+        lease = "1 active lease(s) name this host: synthetic-relay port 7101"
+        run = self.prepare(proven[0], host_answer(lease), frp_server_addr=third)
+        self.assertNotEqual(run.returncode, 0, run.stdout[-5000:])
+        self.assertIn(lease, flat(run))
+        self.assertEqual(self.target.mutations(), [])
+        self.assertTrue(self.pending().exists())
+        run = self.prepare(*proven, *proven, *proven, frp_server_addr=third)
+        self.assert_ok(run)
+        self.assertEqual([read["argv"][read["argv"].index("--installed-relay-addr") + 1]
+                          for read in self.window.reads()], [third, RELAY, second] * 3)
+        self.assertIn("restart", [call.split(" ")[0] for call in self.target.mutations()])
+        self.assertFalse(self.pending().exists())
+
+    def test_a_damaged_pending_record_proves_no_window(self):
+        self.target.prepared_as_released()
+        self.pending().write_text('{"version": 1}\n')
+        before = self.target.snapshot()
+        run = self.prepare(host_answer())
+        self.assert_refused(run, before, "pending-restart record, so which leases a restart would cut is unknown")
+        self.assertEqual(self.window.reads(), [])
+
+    def test_an_interrupted_first_preparation_is_not_taken_for_an_empty_host(self):
+        self.interrupt_after("relay-client", "Deploy the versioned buyer client unit")
+        run = self.prepare(window=None, relay_test_interrupt=True)
+        self.assertIn("fixture interruption", flat(run))
+        self.assertEqual(json.loads(self.pending().read_text()), {"version": 1, "endpoints": []})
+        before = self.target.snapshot()
+        run = self.prepare(window=None)
+        self.assertNotEqual(run.returncode, 0, run.stdout[-5000:])
+        self.assertIn("a restart is pending from an earlier preparation", flat(run))
+        self.assertEqual(self.target.snapshot(), before)
+
+    def test_a_window_naming_another_host_than_the_inventory_does_is_refused(self):
+        self.wrong_binary()
+        before = self.target.snapshot()
+        for name, window, overrides in (
+                ("another host", "synthetic-other-host", {}),
+                ("an empty id", HOST_ID, {"relay_host_id": ""})):
+            with self.subTest(name):
+                run = self.prepare(host_answer(), window=window, **overrides)
+                self.assert_refused(run, before, "and the inventory gives this host the id",
+                                    "This run did not change the buyer client.")
+                self.assertEqual(self.window.reads(), [])
+
     def test_initialization_needs_no_window_and_makes_no_read(self):
         for window in (None, HOST_ID):
             with self.subTest(window=window):
@@ -428,8 +513,13 @@ class TestClientWindowEffect(ClientWindowTest):
         self.assertNotEqual(first.returncode, 0, first.stdout[-5000:])
         self.assertIn("did not answer its authenticated status", flat(first))
         self.target.api.unavailable = False
-        for path in (self.target.versioned(), self.target.config, self.target.unit):
+        pending = self.pending()
+        for path in (self.target.versioned(), self.target.config, self.target.unit, pending):
             self.assertTrue(path.exists(), path)
+        # The same inputs do not pass either: the restart is still owed.
+        again = self.prepare(window=None)
+        self.assertNotEqual(again.returncode, 0, again.stdout[-5000:])
+        self.assertIn("a restart is pending from an earlier preparation", flat(again))
         before = self.target.snapshot()
         mutations = self.target.mutations()
         rotated = {"frp_auth_token": "public-fixture-rotated-token"}
@@ -445,9 +535,9 @@ class TestClientWindowEffect(ClientWindowTest):
                 self.assertEqual(self.target.snapshot(), before)
                 self.assertEqual(self.target.mutations(), mutations)
         # The documented reset: the unit stopped and disabled, then its file, the
-        # baseline and the versioned binary removed.
+        # baseline, the pending-restart record and the versioned binary removed.
         (self.target.state / "units.json").write_text("{}")
-        for path in (self.target.unit, self.target.config, self.target.versioned()):
+        for path in (self.target.unit, self.target.config, pending, self.target.versioned()):
             path.unlink()
         run = self.prepare(window=None, **rotated)
         self.assert_ok(run)
@@ -514,6 +604,8 @@ class TestRelayWindow(RelayWindowTest):
         cases = {
             "another bind port": (self.verdict(relay_port=other), (
                 f"{opening} {self.port}: the verdict answers for relay_port {other}, not {self.port}. {CHANGED}",)),
+            "another address": (self.verdict(relay_addr="other.example.invalid"), (
+                f"the verdict answers for relay_addr other.example.invalid, not {RELAY}.",)),
             "another relay": (self.verdict(relay_id="synthetic-other"), (
                 f"the verdict answers for relay_id synthetic-other, not {RELAY_ID}.",)),
             "a shared record not drained": (self.verdict(undrained), (
@@ -529,6 +621,39 @@ class TestRelayWindow(RelayWindowTest):
                 self.window.assert_credential_stayed(run, self.relay)
         self.assertEqual(self.window.reads()[0]["argv"],
                          ["relay", "--relay", RELAY_ID, *common_arguments(self.window)])
+
+    def test_a_relay_host_whose_inventory_states_no_address_is_refused_without_a_read(self):
+        self.installed()
+        self.frps().write_bytes(binary("linux_arm64", "frps"))
+        before = self.relay.snapshot()
+        run = self.prepare_in_window(self.verdict(), frp_server_addr="")
+        self.assert_refused_changing_nothing(run, before, "needs frp_server_addr in this relay host's inventory")
+        self.assertEqual(self.window.reads(), [])
+
+    def test_an_interrupted_change_of_frps_is_restarted_by_the_next_run(self):
+        self.installed()
+        ClientWindowTest.interrupt_after(self, "relay-server", "Deploy the versioned relay server unit")
+        pending = self.relay.root / "etc/frp/frps.toml.restart-pending"
+        rotated = {"frp_auth_token": "public-fixture-rotated-token"}
+        run = self.prepare_in_window(self.verdict(), self.verdict(), self.verdict(),
+                                     relay_test_interrupt=True, **rotated)
+        self.assertIn("fixture interruption", flat(run))
+        self.assertTrue(pending.exists())
+        self.assertNotIn("restart", [call.split(" ")[0] for call in self.relay.mutations()[self.mark:]])
+        before = self.relay.snapshot()
+        run = self.prepare(**rotated)
+        self.assert_refused_changing_nothing(run, before, "a restart is pending from an earlier preparation")
+        recorded = pending.read_text()
+        pending.write_text("{")
+        damaged = self.relay.snapshot()
+        run = self.prepare_in_window(self.verdict(), **rotated)
+        self.assert_refused_changing_nothing(run, damaged, "pending-restart record is damaged")
+        self.assertEqual(self.window.reads(), [])
+        pending.write_text(recorded)
+        run = self.prepare_in_window(self.verdict(), self.verdict(), self.verdict(), **rotated)
+        self.assert_ok(run)
+        self.assertIn("restart", [call.split(" ")[0] for call in self.relay.mutations()[self.mark:]])
+        self.assertFalse(pending.exists())
 
     def test_a_drain_lifted_before_the_effect_leaves_frps(self):
         lifted = f"relay {RELAY_ID} is not drained (enabled: true, active leases: 0)"

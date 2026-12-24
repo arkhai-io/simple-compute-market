@@ -19,6 +19,24 @@
       - frp_admin_port | int > 0 and frp_admin_port | int < 1024
   no_log: true
 
+# A preparation that stopped between a write and its checks may have left the
+# process running something other than what the files say, so the files alone
+# prove nothing.
+- name: Read whether a restart of the client is pending
+  ansible.builtin.stat:
+    path: "{{ relay_client_config }}.restart-pending"
+    get_checksum: false
+  register: relay_client_pending_restart
+
+- name: Require no restart of the client to be pending
+  ansible.builtin.assert:
+    that:
+      - not relay_client_pending_restart.stat.exists
+    fail_msg: >-
+      A restart of the buyer-facing client is pending on this host: a host
+      preparation did not finish. Run host preparation for this host with this
+      relay, then retry. This run did not change the buyer client.
+
 - name: Read the host privileged-port boundary
   ansible.builtin.command: cat /proc/sys/net/ipv4/ip_unprivileged_port_start
   register: relay_privileged_port_start
@@ -72,15 +90,17 @@
       {% if frp_binary_verdict == 'absent' and relay_client_baseline_check.stdout == 'absent' %}The buyer-facing
       client is not prepared on this host: a grant never prepares a host.{% else %}The buyer-facing client on
       this host is not prepared for this run's relay:{{ ' the frpc at ' ~ frp_binary_path ~ (' is missing;' if frp_binary_verdict == 'absent' else ' does not match its ' ~ frp_selected_platform ~ ' pin;') if frp_binary_verdict != 'match' else '' }}{{ ' there is no client baseline;' if relay_client_baseline_check.stdout == 'absent' else ' its baseline differs in ' ~ relay_client_baseline_check.stdout ~ ';' if relay_client_baseline_check.stdout != 'match' else '' }}{{ ' its unit differs from its template;' if relay_client_unit_check.changed else '' }}{% endif %}
-      Run host preparation for this host with this relay, then retry. Nothing on the
-      host was changed.
+      Run host preparation for this host with this relay, then retry. This run did
+      not change the buyer client.
 
 - name: Check the buyer client stays running
   ansible.builtin.include_tasks: stability.yml
   vars:
     frp_unit_name: frpc-buyers
     frp_unit_log: /var/log/frp/frpc-buyers.log
-    frp_unit_outcome: Run host preparation for this host to recover the client, then retry. Nothing on the host was changed.
+    frp_unit_outcome: >-
+      Run host preparation for this host to recover the client, then retry. This
+      run did not change the buyer client.
 
 # A grant reads these credentials through the installed client_config.py, so the
 # check does too: a host whose installed copy is missing or cannot run fails here
@@ -106,8 +126,8 @@
         msg: >-
           The installed {{ frp_binary_path | dirname | dirname }}/client_config.py
           could not read the buyer client's admin credentials, and a grant reads
-          them through it. Run host preparation for this host, then retry. Nothing
-          on the host was changed.
+          them through it. Run host preparation for this host, then retry. This
+          run did not change the buyer client.
 
 - name: Read the buyer client's authenticated status
   ansible.builtin.uri:
@@ -130,5 +150,5 @@
       frpc-buyers did not answer its authenticated status on 127.0.0.1 (status
       {{ relay_client_status.status | default(-1) }}). See journalctl -u
       frpc-buyers and /var/log/frp/frpc-buyers.log on the host. Run host
-      preparation for this host to recover the client, then retry. Nothing on the
-      host was changed.
+      preparation for this host to recover the client, then retry. This run did
+      not change the buyer client.

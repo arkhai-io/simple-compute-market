@@ -5,7 +5,8 @@ relay host faked at its process boundaries, with test_relay_client_check's
 harness: faked ``uname`` and ``systemctl``, the frp archives' local peer, and an
 unprivileged copy of the roles. An ARM64 relay host runs the whole role,
 which refuses before its plugin, package or binary tasks. The rest runs the
-role's restart gate and its frps tasks, ``frps-gate`` then ``frps``, without
+role's bind-port check, restart gate and frps tasks, ``bind_port``, ``frps-gate``
+then ``frps``, without
 what ``main.yml`` runs before and between them: the admission plugin, whose
 check sets the listener frps's configuration names, supplied here as the
 plugin would set it, and the firewall, which need root and a package manager.
@@ -57,7 +58,7 @@ class RelayServerTest(RelayRoleTest):
         """Run the restart gate and the frps tasks, as main.yml runs them."""
         tasks = [{"name": f"Run relay-server {entry}",
                   "ansible.builtin.include_role": {"name": "relay-server", "tasks_from": entry}}
-                 for entry in ("frps-gate", "frps")]
+                 for entry in ("bind_port", "frps-gate", "frps")]
         return self.run_play(tasks, overrides={"relay": {**self.variables, **overrides}})
 
     def prepare_whole_role(self):
@@ -133,6 +134,13 @@ class TestRelayPreparation(RelayServerTest):
             "frps did not stay running: ActiveState=activating SubState=auto-restart NRestarts=0 "
             f"Result=exit-code ExecMainStatus=203 (systemd could not execute {self.frps()}). "
             "See journalctl -u frps and /var/log/frp/frps.log on the host.", " ".join(run.stdout.split()))
+        # The failed preparation's restart stays owed until the documented reset.
+        run = self.prepare()
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("a restart is pending from an earlier preparation", " ".join(run.stdout.split()))
+        for path in ("etc/frp/frps.toml", "etc/frp/frps.toml.restart-pending",
+                     "etc/systemd/system/frps.service", "install/0.61.1/frps"):
+            (self.relay.root / path).unlink()
         # Running, with nothing on its bind port.
         self.set_frps("healthy")
         run = self.prepare()
@@ -156,6 +164,30 @@ class TestRelayPreparation(RelayServerTest):
         self.assertTrue(tasks[-1].startswith("relay-server : Refuse "), tasks[-1])
         self.assertNotIn("public-fixture-rotated-token", run.stdout + run.stderr)
         self.assertEqual([call for call in self.relay.calls()[calls:] if not call.startswith("show ")], [])
+
+    def test_an_installed_frps_keeps_its_bind_port(self):
+        self.listener.listen()
+        self.assert_ok(self.prepare())
+        self.releases.requests.clear()
+        self.mark = len(self.relay.mutations())
+        config = self.relay.root / "etc/frp/frps.toml"
+        written = config.read_text()
+        other = self.port + 1
+        cases = {
+            "another port": (written, {"frp_server_port": other},
+                             f"The installed frps binds port {self.port}, and this run names frp_server_port {other}."),
+            "no port": (written.replace(f"bindPort = {self.port}\n", ""), {},
+                        "The bind port of the installed frps cannot be read from its configuration."),
+            "no configuration": (None, {},
+                                 "frps is installed on this relay without a configuration"),
+        }
+        for name, (text, overrides, reason) in cases.items():
+            with self.subTest(name):
+                config.unlink(missing_ok=True) if text is None else config.write_text(text)
+                before = self.relay.snapshot()
+                run = self.prepare(**overrides)
+                self.assert_refused_changing_nothing(
+                    run, before, reason, "This run did not change frps or the admission program.")
 
 
 if __name__ == "__main__":

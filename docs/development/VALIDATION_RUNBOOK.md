@@ -1358,6 +1358,11 @@ ANSIBLE_CONFIG=ansible/ansible.cfg ansible-playbook \
   --extra-vars @<owner-readable-relay-vars.yml> --limit <host>
 ```
 
+**Warning, VM hosts.** Do not run VM host preparation until you have verified,
+independently, that no guest, live session or delivery obligation on the host
+would be interrupted. It reboots the host. The maintenance read cannot prove
+this: it sees only relay leases.
+
 For VM hosts, run `playbooks/host-kit/vm-setup.yaml` as the
 [seller quickstart](../seller-quickstart.md#4-prepare-your-kvm-hosts) gives it.
 The variables state `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
@@ -1367,7 +1372,7 @@ ended or are shut down. It applies only that run's variables, and one left out
 takes its default, so pass every variable the earlier preparation had, or keep
 them in inventory. The client is prepared near the end of that playbook, so
 a run that refuses there leaves the earlier preparation applied and the host not
-rebooted, although the refusal says nothing on the host was changed.
+rebooted.
 
 To check every relay-backed host without changing any, from
 `provisioning/compute/iac`:
@@ -1380,6 +1385,8 @@ ANSIBLE_ROLES_PATH="$PWD/ansible/roles" ansible-playbook \
 ```
 
 It prints `ready` or the reason for each host and fails for any host not ready.
+It refuses a run that leaves out any host of the group, so do not narrow it with
+`--limit`; to check some hosts alone, give them their own group.
 Extra variables override inventory, so one run checks one relay's settings: with
 more than one relay, run it once per relay, with that relay's hosts as the group
 and its variables.
@@ -1461,8 +1468,27 @@ A report after the effect that the window closed cannot undo the change: check
 what was admitted in the meantime. A host client's window needs the host disabled
 and either the installed relay drained, or no active lease naming the host and
 every active lease on the installed relay recording a host. A relay's needs it
-and every record sharing its endpoint drained, and its `relay_port` equal to
-`frp_server_port`.
+and every record sharing its endpoint drained, its `relay_port` equal to
+`frp_server_port` and its `relay_addr` equal to the `frp_server_addr` the relay
+host's inventory states.
+
+**The window names the machine.** For a host, `relay_maintenance_window` must
+equal the `relay_host_id` in the host's inventory, or the inventory name where
+that is unset. For a relay, state `frp_server_addr` in the relay host's
+inventory. Both rest on your inventory being right: nothing on a machine proves
+which record is its own, so check the two against the service before you start.
+
+**An interrupted preparation.** A run that stops after a write and before its
+checks leaves a `.restart-pending` file beside `/etc/frp/frpc-buyers.toml` or
+`/etc/frp/frps.toml`. The grant check refuses a host whose client has one. Rerun preparation
+inside a window: it restarts the unit and removes the file once every check has
+passed. A client's window is then proven for each relay the file and the baseline
+name. Do not delete the file by hand to clear the refusal; a damaged one refuses
+too, and needs the operator who owns the host.
+
+**The bind port stays.** Relay preparation refuses a `frp_server_port` other than
+the installed `bindPort`, or an installed frps whose port it cannot read. To move
+a relay, start a server at the new address or port and register a new relay.
 
 To run the same read by hand, without changing anything:
 
@@ -1489,9 +1515,9 @@ host: an entry that omits `enabled` enables it on the next apply.
 
 A first preparation that failed partway can leave a binary, a baseline or a unit
 behind. A rerun then counts the client as installed, and where it would change or
-restart anything it asks for a maintenance window, which needs the host already
-recorded and its installed baseline readable. A rerun that passes needs no reset.
-Where the window cannot be proven for that reason, reset the host to an
+restart anything, a restart still pending included, it asks for a maintenance
+window, which needs the host already recorded and its installed baseline
+readable. Where the window cannot be proven for that reason, reset the host to an
 uninstalled state instead.
 
 Do this only when all of the following are verified: the host's first preparation
@@ -1501,19 +1527,21 @@ obligation concerns it. If any of this is uncertain, stop and ask the operator
 who owns the host. A host that has ever been prepared successfully is not a
 failed first preparation.
 
-On the host, remove the unit, the baseline and the versioned binary:
+On the host, remove the unit, the baseline, the pending-restart record and the
+versioned binary:
 
 ```bash
 sudo systemctl disable --now frpc-buyers
 sudo rm -f /etc/systemd/system/frpc-buyers.service
 sudo systemctl daemon-reload
-sudo rm -f /etc/frp/frpc-buyers.toml
+sudo rm -f /etc/frp/frpc-buyers.toml /etc/frp/frpc-buyers.toml.restart-pending
 sudo rm -f /usr/local/lib/frp/0.61.1/frpc
 ```
 
 Then rerun host preparation, which initializes the host without a window. For a
 relay machine whose first preparation failed, under the same conditions and with
-no client logged in to it, remove `frps.service`, `/etc/frp/frps.toml` and
+no client logged in to it, remove `frps.service`, `/etc/frp/frps.toml`,
+`/etc/frp/frps.toml.restart-pending` and
 `/usr/local/lib/frp/0.61.1/frps` the same way and rerun relay preparation. Leave
 the grant-admission program as it is.
 

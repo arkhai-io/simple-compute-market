@@ -29,8 +29,8 @@
       itself, but they are defined from outside it. frp-binary now selects the
       official pin for the host's own platform from the pins packaged with it:
       remove these names, and frp_version, frp_platform and frp_archives, from the
-      inventory or command line, then rerun. Nothing was downloaded, installed,
-      started or restarted.
+      inventory or command line, then rerun. No frp archive was downloaded, and no
+      frp binary was installed, started or restarted.
 
 - name: Clear frp-binary's own names before this entry sets them
   ansible.builtin.set_fact:
@@ -60,7 +60,8 @@
       parameter. frp-binary now selects the official pin for the host's own
       platform from the pins packaged with it: remove these names, and
       frp_version, frp_platform and frp_archives, from the inventory or command
-      line, then rerun. Nothing was downloaded, installed, started or restarted.
+      line, then rerun. No frp archive was downloaded, and no frp binary was
+      installed, started or restarted.
 
 - name: Require the binary the caller asks for
   ansible.builtin.assert:
@@ -97,8 +98,8 @@
       - frp_selected_platform in frp_pinned_archives
     fail_msg: >-
       frp-binary installs frp on Linux x86_64 and aarch64 only, and this host
-      reports uname '{{ frp_target_uname.stdout | trim }}'. Nothing was
-      downloaded, installed, started or restarted.
+      reports uname '{{ frp_target_uname.stdout | trim }}'. No frp archive was
+      downloaded, and no frp binary was installed, started or restarted.
 
 - name: Refuse an frp version other than the pinned one
   ansible.builtin.assert:
@@ -108,8 +109,8 @@
       frp_version is {{ frp_version | default('') }} but frp-binary pins frp
       {{ frp_pinned_version }}. frp-binary now selects the official pin for the
       host's own platform: remove frp_version, frp_platform and frp_archives from
-      the inventory or command line, then rerun. Nothing was downloaded,
-      installed, started or restarted.
+      the inventory or command line, then rerun. No frp archive was downloaded,
+      and no frp binary was installed, started or restarted.
 
 - name: Refuse an frp platform other than the target's own
   ansible.builtin.assert:
@@ -120,7 +121,8 @@
       {{ frp_selected_platform }} (uname: {{ frp_target_uname.stdout | trim }}).
       frp-binary now selects the official pin for the host's own platform: remove
       frp_platform and frp_archives from the inventory or command line, then
-      rerun. Nothing was downloaded, installed, started or restarted.
+      rerun. No frp archive was downloaded, and no frp binary was installed,
+      started or restarted.
 
 - name: Refuse frp_archives that is not a mapping of platforms
   ansible.builtin.assert:
@@ -129,8 +131,8 @@
     fail_msg: >-
       frp_archives is not a mapping of platforms. frp-binary now selects the
       official pin for the host's own platform: remove frp_platform and
-      frp_archives from the inventory or command line, then rerun. Nothing was
-      downloaded, installed, started or restarted.
+      frp_archives from the inventory or command line, then rerun. No frp archive
+      was downloaded, and no frp binary was installed, started or restarted.
 
 # An entry repeating the official pin of its platform changes nothing, whichever
 # platform the host is, so group vars reaching hosts of both platforms may hold
@@ -153,7 +155,8 @@
       {{ 'differs from its official pin' if frp_archives_entry.key in frp_pinned_archives else 'has no official pin' }}.
       frp-binary now selects the official pin for the host's own platform: remove
       frp_platform and frp_archives from the inventory or command line, then
-      rerun. Nothing was downloaded, installed, started or restarted.
+      rerun. No frp archive was downloaded, and no frp binary was installed,
+      started or restarted.
   loop: "{{ frp_archives | default({}) | dict2items }}"
   loop_control:
     loop_var: frp_archives_entry

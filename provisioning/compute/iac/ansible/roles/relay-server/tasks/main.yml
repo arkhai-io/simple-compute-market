@@ -21,6 +21,9 @@
 - name: Refuse a relay host whose architecture is not proven
   ansible.builtin.import_tasks: platform.yml
 
+- name: Refuse to change the bind port of an installed frps
+  ansible.builtin.import_tasks: bind_port.yml
+
 - name: Install and start checked relay admission
   ansible.builtin.import_tasks: plugin.yml
 

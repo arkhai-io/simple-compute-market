@@ -1,0 +1,46 @@
+---
+# An installed frps keeps its bind port. A maintenance window is proven for the
+# relay record at the port this run names, so a changed port would restart the
+# serving frps on the proof of another one. Checked before anything of the relay
+# is changed, the admission program included.
+- name: Read whether a relay server configuration names a bind port
+  ansible.builtin.stat:
+    path: /etc/frp/frps.toml
+    get_checksum: false
+  register: frp_server_bind_config
+
+- name: Read whether a relay server unit could be running without one
+  ansible.builtin.stat:
+    path: /etc/systemd/system/frps.service
+    get_checksum: false
+  register: frp_server_bind_unit
+
+- name: Read the installed bind port
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter | default('/usr/bin/python3') }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'bind_port.py') }}"
+      - "{{ frp_server_bind_config.stat.path }}"
+  register: frp_server_bind_port
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: frp_server_bind_config.stat.exists
+
+- name: Require an installed frps to keep its bind port
+  ansible.builtin.assert:
+    that:
+      - frp_server_bind_config.stat.exists
+      - frp_server_bind_port.rc | default(1) == 0
+      - frp_server_bind_port.stdout | default('') | int == frp_server_port | int
+    fail_msg: >-
+      {% if not frp_server_bind_config.stat.exists %}frps is installed on this
+      relay without a configuration, so the port it listens on is unknown.{% elif
+      frp_server_bind_port.rc != 0 %}The bind port of the installed frps cannot be
+      read from its configuration.{% else %}The installed frps binds port
+      {{ frp_server_bind_port.stdout }}, and this run names frp_server_port
+      {{ frp_server_port }}. A bind port is not changed in place: run a relay at
+      the new port on a new server and register it as a new relay.{% endif %}
+      This run did not change frps or the admission program.
+  when: frp_server_bind_config.stat.exists or frp_server_bind_unit.stat.exists

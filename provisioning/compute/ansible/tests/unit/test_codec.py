@@ -67,7 +67,7 @@ def test_role_control_inputs_are_reserved_even_when_no_relay_variables_are_emitt
     "frp_extracted_binary", "frp_unit_name", "frp_unit_log", "frp_unit_outcome", "frp_unit_state",
     "relay_client_stable_seconds", "relay_client_stable_bound", "relay_client_baseline_check",
     "relay_client_unit_file", "relay_client_unit_check", "relay_client_restart_causes",
-    "relay_client_installed", "relay_client_installed_relay", "relay_client_status",
+    "relay_client_installed", "relay_client_dialled", "relay_client_status",
     "relay_client_check_verdict", "relay_maintenance_window", "relay_maintenance_verdict",
     "relay_maintenance_read_command", "frp_server_config_file", "frp_server_unit_file",
     "frp_server_config_check", "frp_server_unit_check", "frp_server_restart_causes",
@@ -77,6 +77,10 @@ def test_role_control_inputs_are_reserved_even_when_no_relay_variables_are_emitt
     "relay_maintenance_marks_effect", "relay_maintenance_effect", "relay_maintenance_needed",
     "relay_maintenance_read", "relay_maintenance_differences", "relay_maintenance_installed_relay",
     "frp_binary_gate_role", "frp_binary_gate_tasks",
+    "relay_host_id", "relay_maintenance_endpoint", "relay_maintenance_after",
+    "relay_client_pending_restart", "frp_server_pending_restart",
+    "frp_server_pending_record",
+    "frp_server_bind_config", "frp_server_bind_unit", "frp_server_bind_port",
 ])
 def test_the_relay_roles_selection_check_and_restart_names_are_refused_as_extras(key):
     with pytest.raises(ValueError, match=key):

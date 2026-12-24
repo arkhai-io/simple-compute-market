@@ -17,7 +17,6 @@ would have been up long enough. An invocation or restart count that changed
 ends the read at once: the unit restarted while it was being read.
 """
 
-import functools
 import json
 import subprocess
 import sys
@@ -28,6 +27,10 @@ FIELDS = (
     "ActiveEnterTimestampMonotonic", "Result", "ExecMainStatus",
 )
 SECOND = 1_000_000
+
+
+class Unanswered(SystemExit):
+    """A `systemctl show` that did not answer within the time it was given."""
 
 
 def read(unit, timeout=None):
@@ -45,7 +48,7 @@ def read(unit, timeout=None):
             capture_output=True, text=True, check=False, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"systemctl show {unit} did not answer within {timeout} s")
+        raise Unanswered(f"systemctl show {unit} did not answer within {timeout:g} s")
     if shown.returncode != 0:
         raise SystemExit(f"systemctl show {unit} failed: {shown.stderr.strip()}")
     values = dict(line.split("=", 1) for line in shown.stdout.splitlines() if "=" in line)
@@ -70,18 +73,46 @@ def same_run(first, last):
     return (first["InvocationID"], first["NRestarts"]) == (last["InvocationID"], last["NRestarts"])
 
 
-def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep):
-    """Read ``unit`` through ``read`` until a verdict, sleeping through ``sleep``."""
-    stable, bound = int(stable_seconds) * SECOND, int(bound_seconds) * SECOND
-    start, first = read(unit)
+def monotonic():
+    return time.monotonic_ns() // 1000
+
+
+def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep, clock=monotonic):
+    """Read ``unit`` through ``read`` until a verdict, sleeping through ``sleep``.
+
+    ``bound_seconds`` is the whole wait: each read is given only the time left
+    before the deadline, and none starts after it. The first two reads are what a
+    verdict rests on, so a deadline that passes before the second ends the run.
+    A later read begun in the deadline's last second and cut off by it ends the
+    wait with what was last read, which was not stable.
+    """
+    stable = int(stable_seconds) * SECOND
+    deadline = clock() + int(bound_seconds) * SECOND
+
+    def bounded_read():
+        left = deadline - clock()
+        if left <= 0:
+            raise SystemExit(f"{unit} could not be read within {bound_seconds} s")
+        return read(unit, timeout=left / SECOND)
+
+    _, first = bounded_read()
+    now, last = bounded_read()
     while True:
-        now, last = read(unit)
         up = up_for(now, last)
-        remaining = start + bound - now
+        remaining = deadline - clock()
         if not same_run(first, last) or (up is not None and up >= stable) or remaining <= 0:
             break
         wait = stable - up if up is not None else SECOND
         sleep(min(wait, SECOND, remaining) / SECOND)
+        left = deadline - clock()
+        if left <= 0:
+            break
+        try:
+            now, last = bounded_read()
+        except Unanswered:
+            if left >= SECOND:
+                raise
+            break
     return {
         **last,
         "FirstInvocationID": first["InvocationID"],
@@ -93,7 +124,4 @@ def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep):
 
 if __name__ == "__main__":
     unit, stable_seconds, bound_seconds = sys.argv[1:]
-    print(json.dumps(verdict(
-        unit, stable_seconds, bound_seconds,
-        read=functools.partial(read, timeout=int(bound_seconds)),
-    )))
+    print(json.dumps(verdict(unit, stable_seconds, bound_seconds)))

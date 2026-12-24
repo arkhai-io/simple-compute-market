@@ -416,7 +416,12 @@ document declaring them before it starts.
    refuses an image file at the pinned path whose digest differs until you remove
    it. The VM IaC README's "Prerequisites" says how to move the pin.
 
-4. Guests on one host are isolated from each other. Each guest's bridge port is
+4. **Before running preparation on a host that has been in use**, verify
+   independently that no guest, live session or delivery obligation on it would be
+   interrupted: preparation reboots the host, and no relay read can prove that
+   safe.
+
+   Guests on one host are isolated from each other. Each guest's bridge port is
    isolated and libvirt's `clean-traffic` filter holds it to its own addresses;
    on its host a guest reaches only DHCP and DNS, and it reaches no link-local
    address, a cloud's metadata service among them, and no private range
@@ -432,9 +437,11 @@ document declaring them before it starts.
    ```
 
    Each entry is an IPv4 address or CIDR block. Preparing a host also converges
-   every guest already running on it to an isolated, filtered port without
-   interrupting its sessions, and names any guest it could not converge, with
-   the reason. The VM IaC README's "Guest network isolation" describes both.
+   every guest already running on it to an isolated, filtered port, and names any
+   guest it could not converge, with the reason. Isolating a guest interrupts no
+   session, but preparation reboots the host at its end, which stops every guest
+   and cuts every session. The VM IaC README's "Guest network isolation" describes
+   both.
 
 5. A host whose VMs buyers reach through your [relay](seller-frp-setup.md) is
    prepared for that relay before its first grant: a grant only checks the
@@ -449,7 +456,7 @@ document declaring them before it starts.
 
    The file states `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
    This runs the whole of host preparation again and reboots the host at its
-   end, so run it while the host has no running guest. Each preparation applies
+   end. Each preparation applies
    only its own run's variables, and one left out takes its default, so pass
    every variable you gave the earlier preparation, such as `gpu_passthrough` or
    step 4's `guest_allowed_private_destinations`, or keep them in your

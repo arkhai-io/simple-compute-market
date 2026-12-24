@@ -2306,13 +2306,23 @@ deliveries. From the new
 release's checkout, run
 [`relay-client-check.yaml`](../provisioning/compute/iac/README.md#checking-hosts-without-changing-them)
 against every relay-backed host, once per relay where you run more than one; it
-changes nothing. Run host preparation for
+changes nothing. It refuses a run that leaves out any host of the group you name,
+a `--limit` included.
+
+> **Warning, before you prepare any host.** VM host preparation reboots the host.
+> Do not run it until you have verified, independently, that no guest, live
+> session or delivery obligation would be interrupted; the relay read cannot prove
+> that. Read the runbook's
+> [preparation warnings](development/VALIDATION_RUNBOOK.md#prepare-the-buyer-client-on-each-host),
+> [maintenance window](development/VALIDATION_RUNBOOK.md#open-a-maintenance-window)
+> and [reset conditions](development/VALIDATION_RUNBOOK.md#reset-a-failed-first-preparation)
+> first.
+
+Run host preparation for
 each host it names, as the
 [relay operations runbook](development/VALIDATION_RUNBOOK.md#prepare-the-buyer-client-on-each-host)
 gives it, and upgrade the provisioning service only when the check passes for
-every host. Disable a host before preparing it. Preparing a VM host also reboots
-it, so let its deliveries end and shut down any guest left running first, and
-pass every variable its earlier preparation had, since each run applies only its
+every host. Disable a host before preparing it, and pass every variable its earlier preparation had, since each run applies only its
 own. On a
 host never prepared the client is initialized, which restarts no client; a
 change to an installed client needs a

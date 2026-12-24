@@ -109,7 +109,7 @@ A relayed delivery's port MUST be leased on the relay its capacity declaration's
 
 ### Requirement: A per-lease run only checks the buyer-facing client
 
-A grant or VM create MUST check the host's buyer-facing client before writing its proxy block, and MUST NOT install, replace, rewrite the baseline of, enable, start or restart the client. The check MUST require the selected platform and any operator override to pass preflight, the installed binary to match its pin, the baseline to equal the run's relay inputs, the service unit to equal its rendered template, and the client to be stable. Any difference MUST fail the run before the proxy block is written, naming what differs and the host preparation that resolves it. A host with no client prepared MUST be refused in the same way: a grant never prepares a host. A read-only check playbook MUST run the same check against every relay-backed host in an inventory and change nothing.
+A grant or VM create MUST check the host's buyer-facing client before writing its proxy block, and MUST NOT install, replace, rewrite the baseline of, enable, start or restart the client. The check MUST require the selected platform and any operator override to pass preflight, the installed binary to match its pin, the baseline to equal the run's relay inputs, the service unit to equal its rendered template, and the client to be stable. Any difference MUST fail the run before the proxy block is written, naming what differs and the host preparation that resolves it. A host with no client prepared MUST be refused in the same way: a grant never prepares a host. A read-only check playbook MUST run the same check against every relay-backed host in an inventory and change nothing, and MUST fail, checking none, a run that leaves out any host of the group it is given or a group that is empty.
 
 #### Scenario: A grant reaches a host never prepared
 
@@ -133,7 +133,17 @@ A grant or VM create MUST check the host's buyer-facing client before writing it
 
 ### Requirement: Host preparation restarts a relay service only inside a checked maintenance window
 
-Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. The window is held by that operator for the whole of preparation, with the host's state reconciled before it opens; the service's reads check it and do not hold it. Given the window, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target. For the buyer-facing client the read is host-scoped and bound to the relay the host's client dials now: preparation MUST read the installed baseline's relay address and port on the target, without its token, and the read MUST resolve them to exactly one relay, refusing when none or several match; preparation MUST act only when the read proves that the host is disabled, that no active relay lease on any relay names the host, and that every active lease on the installed relay records its host, or otherwise that the installed relay reports drained. For frps the read is relay-scoped and needs no host or client baseline: it reads the relay the operator names, and relay preparation MUST act only when the returned relay is the one it asked about, its recorded relay port equals the bind port of the frps being prepared, and that relay and every other recorded relay with the same address and port report drained. An absent host or relay, a malformed response, an unavailable service, an unmappable baseline, or a service lacking a read the check needs MUST refuse. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window; it MUST be made again after the effect, and a window that closed during the effect MUST be reported, naming what changed. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict, the host and relay identities it read, and counts or drain state per relay; preparation MUST refuse a result whose identities differ from those it asked about. Initializing a host on which nothing of the client exists, or a relay host on which nothing of frps exists, restarts nothing and needs no window.
+Before any restart-causing action — a binary replaced, a client baseline or a unit changed — host preparation MUST refuse, reporting what it would restart and why, unless its operator names the maintenance window for that host or relay. The window is held by that operator for the whole of preparation, with the host's state reconciled before it opens; the service's reads check it and do not hold it. A host's window MUST name the id the inventory gives that host, `relay_host_id` or the inventory name, and relay preparation MUST act only when the named relay records the address the relay host's inventory states, `frp_server_addr`; a missing or different value MUST refuse. The window governs the restarts the relay roles make, not a VM host's reboot at the end of its preparation, which the operator documentation MUST warn of as something the reads cannot prove safe. Given the window, preparation MUST make a fresh authenticated read of the provisioning service from the controller, never from the target. For the buyer-facing client the read is host-scoped and bound to the relay the host's client dials now: preparation MUST read the installed baseline's relay address and port on the target, without its token, and the read MUST resolve them to exactly one relay, refusing when none or several match; preparation MUST act only when the read proves that the host is disabled, that no active relay lease on any relay names the host, and that every active lease on the installed relay records its host, or otherwise that the installed relay reports drained. For frps the read is relay-scoped and needs no host or client baseline: it reads the relay the operator names, and relay preparation MUST act only when the returned relay is the one it asked about, its recorded relay port equals the bind port of the frps being prepared, and that relay and every other recorded relay with the same address and port report drained. An absent host or relay, a malformed response, an unavailable service, an unmappable baseline, or a service lacking a read the check needs MUST refuse. A local unit that appears unhealthy MUST NOT exempt preparation from the read. The read MUST be repeated immediately before the binary is placed or the unit restarted, and preparation MUST refuse when it then fails to prove the window; it MUST be made again after the effect, and a window that closed during the effect MUST be reported, naming what changed. The administrator credential the read uses MUST NOT reach the target host or the run's output, and the read's result MUST carry only its verdict, the host and relay identities it read, and counts or drain state per relay; preparation MUST refuse a result whose identities differ from those it asked about. Initializing a host on which nothing of the client exists, or a relay host on which nothing of frps exists, restarts nothing and needs no window.
+
+#### Scenario: The window names another host
+
+- **WHEN** host preparation names a window other than the id the inventory gives the host
+- **THEN** it refuses, no read is made, and nothing on the host changes
+
+#### Scenario: A drained relay at another address
+
+- **WHEN** relay preparation names a drained relay whose record has the frps bind port and another address than the relay host's inventory states
+- **THEN** it refuses, and frps is neither replaced nor restarted
 
 #### Scenario: A recovery is attempted without a window
 
@@ -200,9 +210,32 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 - **WHEN** a preparation that made the read has finished
 - **THEN** its output and the target host carry no administrator credential, and its verdict names the host and relays it read
 
+### Requirement: An owed restart outlives an interrupted preparation
+
+Before the first write that owes a restart of the buyer-facing client or frps, host or relay preparation MUST record on the target that the restart is pending, and MUST clear the record only after the restarted unit has passed every check preparation makes of it. The record MUST NOT hold a credential, and MUST keep every relay endpoint already recorded. While it exists, preparation MUST restart the unit inside a verified maintenance window, a client's window MUST be proven for every relay the record and the installed baseline name, and the per-lease check MUST refuse the host. A record preparation cannot read MUST refuse. A first preparation MUST record it too.
+
+#### Scenario: A run stops between a write and the restart
+
+- **WHEN** host preparation writes a new client baseline and stops before restarting the client
+- **THEN** a grant's check refuses the host, and the next preparation restarts the client only inside a window proven for the old and the new relay
+
+#### Scenario: A first preparation is interrupted
+
+- **WHEN** a first preparation stops after writing part of the client
+- **THEN** a rerun treats a restart as pending rather than the host as empty or healthy
+
+### Requirement: An installed frps keeps its bind port
+
+Relay preparation MUST refuse, before changing anything of the relay, the admission program included, a bind port other than the one the installed frps configuration names, and an installed frps whose bind port it cannot read.
+
+#### Scenario: A run names another bind port
+
+- **WHEN** relay preparation names a bind port other than the installed frps's
+- **THEN** it refuses naming both ports, and nothing on the relay host changes
+
 ### Requirement: A relay service is reported running only after a bounded systemd read
 
-Host preparation, relay preparation and the per-lease check MUST report the buyer-facing client or frps running only when systemd reports the unit active and running, up for at least the configured threshold, with its invocation and restart count unchanged across a bounded interval, and, for the client, its authenticated admin status answering, and, for frps, its bind port accepting a connection on loopback. The read MUST NOT change a healthy running unit. A failure MUST name systemd's state, restart count, result and exit status and where the unit's logs are, MUST NOT include log contents or any credential, MUST leave the unit's state and logs as they were, and MUST NOT touch another tenant's proxy.
+Host preparation, relay preparation and the per-lease check MUST report the buyer-facing client or frps running only when systemd reports the unit active and running, up for at least the configured threshold, with its invocation and restart count unchanged across a bounded interval, the whole read ending within its bound, and, for the client, its authenticated admin status answering, and, for frps, its bind port accepting a connection on loopback. The read MUST NOT change a healthy running unit. A failure MUST name systemd's state, restart count, result and exit status and where the unit's logs are, MUST NOT include log contents or any credential, MUST leave the unit's state and logs as they were, and MUST NOT touch another tenant's proxy.
 
 #### Scenario: The binary cannot be executed
 

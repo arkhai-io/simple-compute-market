@@ -35,19 +35,26 @@ class Unit:
         self.clock = BOOTED
         self.reads = 0
         self.slept = []
+        #: How long each read takes to answer, and the timeout each was given.
+        self.read_takes = 0
+        self.timeouts = []
 
-    def read(self, name):
+    def read(self, name, timeout):
         assert name == "frpc-buyers"
         state = self.states(self.clock, self.reads)
         self.reads += 1
-        return self.clock, state
+        self.timeouts.append(timeout)
+        answered = self.clock
+        self.clock += self.read_takes
+        return answered, state
 
     def sleep(self, seconds):
         self.slept.append(seconds)
         self.clock += int(seconds * SECOND)
 
     def verdict(self, stable=15, bound=60):
-        return unit_stability.verdict("frpc-buyers", str(stable), str(bound), read=self.read, sleep=self.sleep)
+        return unit_stability.verdict("frpc-buyers", str(stable), str(bound), read=self.read, sleep=self.sleep,
+                                      clock=lambda: self.clock)
 
 
 def test_a_unit_up_past_the_threshold_is_read_twice_with_no_wait():
@@ -89,13 +96,55 @@ def test_a_unit_up_for_less_than_the_threshold_when_the_bound_passes_is_not_stab
     unit = Unit(lambda clock, reads: running(entered=BOOTED))
     result = unit.verdict(stable=15, bound=2)
     assert result["stable"] is False
-    assert result["UpSeconds"] == 2
+    # No read starts once the bound has passed, so the last one is at one second.
+    assert result["UpSeconds"] == 1
 
 
 def test_a_unit_with_no_invocation_or_entry_time_is_not_stable():
     for state in (running(invocation=""), running(entered=0), {**running(), "ActiveEnterTimestampMonotonic": ""}):
         unit = Unit(lambda clock, reads, state=state: state)
         assert unit.verdict(stable=1, bound=1)["stable"] is False
+
+
+def test_a_read_near_the_deadline_is_given_only_the_time_left():
+    unit = Unit(lambda clock, reads: running(entered=clock))
+    unit.read_takes = SECOND * 7 // 4
+    result = unit.verdict(stable=15, bound=5)
+    assert result["stable"] is False
+    # 5 s, then what is left after each read and sleep, fractions kept.
+    assert unit.timeouts == [5.0, 3.25, 0.5]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_read_cut_off_by_the_deadline_keeps_the_last_verdict(answered):
+    """In the last second the cut-off read is dropped; with more time left, a
+    read that does not answer ends the run."""
+    bound = 3 if answered else 30
+    hung_from = 3 if answered else 2
+    unit = Unit(lambda clock, reads: running(entered=BOOTED))
+    unit.read_takes = SECOND // 4
+    answering = unit.read
+
+    def read(name, timeout):
+        if unit.reads >= hung_from:
+            raise unit_stability.Unanswered("did not answer")
+        return answering(name, timeout)
+
+    unit.read = read
+    if answered:
+        result = unit.verdict(stable=15, bound=bound)
+        assert (result["stable"], result["ActiveState"]) == (False, "active")
+    else:
+        with pytest.raises(unit_stability.Unanswered):
+            unit.verdict(stable=15, bound=bound)
+
+
+def test_no_read_starts_after_the_deadline():
+    unit = Unit(lambda clock, reads: running(entered=clock))
+    unit.read_takes = 3 * SECOND
+    with pytest.raises(SystemExit, match="could not be read within 2 s"):
+        unit.verdict(bound=2)
+    assert unit.reads == 1
 
 
 def shown(stdout, returncode=0):
