@@ -25,9 +25,11 @@ the same rewrites only when a close is repeated under a new request ID.
 - A close that finds its listing already closed for the same recorded reason writes
   nothing to the listing, and the listing write reports that it wrote nothing (design
   D3).
-- A repeated close sends the close only to configured registries whose record does not
-  say they took it, and to none where every one did, so it still repairs a registry
-  that missed the close and touches no record of one that did not (D2).
+- An exact retry of a seller's close that the listing already holds writes nothing,
+  calls no registry, and answers from the publication records as they are (D2).
+- Any other repeated close sends the close only to configured registries whose record
+  says they did not take it, so a new close or a publication pass still repairs one
+  that missed it (D2).
 - A repeated close answers `closed` where a configured registry already holds the
   close, whatever another registry answers (D2).
 - A first close, a seller's close of a listing reconciliation closed, a reopen, and
@@ -62,7 +64,8 @@ None. `marketplace-identity` is applied and not modified.
 - `core/storefront`: the listing write recognises a repeated close and reports whether
   it wrote.
 - `kit/capacity-publication`: the close's registry selection and answer on a repeat,
-  and what `PublicationRepository.update_listing` returns.
+  its exact-retry argument, and what `PublicationRepository.update_listing` returns.
+- The API-credit storefront's close passes its admission's exact-retry indication.
 - The packages that pin the two exactly move their pins (D5).
 - Tests in both packages and in the API-credit storefront.
 - No chart, configuration key, wire format or stored form changes.
@@ -80,7 +83,8 @@ None. `marketplace-identity` is applied and not modified.
   in `marketplace-identity`, stay as they are.
 - D2: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Registry convergence":
-  why a repeated close sends only what a registry's record says it missed.
+  why an exact retry of a held close only reads, and why any other repeated close sends
+  only what a registry's record says it missed.
 - D3: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
   the listing write recognises the repeat.
