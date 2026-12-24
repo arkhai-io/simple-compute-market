@@ -35,6 +35,67 @@ def ensure_json_obj(value: Any, default: Any) -> Any:
     return default if value is None else value
 
 
+def listing_publication_payload(
+    listing: Any,
+    *,
+    listing_request_factory: ListingRequestFactory,
+) -> dict[str, Any] | None:
+    """The document a publication of ``listing`` sends, as a send records it.
+
+    Built as :func:`publish_listing_to_registries` builds its request and
+    serialized as a registry's accepted payload is kept, so a caller can compare
+    what a registry last accepted with what would be sent now. Nothing is sent,
+    and the document carries no signature, request identity or time: a registry
+    client adds those as it sends.
+    """
+    listing_dict = _listing_to_dict(listing)
+    return serialized_payload(
+        _listing_request(
+            listing_dict,
+            listing_id=_listing_id(listing, listing_dict),
+            terms=_listing_terms(listing_dict),
+            storefront_url=listing_dict.get("storefront_url"),
+            listing_request_factory=listing_request_factory,
+        )
+    )
+
+
+def serialized_payload(payload: Any) -> dict[str, Any] | None:
+    """A registry request's document in the dict form it is recorded in.
+
+    Recognises Pydantic models (``model_dump``), dataclass-style request
+    objects from ``registry_client`` (``to_dict``), and plain dicts.
+    Returns ``None`` for anything else so the caller can decide whether
+    to record a NULL payload or skip the row entirely.
+    """
+    if payload is None:
+        return None
+    if isinstance(payload, dict):
+        return payload
+    dump = getattr(payload, "model_dump", None)
+    if callable(dump):
+        try:
+            return dump(mode="json")
+        except Exception:
+            try:
+                return dump()
+            except Exception:
+                pass
+    # UpdateListingRequest.to_dict() requires the listing_id it signs over;
+    # for audit we keep the update fields, not the signed envelope.
+    updates = getattr(payload, "updates", None)
+    if isinstance(updates, dict):
+        return dict(updates)
+    to_dict = getattr(payload, "to_dict", None)
+    if callable(to_dict):
+        try:
+            result = to_dict()
+            return result if isinstance(result, dict) else None
+        except Exception:
+            return None
+    return None
+
+
 async def publish_listing_to_registries(
     listing: Any,
     *,
@@ -61,11 +122,7 @@ async def publish_listing_to_registries(
     if not enabled:
         return {"status": "disabled", "listing_id": listing_id}
 
-    listing_resource = ensure_json_obj(listing_dict.get("listing_resource"), {})
-    accepted_escrows = ensure_json_obj(listing_dict.get("accepted_escrows"), [])
-    settlement_options = ensure_json_obj(listing_dict.get("settlement_options"), [])
-    demands = ensure_json_obj(listing_dict.get("demands"), [])
-    max_duration_seconds = listing_dict.get("max_duration_seconds")
+    terms = _listing_terms(listing_dict)
 
     try:
         listing_storefront_url = listing_dict.get("storefront_url")
@@ -76,16 +133,12 @@ async def publish_listing_to_registries(
                 "listing storefront_url differs from configured storefront URL"
             )
         async with registry_client_factory() as registry_client:
-            extra_terms = ensure_json_obj(listing_dict.get("publication_terms"), {})
-            request = listing_request_factory(
-                **({"extra": extra_terms} if extra_terms else {}),
+            request = _listing_request(
+                listing_dict,
                 listing_id=listing_id,
-                listing_resource=listing_resource,
-                accepted_escrows=accepted_escrows,
-                settlement_options=settlement_options,
-                demands=demands,
-                max_duration_seconds=max_duration_seconds,
+                terms=terms,
                 storefront_url=listing_storefront_url,
+                listing_request_factory=listing_request_factory,
             )
             targets = list(registry_client.urls)
             if registry_urls is not None:
@@ -110,11 +163,7 @@ async def publish_listing_to_registries(
                         listing_id=listing_id,
                         storefront_url=listing_storefront_url,
                         seller_principal=listing_dict.get("seller_principal"),
-                        listing_resource=listing_resource,
-                        accepted_escrows=accepted_escrows,
-                        settlement_options=settlement_options,
-                        demands=demands,
-                        max_duration_seconds=max_duration_seconds,
+                        **terms,
                     )
                 )
             return {"status": "published", "listing_id": listing_id}
@@ -234,6 +283,36 @@ async def _set_listing_status_in_registries(
             "message": f"Registry update failed for order {listing_id}: {exc}",
             "listing_id": listing_id,
         }
+
+
+def _listing_terms(listing_dict: dict[str, Any]) -> dict[str, Any]:
+    """A listing's published terms, its JSON columns decoded."""
+    return {
+        "listing_resource": ensure_json_obj(listing_dict.get("listing_resource"), {}),
+        "accepted_escrows": ensure_json_obj(listing_dict.get("accepted_escrows"), []),
+        "settlement_options": ensure_json_obj(
+            listing_dict.get("settlement_options"), []
+        ),
+        "demands": ensure_json_obj(listing_dict.get("demands"), []),
+        "max_duration_seconds": listing_dict.get("max_duration_seconds"),
+    }
+
+
+def _listing_request(
+    listing_dict: dict[str, Any],
+    *,
+    listing_id: str,
+    terms: dict[str, Any],
+    storefront_url: Any,
+    listing_request_factory: ListingRequestFactory,
+) -> Any:
+    extra_terms = ensure_json_obj(listing_dict.get("publication_terms"), {})
+    return listing_request_factory(
+        **({"extra": extra_terms} if extra_terms else {}),
+        listing_id=listing_id,
+        **terms,
+        storefront_url=storefront_url,
+    )
 
 
 def _listing_to_dict(listing: Any) -> dict[str, Any]:

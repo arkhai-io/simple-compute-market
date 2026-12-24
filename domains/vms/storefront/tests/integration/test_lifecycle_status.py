@@ -329,9 +329,9 @@ async def test_a_storefront_whose_chain_refuses_is_unready_until_a_stepped_probe
 
 async def test_system_status_reports_the_publication_approval_mode_in_force(world):
     """With no key the mode is `automatic`; `operator` once the storefront sets it."""
-    assert (await world.client.get_system_status()).extra["publication_approval"] == "automatic"
+    assert (await world.client.get_system_status()).publication_approval == "automatic"
 
     with replaced_setting("capacity.publication_approval", "operator"):
         operator = await world.client.get_system_status()
 
-    assert operator.extra["publication_approval"] == "operator"
+    assert operator.publication_approval == "operator"

@@ -50,6 +50,8 @@ from registry_client.models import (
     ListingSummary,
 )
 
+from .registry_publication import serialized_payload
+
 logger = logging.getLogger(__name__)
 
 
@@ -499,7 +501,7 @@ class MultiRegistryClient:
         coros: list[Any] = []
 
         for url, payload in payloads.items():
-            payload_dict = _payload_to_dict(payload)
+            payload_dict = serialized_payload(payload)
             client = url_to_client.get(url)
             if client is None:
                 results.append(PublishResult(
@@ -581,41 +583,6 @@ async def _read_every_page(
         if len(page.listings) < page_size:
             return tuple(listings)
         offset += len(page.listings)
-
-
-def _payload_to_dict(payload: Any) -> dict | None:
-    """Best-effort coerce a request payload to a dict for persistence.
-
-    Recognises Pydantic models (``model_dump``), dataclass-style request
-    objects from ``registry_client`` (``to_dict``), and plain dicts.
-    Returns ``None`` for anything else so the caller can decide whether
-    to record a NULL payload or skip the row entirely."""
-    if payload is None:
-        return None
-    if isinstance(payload, dict):
-        return payload
-    dump = getattr(payload, "model_dump", None)
-    if callable(dump):
-        try:
-            return dump(mode="json")
-        except Exception:
-            try:
-                return dump()
-            except Exception:
-                pass
-    # UpdateListingRequest.to_dict() requires the listing_id it signs over;
-    # for audit we keep the update fields, not the signed envelope.
-    updates = getattr(payload, "updates", None)
-    if isinstance(updates, dict):
-        return dict(updates)
-    to_dict = getattr(payload, "to_dict", None)
-    if callable(to_dict):
-        try:
-            result = to_dict()
-            return result if isinstance(result, dict) else None
-        except Exception:
-            return None
-    return None
 
 
 def _first_ok_response(results: list[PublishResult], *, op: str) -> dict:

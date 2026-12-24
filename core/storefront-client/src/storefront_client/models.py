@@ -258,6 +258,11 @@ class HealthResponse:
     #: ``kind`` among it; present on /api/v1/system/status where the storefront
     #: reports it.
     settlement: list[dict[str, Any]] | None = None
+    #: The publication approval mode in force, ``automatic`` or ``operator``;
+    #: present on /api/v1/system/status where the storefront has the setting.
+    #: ``None`` for a storefront that reports none, which says nothing about
+    #: approval.
+    publication_approval: str | None = None
     #: The storefront's time source: ``{"source": "injected", "now": <Unix
     #: seconds>}`` or ``{"source": "wall"}``; present on /api/v1/system/status.
     time: dict[str, Any] | None = None
@@ -287,6 +292,7 @@ class HealthResponse:
             "lifecycle",
             "settlement",
             "time",
+            "publication_approval",
         }
         raw_settlement = d.get("settlement")
         raw_chain_id = d.get("chain_id")
@@ -314,6 +320,7 @@ class HealthResponse:
                 else None
             ),
             time=dict(d["time"]) if d.get("time") is not None else None,
+            publication_approval=d.get("publication_approval"),
             identity=_identity_report(d["identity"]) if "identity" in d else None,
             extra={k: v for k, v in d.items() if k not in known},
             reported=frozenset(d),

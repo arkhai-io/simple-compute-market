@@ -982,7 +982,7 @@ MUST come from one core storefront builder"). Touches `core/storefront` and
 `core/storefront-client`, with the pins on them. Nothing calls the builder but the
 publish function until 6d.
 
-- [ ] 6a.1 In `core/storefront/src/core_storefront/registry_publication.py`, extract from
+- [x] 6a.1 In `core/storefront/src/core_storefront/registry_publication.py`, extract from
   `publish_listing_to_registries` a public builder that takes the listing and the
   injected request factory and returns the request in the serialized form
   `multi_registry_client.py` records as the accepted payload, sending nothing; the publish
@@ -994,7 +994,18 @@ publish function until 6d.
   JSON columns held as text; a changed rate, option, demand or bound builds another
   document; the built and the recorded documents carry no signature, request identity or
   time; and building opens no client.
-- [ ] 6a.2 Declare `publication_approval` as an optional field of the typed system status
+  - Done: `listing_publication_payload` in `registry_publication.py`. It and the publish
+    function build the request through one helper: the publish sends the request object,
+    and the public builder returns it in the recorded form, so no production code calls
+    the public builder yet. `serialized_payload`, the recorded dict form, moved there
+    from `multi_registry_client.py`, which imports it. `arkhai-core-storefront` 0.23.0
+    and the publication kit's pin. Unit (`test_registry_publication.py`, over the real
+    cross-registry client with a registry double behind it): the recorded payload equals
+    the built one, with JSON columns as values and as text, and holds only the listing's
+    terms; a changed rate, option, demand or bound builds another document. Building
+    opens no client because the builder takes no client factory; no test asserts it.
+    Passed.
+- [x] 6a.2 Declare `publication_approval` as an optional field of the typed system status
   in `core/storefront-client/src/storefront_client/` (the async and the sync client read
   one model), absent for a storefront that reports none and never defaulted to a mode
   (D11; 59 F13). Bump `arkhai-core-storefront-client` to 0.33.0, move
@@ -1005,13 +1016,28 @@ publish function until 6d.
   `domains/vms/storefront/tests/integration/test_lifecycle_status.py` and
   `domains/bare_metal/storefront/tests/test_http_system.py`, which read the field in both
   modes in place of the response's extra members.
-- [ ] 6a.3 Verification point: `make -C core/storefront test`, `make -C
+  - Done: `HealthResponse.publication_approval`, `None` where the storefront reports
+    none. `arkhai-core-storefront-client` 0.33.0, the provisioning service 0.31.1 with
+    its pin, and both compute storefronts' lower bounds. Unit
+    (`test_system_status.py`, the sync client: absent and each mode): passed. Application
+    integration through the typed client (`test_lifecycle_status.py` on VM,
+    `test_http_system.py` on bare metal, both modes): passed.
+- [x] 6a.3 Verification point: `make -C core/storefront test`, `make -C
   core/storefront-client test` (unit), both compute storefronts' status tests
   (application integration), and `change-workflow run pre-commit` report no failure.
   End-to-end: every publishing scenario sends through the extracted builder in
   `automatic` mode — `e2e_listing_shapes`, `e2e_compute_dynamic_listings`,
   `multi_registry`, `e2e_bare_metal_publication` and the API-credit lane's deal; none is
   added or owed.
+  - Done: `make -C core/storefront test` (313 passed) and `make -C core/storefront-client
+    test` (148 passed), the two storefronts' status files, and `change-workflow run
+    pre-commit` on this commit's tree, which runs the relock, `check-packaging` and every
+    suite. Its citation check fails only as launched under `/bin/sh`; the eight checks
+    of `make check-repository` pass with `CHANGE_WORKFLOW_PYTHON` naming the engine's
+    interpreter. End-to-end scenarios: confirmed by reading the code, not by running
+    them: each named above publishes through `publish_listing_to_registries`, which now
+    builds through the extracted helper, in `automatic` mode; none is added or owed. No `Owed by
+    validation:` lines.
 
 ## 6b. The foundation seams a removal and an acceptance are judged through
 

@@ -1446,4 +1446,4 @@ async def test_status_reports_the_publication_approval_mode_in_force(tmp_path, m
         async with _admin_client(app) as admin:
             status = await admin.get_system_status()
 
-    assert status.extra["publication_approval"] == mode.value
+    assert status.publication_approval == mode.value

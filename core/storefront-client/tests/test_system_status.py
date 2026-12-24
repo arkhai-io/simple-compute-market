@@ -81,3 +81,22 @@ def test_a_well_formed_identity_report_is_read_through_the_status_read() -> None
     assert [item.subject for item in status.identity.inactive_configured] == [
         entry["subject"]
     ]
+
+
+@pytest.mark.parametrize("mode", [None, "automatic", "operator"])
+def test_the_status_read_types_the_publication_approval_mode(mode) -> None:
+    status = {"status": "healthy"}
+    if mode is not None:
+        status["publication_approval"] = mode
+    with SyncStorefrontClient(
+        "http://storefront",
+        signer=_SIGNER,
+        caller_role="admin",
+        expected_publishers=_EXPECTED,
+        transport=SyncStorefront(_PUBLISHER, status),
+    ) as client:
+        read = client.get_system_status()
+
+    assert read.publication_approval == mode
+    assert "publication_approval" not in read.extra
+    assert read.to_dict() == status
