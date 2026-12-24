@@ -116,7 +116,7 @@ async def test_hosted_buyer_commit_and_end_capture_signed_push_retry_and_pull(ma
         (agreement_bytes,) = conn.execute(
             "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (NEGOTIATION,),
         ).fetchone()
-    assert delivery.agreement_digest == hashlib.sha256(agreement_bytes).hexdigest()
+    assert delivery.agreement_digest == hashlib.sha256(canonical_json(json.loads(agreement_bytes))).hexdigest()
     with transaction(h.db.db_path) as conn:
         first_available = EndSession(conn).read(NEGOTIATION).available_at
     assert (delivery.rule, delivery.availability.available_at) == ("existing", first_available)

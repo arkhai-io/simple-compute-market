@@ -175,8 +175,8 @@ class ComputeDeliveryPath:
     ``end`` is the storefront's end service; the path opens its transactions on
     the database end service journals to, and reads time from end service's
     clock, so admission and the path agree on the instant. ``verifier``, where a
-    storefront supplies one, checks a delivered deal's endpoint after
-    availability, as a diagnostic that gates nothing.
+    storefront supplies one, checks a delivered deal's endpoint when
+    ``diagnose`` is called, as a diagnostic that gates nothing.
     """
 
     def __init__(
@@ -810,12 +810,10 @@ class ComputeDeliveryPath:
         Alkahest escrow, which a buyer's reclaim would take back if an end
         stopped it. The end is still reconciled on every drive: while the
         continuation is unacknowledged the deal is pending, so its worker keeps
-        driving it, and once nothing is left the deal is ended. The verification
-        diagnostic runs after the continuation so it never delays it.
+        driving it, and once nothing is left the deal is ended.
         """
         nid = deal.negotiation_id
         state = await self._domain.continuation(nid)
-        await self._diagnose(deal)
         if not isinstance(state, ContinuationState):
             return self._repair_deal(
                 deal, RepairReason.DOMAIN_RESULT_INVALID, f"continuation:{nid}",
@@ -832,37 +830,48 @@ class ComputeDeliveryPath:
             return await self._ended(deal)
         return self._outcome(OutcomeKind.CONVERGED, deal)
 
-    async def _diagnose(self, deal: _Deal) -> None:
-        """Check the available deal's endpoint, keeping a pass as evidence and a failure as diagnosis.
+    async def diagnose(self, negotiation_id: str) -> None:
+        """Check an available deal's endpoint, keeping a pass as evidence and a failure as diagnosis.
 
-        Nothing here gates anything: availability, billing, the deadline, a filing
-        and a refund are decided before it and unchanged by it, and whatever goes
-        wrong in it is logged and left for the next drive. A deal whose pass is
-        already journaled is not checked again.
+        A caller runs it once a drive's outcome is recorded and it holds no lock
+        or claim on the deal, so nothing waits on the endpoint. It gates nothing:
+        availability, billing, the deadline, a filing and a refund are decided
+        without it, and whatever goes wrong in it is logged and never raised. A
+        deal whose pass is journaled is not checked again; a failed check is
+        repeated only if something drives the deal again, which nothing does for
+        a delivery that has finished.
         """
         verifier = self._verifier
-        nid = deal.negotiation_id
-        reservation_id = deal.progress.capacity_reservation_id
-        fulfillment_id = deal.progress.fulfillment_id
-        if verifier is None or reservation_id is None or fulfillment_id is None:
+        nid = negotiation_id
+        if verifier is None:
             return
-        evidence_id = f"{VERIFICATION_KIND}:{fulfillment_id}"
         try:
+            snapshot: _Snapshot = await self._transaction(lambda conn: self._snapshot(conn, nid))
+            record = snapshot.record
+            if record is None or record.available_at is None or snapshot.recorded is None:
+                return
+            reservation_id, fulfillment_id = recorded_identities(snapshot.recorded)
+            if reservation_id is None or fulfillment_id is None:
+                return
+            evidence_id = f"{VERIFICATION_KIND}:{fulfillment_id}"
             journaled = await self._transaction(lambda conn: any(
                 item.evidence_id == evidence_id for item in EvidenceSession(conn).read(nid).items
             ))
             if journaled or await self._transaction(lambda conn: self._end_due(conn, nid)):
+                return
+            accepted = await self._domain.accepted_deal(nid)
+            if not isinstance(accepted, AcceptedDeal):
                 return
             target = await self._domain.verification_target(nid)
             if target is None:
                 return
             result = await verifier.verify(
                 negotiation_id=nid, target=target, capacity_reservation_id=reservation_id,
-                fulfillment_id=fulfillment_id, site_id=deal.site_id,
+                fulfillment_id=fulfillment_id, site_id=accepted.binding.site_id,
             )
             now = self._clock()
 
-            def record(conn: sqlite3.Connection) -> None:
+            def keep(conn: sqlite3.Connection) -> None:
                 if result.record is not None:
                     EvidenceSession(conn).put_assertion(
                         nid, evidence_id=evidence_id, kind=VERIFICATION_KIND, record=result.record,
@@ -870,9 +879,9 @@ class ComputeDeliveryPath:
                     )
                 self._progress.record_verification_attempt(conn, nid, result.failure)
 
-            await self._transaction(record)
+            await self._transaction(keep)
         except Exception:
-            logger.exception("[DELIVERY] verification of %s did not complete; the next drive repeats it", nid)
+            logger.exception("[DELIVERY] verification of %s did not complete", nid)
 
     # -- access ------------------------------------------------------------
 

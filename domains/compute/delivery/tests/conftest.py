@@ -178,6 +178,7 @@ class FakeFulfillment:
         self.begins: list[FulfillmentRequestBody] = []
         self.state = "active"
         self.result: dict[str, Any] = {"endpoint": "vm-1.example:22", "ready_at": "fixed"}
+        self.result_kind, self.result_version = "fulfillment.result.v1", 1
         self.lose_begin = 0
         self.reads: list[str] = []
         #: The endpoint identity provisioning serves: a payload, or an error it raises.
@@ -205,7 +206,9 @@ class FakeFulfillment:
 
     async def get_fulfillment_result(self, fulfillment_id, *, capacity_reservation_id, site_id):
         self.reads.append("result")
-        return VersionedEnvelope(kind="fulfillment.result.v1", schema_version=1, payload=dict(self.result))
+        return VersionedEnvelope(
+            kind=self.result_kind, schema_version=self.result_version, payload=dict(self.result),
+        )
 
     async def get_fulfillment_endpoint_identity(self, fulfillment_id, *, capacity_reservation_id, site_id):
         self.reads.append("identity")

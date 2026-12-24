@@ -3,6 +3,7 @@
 See openspec/specs/compute-delivery/spec.md.
 """
 
+from .access_delivery import active_access_delivery
 from .outcome import AccessRefused, DeliveryOutcome, HookDisposition, OutcomeKind, RepairReason
 from .path import ComputeDeliveryPath
 from .ports import (
@@ -21,7 +22,7 @@ from .ports import (
     VerificationTarget,
 )
 from .recovery import DeliveryDrive, DeliveryRecovery, recover_deliveries
-from .verification import DeliveryVerifier, VerificationResult
+from .verification import DeliveryVerifier, VerificationResult, agreement_digest
 from .window import AgreementWindow, TimingInvalid, agreement_window
 
 __all__ = [
@@ -50,6 +51,8 @@ __all__ = [
     "TimingInvalid",
     "VerificationResult",
     "VerificationTarget",
+    "active_access_delivery",
+    "agreement_digest",
     "agreement_window",
     "recover_deliveries",
 ]

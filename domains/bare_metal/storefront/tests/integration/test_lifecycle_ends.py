@@ -270,7 +270,7 @@ async def test_a_once_only_deal_payment_term_end_is_the_term_end_and_a_later_wit
                 "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (negotiation_id,),
             ).fetchone()
     assert record.available_at is not None
-    assert delivery.agreement_digest == hashlib.sha256(agreement_bytes).hexdigest()
+    assert delivery.agreement_digest == hashlib.sha256(canonical_json(json.loads(agreement_bytes))).hexdigest()
     assert (delivery.rule, delivery.availability.available_at) == ("existing", record.available_at)
 
     # Past the Agreement's end the payments service records the part's term

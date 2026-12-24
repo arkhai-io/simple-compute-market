@@ -31,6 +31,7 @@ from compute_delivery import (
     OutcomeKind,
     ReserveClaim,
     VerificationTarget,
+    agreement_digest,
 )
 from compute_provisioning_client import ComputeProvisioningError
 from core_storefront.stage_log import stage_event
@@ -362,8 +363,11 @@ class VmDeliveryDomain:
         buyer_key = build_vm_fulfillment_plan(evidence=evidence).provision_terms.ssh_public_key.strip()
         if not buyer_key:
             return None
+        thread = await self._db.load_negotiation_thread_row(negotiation_id=negotiation_id)
+        if thread is None or thread.get("agreement_bytes") is None:
+            return None
         return VerificationTarget(
-            agreement_digest=str(evidence.evidence["agreement_sha256"]), buyer_public_key=buyer_key,
+            agreement_digest=agreement_digest(bytes(thread["agreement_bytes"])), buyer_public_key=buyer_key,
         )
 
     async def continuation(self, negotiation_id: str) -> ContinuationState:

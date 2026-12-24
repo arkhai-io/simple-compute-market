@@ -8,6 +8,7 @@ available, billed and converged as it would have been without it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -45,10 +46,12 @@ def openssh_key(seed: int) -> str:
 SERVER_KEY, BUYER_KEY = openssh_key(1), openssh_key(2)
 
 
-def access_result(*, host=HOST, port=PORT, user=USER):
+def access_result(*, host=HOST, port=PORT, user=USER, delivery_version=1, **envelope):
     """What an active fulfillment's result carries as its version 1 delivery."""
     endpoint = {"protocol": "ssh", "host": host, "port": port, "user": user}
-    return {"domain_result": {"kind": "compute.access-delivery", "schema_version": 1, "payload": {
+    return {
+        "fulfillment_id": "ful-1", "capacity_reservation_id": "res-1", "state": "active", **envelope,
+        "domain_result": {"kind": "compute.access-delivery", "schema_version": delivery_version, "payload": {
         "endpoints": [{key: value for key, value in endpoint.items() if value is not None}],
         "credentials": [{"role": "tenant", "password": PASSWORD}],
         "ready_at": "2027-01-15T08:00:00Z",
@@ -100,6 +103,13 @@ def verified(rig, probe):
     return rig
 
 
+async def checked(rig):
+    """Drive the deal, then check its endpoint, as a storefront does."""
+    outcome = await rig.drive()
+    await rig.delivery.diagnose("deal")
+    return outcome
+
+
 def items(rig):
     with rig.session() as conn:
         return EvidenceSession(conn).read("deal").items
@@ -119,7 +129,7 @@ def assert_delivered_as_without_a_check(rig, outcome):
 
 
 async def test_a_pass_is_journaled_as_the_sellers_assertion_with_digests_only(verified, probe):
-    outcome = await verified.drive()
+    outcome = await checked(verified)
 
     assert_delivered_as_without_a_check(verified, outcome)
     [item] = items(verified)
@@ -143,11 +153,11 @@ async def test_a_pass_is_journaled_as_the_sellers_assertion_with_digests_only(ve
 
 
 async def test_a_journaled_pass_is_not_checked_again(verified, probe):
-    await verified.drive()
+    await checked(verified)
     [first] = items(verified)
 
     verified.clock[0] += 60
-    await verified.drive()
+    await checked(verified)
 
     assert items(verified) == [first] and len(probe.asked) == 1
 
@@ -161,7 +171,7 @@ async def test_a_failed_probe_leaves_the_deal_delivered_with_no_item_and_its_rea
         verified, probe, observation, reason):
     probe.observation = observation
 
-    outcome = await verified.drive()
+    outcome = await checked(verified)
 
     assert_delivered_as_without_a_check(verified, outcome)
     assert items(verified) == []
@@ -182,7 +192,7 @@ async def test_a_failed_probe_leaves_the_deal_delivered_with_no_item_and_its_rea
 async def test_a_missing_or_unequal_record_fails_closed_without_probing(verified, probe, setup, reason):
     setup(verified)
 
-    outcome = await verified.drive()
+    outcome = await checked(verified)
 
     assert_delivered_as_without_a_check(verified, outcome)
     assert items(verified) == [] and probe.asked == []
@@ -192,7 +202,7 @@ async def test_a_missing_or_unequal_record_fails_closed_without_probing(verified
 async def test_a_probe_that_raises_is_a_failed_check_and_nothing_more(verified, probe):
     probe.error = TimeoutError("unreachable")
 
-    outcome = await verified.drive()
+    outcome = await checked(verified)
 
     assert_delivered_as_without_a_check(verified, outcome)
     assert "could not be probed: TimeoutError" in failure(verified)
@@ -200,11 +210,11 @@ async def test_a_probe_that_raises_is_a_failed_check_and_nothing_more(verified, 
 
 async def test_the_reason_is_the_latest_attempts_and_a_pass_clears_it(verified, probe):
     probe.observation = ProbeObservation("SHA256:server", True, "refused")
-    await verified.drive()
+    await checked(verified)
     assert "refused" in failure(verified)
 
     probe.observation = ProbeObservation("SHA256:server", True, "accepted")
-    await verified.drive()
+    await checked(verified)
 
     assert failure(verified) is None and len(items(verified)) == 1
 
@@ -212,7 +222,7 @@ async def test_the_reason_is_the_latest_attempts_and_a_pass_clears_it(verified, 
 async def test_a_deal_with_no_verification_target_is_not_checked(verified, probe):
     verified.domain.target = None
 
-    outcome = await verified.drive()
+    outcome = await checked(verified)
 
     assert_delivered_as_without_a_check(verified, outcome)
     assert probe.asked == [] and "identity" not in verified.fulfillment.reads
@@ -220,9 +230,43 @@ async def test_a_deal_with_no_verification_target_is_not_checked(verified, probe
 
 
 async def test_a_check_adds_no_credential_to_anything_the_path_keeps(verified):
-    await verified.drive()
+    await checked(verified)
 
     row = verified.progress.row(verified.path, "deal")
     assert PASSWORD not in json.dumps(row, default=str)
     for item in items(verified):
         assert PASSWORD.encode() not in item.body
+
+
+@pytest.mark.parametrize("setup", [
+    lambda rig: setattr(rig.fulfillment, "result_kind", "fulfillment.other.v1"),
+    lambda rig: setattr(rig.fulfillment, "result_version", 2),
+    lambda rig: setattr(rig.fulfillment, "result", access_result(state="provisioning")),
+    lambda rig: setattr(rig.fulfillment, "result", access_result(fulfillment_id="ful-9")),
+    lambda rig: setattr(rig.fulfillment, "result", access_result(capacity_reservation_id="res-9")),
+    lambda rig: setattr(rig.fulfillment, "result", access_result(delivery_version=2)),
+], ids=["outer-kind", "outer-version", "not-active", "other-fulfillment", "other-reservation", "delivery-version"])
+async def test_a_result_that_is_not_the_deals_active_delivery_fails_closed_without_probing(verified, probe, setup):
+    setup(verified)
+
+    outcome = await checked(verified)
+
+    assert_delivered_as_without_a_check(verified, outcome)
+    assert items(verified) == [] and probe.asked == []
+    assert "cannot be read" in failure(verified)
+
+
+async def test_a_drive_never_waits_on_the_check(verified):
+    class Blocked(ProbeDouble):
+        async def probe(self, **question):
+            await asyncio.Event().wait()
+
+    verified.delivery = ComputeDeliveryPath(
+        end=verified.end, progress=verified.progress, domain=verified.domain,
+        capacity=CapacityEffects(verified.site), fulfillment=verified.fulfillment,
+        verifier=DeliveryVerifier(fulfillment=verified.fulfillment, probe=Blocked(), clock=verified.end.clock),
+    )
+
+    outcome = await asyncio.wait_for(verified.drive(), 5)
+
+    assert_delivered_as_without_a_check(verified, outcome)

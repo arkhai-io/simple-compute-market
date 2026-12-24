@@ -10,6 +10,7 @@ import asyncio
 import re
 
 import asyncssh
+import pytest
 
 from ssh_access_probe import Endpoint, KeyAnswer, probe
 from tests.keys import new_key, public_line
@@ -80,4 +81,34 @@ async def test_another_user_is_refused_though_the_key_is_authorized_for_the_serv
                        sshd.authorized_key_line)
 
     assert seen.answer is KeyAnswer.REFUSED
+    await assert_nothing_was_authenticated(sshd)
+
+
+@pytest.mark.parametrize("key_type", ["ed25519", "rsa", "ecdsa"])
+async def test_a_server_with_several_host_keys_passes_whichever_one_is_pinned(
+        multi_key_sshd: Sshd, key_type: str) -> None:
+    pin = multi_key_sshd.server_key_lines[key_type]
+
+    seen = await probe(endpoint(multi_key_sshd), [pin], multi_key_sshd.authorized_key_line)
+
+    assert (seen.pinned, seen.answer) == (True, KeyAnswer.ACCEPTED)
+    assert seen.server_key.fingerprint == asyncssh.import_public_key(pin).get_fingerprint("sha256")
+    await assert_nothing_was_authenticated(multi_key_sshd)
+
+
+async def test_a_server_holding_no_pinned_key_is_still_reported_unpinned(multi_key_sshd: Sshd) -> None:
+    seen = await probe(
+        endpoint(multi_key_sshd), [public_line(new_key())], multi_key_sshd.authorized_key_line,
+    )
+
+    assert (seen.pinned, seen.answer) == (False, KeyAnswer.NOT_ASKED)
+    await assert_nothing_was_authenticated(multi_key_sshd)
+
+
+async def test_a_pin_of_a_key_type_the_client_never_offers_is_reported_unpinned(sshd: Sshd) -> None:
+    pin = public_line(asyncssh.generate_private_key("ssh-dss"))
+
+    seen = await probe(endpoint(sshd), [pin], sshd.authorized_key_line)
+
+    assert (seen.pinned, seen.answer) == (False, KeyAnswer.NOT_ASKED)
     await assert_nothing_was_authenticated(sshd)

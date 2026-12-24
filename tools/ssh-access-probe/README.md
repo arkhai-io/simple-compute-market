@@ -28,6 +28,10 @@ observation.answer                   # a KeyAnswer
 
 `probe_blocking` is `probe` for a caller with no running event loop.
 
+A server holding several host keys presents the one the client prefers, so the pinned
+keys' algorithms are asked for ahead of the client's others, and a server holding a
+pinned key presents it. A key still passes only as an exact match of a pin.
+
 | `answer` | Meaning |
 |---|---|
 | `ACCEPTED` | The server answered `USERAUTH_PK_OK`: it would accept the key for the user |

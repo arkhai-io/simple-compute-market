@@ -24,7 +24,7 @@ from functools import partial
 from typing import Any
 
 import injected_time
-from compute_delivery import ComputeDeliveryPath, DeliveryOutcome, recover_deliveries
+from compute_delivery import ComputeDeliveryPath, DeliveryOutcome, OutcomeKind, recover_deliveries
 from market_core.schemas import settlement_option_schema
 
 from market_storefront import container as _container
@@ -118,6 +118,7 @@ class VmRecoveryDrive:
         self._path: ComputeDeliveryPath | None = None
         self._db = db
         self._composition = composition
+        self._available: list[str] = []
 
     async def drive(self, negotiation_id: str) -> DeliveryOutcome | None:
         if self._path is None:
@@ -128,7 +129,20 @@ class VmRecoveryDrive:
             if accepted is not None
             else None
         )
-        return await drive_vm_delivery(self._path, self._db, negotiation_id, failure_policy=failure_policy)
+        outcome = await drive_vm_delivery(self._path, self._db, negotiation_id, failure_policy=failure_policy)
+        if outcome is not None and outcome.kind is not OutcomeKind.ENDED:
+            self._available.append(negotiation_id)
+        return outcome
+
+    async def diagnose_available(self) -> None:
+        """Check the endpoint of each deal this drive left standing; only an available one is probed.
+
+        Run once the pass has released its claims, so no deal waits on it.
+        """
+        if self._path is None:
+            return
+        for negotiation_id in self._available:
+            await self._path.diagnose(negotiation_id)
 
 
 async def resume_incomplete_fulfillments_once(
@@ -165,4 +179,6 @@ async def resume_incomplete_fulfillments_once(
     recovery = VmDeliveryRecovery(
         db, composition, owner=owner or f"delivery-recovery:{uuid.uuid4()}", lease_seconds=lease_seconds,
     )
-    return await recover_deliveries(drive, recovery, limit=limit)
+    driven = await recover_deliveries(drive, recovery, limit=limit)
+    await drive.diagnose_available()
+    return driven

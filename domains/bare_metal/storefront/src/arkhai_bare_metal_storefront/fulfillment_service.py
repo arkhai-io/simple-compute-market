@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from arkhai_bare_metal import BareMetalResult
-from compute_delivery import AccessRefused, OutcomeKind
+from compute_delivery import AccessRefused, OutcomeKind, active_access_delivery
 from compute_provisioning_contracts import AccessDelivery, AccessEndpoint
 from core_storefront import (
     StorefrontFulfillmentContext,
@@ -37,7 +37,7 @@ from market_resource_pools_contracts.backing import CapacityNotAdmittedError
 from .settlement_evidence import EvidencePayload
 from .settlement_stages import SettlementRequestError
 
-from .access_delivery import active_access_delivery, ssh_endpoint
+from .access_delivery import ssh_endpoint
 from .delivery_ports import DISPATCH_STATE, BareMetalDeliveryRefused, bare_metal_delivery_path
 from .listing_binding import bare_metal_listing_binding
 
@@ -261,7 +261,10 @@ class BareMetalFulfillmentService:
             capacity_reservation_id=capacity_reservation_id,
         )
         try:
-            delivery = active_access_delivery(result_envelope)
+            delivery = active_access_delivery(
+                result_envelope, fulfillment_id=fulfillment_id,
+                capacity_reservation_id=capacity_reservation_id,
+            )
             return delivery, ssh_endpoint(delivery)
         except ValueError as exc:
             raise BareMetalFulfillmentError(str(exc)) from exc
@@ -550,6 +553,11 @@ async def fulfill_bare_metal(
         raise BareMetalFulfillmentError(str(exc)) from exc
     finally:
         await lifecycle.end.drive_physical(negotiation_id)
+    # The deal's lock is released and the drive's records written, so nothing
+    # waits on the endpoint check.
+    # The check does nothing for a deal that is not available.
+    if outcome.kind is not OutcomeKind.ENDED:
+        await path.diagnose(negotiation_id)
     if outcome.kind is OutcomeKind.REPAIR_REQUIRED:
         logger.warning(
             "[DELIVERY] %s needs repair (%s): %s [%s]",

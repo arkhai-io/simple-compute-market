@@ -415,7 +415,9 @@ enter the rule ("The class never enters an end").
 ### D9 — The verification evidence record
 
 A pass is one evidence item in the servicing evidence store, classified `seller_assertion`,
-its body the exact bytes of its canonical JSON — the negotiation, the Agreement digest, the
+its body the exact bytes of its canonical JSON — the negotiation, the Agreement digest (the
+SHA-256 of the Agreement's canonical JSON, as a delivery-end claim states it, so a case can
+match it; the delivery read states the same value), the
 reservation and fulfillment, the SHA-256 digests of the endpoint, of the tenant user and of
 the buyer's public key, each over its canonical JSON as provisioning's version 1 delivery and
 the signed provision terms state it, the observed host key's fingerprint and the digest of
@@ -437,6 +439,14 @@ deal that then failed use it unbilled (design review 35 F3).
 Both storefronts sign a surrender receipt's `delivered` from the deal's retained
 `available_at` instead of `true`, as "Setup returns by delivered for either cause" already
 requires. A small, understood defect on this change's path, fixed here.
+
+Released `marketplace-v0.4.0` and `marketplace-v0.5.0` buyers expect `true`, so on a deal
+with a dispute authority they cannot verify a surrender made before availability: it takes
+effect at the seller, while their filing stays pending until the buyer upgrades. Buyers are
+therefore upgraded before sellers, an upgraded buyer working with either seller. A buyer that
+upgrades later resumes the same request and files once, with no second charge; the authority
+still rules on it. Nothing recovers after the money has paid out or the dispute window has
+closed, a limitation for the owner's review before release.
 
 ### D11 — No second return
 
@@ -484,7 +494,8 @@ drive truncates it, while end service still ends the deal at the paid term's end
 
 An Agreement whose option carries the flat `delivery_deadline_seconds`, or no delivery term,
 keeps today's window, deadline, availability, billing, filing and refund paths. On such a deal
-the check runs after the existing `available` transition as a non-gating diagnostic: a pass is
+the check runs after the existing `available` transition as a non-gating diagnostic, once the
+drive's outcome is recorded and outside the deal's lock, so neither waits on it: a pass is
 kept as a `delivery_verification` item, a failure stays on the progress row, and neither
 changes availability, billing, the deadline, the filing or the refund; compatibility tests
 prove it. D25's record is read only by that diagnostic. The only other addition is D10's
@@ -845,6 +856,10 @@ and 3(a), a once-accounting draft (#387) round 2(a)'s mandate rule, and a capaci
 is coordinated with them before shared code is edited, and none of their drafts is integrated.
 
 ## Risks and Trade-offs
+
+- A VM guest's host-key and seed-removal steps have never run against a booting guest, and a
+  guest keeping its key across a reboot without the seed is untested. A real-host test is owed
+  and mandatory before release (task 23.8).
 
 - The storefront's network vantage is not the buyer's: a pass does not prove the buyer's own
   route, and a buyer reaching nothing keeps its own evidence for a case (D4, D13).

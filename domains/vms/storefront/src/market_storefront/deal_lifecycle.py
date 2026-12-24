@@ -14,6 +14,7 @@ from typing import Literal
 
 import injected_time
 from arkhai_compute.end_classification import classify_payment_stop, payment_actor
+from compute_delivery import agreement_digest
 from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport, verify_lease_end
 from core_storefront.sqlite_client import read_listing_binding
 from market_alkahest import ALKAHEST_MECHANISM_ID
@@ -140,7 +141,7 @@ class VmDealLifecycle:
             ).fetchone()
         if row is None or row[0] is None:
             raise KeyError(negotiation_id)
-        return hashlib.sha256(bytes(row[0])).hexdigest()
+        return agreement_digest(bytes(row[0]))
 
     def accepted(self, negotiation_id):
         with sqlite3.connect(self.path) as conn:

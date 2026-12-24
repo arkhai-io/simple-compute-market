@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import asyncssh
-from asyncssh.public_key import SSHKeyPair
+from asyncssh.public_key import SSHKeyPair, get_default_public_key_algs
 
 
 class ProbeError(Exception):
@@ -127,6 +127,21 @@ def _parse_public_key(line: str) -> asyncssh.SSHKey:
         raise KeyFormatError(f"not an OpenSSH public key: {error}") from error
 
 
+def _pinned_first(pins: Sequence[asyncssh.SSHKey]) -> str | None:
+    """The client's host-key algorithms with those of the pinned keys ahead of the rest.
+
+    A server holding several host keys presents the one the client prefers, so a
+    pinned key is asked for first. The others are still offered, so a server
+    holding no pinned key presents one and is reported unpinned. `None`, leaving
+    the client's own order, where it offers no algorithm of any pinned key.
+    """
+    offered = set(get_default_public_key_algs())
+    preferred = dict.fromkeys(
+        algorithm.decode("ascii") for pin in pins for algorithm in pin.sig_algorithms if algorithm in offered
+    )
+    return "^" + ",".join(preferred) if preferred else None
+
+
 def _server_key(key: asyncssh.SSHKey) -> ServerKey:
     return ServerKey(algorithm=key.algorithm.decode("ascii"), fingerprint=key.get_fingerprint("sha256"))
 
@@ -191,6 +206,8 @@ async def probe(
         connect_timeout=timeout,
         login_timeout=timeout,
     )
+    if (preferred := _pinned_first(pins)) is not None:
+        options["server_host_key_algs"] = preferred
     outcome: BaseException | None = None
     try:
         connection = await asyncio.wait_for(asyncssh.connect(endpoint.address, endpoint.port, **options), timeout)

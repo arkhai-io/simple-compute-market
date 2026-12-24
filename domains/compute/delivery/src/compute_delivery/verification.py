@@ -15,22 +15,21 @@ reason, never a verdict on the deal.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from compute_provisioning_contracts import (
-    ACCESS_DELIVERY_KIND,
-    ACCESS_DELIVERY_SCHEMA_VERSION,
     ENDPOINT_IDENTITY_KIND,
     ENDPOINT_IDENTITY_SCHEMA_VERSION,
-    AccessDelivery,
     EndpointIdentity,
 )
 from market_core import VersionedEnvelope
 from market_identity import canonical_json
 from pydantic import JsonValue, ValidationError
 
+from .access_delivery import active_access_delivery
 from .ports import AccessProbe, SiteFulfillment, VerificationTarget
 
 SSH = "ssh"
@@ -52,15 +51,17 @@ def _failed(reason: str) -> VerificationResult:
     return VerificationResult(None, reason)
 
 
+def agreement_digest(agreement_bytes: bytes) -> str:
+    """The digest naming an Agreement to every party: the SHA-256 of its canonical JSON.
+
+    A delivery-end claim states the same value, so a case matches a record or a
+    read that carries it, whatever the field order of the bytes a storefront kept.
+    """
+    return _digest(json.loads(agreement_bytes))
+
+
 def _digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value)).hexdigest()
-
-
-def _access_delivery(result: VersionedEnvelope[Any]) -> AccessDelivery:
-    domain = (result.payload or {}).get("domain_result") or {}
-    if domain.get("kind") != ACCESS_DELIVERY_KIND or domain.get("schema_version") != ACCESS_DELIVERY_SCHEMA_VERSION:
-        raise ValueError(f"delivery {domain.get('kind')!r} version {domain.get('schema_version')!r} is not read")
-    return AccessDelivery.model_validate(domain.get("payload") or {})
 
 
 def _identity(envelope: VersionedEnvelope[Any]) -> EndpointIdentity:
@@ -91,7 +92,9 @@ class DeliveryVerifier:
                 fulfillment_id, capacity_reservation_id=capacity_reservation_id, site_id=site_id,
             )
             identity = _identity(identity_envelope)
-            delivery = _access_delivery(result)
+            delivery = active_access_delivery(
+                result, fulfillment_id=fulfillment_id, capacity_reservation_id=capacity_reservation_id,
+            )
         except (ValidationError, ValueError, TypeError, KeyError) as exc:
             return _failed(f"the delivery or its endpoint identity cannot be read: {type(exc).__name__}")
         except Exception as exc:  # a read that failed is a check that failed, never a deal that did

@@ -20,6 +20,8 @@ rig's site does not serve.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import sqlite3
 from contextlib import asynccontextmanager
@@ -44,7 +46,7 @@ from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import CommitMessage
 from market_deal_servicing import Classification, EndSession, FinalRequest, create_lifecycle_router
 from market_deal_servicing.evidence import EvidenceSession, transaction
-from market_identity import TrustedIdentitySet
+from market_identity import TrustedIdentitySet, canonical_json
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from storefront_client import StorefrontClientError
 from storefront_client.client import StorefrontClient
@@ -105,6 +107,19 @@ class PaymentRig(SimpleNamespace):
         task = self.coordinator.tasks.get(NEGOTIATION)
         if task is not None:
             await task
+
+
+class _BlockedProbe(AccessProbeDouble):
+    """A probe that answers only once the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached, self.release = asyncio.Event(), asyncio.Event()
+
+    async def probe(self, **question):
+        self.reached.set()
+        await self.release.wait()
+        return await super().probe(**question)
 
 
 @pytest_asyncio.fixture
@@ -434,6 +449,8 @@ async def test_a_lost_reserve_acknowledgement_is_replayed_by_its_placement_key(p
     assert list(rig.site.rows) == [row["capacity_reservation_id"]]
     assert row["status"] == "ready"
     assert len(rig.provisioning.by_reservation) == 1
+    # A delivery recovery brings to ready is checked too.
+    assert row["verification_failure"] == "provisioning's read failed: RuntimeError"
 
 
 class AlkahestRig(SimpleNamespace):
@@ -636,6 +653,11 @@ async def test_an_existing_rule_deal_whose_endpoint_check_passes_journals_one_it
     assert body["fulfillment_id"] == row["fulfillment_id"]
     assert body["capacity_reservation_id"] == row["capacity_reservation_id"]
     assert body["answer"] == "accepted" and body["host_key_fingerprint"] == "SHA256:guest"
+    with sqlite3.connect(rig.db.db_path) as conn:
+        (agreement_bytes,) = conn.execute(
+            "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (NEGOTIATION,),
+        ).fetchone()
+    assert body["agreement_sha256"] == hashlib.sha256(canonical_json(json.loads(agreement_bytes))).hexdigest()
     for clear in ("203.0.113.10", "2222", "tenant1", "tenant-pw", "ssh-ed25519 test", GUEST_HOST_KEY):
         assert clear.encode() not in item.body
     assert probe.asked[0] == {
@@ -646,3 +668,20 @@ async def test_an_existing_rule_deal_whose_endpoint_check_passes_journals_one_it
     assert (await rig.buyer.get_settle_status(NEGOTIATION)).tenant_credentials == {
         "password": "tenant-pw", "key_type": "generated",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_deal_is_ready_while_its_endpoint_check_is_still_running(payment_rig):
+    probe = _BlockedProbe()
+    rig = await payment_rig(probe=probe)
+    rig.provisioning.identity_host_keys = (GUEST_HOST_KEY,)
+    await rig.settle()
+    delivery = asyncio.create_task(rig.delivered())
+    try:
+        await asyncio.wait_for(probe.reached.wait(), 10)
+        row = _row(rig.db, NEGOTIATION)
+        assert row["status"] == "ready" and row["processing_owner"] is None
+    finally:
+        probe.release.set()
+    await delivery
+    assert len(_verification_items(rig.db)) == 1

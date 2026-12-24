@@ -599,6 +599,9 @@ No change owns these yet.
 | Verification of a real GPU workload on delivered compute: the delivery check proves the endpoint, host, tenant, buyer key and retrievable instructions, never that the accelerator the deal sold runs work | `verify-reserved-delivery-before-service`'s design, D4 and D14 |
 | Switching on the new prepaid timing rule once its external consumers have published and served their support and the buyer-side consumer's integrated acceptance has passed; until then the rule ships off | `verify-reserved-delivery-before-service`'s design, D17, D19 and D20 |
 | A retried API-credit listing close rewrites the closed listing's `updated_at`, so `test_a_close_retried_after_a_later_write_changes_nothing` (API-credit storefront) fails whenever its two calls fall in different seconds: seen once in a full local validation, passing alone. The close runs through the shared publication runtime | Implementation, section 8's checks |
+| Real-host test that a VM guest keeps the reported host identity, a CPU VM and one rebooting for its GPU drivers, with its seed ejected and removed: owed, and mandatory before this change's code is released | Triage of implementation round 1 (F5); the change's task 23.8 |
+| A released buyer's surrender before availability stays pending until it upgrades, and nothing recovers after payout or once the dispute window has closed: for the owner's review before release | Triage of implementation round 1 (F2); the change's design, D10 |
+| No requirement or test bounds how long a buyer's access lasts after a term ends: one rental on an earlier revision still accepted SSH one second after expiry and refused it 47 seconds after. No limit is set | Evidence given to the triage of implementation round 1 |
 
 ### Unowned work found by Goal 8's design
 

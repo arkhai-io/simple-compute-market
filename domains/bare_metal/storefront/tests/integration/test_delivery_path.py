@@ -13,6 +13,8 @@ loop, stepped through the typed admin client.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
 import sqlite3
@@ -30,7 +32,7 @@ from loopback import serving
 from market_deal_lifecycle_contracts.models import Rejected
 from market_deal_servicing import Classification, EndSession, FinalRequest
 from market_deal_servicing.evidence import EvidenceSession, transaction
-from market_identity import TrustedIdentitySet
+from market_identity import TrustedIdentitySet, canonical_json
 from market_site_client import SiteCapacityClientError
 from storefront_client import StorefrontClient
 from test_http_settlement import (
@@ -440,6 +442,7 @@ async def _delivered_payment_deal(tmp_path, *, probe, identity_host_keys):
     provisioning.identity_host_keys = identity_host_keys
     deal = await _payment_deal(tmp_path, provisioning=provisioning)
     runtime = replace(deal.runtime, access_probe=probe)
+    probe.runtime, probe.negotiation_id = runtime, deal.negotiation_id
     deal.payments.serve(build_signed_receipt(signer=deal.receipt_signer, mandate=deal.data.mandate))
     verified = await runtime.settlement_service().verify(
         escrow_uid=deal.negotiation_id,
@@ -509,10 +512,43 @@ async def test_an_existing_rule_deal_whose_endpoint_check_passes_journals_one_it
     )
     body = json.loads(item.body)
     assert (body["fulfillment_id"], body["capacity_reservation_id"]) == ("fulfillment-a", "reservation-a")
-    assert body["agreement_sha256"] and body["answer"] == "accepted"
+    with sqlite3.connect(runtime.db.db_path) as conn:
+        (agreement_bytes,) = conn.execute(
+            "SELECT agreement_bytes FROM negotiation_threads WHERE negotiation_id=?", (deal.negotiation_id,),
+        ).fetchone()
+    assert body["agreement_sha256"] == hashlib.sha256(canonical_json(json.loads(agreement_bytes))).hexdigest()
+    assert body["answer"] == "accepted"
     for clear in ("203.0.113.25", "2222", "tenant-a", "ssh-ed25519 payment-key", HOST_KEY):
         assert clear.encode() not in item.body
     assert probe.asked[0] == {
         "address": "203.0.113.25", "port": 2222, "user": "tenant-a",
         "pinned_server_keys": (HOST_KEY,), "public_key": "ssh-ed25519 payment-key",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_deal_is_recorded_and_unlocked_while_its_endpoint_check_is_still_running(tmp_path) -> None:
+    class Blocked(_Probe):
+        def __init__(self) -> None:
+            super().__init__()
+            self.reached, self.release = asyncio.Event(), asyncio.Event()
+
+        async def probe(self, **question):
+            self.reached.set()
+            await self.release.wait()
+            return await super().probe(**question)
+
+    probe = Blocked()
+    delivery = asyncio.create_task(
+        _delivered_payment_deal(tmp_path, probe=probe, identity_host_keys=(HOST_KEY,)),
+    )
+    try:
+        await asyncio.wait_for(probe.reached.wait(), 10)
+        runtime, negotiation_id = probe.runtime, probe.negotiation_id
+        assert not runtime.lifecycle.lock(negotiation_id).locked()
+        assert _record(runtime, negotiation_id).available_at is not None
+        assert await runtime.db.load_bare_metal_result(negotiation_id=negotiation_id) is not None
+    finally:
+        probe.release.set()
+    _, deal = await delivery
+    assert len(_verification_items(runtime, deal.negotiation_id)) == 1

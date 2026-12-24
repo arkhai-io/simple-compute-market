@@ -49,6 +49,7 @@ from market_deal_servicing.evidence import in_transaction
 from market_identity import Identity
 from market_arkhai_payments.models import SignedReceipt
 
+from market_storefront.delivery_ports import vm_delivery_path
 from market_storefront.payment_repository import VmSettlementEvidenceConflict
 from market_storefront.services.vm_job_spec_service import settlement_vm_order
 from market_storefront.settlement_stages import (
@@ -495,3 +496,10 @@ class VmPaymentsCoordinator:
             await delivery.release_vm_delivery(
                 negotiation_id=negotiation_id, owner=owner
             )
+        # The outcome is recorded and the claim released, so nothing waits on
+        # the endpoint check.
+        try:
+            path = vm_delivery_path(delivery, capacity=self.capacity, fulfillment=self.fulfillment)
+            await path.diagnose(negotiation_id)
+        except Exception:
+            logger.exception("[DELIVERY] verification of %s did not start", negotiation_id)

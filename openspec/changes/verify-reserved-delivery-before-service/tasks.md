@@ -658,6 +658,12 @@ Creates `tools/ssh-access-probe/` as a package laid out like the other tools: it
       `make test-ssh-access-probe-sshd` passed on the runner's `sshd`, its five tests
       run and none skipped; and job `test · test-ssh-access-probe` passed.
 
+Triage of round 1 (67 F1): the probe asks for the pinned keys' algorithms ahead of its
+others, matching a pin exactly as before; a pin of a type the client never offers is
+reported unpinned. External-process integration against a real `sshd` holding three
+host keys (`test_against_sshd.py`): the RSA and ECDSA pins failed before the fix, which
+`test-before` at `a944d227` shows too (2 failed, 7 passed).
+
 ## 5. Delivery is verified at the deal's endpoint and recorded as evidence
 
 Delivers:
@@ -770,6 +776,25 @@ Touches:
       not run here; the lanes named run existing-rule deals through the diagnostic, which
       in a mock lane finds no SSH endpoint and records only the progress row's failure
       reason, never an item.
+Triage of round 1 (67 F4, F6, F7):
+- F4: `ComputeDeliveryPath.diagnose` replaces the check inside `drive`. Each entry that
+  can leave a deal available calls it after recording the outcome and releasing its lock
+  or claim: VM payment provisioning and the resume pass (after its claims), and bare
+  metal's fulfillment hook (after the deal's lock). The Alkahest settlement job calls
+  nothing: a deal of that mechanism has no verification target. The caller of a drive
+  still waits for the check. A failed check is not promised a repeat. Before the fix,
+  the library's blocked-probe drive timed out, and each storefront's blocked-probe test
+  failed (VM: still `provisioning`; bare metal: lock held).
+- F6: `active_access_delivery` moved from bare metal into `compute_delivery`, and checks
+  the result's kind, version, `active` state and both identifiers, then the delivery's
+  kind and version; bare metal's readers and the verifier share it. Library integration,
+  one mismatch at a time: before the fix the five outer mismatches journaled a pass; the
+  delivery-version case already failed closed.
+- F7: each storefront's adapter takes its probe callable, with a unit test of the
+  mapping (`tests/unit/test_access_probe.py`) and a closed loopback port through the
+  real probe (`tests/integration/test_access_probe.py`). These pass before and after
+  the other fixes; they hold the adapter, and reproduce no defect.
+
 ## 6. The service end every classifier reads
 
 Delivers the delivery record's optional paid term beside its immutable `term_end`, and
@@ -950,6 +975,12 @@ the paid-term fields as those deals come to exist. Touches:
       refusals, a typed-client read in place of a raw call, and 7.3's claim. Its stale
       locks are the relock's. It did not read every document the load names.
 
+Triage of round 1 (67 F3): the delivery read, the route binding and the verification
+record state `compute_delivery.agreement_digest`, the SHA-256 of the Agreement's
+canonical JSON, replacing the stored-bytes digest the note above describes. Application
+integration in both storefronts (`test_lifecycle_ends.py`, the delivery-path tests)
+failed before the fix on the differing digest.
+
 ## 8. Surrender receipts state delivery, and no second return on a paid-term deal
 
 Delivers two fixes:
@@ -1093,6 +1124,29 @@ Delivers #378's correction with its reproduction (D7; `settlement-servicing`,
       before product acceptance. The historical live operation is reconciled outside
       this change (D7). End-to-end: as above, confirmed; no scenario is owed. No
       validation owed.
+
+Triage of round 1, the fix commit's checks, run once for the fixes noted under sections
+4, 5 and 7:
+- Suites, all passing: SSH access probe unit 32, integration and real `sshd` 12
+  (external-process integration); `compute_delivery` 169 (unit and library integration);
+  bare-metal storefront 822 and VM storefront 1173 unit (1 skipped) and 782 integration,
+  run before the fresh-context check's edits; `validate-local` ran every suite after them.
+- `test-before` at `a944d227` (with `TEST_BEFORE_DIST=dist` for the storefronts): the
+  `sshd` cases 2 failed, 7 passed; the library's verification file 22 failed, most because
+  `diagnose` did not exist, so it shows less than the reproductions run before the fix;
+  bare metal 2 of 18 and 1 of 10 failed, VM 2 of 18 and 1 of 7 failed, each on the digest
+  or the blocked probe.
+- `change-workflow run pre-commit`: `after-functional-change` and
+  `pre-commit-functional` (`validate-local`) passed; `check-repository` failed citations
+  alone on the launcher defect recorded in the change index, and passed all 8 checks run
+  separately with `CHANGE_WORKFLOW_PYTHON` set.
+- Fresh-context check, one run, reading and search only. Fixed: the adapters take their
+  probe instead of having it patched, their mapping tests moved to unit; a pin of a type
+  the client never offers no longer raises; the README states the ordering; a
+  continuation needing repair is diagnosed too. Declined: an Alkahest deal is not
+  diagnosed by its settlement job, since it has no verification target; bare metal's
+  caller of a drive waits for the check, as decided. It did not read every document
+  `config load` names, nor `path.py` whole.
 
 ## 10. The paid-term rule is explicit in the signed terms
 
@@ -1783,6 +1837,12 @@ contracts' published contract data.
       the identity read, refuses the gated request and states no support. An older
       site is never sent a prepared reserve. Verify by application integration in both
       storefronts, with doubles of the older services at their boundaries.
+      Added by the triage of round 1 (67 F2 / 65 O1), required before release: under both
+      upgrade orders, a `marketplace-v0.4.0` and a `marketplace-v0.5.0` buyer's surrender
+      before availability, left pending by an upgraded seller, is resumed by the upgraded
+      buyer as the same request and filed once, truthfully not delivered, with no second
+      charge. The release's notes say buyers upgrade before sellers, and that nothing
+      recovers after payout or once the dispute window has closed.
 - [ ] 22.3 Publish the delivery read's JSON schema and vectors (one of each answer shape:
       existing `none_recorded`, immediate before and after availability, scheduled
       armed and opened, and ended) with the lifecycle contracts. Add a
@@ -1851,6 +1911,12 @@ paths; any part that would change code returns the change to implementation.
       `e2e_bare_metal_payment_deal`, `e2e_deal` and `e2e_bare_metal_deal`. Where a run
       could not be made, record it as unrun, naming its cause and owner. Closeout
       dispatches no run.
+      Added by the triage of round 1 (67 F5), owed and mandatory before release: on a real
+      host, a fresh scratch CPU VM and a fresh scratch VM that reboots for its GPU drivers,
+      each presenting the reported host identity at every stage, before and after the
+      reboot, with the cloud-init seed shown ejected and removed, no secret material in the
+      evidence, and any mismatch a failure. An earlier baseline rental is no proof. Record
+      it as unrun unless it was run, and keep its row in the change index.
 - [ ] 23.9 **Promotion.** Write the permanent documents and complete the
       design-promotion record below. The `spec.md` files the deltas cover are written
       by the archive (23.12), never by hand:
@@ -1915,7 +1981,9 @@ paths; any part that would change code returns the change to implementation.
       openspec archive verify-reserved-delivery-before-service -y`. It merges the seven
       capabilities' deltas into `openspec/specs/` and moves the change under
       `openspec/changes/archive/`. Correct any link the archive reports. Read each
-      merged `spec.md` against the code shipped, fixing text behind it there. Run
+      merged `spec.md` against the code shipped, fixing text behind it there. The
+      `deal-lifecycle` delta's relative links are written for its depth in the change:
+      check each in the merged file. Run
       `change-workflow openspec validate --specs --strict`.
 
 ## Design promotion record

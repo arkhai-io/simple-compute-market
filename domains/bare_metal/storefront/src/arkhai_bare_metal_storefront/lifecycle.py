@@ -14,6 +14,7 @@ from arkhai_compute.end_classification import (
     resolve_site_corrections as pending_site_corrections,
     site_classification as classify_journal,
 )
+from compute_delivery import agreement_digest
 from compute_provisioning_contracts.lease_ends import LeaseEndedEvent, SignedLeaseEndedReport, verify_lease_end
 
 from market_alkahest import ALKAHEST_MECHANISM_ID
@@ -108,7 +109,7 @@ class BareMetalLifecycle:
                 conn, self.agreement_bytes(negotiation_id), data, pool_bound=self.runtime.db.pool_bound,
             )
         return LifecycleRouteBinding(
-            agreement_digest=hashlib.sha256(self.agreement_bytes(negotiation_id)).hexdigest(),
+            agreement_digest=agreement_digest(self.agreement_bytes(negotiation_id)),
             buyer=Identity.model_validate(agreement.buyer),
             seller=Identity.model_validate(agreement.seller),
             settlement=(agreement.settlement is not None and not self.runtime.domain.settlement.seller_stages[agreement.settlement.settlement_schema].completes_outside_settlement),

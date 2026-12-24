@@ -57,13 +57,15 @@ class Sshd:
     authorized_key_line: str
     log: Path
     directory: Path
+    #: Each host key the server holds, by its `ssh-keygen` type.
+    server_key_lines: dict[str, str]
 
     def log_text(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
 
 
-def _keygen(path: Path) -> str:
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+def _keygen(path: Path, key_type: str = "ed25519") -> str:
+    subprocess.run(["ssh-keygen", "-q", "-t", key_type, "-N", "", "-f", str(path)], check=True)
     return Path(f"{path}.pub").read_text(encoding="utf-8").strip()
 
 
@@ -75,6 +77,16 @@ def _free_port() -> int:
 
 @pytest.fixture
 def sshd(tmp_path: Path) -> Iterator[Sshd]:
+    yield from _serve(tmp_path, ("ed25519",))
+
+
+@pytest.fixture
+def multi_key_sshd(tmp_path: Path) -> Iterator[Sshd]:
+    """A server holding an ed25519, an RSA and an ECDSA host key, as a stock host does."""
+    yield from _serve(tmp_path, ("ed25519", "rsa", "ecdsa"))
+
+
+def _serve(tmp_path: Path, host_key_types: tuple[str, ...]) -> Iterator[Sshd]:
     binary = _find("sshd", SSHD_CANDIDATES)
     if binary is None or shutil.which("ssh-keygen") is None:
         message = "sshd and ssh-keygen are not installed"
@@ -83,7 +95,8 @@ def sshd(tmp_path: Path) -> Iterator[Sshd]:
         pytest.skip(message)
     user = os.environ.get("USER") or subprocess.run(["id", "-un"], capture_output=True, text=True,
                                                     check=True).stdout.strip()
-    server_key = _keygen(tmp_path / "server_key")
+    host_keys = {key_type: tmp_path / f"server_key_{key_type}" for key_type in host_key_types}
+    server_key_lines = {key_type: _keygen(path, key_type) for key_type, path in host_keys.items()}
     authorized = _keygen(tmp_path / "authorized_key")
     (tmp_path / "authorized_keys").write_text(authorized + "\n", encoding="utf-8")
     port = _free_port()
@@ -93,7 +106,7 @@ def sshd(tmp_path: Path) -> Iterator[Sshd]:
         "\n".join([
             "ListenAddress 127.0.0.1",
             f"Port {port}",
-            f"HostKey {tmp_path / 'server_key'}",
+            *(f"HostKey {path}" for path in host_keys.values()),
             f"AuthorizedKeysFile {tmp_path / 'authorized_keys'}",
             f"PidFile {tmp_path / 'sshd.pid'}",
             "StrictModes no",
@@ -120,7 +133,9 @@ def sshd(tmp_path: Path) -> Iterator[Sshd]:
                 time.sleep(0.05)
         else:
             pytest.fail("sshd did not listen within 10 seconds")
-        yield Sshd(port, user, server_key, authorized, log, tmp_path)
+        yield Sshd(
+            port, user, server_key_lines[host_key_types[0]], authorized, log, tmp_path, server_key_lines,
+        )
     finally:
         process.terminate()
         process.wait(timeout=10)

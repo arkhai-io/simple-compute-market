@@ -105,8 +105,9 @@ None.
   route answering questions signed with a host-generated gate key, a gated VM requirements field and
   bare-metal materialization kind that older provisioning services refuse, and two external
   support statements; deployed
-  `marketplace-v0.4.0` and `marketplace-v0.5.0` clients refuse only the new option, before
-  acceptance; deployed sites and storefronts are fenced as D18 and D25 state.
+  `marketplace-v0.4.0` and `marketplace-v0.5.0` clients refuse the new option before
+  acceptance, and, until upgraded, cannot acknowledge a surrender made before availability on
+  a deal with a dispute authority, so buyers upgrade before sellers (design D10); deployed sites and storefronts are fenced as D18 and D25 state.
 - Tests: library and application integration in both domains, compatibility matrices under
   both upgrade orders, and both compute lanes on DEV against the doubles.
 

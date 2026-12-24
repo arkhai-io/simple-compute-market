@@ -34,6 +34,8 @@ from compute_delivery import (
     RecordedProgress,
     ReserveClaim,
     VerificationTarget,
+    active_access_delivery,
+    agreement_digest,
 )
 from compute_provisioning_contracts import (
     ACCESS_DELIVERY_KIND,
@@ -55,7 +57,7 @@ from market_deal_lifecycle.adapters import PaymentBinding, PaymentSelector
 from market_deal_lifecycle.delivery import ReadyEvidenceRef
 from market_identity import canonical_json
 
-from .access_delivery import active_access_delivery, ssh_endpoint
+from .access_delivery import ssh_endpoint
 from .access_probe import SshAccessProbe
 from .claims import ClaimAttributesMissing, whole_machine_claim
 from .listing_binding import bare_metal_listing_binding
@@ -428,7 +430,10 @@ class BareMetalDeliveryDomain:
         ):
             return None
         try:
-            delivery = active_access_delivery(result)
+            delivery = active_access_delivery(
+                result, fulfillment_id=str(row.get("fulfillment_id")),
+                capacity_reservation_id=str(row.get("capacity_reservation_id")),
+            )
             return delivery, ssh_endpoint(delivery)
         except ValueError:
             return None
@@ -465,7 +470,8 @@ class BareMetalDeliveryDomain:
         if not buyer_key:
             return None
         return VerificationTarget(
-            agreement_digest=str(settled[0]["agreement_sha256"]), buyer_public_key=buyer_key,
+            agreement_digest=agreement_digest(self._lifecycle.agreement_bytes(negotiation_id)),
+            buyer_public_key=buyer_key,
         )
 
     async def continuation(self, negotiation_id: str) -> ContinuationState:
