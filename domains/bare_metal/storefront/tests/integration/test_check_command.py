@@ -495,6 +495,29 @@ def test_a_configuration_that_does_not_validate_exits_two_before_anything_is_sen
     assert _tree(operator.root) == before
 
 
+def test_a_paid_schedule_that_can_renew_nothing_exits_two_naming_both_settings(monkeypatch, configured):
+    schedule = (
+        "[StorefrontConnection]\n"
+        "payout_probe_interval_seconds = 49.25\n"
+        "payout_probe_timeout_seconds = 11.5\n"
+    )
+    operator = configured(payments=True, secrets=SECRETS + _marker("paid") + schedule)
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    assert result.exit_code == 2, result.output
+    # The usage error wraps its message in a box; compare without its framing.
+    text = "".join(result.output.replace("│", "").split())
+    assert "StorefrontConnection.payout_probe_interval_seconds" in text
+    assert "StorefrontConnection.payout_probe_timeout_seconds" in text
+    assert "49.25" not in text and "11.5" not in text
+    _secrets_absent(result.output)
+    assert world.sent == _sent(registry=(), storefront=())
+    assert _tree(operator.root) == before
+
+
 def test_a_paid_connection_taking_no_arkhai_payments_fails_payments_and_mediation(monkeypatch, configured):
     operator = configured(payments=False, secrets=SECRETS + _dispute_credential() + _marker("paid"))
     before = _tree(operator.root)

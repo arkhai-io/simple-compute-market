@@ -459,7 +459,6 @@ def test_the_storefront_connection_is_closed_to_the_settings_it_reads(definition
         "directory_principals",
         "payout_probe_interval_seconds",
         "payout_probe_timeout_seconds",
-        "payout_clock_margin_seconds",
         "installed",
     )
     validator = Draft7Validator(section)
@@ -481,6 +480,7 @@ def test_the_storefront_connection_is_closed_to_the_settings_it_reads(definition
         {"installed": {"connection": "sc_01JF8Q2W7KEXAMPLE", "case": "paid",
                        "owns": [{"setting": "wallet.private_key", "sha256": "short"}]}},
         {"payout_probe_interval_seconds": 0},
+        {"payout_clock_margin_seconds": 60},
         {"service_url": "https://example.test"},
     ):
         assert not validator.is_valid(refused), refused

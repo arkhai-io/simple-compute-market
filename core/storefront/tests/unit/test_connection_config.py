@@ -12,6 +12,7 @@ from core_storefront.connection_config import (
     OwnedSetting,
     StorefrontConnectionConfig,
     StorefrontConnectionConfigError,
+    require_renewable_payout_schedule,
     storefront_connection_config,
 )
 
@@ -38,14 +39,10 @@ def test_an_absent_section_configures_no_service_and_no_connection() -> None:
     assert (config.installed, config.connection) == (None, None)
 
 
-def test_the_probe_settings_default_to_thirty_ten_and_sixty_seconds() -> None:
+def test_the_probe_interval_and_budget_default_to_thirty_and_ten_seconds() -> None:
     config = storefront_connection_config({})
 
-    assert (
-        config.payout_probe_interval_seconds,
-        config.payout_probe_timeout_seconds,
-        config.payout_clock_margin_seconds,
-    ) == (30, 10, 60)
+    assert (config.payout_probe_interval_seconds, config.payout_probe_timeout_seconds) == (30, 10)
 
 
 def test_every_field_is_read_in_any_case() -> None:
@@ -54,9 +51,8 @@ def test_every_field_is_read_in_any_case() -> None:
             "Service_Document": "https://example.test/.well-known/arkhai/seller-services.json",
             "ENVIRONMENT": "prod",
             "directory_principals": [{"SCHEME": DIRECTORY["scheme"], "Identifier": DIRECTORY["identifier"]}],
-            "payout_probe_interval_seconds": 5,
-            "payout_probe_timeout_seconds": 2.5,
-            "payout_clock_margin_seconds": 0,
+            "Payout_Probe_Interval_Seconds": 5,
+            "PAYOUT_PROBE_TIMEOUT_SECONDS": 2.5,
             "Installed": {"Connection": CONNECTION, "CASE": "introductions", "owns": []},
         }
     )
@@ -64,11 +60,7 @@ def test_every_field_is_read_in_any_case() -> None:
     assert config.service_document == "https://example.test/.well-known/arkhai/seller-services.json"
     assert config.environment == "prod"
     assert [principal.model_dump(mode="json") for principal in config.directory_principals] == [DIRECTORY]
-    assert (
-        config.payout_probe_interval_seconds,
-        config.payout_probe_timeout_seconds,
-        config.payout_clock_margin_seconds,
-    ) == (5, 2.5, 0)
+    assert (config.payout_probe_interval_seconds, config.payout_probe_timeout_seconds) == (5, 2.5)
     assert config.installed == InstalledConnection(connection=CONNECTION, case="introductions")
     assert config.connection == CONNECTION
 
@@ -133,6 +125,64 @@ def test_a_key_the_section_does_not_read_is_ignored() -> None:
     assert config.connection == CONNECTION
 
 
+def test_a_stated_clock_margin_is_ignored_and_the_model_holds_no_field_for_one() -> None:
+    config = storefront_connection_config({"payout_clock_margin_seconds": -1})
+
+    assert config == storefront_connection_config({})
+    assert not [name for name in StorefrontConnectionConfig.model_fields if "margin" in name]
+
+
+BOTH_PROBE_SETTINGS = (
+    "StorefrontConnection.payout_probe_interval_seconds",
+    "StorefrontConnection.payout_probe_timeout_seconds",
+)
+
+
+def _schedule(interval: float, budget: float, case: str | None) -> dict:
+    schedule: dict = {
+        "payout_probe_interval_seconds": interval,
+        "payout_probe_timeout_seconds": budget,
+    }
+    if case is not None:
+        schedule["installed"] = _installed(case=case)
+    return schedule
+
+
+#: Schedules at or over the longest a payout status lives.
+UNRENEWABLE = [(50, 10), (49.25, 11.5), (30, 30.5), (61, 0.5)]
+
+
+@pytest.mark.parametrize(("interval", "budget"), [(49.5, 10), (30, 29.5)])
+def test_a_paid_schedule_just_under_a_status_s_life_is_accepted(interval: float, budget: float) -> None:
+    config = storefront_connection_config(_schedule(interval, budget, "paid"))
+
+    assert config.payout_probe_interval_seconds == interval
+
+
+@pytest.mark.parametrize(("interval", "budget"), UNRENEWABLE)
+def test_a_paid_schedule_that_can_renew_nothing_is_refused_naming_both_settings_and_no_value(
+    interval: float, budget: float
+) -> None:
+    message = _refusal(_schedule(interval, budget, "paid"))
+
+    for setting in BOTH_PROBE_SETTINGS:
+        assert setting in message
+    for value in (interval, budget):
+        assert str(value) not in message
+    with pytest.raises(StorefrontConnectionConfigError) as refused:
+        require_renewable_payout_schedule(interval, budget)
+    for setting in BOTH_PROBE_SETTINGS:
+        assert setting in str(refused.value)
+
+
+@pytest.mark.parametrize("case", ["introductions", None], ids=["introductions", "no-marker"])
+@pytest.mark.parametrize(("interval", "budget"), UNRENEWABLE)
+def test_a_schedule_nothing_reads_refuses_nothing(interval: float, budget: float, case: str | None) -> None:
+    config = storefront_connection_config(_schedule(interval, budget, case))
+
+    assert (config.payout_probe_interval_seconds, config.payout_probe_timeout_seconds) == (interval, budget)
+
+
 def test_the_section_s_json_schema_refuses_a_key_it_does_not_read() -> None:
     schema = StorefrontConnectionConfig.model_json_schema()
 
@@ -149,8 +199,9 @@ def test_a_section_that_is_not_a_table_is_refused() -> None:
     ("setting", "value"),
     [
         ("payout_probe_interval_seconds", 0),
+        ("payout_probe_interval_seconds", -1),
+        ("payout_probe_timeout_seconds", 0),
         ("payout_probe_timeout_seconds", -1),
-        ("payout_clock_margin_seconds", -1),
     ],
 )
 def test_a_probe_setting_out_of_range_is_refused_naming_it(setting: str, value: float) -> None:

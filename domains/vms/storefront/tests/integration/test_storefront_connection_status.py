@@ -173,3 +173,50 @@ async def test_a_marker_naming_an_unknown_case_refuses_startup_naming_the_settin
     assert getattr(app.state, "storefront_container", None) is None
     assert not db_path.exists()
     assert lifecycle.loop_states() == {}
+
+
+def _scheduled(case: str) -> dict:
+    """A marker of ``case`` beside an interval and budget that together reach the
+    longest a payout status lives."""
+    return {
+        "payout_probe_interval_seconds": 50,
+        "payout_probe_timeout_seconds": 10,
+        "installed": {**_INSTALLED["installed"], "case": case},
+    }
+
+
+async def test_a_paid_schedule_that_can_renew_nothing_refuses_startup_naming_both_settings(
+    tmp_path, monkeypatch, lifecycle_registry
+):
+    """Spec scenario "A schedule that can renew nothing": nothing is opened before
+    the refusal."""
+    monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
+    db_path = tmp_path / "storefront.db"
+    app = _app()
+    configuration = {
+        **_CONFIGURATION,
+        "db_path": str(db_path),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
+        "StorefrontConnection": _scheduled("paid"),
+    }
+    with ExitStack() as stack:
+        for key, value in configuration.items():
+            stack.enter_context(replaced_setting(key, value))
+        stack.enter_context(patch.dict(storefront_config.CHAINS, _CHAINS, clear=True))
+        with pytest.raises(StorefrontConnectionConfigError) as refused:
+            async with app.router.lifespan_context(app):
+                pass
+
+    assert "StorefrontConnection.payout_probe_interval_seconds" in str(refused.value)
+    assert "StorefrontConnection.payout_probe_timeout_seconds" in str(refused.value)
+    assert getattr(app.state, "storefront_container", None) is None
+    assert not db_path.exists()
+    assert lifecycle.loop_states() == {}
+
+
+async def test_an_introductions_storefront_starts_on_the_same_schedule(storefront):
+    async with storefront(_scheduled("introductions")) as app:
+        async with _admin(app) as admin:
+            status = await admin.get_system_status()
+
+    assert validate_storefront_connection(status.to_dict()) == CONNECTION

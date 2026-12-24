@@ -4,7 +4,8 @@ service, and the connection its secret overlay holds.
 The public part names the signed seller-services document, the environment it must
 state, and the directory principals that sign it. None of the three has a packaged
 default: a storefront trusts no service document its operator did not configure.
-The payout probe's interval, timeout and clock margin default as stated below.
+The payout probe's interval and step budget default as stated below. A ``paid``
+connection whose two settings could never renew a payout status is refused.
 
 ``[StorefrontConnection.installed]`` is the installed marker, held in the secret
 overlay beside the credentials a connection issued: the connection's id, its case,
@@ -29,7 +30,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 
 from market_identity import Identity
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 #: Each model's configuration: an unread key ignored, its JSON Schema closed.
 _MODEL_CONFIG = ConfigDict(
@@ -43,10 +44,31 @@ SECTION = "StorefrontConnection"
 #: credential beside its registry keys, an ``introductions`` one registry keys alone.
 ConnectionCase = Literal["paid", "introductions"]
 
+#: The longest a payout status lives, in seconds, from the instant the payments
+#: service read it.
+PAYOUT_STATUS_LIFETIME_SECONDS = 60
+
 
 class StorefrontConnectionConfigError(ValueError):
     """``[StorefrontConnection]`` is malformed, naming each setting at fault and
     never a configured value."""
+
+
+def require_renewable_payout_schedule(interval_seconds: float, budget_seconds: float) -> None:
+    """Refuse a payout probe schedule that can renew no status, naming both
+    settings and neither value.
+
+    A step starts once per interval and may take its whole budget to read a
+    status, so where the two together reach the longest a status lives, the one
+    held has ended before the next can replace it.
+    """
+
+    if interval_seconds + budget_seconds >= PAYOUT_STATUS_LIFETIME_SECONDS:
+        raise StorefrontConnectionConfigError(
+            f"{SECTION}.payout_probe_interval_seconds and "
+            f"{SECTION}.payout_probe_timeout_seconds together must be under "
+            f"{PAYOUT_STATUS_LIFETIME_SECONDS} seconds, the longest a payout status lives"
+        )
 
 
 class OwnedSetting(BaseModel):
@@ -86,10 +108,22 @@ class StorefrontConnectionConfig(BaseModel):
     service_document: str | None = Field(default=None, min_length=1)
     environment: str | None = Field(default=None, min_length=1)
     directory_principals: tuple[Identity, ...] | None = Field(default=None, min_length=1)
+    #: The time between the starts of two payout probe steps.
     payout_probe_interval_seconds: float = Field(default=30, gt=0)
+    #: One step's whole budget: its document fetch, its status request and any
+    #: retry.
     payout_probe_timeout_seconds: float = Field(default=10, gt=0)
-    payout_clock_margin_seconds: float = Field(default=60, ge=0)
     installed: InstalledConnection | None = None
+
+    @model_validator(mode="after")
+    def _a_paid_connection_can_renew_its_payout_status(self) -> StorefrontConnectionConfig:
+        # Only a paid connection reads a payout status, so no other is refused
+        # over settings nothing reads.
+        if self.installed is not None and self.installed.case == "paid":
+            require_renewable_payout_schedule(
+                self.payout_probe_interval_seconds, self.payout_probe_timeout_seconds
+            )
+        return self
 
     @property
     def connection(self) -> str | None:
@@ -134,11 +168,13 @@ def storefront_connection_config(raw: Any) -> StorefrontConnectionConfig:
 
 
 __all__ = [
+    "PAYOUT_STATUS_LIFETIME_SECONDS",
     "SECTION",
     "ConnectionCase",
     "InstalledConnection",
     "OwnedSetting",
     "StorefrontConnectionConfig",
     "StorefrontConnectionConfigError",
+    "require_renewable_payout_schedule",
     "storefront_connection_config",
 ]

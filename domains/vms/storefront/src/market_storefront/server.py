@@ -374,8 +374,9 @@ def _build_vm_services(
     # the release model resolves the section, which would refuse it only as
     # an unknown key. A multiplier floor above the advertised rates is refused
     # here too, rather than at the first shape-priced negotiation, and so is a
-    # default penalty multiple that is not a positive integer, and a storefront
-    # connection whose marker names no connection or an unknown case.
+    # default penalty multiple that is not a positive integer, a storefront
+    # connection whose marker names no connection or an unknown case, and a paid
+    # connection whose probe schedule could renew no payout status.
     admissibility_default = parse_configured_admissibility_default()
     negotiation_multiplier_floor()
     default_premature_stop_penalty_periods()

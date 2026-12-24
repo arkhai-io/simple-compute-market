@@ -1264,7 +1264,7 @@ settings and their values-schema tests, and the three charts' generated values s
 corrects 2.1, whose record stands. Nothing reads the settings but this refusal until
 section 9.
 
-- [ ] 6a.1 Remove `payout_clock_margin_seconds` from `StorefrontConnectionConfig`
+- [x] 6a.1 Remove `payout_clock_margin_seconds` from `StorefrontConnectionConfig`
   (`core/storefront/src/core_storefront/connection_config.py`) and the module docstring's
   mention of a margin, with no number, alias or refusal in its place: no release carried it
   (D14), and the section ignores a key it does not read. State beside the two settings what
@@ -1274,7 +1274,11 @@ section 9.
   unit: both defaults, each read in any case, each non-positive value refused naming its
   setting, a stated margin ignored as any unread key is, and the model holding no field for
   one.
-- [ ] 6a.2 Refuse a schedule that can renew nothing: one function in `connection_config.py`
+  Done: the field and the docstring's mention of a margin are removed, and the two settings'
+  meanings stated beside them. Evidence: `core/storefront` unit `test_connection_config.py`,
+  among them a stated margin ignored and no model field holding one. The keys are also read
+  in upper and mixed case there.
+- [x] 6a.2 Refuse a schedule that can renew nothing: one function in `connection_config.py`
   taking an interval and a budget, which refuses where their sum is 60 seconds or more, the
   longest a payout status lives, naming both settings and no value, so that a later `paid`
   `connect` asks the same function before any marker exists. The section's reading applies it
@@ -1287,7 +1291,20 @@ section 9.
   settings, before any database, loop or container, and the same schedule with an
   `introductions` marker starts; and, in each `tests/integration/test_check_command.py`,
   `check` over such a `paid` file exits 2 naming both settings and no value, sending nothing.
-- [ ] 6a.3 Regenerate the storefront, bare-metal storefront and umbrella charts' values
+  Done: `require_renewable_payout_schedule` in `connection_config.py`, with
+  `PAYOUT_STATUS_LIFETIME_SECONDS`, raises `StorefrontConnectionConfigError` naming both
+  settings. The section applies it in a model validator for a `paid` marker, not in
+  `storefront_connection_config`: bare metal's settings validate the model directly and
+  never call that reader. Evidence: unit, the same file (sums under, at and over 60 for
+  `paid`; the same refused schedules accepted for `introductions` and no marker). Application
+  integration, both storefronts' `test_storefront_connection_status.py`: the refusal through
+  the real lifespan with no database created, VM with no container or loop and bare metal
+  with no runtime built, and an `introductions` storefront starting on the same schedule.
+  Both `test_check_command.py`: exit 2 naming both settings and neither value, nothing sent
+  and the files unchanged. `test-before` at 723dbc17 (`dist-arkhai-core-storefront`): each
+  new paid-schedule case fails there as an assertion; the unit file fails at collection,
+  importing the new function.
+- [x] 6a.3 Regenerate the storefront, bare-metal storefront and umbrella charts' values
   schemas with `make helm-values-schema` and amend both drift tests' expectations
   (`domains/vms/storefront/tests/unit/test_values_schema.py`,
   `domains/bare_metal/storefront/tests/test_values_schema.py`): the closed section offers no
@@ -1298,12 +1315,32 @@ section 9.
   longer holds. Verify: both schema tests (unit), `make test-deployment-packaging` (static
   configuration), and no margin key left outside this change's directory, in the code
   or in the schemas' any-case patterns.
+  Done: `make helm-values-schema` removed the margin's key from the three values schemas;
+  both drift tests drop it and assert a stated one is refused. The comment on the section in
+  bare metal's `config.py` still holds and is unchanged. Evidence: both schema tests (unit),
+  each failing at 723dbc17; `make test-deployment-packaging` (static configuration, Helm
+  4.3.0) passed, the scripts suite 1571 passed, 1 skipped. Outside this change's directory
+  the key is left only in the tests that assert it is ignored or refused.
 - [ ] 6a.4 Verify the section, and with it everything since the tree the last validation
   record judged, the fixes made after it included (D15): 6a.1–6a.3's suites pass, the section
   checks pass as stated above, and the seller-stack evidence is recorded for this section's
   tree.
   End-to-end: `storefront` and every deal scenario start storefronts with no connection,
   whose settings must read as before; none runs a `paid` marker, and none is owed (D15).
+  Suites on the section's code (`make test`): `core/storefront` 583 passed; VM storefront
+  1176 unit (1 skipped) and 814 integration (3 skipped); bare metal 864. The 37 cases of
+  `test_connection_config.py` passed after its parameters were widened by the fresh-context
+  compliance check, which found no other breach of guidance. `change-workflow run
+  pre-commit --base origin/dev`: `after-functional-change` and `pre-commit-functional`
+  (`check-packaging`; `make test`) passed, and strict OpenSpec validation. It reports
+  failed: its `make check-repository` fails at `citations` alone, the installed launcher
+  run under `/bin/sh`. `make check-repository` run directly with the workflow's own Python
+  as `CHANGE_WORKFLOW_PYTHON` passed all eight checks.
+  Handoff: a setting's refusal that must hold in bare metal too goes in the model, since
+  its loader never calls `storefront_connection_config`; section 10a's paid `connect` calls
+  `require_renewable_payout_schedule` before any marker exists. A storefront's tests read
+  `core-storefront` from the wheelhouse, so a change there needs `make dist` and the
+  storefront's `make reinit` first.
 
 ## 6b. The host clock proof's qualification
 

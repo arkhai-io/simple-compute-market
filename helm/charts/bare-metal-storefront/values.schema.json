@@ -2066,13 +2066,6 @@
                 "null"
               ]
             },
-            "^[pP][aA][yY][oO][uU][tT]_[cC][lL][oO][cC][kK]_[mM][aA][rR][gG][iI][nN]_[sS][eE][cC][oO][nN][dD][sS]$": {
-              "minimum": 0,
-              "type": [
-                "number",
-                "null"
-              ]
-            },
             "^[iI][nN][sS][tT][aA][lL][lL][eE][dD]$": {
               "anyOf": [
                 {

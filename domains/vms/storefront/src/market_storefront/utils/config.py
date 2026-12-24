@@ -535,8 +535,9 @@ def storefront_connection(source: Dynaconf | None = None) -> StorefrontConnectio
     """`[StorefrontConnection]`: the connection service's pinned document and the
     connection the secret overlay holds, or none.
 
-    Absent, the storefront has no connection. A malformed marker is refused
-    naming the setting, never its value.
+    Absent, the storefront has no connection. A malformed marker, or a paid
+    connection whose probe schedule could renew no payout status, is refused
+    naming each setting, never its value.
     """
 
     active = settings if source is None else source

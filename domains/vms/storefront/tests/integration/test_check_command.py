@@ -475,6 +475,28 @@ def test_a_connection_section_that_does_not_validate_exits_two_before_anything_i
     assert _tree(operator.root) == before
 
 
+def test_a_paid_schedule_that_can_renew_nothing_exits_two_naming_both_settings(monkeypatch, configured):
+    operator = configured(payments=True, case="paid")
+    operator.edit_config(StorefrontConnection={
+        "payout_probe_interval_seconds": 49.25,
+        "payout_probe_timeout_seconds": 11.5,
+        "installed": {"connection": CONNECTION, "case": "paid"},
+    })
+    before = _tree(operator.root)
+    world = _World()
+
+    result = _invoke(monkeypatch, world, operator)
+
+    _refused_before_anything(
+        result,
+        world,
+        "StorefrontConnection.payout_probe_interval_seconds",
+        "StorefrontConnection.payout_probe_timeout_seconds",
+    )
+    assert "49.25" not in result.output and "11.5" not in result.output
+    assert _tree(operator.root) == before
+
+
 def test_a_paid_connection_taking_no_arkhai_payments_fails_payments_and_mediation(monkeypatch, configured):
     operator = configured(payments=False, case="paid")
     before = _tree(operator.root)

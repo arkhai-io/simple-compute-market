@@ -24,6 +24,7 @@ from market_identity.credential_file import RETIRED_CREDENTIAL_VARIABLE
 from storefront_client import StorefrontClient, StorefrontClientError
 from storefront_client.fixtures.system_status import validate_storefront_connection
 
+from arkhai_bare_metal_storefront.config import BareMetalConfigurationError
 from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import migrate_storefront_database
 from arkhai_bare_metal_storefront.runtime import build_runtime_from_configuration
@@ -56,6 +57,16 @@ _MARKER = (
     "owns = [{ setting = 'registry.auth.\"" + REGISTRY_URL + "\"', "
     f'sha256 = "{hashlib.sha256(b"rk_example").hexdigest()}" }}]\n'
 )
+
+
+def _scheduled(case: str) -> str:
+    """The overlay with a marker of ``case`` beside an interval and budget that
+    together reach the longest a payout status lives."""
+    return _MARKER.replace('case = "introductions"', f'case = "{case}"') + (
+        "\n[StorefrontConnection]\n"
+        "payout_probe_interval_seconds = 50\n"
+        "payout_probe_timeout_seconds = 10\n"
+    )
 
 
 def _client(app, signer: Signer) -> StorefrontClient:
@@ -135,3 +146,43 @@ async def test_the_storefront_principal_alone_is_refused_the_status(storefront):
                 await seller.get_system_status()
 
     assert refused.value.status_code == 403
+
+
+async def test_a_paid_schedule_that_can_renew_nothing_refuses_startup_naming_both_settings(
+    monkeypatch, tmp_path
+):
+    """Spec scenario "A schedule that can renew nothing": no database is opened or
+    created, no loop registered and no runtime built."""
+    monkeypatch.delenv(RETIRED_CREDENTIAL_VARIABLE, raising=False)
+    database = tmp_path / "storefront.db"
+    write_configuration(
+        monkeypatch, tmp_path, publishable_configuration(database), secrets=_scheduled("paid")
+    )
+    domain = get_market_domain_contract()
+    built = []
+
+    def runtime_factory():
+        built.append(build_runtime_from_configuration(domain=domain))
+        return built[-1]
+
+    app = build_bare_metal_storefront_app(
+        registry=build_bare_metal_storefront_registry(domain=domain),
+        runtime_factory=runtime_factory,
+    )
+
+    with pytest.raises(BareMetalConfigurationError) as refused:
+        async with app.router.lifespan_context(app):
+            pass
+
+    assert "StorefrontConnection.payout_probe_interval_seconds" in str(refused.value)
+    assert "StorefrontConnection.payout_probe_timeout_seconds" in str(refused.value)
+    assert built == []
+    assert not database.exists()
+
+
+async def test_an_introductions_storefront_starts_on_the_same_schedule(storefront):
+    async with storefront(_scheduled("introductions")) as app:
+        async with _client(app, ADMIN) as admin:
+            status = await admin.get_system_status()
+
+    assert validate_storefront_connection(status.to_dict()) == CONNECTION
