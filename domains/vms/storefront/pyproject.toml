@@ -33,7 +33,7 @@ dependencies = [
     "arkhai-kit-settlement-runtime>=0.10.0",
     "arkhai-kit-schema-migrations>=0.2.0",
     "arkhai-kit-storefront==0.13.2",
-    "arkhai-kit-negotiation-runtime==0.6.4",
+    "arkhai-kit-negotiation-runtime==0.7.0",
     "arkhai-kit-contact-exchange==0.6.4",
     "arkhai-kit-contact-exchange-storefront==0.2.0",
     "arkhai-kit-delivery==0.3.2",

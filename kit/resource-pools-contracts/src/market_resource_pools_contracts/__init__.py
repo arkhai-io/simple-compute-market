@@ -69,11 +69,13 @@ from .hints import (
 from .listing_terms import (
     POOL_SETTLEMENTS_KEY,
     ListingTerms,
+    SettlementChoices,
     model_hint,
     model_hint_bounds,
     model_hint_terms,
     pool_hint_terms,
     resolve_listing_terms,
+    settlement_choices,
 )
 from .pools import (
     PoolCreate,
@@ -165,6 +167,8 @@ __all__ = [
     "model_hint_terms",
     "pool_hint_terms",
     "resolve_listing_terms",
+    "SettlementChoices",
+    "settlement_choices",
     "PoolCreate",
     "PoolImportDiff",
     "PoolImportRequest",

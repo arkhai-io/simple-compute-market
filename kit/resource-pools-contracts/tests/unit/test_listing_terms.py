@@ -7,8 +7,10 @@ import pytest
 from market_resource_pools_contracts import (
     CapacityBounds,
     ListingTerms,
+    SettlementChoices,
     model_hint_bounds,
     resolve_listing_terms,
+    settlement_choices,
 )
 
 FAMILY = "gpu"
@@ -141,3 +143,137 @@ class TestModelHintBounds:
     def test_a_malformed_bound_is_refused_not_ignored(self, model):
         with pytest.raises(ValueError):
             model_hint_bounds(_tags(model=model), model_family=FAMILY, model="H100")
+
+
+def _choices(tags, *, model="H100", override=ListingTerms(), config=None, flat=ListingTerms()):
+    return settlement_choices(
+        tags,
+        model_family=FAMILY,
+        model=model,
+        storefront_override=override,
+        config_defaults_by_model=config,
+        flat_default=flat,
+    )
+
+
+def _at(tier: str, value: object, field: str = "settlements") -> dict:
+    """The arguments stating ``value`` for ``field`` at one tier and nowhere else."""
+    terms = ListingTerms(**{field: value})
+    return {
+        "override": {"tags": {}, "override": terms},
+        "model-hint": {"tags": _tags(model={field: value})},
+        "pool-hint": {"tags": _tags(pool=value)},
+        "model-config": {"tags": {}, "config": {"H100": terms}},
+        "flat": {"tags": {}, "flat": terms},
+    }[tier]
+
+
+TIERS = ["override", "model-hint", "pool-hint", "model-config", "flat"]
+STATING = ListingTerms(settlements=["flat"])
+UNREADABLE_TAGS = {
+    "pricing": {"pricing": "not-a-mapping"},
+    "null-pricing": {"pricing": None},
+    "family": {"pricing": {FAMILY: "not-a-mapping"}},
+    "model": {"pricing": {FAMILY: {"H100": "not-a-mapping"}}},
+    "model-clauses": _tags(model={"settlements": "not-a-list"}),
+    "model-escrows": _tags(model={"accepted_escrows": {"a": 1}}),
+    "null-clauses": _tags(model={"settlements": None}),
+    "pool-clauses": _tags(pool="not-a-list"),
+}
+
+
+class TestSettlementChoices:
+    def test_no_tier_stating_any_is_absent(self):
+        assert _choices({}) is SettlementChoices.ABSENT
+
+    @pytest.mark.parametrize("tier", TIERS)
+    def test_a_choice_at_any_tier_is_stated(self, tier):
+        arguments = _at(tier, ["clause"])
+        assert _choices(arguments.pop("tags"), **arguments) is SettlementChoices.STATED
+
+    @pytest.mark.parametrize("tier", TIERS)
+    def test_an_emptied_list_at_any_tier_is_absent(self, tier):
+        arguments = _at(tier, [])
+        assert _choices(arguments.pop("tags"), **arguments) is SettlementChoices.ABSENT
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"tags": {}, "override": ListingTerms()},
+            {"tags": _tags(model={})},
+            {"tags": _tags()},
+            {"tags": {}, "config": {"H100": ListingTerms()}},
+        ],
+        ids=TIERS[:-1],
+    )
+    def test_a_tier_whose_list_is_deleted_leaves_a_lower_one_stating(self, arguments):
+        arguments = dict(arguments)
+        assert (
+            _choices(arguments.pop("tags"), flat=STATING, **arguments)
+            is SettlementChoices.STATED
+        )
+
+    @pytest.mark.parametrize("tier", TIERS[:-1])
+    def test_an_empty_list_stops_the_lower_tiers(self, tier):
+        arguments = _at(tier, [])
+        assert (
+            _choices(arguments.pop("tags"), flat=STATING, **arguments)
+            is SettlementChoices.ABSENT
+        )
+
+    @pytest.mark.parametrize("tier", [tier for tier in TIERS if tier != "pool-hint"])
+    def test_accepted_escrows_are_read_as_clauses_are(self, tier):
+        for value, expected in (
+            (["escrow"], SettlementChoices.STATED),
+            ([], SettlementChoices.ABSENT),
+        ):
+            arguments = _at(tier, value, "accepted_escrows")
+            assert _choices(arguments.pop("tags"), **arguments) is expected
+
+    @pytest.mark.parametrize("tier", ["override", "model-config", "flat"])
+    def test_the_storefronts_own_value_that_is_no_list_is_unreadable(self, tier):
+        arguments = _at(tier, "not-a-list")
+        assert (
+            _choices(arguments.pop("tags"), **arguments)
+            is SettlementChoices.UNREADABLE
+        )
+
+    def test_accepted_escrows_beside_empty_clauses_are_stated(self):
+        tags = _tags(model={"settlements": [], "accepted_escrows": ["escrow"]})
+        assert _choices(tags) is SettlementChoices.STATED
+
+    @pytest.mark.parametrize("shape", sorted(UNREADABLE_TAGS))
+    def test_a_wrong_shape_with_nothing_below_is_unreadable(self, shape):
+        assert _choices(UNREADABLE_TAGS[shape]) is SettlementChoices.UNREADABLE
+
+    @pytest.mark.parametrize("shape", sorted(UNREADABLE_TAGS))
+    def test_a_wrong_shape_over_an_empty_lower_tier_is_unreadable(self, shape):
+        empty = ListingTerms(settlements=[], accepted_escrows=[])
+        assert (
+            _choices(UNREADABLE_TAGS[shape], flat=empty) is SettlementChoices.UNREADABLE
+        )
+
+    @pytest.mark.parametrize("shape", sorted(UNREADABLE_TAGS))
+    def test_a_wrong_shape_over_a_stating_lower_tier_is_stated(self, shape):
+        assert _choices(UNREADABLE_TAGS[shape], flat=STATING) is SettlementChoices.STATED
+
+    @pytest.mark.parametrize("path", [{FAMILY: "not-a-mapping"}, {FAMILY: {"H100": 1}}])
+    def test_a_model_path_is_no_source_for_a_candidate_naming_no_model(self, path):
+        assert _choices({"pricing": path}, model=None) is SettlementChoices.ABSENT
+
+    def test_unreadable_pricing_is_a_source_for_a_candidate_naming_no_model(self):
+        assert (
+            _choices(UNREADABLE_TAGS["pricing"], model=None)
+            is SettlementChoices.UNREADABLE
+        )
+
+    def test_a_shape_below_a_stated_empty_list_is_never_reached(self):
+        override = ListingTerms(settlements=[], accepted_escrows=[])
+        assert (
+            _choices(UNREADABLE_TAGS["pricing"], override=override)
+            is SettlementChoices.ABSENT
+        )
+
+    def test_a_pool_level_accepted_escrow_list_is_no_source(self):
+        tags = {"pricing": {"accepted_escrows": ["pool"]}}
+        assert _choices(tags) is SettlementChoices.ABSENT

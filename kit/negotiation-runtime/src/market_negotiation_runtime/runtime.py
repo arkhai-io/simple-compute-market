@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import base64
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -270,6 +271,13 @@ ListingSourceCheckHook = Callable[
 ]
 
 
+#: ``(repository, acceptance)``: a context held while one acceptance is
+#: recorded, yielding the reason it is refused, or ``None``.
+AcceptanceGuardHook = Callable[
+    [Any, Acceptance], AbstractAsyncContextManager[str | None]
+]
+
+
 @dataclass(frozen=True, slots=True)
 class NegotiationDomainHooks:
     """Complete injected domain surface required by the kit lifecycle."""
@@ -302,6 +310,11 @@ class NegotiationDomainHooks:
     # Resolve domain bounds against the fixed acceptance clock before artifacts
     # or durable writes, including a buyer accepting a previous seller counter.
     resolve_acceptance: Callable[[Acceptance], Acceptance] | None = None
+    # Entered before an acceptance's first durable write, the accepted message
+    # included, and left once its agreed terms are recorded, so a domain that
+    # holds a lock in it lets no change fall between its judgement and the
+    # record. The hold and artifacts are written after it is left.
+    guard_acceptance: AcceptanceGuardHook | None = None
 
 
 #: Refusals an opening raises before or at seller policy; a preview reports them.
@@ -413,18 +426,25 @@ class NegotiationRuntime:
         )
         if hooks.persist_opening is not None:
             await hooks.persist_opening(repository, opening)
-        terminal_state = await self._record_seller_decision(
-            repository=repository,
-            negotiation_id=negotiation_id,
-            seller_principal=seller,
-            our_amount=int(evaluation.our_amount),
-            their_amount=plan.their_amount,
-            decision=decision,
-            decision_amount=plan.decision_amount,
-            terms=decoded_terms,
-        )
+        async with self._guarded(
+            repository, hooks, acceptance if plan.accepted else None
+        ):
+            terminal_state = await self._record_seller_decision(
+                repository=repository,
+                negotiation_id=negotiation_id,
+                seller_principal=seller,
+                our_amount=int(evaluation.our_amount),
+                their_amount=plan.their_amount,
+                decision=decision,
+                decision_amount=plan.decision_amount,
+                terms=decoded_terms,
+            )
+            if plan.accepted:
+                await self._record_agreed_terms(
+                    repository, acceptance, plan.artifacts
+                )
         if plan.accepted:
-            await self._commit_acceptance(
+            await self._apply_acceptance(
                 repository, hooks, acceptance, plan.artifacts
             )
         await self._record_terminal_state(repository, negotiation_id, terminal_state)
@@ -470,7 +490,8 @@ class NegotiationRuntime:
         Runs the same resolution, decoding, opening validation, pause and
         liveness checks, round-zero evaluation, agreement, and artifact
         construction as ``start`` and stops before the first write. A refusal
-        any of those steps would raise is reported, not raised. Unlike ``start``,
+        any of those steps would raise is reported, not raised. An acceptance
+        guard is not entered, so its refusal is not reported. Unlike ``start``,
         the caller is an administrator previewing on the buyer's behalf, so no
         actor is checked.
         """
@@ -686,18 +707,20 @@ class NegotiationRuntime:
         )
         acceptance = self._fix_acceptance_time(acceptance, hooks)
         artifacts = self._accepted_artifacts(hooks, acceptance)
-        await self._append_message(
-            repository,
-            negotiation_id=negotiation_id,
-            sender_principal=actor,
-            sender_role="admin",
-            our_amount=negotiated_scalar,
-            their_amount=negotiated_scalar,
-            proposed_amount=negotiated_scalar,
-            action_taken="accept_offer",
-            message_type="accepted",
-        )
-        await self._commit_acceptance(repository, hooks, acceptance, artifacts)
+        async with self._guarded(repository, hooks, acceptance):
+            await self._append_message(
+                repository,
+                negotiation_id=negotiation_id,
+                sender_principal=actor,
+                sender_role="admin",
+                our_amount=negotiated_scalar,
+                their_amount=negotiated_scalar,
+                proposed_amount=negotiated_scalar,
+                action_taken="accept_offer",
+                message_type="accepted",
+            )
+            await self._record_agreed_terms(repository, acceptance, artifacts)
+        await self._apply_acceptance(repository, hooks, acceptance, artifacts)
         await self._record_terminal_state(repository, negotiation_id, "success")
         hooks.stage_event(
             "negotiation",
@@ -898,18 +921,20 @@ class NegotiationRuntime:
             )
             acceptance = self._fix_acceptance_time(acceptance, hooks)
             artifacts = self._accepted_artifacts(hooks, acceptance)
-            await self._append_message(
-                repository,
-                negotiation_id=negotiation_id,
-                sender_principal=actor,
-                sender_role=actor_role,
-                our_amount=reference_amount,
-                their_amount=accepted_amount,
-                proposed_amount=accepted_amount,
-                action_taken="accept_offer",
-                message_type="accepted",
-            )
-            await self._commit_acceptance(repository, hooks, acceptance, artifacts)
+            async with self._guarded(repository, hooks, acceptance):
+                await self._append_message(
+                    repository,
+                    negotiation_id=negotiation_id,
+                    sender_principal=actor,
+                    sender_role=actor_role,
+                    our_amount=reference_amount,
+                    their_amount=accepted_amount,
+                    proposed_amount=accepted_amount,
+                    action_taken="accept_offer",
+                    message_type="accepted",
+                )
+                await self._record_agreed_terms(repository, acceptance, artifacts)
+            await self._apply_acceptance(repository, hooks, acceptance, artifacts)
             await self._record_terminal_state(repository, negotiation_id, "success")
             hooks.stage_event(
                 "negotiation",
@@ -1048,18 +1073,23 @@ class NegotiationRuntime:
             message_type="counter_proposal",
             terms=resumed.terms,
         )
-        terminal_state = await self._record_seller_decision(
-            repository=repository,
-            negotiation_id=negotiation_id,
-            seller_principal=stored_seller,
-            our_amount=int(evaluation.our_amount),
-            their_amount=buyer_amount,
-            decision=decision,
-            decision_amount=decision_amount,
-            terms=decoded_terms,
-        )
+        async with self._guarded(
+            repository, hooks, acceptance if accepted else None
+        ):
+            terminal_state = await self._record_seller_decision(
+                repository=repository,
+                negotiation_id=negotiation_id,
+                seller_principal=stored_seller,
+                our_amount=int(evaluation.our_amount),
+                their_amount=buyer_amount,
+                decision=decision,
+                decision_amount=decision_amount,
+                terms=decoded_terms,
+            )
+            if accepted:
+                await self._record_agreed_terms(repository, acceptance, artifacts)
         if accepted:
-            await self._commit_acceptance(repository, hooks, acceptance, artifacts)
+            await self._apply_acceptance(repository, hooks, acceptance, artifacts)
         await self._record_terminal_state(repository, negotiation_id, terminal_state)
         hooks.stage_event(
             "negotiation",
@@ -1144,10 +1174,32 @@ class NegotiationRuntime:
     ) -> dict[str, Any]:
         return dict(hooks.build_artifacts(acceptance, True))
 
-    async def _commit_acceptance(
+    @asynccontextmanager
+    async def _guarded(
         self,
         repository: Any,
         hooks: NegotiationDomainHooks,
+        acceptance: Acceptance | None,
+    ) -> AsyncIterator[None]:
+        """Hold the domain's acceptance guard while ``acceptance`` is recorded.
+
+        ``None`` is a round that accepts nothing, which no guard judges. A
+        refusal is raised before the body runs, so nothing of the acceptance is
+        written.
+        """
+        if acceptance is None or hooks.guard_acceptance is None:
+            yield
+            return
+        async with hooks.guard_acceptance(repository, acceptance) as refusal:
+            if refusal is not None:
+                raise OfferUnfulfillableError(
+                    refusal, listing_id=acceptance.listing_id
+                )
+            yield
+
+    async def _record_agreed_terms(
+        self,
+        repository: Any,
         acceptance: Acceptance,
         artifacts: Mapping[str, Any],
     ) -> None:
@@ -1172,6 +1224,15 @@ class NegotiationRuntime:
                 else None
             ),
         )
+
+    async def _apply_acceptance(
+        self,
+        repository: Any,
+        hooks: NegotiationDomainHooks,
+        acceptance: Acceptance,
+        artifacts: Mapping[str, Any],
+    ) -> None:
+        """The effects of a recorded acceptance, written outside any guard."""
         if hooks.place_hold is not None:
             await hooks.place_hold(repository, acceptance)
         if hooks.persist_artifacts is not None:

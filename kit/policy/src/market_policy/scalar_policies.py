@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from market_core.schemas import settlement_option_schema, settlement_option_rates
@@ -648,6 +649,93 @@ def _settlement_option_for_selection(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class EscrowShapeMatch:
+    """A listing's accepted escrow matching a proposal, or why none does."""
+
+    entry: dict[str, Any] | None = None
+    refusal: str | None = None
+
+
+def match_escrow_shape(
+    listing: Mapping[str, Any], proposal: Mapping[str, Any]
+) -> EscrowShapeMatch:
+    """Match an escrow proposal against what a listing offers.
+
+    The comparison is of the escrow contract on its chain, the matched entry's
+    literal fields, and a release condition the listing authorizes on that
+    chain. The rate is no part of it. An unpinned proposal matches nothing
+    whatever the listing accepts.
+    """
+    if escrow_contract_unpinned(proposal):
+        return EscrowShapeMatch(
+            refusal=(
+                "escrow_contract_unpinned: the escrow proposal names no escrow "
+                f"contract on chain {proposal.get('chain_name')!r}"
+            )
+        )
+
+    proposal_literal = proposal.get("literal_fields") or {}
+
+    matched = _accepted_escrow_for_proposal(listing, proposal)
+    if matched is None:
+        return EscrowShapeMatch(
+            refusal=(
+                f"escrow_not_in_accepted_set: "
+                f"(chain={proposal.get('chain_name')!r}, "
+                f"address={proposal.get('escrow_address')!r}) not in "
+                "listing's accepted_escrows"
+            )
+        )
+
+    seller_literal = matched.get("literal_fields") or {}
+    if not isinstance(seller_literal, dict):
+        # An entry whose literal fields are no mapping fixes none to compare;
+        # the release condition is still held to the listing.
+        seller_literal = {}
+
+    for key, seller_value in seller_literal.items():
+        buyer_value = (
+            proposal_literal.get(key) if isinstance(proposal_literal, dict) else None
+        )
+        if _normalize_escrow_field(buyer_value) != _normalize_escrow_field(
+            seller_value
+        ):
+            return EscrowShapeMatch(
+                refusal=(
+                    f"escrow_field_mismatch: field {key!r} - buyer "
+                    f"proposed {buyer_value!r}, listing requires "
+                    f"{seller_value!r}"
+                )
+            )
+    # An escrow is released only under a condition its listing advertises, so
+    # a listing advertising none on the proposal's chain leaves nothing the
+    # buyer could select: the match refuses rather than skipping the check.
+    listing_demands = _normalize_demands_for_chain(
+        listing.get("demands"),
+        proposal.get("chain_name"),
+    )
+    if not listing_demands:
+        return EscrowShapeMatch(
+            refusal=(
+                "release_condition_not_advertised: the listing advertises no "
+                f"release condition on chain {proposal.get('chain_name')!r}"
+            )
+        )
+    try:
+        selected_demand = _normalize_selected_demand(proposal)
+    except ValueError as exc:
+        return EscrowShapeMatch(refusal=f"invalid_selected_demand:{exc}")
+    if selected_demand not in listing_demands:
+        return EscrowShapeMatch(
+            refusal=(
+                f"selected_demand_not_allowed:"
+                f"{selected_demand!r} not in {listing_demands!r}"
+            )
+        )
+    return EscrowShapeMatch(entry=matched)
+
+
 def is_escrow_proposal(proposal: Mapping[str, Any] | None) -> bool:
     """Whether ``proposal`` carries an Alkahest escrow: it states a chain or an escrow address.
 
@@ -851,97 +939,9 @@ def escrow_shape_guard(
     proposal = _peer_proposal(history)
     if not is_escrow_proposal(proposal):
         return None, context
-    if escrow_contract_unpinned(proposal):
-        return (
-            NegotiationDecision(
-                action="reject",
-                reason=(
-                    "escrow_contract_unpinned: the escrow proposal names no escrow "
-                    f"contract on chain {proposal.get('chain_name')!r}"
-                ),
-            ),
-            context,
-        )
-
-    listing = context.listing or {}
-    proposal_literal = proposal.get("literal_fields") or {}
-
-    matched = _accepted_escrow_for_proposal(listing, proposal)
-    if matched is None:
-        return (
-            NegotiationDecision(
-                action="reject",
-                reason=(
-                    f"escrow_not_in_accepted_set: "
-                    f"(chain={proposal.get('chain_name')!r}, "
-                    f"address={proposal.get('escrow_address')!r}) not in "
-                    "listing's accepted_escrows"
-                ),
-            ),
-            context,
-        )
-
-    seller_literal = matched.get("literal_fields") or {}
-    if not isinstance(seller_literal, dict):
-        return None, context
-
-    for key, seller_value in seller_literal.items():
-        buyer_value = (
-            proposal_literal.get(key) if isinstance(proposal_literal, dict) else None
-        )
-        if _normalize_escrow_field(buyer_value) != _normalize_escrow_field(
-            seller_value
-        ):
-            return (
-                NegotiationDecision(
-                    action="reject",
-                    reason=(
-                        f"escrow_field_mismatch: field {key!r} - buyer "
-                        f"proposed {buyer_value!r}, listing requires "
-                        f"{seller_value!r}"
-                    ),
-                ),
-                context,
-            )
-    # An escrow is released only under a condition its listing advertises, so
-    # a listing advertising none on the proposal's chain leaves nothing the
-    # buyer could select: the guard refuses rather than skipping the check.
-    listing_demands = _normalize_demands_for_chain(
-        listing.get("demands"),
-        proposal.get("chain_name"),
-    )
-    if not listing_demands:
-        return (
-            NegotiationDecision(
-                action="reject",
-                reason=(
-                    "release_condition_not_advertised: the listing advertises no "
-                    f"release condition on chain {proposal.get('chain_name')!r}"
-                ),
-            ),
-            context,
-        )
-    try:
-        selected_demand = _normalize_selected_demand(proposal)
-    except ValueError as exc:
-        return (
-            NegotiationDecision(
-                action="reject",
-                reason=f"invalid_selected_demand:{exc}",
-            ),
-            context,
-        )
-    if selected_demand not in listing_demands:
-        return (
-            NegotiationDecision(
-                action="reject",
-                reason=(
-                    f"selected_demand_not_allowed:"
-                    f"{selected_demand!r} not in {listing_demands!r}"
-                ),
-            ),
-            context,
-        )
+    refusal = match_escrow_shape(context.listing or {}, proposal).refusal
+    if refusal is not None:
+        return NegotiationDecision(action="reject", reason=refusal), context
     return None, context
 
 
@@ -1319,6 +1319,8 @@ __all__ = [
     "buyer_counter_guard",
     "buyer_escrow_shape_guard",
     "escrow_shape_guard",
+    "EscrowShapeMatch",
+    "match_escrow_shape",
     "escrow_shape_uses_scalar_amount",
     "make_escrow_kind_dispatch_middleware",
     "our_first_proposal",

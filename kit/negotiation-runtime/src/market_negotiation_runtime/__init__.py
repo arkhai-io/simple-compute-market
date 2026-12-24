@@ -2,6 +2,7 @@
 
 from .runtime import (
     Acceptance,
+    AcceptanceGuardHook,
     ActorRole,
     AgreementTerms,
     BuyerAction,
@@ -22,6 +23,7 @@ from .runtime import (
 
 __all__ = [
     "Acceptance",
+    "AcceptanceGuardHook",
     "ActorRole",
     "AgreementTerms",
     "BuyerAction",

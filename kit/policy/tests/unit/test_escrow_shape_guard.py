@@ -18,6 +18,7 @@ from market_policy.negotiation_middleware import (
 from market_policy.scalar_policies import (
     accept_exact_listing_middleware,
     escrow_shape_guard,
+    match_escrow_shape,
     pinned_proposal,
 )
 
@@ -231,3 +232,114 @@ def test_the_exact_listing_policy_accepts_only_the_advertised_condition() -> Non
     assert accepted.action == "accept"
     assert substituted.action == "reject"
     assert substituted.reason.startswith("exact_listing:demands_mismatch")
+
+
+_ADVERTISED = [_condition()]
+_OTHER_TOKEN = {"token": "0x" + "cc" * 20}
+
+
+def _selecting(**overrides: Any) -> dict[str, Any]:
+    """A proposal selecting the advertised condition, so it matches as it stands."""
+    return _proposal(**{"demand": _condition(), **overrides})
+
+
+@pytest.mark.parametrize(
+    ("proposal", "reason"),
+    [
+        pytest.param(_selecting(), None, id="matching"),
+        pytest.param(
+            _selecting(escrow_address=_ZERO), "escrow_contract_unpinned", id="unpinned"
+        ),
+        pytest.param(
+            _selecting(chain_name="base_sepolia"),
+            "escrow_not_in_accepted_set",
+            id="chain",
+        ),
+        pytest.param(
+            _selecting(literal_fields=_OTHER_TOKEN), "escrow_field_mismatch", id="token"
+        ),
+        pytest.param(
+            _selecting(demand=_condition(_BUYER)),
+            "selected_demand_not_allowed",
+            id="release condition",
+        ),
+    ],
+)
+def test_the_guard_refuses_exactly_what_the_match_refuses(proposal, reason) -> None:
+    refusal = _assert_the_guard_answers_as_the_match(_listing(_ADVERTISED), proposal)
+
+    assert refusal is None if reason is None else refusal.startswith(reason)
+
+
+@pytest.mark.parametrize(
+    ("demands", "proposal", "reason"),
+    [
+        pytest.param(
+            None, _selecting(), "release_condition_not_advertised", id="none advertised"
+        ),
+        pytest.param(
+            _ADVERTISED,
+            _proposal(demands=[_condition(), _condition()]),
+            "invalid_selected_demand",
+            id="unreadable selection",
+        ),
+    ],
+)
+def test_the_guard_gives_the_match_s_release_condition_reasons(
+    demands, proposal, reason
+) -> None:
+    refusal = _assert_the_guard_answers_as_the_match(_listing(demands), proposal)
+
+    assert refusal is not None and refusal.startswith(reason)
+
+
+def test_literal_fields_that_are_no_mapping_do_not_skip_the_release_condition() -> None:
+    entry = {**_ENTRY, "literal_fields": ["token"]}
+
+    refusal = _assert_the_guard_answers_as_the_match(
+        {"accepted_escrows": [entry]}, _selecting()
+    )
+
+    assert refusal is not None and refusal.startswith("release_condition_not_advertised")
+
+
+def _assert_the_guard_answers_as_the_match(listing, proposal) -> str | None:
+
+    match = match_escrow_shape(listing, proposal)
+    decision = _run(escrow_shape_guard, listing, proposal)
+
+    if match.refusal is None:
+        assert decision is None and match.entry == _ENTRY
+    else:
+        assert decision is not None and decision.action == "reject"
+        assert decision.reason == match.refusal
+        assert match.entry is None
+    return match.refusal
+
+
+def test_a_proposal_selecting_the_advertised_condition_matches() -> None:
+    assert match_escrow_shape(_listing(_ADVERTISED), _selecting()).entry == _ENTRY
+
+
+def test_an_entry_whose_rate_alone_changed_still_matches() -> None:
+    repriced = {**_ENTRY, "rates": [{"field": "amount", "value": "7", "per": "hour"}]}
+    listing = {"accepted_escrows": [repriced], "demands": _ADVERTISED}
+
+    assert match_escrow_shape(listing, _selecting()).entry == repriced
+
+
+def test_a_changed_token_does_not_match() -> None:
+    changed = {**_ENTRY, "literal_fields": _OTHER_TOKEN}
+    listing = {"accepted_escrows": [changed], "demands": _ADVERTISED}
+
+    refusal = match_escrow_shape(listing, _selecting()).refusal
+
+    assert refusal is not None and refusal.startswith("escrow_field_mismatch")
+
+
+def test_a_changed_release_condition_does_not_match() -> None:
+    changed = _listing([_condition(_BUYER)])
+
+    refusal = match_escrow_shape(changed, _selecting()).refusal
+
+    assert refusal is not None and refusal.startswith("selected_demand_not_allowed")

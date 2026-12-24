@@ -1049,7 +1049,7 @@ runtime's chokepoint"). Touches `kit/resource-pools-contracts`, `kit/policy` and
 `kit/negotiation-runtime`, with the pins on them. Released behaviour is unchanged until a
 storefront supplies a guard or reads the answer.
 
-- [ ] 6b.1 In
+- [x] 6b.1 In
   `kit/resource-pools-contracts/src/market_resource_pools_contracts/listing_terms.py`,
   have the one five-tier resolver also answer, for one candidate's model or none, whether
   its clauses and accepted escrows together are *stated*, *absent* (the highest tier
@@ -1063,7 +1063,14 @@ storefront supplies a guard or reads the answer.
   over a stating lower tier; a model path for a candidate that names no model, which is
   no source of it; accepted escrows stated beside empty clauses; and every existing
   resolution case unchanged.
-- [ ] 6b.2 In `kit/policy/src/market_policy/scalar_policies.py`, make the comparison
+  - Done: `settlement_choices` in `listing_terms.py`, answering `SettlementChoices`.
+    It and `resolve_listing_terms`, whose answers for a tag mapping are unchanged, read one list of the
+    five tiers.
+    `arkhai-kit-resource-pools-contracts` 0.8.0. A settlement field stated as null is
+    unreadable to it, as any non-list is. No storefront calls it, so no lower bound on
+    the package moved: the section that first calls it raises its consumer's. Unit
+    (`test_listing_terms.py`, `TestSettlementChoices`): passed.
+- [x] 6b.2 In `kit/policy/src/market_policy/scalar_policies.py`, make the comparison
   `escrow_shape_guard` performs — chain and contract, the entry's literal fields, an
   authorized release condition on that chain — one public function returning the matched
   entry or the guard's own reason, which the guard calls, so a round and an acceptance
@@ -1073,7 +1080,13 @@ storefront supplies a guard or reads the answer.
   tests in `kit/policy/tests/unit/test_escrow_shape_guard.py`: each guard reason is the
   function's; an entry whose rate alone changed matches; a changed token and a changed
   release condition do not; and the guard's existing cases pass unedited.
-- [ ] 6b.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, add to
+  - Done: `match_escrow_shape` and `EscrowShapeMatch` in `scalar_policies.py`, which the
+    guard calls; a listing advertising a release condition refuses a proposal selecting
+    none, as the guard did. Outside the plan: an accepted entry whose literal fields are
+    no mapping skipped the release-condition check; it is now held to it. `arkhai-kit-policy` 0.8.0. No storefront calls the match
+    yet, so no lower bound on the package moved. Unit
+    (`test_escrow_shape_guard.py`, existing cases unedited): passed.
+- [x] 6b.3 In `kit/negotiation-runtime/src/market_negotiation_runtime/runtime.py`, add to
   `NegotiationDomainHooks` an optional acceptance guard, a context the runtime enters
   around every acceptance it records — an accepted opening, an accepted counter, a
   buyer's accept and `accept_administratively` — after the existing checks and before the
@@ -1090,12 +1103,30 @@ storefront supplies a guard or reads the answer.
   acceptance; the guard entered before the accepted message and left before the hold, by
   recorded order; the listing-source refusal kept when both would refuse; a refused thread
   exited; and each path with no guard, and a preview, never entering one.
-- [ ] 6b.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
+  - Done: `NegotiationDomainHooks.guard_acceptance` (`AcceptanceGuardHook`):
+    `(repository, acceptance)` returning an async context that yields the refusal
+    reason or `None`, which the runtime raises as `OfferUnfulfillableError`, so a guard
+    raises nothing itself. It is given the `Acceptance`, whose pinned proposal is the
+    buyer's; a guard reads the stored listing itself. `arkhai-kit-negotiation-runtime`
+    0.7.0, its `arkhai-kit-policy` pin and the three storefronts' pins on it. No
+    storefront supplies a guard. Unit (`test_acceptance_guard.py`, the in-memory
+    repository): passed. A refused buyer accept or force-accept records nothing, so
+    that thread still ends with the seller's counter and stays open; a refused opening
+    or counter ends with the buyer's message and can only be exited.
+- [x] 6b.4 Verification point: `make -C kit/resource-pools-contracts test`, `make -C
   kit/policy test` and `make -C kit/negotiation-runtime test` (unit) pass, and
   `change-workflow run pre-commit`, whose suites include all three storefronts over the
   changed runtime, reports no failure.
   End-to-end: every lane deal negotiates through the runtime with no guard; none is added
   or owed.
+  - Done: `make -C kit/resource-pools-contracts test` (712 passed), `make -C kit/policy
+    test` (109 passed) and `make -C kit/negotiation-runtime test` (84 passed), and
+    `change-workflow run pre-commit` (the relock, `check-packaging`, every suite and the
+    eight checks of `make check-repository`), on this commit's tree but for this note. A
+    first attempt failed `make test` in an environment without Cargo on its path.
+    End-to-end: by reading the code, not by running a lane, every lane deal negotiates
+    through the runtime with no guard; none is added or owed. No `Owed by validation:`
+    lines.
 
 ## 6c. An approval names the epoch its operator previewed
 
