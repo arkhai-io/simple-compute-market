@@ -42,6 +42,23 @@ before an external boundary (a database write, a subprocess invocation, an HTTP
 call) is similarly not meaningful to unit test in isolation; its behaviour is proven
 by integration tests against the real boundary or a well-defined double of it.
 
+**An adapter over a client library.** An adapter wraps a client library for a service
+the codebase does not own. Its own logic is the request it builds from its arguments
+and the error of its own that it raises for each error the library raises. A unit test
+proves that logic over a mock of the library's client class. The mock is built from
+that class, so a call to a method the class does not have fails the test, and the
+answers it gives are built from the library's own response and error types.
+
+Such a test proves the adapter's side only. That the service gives the answer, or the
+library raises the error, that the mock was programmed with is the test's premise. Each
+premise is cited from the service's documentation or verified against the live
+service, as [Testing](testing.md), "A dependency's documented guarantee is cited; a
+double of it is verified live", says of any claim about a dependency. The design names
+each premise that is neither.
+
+A failure the live service cannot be asked to produce, such as an outage or a denied
+permission, is proven by this test alone, and the design says so.
+
 ## Integration tests
 
 **What they cover:** request-to-response paths with the full application stack
