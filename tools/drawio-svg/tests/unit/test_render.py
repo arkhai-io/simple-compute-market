@@ -92,6 +92,16 @@ def test_a_label_is_set_in_the_one_font_whatever_family_its_source_names() -> No
     assert "sans-serif" in (helvetica.get("font-family") or "")
 
 
+def test_a_plain_label_may_hold_an_angle_bracket_and_a_markup_label_may_not() -> None:
+    plain = LABEL.replace("html=1;", "")
+    (_, text) = _elements(page(label(2, "changes/&lt;change&gt;/", 50, 26, 60, 18, plain)))
+
+    assert text.text == "changes/<change>/"
+    with pytest.raises(Refused) as refused:
+        render(page(label(2, "changes/&lt;change&gt;/", 50, 26, 60, 18)))
+    assert [refusal.code for refusal in refused.value.refusals] == [Code.MARKUP]
+
+
 def test_a_markup_labels_entities_are_read_once_and_a_plain_labels_are_kept() -> None:
     (_, marked, plain) = _elements(page(
         label(2, "a &amp;lt; b &amp;amp; c", 50, 26, 60, 18),
@@ -117,6 +127,50 @@ def test_an_arrows_line_stops_where_its_head_begins(
     assert polyline.get("fill") == "none"
     assert polygon.get("points") == head
     assert polygon.get("fill") == polyline.get("stroke") == "#2f3350"
+
+
+@pytest.mark.parametrize(("points", "line", "head"), [
+    (((20, 20), (50, 60)), "20.0,20.0 44.6,52.8", "50.0,60.0 40.6,55.8 48.6,49.8"),
+    (((50, 60), (20, 20)), "50.0,60.0 25.4,27.2", "20.0,20.0 29.4,24.2 21.4,30.2"),
+], ids=["down and right", "up and left"])
+def test_an_arrowhead_points_along_a_slanted_segment(
+        points: tuple[tuple[float, float], ...], line: str, head: str) -> None:
+    (_, polyline, polygon) = _elements(page(arrow(2, *points)))
+
+    assert polyline.get("points") == line
+    assert polygon.get("points") == head
+
+
+def test_a_connector_with_a_head_at_each_end_stops_short_of_both() -> None:
+    (_, polyline, at_end, at_start) = _elements(page(
+        arrow(2, (20, 120), (140, 120), style=ARROW + "startArrow=block;startFill=1;")))
+
+    assert polyline.get("points") == "29.0,120.0 131.0,120.0"
+    assert at_end.get("points") == "140.0,120.0 131.0,125.0 131.0,115.0"
+    assert at_start.get("points") == "20.0,120.0 29.0,115.0 29.0,125.0"
+
+
+def test_a_connector_may_carry_its_only_head_at_its_start() -> None:
+    (_, polyline, at_start) = _elements(page(arrow(
+        2, (20, 120), (140, 120),
+        style="endArrow=none;startArrow=block;strokeColor=#2f3350;strokeWidth=1.6;")))
+
+    assert polyline.get("points") == "29.0,120.0 140.0,120.0"
+    assert at_start.get("points") == "20.0,120.0 29.0,115.0 29.0,125.0"
+
+
+@pytest.mark.parametrize(("points", "style"), [
+    (((10, 10), (19, 10)), ARROW),
+    (((10, 10), (28, 10)), ARROW + "startArrow=block;"),
+    (((10, 10), (19, 10), (19, 80)), ARROW + "startArrow=block;"),
+    (((10, 10), (10, 80), (16, 86)), ARROW),
+], ids=["one head", "two heads on one segment", "a short first segment", "a short last segment"])
+def test_a_segment_no_longer_than_the_heads_it_carries_is_refused(
+        points: tuple[tuple[float, float], ...], style: str) -> None:
+    with pytest.raises(Refused) as refused:
+        render(page(arrow(2, *points, style=style)))
+
+    assert [refusal.code for refusal in refused.value.refusals] == [Code.HEAD]
 
 
 def test_a_slanted_segment_is_drawn_before_an_arrows_last() -> None:

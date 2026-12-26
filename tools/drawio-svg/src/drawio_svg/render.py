@@ -117,12 +117,14 @@ _LABEL_OPTIONAL = {
 }
 _CONNECTOR = {"endArrow": _one_of("block", "none"), "strokeColor": _is_colour,
               "strokeWidth": _is_width}
-_CONNECTOR_OPTIONAL = {"endFill": _one_of("1"), "dashed": _one_of("0", "1"),
+_CONNECTOR_OPTIONAL = {"endFill": _one_of("1"), "startArrow": _one_of("block", "none"),
+                       "startFill": _one_of("1"), "dashed": _one_of("0", "1"),
                        "html": _one_of("1")}
 
 
 def _number(value: float) -> str:
-    return f"{value:.1f}"
+    written = f"{value:.1f}"
+    return "0.0" if written == "-0.0" else written
 
 
 def _compact(value: float) -> str:
@@ -233,7 +235,8 @@ class _Drawing:
         if not value.strip():
             self.refuse(Code.VALUE, where, "a label states no text")
             return
-        if "<" in value or "\n" in value:
+        marked_up = pairs.get("html") == "1"
+        if "\n" in value or (marked_up and "<" in value):
             self.refuse(Code.MARKUP, where, "a label is one line of plain text, with no markup")
             return
         if not (admitted and box):
@@ -246,7 +249,7 @@ class _Drawing:
         # The text sits in the middle of its box: its baseline is half its size below
         # the middle, less the three units a line's descent takes.
         baseline = y + height / 2 + size / 2 - 3
-        text = html.unescape(value) if pairs.get("html") == "1" else value
+        text = html.unescape(value) if marked_up else value
         self.elements.append(
             f'<text x="{_number(at)}" y="{_number(baseline)}" font-size="{size}"{weight} '
             f'text-anchor="{anchor}" fill="{pairs["fontColor"]}" '
@@ -262,16 +265,17 @@ class _Drawing:
                         "it is attached to a shape: a connector states its own points")
             admitted = False
         points = self.points(where, cell)
-        headed = pairs.get("endArrow") == "block"
-        if points and headed and not _carries_a_head(points):
-            self.refuse(Code.HEAD, where, "an arrow's last segment is horizontal or vertical, "
-                                          f"and longer than its head, {_compact(HEAD_LENGTH)}")
+        at_end = pairs.get("endArrow") == "block"
+        at_start = pairs.get("startArrow") == "block"
+        if points and not _room_for_heads(points, at_start, at_end):
+            self.refuse(Code.HEAD, where, "a segment that ends in an arrowhead is longer than the "
+                                          f"head, {_compact(HEAD_LENGTH)}, or than both it carries")
             admitted = False
         if not (admitted and points):
             return
         stroke, width = pairs["strokeColor"], pairs["strokeWidth"]
         dash = f' stroke-dasharray="{DASH}"' if pairs.get("dashed") == "1" else ""
-        if not headed:
+        if not (at_end or at_start):
             if len(points) == 2:
                 (x1, y1), (x2, y2) = points
                 self.elements.append(
@@ -280,20 +284,16 @@ class _Drawing:
             else:
                 self.elements.append(_polyline(points, stroke, width, dash))
             return
-        (from_x, from_y), (to_x, to_y) = points[-2], points[-1]
-        if from_x == to_x:
-            toward = 1.0 if to_y > from_y else -1.0
-            stop = (to_x, to_y - HEAD_LENGTH * toward)
-            head = [(to_x, to_y), (to_x - HEAD_HALF_WIDTH * toward, stop[1]),
-                    (to_x + HEAD_HALF_WIDTH * toward, stop[1])]
-        else:
-            toward = 1.0 if to_x > from_x else -1.0
-            stop = (to_x - HEAD_LENGTH * toward, to_y)
-            head = [(to_x, to_y), (stop[0], to_y + HEAD_HALF_WIDTH * toward),
-                    (stop[0], to_y - HEAD_HALF_WIDTH * toward)]
-        self.elements.append(
-            _polyline([*points[:-1], stop], stroke, width, dash)
-            + f'<polygon points="{_points(head)}" fill="{stroke}"/>')
+        line = list(points)
+        heads = []
+        if at_end:
+            line[-1], head = _head(points[-2], points[-1])
+            heads.append(head)
+        if at_start:
+            line[0], head = _head(points[1], points[0])
+            heads.append(head)
+        self.elements.append(_polyline(line, stroke, width, dash) + "".join(
+            f'<polygon points="{_points(head)}" fill="{stroke}"/>' for head in heads))
 
     def points(self, where: str, cell: ET.Element) -> list[tuple[float, float]] | None:
         """A connector's points: its source point, its waypoints, its target point."""
@@ -315,11 +315,25 @@ class _Drawing:
         return points
 
 
-def _carries_a_head(points: list[tuple[float, float]]) -> bool:
-    """Whether a connector's last segment is horizontal or vertical and longer than a head."""
-    (from_x, from_y), (to_x, to_y) = points[-2], points[-1]
-    return ((from_x == to_x or from_y == to_y)
-            and math.hypot(to_x - from_x, to_y - from_y) > HEAD_LENGTH)
+def _room_for_heads(points: list[tuple[float, float]], at_start: bool, at_end: bool) -> bool:
+    """Whether each segment that ends in a head is longer than the heads it carries."""
+    first = math.dist(points[0], points[1])
+    last = math.dist(points[-2], points[-1])
+    if len(points) == 2:
+        return last > HEAD_LENGTH * (at_start + at_end)
+    return (not at_start or first > HEAD_LENGTH) and (not at_end or last > HEAD_LENGTH)
+
+
+def _head(before: tuple[float, float], tip: tuple[float, float],
+          ) -> tuple[tuple[float, float], list[tuple[float, float]]]:
+    """Where a line stops for the head at `tip`, pointing away from `before`, and the
+    head's three corners."""
+    length = math.dist(before, tip)
+    along_x, along_y = (tip[0] - before[0]) / length, (tip[1] - before[1]) / length
+    stop = (tip[0] - HEAD_LENGTH * along_x, tip[1] - HEAD_LENGTH * along_y)
+    return stop, [tip,
+                  (stop[0] - HEAD_HALF_WIDTH * along_y, stop[1] + HEAD_HALF_WIDTH * along_x),
+                  (stop[0] + HEAD_HALF_WIDTH * along_y, stop[1] - HEAD_HALF_WIDTH * along_x)]
 
 
 def _points(points: list[tuple[float, float]]) -> str:

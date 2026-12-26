@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-drawio-svg"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "Render a draw.io source to the SVG that is its export, as shapes and text, from the source alone: the renderer, its two commands, and its test vectors"
 readme = "README.md"

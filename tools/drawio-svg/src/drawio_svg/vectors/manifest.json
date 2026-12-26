@@ -9,6 +9,11 @@
       "name": "corners-and-paint",
       "source": "rendered/corners-and-paint.drawio",
       "export": "rendered/corners-and-paint.svg"
+    },
+    {
+      "name": "arrowheads",
+      "source": "rendered/arrowheads.drawio",
+      "export": "rendered/arrowheads.svg"
     }
   ],
   "refused": [
@@ -203,16 +208,6 @@
       ]
     },
     {
-      "name": "slanted-arrow",
-      "source": "refused/slanted-arrow.drawio",
-      "refusals": [
-        {
-          "code": "head",
-          "where": "cell 2"
-        }
-      ]
-    },
-    {
       "name": "arrow-shorter-than-its-head",
       "source": "refused/arrow-shorter-than-its-head.drawio",
       "refusals": [
@@ -253,6 +248,26 @@
         {
           "code": "head",
           "where": "cell 4"
+        }
+      ]
+    },
+    {
+      "name": "two-headed-arrow-shorter-than-its-heads",
+      "source": "refused/two-headed-arrow-shorter-than-its-heads.drawio",
+      "refusals": [
+        {
+          "code": "head",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "start-arrow-on-a-short-first-segment",
+      "source": "refused/start-arrow-on-a-short-first-segment.drawio",
+      "refusals": [
+        {
+          "code": "head",
+          "where": "cell 2"
         }
       ]
     }
