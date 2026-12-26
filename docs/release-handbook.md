@@ -196,7 +196,8 @@ The wheels, the images and the binary are built from a snapshot of the tree, so 
 file Git ignores reaches one, whatever a package's build backend or an image's own
 ignore file admits: the snapshot is the tree `git add -A` would stage, taken through
 a copy of the index, so the checkout's own index is untouched, and a committed tree's
-snapshot is HEAD's tree. Tracked edits and files Git neither tracks nor ignores are
+snapshot is the tree of the commit the build is named for, HEAD as the load first read it:
+a commit landing while the load reads the tree is refused, not built under the earlier name. Tracked edits and files Git neither tracks nor ignores are
 in it, as the dirty rule counts them. It is extracted into a directory of its own
 under `.dist/`, removed when the build ends, and its builds find no Git repository
 above it. Its `.dist/` starts empty: `make dist` builds the wheelhouse there and
