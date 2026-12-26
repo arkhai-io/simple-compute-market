@@ -40,6 +40,9 @@ naming it, so nothing in a source is silently left out of its export
   carries no text;
 - a connector with its own points, attached to no shape, with an arrowhead at its
   end, its start, both or neither;
+- data on a cell, kept as draw.io keeps it, which changes nothing in the export:
+  a label may say which box or connector it is a line of, and a connector which
+  boxes it joins, and the renderer reads the graph they state;
 - the page's name as the sentence that describes the drawing, which becomes the
   export's accessible description. The Markdown image that embeds the export
   carries the same sentence as its alternative text.

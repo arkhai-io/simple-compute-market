@@ -14,6 +14,38 @@
       "name": "arrowheads",
       "source": "rendered/arrowheads.drawio",
       "export": "rendered/arrowheads.svg"
+    },
+    {
+      "name": "a-graph",
+      "source": "rendered/a-graph.drawio",
+      "export": "rendered/a-graph.svg",
+      "graph": {
+        "boxes": {
+          "draft": [
+            "draft",
+            "entry: a brief"
+          ],
+          "review": [
+            "review"
+          ],
+          "done": []
+        },
+        "edges": [
+          {
+            "from": "draft",
+            "to": "review",
+            "lines": [
+              "submitted",
+              "when: complete"
+            ]
+          },
+          {
+            "from": "review",
+            "to": "done",
+            "lines": []
+          }
+        ]
+      }
     }
   ],
   "refused": [
@@ -268,6 +300,58 @@
         {
           "code": "head",
           "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "label-of-no-cell",
+      "source": "refused/label-of-no-cell.drawio",
+      "refusals": [
+        {
+          "code": "data",
+          "where": "cell l1"
+        }
+      ]
+    },
+    {
+      "name": "connector-with-one-end",
+      "source": "refused/connector-with-one-end.drawio",
+      "refusals": [
+        {
+          "code": "data",
+          "where": "cell e1"
+        }
+      ]
+    },
+    {
+      "name": "data-on-another-kind",
+      "source": "refused/data-on-another-kind.drawio",
+      "refusals": [
+        {
+          "code": "data",
+          "where": "cell box"
+        },
+        {
+          "code": "data",
+          "where": "cell box"
+        },
+        {
+          "code": "data",
+          "where": "cell l1"
+        },
+        {
+          "code": "data",
+          "where": "cell e1"
+        }
+      ]
+    },
+    {
+      "name": "wrapper-with-no-cell",
+      "source": "refused/wrapper-with-no-cell.drawio",
+      "refusals": [
+        {
+          "code": "kind",
+          "where": "cell w1"
         }
       ]
     }

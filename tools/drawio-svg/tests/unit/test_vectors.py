@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from drawio_svg import Code, Refused, render
+from drawio_svg import Code, Edge, Graph, Refused, graph, render
 from tests.fixtures.vectors import VECTORS, codes_without_a_case, manifest, vector_files
 
 MANIFEST = manifest()
@@ -23,6 +23,27 @@ def _read(path: str) -> bytes:
 @pytest.mark.parametrize("case", RENDERED, ids=[case["name"] for case in RENDERED])
 def test_a_source_renders_to_its_export_byte_for_byte(case: dict[str, Any]) -> None:
     assert render(_read(case["source"])).encode("utf-8") == _read(case["export"])
+
+
+STATED = [case for case in RENDERED if "graph" in case]
+
+
+@pytest.mark.parametrize("case", STATED, ids=[case["name"] for case in STATED])
+def test_a_source_states_the_graph_its_case_gives(case: dict[str, Any]) -> None:
+    expected = Graph(
+        {box: tuple(lines) for box, lines in case["graph"]["boxes"].items()},
+        tuple(Edge(edge["from"], edge["to"], tuple(edge["lines"]))
+              for edge in case["graph"]["edges"]))
+
+    assert STATED
+    assert graph(_read(case["source"])) == expected
+    assert list(graph(_read(case["source"])).boxes) == list(case["graph"]["boxes"])
+
+
+@pytest.mark.parametrize("case", REFUSED, ids=[case["name"] for case in REFUSED])
+def test_a_refused_source_states_no_graph(case: dict[str, Any]) -> None:
+    with pytest.raises(Refused):
+        graph(_read(case["source"]))
 
 
 @pytest.mark.parametrize("case", REFUSED, ids=[case["name"] for case in REFUSED])
