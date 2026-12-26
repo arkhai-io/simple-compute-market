@@ -333,10 +333,11 @@ test-build-inventory:
 test-drawio-svg:
 	$(MAKE) -C tools/drawio-svg test
 
-# Every diagram's draw.io source, outside the archived changes, whose diagrams are
-# records. The renderer runs from its source in this checkout, on the standard
-# library alone, so neither target needs an environment.
-DIAGRAM_SOURCES = $(shell git ls-files -- '*.drawio' ':!openspec/changes/archive')
+# Every diagram's draw.io source: not the archived changes', whose diagrams are
+# records, nor the renderer's own test vectors, which its tests hold. The renderer
+# runs from its source in this checkout, on the standard library alone, so neither
+# target needs an environment.
+DIAGRAM_SOURCES = $(shell git ls-files -- '*.drawio' ':!openspec/changes/archive' ':!tools/drawio-svg')
 DRAWIO_SVG = PYTHONPATH=tools/drawio-svg/src python3 -m drawio_svg
 
 diagrams: ## Render every diagram's SVG export from its draw.io source, beside it

@@ -46,4 +46,5 @@ naming it, so nothing in a source is silently left out of its export
 
 A diagram edited in draw.io is saved uncompressed and brought to this form before
 its export is rendered. The diagrams inside an archived change are records: they
-are not rendered again, and `make check-diagrams` does not read them.
+are not rendered again, and `make check-diagrams` does not read them, nor the
+renderer's own test vectors, which its tests hold.
