@@ -36,7 +36,7 @@ the code imports carries its language's tag.
 | `engineering` | layer | Holds in a repository that uses neither the change workflow nor OpenSpec |
 | `documentation` | topic | Permanent documents: the kind of material each holds, current state, provenance, citations and relative links, maintaining written rules |
 | `comments` | topic | Comments and docstrings: what they say and what they never say |
-| `diagrams` | topic | Diagrams, their sources, and what holds them to what they draw |
+| `diagrams` | topic | Diagrams, their sources and exports, what holds them to what they draw, and what they draw and label |
 | `dependencies` | topic | Imports and declared dependencies, and where a package belongs |
 | `testing` | topic | Test levels, the coverage between them, seams, doubles, and determinism |
 | `implementation` | topic | How production code is written: guards, libraries, composition and class hierarchies, service layering, operations safe to repeat, the time a process reads, operator controls |
