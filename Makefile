@@ -44,6 +44,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-build-inventory
+.PHONY: test-drawio-svg diagrams check-diagrams
 .PHONY: pack-chart
 .PHONY: test-keyset-aead dist-keyset-aead
 .PHONY: test-request-replay dist-request-replay
@@ -240,7 +241,7 @@ test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm
 dist-clean: ## Remove .dist/ directory
 	rm -rf $(DIST_DIR)
 
-test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
+test: test-domains test-core test-kits test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-registry-postgres test-registry-client test-e2e-unit test-deployment-packaging test-frp-grant-admission test-injected-time test-build-inventory test-drawio-svg test-keyset-aead test-request-replay test-eventing test-lane-double-controls test-payments-lane-double test-mediation-lane-double test-account-lane-double ## Run every unit and integration suite; the docker-compose e2e scenarios and cluster `helm test` are separate
 
 test-domains:
 	$(MAKE) -C domains test
@@ -323,6 +324,27 @@ test-injected-time:
 # target builds it.
 test-build-inventory:
 	$(MAKE) -C tools/build-inventory test
+
+# The standalone diagram renderer under tools/: its type check, its unit tests, the
+# vectors and the structure test holding its boundary among them, and the
+# external-process integration tests of its commands and of its built wheel
+# installed with no checkout. It is built here by its own `make build` and is no
+# release component, so no dist- target builds it.
+test-drawio-svg:
+	$(MAKE) -C tools/drawio-svg test
+
+# Every diagram's draw.io source: not the archived changes', whose diagrams are
+# records, nor the renderer's own test vectors, which its tests hold. The renderer
+# runs from its source in this checkout, on the standard library alone, so neither
+# target needs an environment.
+DIAGRAM_SOURCES = $(shell git ls-files -- '*.drawio' ':!openspec/changes/archive' ':!tools/drawio-svg')
+DRAWIO_SVG = PYTHONPATH=tools/drawio-svg/src python3 -m drawio_svg
+
+diagrams: ## Render every diagram's SVG export from its draw.io source, beside it
+	@$(DRAWIO_SVG) render $(DIAGRAM_SOURCES)
+
+check-diagrams: ## Fail if a diagram's SVG export is missing or is not what its draw.io source renders, or a source holds what the renderer does not draw
+	@$(DRAWIO_SVG) check $(DIAGRAM_SOURCES)
 
 # The standalone keyed-encryption component under tools/: its type check, then its
 # unit tests, the structure test holding its Tink-only boundary among them.

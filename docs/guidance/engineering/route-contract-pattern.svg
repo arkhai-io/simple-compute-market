@@ -4,10 +4,10 @@
 <text x="32.0" y="149.0" font-size="13" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Caller</text>
 <rect x="30.0" y="170.0" width="220.0" height="98.0" rx="3" fill="#fff6ec" stroke="#e3a765" stroke-width="1.4"/>
 <text x="140.0" y="189.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">1  Typed client</text>
-<text x="140.0" y="207.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">a method for every route,</text>
-<text x="140.0" y="222.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">sync and async where both</text>
-<text x="140.0" y="237.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">are offered; beside the capability</text>
-<text x="140.0" y="252.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">or in a thin client package</text>
+<text x="140.1" y="207.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">a method for every route,</text>
+<text x="140.1" y="222.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">sync and async where both</text>
+<text x="140.1" y="237.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">are offered; beside the capability</text>
+<text x="139.9" y="252.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">or in a thin client package</text>
 <rect x="420.0" y="80.0" width="280.0" height="300.0" rx="4" fill="#f6f6f8" stroke="#b9bccb" stroke-width="1.4"/>
 <text x="432.0" y="99.0" font-size="13" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">The contract</text>
 <rect x="440.0" y="120.0" width="240.0" height="98.0" rx="3" fill="#fff6ec" stroke="#e3a765" stroke-width="1.4"/>
@@ -32,7 +32,7 @@
 <text x="1000.0" y="202.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">turns a refusal into a response</text>
 <rect x="880.0" y="260.0" width="240.0" height="98.0" rx="3" fill="#fff6ec" stroke="#e3a765" stroke-width="1.4"/>
 <text x="1000.0" y="279.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">5  Route service</text>
-<text x="1000.0" y="297.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the capability&#x27;s implementation of</text>
+<text x="1000.1" y="297.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the capability&#x27;s implementation of</text>
 <text x="1000.0" y="312.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">every route, one method each; checks</text>
 <text x="1000.0" y="327.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">a request against service state and</text>
 <text x="1000.0" y="342.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">refuses with a status and detail</text>
@@ -47,8 +47,8 @@
 <text x="365.0" y="163.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">sends each</text>
 <text x="365.0" y="184.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">request by</text>
 <polyline points="250.0,239.0 290.0,239.0 290.0,309.0 431.0,309.0" fill="none" stroke="#2f3350" stroke-width="1.6" stroke-dasharray="6 3"/><polygon points="440.0,309.0 431.0,314.0 431.0,304.0" fill="#2f3350"/>
-<text x="365.0" y="303.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">builds requests,</text>
-<text x="365.0" y="324.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">parses responses</text>
+<text x="364.9" y="303.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">builds requests,</text>
+<text x="364.9" y="324.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">parses responses</text>
 <polyline points="880.0,169.0 689.0,169.0" fill="none" stroke="#2f3350" stroke-width="1.6" stroke-dasharray="6 3"/><polygon points="680.0,169.0 689.0,164.0 689.0,174.0" fill="#2f3350"/>
 <text x="780.0" y="163.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">mounts the</text>
 <text x="780.0" y="184.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">path from</text>

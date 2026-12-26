@@ -4,7 +4,7 @@
 <text x="32.0" y="39.0" font-size="13" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Once, at the start of the scenario</text>
 <rect x="50.0" y="60.0" width="400.0" height="92.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="250.0" y="79.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Hold every loop the scenario depends on</text>
-<text x="250.0" y="97.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">one pause holds the storefront&#x27;s loops at their</text>
+<text x="249.9" y="97.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">one pause holds the storefront&#x27;s loops at their</text>
 <text x="250.0" y="112.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">gates, and the provisioner&#x27;s convergence and lease</text>
 <text x="250.0" y="127.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">watchdogs are paused likewise; trading stays open</text>
 <rect x="470.0" y="60.0" width="400.0" height="92.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
@@ -22,10 +22,10 @@
 <text x="175.0" y="327.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">move would do, applying nothing;</text>
 <text x="175.0" y="342.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">assert it is the move expected</text>
 <rect x="335.0" y="260.0" width="250.0" height="106.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="460.0" y="279.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Advance one side effect</text>
+<text x="459.9" y="279.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Advance one side effect</text>
 <text x="460.0" y="297.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the real route, one run-cycle or</text>
-<text x="460.0" y="312.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">advance-cycle step, or a released</text>
-<text x="460.0" y="327.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">mock gate: the work a timer would</text>
+<text x="460.1" y="312.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">advance-cycle step, or a released</text>
+<text x="460.1" y="327.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">mock gate: the work a timer would</text>
 <text x="460.0" y="342.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">have done, requested explicitly</text>
 <rect x="620.0" y="260.0" width="250.0" height="106.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="745.0" y="279.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Measure the effect</text>
@@ -36,7 +36,7 @@
 <polyline points="300.0,313.0 326.0,313.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="335.0,313.0 326.0,318.0 326.0,308.0" fill="#2f3350"/>
 <polyline points="585.0,313.0 611.0,313.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="620.0,313.0 611.0,318.0 611.0,308.0" fill="#2f3350"/>
 <rect x="335.0" y="410.0" width="250.0" height="62.0" rx="3" fill="#eef6fb" stroke="#7fb3d5" stroke-width="1.4"/>
-<text x="460.0" y="429.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shared deal state</text>
+<text x="460.1" y="429.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shared deal state</text>
 <text x="460.0" y="447.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">what each stage produced, read</text>
 <text x="460.0" y="462.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">by the stages that depend on it</text>
 <polyline points="745.0,366.0 745.0,441.0 594.0,441.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="585.0,441.0 594.0,436.0 594.0,446.0" fill="#2f3350"/>

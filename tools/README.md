@@ -308,6 +308,29 @@ root's `make build-tools` builds every lane double's image (the standalone
 components' images are `make build`'s); it is part of `make build-dev` and each
 lane's `build-e2e-*` target, and nothing pushes the images.
 
+### `drawio-svg/`
+
+Renders a draw.io source to the SVG that is its export (distribution
+`arkhai-drawio-svg`, import `drawio_svg`): shapes as shapes and text as text, the
+drawing alone, from the source's bytes alone, so the same source renders to the
+same bytes anywhere. It draws four kinds of cell, a rounded rectangle, a dot, a
+label and a connector, and refuses a source holding anything else, naming every
+problem at once by a stable code. Its two commands render each source's export
+beside it and check a committed export against its source, and its test vectors,
+package data the built wheel ships, hold a renderer in any language to the same
+exports and refusals. It depends on the standard library alone and starts no
+process. Its [README](drawio-svg/README.md) is its interface.
+
+- `make test` (in its directory) type-checks the package, then runs its unit
+  tests, the vectors and the structure test among them, and the external-process
+  integration tests of its commands and of its built wheel.
+- `make build` builds its wheel into its own `dist/`.
+- From the repository root, `make test-drawio-svg` runs its `make test` and is part
+  of `make test` and the Tests workflow's matrix. `make diagrams` renders every
+  diagram's export from its source, and `make check-diagrams`, which the Tests
+  workflow's `check · diagrams` job runs, fails where an export is not what its
+  source renders ([`diagrams.md`](../docs/guidance/repository/diagrams.md)).
+
 ### `payments-lane-double/`
 
 An HTTPS double of the Arkhai Payments service, mirroring its API over the

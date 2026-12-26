@@ -10,17 +10,17 @@
 <text x="190.0" y="144.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">settle would submit and names the host it</text>
 <text x="190.0" y="159.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">would place; nothing is read from chain or written</text>
 <rect x="52.0" y="180.0" width="276.0" height="80.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="190.0" y="199.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">evaluate-job</text>
-<text x="190.0" y="217.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">in a mock lane, the provisioning test API confirms</text>
-<text x="190.0" y="232.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the params, the host, and that the armed mock</text>
-<text x="190.0" y="247.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">rule would match and pause; no job is created</text>
+<text x="190.1" y="199.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">evaluate-job</text>
+<text x="190.1" y="217.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">in a mock lane, the provisioning test API confirms</text>
+<text x="189.9" y="232.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the params, the host, and that the armed mock</text>
+<text x="189.9" y="247.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">rule would match and pause; no job is created</text>
 <rect x="380.0" y="114.0" width="260.0" height="98.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="510.0" y="133.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Advance: settle</text>
 <text x="510.0" y="151.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">the buyer settles the escrow through the</text>
 <text x="510.0" y="166.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">storefront&#x27;s settle route, naming the</text>
 <text x="510.0" y="181.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">negotiation: one call, one side effect</text>
 <rect x="680.0" y="114.0" width="240.0" height="98.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="800.0" y="133.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Measure: a dispatched fulfillment</text>
+<text x="800.1" y="133.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Measure: a dispatched fulfillment</text>
 <text x="800.0" y="151.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">settle answers status provisioning and the</text>
 <text x="800.0" y="166.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">job_submitted event fires; the provisioning</text>
 <text x="800.0" y="181.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">service reports the fulfillment dispatching,</text>
@@ -28,7 +28,7 @@
 <polyline points="340.0,163.0 371.0,163.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="380.0,163.0 371.0,168.0 371.0,158.0" fill="#2f3350"/>
 <polyline points="640.0,163.0 671.0,163.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="680.0,163.0 671.0,168.0 671.0,158.0" fill="#2f3350"/>
 <rect x="380.0" y="300.0" width="260.0" height="62.0" rx="3" fill="#eef6fb" stroke="#7fb3d5" stroke-width="1.4"/>
-<text x="510.0" y="319.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shared deal state</text>
+<text x="510.1" y="319.0" font-size="12" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Shared deal state</text>
 <text x="510.0" y="337.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">reads the escrow uid, the listing and</text>
 <text x="510.0" y="352.0" font-size="11" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">negotiation ids, and the passed preflight</text>
 <polyline points="800.0,212.0 800.0,331.0 649.0,331.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="640.0,331.0 649.0,326.0 649.0,336.0" fill="#2f3350"/>
