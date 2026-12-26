@@ -316,7 +316,9 @@ drawing alone, from the source's bytes alone, so the same source renders to the
 same bytes anywhere. It draws four kinds of cell, a rounded rectangle, a dot, a
 label and a connector, and refuses a source holding anything else, naming every
 problem at once by a stable code. Its two commands render each source's export
-beside it and check a committed export against its source, and its test vectors,
+beside it and check a committed export against its source; a third prints the graph
+a source's data states, its boxes and the edges joining them, for whoever holds a
+drawing to a model. Its test vectors,
 package data the built wheel ships, hold a renderer in any language to the same
 exports and refusals. It depends on the standard library alone and starts no
 process. Its [README](drawio-svg/README.md) is its interface.

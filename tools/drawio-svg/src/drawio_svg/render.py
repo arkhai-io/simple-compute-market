@@ -41,6 +41,7 @@ class Code(str, Enum):
     VALUE = "value"
     MARKUP = "markup"
     CONNECTED = "connected"
+    DATA = "data"
     POINTS = "points"
     HEAD = "head"
 
@@ -65,6 +66,25 @@ class Refused(Exception):
         self.refusals = refusals
 
 
+@dataclass(frozen=True)
+class Edge:
+    """A connector that states the two boxes it joins, with the lines of its text."""
+
+    start: str
+    end: str
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Graph:
+    """What a source's data says it draws: each box by its id with the lines of its
+    text, and each edge in the order of the source's cells."""
+
+    boxes: dict[str, tuple[str, ...]]
+    edges: tuple[Edge, ...]
+
+
+_WRAPPERS = ("object", "UserObject")
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
 _NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 
@@ -345,8 +365,20 @@ def _polyline(points: list[tuple[float, float]], stroke: str, width: str, dash: 
             f'stroke-width="{width}"{dash}/>')
 
 
-def render(source: bytes) -> str:
-    """The SVG a source draws, or `Refused` naming every problem in it."""
+@dataclass
+class _Read:
+    """A source read whole: its page, its drawing, and what its cells' data says."""
+
+    name: str
+    width: str
+    height: str
+    elements: list[str]
+    kinds: dict[str, str]
+    labels: dict[str, tuple[float, float, str]]
+    data: dict[str, dict[str, str]]
+
+
+def _read(source: bytes) -> _Read:
     drawing = _Drawing()
     try:
         root = ET.fromstring(source)
@@ -376,6 +408,22 @@ def render(source: bytes) -> str:
     else:
         width, height = (_compact(float(value)) for value in size if value is not None)
 
+    # A cell that carries data is wrapped in an element holding its id, its text
+    # and the data; the cell inside is read as any other, under that id and text.
+    data: dict[str, dict[str, str]] = {}
+    for wrapper in (found for tag in _WRAPPERS for found in model.iter(tag)):
+        identifier = wrapper.get("id", "")
+        inner = wrapper.find("mxCell")
+        if inner is None:
+            drawing.refuse(Code.KIND, f"cell {identifier}", "it wraps no cell")
+            continue
+        inner.set("id", identifier)
+        inner.set("value", wrapper.get("label", ""))
+        data[identifier] = {key: value for key, value in wrapper.attrib.items()
+                            if key not in ("id", "label")}
+
+    kinds: dict[str, str] = {}
+    labels: dict[str, tuple[float, float, str]] = {}
     cells = [cell for cell in model.iter("mxCell")]
     roots = [cell for cell in cells if cell.get("parent") is None]
     layers = [cell for cell in cells if cell.get("parent") is not None
@@ -386,34 +434,129 @@ def render(source: bytes) -> str:
     for cell in cells:
         if cell in roots or cell in layers:
             continue
-        where = f"cell {cell.get('id')}"
+        identifier = cell.get("id", "")
+        where = f"cell {identifier}"
         if cell.get("parent") != layer:
             drawing.refuse(Code.PARENT, where, "it sits in a group or another layer, and every cell sits on the one layer")
             continue
         words, pairs = _style(cell)
+        before = len(drawing.elements)
         if cell.get("edge") == "1":
             if words:
                 drawing.refuse(Code.KIND, where, f"`{words[0]}` is not a connector it draws")
             else:
                 drawing.connector(where, cell, pairs)
+                kind = "connector"
         elif cell.get("vertex") != "1":
             drawing.refuse(Code.KIND, where, "it is neither a shape nor a connector")
         elif words == ["text"]:
             drawing.label(where, cell, pairs)
+            kind = "label"
         elif words == ["ellipse"]:
             drawing.dot(where, cell, pairs)
+            kind = "dot"
         elif not words:
             drawing.rectangle(where, cell, pairs)
+            kind = "rectangle"
         else:
             drawing.refuse(Code.KIND, where, f"`{';'.join(words)}` is not a shape it draws")
+        if len(drawing.elements) == before:
+            continue
+        kinds[identifier] = kind
+        if kind == "label":
+            geometry = cell.find("mxGeometry")
+            assert geometry is not None
+            value = cell.get("value", "")
+            labels[identifier] = (
+                float(geometry.get("y", "0")), float(geometry.get("x", "0")),
+                html.unescape(value) if pairs.get("html") == "1" else value)
 
+    for identifier, stated in data.items():
+        if identifier in kinds:
+            _check_data(drawing, f"cell {identifier}", kinds[identifier], stated, kinds, data)
     if drawing.refusals:
         raise Refused(tuple(drawing.refusals))
+    return _Read(name, width, height, drawing.elements, kinds, labels, data)
+
+
+def _continued(identifier: str, kinds: Mapping[str, str],
+               data: Mapping[str, Mapping[str, str]]) -> bool:
+    """Whether a cell is a label that continues another label's line."""
+    return kinds.get(data.get(identifier, {}).get("of", "")) == "label"
+
+
+def _check_data(drawing: _Drawing, where: str, kind: str, stated: Mapping[str, str],
+                kinds: Mapping[str, str], data: Mapping[str, Mapping[str, str]]) -> None:
+    """Refuse data that names what a cell of its kind cannot: `of` on a label names
+    a rectangle, a connector, or a label that begins a line, and `from` and `to` on
+    a connector each name a rectangle."""
+    if "of" in stated:
+        named = stated["of"]
+        if kind != "label":
+            drawing.refuse(Code.DATA, where, "`of` is stated by a label")
+        elif kinds.get(named) not in ("rectangle", "connector", "label"):
+            drawing.refuse(Code.DATA, where,
+                           f"`of` names `{named}`, which is no rectangle, connector or label")
+        elif kinds[named] == "label" and (f"cell {named}" == where or _continued(named, kinds, data)):
+            drawing.refuse(Code.DATA, where,
+                           f"`of` names the label `{named}`, which does not begin a line")
+    ends = [key for key in ("from", "to") if key in stated]
+    if ends and kind != "connector":
+        drawing.refuse(Code.DATA, where, "`from` and `to` are stated by a connector")
+    elif len(ends) == 1:
+        drawing.refuse(Code.DATA, where, "a connector states both `from` and `to`, or neither")
+    else:
+        for key in ends:
+            if kinds.get(stated[key]) != "rectangle":
+                drawing.refuse(Code.DATA, where,
+                               f"`{key}` names `{stated[key]}`, which is no rectangle")
+
+
+def render(source: bytes) -> str:
+    """The SVG a source draws, or `Refused` naming every problem in it."""
+    read = _read(source)
     lines = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-label="{html.escape(name)}">',
-        f'<rect width="{width}" height="{height}" fill="{BACKGROUND}"/>',
-        *drawing.elements,
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{read.width}" height="{read.height}" '
+        f'viewBox="0 0 {read.width} {read.height}" role="img" '
+        f'aria-label="{html.escape(read.name)}">',
+        f'<rect width="{read.width}" height="{read.height}" fill="{BACKGROUND}"/>',
+        *read.elements,
         "</svg>",
     ]
     return "\n".join(lines) + "\n"
+
+
+def graph(source: bytes) -> Graph:
+    """The graph a source's data states, or `Refused` naming every problem in it.
+
+    A box is a rectangle that a label's `of` or a connector's `from` or `to` names.
+    Its lines are the labels that name it, from the top down and then from the left,
+    each followed after a space by the labels that name that label, a line drawn on
+    several. An edge is a connector stating `from` and `to`, with its lines.
+    """
+    read = _read(source)
+    lines: dict[str, list[tuple[float, float, str]]] = {}
+    for identifier, stated in read.data.items():
+        if "of" in stated and identifier in read.labels:
+            lines.setdefault(stated["of"], []).append(read.labels[identifier])
+
+    begun: dict[str, list[tuple[float, float, str]]] = {}
+    for identifier, stated in read.data.items():
+        if "of" in stated and identifier in read.labels and read.kinds[stated["of"]] != "label":
+            begun.setdefault(stated["of"], []).append(
+                (*read.labels[identifier][:2], " ".join(
+                    [read.labels[identifier][2],
+                     *(line for _, _, line in sorted(lines.get(identifier, [])))])))
+
+    def text(identifier: str) -> tuple[str, ...]:
+        return tuple(line for _, _, line in sorted(begun.get(identifier, [])))
+
+    joined = [(identifier, stated) for identifier, stated in read.data.items()
+              if "from" in stated and read.kinds.get(identifier) == "connector"]
+    named = {end for _, stated in joined for end in (stated["from"], stated["to"])}
+    named.update(identifier for identifier in begun if read.kinds[identifier] == "rectangle")
+    order = list(read.kinds)
+    boxes = {identifier: text(identifier) for identifier in order if identifier in named}
+    edges = tuple(Edge(stated["from"], stated["to"], text(identifier))
+                  for identifier, stated in sorted(joined, key=lambda pair: order.index(pair[0])))
+    return Graph(boxes, edges)
