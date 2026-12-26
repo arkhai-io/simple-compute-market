@@ -38,8 +38,8 @@ naming it, so nothing in a source is silently left out of its export
 - a label as a cell of its own, one line of plain text. A box's title and each line
   under it are separate labels placed over the box, and a shape or a connector
   carries no text;
-- a connector with its own points, attached to no shape, its last segment
-  horizontal or vertical where it ends in an arrowhead;
+- a connector with its own points, attached to no shape, with an arrowhead at its
+  end, its start, both or neither;
 - the page's name as the sentence that describes the drawing, which becomes the
   export's accessible description. The Markdown image that embeds the export
   carries the same sentence as its alternative text.

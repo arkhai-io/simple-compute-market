@@ -27,7 +27,7 @@ left corner.
 | Rectangle | A vertex whose style names no shape | `rounded=1`, `absoluteArcSize=1`, `arcSize` (twice the corner's radius), `fillColor`, `strokeColor`, `strokeWidth`; `dashed` |
 | Dot | A vertex whose style begins `ellipse`, as wide as it is high | `fillColor`, `strokeColor=none` |
 | Label | A vertex whose style begins `text` | `align` (`left`, `center` or `right`), `fontSize`, `fontColor`; `fontStyle` (`1` is bold), `html` |
-| Connector | An edge | `endArrow` (`block` or `none`), `strokeColor`, `strokeWidth`; `dashed` |
+| Connector | An edge | `endArrow` (`block` or `none`), `strokeColor`, `strokeWidth`; `startArrow` (`block` or `none`), `dashed` |
 
 - A colour is `#` and six hex digits; a rectangle's fill and stroke may also be
   `none`.
@@ -35,11 +35,13 @@ left corner.
   plain text, with no markup and no line break. Where its style states `html=1`,
   its value's character entities are read once, as draw.io reads them.
 - A connector states its own points, a source point, a target point and any
-  waypoints between, and is attached to no shape. An arrow's last segment is
-  horizontal or vertical and longer than its head.
+  waypoints between, and is attached to no shape. It may carry an arrowhead at
+  its end, at its start, or at both; a segment that ends in a head is longer than
+  the head, and a connector of one segment with a head at each end is longer than
+  both.
 - draw.io writes further keys the drawing does not depend on, and they are read and
-  set aside: `whiteSpace`, `html`, `verticalAlign=middle`, `fontFamily` and
-  `endFill=1`. A key outside both lists is refused, as is a value a key does not
+  set aside: `whiteSpace`, `html`, `verticalAlign=middle`, `fontFamily`,
+  `endFill=1` and `startFill=1`. A key outside both lists is refused, as is a value a key does not
   admit, so nothing a source states is silently left undrawn.
 
 ## The export it writes
@@ -56,8 +58,9 @@ source's cells:
   so the line sits in the middle of the label's box, in one sans-serif font stack
   whatever family the source names, since no font is embedded;
 - for a connector with no head, a `line`, or a `polyline` where it has waypoints;
-- for an arrow, a `polyline` that stops where its head begins and a filled `polygon`,
-  the head, 9 long and 10 wide.
+- for a connector with a head, a `polyline` that stops where each head begins, then
+  a filled `polygon` for each head, the end's before the start's. A head is 9 long
+  and 10 wide and points along its segment, whatever the segment's direction.
 
 Coordinates are written to one decimal place. The export embeds no image, no font,
 no `foreignObject` and no copy of its source.
@@ -100,7 +103,7 @@ A code is stable; the words beside it are not.
 | `markup` | Has a label holding markup or a line break |
 | `connected` | Has a connector attached to a shape |
 | `points` | Has a connector with no source point and target point |
-| `head` | Has an arrow whose last segment is slanted, or no longer than its head |
+| `head` | Has a segment that ends in an arrowhead and is no longer than the head, or than both heads it carries |
 
 ## Test vectors
 
@@ -108,8 +111,8 @@ A code is stable; the words beside it are not.
 `importlib.resources`. `manifest.json` names every case:
 
 - `rendered`: a `source` and the `export` it renders to, byte for byte. Between them
-  the cases draw every kind of cell, each alignment, each direction of arrow, and
-  the dashed and bold forms.
+  the cases draw every kind of cell, each alignment, arrows along each axis and
+  aslant, with a head at either end or both, and the dashed and bold forms.
 - `refused`: a `source` and its `refusals`, each a `code` and a `where`, in the
   order found. Every code has a case, and one case holds several problems at once.
 
