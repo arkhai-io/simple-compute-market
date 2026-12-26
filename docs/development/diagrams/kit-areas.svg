@@ -10,7 +10,7 @@
 <rect x="212.4" y="96.0" width="160.4" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
 <text x="292.6" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Storefront role shell</text>
 <rect x="382.8" y="96.0" width="160.4" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
-<text x="463.0" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Registry</text>
+<text x="462.9" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Registry</text>
 <rect x="563.1" y="70.0" width="173.7" height="72.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="573.1" y="88.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope: one family</text>
 <rect x="573.1" y="96.0" width="153.7" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
@@ -18,14 +18,13 @@
 <rect x="746.9" y="70.0" width="521.1" height="72.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="756.9" y="88.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope: one domain, plus the mechanisms it composes</text>
 <rect x="756.9" y="96.0" width="160.4" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
-<text x="837.0" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Storefronts</text>
+<text x="837.1" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Storefronts</text>
 <rect x="927.2" y="96.0" width="160.4" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
 <circle cx="936.2" cy="105.0" r="3.5" fill="#2f3350"/>
 <text x="1007.4" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Buyer contributions</text>
 <rect x="1097.6" y="96.0" width="160.4" height="36.0" rx="3" fill="#fbe3cf" stroke="#2f3350" stroke-width="1.4"/>
 <text x="1177.8" y="119.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Resource services</text>
-<line x1="650.0" y1="154.0" x2="650.0" y2="176.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="645.0,175.0 655.0,175.0 650.0,184.0" fill="#2f3350"/>
+<polyline points="650.0,154.0 650.0,175.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="650.0,184.0 645.0,175.0 655.0,175.0" fill="#2f3350"/>
 <rect x="20.0" y="184.0" width="1260.0" height="134.0" rx="4" fill="#eefaf6" stroke="#6fc2a5" stroke-width="1.4"/>
 <text x="650.0" y="203.0" font-size="14" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Specialization layer: what a family or domain supplies to be composed</text>
 <text x="650.0" y="221.0" font-size="12" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope bound: at least one family or domain, plus any mechanism a package&#x27;s name carries</text>
@@ -50,9 +49,8 @@
 <rect x="966.5" y="260.0" width="140.8" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="1036.9" y="283.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Provisioning adapters</text>
 <rect x="1117.2" y="260.0" width="140.8" height="36.0" rx="3" fill="#d9ebfb" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1187.6" y="283.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Contracts and clients</text>
-<line x1="650.0" y1="318.0" x2="650.0" y2="340.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="645.0,339.0 655.0,339.0 650.0,348.0" fill="#2f3350"/>
+<text x="1187.7" y="283.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Contracts and clients</text>
+<polyline points="650.0,318.0 650.0,339.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="650.0,348.0 645.0,339.0 655.0,339.0" fill="#2f3350"/>
 <rect x="20.0" y="348.0" width="1260.0" height="550.0" rx="4" fill="#fff6ec" stroke="#e3a765" stroke-width="1.4"/>
 <text x="650.0" y="367.0" font-size="14" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Kit layer: reusable capabilities that compose nothing and discover nothing</text>
 <text x="650.0" y="385.0" font-size="12" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope bound: nothing, or exactly one mechanism, held only by the kit that is that mechanism</text>
@@ -61,29 +59,26 @@
 <rect x="32.0" y="420.0" width="920.0" height="72.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="42.0" y="438.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">4. Storefront role composition</text>
 <rect x="42.0" y="446.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4" stroke-dasharray="6 3"/>
-<text x="188.7" y="469.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/storefront</text>
+<text x="188.6" y="469.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/storefront</text>
 <rect x="345.3" y="446.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4" stroke-dasharray="6 3"/>
 <text x="492.0" y="469.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/capacity-publication</text>
 <rect x="648.7" y="446.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="795.3" y="469.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/pool-overrides</text>
-<line x1="492.0" y1="492.0" x2="492.0" y2="514.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="487.0,513.0 497.0,513.0 492.0,522.0" fill="#2f3350"/>
+<polyline points="492.0,492.0 492.0,513.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="492.0,522.0 487.0,513.0 497.0,513.0" fill="#2f3350"/>
 <rect x="32.0" y="522.0" width="920.0" height="72.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="42.0" y="540.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">3. Orchestration capabilities</text>
 <rect x="42.0" y="548.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="188.7" y="571.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/fulfillment</text>
-<line x1="492.0" y1="594.0" x2="492.0" y2="616.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="487.0,615.0 497.0,615.0 492.0,624.0" fill="#2f3350"/>
+<polyline points="492.0,594.0 492.0,615.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="492.0,624.0 487.0,615.0 497.0,615.0" fill="#2f3350"/>
 <rect x="32.0" y="624.0" width="920.0" height="72.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="42.0" y="642.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">2. Authority capabilities</text>
 <rect x="42.0" y="650.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="188.7" y="673.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/site</text>
 <rect x="345.3" y="650.0" width="293.3" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="492.0" y="673.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/resource-pools</text>
+<text x="492.1" y="673.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/resource-pools</text>
 <rect x="648.7" y="650.0" width="293.3" height="36.0" rx="3" fill="#d9ebfb" stroke="#2f3350" stroke-width="1.4"/>
-<text x="795.3" y="673.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/resource-pools-contracts</text>
-<line x1="492.0" y1="696.0" x2="492.0" y2="718.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="487.0,717.0 497.0,717.0 492.0,726.0" fill="#2f3350"/>
+<text x="795.4" y="673.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/resource-pools-contracts</text>
+<polyline points="492.0,696.0 492.0,717.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="492.0,726.0 487.0,717.0 497.0,717.0" fill="#2f3350"/>
 <rect x="32.0" y="726.0" width="920.0" height="160.0" rx="4" fill="#ffffff" stroke="#b9b4d6" stroke-width="1.4"/>
 <text x="42.0" y="744.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">1. Foundation capabilities</text>
 <rect x="42.0" y="752.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
@@ -93,7 +88,7 @@
 <rect x="497.0" y="752.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="605.8" y="775.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/policy</text>
 <rect x="724.5" y="752.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="833.2" y="775.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/negotiation-runtime</text>
+<text x="833.3" y="775.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/negotiation-runtime</text>
 <rect x="42.0" y="796.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="150.8" y="819.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/settlement-runtime</text>
 <rect x="269.5" y="796.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
@@ -107,15 +102,11 @@
 <rect x="269.5" y="840.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <circle cx="278.5" cy="849.0" r="3.5" fill="#2f3350"/>
 <text x="378.2" y="863.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/delivery-apprise</text>
-<rect x="497.0" y="840.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="605.8" y="863.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/schema-migrations</text>
-<rect x="724.5" y="840.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="833.2" y="863.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/authenticated-requests</text>
 <rect x="968.0" y="420.0" width="300.0" height="176.0" rx="4" fill="#f6f5fb" stroke="#a8a4c8" stroke-width="1.4"/>
 <text x="978.0" y="438.0" font-size="12" font-weight="bold" text-anchor="start" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Mechanism kits: foundation only</text>
 <text x="978.0" y="454.0" font-size="11" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope: the one mechanism each kit is</text>
 <rect x="978.0" y="462.0" width="280.0" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="1118.0" y="485.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/alkahest</text>
+<text x="1117.9" y="485.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/alkahest</text>
 <rect x="978.0" y="506.0" width="280.0" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="1118.0" y="529.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/arkhai-payments</text>
 <rect x="978.0" y="550.0" width="280.0" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
@@ -131,13 +122,12 @@
 <text x="1118.0" y="759.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">core/registry-client</text>
 <rect x="978.0" y="780.0" width="280.0" height="36.0" rx="3" fill="#dff3dc" stroke="#2f3350" stroke-width="1.4"/>
 <text x="1118.0" y="803.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">core/storefront-client</text>
-<line x1="650.0" y1="898.0" x2="650.0" y2="920.0" stroke="#2f3350" stroke-width="1.6"/>
-<polygon points="645.0,919.0 655.0,919.0 650.0,928.0" fill="#2f3350"/>
+<polyline points="650.0,898.0 650.0,919.0" fill="none" stroke="#2f3350" stroke-width="1.6"/><polygon points="650.0,928.0 645.0,919.0 655.0,919.0" fill="#2f3350"/>
 <rect x="20.0" y="928.0" width="1260.0" height="98.0" rx="4" fill="#f3faea" stroke="#9fbf6a" stroke-width="1.4"/>
 <text x="650.0" y="947.0" font-size="14" font-weight="bold" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Core layer: carriers with no internal dependencies</text>
 <text x="650.0" y="965.0" font-size="12" text-anchor="middle" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Scope bound: nothing</text>
 <rect x="32.0" y="978.0" width="300.0" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
-<text x="182.0" y="1001.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">arkhai-core (market_core)</text>
+<text x="181.9" y="1001.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">arkhai-core (market_core)</text>
 <text x="20.0" y="1048.0" font-size="11" font-weight="bold" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Kind:</text>
 <rect x="60.0" y="1037.0" width="22.0" height="14.0" rx="2" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
 <text x="88.0" y="1048.0" font-size="11" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">library</text>
@@ -152,4 +142,8 @@
 <rect x="544.0" y="1037.0" width="22.0" height="14.0" rx="2" fill="#ffffff" stroke="#2f3350" stroke-width="1.4" stroke-dasharray="6 3"/>
 <text x="572.0" y="1048.0" font-size="11" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">tracked divergence</text>
 <text x="716.0" y="1048.0" font-size="11" text-anchor="start" fill="#4a4f6a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">An arrow points from a layer or band to what it may depend on.</text>
+<rect x="497.0" y="840.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
+<text x="605.8" y="863.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/schema-migrations</text>
+<rect x="724.5" y="840.0" width="217.5" height="36.0" rx="3" fill="#ffffff" stroke="#2f3350" stroke-width="1.4"/>
+<text x="833.2" y="863.0" font-size="13" text-anchor="middle" fill="#1f2340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">kit/authenticated-requests</text>
 </svg>

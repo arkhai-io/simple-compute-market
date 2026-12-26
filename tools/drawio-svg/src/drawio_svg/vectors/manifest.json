@@ -1,0 +1,260 @@
+{
+  "rendered": [
+    {
+      "name": "every-kind",
+      "source": "rendered/every-kind.drawio",
+      "export": "rendered/every-kind.svg"
+    },
+    {
+      "name": "corners-and-paint",
+      "source": "rendered/corners-and-paint.drawio",
+      "export": "rendered/corners-and-paint.svg"
+    }
+  ],
+  "refused": [
+    {
+      "name": "not-xml",
+      "source": "refused/not-xml.drawio",
+      "refusals": [
+        {
+          "code": "not-xml",
+          "where": "the file"
+        }
+      ]
+    },
+    {
+      "name": "another-root",
+      "source": "refused/another-root.drawio",
+      "refusals": [
+        {
+          "code": "not-a-source",
+          "where": "the file"
+        }
+      ]
+    },
+    {
+      "name": "two-pages",
+      "source": "refused/two-pages.drawio",
+      "refusals": [
+        {
+          "code": "pages",
+          "where": "the file"
+        }
+      ]
+    },
+    {
+      "name": "compressed-page",
+      "source": "refused/compressed-page.drawio",
+      "refusals": [
+        {
+          "code": "compressed",
+          "where": "the page"
+        }
+      ]
+    },
+    {
+      "name": "no-page-size",
+      "source": "refused/no-page-size.drawio",
+      "refusals": [
+        {
+          "code": "page-size",
+          "where": "the page"
+        }
+      ]
+    },
+    {
+      "name": "unnamed-page",
+      "source": "refused/unnamed-page.drawio",
+      "refusals": [
+        {
+          "code": "no-name",
+          "where": "the page"
+        }
+      ]
+    },
+    {
+      "name": "two-layers",
+      "source": "refused/two-layers.drawio",
+      "refusals": [
+        {
+          "code": "layers",
+          "where": "the page"
+        }
+      ]
+    },
+    {
+      "name": "cell-in-a-group",
+      "source": "refused/cell-in-a-group.drawio",
+      "refusals": [
+        {
+          "code": "parent",
+          "where": "cell 3"
+        }
+      ]
+    },
+    {
+      "name": "another-shape",
+      "source": "refused/another-shape.drawio",
+      "refusals": [
+        {
+          "code": "kind",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "curved-connector",
+      "source": "refused/curved-connector.drawio",
+      "refusals": [
+        {
+          "code": "style",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "relative-corner",
+      "source": "refused/relative-corner.drawio",
+      "refusals": [
+        {
+          "code": "style",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "named-colour",
+      "source": "refused/named-colour.drawio",
+      "refusals": [
+        {
+          "code": "style",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "shape-with-no-size",
+      "source": "refused/shape-with-no-size.drawio",
+      "refusals": [
+        {
+          "code": "geometry",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "ellipse-not-a-circle",
+      "source": "refused/ellipse-not-a-circle.drawio",
+      "refusals": [
+        {
+          "code": "geometry",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "text-in-a-shape",
+      "source": "refused/text-in-a-shape.drawio",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "empty-label",
+      "source": "refused/empty-label.drawio",
+      "refusals": [
+        {
+          "code": "value",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "label-with-markup",
+      "source": "refused/label-with-markup.drawio",
+      "refusals": [
+        {
+          "code": "markup",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "connector-attached-to-a-shape",
+      "source": "refused/connector-attached-to-a-shape.drawio",
+      "refusals": [
+        {
+          "code": "connected",
+          "where": "cell 3"
+        }
+      ]
+    },
+    {
+      "name": "connector-with-no-target",
+      "source": "refused/connector-with-no-target.drawio",
+      "refusals": [
+        {
+          "code": "points",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "slanted-arrow",
+      "source": "refused/slanted-arrow.drawio",
+      "refusals": [
+        {
+          "code": "head",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "arrow-shorter-than-its-head",
+      "source": "refused/arrow-shorter-than-its-head.drawio",
+      "refusals": [
+        {
+          "code": "head",
+          "where": "cell 2"
+        }
+      ]
+    },
+    {
+      "name": "several-problems",
+      "source": "refused/several-problems.drawio",
+      "refusals": [
+        {
+          "code": "no-name",
+          "where": "the page"
+        },
+        {
+          "code": "style",
+          "where": "cell 2"
+        },
+        {
+          "code": "style",
+          "where": "cell 2"
+        },
+        {
+          "code": "value",
+          "where": "cell 2"
+        },
+        {
+          "code": "markup",
+          "where": "cell 3"
+        },
+        {
+          "code": "connected",
+          "where": "cell 4"
+        },
+        {
+          "code": "head",
+          "where": "cell 4"
+        }
+      ]
+    }
+  ]
+}

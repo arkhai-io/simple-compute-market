@@ -1,0 +1,11 @@
+<mxfile>
+  <diagram id="page" name="A drawing">
+    <mxGraphModel pageWidth="320" pageHeight="200">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="2" value="" style="endArrow=block;endFill=1;strokeColor=#2f3350;strokeWidth=1.6;html=1;" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="10" y="10" as="sourcePoint"/><mxPoint x="60" y="40" as="targetPoint"/></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

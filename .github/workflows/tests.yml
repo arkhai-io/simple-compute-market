@@ -68,6 +68,7 @@ jobs:
           - test-frp-grant-admission
           - test-injected-time
           - test-build-inventory
+          - test-drawio-svg
           - test-keyset-aead
           - test-request-replay
           - test-eventing
@@ -179,3 +180,11 @@ jobs:
           version: "0.12.22"
       - name: Check package architecture
         run: make check-architecture
+
+  diagrams:
+    name: check · diagrams
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every diagram's export against its source
+        run: make check-diagrams
