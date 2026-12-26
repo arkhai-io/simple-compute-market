@@ -32,8 +32,9 @@ left corner.
 - A colour is `#` and six hex digits; a rectangle's fill and stroke may also be
   `none`.
 - A shape and a connector carry no text. A label is a cell of its own: one line of
-  plain text, with no markup and no line break. Where its style states `html=1`,
-  its value's character entities are read once, as draw.io reads them.
+  plain text, with no line break. Where its style states `html=1`, its value is
+  markup as draw.io keeps it: it holds no element, and its character entities are
+  read once. Otherwise its value is the text as written, a `<` included.
 - A connector states its own points, a source point, a target point and any
   waypoints between, and is attached to no shape. It may carry an arrowhead at
   its end, at its start, or at both; a segment that ends in a head is longer than
@@ -100,7 +101,7 @@ A code is stable; the words beside it are not.
 | `style` | Has a cell whose style lacks a key its kind reads, gives one a value it does not admit, or states a key it does not know |
 | `geometry` | Has a shape with no position and size, a size not above zero, or an ellipse that is no circle |
 | `value` | Has text in a shape or a connector, or a label with none |
-| `markup` | Has a label holding markup or a line break |
+| `markup` | Has a label holding a line break, or an element where its style states `html=1` |
 | `connected` | Has a connector attached to a shape |
 | `points` | Has a connector with no source point and target point |
 | `head` | Has a segment that ends in an arrowhead and is no longer than the head, or than both heads it carries |

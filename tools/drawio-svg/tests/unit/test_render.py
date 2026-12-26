@@ -92,6 +92,16 @@ def test_a_label_is_set_in_the_one_font_whatever_family_its_source_names() -> No
     assert "sans-serif" in (helvetica.get("font-family") or "")
 
 
+def test_a_plain_label_may_hold_an_angle_bracket_and_a_markup_label_may_not() -> None:
+    plain = LABEL.replace("html=1;", "")
+    (_, text) = _elements(page(label(2, "changes/&lt;change&gt;/", 50, 26, 60, 18, plain)))
+
+    assert text.text == "changes/<change>/"
+    with pytest.raises(Refused) as refused:
+        render(page(label(2, "changes/&lt;change&gt;/", 50, 26, 60, 18)))
+    assert [refusal.code for refusal in refused.value.refusals] == [Code.MARKUP]
+
+
 def test_a_markup_labels_entities_are_read_once_and_a_plain_labels_are_kept() -> None:
     (_, marked, plain) = _elements(page(
         label(2, "a &amp;lt; b &amp;amp; c", 50, 26, 60, 18),

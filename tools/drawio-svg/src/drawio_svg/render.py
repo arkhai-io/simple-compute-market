@@ -235,7 +235,8 @@ class _Drawing:
         if not value.strip():
             self.refuse(Code.VALUE, where, "a label states no text")
             return
-        if "<" in value or "\n" in value:
+        marked_up = pairs.get("html") == "1"
+        if "\n" in value or (marked_up and "<" in value):
             self.refuse(Code.MARKUP, where, "a label is one line of plain text, with no markup")
             return
         if not (admitted and box):
@@ -248,7 +249,7 @@ class _Drawing:
         # The text sits in the middle of its box: its baseline is half its size below
         # the middle, less the three units a line's descent takes.
         baseline = y + height / 2 + size / 2 - 3
-        text = html.unescape(value) if pairs.get("html") == "1" else value
+        text = html.unescape(value) if marked_up else value
         self.elements.append(
             f'<text x="{_number(at)}" y="{_number(baseline)}" font-size="{size}"{weight} '
             f'text-anchor="{anchor}" fill="{pairs["fontColor"]}" '
