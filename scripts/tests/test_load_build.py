@@ -515,17 +515,19 @@ def test_the_recorded_binary_is_the_snapshots_copied_to_its_declared_path(root: 
 
 
 @pytest.mark.parametrize("uncommitted", [False, True], ids=["clean", "dirty"])
-def test_a_snapshot_other_than_heads_tree_is_refused_only_for_a_committed_tree(
+def test_a_snapshot_other_than_the_named_commits_tree_is_refused_only_for_a_committed_tree(
         root: Path, uncommitted: bool, capsys: pytest.CaptureFixture[str]) -> None:
-    """A committed build is named for HEAD, so it is built from HEAD's tree or not at
-    all; an uncommitted build's snapshot differs from HEAD's tree by its changes."""
+    """A committed build is named for the HEAD its tree state read, so it is built from
+    that commit's tree or not at all, even once a commit holding the snapshot's tree
+    has landed; an uncommitted build's snapshot differs from it by its changes."""
     other = "8" * 40
     processes = Processes(root, status="?? new-file\n" if uncommitted else "", head_tree=other)
 
     assert _build(root, processes) == (0 if uncommitted else 1)
 
     if not uncommitted:
-        assert f"its snapshot is tree {TREE}, not HEAD's {other}" in capsys.readouterr().err
+        assert (f"its snapshot is tree {TREE}, not {SOURCE[:9]}'s {other}, the commit the "
+                "build is named for") in capsys.readouterr().err
         assert not processes.matching([*MAKE, "dist"])
         assert not (root / RECORD).exists()
         assert not list((root / ".dist").glob("snapshot-*"))

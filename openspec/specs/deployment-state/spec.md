@@ -1782,7 +1782,8 @@ table in its own database.
 `HELM_PACK_IMAGE`, and MUST run, in order, `load-build`, `load-wheels`, `load-images`,
 `load-charts`, `load-cli` and `inventory`. `load-build` MUST take a snapshot of the tree
 as `git add -A` would stage it, without writing the checkout's index, holding no file
-Git ignores and, for a committed tree, being HEAD's tree; build the wheelhouse once in
+Git ignores and, for a committed tree, being the tree of the commit the build is named for,
+which is HEAD as the load first read it; build the wheelhouse once in
 it; run the version check; pack the chart; build the binary and every declared image
 and development image in it from that wheelhouse; refuse, writing no record, an image
 labelled with another wheelhouse digest or a wheelhouse whose digest moved while it
@@ -1831,6 +1832,12 @@ stderr, and it MUST exit non-zero when any step refuses.
   copies from, where its ignore file would admit it
 - **THEN** the snapshot the wheels and images are built from does not hold the file, and
   no wheel or image the load records holds it
+
+#### Scenario: A commit lands while the load reads the tree
+
+- **WHEN** `make load-build` runs on a committed tree and a commit lands after it reads
+  HEAD, before it takes the snapshot
+- **THEN** it builds nothing, writes no record, names both trees, and exits non-zero
 
 #### Scenario: A stage runs after the build moved
 

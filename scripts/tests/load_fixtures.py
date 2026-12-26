@@ -96,8 +96,9 @@ class Processes:
 
     - `status` is what `git status --porcelain` prints, `head` what `git rev-parse`
       does, and `report` what the packing image's `version` prints.
-    - The snapshot's `git write-tree` answers `TREE`, and `git rev-parse HEAD^{tree}`
-      answers `head_tree`, `TREE` unless it is set. `tar -x` writes the tree as Git
+    - The snapshot's `git write-tree` answers `TREE`. `git rev-parse <head>^{tree}`
+      answers `head_tree`, `TREE` unless it is set, and `git rev-parse HEAD^{tree}`
+      answers `TREE`, as it would once a commit holding the snapshot's tree landed. `tar -x` writes the tree as Git
       would stage it: every file but the wheelhouse, which Git ignores. Each
       directory extracted into is in `snapshots`.
     - The packing writes a package of the chart at the version it is given, with
@@ -178,8 +179,10 @@ class Processes:
             return done(".git/index\n")
         if command[:2] == ["git", "write-tree"]:
             return done(TREE + "\n")
-        if command[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+        if command[:3] == ["git", "rev-parse", f"{self.head}^{{tree}}"]:
             return done(self.head_tree + "\n")
+        if command[:3] == ["git", "rev-parse", "HEAD^{tree}"]:
+            return done(TREE + "\n")
         if command[:2] == ["git", "archive"]:
             Path(command[command.index("-o") + 1]).write_bytes(b"")
             return done()
