@@ -43,6 +43,19 @@ def test_a_boxs_lines_are_its_labels_from_the_top_down_then_from_the_left() -> N
     assert stated.edges == ()
 
 
+def test_a_line_drawn_on_several_labels_is_one_line() -> None:
+    stated = graph(page(
+        rectangle(2, 20, 20, 200, 90),
+        wrapped(label(3, "", 30, 30, 60, 18), "a", "title", of="2"),
+        wrapped(label(4, "", 30, 50, 60, 18), "b", "entry: a review,", of="2"),
+        wrapped(label(6, "", 30, 86, 60, 18), "d", "awaits triage", of="b"),
+        wrapped(label(5, "", 30, 68, 60, 18), "c", "or a validation,", of="b"),
+        wrapped(label(7, "", 30, 150, 60, 18), "e", "a caption"),
+        wrapped(label(8, "", 30, 168, 60, 18), "f", "on two labels", of="e")))
+
+    assert stated.boxes == {"2": ("title", "entry: a review, or a validation, awaits triage")}
+
+
 def test_an_edge_joins_the_boxes_it_names_and_carries_its_labels() -> None:
     stated = graph(page(
         rectangle(2, 20, 20, 60, 40), rectangle(3, 200, 20, 60, 40), rectangle(4, 20, 120, 60, 40),
@@ -62,11 +75,14 @@ def test_a_rectangle_no_data_names_is_no_box() -> None:
 @pytest.mark.parametrize("cells", [
     (rectangle(2, 20, 20, 60, 40), wrapped(label(3, "", 30, 30, 40, 18), "l", "x", of="9")),
     (rectangle(2, 20, 20, 60, 40), wrapped(label(3, "", 30, 30, 40, 18), "l", "x", of="l")),
+    (rectangle(2, 20, 20, 60, 40), wrapped(label(3, "", 30, 30, 40, 18), "a", "x", of="2"),
+     wrapped(label(4, "", 30, 50, 40, 18), "b", "y", of="a"),
+     wrapped(label(5, "", 30, 70, 40, 18), "c", "z", of="b")),
     (rectangle(2, 20, 20, 60, 40), wrapped(arrow(3, (80, 40), (200, 40)), "e", from_="2")),
     (rectangle(2, 20, 20, 60, 40), wrapped(arrow(3, (80, 40), (200, 40)), "e", from_="2", to="9")),
     (rectangle(2, 20, 20, 60, 40), wrapped(rectangle(3, 20, 80, 60, 40), "r", of="2")),
     (rectangle(2, 20, 20, 60, 40), wrapped(label(3, "", 30, 30, 40, 18), "l", "x", to="2")),
-], ids=["of no cell", "of a label", "one end", "an end that is no cell", "of on a rectangle",
+], ids=["of no cell", "of itself", "of a label that continues another", "one end", "an end that is no cell", "of on a rectangle",
         "an end on a label"])
 def test_data_naming_what_its_cell_cannot_is_refused_by_render_and_graph(
         cells: tuple[str, ...]) -> None:

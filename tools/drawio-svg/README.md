@@ -54,12 +54,14 @@ in the export. Three attributes state a graph, each naming a cell by its `id`:
 
 | On | Attribute | Says |
 |---|---|---|
-| A label | `of` | The label is a line of the text of that rectangle or connector |
+| A label | `of` | The label is a line of the text of that rectangle or connector; or, naming a label that begins a line, it continues that line |
 | A connector | `from`, `to` | The connector joins those two rectangles; both are stated, or neither |
 
 The graph a source states is its boxes and its edges. A box is a rectangle that a
 label's `of` or a connector's `from` or `to` names, with its lines: the labels that
-name it, from the top down and then from the left. An edge is a connector that
+name it, from the top down and then from the left, each followed after a space by
+the labels that continue it, so a line too long to draw on one is still one line. An
+edge is a connector that
 states `from` and `to`, with its lines, in the order of the source's cells. A
 rectangle nothing names is drawing alone, as is a label or connector stating none
 of the three. Any other attribute is the author's own and is not read.
@@ -132,7 +134,7 @@ A code is stable; the words beside it are not.
 | `value` | Has text in a shape or a connector, or a label with none |
 | `markup` | Has a label holding a line break, or an element where its style states `html=1` |
 | `connected` | Has a connector attached to a shape |
-| `data` | Has `of` on a cell that is no label or naming no rectangle or connector, or `from` and `to` on a cell that is no connector, stated singly, or naming no rectangle |
+| `data` | Has `of` on a cell that is no label, or naming no rectangle, connector or label that begins a line, or `from` and `to` on a cell that is no connector, stated singly, or naming no rectangle |
 | `points` | Has a connector with no source point and target point |
 | `head` | Has a segment that ends in an arrowhead and is no longer than the head, or than both heads it carries |
 

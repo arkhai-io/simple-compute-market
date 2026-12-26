@@ -473,23 +473,33 @@ def _read(source: bytes) -> _Read:
 
     for identifier, stated in data.items():
         if identifier in kinds:
-            _check_data(drawing, f"cell {identifier}", kinds[identifier], stated, kinds)
+            _check_data(drawing, f"cell {identifier}", kinds[identifier], stated, kinds, data)
     if drawing.refusals:
         raise Refused(tuple(drawing.refusals))
     return _Read(name, width, height, drawing.elements, kinds, labels, data)
 
 
+def _continued(identifier: str, kinds: Mapping[str, str],
+               data: Mapping[str, Mapping[str, str]]) -> bool:
+    """Whether a cell is a label that continues another label's line."""
+    return kinds.get(data.get(identifier, {}).get("of", "")) == "label"
+
+
 def _check_data(drawing: _Drawing, where: str, kind: str, stated: Mapping[str, str],
-                kinds: Mapping[str, str]) -> None:
+                kinds: Mapping[str, str], data: Mapping[str, Mapping[str, str]]) -> None:
     """Refuse data that names what a cell of its kind cannot: `of` on a label names
-    a rectangle or a connector, and `from` and `to` on a connector each name a
-    rectangle."""
+    a rectangle, a connector, or a label that begins a line, and `from` and `to` on
+    a connector each name a rectangle."""
     if "of" in stated:
+        named = stated["of"]
         if kind != "label":
             drawing.refuse(Code.DATA, where, "`of` is stated by a label")
-        elif kinds.get(stated["of"]) not in ("rectangle", "connector"):
+        elif kinds.get(named) not in ("rectangle", "connector", "label"):
             drawing.refuse(Code.DATA, where,
-                           f"`of` names `{stated['of']}`, which is no rectangle or connector")
+                           f"`of` names `{named}`, which is no rectangle, connector or label")
+        elif kinds[named] == "label" and (f"cell {named}" == where or _continued(named, kinds, data)):
+            drawing.refuse(Code.DATA, where,
+                           f"`of` names the label `{named}`, which does not begin a line")
     ends = [key for key in ("from", "to") if key in stated]
     if ends and kind != "connector":
         drawing.refuse(Code.DATA, where, "`from` and `to` are stated by a connector")
@@ -520,8 +530,9 @@ def graph(source: bytes) -> Graph:
     """The graph a source's data states, or `Refused` naming every problem in it.
 
     A box is a rectangle that a label's `of` or a connector's `from` or `to` names.
-    Its lines are the labels that name it, from the top down and then from the left.
-    An edge is a connector stating `from` and `to`, with the labels that name it.
+    Its lines are the labels that name it, from the top down and then from the left,
+    each followed after a space by the labels that name that label, a line drawn on
+    several. An edge is a connector stating `from` and `to`, with its lines.
     """
     read = _read(source)
     lines: dict[str, list[tuple[float, float, str]]] = {}
@@ -529,13 +540,21 @@ def graph(source: bytes) -> Graph:
         if "of" in stated and identifier in read.labels:
             lines.setdefault(stated["of"], []).append(read.labels[identifier])
 
+    begun: dict[str, list[tuple[float, float, str]]] = {}
+    for identifier, stated in read.data.items():
+        if "of" in stated and identifier in read.labels and read.kinds[stated["of"]] != "label":
+            begun.setdefault(stated["of"], []).append(
+                (*read.labels[identifier][:2], " ".join(
+                    [read.labels[identifier][2],
+                     *(line for _, _, line in sorted(lines.get(identifier, [])))])))
+
     def text(identifier: str) -> tuple[str, ...]:
-        return tuple(line for _, _, line in sorted(lines.get(identifier, [])))
+        return tuple(line for _, _, line in sorted(begun.get(identifier, [])))
 
     joined = [(identifier, stated) for identifier, stated in read.data.items()
               if "from" in stated and read.kinds.get(identifier) == "connector"]
     named = {end for _, stated in joined for end in (stated["from"], stated["to"])}
-    named.update(identifier for identifier in lines if read.kinds[identifier] == "rectangle")
+    named.update(identifier for identifier in begun if read.kinds[identifier] == "rectangle")
     order = list(read.kinds)
     boxes = {identifier: text(identifier) for identifier in order if identifier in named}
     edges = tuple(Edge(stated["from"], stated["to"], text(identifier))
