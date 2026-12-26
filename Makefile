@@ -1013,10 +1013,11 @@ check-decision-destinations: ## Fail if a `### D<n>` decision of a change's desi
 
 # The workflow's default citation check, turned off in .agents/workflow.toml, as
 # scripts/check_citations.py keeps it: every document but the attachments, run
-# under the engine's interpreter, which the command's own first line names, since
-# it imports the engine's modules. Named with a change, it reports what the change
-# wrote or broke since the merge-base with the branch it lands on.
-CHANGE_WORKFLOW_PYTHON = $(shell sed -n '1s/^#!//p' "$$(command -v change-workflow)")
+# under the engine's interpreter, since it imports the engine's modules. That is the
+# `python` beside the command, links resolved: the command's first line names
+# `/bin/sh` where it is installed as a shell script. Named with a change, it reports
+# what the change wrote or broke since the merge-base with the branch it lands on.
+CHANGE_WORKFLOW_PYTHON = $(dir $(realpath $(shell command -v change-workflow)))python
 
 check-citations: ## Fail if a citation does not resolve — a path, a link and its anchor, a test's node id, a requirement id, or a workflow guidance section — the workflow's default citation check, reading every document but the attachments (CHANGE=<change> [CHANGE_BASE=<branch>] to scope)
 	@$(CHANGE_WORKFLOW_PYTHON) scripts/check_citations.py$(if $(strip $(CHANGE)), "$(CHANGE)")$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
