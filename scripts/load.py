@@ -50,7 +50,8 @@ ignore file admits (`docs/guidance/engineering/packaging.md`, "An artifact is ch
 by its own contents"). The snapshot is the tree `git add -A` would stage, written
 through a copy of the index, so the real index is never touched: tracked edits and
 files Git neither tracks nor ignores enter it, ignored files do not, and a committed
-tree's snapshot is HEAD's own tree. It is extracted with `git archive` into a
+tree's snapshot is the tree of the commit the build is named for, HEAD as the load
+first read it. It is extracted with `git archive` into a
 directory of its own under `.dist/`, removed when the build ends, and its builds run with that directory's parent as Git's ceiling, so a build step
 that asks Git finds no repository rather than the working tree's. The build needs
 nothing Git ignores: the snapshot's `.dist/` starts empty, and holds only the
@@ -324,9 +325,14 @@ def build(destination: Destination, pack_image: str, root: Path = REPO_ROOT,
     # copies `.dist/` whole takes it in.
     with tempfile.TemporaryDirectory(dir=dist_dir, prefix="snapshot-") as scratch:
         tree_dir, tree = snapshot(root, run, Path(scratch))
-        if not names.uncommitted and tree != (head := _git(root, run, "rev-parse", "HEAD^{tree}")):
+        # Held to the tree of the commit the build is named for, not HEAD's read again:
+        # a commit landing after the tree state was read would otherwise be built and
+        # named as the commit before it.
+        named = names.source_revision
+        if not names.uncommitted and tree != (head := _git(root, run, "rev-parse", f"{named}^{{tree}}")):
             raise LoadRefused(f"built nothing: the tree is committed, yet its snapshot is tree "
-                              f"{tree}, not HEAD's {head}; it changed while the load read it")
+                              f"{tree}, not {named[:9]}'s {head}, the commit the build is named "
+                              "for; it changed while the load read it")
         wheelhouse = tree_dir / ".dist"
         # The ceiling keeps Git from looking above the snapshot, into the working tree.
         in_snapshot = {**os.environ, "GIT_CEILING_DIRECTORIES": scratch}
