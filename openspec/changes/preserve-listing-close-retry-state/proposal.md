@@ -27,9 +27,13 @@ the same rewrites only when a close is repeated under a new request ID.
   D3).
 - The API-credit storefront declares the close `RECORDED`, as the compute storefronts
   do: an exact retry is answered with the first attempt's outcome and runs nothing (D1).
-- A repeated close sends the close only to configured registries whose record
-  says they did not take it, so a new close or a publication pass still repairs one
-  that missed it (D2).
+- A repeated close sends the close to configured registries whose record says they
+  did not take it, so a new close or a publication pass still repairs one. Where no
+  configured registry has a record, or the records cannot be read, a new close sends to
+  all of them. A registry with no record beside one with a record is left to the
+  registry sweep (D2).
+- An exact retry of a close admitted before the upgrade is told its outcome is unknown,
+  and dispatches nothing (D5).
 - A repeated close answers `closed` where a configured registry already holds the
   close, whatever another registry answers (D2).
 - A first close, a seller's close of a listing reconciliation closed, a reopen, and
@@ -42,16 +46,20 @@ the same rewrites only when a close is repeated under a new request ID.
 ### Modified Capabilities
 
 - `storefront-publication`: adds "A repeated close changes nothing a completed close
-  recorded".
+  recorded", and modifies "Registries converge on each listing's local status" so a
+  close the listing already durably holds needs no local change before registries are
+  told.
 
 ### New Capabilities
 
-None. `marketplace-identity` is applied and not modified.
+None. `marketplace-identity` is applied and not modified: the replay guard is brought
+to it for a row whose route has since become `RECORDED`.
 
 ## Non-Goals
 
 - Do not change any other route's exact-retry declaration, or a route's authentication
   or contract.
+- Do not change the replay store's schema, or how the guard resolves any other row.
 - Do not give the API-credit storefront a seller's reopen, or change what its resume
   of a closed listing does; that is `kit-owned-storefront-shell`'s.
 - Do not add a timed publication pass to the API-credit storefront; the missing bound
@@ -75,8 +83,10 @@ whose design is to be reverified against this.
   and what `PublicationRepository.update_listing` returns.
 - The API-credit storefront's close route is declared `RECORDED`, and its composition
   root takes a registry-client factory, for its tests.
+- `tools/request-replay`: the guard never dispatches a retained `RERUN` row for a
+  `RECORDED` request; the API-credit storefront raises its floor on it.
 - The packages that pin the two exactly move their pins (D5).
-- Tests in both packages and in the API-credit storefront.
+- Tests in the three packages and in the API-credit storefront.
 - No chart, configuration key, wire format or stored form changes.
 
 ## Permanent documentation impact
@@ -93,12 +103,14 @@ whose design is to be reverified against this.
 - D2: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Registry convergence":
   why a repeated close sends only what a registry's record says it missed, and what
-  triggers a repair on each storefront, the API-credit storefront's passes having no
-  deadline and a new close being its immediate repair.
+  triggers a repair on each storefront, what a new close and a pass do not reach, and
+  that the API-credit storefront's passes have no deadline.
 - D3: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
   the listing write recognises the repeat.
 - D4: `openspec/specs/storefront-publication/spec.md`, its evidence list, naming the
   tests that prove the added requirement.
-- D5: no permanent destination — the versions are their packages' own.
+- D5: `openspec/specs/marketplace-identity/architecture.md`, "Exact-retry resolution":
+  why a retained `RERUN` row under a `RECORDED` route is answered unknown and never
+  dispatched. The versions have no permanent destination.
 - D6: no permanent destination — the cadence orders this change's own work.

@@ -36,13 +36,22 @@ storefronts, whose resume reopens a seller's close, declare it `RECORDED`.
 The release record's latest tag is `marketplace-v0.5.0`
 (`git log --tags --no-walk`). It carries this close and this declaration.
 
+The replay guard (`tools/request-replay/src/request_replay/guard.py`) resolves a
+retry by the resolution its row stored, and builds the attempt from the incoming
+declaration. So a released `RERUN` row retried under `RECORDED` is reclaimed and
+dispatched again; the attempt records its outcome on a row still marked `rerun`,
+which no later retry can replay or reclaim, and each is answered
+`request_in_progress` until the row expires.
+
 ## Goals / Non-Goals
 
 **Goals:** a repeated close leaves what a completed close recorded as it was, at the
-listing and at the registries; an exact retry of the API-credit close is answered with
-its first attempt's outcome, as the compute storefronts' is; a new close and each
-publication pass still repair a registry that missed the close; the first close is
-unchanged; the proof does not depend on when its calls fall.
+listing and, where the publication records can be read, at the registries; an exact
+retry of the API-credit close is answered with its first attempt's outcome, as the
+compute storefronts' is, or with an unknown outcome where none was recorded, and runs
+nothing; a new close and each publication pass still repair a registry whose record
+disagrees (D2 gives what they do not reach); the first close is unchanged; the proof
+does not depend on when its calls fall.
 
 **Non-Goals:** a seller's reopen in the API-credit storefront, a timed publication
 pass, and any change to convergence, the registry sweep, or listing policy.
@@ -52,12 +61,13 @@ pass, and any change to convergence, the registry sweep, or listing policy.
 The owner directed the change to continue and asked to be brought only the decisions
 that need them, relayed by the coordinator. The owner chose D1, in the triage of design
 review 08. D2 to D6 were settled as recommended under that standing direction, as
-amended by the triages of design reviews 04 and 08.
+amended by the triages of design reviews 04, 08 and 13.
 
 ### D1 — The API-credit close is declared `RECORDED`
 
 An exact retry of the close is answered with the outcome of its first attempt, for the
-authority's retention, and runs no handler, as the VM and bare-metal storefronts
+authority's retention, and runs no handler (D5 covers a request admitted before this
+declaration), as the VM and bare-metal storefronts
 already declare it. It therefore writes nothing after any later write, an
 administrator's resume among them, and the shared close needs to know nothing of
 retries. A seller who wants the close made again, after a failed answer or to repair a
@@ -120,13 +130,21 @@ selects as today, which this change leaves as it is: an `unpublished` record bes
 open listing is sent the close only where no configured registry's record is otherwise,
 and the registry sweep is the backstop for one that still holds the listing open.
 
-A registry that missed the close is repaired by a publication pass, where its record
-disagrees, by the sweep, where it has none, or by a new close. The API-credit
+What repairs a registry that missed the close depends on the records:
+
+| The configured records | A new close reaches it | A publication pass | The sweep |
+|---|---|---|---|
+| its own disagrees | yes | yes | where the registry holds the listing open |
+| none at any registry | yes, with every configured registry | no | where it holds it open |
+| unreadable | yes, with every configured registry, those that already took the close included | no, while unreadable | where it holds it open |
+| none for it, one for another | no | no | where it holds it open |
+
+The API-credit
 storefront makes its passes only within capacity reconciliation: when a site poller
 first positions itself, when a site's event feed resets, and on each capacity event.
-No deadline bounds that, and a quiet storefront makes no pass. A new authorized close
-is the immediate repair, with the errors any close has. A timed pass is an unowned gap
-in the change index.
+The sweep runs only there too. No deadline bounds that, and a quiet storefront makes no
+pass. A new authorized close is the immediate repair of what it reaches above, with the
+errors any close has. A timed pass is an unowned gap in the change index.
 
 Rejected:
 
@@ -146,7 +164,8 @@ Rejected:
 seller's close has kept its own; and no other column is supplied. A supplied
 `updated_at` is not another column: it dates a change, and there is none. It returns
 `False` only where it recognised such a repeat, and `True` otherwise, a listing the
-database does not hold included, for which its `UPDATE` changes no row as today.
+database does not hold included, for which its `UPDATE` changes no row as today. A
+read or write that fails raises as a failed write does today, so no registry is told.
 `update_listing` returns that to its caller, and
 `PublicationRepository.update_listing` requires the answer.
 
@@ -207,7 +226,8 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
 - D2's selection and answers, by library integration in `kit/capacity-publication`,
   over the real `SQLiteClient` and a registry double: two registries with mixed records
   and with one recorded and one not, no record, unreadable records, a repeat after the
-  records turned `published`, and the convergence pass that repairs a missed close. The
+  records turned `published`, a local read or write that fails, which calls no
+  registry, and the convergence pass that repairs a missed close. The
   kit has only unit tests today, so it gains an integration directory beside them,
   which its test configuration takes in. Its unit doubles give D3's answer.
 - The route, by application integration through the canonical client:
@@ -217,32 +237,78 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   one unreachable at the first close, after a pause and after a resume, the exact retry
   answers the first response, changes nothing and calls no registry; a new close
   repairs the registry that missed it.
-- The registry double reaches the composed application through its composition root:
+- The registry double reaches the listing routes through the composition root.
   `ApiCreditCompositionSeams` gains a registry-client factory, defaulting to
-  production's, and no test patches the publication module around it
+  `_make_registry_client`; the lifespan holds it in the container as it holds its
+  other services and clears it at shutdown; `build_publication_runtime` uses it, and
+  `_make_registry_client` where no lifespan holds one. Production composes as today,
+  and no test of the composed application patches the publication module
   ([`test-seams.md`, "Injected collaborators"](../../../docs/guidance/engineering/test-seams.md#injected-collaborators)).
+  The proof counts the double's calls immediately before and after each exact retry
+  and finds no new one.
+- Startup's dispute-descriptor read keeps its own production client. The test's
+  fixture isolates it: registry URLs under `.invalid` with their authority pins, and
+  `use_registry_dispute_authorities` off, so startup builds a client and reads no
+  registry.
+- The declaration change (D5), by library integration in `tools/request-replay`, over
+  each of its stores with injected time: from a released `RERUN` row, two `RECORDED`
+  retries are each told the outcome is unknown and dispatch nothing, the row unchanged;
+  a held lease is in progress and changed content is changed reuse; at the row's expiry
+  the retry is expired; and a retry under `RERUN` again, as after a rollback, reclaims
+  the row as released code does.
 
 No test sleeps or reads the wall clock to cross a second.
 
-### D5 — Versions move; no compatibility path is owed
+### D5 — A replay row admitted before the upgrade is never dispatched again
+
+`marketplace-v0.5.0` admitted the API-credit close as `RERUN`, and its rows are
+retained until they expire. Such a row records no outcome, so what its attempt did is
+not known. Where the incoming declaration is `RECORDED` and the row is `RERUN`, the
+replay guard never reclaims it:
+
+| The retained `RERUN` row | An exact retry is answered |
+|---|---|
+| its lease held | `request_in_progress` |
+| no lease held | `exact_retry_outcome_unknown`, as often as it is retried |
+| expired | `exact_retry_expired`, its origin being past a first use |
+
+Authentication, the changed-content refusal and each expiry stay as they are. The guard
+takes the store's concluding write before answering unknown, as for a recorded row, so
+the answer does not precede a transaction the attempt holds on the same SQLite
+database; that write leaves a `RERUN` row unchanged. The seller reads the listing and,
+if they still want the close or a repair, sends a new authorized request, which closes
+or repeats as D2 and D3 say. This is what `marketplace-identity` already requires of a
+`RECORDED` request with no recorded outcome, so it changes no requirement, stored form
+or other resolution.
+
+After a rollback, the released code reads the untouched `RERUN` row and runs it again
+as it always did, and reads a row admitted as `RECORDED` by the resolution it stored,
+answering its recorded outcome or an unknown one.
+
+A listing or record an earlier retry rewrote stays as it is, being valid. Read against
+`marketplace-v0.5.0`, no stored form, message or configuration key changes, so no
+migration is built.
 
 `arkhai-core-storefront` takes a minor version, for the answer its listing write gains.
 `arkhai-kit-capacity-publication` takes a minor version, since a repository composed
 into it must now give that answer. `arkhai-apicredits-storefront` takes a minor
-version, since how its close answers an exact retry changes. Packages pinning either of
-the first two exactly move the pin and take a patch version, unless they already take
-more.
+version, since how its close answers an exact retry changes. `arkhai-request-replay`
+takes a patch version, and the API-credit storefront raises its floor to it, so it
+cannot compose with a guard that would dispatch the row. Packages pinning either of the
+first two exactly move the pin and take a patch version, unless they already take more.
 
-Read against `marketplace-v0.5.0`: no stored form, message or configuration key
-changes, so no migration or compatibility path is built. A close admitted before the
-upgrade has no recorded outcome, so its exact retry, arriving while the released replay
-row still allows it, may run once more as a repeated close. A listing or record an
-earlier retry rewrote stays as it is, being valid.
+Rejected:
+
+- **Leaving the row to be reclaimed once more.** The guard then records an outcome on a
+  `RERUN` row, and every later retry is told the request is in progress.
+- **Promoting the row to `RECORDED` through one final attempt.** It dispatches a request
+  again, and needs a store step that rewrites a row's resolution.
 
 ### D6 — Implementation cadence
 
 One round, one session: the listing write, the runtime's selection and answer, the
-route's declaration, their tests, the composition seam, and the version and pin moves.
+route's declaration, the replay guard's rule for a retained row, their tests, the
+composition seam, and the version and pin moves.
 The runtime depends on the write's answer, and neither is worth a review alone.
 
 ## Risks / Trade-offs
@@ -251,7 +317,10 @@ The runtime depends on the write's answer, and neither is worth a review alone.
   Convergence trusts it too; the registry sweep, which reads the registries
   themselves, closes such a listing on a later pass.
 - **A missed close can stay advertised.** On the API-credit storefront, until a
-  capacity event, a feed reset, a restart or a new close (D2).
+  capacity event, a feed reset, a restart or, where it reaches the registry, a new
+  close. A registry with no record beside one with a record waits for the sweep (D2).
+- **A retry across the upgrade learns nothing.** It is told the outcome is unknown, and
+  the seller reads the listing (D5).
 - **A replayed answer can be stale.** An exact retry repeats a first `error` after the
   registry has been repaired; reading the listing or a new close tells the present
   state (D1).
