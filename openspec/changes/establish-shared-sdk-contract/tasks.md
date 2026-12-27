@@ -44,12 +44,15 @@ Files:
   `exchanges.json` and `README.md`. The directory takes the name of the captured
   release if a newer one is found.
 
-- [ ] 1.1 Find the newest marketplace release (D5): read `git tag -l 'marketplace-v*'`
+- [x] 1.1 Find the newest marketplace release (D5): read `git tag -l 'marketplace-v*'`
   and `git ls-remote --tags origin 'marketplace-v*'`. Capture from it: from
   `marketplace-v0.5.0`, the initial reference, unless a newer release exists. Record
   the release and its commit in the baseline's `README.md`. Verify: the README names
   the tag, its full commit, and the command that captured it.
-- [ ] 1.2 Write `capture_discovery_baseline.py` in `scripts/` (D5, "Capture operation IDs
+
+  Done: `git ls-remote` and the local tags name no release newer than
+  `marketplace-v0.5.0`, commit `9f5eb034f55d53782dc4fa7c9458027690ca85fc`.
+- [x] 1.2 Write `capture_discovery_baseline.py` in `scripts/` (D5, "Capture operation IDs
   and actual wire examples even where earlier schemas lack detail"). It runs in a
   worktree of the release, under that tree's own registry environment, and builds the
   released registry application in process. For each of the four reads it records:
@@ -74,18 +77,47 @@ Files:
   the case with no served `operationId`, and a refusal to write over an existing
   capture. They run through `make test-release-tooling`, its `TESTS` naming
   `test_capture_discovery_baseline.py`.
-- [ ] 1.3 Run the capture, and commit `operations.json` and `exchanges.json` with the
+
+  Done: `test_capture_discovery_baseline.py` passes: four unit tests over an injected
+  ASGI application, two of the records and the refused overwrite alone, and one over a
+  temporary Git repository (external-process), refusing a tree that is not the release.
+  `make test-release-tooling` now installs `httpx`, which the capture drives the
+  application with. `--check` compares a new capture with the written one. The script
+  takes its startup, migration and secrets from the release's suite, and signs with the
+  release's `market_identity` directly: the suite signs only through pytest fixtures.
+  No test covers `ReleasedRegistry`, which the capture itself runs.
+- [x] 1.3 Run the capture, and commit `operations.json` and `exchanges.json` with the
   README's provenance (D5). Verify: a second run of the same command over the same
   release reproduces `operations.json` byte for byte, and `exchanges.json` up to the
   values the README names as varying (request IDs, signature values and timestamps).
   `make check-public-content` passes over the files.
-- [ ] 1.4 Verification. These are tooling tests:
+
+  Done: captured from a worktree of the tag. `--check` over the same release passed,
+  and a plain second run was refused, writing nothing. All four routes are in the served
+  document, so each has a released `operationId`. The registry's time is held at one
+  instant, so timestamps do not vary: only `Market-Request-ID` and `Signature` do.
+  `make check-public-content` passes with the files staged.
+- [x] 1.4 Verification. These are tooling tests:
   - `make test-release-tooling`, its `TESTS` naming
     `test_capture_discovery_baseline.py`, passes;
   - `change-workflow run pre-commit` passes.
 
   End-to-end: none exercises the capture, and none is owed. It reads a released tag in
   process.
+
+  Done: `make test-release-tooling` with that `TESTS` passes, and so does
+  `change-workflow run pre-commit`. Production modules are unchanged. End-to-end: none,
+  confirmed. Owed by validation: nothing.
+
+  Handoff:
+  - The released listing answers carry `publication`, with the seller's signed request.
+    Its request IDs are derived from the listing IDs in the capture, or no search or
+    detail body would be reproducible.
+  - The released application opens its engine as it is imported, so `DATABASE_URL` is
+    set before the import.
+  - The refusals section 2 declares are not in the capture, whose cases are 1.2's.
+  - The clone has no local `dev`; "production unchanged" is read against
+    `origin/dev`'s merge base.
 
 ## 2. The discovery bundle and its checks
 

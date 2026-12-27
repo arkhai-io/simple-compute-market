@@ -231,7 +231,7 @@ pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_P
 	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
 
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
-	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
+	uv run --no-project --with pytest --with httpx --with 'eth-account>=0.13,<0.14' \
 		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
 		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 
