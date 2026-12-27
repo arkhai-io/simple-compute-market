@@ -12,8 +12,8 @@ wrong count. Existing installations must keep working during adoption.
 
 Maintain OpenAPI 3.1, a documented extension profile, protocol examples and
 a manifest together under `sdk/contracts/discovery/`. Version this bundle
-independently with SemVer and identify its exact bytes by digest. Pin both
-in each consumer. Reject missing references and undeclared extension versions.
+independently with SemVer, starting the first local bundle at 0.1.0, and
+identify its exact bytes by digest. Pin both in each consumer. Reject missing references and undeclared extension versions.
 A Python wheel may carry these files but never defines them. Exporting FastAPI
 misses untyped results and forces a Python build on other implementers.
 
@@ -42,9 +42,21 @@ declarations and handler interfaces. Attach existing business handlers through
 an adapter in a test app. Import and exercise the generated app. A valid schema
 or a compiling client alone misses server import failures.
 
-Generate Python operations and models as a test consumer here. Reuse the
-existing protocol implementation. Compare with both the live handler wire
-results and existing Python transport before convenience mapping. Keep the
+Generate Python operations and models as a test consumer here. Each generated
+operation yields a request descriptor — its operationId, the signed operation
+and resource its `x-scm-operation` declares, the method, the path and the exact
+query and body — and enters one operation-aware native protocol transport
+(design review 01, F1). The transport signs the declared operation, sends the
+exact bytes, and verifies the raw status, headers and body before any generated
+model conversion; a response that fails verification reaches no model. The
+descriptor read enters the same transport as an explicit unsigned public
+bootstrap carrying only a request identity, verified against the principals its
+answer names. The transport takes its operation and resource from the
+descriptor, never from a path switch, so the generated operations are the one
+route list. The existing Python transport, `RegistryClient` and its
+`request_route`, is unchanged and serves only as an independent baseline.
+Compare the generated consumer with both the live handler wire results and that
+baseline before convenience mapping. Keep the
 legacy page adapter discrepancy visible separately. The Python SDK migration
 will ship generated bindings in a native package behind compatible interfaces.
 Each language owns its generated client and native package. Keep trust
@@ -66,9 +78,28 @@ bind listing_id. For listing.list bind no resource. Reject missing, conflicting
 or unknown policies before generation. Separate read-key enforcement from
 role checks. The server decides admission even when a client skips its checks.
 
-Compare generated and existing configurations in isolation, with optional
-routes enabled and disabled. Each request encounters exactly one admission
-path. Keep production unchanged. A global switch with partial coverage would
+The four declarations preserve the released admission (design review 01, F3).
+`registry.descriptor.read` is public: no signature, roles, resource or
+credential, and no read key whatever the registry's read gate. `filter.get`,
+`listing.list` and `listing.get` are signed always, admit the read roles, take
+`RERUN`, bind `listing_id` for `listing.get` alone, and name one credential
+policy, `registry.read-key`. The extension profile defines that policy: when
+the registry's read gate is on, which its descriptor advertises as the
+`key-gated` access posture, a request presents any active read- or
+write-scoped key; when it is off, the policy asks nothing. The policy is
+declared, not generated: the existing native handler keeps enforcing it, and a
+generated adapter never enforces it again. Evaluation keeps the released order —
+signature, audience and resource first, then role, then the read-key policy — so
+each refusal is the one the released service gives. The generated application
+proves a signed success and each refusal with the gate on and off.
+
+Prove the one-admission-path guarantee in a mixed test application (design
+review 01, F2): the existing registry router with the four routes substituted by
+their generated declarations, in both optional configurations, RFQs enabled and
+disabled. Composing it refuses, before serving any request, a method and path
+that two routes would both match, naming them, so a generated declaration
+cannot sit unreached behind an existing one. Signed successes and refusals
+agree with the unchanged service. Keep production unchanged. A global switch with partial coverage would
 leave gaps. The routing change owns full inventory parity, unmatched requests,
 cutover and rollback. Do not copy policies into a second authored table.
 
@@ -79,8 +110,12 @@ for newer releases at implementation. Capture operation IDs and actual wire
 examples even where earlier schemas lack detail. Compare with the last released
 contract and landing branch thereafter. Fail closed on missing required
 baselines. Reject unreviewed breaking changes even after regeneration.
-An incompatible change requires explicit migration and major version handling.
-Use minor versions for compatible features and patches for compatible fixes.
+The bundle follows the repository's versioning rule (design review 01, F4): an
+incompatible revision is never made in place but takes a new contract version,
+with a minor bump before 1.0.0 and a major one from 1.0.0, and an explicit
+migration. Use minor versions for compatible features and patches for
+compatible fixes. Moving the bundle to 1.0.0 is a deliberate decision, not a
+consequence of a change.
 
 Check ten items out of seventeen, empty pages, wrong detail IDs, two sources
 for one listing, optional RFQ fields, unknown fields and exact large integers.
