@@ -2,7 +2,7 @@
 
 ### Requirement: A service's environment reads are checked in its source and definitions
 
-A repository check MUST scan the source of every service composition root — the storefronts, the provisioning service with the packages only it composes, and the API-credit service — and fail on any read of the process environment, by any import form, that is neither one of the service's resolver variables nor declared in the reading package's own `pyproject.toml`. The resolver variables are `XDG_CONFIG_HOME` for a storefront, and `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` for a profile-loaded service. A declaration MUST name its file, its kind, the variables it reads or that it takes the whole environment, and its reason, and its kind MUST be one of: platform metadata, an environment handed to a subprocess or read inside one from its parent, or a configuration migration's diagnostics. A declaration that matches no read MUST fail. The registry is exempt until it reads its configuration through the shared configuration loader.
+A repository check MUST scan the source of every service composition root — the storefronts with the VM negotiation package whose policy they run, the provisioning service with the packages only it composes, and the API-credit service — and fail on any read of the process environment, by any import form, that is neither one of the service's resolver variables nor declared in the reading package's own `pyproject.toml`. The resolver variables are `XDG_CONFIG_HOME` for a storefront, and `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` for a profile-loaded service. A declaration MUST name its file, its kind, the variables it reads or the functions in which it takes the whole environment, and its reason, and its kind MUST be one of: platform metadata, an environment handed to a subprocess or read inside one from its parent, or a configuration migration's diagnostics. A whole-environment read in a function its file's declaration does not name MUST fail, and a declaration that matches no read MUST fail. The registry is exempt until it reads its configuration through the shared configuration loader.
 
 Static configuration tests MUST hold every committed Compose stack and image of those services to setting only their resolver variables, beside the chart render tests. Conformance is a check of source and definitions, never a runtime refusal: a service MUST NOT refuse to start because a value reached it through its environment.
 
@@ -18,8 +18,18 @@ Static configuration tests MUST hold every committed Compose stack and image of 
 
 #### Scenario: A declaration outlives its read
 
-- **WHEN** a package declares a read for a file that no longer reads that variable, or no longer takes the whole environment
+- **WHEN** a package declares a read for a file that no longer reads that variable, or a function that no longer takes the whole environment
 - **THEN** the check fails, naming the package and the declaration
+
+#### Scenario: A second whole-environment read in a declared file
+
+- **WHEN** a file whose declaration names `run_step` as taking the whole environment also takes it in another function
+- **THEN** the check fails, naming the file, the line, and the function, until the declaration names that function with its reason
+
+#### Scenario: A storefront's negotiation policy reads a setting from its environment
+
+- **WHEN** the VM negotiation package's RL policy reads its observation layout or checkpoint path from the process environment
+- **THEN** the check fails, naming the file and the read, since the storefront passes those settings from its configuration
 
 #### Scenario: A stack sets an application setting as a container variable
 
@@ -106,3 +116,17 @@ A storefront's payments key, dispute credentials and wallet key MUST reach it as
 
 - **WHEN** a committed storefront configuration, such as a Compose stack's storefront file or a development secret overlay, states `api_key_env` for its payments key or a dispute credential
 - **THEN** the static test fails, naming the file and the key, while a buyer's committed `api_key_env` passes
+
+### Requirement: A stack's configuration lives in committed files
+
+Every Compose stack the repository runs — each end-to-end lane — MUST take its configuration from committed overlay, profile and secret-overlay files. The repository MUST ship no Compose stack its end-to-end lanes do not run: an operator deploys through the charts. A Makefile MAY choose which configuration loads, such as the provisioning mode, the runner's profiles, or a release candidate's image suffix, and MUST NOT generate or carry configuration values. A base or domain Compose file MUST carry only values its topology fixes; a deployment's own binds and values MUST be in its overlay, and a base file MUST NOT give a credential or definition document a committed fallback.
+
+#### Scenario: A lane stack is brought up
+
+- **WHEN** a lane target brings its stack up
+- **THEN** it names only the lane's Compose files, the run's provisioning mode and, in release-image mode, the candidate's image suffix, and every value the stack reads is in a committed file
+
+#### Scenario: A base stack runs without its overlay
+
+- **WHEN** an operator brings up a base stack file without an overlay binding its credentials
+- **THEN** the services that need them refuse to start, and no committed development value is used
