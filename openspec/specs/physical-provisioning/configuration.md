@@ -97,8 +97,8 @@ describes.
 
 `host_definitions_path` names the host document, a top-level `hosts` list whose
 entries have the host registration API's field names; the provisioning chart
-sets it from `definitions.hosts`, and the bare-metal Compose stack sets
-`PROVISIONING_HOST_DEFINITIONS_PATH` to the document it mounts. The retired
+sets it from `definitions.hosts`, and the bare-metal lane's site profile names the
+document its Compose overlay mounts. The retired
 `inventory_ini` and `inventory_path` are refused (see
 [`service-configuration.md`, "A setting that belongs to one domain is named for it"](../../../docs/guidance/repository/service-configuration.md#a-setting-that-belongs-to-one-domain-is-named-for-it)).
 The contract is the

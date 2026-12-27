@@ -14,15 +14,11 @@ container's environment only selects which of them load.
 
 from __future__ import annotations
 
-import json
-import os
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from compose_stacks import REPO_ROOT, STACKS as LANE_STACKS, render_files
 
 STACKS = {
     # The base topology with no overlay, which binds no profile.
@@ -30,12 +26,7 @@ STACKS = {
     # The documented bring-up: the base topology and its development overlay.
     "operator": ("compose.apicredits.yml", "compose.apicredits-local.yml"),
     # The files the API-credit lane composes (e2e-tests/Makefile).
-    "lane": (
-        "compose.apicredits.yml",
-        "compose.apicredits-local.yml",
-        "compose.payments-double.yml",
-        "compose.apicredits-lane.yml",
-    ),
+    "lane": LANE_STACKS["apicredits"][1],
 }
 
 #: What the base stack's credits service checks before it starts anything.
@@ -46,24 +37,7 @@ PROFILES = {"base": "stack", "operator": "stack", "lane": "stack,lane-time"}
 
 
 def _render(stack: str) -> dict:
-    binary = os.environ.get("E2E_COMPOSE_BINARY")
-    command = [binary] if binary else ["docker", "compose"]
-    if not shutil.which(command[0]):
-        # CI's packaging job sets COMPOSE_REQUIRED=1, where a skip is a failure.
-        if os.environ.get("COMPOSE_REQUIRED") == "1":
-            pytest.fail("Docker Compose is required for deployment rendering")
-        pytest.skip("Docker Compose is required for deployment rendering")
-    command += ["-p", "apicredits-render"]
-    for name in STACKS[stack]:
-        command += ["-f", name]
-    result = subprocess.run(
-        [*command, "config", "--format", "json"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return json.loads(result.stdout)["services"]
+    return render_files("apicredits-render", STACKS[stack])["services"]
 
 
 def _configuration_binds(stack: str) -> list[dict]:

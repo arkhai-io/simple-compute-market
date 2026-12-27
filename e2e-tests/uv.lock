@@ -192,7 +192,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.1"
+version = "0.11.2"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -216,12 +216,12 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_buyer-0.11.1-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_buyer-0.11.2-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.0"
+version = "0.34.1"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -265,7 +265,7 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { path = "arkhai_bare_metal_storefront-0.34.0-py3-none-any.whl" },
+    { path = "arkhai_bare_metal_storefront-0.34.1-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -599,7 +599,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-payments"
-version = "0.10.3"
+version = "0.10.4"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -613,7 +613,7 @@ dependencies = [
     { name = "rfc8785" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_payments-0.10.3-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_payments-0.10.4-py3-none-any.whl" },
 ]
 
 [[package]]

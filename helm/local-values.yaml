@@ -25,10 +25,10 @@
 # repair_required. `check-local-secrets` requires the ConfigMap and the
 # overlay's Secret, not what the overlay holds: the storefront itself reports a
 # Secret written without the token, its payments readiness blocked by
-# arkhai_payments.api_key_missing, and `helm test`'s payments check fails at its
-# configuration step, naming neither api_key nor api_key_env configured. The
-# release serves no payment scenario; that check reads
-# Bob's own balance at the double.
+# arkhai_payments.api_key_missing, which names the overlay's api_key, and `helm
+# test`'s payments check fails at its configuration step, finding no key
+# configured. The release serves no payment scenario; that check reads Bob's own
+# balance at the double.
 #
 # The registry below recommends the mediation lane double this overlay enables
 # beside the payments double, which it reaches as `payments-double`. Bob's copied

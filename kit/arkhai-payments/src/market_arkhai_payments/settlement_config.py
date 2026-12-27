@@ -394,11 +394,18 @@ async def arkhai_payments_preflight(
         )
     if not config.development_auth:
         if config.api_key is None and config.api_key_env is None:
+            # Each role is told the form it states: a storefront's key is a
+            # setting in its secret overlay, a buyer's a variable its own process
+            # holds.
+            form = (
+                "api_key in the secret overlay"
+                if role == "seller"
+                else "api_key_env naming the variable that holds it"
+            )
             blockers.append(
                 _blocker(
                     "arkhai_payments.api_key_missing",
-                    "a payments key is required: api_key in the secret overlay, "
-                    "or api_key_env naming the variable that holds it",
+                    f"a payments key is required: {form}",
                 )
             )
         else:

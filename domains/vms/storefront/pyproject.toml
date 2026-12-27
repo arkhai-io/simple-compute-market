@@ -43,7 +43,7 @@ dependencies = [
     "arkhai-kit-site>=0.15.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
-    "arkhai-bare-metal-storefront==0.34.0",
+    "arkhai-bare-metal-storefront==0.34.1",
     "arkhai-vms>=0.9.0",
     "arkhai-vms-listings[overrides]>=0.11.0",
     "arkhai-vms-negotiation>=0.8.0",

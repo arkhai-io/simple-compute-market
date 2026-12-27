@@ -29,3 +29,10 @@ storefront_site_id: "default"
 admin_identity:
   scheme: "eip191"
   identifier: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"
+
+# The container's database, in the data directory the image creates.
+database_url: "sqlite:////app/data/provisioning.db"
+
+# Alice's storefront, by its Compose service name and port: the service
+# reports its leases' ends and freed capacity there.
+storefront_url: "http://alice-storefront:8002"

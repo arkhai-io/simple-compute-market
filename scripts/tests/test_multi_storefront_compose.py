@@ -1,14 +1,11 @@
 """The development storefronts bind independent provisioning authorities."""
 
-import json
-import os
-import subprocess
 import tomllib
 from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from compose_stacks import REPO_ROOT, render
 
 
 def _site_profile(service: dict) -> dict:
@@ -22,14 +19,7 @@ def _site_profile(service: dict) -> dict:
 
 
 def test_storefront_authorities_are_isolated():
-    env = {key: value for key, value in os.environ.items() if key != "PROVISIONING_MODE"}
-    result = subprocess.run(
-        ["docker", "compose",
-         "-f", "compose.vms.yml", "-f", "compose.vms-local.yml",
-         "config", "--format", "json"],
-        cwd=REPO_ROOT, capture_output=True, text=True, check=True, env=env,
-    )
-    services = json.loads(result.stdout)["services"]
+    services = render("vm-local")["services"]
     authority_ids = set()
     for seller, authority, port in (
         ("bob", "provisioning", 8001),
@@ -39,11 +29,10 @@ def test_storefront_authorities_are_isolated():
             (REPO_ROOT / f"domains/vms/storefront/storefront.{seller}.toml").read_text()
         )
         service = services[authority]
-        env = service["environment"]
         site = _site_profile(service)
         principal = profile["Identity"]["principal"]
         assert site["storefront_identity"] == principal
-        assert env["PROVISIONING_STOREFRONT_URL"] == f"http://{seller}-storefront:{port}"
+        assert site["storefront_url"] == f"http://{seller}-storefront:{port}"
         # The site's principal, without the path of the file it signs from.
         expected = {key: site["identity"][key] for key in ("scheme", "identifier")}
         authority_ids.add(tuple(expected.values()))
@@ -57,8 +46,6 @@ def test_storefront_authorities_are_isolated():
         assert "use_site_projection_for_listings" not in profile["capacity"]
         assert authority in services[f"{seller}-storefront"]["depends_on"]
         # Database paths are container-local; a shared mount would defeat that.
+        assert site["database_url"] == "sqlite:////app/data/provisioning.db"
         assert all(v["target"] != "/app/data" for v in service.get("volumes", []))
     assert len(authority_ids) == 2
-    assert services["alice-provisioning"]["environment"]["PROVISIONING_DATABASE_URL"] == (
-        "sqlite:////app/data/provisioning.db"
-    )

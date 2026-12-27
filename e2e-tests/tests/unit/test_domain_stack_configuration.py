@@ -91,11 +91,9 @@ def test_bare_metal_stack_requires_real_selected_site_inputs():
     provisioning = yaml.safe_load(domain_compose)["services"]["bare-metal-provisioning"]
     assert not [item for item in provisioning["environment"] if "mock" in item]
     assert "MOCK_PROVISIONING" not in rendered
-    # The definition documents' container paths are topology; the documents
-    # themselves, and the storefront's configuration, are the deployment's, with
-    # no committed fallback.
-    assert "PROVISIONING_HOST_DEFINITIONS_PATH=/run/config/host-definitions.yaml" in domain_compose
-    assert "PROVISIONING_POOL_DEFINITIONS_PATH=/run/config/resource-pools.yaml" in domain_compose
+    # The definition documents, the site profile naming them, and the
+    # storefront's configuration are the deployment's, with no committed fallback.
+    assert "DEFINITIONS_PATH" not in rendered
     services = {
         **yaml.safe_load(domain_compose)["services"], **yaml.safe_load(wrapper)["services"],
     }

@@ -500,7 +500,8 @@ pinning the account double's issuer key;
 every stack running it loads, and `config-lane-time.yml`, the lane's; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
 service, storefront and administrator identities, the path of its service's
-credential file, and its site id. Each
+credential file, its site id, its database, its storefront's URL and, for bare
+metal, the paths of its definition documents. Each
 provisioning service sets `CONFIG_DIRECTORY=/app/config` and binds single files
 into it, the packaged `config.yml` and `config-docker.yml` from their source and
 its site profile, the mount shape the provisioning chart uses. A lane's payment

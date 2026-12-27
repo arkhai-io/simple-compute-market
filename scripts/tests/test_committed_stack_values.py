@@ -14,18 +14,15 @@ involved is a public development value, never for a public network.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import tomllib
 
 from market_identity import create_signer
 import pytest
 import yaml
 
+from compose_stacks import REPO_ROOT, mounts, render
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 DOUBLE_FIXTURES = REPO_ROOT / "tools/payments-lane-double/fixtures"
 MEDIATION_AUTHORITY = REPO_ROOT / "tools/mediation-lane-double/fixtures/authority.toml"
 ACCOUNT_DOUBLE_FIXTURE = REPO_ROOT / "tools/account-lane-double/fixtures/service.toml"
@@ -43,15 +40,8 @@ CUSTODY_PROFILE = "introduction-custody"
 RUNNER_PINS = REPO_ROOT / "e2e-tests/config/config-docker.yml"
 LANE_CA = REPO_ROOT / "tools/lane-double-controls/tls/lane-ca.pem"
 
-# Each stack's files, in the order e2e-tests/Makefile layers them.
-STACKS = {
-    "vm": ("compose.vms.yml", "compose.vms-local.yml", "compose.payments-double.yml",
-           "compose.vms-lane.yml"),
-    "apicredits": ("compose.apicredits.yml", "compose.apicredits-local.yml",
-                   "compose.payments-double.yml", "compose.apicredits-lane.yml"),
-    "bare-metal": ("compose.bare-metal.yml", "compose.dev.yml", "compose.payments-double.yml",
-                   "compose.bare-metal-local.yml"),
-}
+# The end-to-end lanes' stacks; a local run layers two of the VM lane's own files.
+LANES = ("apicredits", "bare-metal", "vm")
 # Every overlay, which alone may bind a committed development file.
 OVERLAYS = (
     "compose.vms-local.yml", "compose.vms-lane.yml", "compose.apicredits-local.yml",
@@ -63,30 +53,8 @@ RUNTIME_DIRECTORY = "./.e2e-buyer/"
 REGISTRY_CREDENTIAL = "/run/secrets/arkhai/registry-identity/credential"
 
 
-def _render(stack: str) -> dict:
-    binary = os.environ.get("E2E_COMPOSE_BINARY")
-    command = [binary] if binary else ["docker", "compose"]
-    if not shutil.which(command[0]):
-        # CI's packaging job sets COMPOSE_REQUIRED=1, where a skip is a failure.
-        if os.environ.get("COMPOSE_REQUIRED") == "1":
-            pytest.fail("Docker Compose is required for deployment rendering")
-        pytest.skip("Docker Compose is required for deployment rendering")
-    for name in STACKS[stack]:
-        command += ["-f", name]
-    # Each stack is read as its committed files give it, not as a lane run's mode
-    # or a release candidate's image suffix would.
-    env = {key: value for key, value in os.environ.items()
-           if key not in ("PROVISIONING_MODE", "IMAGE_SUFFIX")}
-    result = subprocess.run(
-        [*command, "-p", f"values-{stack}", "--profile", "buyer", "config", "--format", "json"],
-        cwd=REPO_ROOT, capture_output=True, text=True, env=env,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)["services"]
-
-
-def _mounts(service: dict) -> dict[str, str]:
-    return {v["target"]: v["source"] for v in service.get("volumes", [])}
+def _services(stack: str) -> dict:
+    return render(stack)["services"]
 
 
 def _dotenv(path: Path) -> dict[str, str]:
@@ -124,24 +92,24 @@ def _same_identity(stated: dict, derived: dict) -> bool:
 # --- registry profiles ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("stack", sorted(STACKS))
+@pytest.mark.parametrize("stack", LANES)
 def test_each_registry_profile_pins_the_credential_its_registry_mounts(stack: str) -> None:
     registries = {
-        name: service for name, service in _render(stack).items()
+        name: service for name, service in _services(stack).items()
         if service["image"] == "arkhai:registry"
     }
     assert registries
     for name, service in registries.items():
         environment = service["environment"]
         assert environment["CONFIG_DIRECTORY"] == "/etc/arkhai/registry", name
-        directory = Path(_mounts(service)["/etc/arkhai/registry"])
+        directory = Path(mounts(service)["/etc/arkhai/registry"])
         assert directory == REGISTRY_PROFILES, name
         profiles = environment["ACTIVE_PROFILES"].split(",")
         files = [directory / f"config-{profile}.env" for profile in profiles]
         assert all(path.is_file() for path in files), (name, profiles)
         own = _dotenv(files[0])
         assert own["REGISTRY_AUTHORITY_CREDENTIAL_FILE"] == REGISTRY_CREDENTIAL, name
-        credential = Path(_mounts(service)[REGISTRY_CREDENTIAL]).read_text(encoding="utf-8")
+        credential = Path(mounts(service)[REGISTRY_CREDENTIAL]).read_text(encoding="utf-8")
         stated = {
             "scheme": own["REGISTRY_AUTHORITY_SCHEME"],
             "identifier": own["REGISTRY_AUTHORITY_IDENTIFIER"],
@@ -150,20 +118,20 @@ def test_each_registry_profile_pins_the_credential_its_registry_mounts(stack: st
         assert _same_identity(stated, derived), (name, files[0].name, stated, derived)
 
 
-@pytest.mark.parametrize("stack", sorted(STACKS))
+@pytest.mark.parametrize("stack", LANES)
 def test_each_registry_offers_rfqs_over_the_development_keyset_its_profiles_carry(stack: str) -> None:
     """Every registry of every stack loads profiles turning RFQs on, among them
     the committed secret profile carrying introduction custody's keyset, a Tink
     JSON keyset; the stack mounts nothing for it."""
     registries = {
-        name: service for name, service in _render(stack).items()
+        name: service for name, service in _services(stack).items()
         if service["image"] == "arkhai:registry"
     }
     assert registries
     for name, service in registries.items():
         profiles = service["environment"]["ACTIVE_PROFILES"].split(",")
         assert CUSTODY_PROFILE in profiles, name
-        assert not any("custody" in target for target in _mounts(service)), name
+        assert not any("custody" in target for target in mounts(service)), name
         settings: dict[str, str] = {}
         for profile in profiles:
             settings |= _dotenv(REGISTRY_PROFILES / f"config-{profile}.env")
@@ -235,14 +203,14 @@ _SITE_PINS = {
 def _site_profile(service: dict) -> dict:
     environment = service["environment"]
     site = environment["ACTIVE_PROFILES"].split(",")[1]
-    path = _mounts(service)[f"{environment['CONFIG_DIRECTORY']}/config-{site}.yml"]
+    path = mounts(service)[f"{environment['CONFIG_DIRECTORY']}/config-{site}.yml"]
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("stack", ["vm", "bare-metal"])
 def test_each_site_profile_pins_its_signer_and_the_runner_pins_the_same(stack: str) -> None:
     runner = yaml.safe_load(RUNNER_PINS.read_text(encoding="utf-8"))
-    services = _render(stack)
+    services = _services(stack)
     sites = [name for name in _SITE_PINS if name in services]
     assert sites
     for name in sites:
@@ -271,24 +239,24 @@ def test_each_site_profile_pins_its_signer_and_the_runner_pins_the_same(stack: s
 def _mounted_credential(service: dict, identity: dict) -> str:
     """The credential in the file ``identity``'s ``credential_file`` names, read
     from the committed file the service mounts there, as the service reads it."""
-    source = _mounts(service).get(identity["credential_file"])
-    assert source, (identity["credential_file"], _mounts(service))
+    source = mounts(service).get(identity["credential_file"])
+    assert source, (identity["credential_file"], mounts(service))
     return Path(source).read_text(encoding="utf-8").strip()
 
 
-@pytest.mark.parametrize("stack", sorted(STACKS))
+@pytest.mark.parametrize("stack", LANES)
 def test_each_storefront_credential_file_signs_as_its_configured_principal(stack: str) -> None:
     """Each storefront's configuration names its credential file, the stack
     mounts a committed key there, and that key signs as the configuration's
     principal; no storefront's environment sets the retired credential variable."""
     storefronts = {
-        name: service for name, service in _render(stack).items()
-        if "/etc/arkhai/storefront.toml" in _mounts(service)
+        name: service for name, service in _services(stack).items()
+        if "/etc/arkhai/storefront.toml" in mounts(service)
     }
     assert storefronts
     for name, service in storefronts.items():
         configuration = {key.lower(): value for key, value in _toml(
-            Path(_mounts(service)["/etc/arkhai/storefront.toml"])).items()}
+            Path(mounts(service)["/etc/arkhai/storefront.toml"])).items()}
         identity = configuration["identity"]
         principal = identity.get("principal") or {
             "scheme": identity["scheme"], "identifier": identity["identifier"],
@@ -317,22 +285,22 @@ def test_each_secret_overlay_holds_the_double_seller_token(overlay: str, settlem
     }
 
 
-@pytest.mark.parametrize("stack", sorted(STACKS))
+@pytest.mark.parametrize("stack", LANES)
 def test_each_storefront_secret_overlay_fits_the_configuration_beside_it(stack: str) -> None:
     """A storefront loads its configuration and secret overlay merged, so the
     overlay's wallet key must sign as the configuration's wallet address, and a
     payments key there admits no other key form in the configuration, enabled or
     not, since the payments section refuses two."""
     storefronts = {
-        name: _mounts(service) for name, service in _render(stack).items()
-        if "/etc/arkhai/storefront.secrets.toml" in _mounts(service)
+        name: mounts(service) for name, service in _services(stack).items()
+        if "/etc/arkhai/storefront.secrets.toml" in mounts(service)
     }
     assert storefronts
-    for name, mounts in storefronts.items():
+    for name, bound in storefronts.items():
         secrets = {key.lower(): value for key, value in _toml(
-            Path(mounts["/etc/arkhai/storefront.secrets.toml"])).items()}
+            Path(bound["/etc/arkhai/storefront.secrets.toml"])).items()}
         configuration = {key.lower(): value for key, value in _toml(
-            Path(mounts["/etc/arkhai/storefront.toml"])).items()}
+            Path(bound["/etc/arkhai/storefront.toml"])).items()}
         key = secrets.get("wallet", {}).get("private_key")
         if key:
             derived = _identity("eip191", key)["identifier"]
@@ -365,8 +333,8 @@ def test_each_compute_lane_dispute_credential_is_the_sellers_at_the_mediation_do
     }
     assert credential["api_key"] == authority["accounts"]["seller"]["token"]
     assert "api_key_env" not in credential
-    mounts = _mounts(_render(stack)[service])
-    assert mounts.get(credential["ca_bundle_path"]) == str(LANE_CA), credential["ca_bundle_path"]
+    bound = mounts(_services(stack)[service])
+    assert bound.get(credential["ca_bundle_path"]) == str(LANE_CA), credential["ca_bundle_path"]
 
 
 # Each lane's payment storefront, the configuration its overlay mounts, and its
@@ -381,10 +349,10 @@ _LANE_STOREFRONTS = {
 @pytest.mark.parametrize("stack", sorted(_LANE_STOREFRONTS))
 def test_each_lane_ca_bundle_path_is_where_its_overlay_binds_the_lane_ca(stack: str) -> None:
     name, settlement = _LANE_STOREFRONTS[stack]
-    mounts = _mounts(_render(stack)[name])
-    configuration = _toml(Path(mounts["/etc/arkhai/storefront.toml"]))
+    bound = mounts(_services(stack)[name])
+    configuration = _toml(Path(bound["/etc/arkhai/storefront.toml"]))
     payments = configuration[settlement]["arkhai_payments"]
-    assert mounts.get(payments["ca_bundle_path"]) == str(LANE_CA), (name, payments["ca_bundle_path"])
+    assert bound.get(payments["ca_bundle_path"]) == str(LANE_CA), (name, payments["ca_bundle_path"])
     assert "api_key_env" not in payments
     assert "api_key" not in payments
 

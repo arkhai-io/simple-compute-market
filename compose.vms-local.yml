@@ -60,9 +60,10 @@ services:
       - ./kit/alkahest/src/market_alkahest/data/alkahest_anvil_addresses.json:/app/alkahest_anvil_addresses.json:ro
   # Each provisioning authority loads the packaged base and container profiles
   # from their source, then its site's profile -- the service's, storefront's
-  # and administrator's identities, the path of its signing credential, and its
-  # site id -- then the run's mode. A mode with no profile file, `real`, is
-  # skipped by the loader, and `mock` is selected by its name alone.
+  # and administrator's identities, the path of its signing credential, its site
+  # id, its database, and its storefront's URL -- then the run's mode. A mode
+  # with no profile file, `real`, is skipped by the loader, and `mock` is
+  # selected by its name alone.
   provisioning:
     environment:
       - CONFIG_DIRECTORY=/app/config
