@@ -485,14 +485,6 @@ build-e2e-native-gate: ## Build the provisioning image the native Ansible gate r
 build-seller: init-prerequisites dist-release-set ## Build only what a seller needs: storefront + provisioning images.
 	$(MAKE) -j3 build-storefront build-bare-metal-storefront build-provisioning
 
-# Same as build-seller, but the provisioning image's in-container appuser
-# is built with the current host user's UID/GID. Required on hosts where
-# the operator's UID isn't 1000 — otherwise the seller-provisioning
-# container can't read mode-0600 SSH keys bind-mounted from the operator's
-# home, and ansible falls over with `Permission denied (publickey)`.
-build-seller-for-host: ## build-seller with appuser UID/GID matching the current user
-	$(MAKE) build-seller APPUSER_UID=$(shell id -u) APPUSER_GID=$(shell id -g)
-
 # The release's `market` binary: the buyer CLI frozen with every declared buyer
 # domain, installed from its locked project, core/buyer/market-binary, in the
 # build image that project's Dockerfile pins by digest. scripts/market_binary.py

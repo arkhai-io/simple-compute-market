@@ -79,8 +79,8 @@ Secret overlay, never pod variables, so a storefront pod's environment holds onl
 it through its environment, but for the retired signing-credential variable
 `ARKHAI_IDENTITY_CREDENTIAL`, which it refuses, naming `credential_file`
 ([`configuration.md`, "A setting that belongs to one domain is named for it"](../engineering/configuration.md#a-setting-that-belongs-to-one-domain-is-named-for-it)).
-Both storefront charts set
+Both storefront charts and the provisioning chart set
 `enableServiceLinks: false`
 ([`kubernetes.md`](../engineering/kubernetes.md#service-links-are-off-where-a-loader-reads-a-prefixed-override-layer)),
-since a Service named `storefront…` would land in the storefronts'
-`STOREFRONT_` override layer.
+since a Service named `storefront…` or `provisioning…` would land in the
+`STOREFRONT_` or `PROVISIONING_` override layer.

@@ -329,6 +329,14 @@ def test_the_migration_runs_first_from_the_application_image_over_its_database()
         assert '"database_url": "sqlite:////app/data/provisioning.db"' in rendered.stdout
 
 
+def test_the_pod_takes_no_service_link_variables() -> None:
+    """Kubernetes' variables for a Service named `provisioning…` would land in the
+    service's `PROVISIONING_` override layer: a release of that name would hand the
+    service its own Service's `PROVISIONING_PORT`, a URL, as its port."""
+    deployment = _deployment(_render({}).stdout)
+    assert "      enableServiceLinks: false" in deployment.splitlines(), deployment
+
+
 def test_the_retired_playbook_setting_is_refused() -> None:
     """The service refuses ``playbook_path`` at startup; the schema refuses it
     before anything renders, so a stale values file never reaches a pod."""
@@ -526,6 +534,7 @@ if __name__ == "__main__":
     test_the_profile_carries_the_vm_playbook_under_its_domain_name()
     test_the_smoke_hook_selects_the_read_only_and_security_checks()
     test_the_migration_runs_first_from_the_application_image_over_its_database()
+    test_the_pod_takes_no_service_link_variables()
     test_the_retired_playbook_setting_is_refused()
     test_mock_provisioning_mounts_no_ssh_key_and_needs_no_secret_name()
     test_real_provisioning_mounts_the_ssh_key_from_its_secret()

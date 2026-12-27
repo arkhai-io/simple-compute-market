@@ -32,11 +32,11 @@ Stable publisher rows and listings are owned through canonical
 # development overlays, which carry each service's binds.
 docker compose -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml up -d
 
-# Direct registry probe (no API key required by default):
 curl http://localhost:8080/health
-curl http://localhost:8080/publishers
-curl 'http://localhost:8080/listings?limit=10'
 ```
+
+Every read of listings, publishers and the filter specification is a signed request,
+which the registry's client makes; an unsigned one is answered 400.
 
 ## Running standalone
 
