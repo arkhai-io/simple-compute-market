@@ -48,6 +48,12 @@ live. Each service picks its own `envvar_prefix`: for example, the compute
 provisioning service uses `PROVISIONING`, and the API-credits storefront
 uses `APICREDITS_STOREFRONT`.
 
+The API-credit service's stacks load its `stack` profile, which states its database,
+its credential files and the principals it trusts, and the lane loads `lane-time`
+after it ("Per-domain stack composition" below). The service's shared admin key has
+two forms, `storefront_admin_key` inline or the file `storefront_admin_key_file`
+names, one or the other, and no fallback.
+
 For compute provisioning and e2e, deterministic profile parsing, ordered
 base/profile include resolution, and Dynaconf construction live in
 `arkhai-kit-config`. Their composition roots still read `CONFIG_DIRECTORY`

@@ -14,10 +14,13 @@ resolver variables, the shared loader — is
 
 Application settings stay out of the environment
 ([`configuration.md`](../engineering/configuration.md#application-settings-stay-out-of-the-environment)):
-a Dockerfile or pod spec sets only `ACTIVE_PROFILES` and
-`CONFIG_DIRECTORY`, and the provisioning service reads `ANSIBLE_CONFIG`
-from its resolved settings at startup and writes it into `os.environ`
-once.
+a pod spec or a stack sets only the resolver variables of a storefront,
+`XDG_CONFIG_HOME`, or of a service that loads profiles, `CONFIG_DIRECTORY` and
+`ACTIVE_PROFILES`, and an image's runtime stage only those and `PATH`, which says
+where its programs are. A setting a subprocess reads from its own environment is
+written there by the service once, at startup: the provisioning service writes
+`ANSIBLE_CONFIG`, from `ansible_cfg` or its packaged default, and
+`ANSIBLE_ROLES_PATH`, from `ansible_roles_path`.
 
 ## Secrets travel in a secret profile or overlay file
 
@@ -84,3 +87,45 @@ Both storefront charts and the provisioning chart set
 ([`kubernetes.md`](../engineering/kubernetes.md#service-links-are-off-where-a-loader-reads-a-prefixed-override-layer)),
 since a Service named `storefront…` or `provisioning…` would land in the
 `STOREFRONT_` or `PROVISIONING_` override layer.
+
+## A service's environment reads are checked
+
+Checks of the source and of the committed definitions together hold the storefronts,
+the provisioning service and the API-credit service to the rules above
+([`deployment-state`](../../../openspec/specs/deployment-state/spec.md), "A service's
+environment reads are checked in its source and definitions"):
+
+- `make check-environment-reads` scans the source of each service's composition root
+  and of the packages holding that service's own behaviour, the VM negotiation
+  package among them, since its policy runs on the seller's request path;
+- the storefront charts' and the provisioning chart's render tests hold each service
+  container's environment ([`chart-render-tests.md`](chart-render-tests.md)); the
+  API-credit service has no chart;
+- `scripts/tests/test_service_environments.py` holds each Compose stack's services,
+  and each image's runtime stage;
+- `scripts/tests/test_committed_storefront_secrets.py` holds every committed
+  storefront configuration to naming no variable that holds a storefront's secret:
+  no `api_key_env` under `[Settlement.arkhai_payments]` or in a
+  `[[DisputeCredential]]`.
+
+None is a refusal at startup. A service refuses a retired name or an invalid value,
+in whichever layer states it, but never a setting for having come through its
+environment: its loader's override layer stays an operator's to use.
+
+**A read that is not a setting is declared.** A module reading its environment for
+another reason is named in its project's `pyproject.toml`, under
+`[tool.arkhai.environment-reads]`, with its reason and one of three kinds:
+`platform`, a fact the platform sets about where the process runs; `subprocess`, an
+environment handed to a subprocess or read inside one; and `migration-diagnostic`, a
+configuration migration naming legacy variables still set. A read of the whole
+environment is declared by the function making it, so one in a function the
+declaration does not name fails until it is named there with its reason, and a
+declaration matching no read fails.
+A read of any other kind is a setting, and moves into the service's configuration.
+The table's keys, and what counts as a read, are the check's row in
+[`packaging-checks.md`, "Checks"](packaging-checks.md#checks).
+
+Outside the checks are the registry, whose own loader reads its profile-shaped env
+files, until it moves onto the shared configuration loader; the buyer CLIs, whose
+environment is their user's; the kits a buyer also composes, whose reads cannot tell
+a buyer from a service; and the stacks' sample app and lane doubles.

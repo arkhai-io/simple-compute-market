@@ -27,8 +27,9 @@ database_url = "sqlite:///apicredits.db"
 # routes. An empty key disables the fallback gate.
 #
 # The signed path authenticates callers by role and uses its own exemptions.
-# Production deployments select storefront_admin_key_file. Local processes
-# may configure an inline value instead. The two settings are mutually exclusive.
+# The shared secret has two forms: the content of the file storefront_admin_key_file
+# names, which a deployment uses, or storefront_admin_key inline, for a local
+# process. The two are mutually exclusive, and it is read from no other source.
 storefront_admin_key = ""
 storefront_admin_key_file = ""
 
