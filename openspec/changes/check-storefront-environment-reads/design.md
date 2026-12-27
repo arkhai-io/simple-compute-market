@@ -34,7 +34,8 @@ resolver variables:
 | `domains/vms/storefront` | `market_storefront/utils/logging_config.py` | `K_SERVICE`, `K_REVISION` | platform metadata selecting stdout logging on Cloud Run |
 | `domains/vms/storefront` | `market_storefront/cli_common.py` | `os.environ.copy()` in `run_step` | the environment handed to the `network` group's subprocesses |
 | `domains/vms/storefront` | `market_storefront/groups/config.py` | `environ=os.environ` | handed to the settlement migration, whose diagnostics name legacy variables still set |
-| `domains/vms/negotiation` | `arkhai_vms_negotiation/rl/arkhai_common.py` | `ARKHAI_NODE_TYPES`, `ARKHAI_GPU_SLOT_MAP`, `ARKHAI_JOB_GPU_NODES`, `ARKHAI_JOB_GPU_<n>_NODES`, and the model-path variable its caller names, `ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH` or `ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` | application settings: the RL policy's observation layout and checkpoint, read on the seller's path when a configured policy names `rl` (D16) |
+| `domains/vms/negotiation` | `arkhai_vms_negotiation/rl/arkhai_common.py` | `ARKHAI_NODE_TYPES`, `ARKHAI_GPU_SLOT_MAP`, `ARKHAI_JOB_GPU_NODES`, `ARKHAI_JOB_GPU_<n>_NODES`, and the model-path variable its caller names, `ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH` or `ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` | application settings of the RL policy: the node-type count and checkpoint, read on the seller's path when a configured policy names `rl`, and a slot map and job node counts nothing uses (D16) |
+| `provisioning/compute/service` | `compute_provisioning_service/config.py` | `_load_bootstrap(os.environ)` at module level | the loader's own bootstrap, which takes only `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` from the mapping (D3) |
 | `provisioning/compute/service` | `compute_provisioning_service/app_runtime.py` | `os.environ` taken as a default, `ANSIBLE_CONFIG` written into it | the environment handed to `ansible-playbook` |
 | `provisioning/compute/ansible` | `compute_provisioning_ansible/runner.py`, `host_keys.py` | `dict(os.environ)`, `{**os.environ, "LC_ALL": "C"}` | the environment handed to a subprocess |
 | `provisioning/compute/ansible` | `compute_provisioning_ansible/callback_plugins/arkhai_failure_records.py` | `ARKHAI_FAILURE_RECORDS_PATH` | read inside `ansible-playbook`, which the runner names it for |
@@ -42,14 +43,14 @@ resolver variables:
 
 The deployment definitions of the services in scope set these beyond their resolver variables:
 `compose/seller.yml`'s `seller-provisioning` sets eight `PROVISIONING_*` settings, six of them
-interpolated from the operator's shell; `domains/vms/compose.yml` sets `PYTHONPATH=/app:/app/src`
-on both VM storefronts, which the image, holding only the installed wheels, does not need;
-`domains/apicredits/compose.yml` and
-`compose.apicredits-lane.yml` set the API-credit service's admin-key and signing-credential paths,
-its trusted principals and, in the lane, its injected time; and the images bake `PORT` (VM and
-API-credit storefronts), `MODEL_VERSION` (VM storefront), `APICREDITS_PORT` and
-`APICREDITS_DATABASE_URL` (API-credit service), and `ANSIBLE_ROLES_PATH` and
-`ANSIBLE_COLLECTIONS_PATH` (provisioning service).
+interpolated from the operator's shell; `domains/vms/compose.yml` sets `PYTHONPATH=/app:/app/src` on
+both VM storefronts, which the image, holding only the installed wheels, does not need;
+`domains/apicredits/compose.yml` and `compose.apicredits-lane.yml` set the API-credit service's
+admin-key and signing-credential paths, its trusted principals and, in the lane, its injected time;
+and the images bake `PORT` (VM and API-credit storefronts), `UV_HTTP_RETRIES` (API-credit
+storefront), `MODEL_VERSION` (VM storefront), `APICREDITS_PORT` and `APICREDITS_DATABASE_URL`
+(API-credit service), and `ANSIBLE_ROLES_PATH` and `ANSIBLE_COLLECTIONS_PATH` (provisioning
+service).
 
 One gap the source cannot show: the shared payments model and `[[DisputeCredential]]` accept
 `api_key_env`, the buyer's form, which `kit/arkhai-payments` and `kit/deal-lifecycle` resolve from
@@ -65,8 +66,8 @@ storefront's secret never reaches it through a variable its configuration names.
   variables and for reads of a closed set of kinds, each declared beside its package with a
   reason.
 - Every deployment definition of those services — Compose stacks and images, beside the charts
-  already held — sets only their resolver variables, held by static configuration tests, and
-  conforms when this change lands.
+  already held — sets only their resolver variables, and an image its `PATH`, held by static
+  configuration tests, and conforms when this change lands.
 - No committed storefront configuration names a variable holding a storefront's secret.
 - The repository ships only the Compose stacks its end-to-end lanes run, and an operator deploys
   through the charts, which the seller, bare-metal seller and indexer quickstarts walk through
@@ -79,6 +80,8 @@ storefront's secret never reaches it through a variable its configuration names.
 - The registry, whose legacy loader is exempt until it moves onto the shared configuration loader.
 - The buyer CLIs, the API-credit middleware and sample application, the lane doubles, the e2e
   harness, tooling, and the shared kits: the rule binds the services.
+- Repairing the issue-discovery harness beyond the stack it names (D10): its missing working
+  directories are `restore-issue-discovery-thin-runner`'s.
 - Moving the API-credit storefront onto profiles: it loads as the VM and bare-metal storefronts do.
 
 ## Decisions
@@ -148,7 +151,20 @@ Admitted by name, needing no declaration: `XDG_CONFIG_HOME` in a storefront proj
 that select which configuration loads. A loader's own override layer is not a read in source,
 and a subprocess started without `env=` reads nothing. Tests are outside the scan.
 
-Rejected: counting only calls, which misses `environ=os.environ` and `{**os.environ}`.
+A service's loader therefore names the resolver variables where it reads them. The provisioning
+service's `_load_bootstrap` takes the environment as a mapping today, which is a whole-environment
+read; it takes `config_directory` and `active_profiles` instead, and `config.py` passes
+`os.environ.get("CONFIG_DIRECTORY")` and `os.environ.get("ACTIVE_PROFILES", "")`. An absent and an
+empty value mean what they mean today, and the function stays the seam its tests give controlled
+values through. The e2e harness's own copy of the seam is outside the scope and unchanged.
+
+The loader's reads were settled in the triage of design review 26 (F2), on the triage's
+recommendation.
+
+Rejected: counting only calls, which misses `environ=os.environ` and `{**os.environ}`; following a
+mapping into the function it is passed to and proving which names it reads there, which adds
+data-flow analysis to a syntax scan for one call; and a fourth kind of declaration for a loader's
+bootstrap, under which any setting later read from that mapping would pass.
 
 ### D4 — An allowed read is declared in its package, by file, with a closed kind
 
@@ -228,12 +244,14 @@ the architecture job's name.
 
 ### D7 — An image sets only its resolver variables
 
-Each image in scope sets, in its runtime stage, only its resolver variables and `PATH`; builder
-stages' `UV_*` settings are tooling and stay.
+Each image in scope sets, in its Dockerfile's runtime stage, only its resolver variables and
+`PATH`, which says where the container's programs are and configures nothing in the service. What a
+base image sets is not the Dockerfile's, and builder stages' `UV_*` settings are tooling and stay.
 
 | Image | Variable | Becomes |
 |---|---|---|
 | API-credit storefront | `PORT`, which nothing reads | removed; its `ARG` still feeds `EXPOSE` |
+| API-credit storefront | `UV_HTTP_RETRIES`, a setting of `uv`, which the runtime stage never runs | removed |
 | VM storefront | `PORT` and `MODEL_VERSION`, which nothing reads | removed |
 | API-credit service | `APICREDITS_PORT`, which nothing reads | removed |
 | API-credit service | `APICREDITS_DATABASE_URL` | `database_url` in the stack's profile (D12) |
@@ -253,7 +271,12 @@ line today. No released form changes meaning: the removed variables have no read
 Ansible's own default, and the moved value keeps its value under every profile.
 
 Revised in the triage of design review 13 (F2), on the triage's recommendation, over the paths in
-`config-docker.yml`, which the chart's profiles never load.
+`config-docker.yml`, which the chart's profiles never load. The triage of design review 26 (F5)
+added `UV_HTTP_RETRIES` and stated the `PATH` allowance in the requirement's body, which had left
+it to a scenario.
+
+Rejected: refusing `PATH` too, under which every image would start its programs by full path, as
+would anyone running a command in a container.
 
 ### D8 — The rule's check is a requirement of `deployment-state`
 
@@ -284,8 +307,8 @@ runner holds no cluster: `compose.vms.yml`, `compose.vms-local.yml`, `compose.vm
 `compose.bare-metal.yml`, `compose.bare-metal-local.yml`, `compose.apicredits.yml`,
 `compose.apicredits-local.yml`, `compose.apicredits-lane.yml`, `compose.dev.yml`,
 `compose.payments-double.yml` and the domain files they include,
-`domains/{vms,bare_metal,apicredits}/compose.yml`. Every other stack is deleted, since nothing runs
-or tests it and each is maintained beside a chart that does the same work:
+`domains/{vms,bare_metal,apicredits}/compose.yml`. Every other stack is deleted: no CI lane runs
+one, and each operator stack is maintained beside a chart that does the same work:
 
 | Removed | What it was |
 |---|---|
@@ -293,7 +316,7 @@ or tests it and each is maintained beside a chart that does the same work:
 | `compose/registry.yml`, `config.registry.env.example` | the indexer's registry stack and its hand-filled env file |
 | `compose/registry.dev.yml`, `compose/external.yml` | a development registry overlay and the network it names, used by nothing else |
 | `core/registry/docker-compose.yml` | the registry project's own stack |
-| `docker-compose.yml` | the full local stack, which only the validation runbook's local procedure brought up |
+| `docker-compose.yml` | the full local stack, both markets on one chain, whose users move as below |
 
 An operator deploys through the charts: `docs/seller-quickstart.md` walks a VM seller through the
 storefront and provisioning charts, its `config.seller.toml` becoming the agent's `config` beside
@@ -301,14 +324,32 @@ its Secret overlay and its credential files Secrets; `docs/bare-metal-seller-qui
 through the bare-metal storefront chart, `compose.bare-metal.yml` staying only as the lane's;
 `docs/indexer-quickstart.md` through the registry chart. The operator handbook stops saying the
 quickstarts walk through a first setup under Compose and drops its Compose instructions for
-operators. Each rewritten quickstart is tried once against a cluster before closeout. The
-validation runbook's full-stack procedure, the README's tree, the e2e unit test reading
-`docker-compose.yml`, `test_committed_time_sources.py`'s reading of the removed files, and every
-citation of them in `DEPLOYMENT_AND_CONFIG.md`, `buyer-compute-rfqs/configuration.md`,
-`introduction-custody/configuration.md`, `deployment-state/architecture.md` and the packaged
-settings comments follow. "A stack's configuration lives in committed files" binds the lanes'
-stacks alone. The registry's exemption (D2) concerns its loader and is unchanged: its Compose
-stacks are deleted, not converted.
+operators. Each rewritten quickstart is tried once against a cluster before closeout.
+
+The full local stack's users move onto two files the VM lane already layers, `compose.vms.yml` with
+`compose.vms-local.yml`, which run the chain, both VM registries, both VM storefronts and their
+provisioning services, on wall time and without the lane's doubles:
+
+| User | Becomes |
+|---|---|
+| The issue-discovery harness, whose phases, collectors, profiles and workarounds name `-f docker-compose.yml` | the two files, in its configuration and in the two tests of its suite that assert the arguments |
+| The validation runbook's local procedure, `core/registry/README.md`'s quick start and `DEPLOYMENT_AND_CONFIG.md`'s command | the two files; what they say of the API-credit services goes, that market's stack being its lane's |
+| The root `make deploy-compose` and `make stop-compose`, a bare `docker compose` | removed; `make -C e2e-tests test-e2e-vm` and its `-down` target run the VM stack, and the change index's unowned row on the deployment targets stops naming `deploy-compose` |
+| `test_committed_stack_values.py`, `test_lane_compose.py`, `test_multi_storefront_compose.py` and the e2e unit test `test_domain_stack_configuration.py` | the full stack's cases go; the check that Bob's and Alice's provisioning authorities are isolated renders the two files |
+
+The harness cannot bring its stack up today: the bare file's services refuse to start without
+their identities, which only the overlays bind. So the deletion takes nothing from it that works,
+and the two files give it the bindings it lacked. It is verified by its own suite, a dry run and a
+render of the two files. No strict run is claimed to pass: its configuration also names three
+working directories that no longer exist, which `restore-issue-discovery-thin-runner` repairs.
+
+The README's tree, `test_committed_time_sources.py`'s reading of the removed files, the mentions of
+the full local stack in `compose-stacks.md`, `dev-env/identities/README.md`, `TESTING.md` and the
+retained files' comments, and every citation of the removed files in `DEPLOYMENT_AND_CONFIG.md`,
+`buyer-compute-rfqs/configuration.md`, `introduction-custody/configuration.md`,
+`deployment-state/architecture.md` and the packaged settings comments follow. "A stack's
+configuration lives in committed files" binds the lanes' stacks alone. The registry's exemption (D2)
+concerns its loader and is unchanged: its Compose stacks are deleted, not converted.
 
 Decided by the owner in the triage of design review 13 (F5). The design had taken A′, an operator
 profile in a gitignored copy of a committed example a make target copies, holding well-known
@@ -317,12 +358,17 @@ committed files", and the triage recommended modifying that requirement to admit
 owner directed instead that the repository's own checks read only committed files, and, shown that
 no CI job runs `compose/seller.yml` or `compose/registry.yml` and that the quickstarts alone send
 operators to them, that every stack the lanes do not run is removed and operators use the charts.
+The full local stack's users were settled in the triage of design review 26 (F1), on the triage's
+recommendation: the design had said only the validation runbook brought that stack up.
 
-Rejected: the operator copy of a committed example (A′), which the stack requirement refused; a
-required Compose interpolation naming the operator's profile, the stack's other operator files'
-form, which kept a stack nothing tests conforming for its deletion; a committed CI overlay
-binding well-known principals, since no CI job runs the stack; and moving the quickstarts onto the
-charts in a change of their own, leaving this change to fix a stack that change would delete.
+Rejected: leaving the harness's configuration naming the deleted file until
+`restore-issue-discovery-thin-runner` lands; keeping `docker-compose.yml` for its remaining users,
+none of which needs both markets on one chain; the operator copy of a committed example (A′), which
+the stack requirement refused; a required Compose interpolation naming the operator's profile, the
+stack's other operator files' form, which kept a stack nothing tests conforming for its deletion; a
+committed CI overlay binding well-known principals, since no CI job runs the stack; and moving the
+quickstarts onto the charts in a change of their own, leaving this change to fix a stack that change
+would delete.
 
 ### D11 — The services' definitions conform in this change
 
@@ -384,32 +430,62 @@ check-environment-reads`, and its table is `[tool.arkhai.environment-reads]`.
 
 ### D16 — The RL policy's settings reach it from its caller's configuration
 
-`arkhai_vms_negotiation.rl` stops reading its settings from the environment. Its inference
-settings — the number of GPU node-type slots, the GPU slot map, the job node counts, and the
-seller and buyer checkpoint paths — become one settings object the RL strategy is built with,
-defaulting to today's values (five slots, the committed slot map, ten nodes a slot, the committed
-checkpoints). The module-level singleton `torch_arkhai_strategy` registers under `rl` and its
-escrow-kind names gives way to a strategy built from the settings its caller passes when it
-registers the middleware.
+`arkhai_vms_negotiation.rl` stops reading its settings from the environment. The settings inference
+uses — the number of GPU node-type slots, and the seller and buyer checkpoint paths — become one
+settings object the RL strategy is built with, defaulting to today's values: five slots and the
+committed checkpoints. `parse_gpu_slot_map` and `parse_job_nodes` are removed: nothing calls them,
+and the observation leaves what they would describe at zero, so `ARKHAI_GPU_SLOT_MAP`,
+`ARKHAI_JOB_GPU_NODES` and `ARKHAI_JOB_GPU_<n>_NODES` have no effect today. The module-level
+singleton `torch_arkhai_strategy` registers under `rl` and its escrow-kind names gives way to a
+strategy built from the settings its caller passes when it registers the middleware.
 
-The VM storefront takes them from its typed configuration, in a `[Negotiation.rl]` section of
-`storefront.toml` with keys `node_types`, `gpu_slot_map`, `job_gpu_nodes` and
-`seller_model_path` — a storefront runs the seller's direction alone — each optional and
-defaulting as above, and passes them where `storefront_round.py` registers the middleware today.
+The VM storefront takes them from its configuration, in a `[negotiation.rl]` section of
+`storefront.toml`, and passes them where `storefront_round.py` registers the middleware today. A
+storefront runs the seller's direction alone, so the section holds two keys, read at startup beside
+`[negotiation].multiplier_floor_bps`, whether or not a configured policy names `rl`:
+
+| Key | Absent or empty | Refused at startup, naming the key |
+|---|---|---|
+| `node_types` | five when absent | anything but an integer of 1 or more, an empty value and a boolean included |
+| `seller_model_path` | the committed checkpoint | anything but a string, and a relative path |
+| any other key in the section | nothing to read | always |
+
+A path naming no file keeps today's behaviour: a logged warning, and the negotiation ends with
+`rl_model_unavailable`. So does a count that does not match the checkpoint, whose input size is
+fixed by the count it was trained with.
+
+The packaged `settings.toml` and the template `config init-user` writes state
+`[negotiation].seller_model_path` and `buyer_model_path` today, as paths in a source checkout, and
+no code reads either. Both keys leave both files. `negotiation.seller_model_path` joins
+`market_storefront.retired_settings`' renamed settings, so startup, `config set` and the generated
+values schema refuse it, naming `negotiation.rl.seller_model_path`: an operator stating it means to
+choose a checkpoint, and an ignored key would run the committed one without a word. The refusal is
+a compatibility path, with a row in the release handbook's "Compatibility to retire": it retires in
+the second release after the one first carrying it, after which the key is ignored.
+`negotiation.buyer_model_path` is ignored: a storefront never runs the buyer's direction.
+
 The buyers, which the rule does not bind (D11), pass their own: the VM buyer's registrar, which
-`core/buyer`'s negotiation client calls, reads the same `ARKHAI_*` variables as today in the
-buyer's package, so a buyer's behaviour does not change.
-`domains/vms/training/README.md`'s inference table names the storefront's keys and the buyer's
-variables. `arkhai-vms-negotiation` and the VM storefront take their minor bumps; a storefront
-whose operator set the variables loses them, as no committed stack or chart does.
+`core/buyer`'s negotiation client calls, reads `ARKHAI_NODE_TYPES` and
+`ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` in the buyer's package and parses them as today: a malformed
+count is five and one below 1 is 1; an empty path is the committed checkpoint, and a relative one
+resolves against the RL package's directory. So a buyer's behaviour does not change.
+`domains/vms/training/README.md`'s inference table and the negotiation package's
+`rl/policy-making.md` name the storefront's keys and the buyer's variables. `arkhai-vms-negotiation`
+and the VM storefront take their minor bumps; a storefront whose operator set the variables loses
+them, as no committed stack or chart does.
 
-Decided by the owner in the triage of design review 13 (F1), on the triage's recommendation; the
-section's name and keys are the triage's reading of that disposition, for the next design review
-to read.
+Decided by the owner in the triage of design review 13 (F1), on the triage's recommendation.
+Revised in the triage of design review 26, on the triage's recommendation: the settings narrowed to
+those inference uses (F4), over a slot map and job node counts that changed nothing; and what each
+value means, the old key's refusal and the buyer's parsing were stated (F3).
 
-Rejected: declaring the reads, which none of D4's kinds admits, being application settings;
-keeping the package out of the scan with an unowned row (D2); and moving the buyers' reads onto
-configuration too, which the rule does not ask.
+Rejected: filling the observation from the slot map and job node counts, which changes the model's
+inputs and needs evidence of its own that the checkpoints still negotiate; deriving the node-type
+count from the checkpoint, a neater interface that changes how a model loads; making the existing
+`[negotiation].seller_model_path` the working key, under which an operator who copied the old
+default would name a path only a source checkout has; ignoring that key; declaring the reads, which
+none of D4's kinds admits, being application settings; keeping the package out of the scan with an
+unowned row (D2); and moving the buyers' reads onto configuration too, which the rule does not ask.
 
 ## Implementation cadence
 
@@ -424,8 +500,10 @@ One round of one session (D9).
   setup through the charts, tried against a cluster before closeout, and the release notes name
   the removal.
 - [An operator who set the RL policy's `ARKHAI_*` variables on a storefront loses them] → No
-  committed stack or chart sets them; the storefront's `[Negotiation.rl]` keys replace them, and
-  the release notes name it.
+  committed stack or chart sets them; the storefront's `[negotiation.rl]` keys replace the two that
+  had an effect, and the release notes name it.
+- [A storefront whose configuration states `[negotiation].seller_model_path` refuses to start after
+  the upgrade] → The key has no effect today; the refusal names its replacement, a one-line edit.
 - [A deployment relying on the API-credit service's storefront-file fallback loses its admin key]
   → No committed stack uses it; the minor bump and the release notes name it.
 

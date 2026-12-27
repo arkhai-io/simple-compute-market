@@ -4,7 +4,7 @@
 
 A repository check MUST scan the source of every service composition root — the storefronts with the VM negotiation package whose policy they run, the provisioning service with the packages only it composes, and the API-credit service — and fail on any read of the process environment, by any import form, that is neither one of the service's resolver variables nor declared in the reading package's own `pyproject.toml`. The resolver variables are `XDG_CONFIG_HOME` for a storefront, and `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` for a profile-loaded service. A declaration MUST name its file, its kind, the variables it reads or the functions in which it takes the whole environment, and its reason, and its kind MUST be one of: platform metadata, an environment handed to a subprocess or read inside one from its parent, or a configuration migration's diagnostics. A whole-environment read in a function its file's declaration does not name MUST fail, and a declaration that matches no read MUST fail. The registry is exempt until it reads its configuration through the shared configuration loader.
 
-Static configuration tests MUST hold every committed Compose stack and image of those services to setting only their resolver variables, beside the chart render tests. Conformance is a check of source and definitions, never a runtime refusal: a service MUST NOT refuse to start because a value reached it through its environment.
+Static configuration tests MUST hold every committed Compose stack of those services to setting only their resolver variables, and each of their images to setting, in its Dockerfile's runtime stage, only its resolver variables and `PATH`, beside the chart render tests. Conformance is a check of source and definitions, never a runtime refusal: a service MUST NOT refuse to start because a value reached it through its environment.
 
 #### Scenario: A service reads an undeclared setting from its environment
 
@@ -28,7 +28,7 @@ Static configuration tests MUST hold every committed Compose stack and image of 
 
 #### Scenario: A storefront's negotiation policy reads a setting from its environment
 
-- **WHEN** the VM negotiation package's RL policy reads its observation layout or checkpoint path from the process environment
+- **WHEN** the VM negotiation package's RL policy reads its node-type count or checkpoint path from the process environment
 - **THEN** the check fails, naming the file and the read, since the storefront passes those settings from its configuration
 
 #### Scenario: A stack sets an application setting as a container variable

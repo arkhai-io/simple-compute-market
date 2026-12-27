@@ -28,12 +28,16 @@ services' definitions into conformance.
   the function it sits in — with one of three kinds — platform metadata, an environment handed to
   a subprocess, a configuration migration's diagnostics — and a reason. The registry is exempt
   until it moves onto the shared configuration loader.
-- Make the VM negotiation package's RL policy settings — its observation layout and seller
-  checkpoint — a parameter its caller passes: the VM storefront from a `[Negotiation.rl]` section
-  of its configuration, the VM buyer from the variables it reads today.
+- Make the VM negotiation package's RL policy settings — its node-type count and checkpoint — a
+  parameter its caller passes: the VM storefront from a `[negotiation.rl]` section of its
+  configuration, which startup validates, the VM buyer from the variables it reads today. Remove
+  the two settings inference never uses, and refuse the storefront's old, unread
+  `[negotiation].seller_model_path`, naming its replacement.
+- Have the provisioning service's loader read its two resolver variables by name rather than take
+  the whole environment.
 - Extend the static configuration tests so every Compose stack and image of those services sets
-  only their resolver variables, and add one holding committed storefront configuration to name no
-  variable holding a storefront's secret (`api_key_env`).
+  only their resolver variables, and an image its `PATH`, and add one holding committed storefront
+  configuration to name no variable holding a storefront's secret (`api_key_env`).
 - Bring the definitions into conformance: the API-credit service's Compose stacks configure it
   through committed profiles, its lane's injected time in a lane-only profile; the VM lane
   storefronts drop `PYTHONPATH`; the images drop the variables nothing reads, the API-credit
@@ -43,7 +47,9 @@ services' definitions into conformance.
   `compose/registry.yml` with `config.registry.env.example`, `compose/registry.dev.yml`,
   `compose/external.yml`, `core/registry/docker-compose.yml` and the full local stack
   `docker-compose.yml` — and move the seller, bare-metal seller and indexer quickstarts and the
-  operator handbook onto the charts.
+  operator handbook onto the charts. The full local stack's remaining users, the issue-discovery
+  harness, the validation runbook and the registry's README, move onto the VM lane's base and
+  development files, and `make deploy-compose` and `make stop-compose` go.
 - Remove the API-credit service's fallback that reads an admin key from the storefront's
   `storefront.toml` at `STOREFRONT_TOML_PATH`.
 - State the check as a `deployment-state` requirement, naming it as the enforcement of the
@@ -70,6 +76,8 @@ None.
   stacks are deleted, not converted.
 - The buyer CLIs, the API-credit middleware and sample application, the lane doubles, the e2e
   harness, tooling, and the shared kits.
+- Repairing the issue-discovery harness beyond the stack it names, which is
+  `restore-issue-discovery-thin-runner`'s.
 - Moving the API-credit storefront onto profiles.
 
 ## Impact
@@ -79,7 +87,12 @@ None.
 - Declarations in the `pyproject.toml` of `domains/vms/storefront`, `provisioning/compute/service`
   and `provisioning/compute/ansible`.
 - `domains/vms/negotiation`'s RL strategy and its registration, the VM storefront's
-  `[Negotiation.rl]` settings, the VM buyer's registrar, and `domains/vms/training/README.md`.
+  `[negotiation.rl]` settings, packaged defaults, configuration template, retired settings and
+  regenerated values schemas, the VM buyer's registrar, `domains/vms/training/README.md` and
+  `rl/policy-making.md`.
+- `compute_provisioning_service/config.py` and the tests calling its bootstrap.
+- `tools/issue-discovery`'s configuration and the tests asserting it, `core/registry/README.md`, and
+  the root `Makefile`'s `deploy-compose` and `stop-compose`.
 - Static configuration tests under `scripts/tests/` for Compose environments, image environments
   and committed storefront configuration.
 - Deleted: `compose/seller.yml`, `compose/registry.yml`, `compose/registry.dev.yml`,
@@ -107,8 +120,9 @@ Beside it: `docs/guidance/repository/service-configuration.md`,
 `docs/guidance/repository/packaging-checks.md`, `docs/development/DEPLOYMENT_AND_CONFIG.md`,
 `docs/development/VALIDATION_RUNBOOK.md`, `docs/operator-handbook.md`, `docs/seller-quickstart.md`,
 `docs/bare-metal-seller-quickstart.md`, `docs/indexer-quickstart.md`,
-`openspec/specs/deployment-state/architecture.md`, and the configuration guidance of
-`buyer-compute-rfqs` and `introduction-custody`.
+`openspec/specs/deployment-state/architecture.md`, `docs/guidance/repository/compose-stacks.md`,
+`docs/development/TESTING.md`, `docs/release-handbook.md`'s "Compatibility to retire", and the
+configuration guidance of `buyer-compute-rfqs` and `introduction-custody`.
 
 ### Knowledge to promote
 
@@ -118,21 +132,22 @@ Beside it: `docs/guidance/repository/service-configuration.md`,
   until it moves onto the shared loader —
   `openspec/specs/deployment-state/spec.md` and `service-configuration.md`; the scope list in the
   script.
-- D3: what the check counts as a read — `scripts/check_environment_reads.py`'s docstring, and
-  `packaging-checks.md`'s table of checks.
+- D3: what the check counts as a read, and that a loader names its resolver variables —
+  `scripts/check_environment_reads.py`'s docstring, and `packaging-checks.md`'s table of checks.
 - D4: the declaration table, its three kinds, its function-keyed whole-environment reads and its
   stale-entry failure —
   `openspec/specs/deployment-state/spec.md` and `service-configuration.md`.
 - D5: committed storefront configuration names no variable holding a storefront's secret —
   `openspec/specs/deployment-state/spec.md` and `service-configuration.md`.
 - D6: where the check runs — `packaging-checks.md` and the `Makefile` target's comment.
-- D7: an image sets only its resolver variables, and a subprocess's own variables are settings the
+- D7: an image sets only its resolver variables and `PATH`, and a subprocess's own variables are settings the
   service writes at startup — `service-configuration.md`.
 - D8: the requirement and its scenarios — `openspec/specs/deployment-state/spec.md`.
 - D9: no permanent destination — the implementation cadence is this change's plan.
 - D10: the repository's Compose stacks are the lanes', and operators deploy through the charts —
   `openspec/specs/deployment-state/spec.md`, `DEPLOYMENT_AND_CONFIG.md`, the operator handbook and
-  the three quickstarts.
+  the three quickstarts; a local run layers the VM lane's base and development files —
+  `VALIDATION_RUNBOOK.md` and `compose-stacks.md`.
 - D11: the rule binds the services, not the buyer CLIs — `service-configuration.md`.
 - D12: the API-credit service's stack profiles — `docs/development/DEPLOYMENT_AND_CONFIG.md`,
   "Profile-based configuration".
@@ -141,8 +156,10 @@ Beside it: `docs/guidance/repository/service-configuration.md`,
 - D14: the definition tests — `openspec/specs/deployment-state/spec.md` and
   `service-configuration.md`.
 - D15: no permanent destination — the names are the check's own and need no record beyond it.
-- D16: the RL policy's settings and where each caller takes them from —
-  `domains/vms/training/README.md` and the VM storefront's packaged `settings.toml` comments.
+- D16: the RL policy's settings, what each value means and where each caller takes them from —
+  `domains/vms/training/README.md` and the VM storefront's packaged `settings.toml` comments; the
+  old checkpoint key's refusal and its retirement — `docs/release-handbook.md`, "Compatibility to
+  retire".
 
 ## Dependencies
 
