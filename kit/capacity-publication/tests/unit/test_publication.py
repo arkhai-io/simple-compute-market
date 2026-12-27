@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import operator_doubles as operator
 import pytest
 from market_resource_pools_contracts.backing import BACKED, UNBACKED
 
 from core_storefront.sqlite_client import SellerClosedListingError
 from market_capacity_publication import (
+    ListingLocks,
     PublicationBinding,
     BoundListing,
     CapacityBindingError,
@@ -436,3 +440,271 @@ async def test_reconciliation_records_a_failed_close_and_continues():
     assert result["failed_closes"] == ("stuck",)
     assert result["closed"] == ("stale",)
     assert [listing_id for listing_id, _ in registry.updates] == ["stale"]
+
+
+def _operator_world(*, urls=(operator.A,), status="open"):
+    """A runtime holding listing locks over one listing."""
+    repository = operator.Repository(operator.listing(status=status))
+    locks = ListingLocks()
+    registries = operator.Registries(repository, urls=urls, locks=locks)
+    return repository, registries, locks, operator.runtime(
+        repository, registries, locks=locks
+    )
+
+
+_KEY = ("listing-1", operator.A)
+
+
+@pytest.mark.asyncio
+async def test_a_close_commits_while_a_publication_waits_and_follows_it():
+    repository, registries, locks, publication = _operator_world()
+    registries.hold = "publish"
+    publishing = asyncio.create_task(
+        publication.publish(operator.candidate(repository))
+    )
+    await asyncio.wait_for(registries.held.wait(), operator.BOUND)
+
+    closing = asyncio.create_task(
+        publication.close(
+            BoundListing("listing-1", operator.BINDING), closed_by="seller"
+        )
+    )
+    await asyncio.wait_for(repository.closed.wait(), operator.BOUND)
+
+    assert repository.listings["listing-1"]["status"] == "closed"
+    assert registries.sent() == [("publish", operator.A)]
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(publishing, closing), operator.BOUND)
+
+    assert registries.sent() == [("publish", operator.A), ("closed", operator.A)]
+    assert repository.records[_KEY]["status"] == "unpublished"
+    assert registries.unlocked == ["publish", "closed"]
+
+
+@pytest.mark.asyncio
+async def test_a_late_answer_acknowledges_only_the_terms_it_accepted():
+    repository, registries, locks, publication = _operator_world()
+    arriving = operator.Hooks()
+    waiting = operator.runtime(repository, registries, locks=locks, hooks=arriving)
+    registries.hold = "publish"
+    first = asyncio.create_task(publication.publish(operator.candidate(repository)))
+    await asyncio.wait_for(registries.held.wait(), operator.BOUND)
+    second = asyncio.create_task(waiting.publish(operator.candidate(repository)))
+    await asyncio.wait_for(arriving.validated.wait(), operator.BOUND)
+    # Stored while the second sender waits for its turn.
+    repository.listings["listing-1"]["listing_resource"] = {
+        "offering_mode": "vm",
+        "ram_gb": 32,
+    }
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(first, second), operator.BOUND)
+
+    older, newer = registries.requests
+    assert older.body["listing_resource"]["ram_gb"] == 16
+    # The second sender built from the listing as stored once its turn came,
+    # neither from the candidate it was given nor as stored when it began.
+    assert newer.body["listing_resource"]["ram_gb"] == 32
+    # As it was sent, the older request had been answered and recorded with the
+    # terms it sent, and this one's record had been written failed.
+    assert newer.records[_KEY] == ("failed", older.body)
+    assert repository.records[_KEY]["status"] == "published"
+    assert repository.records[_KEY]["published_payload"] == newer.body
+
+
+@pytest.mark.asyncio
+async def test_every_record_reads_failed_before_the_first_request():
+    repository, registries, _, publication = _operator_world(
+        urls=(operator.A, operator.B)
+    )
+
+    await publication.publish(operator.candidate(repository))
+
+    arrived = registries.requests[0]
+    assert arrived.records == {
+        ("listing-1", operator.A): ("failed", None),
+        ("listing-1", operator.B): ("failed", None),
+    }
+
+
+@pytest.mark.asyncio
+async def test_no_send_is_made_whose_record_cannot_be_written_first():
+    repository, registries, _, publication = _operator_world(
+        urls=(operator.A, operator.B)
+    )
+    repository.unwritable = {operator.B}
+
+    await publication.publish(operator.candidate(repository))
+
+    assert registries.sent() == [("publish", operator.A)]
+
+    repository.unwritable = {operator.A, operator.B}
+    registries.requests.clear()
+
+    result = await publication.publish(operator.candidate(repository))
+
+    assert result["status"] == "error"
+    assert registries.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["refused", "lost", "half-finished"])
+async def test_a_reopen_reads_published_only_after_both_requests(outcome):
+    repository, registries, _, publication = _operator_world()
+    await publication.publish(operator.candidate(repository))
+    await publication.close(
+        BoundListing("listing-1", operator.BINDING), closed_by="reconciliation"
+    )
+    accepted_before = repository.records[_KEY]["published_payload"]
+    repository.listings["listing-1"]["listing_resource"] = {
+        "offering_mode": "vm",
+        "ram_gb": 32,
+    }
+    if outcome == "refused":
+        registries.failing = {("publish", operator.A)}
+    elif outcome == "lost":
+        registries.losing = {"publish"}
+    else:
+        registries.losing = {"open"}
+    registries.requests.clear()
+    registries.unlocked.clear()
+    repository.records[_KEY]["registry_assigned_id"] = "assigned-1"
+
+    await publication.reopen(
+        operator.candidate(repository), reopened_by="reconciliation"
+    )
+
+    # No request, the open status's included, was made under the state lock.
+    assert registries.unlocked == [operation for operation, _ in registries.sent()]
+    record = repository.records[_KEY]
+    assert record["status"] == "failed"
+    if outcome == "lost":
+        assert record["registry_assigned_id"] == "assigned-1"
+    if outcome == "half-finished":
+        assert registries.sent() == [("publish", operator.A), ("open", operator.A)]
+        opening = registries.requests[1]
+        # The accepted terms are kept from the first request, before the
+        # second is answered.
+        assert opening.records[_KEY] == ("failed", registries.requests[0].body)
+        assert record["published_payload"] == registries.requests[0].body
+    else:
+        assert registries.sent() == [("publish", operator.A)]
+        assert record["published_payload"] == accepted_before
+
+    registries.failing.clear()
+    registries.losing.clear()
+    registries.requests.clear()
+    await publication.converge()
+
+    assert registries.sent() == [("publish", operator.A), ("open", operator.A)]
+    assert repository.records[_KEY]["status"] == "published"
+
+
+@pytest.mark.asyncio
+async def test_a_sweeps_close_waits_its_turn_and_spares_a_listing_opened_meanwhile():
+    repository, registries, locks, publication = _operator_world(status="closed")
+    repository.listings["listing-2"] = operator.listing("listing-2", status="closed")
+    registries.published_listings = tuple(
+        SimpleNamespace(id=listed, listing_resource={"offering_mode": "vm"})
+        for listed in ("listing-1", "listing-2")
+    )
+    repository.read_open.clear()
+
+    async with locks.send_turn("listing-1"):
+        sweeping = asyncio.create_task(publication.retire_unheld())
+        await asyncio.wait_for(repository.read_open.wait(), operator.BOUND)
+        assert registries.requests == []
+        repository.listings["listing-1"]["status"] = "open"
+    sweep = await asyncio.wait_for(sweeping, operator.BOUND)
+
+    assert [close.listing_id for close in sweep.closes] == ["listing-2"]
+    assert registries.sent() == [("closed", operator.A)]
+
+
+def _log(repository, registries):
+    """Record each request among the repository's writes, in order."""
+    answer = registries._answer
+
+    async def logged(operation, *args):
+        repository.events.append(f"send {operation}")
+        return await answer(operation, *args)
+
+    registries._answer = logged
+
+
+@pytest.mark.asyncio
+async def test_without_listing_locks_nothing_is_recorded_before_a_send():
+    repository = operator.Repository(operator.listing())
+    registries = operator.Registries(repository)
+    publication = operator.runtime(repository, registries, locks=None)
+    _log(repository, registries)
+
+    await publication.publish(operator.candidate(repository))
+    await publication.close(
+        BoundListing("listing-1", operator.BINDING), closed_by="reconciliation"
+    )
+    await publication.reopen(
+        operator.candidate(repository), reopened_by="reconciliation"
+    )
+
+    assert repository.events == [
+        "send publish",
+        "record published",
+        "listing closed",
+        "send closed",
+        "record unpublished",
+        "listing open",
+        "send publish",
+        "record published",
+        "send open",
+        "record published",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["publish", "close", "reopen"])
+async def test_local_reads_and_writes_wait_for_the_state_lock(operation):
+    repository, registries, locks, publication = _operator_world(
+        status="closed" if operation == "reopen" else "open"
+    )
+    listed = operator.candidate(repository)
+    calls = {
+        "publish": lambda: publication.publish(listed),
+        "close": lambda: publication.close(
+            BoundListing("listing-1", operator.BINDING), closed_by="seller"
+        ),
+        "reopen": lambda: publication.reopen(listed, reopened_by="seller"),
+    }
+    arriving = asyncio.Event()
+
+    async def call():
+        arriving.set()
+        return await calls[operation]()
+
+    async with locks.state("listing-1"):
+        pending = asyncio.create_task(call())
+        await asyncio.wait_for(arriving.wait(), operator.BOUND)
+        assert repository.events == []
+        assert registries.requests == []
+    await asyncio.wait_for(pending, operator.BOUND)
+
+    assert registries.requests
+
+
+@pytest.mark.asyncio
+async def test_a_send_that_cannot_build_its_listing_answers_an_error():
+    class Unbuildable(operator.Hooks):
+        async def publication_candidate(self, stored):
+            raise ValueError("no document can be built")
+
+    repository = operator.Repository(operator.listing())
+    registries = operator.Registries(repository)
+    publication = operator.runtime(
+        repository, registries, locks=ListingLocks(), hooks=Unbuildable()
+    )
+
+    result = await publication.publish(operator.candidate(repository))
+
+    assert result["status"] == "error"
+    assert registries.requests == []

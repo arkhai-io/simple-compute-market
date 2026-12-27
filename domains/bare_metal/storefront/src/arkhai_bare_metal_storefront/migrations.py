@@ -354,6 +354,8 @@ CHAIN: Chain[sqlite3.Connection] = Chain(
         # a stored listing is its own approved baseline, so nothing is
         # backfilled.
         approval_migrations.PUBLICATION_APPROVALS,
+        # Each listing a registry accepted before accepted payloads were kept.
+        approval_migrations.PUBLICATION_ACCEPTANCES,
     ),
     floor=Floor("marketplace 0.3.0", FLOOR_IDS),
 )

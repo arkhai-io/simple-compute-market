@@ -1,10 +1,16 @@
-"""The publication approval record's migration, for a storefront chain holding it.
+"""The publication kit's migrations, for a storefront chain holding its records.
 
 A compute storefront's chain appends :data:`PUBLICATION_APPROVALS` after its
-own head. It adds the two tables only, with no backfill: a stored listing is
+own head, then :data:`PUBLICATION_ACCEPTANCES`. The first adds the approval
+record's two tables only, with no backfill: a stored listing is
 its own approved baseline, so a storefront upgrading with published listings,
 or switching to ``operator`` mode, records nothing for them. A later change to
 either table is a migration after this one, never an edit to it.
+
+The second adds the acceptance record and copies into it the publication
+records that show an acceptance only by reading ``published``, so it follows
+the core migration that keeps each record's accepted payload. It changes no
+publication record and records no approval.
 See openspec/specs/deployment-state/spec.md.
 """
 
@@ -14,6 +20,7 @@ import sqlite3
 
 from market_schema_migrations import Migration
 
+from .acceptances import PUBLICATION_ACCEPTANCES_TABLE
 from .approvals import PUBLICATION_APPROVALS_TABLE, PUBLICATION_WITHDRAWALS_TABLE
 
 _DDL: tuple[str, ...] = (
@@ -56,4 +63,35 @@ PUBLICATION_APPROVALS: Migration[sqlite3.Connection] = Migration(
 """The approval record and each derivation key's withdrawal epoch."""
 
 
-__all__ = ["PUBLICATION_APPROVALS", "PUBLICATION_APPROVAL_TABLES"]
+_ACCEPTANCE_DDL: tuple[str, ...] = (
+    f"""
+    CREATE TABLE IF NOT EXISTS {PUBLICATION_ACCEPTANCES_TABLE} (
+      listing_id   TEXT NOT NULL,
+      registry_url TEXT NOT NULL,
+      PRIMARY KEY (listing_id, registry_url)
+    )
+    """,
+    f"""
+    INSERT OR IGNORE INTO {PUBLICATION_ACCEPTANCES_TABLE} (listing_id, registry_url)
+    SELECT listing_id, registry_url FROM publications
+    WHERE status = 'published' AND published_payload_json IS NULL
+    """,
+)
+
+
+def _record_acceptances(connection: sqlite3.Connection) -> None:
+    for statement in _ACCEPTANCE_DDL:
+        connection.execute(statement)
+
+
+PUBLICATION_ACCEPTANCES: Migration[sqlite3.Connection] = Migration(
+    "capacity_publication_acceptances", _record_acceptances
+)
+"""The acceptance record of publications that show one only by their status."""
+
+
+__all__ = [
+    "PUBLICATION_ACCEPTANCES",
+    "PUBLICATION_APPROVALS",
+    "PUBLICATION_APPROVAL_TABLES",
+]

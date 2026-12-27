@@ -1,5 +1,6 @@
 """Kit-owned capacity projection and listing publication lifecycle."""
 
+from .acceptances import AcceptanceRecords, SQLitePublicationAcceptances
 from .admin_routes import (
     CapacityAdminRouteError,
     CapacityAdminRouteService,
@@ -68,6 +69,7 @@ from .cycle import (
     retire_unheld_listings,
     site_derivations,
 )
+from .listing_locks import ListingLocks
 from .publication import (
     BoundListing,
     PublicationCandidate,
@@ -88,6 +90,9 @@ from .site_projections import (
 )
 
 __all__ = [
+    "AcceptanceRecords",
+    "SQLitePublicationAcceptances",
+    "ListingLocks",
     "APPROVAL_UNREADABLE",
     "ApprovalKeys",
     "AWAITING_APPROVAL",

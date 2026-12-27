@@ -19,7 +19,10 @@ import pytest
 from custody_keysets import custody_store
 from floor_database import create_floor_database, floor_ids, floor_snapshot
 from injected_time import InjectedTime
-from market_capacity_publication.migrations import PUBLICATION_APPROVAL_TABLES
+from market_capacity_publication.migrations import (
+    PUBLICATION_ACCEPTANCES,
+    PUBLICATION_APPROVAL_TABLES,
+)
 from market_contact_exchange_storefront import (
     IntroductionPayloadsDeletedError,
     IntroductionRecord,
@@ -793,3 +796,42 @@ def test_the_publication_approval_tables_are_created_empty_and_not_backfilled(tm
         assert columns["publication_withdrawals"] == [
             "derivation_key", "epoch", "closed", "withdrawn_at",
         ]
+
+
+def test_the_publication_acceptance_record_joins_the_chain(tmp_path) -> None:
+    """A database at the floor and a fresh one reach one schema with the
+    acceptance record, and the chain without it refuses the upgraded database
+    as ahead, unchanged."""
+    floor = create_floor_database(tmp_path / "floor.db")
+    fresh = tmp_path / "fresh.db"
+    with sqlite3.connect(floor) as connection:
+        connection.execute(
+            "INSERT INTO publications (listing_id, registry_url, payload_json, "
+            "published_at, status) VALUES "
+            "('lst-1', 'https://registry.example', '{}', 1, 'published')"
+        )
+    migrate_storefront_database(floor)
+    migrate_storefront_database(fresh)
+
+    with sqlite3.connect(floor) as connection:
+        assert connection.execute("SELECT * FROM publication_acceptances").fetchall() == [
+            ("lst-1", "https://registry.example")
+        ]
+    assert _snapshot(floor) == _snapshot(fresh)
+    assert "publication_acceptances" in _snapshot(fresh)["tables"]
+    earlier = dataclasses.replace(
+        CHAIN,
+        migrations=tuple(
+            migration
+            for migration in CHAIN.migrations
+            if migration.id != PUBLICATION_ACCEPTANCES.id
+        ),
+    )
+    assert check_sqlite_file(earlier, floor).state is CheckState.AHEAD
+    connection = sqlite3.connect(floor)
+    try:
+        with pytest.raises(MigrationRefused):
+            migrate(earlier, SqliteMigrationConnection(connection))
+    finally:
+        connection.close()
+    assert _snapshot(floor) == _snapshot(fresh)

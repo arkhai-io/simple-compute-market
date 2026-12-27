@@ -1247,7 +1247,7 @@ takes the operator behaviour as an option a storefront asks for; none does until
 6h, but status convergence skips a withheld listing in either mode once a domain answers
 that one is.
 
-- [ ] 6d.1 Add the send turn and the state lock, each per listing, in
+- [x] 6d.1 Add the send turn and the state lock, each per listing, in
   `kit/capacity-publication/src/market_capacity_publication/listing_locks.py`: one instance
   a storefront's composition root builds and passes to every `PublicationRuntime` it
   constructs, as it does the projection state; the state lock taken inside a turn and never
@@ -1256,7 +1256,10 @@ that one is.
   `kit/capacity-publication/tests/unit/test_listing_locks.py`, synchronized on events with
   bounds: two runtimes over one instance sharing a turn; different listings independent; a
   cancelled holder releasing; and the inverted order refused rather than deadlocking.
-- [ ] 6d.2 In `publication.py`, for a runtime asked for operator behaviour, make each
+  - Done: `ListingLocks`. No composition root builds one yet: 6f and 6h pass it. Unit
+    (`test_listing_locks.py`, with `operator_doubles.py`): passed. With the turn made a
+    no-op, or the refusal removed, a test failed.
+- [x] 6d.2 In `publication.py`, for a runtime asked for operator behaviour, make each
   publish, close and reopen one turn: build what is sent from the listing as stored once
   the turn is held (its close when closed, nothing when open and withheld, else its terms,
   through the domain's candidate and 6a.1's builder); write each target's record `failed`
@@ -1271,7 +1274,23 @@ that one is.
   registry after it; newer terms stored during a send, the acceptance recorded with the
   older and the newer sent next; a refused, a lost and a half-finished reopen; no state
   lock held at any request; and the released call order in `automatic` mode.
-- [ ] 6d.3 In the same runtime's `publication_divergence` and `converge`, treat an open
+  - Done: `PublicationRuntime` takes `operator_sends` and `withheld`. A record is written
+    `failed` before the first request of every send; where the registry also needs the
+    open status, it stays `failed`, with the accepted payload, until that is taken too.
+    A turn answers a failure as an `error` result, as an unlocked send does (a binding
+    mismatch still raises), so a committed close is not counted as a failed one.
+    Unit (`test_publication.py`): passed, the automatic-mode call order included. With
+    each of these undone by hand, a test failed: the turn; sending the listing as stored
+    once the turn is held; the record written first; `published` only after both
+    requests; the state lock held for a close's and a reopen's write and a send's read,
+    and released before a publish, a close and the open-status request; the sweep sparing
+    a listing opened while its close waited; and the error answer.
+  - Handoff to 6f and 6h: `ListingLocks.state` is not reentrant and `close()` and
+    `reopen()` take it, so a domain that must read a key's mark and write a reopen in one
+    step (D3) does its own write under `locks.state` and then calls `publish()`, which
+    takes the turn. `publish()` without locks never consults `withheld`: a domain's own
+    paths keep a withheld listing local.
+- [x] 6d.3 In the same runtime's `publication_divergence` and `converge`, treat an open
   listing in operator mode as behind at each configured registry whose last accepted
   payload differs, as JSON values, from what 6a.1's builder builds for it now, or which has
   no accepted payload or no record; resend to those alone, freshly built and signed, after
@@ -1285,7 +1304,12 @@ that one is.
   listing's storage and before its first send; one of two registries behind; no accepted
   payload; a payload an earlier release built, resent once and not again; and nothing sent
   for a listing whose payloads match, that is closed or withheld, or in `automatic` mode.
-- [ ] 6d.4 Add the acceptance record: a second migration in
+  - Done. A listing whose document cannot be built counts as behind everywhere, so the
+    pass reports it unrepaired. Unit (`test_registry_convergence.py`) and library
+    integration (`test_registry_sends.py`, core's chain and SQLite client, a registries
+    double): passed. With the payload comparison or the withheld filter undone by hand,
+    tests failed.
+- [x] 6d.4 Add the acceptance record: a second migration in
   `kit/capacity-publication/src/market_capacity_publication/migrations.py`, after
   `PUBLICATION_APPROVALS` and leaving it unedited, creating a table keyed by listing ID and
   registry URL and copying into it exactly the `publications` rows reading `published` with
@@ -1302,12 +1326,27 @@ that one is.
   and a failed close. Extend both storefronts'
   `tests/integration/test_migration_chain.py` with a floor and a fresh database reaching
   one schema, and the upgraded database refused as ahead by the chain without it.
-- [ ] 6d.5 Verification point: `make -C kit/capacity-publication test` (unit, library
+  - Done: `capacity_publication_acceptances` (`migrations.py`) and
+    `SQLitePublicationAcceptances` (`acceptances.py`), whose `accepted_by_a_registry` is
+    the rule; 6f asks it for VM's withheld listings. Library integration
+    (`test_registry_acceptances.py`; both storefronts' `test_migration_chain.py`, 32 VM
+    and 24 bare metal): passed. With the copy's payload condition or the entry's sign
+    undone by hand, tests failed.
+- [x] 6d.5 Verification point: `make -C kit/capacity-publication test` (unit, library
   integration) and both storefronts' migration tests (library integration) pass, and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: `multi_registry` and `e2e_bare_metal_publication` run convergence and the
   sweep in `automatic` mode, which this section keeps; none runs operator mode, and none is
   owed.
+  - Done: `make -C kit/capacity-publication test` (286 passed: unit and library
+    integration), both storefronts' `test_migration_chain.py` (32 VM, 24 bare metal) and
+    `change-workflow run pre-commit` (the relock, `check-packaging`, every suite, strict
+    validation and the eight checks of `make check-repository`) passed on this commit's
+    tree but for this note. A first attempt failed `make test` and the validation in an
+    environment without `helm` and `bunx` on `PATH`. No version moved: the publication
+    kit and both storefronts already carry this change's minor bump. End-to-end: by
+    reading the plan and the diff, not by running a lane: none runs operator mode, and
+    none is owed. No `Owed by validation:` lines.
 
 ## 6e. The gate closes on a proven removal and judges what is permitted now
 

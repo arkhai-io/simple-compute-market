@@ -1,21 +1,31 @@
-"""Schema-opaque listing publication and capacity reconciliation mechanics."""
+"""Schema-opaque listing publication and capacity reconciliation mechanics.
+
+A runtime given a storefront's :class:`~.listing_locks.ListingLocks` publishes
+as an ``operator``-approval storefront does: each listing's sends take turns,
+a send carries the listing as stored once its turn comes, every publication is
+recorded failed before its first request, and convergence also resends a
+listing to a registry whose last accepted document differs from what the
+listing would publish now. Without them it compares recorded outcomes alone.
+"""
 
 from __future__ import annotations
-from contextlib import asynccontextmanager
-
+import json
 import logging
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar
 
 from core_storefront.registry_publication import (
     close_listing_in_registries,
+    listing_publication_payload,
     publish_listing_to_registries,
     reopen_listing_in_registries,
 )
 from core_storefront.sqlite_client import SellerClosedListingError
 
 from .capacity import CapacityBindingError, PublicationBinding
+from .listing_locks import ListingLocks
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +100,12 @@ class PublicationRepository(Protocol):
         published_payload: Any = None,
     ) -> Any: ...
     async def open_listing_ids(self) -> Collection[str]: ...
+    async def load_published_payloads(
+        self, *, listing_id: str
+    ) -> dict[str, dict[str, Any]]:
+        """Each registry's last accepted listing document, read by a runtime
+        holding listing locks."""
+        ...
 
 
 class PublicationDomainHooks(Protocol[PayloadT]):
@@ -157,6 +173,15 @@ class RegistrySweep:
 RegistryClientFactory = Callable[[], Any]
 RequestFactory = Callable[..., Any]
 PublishedEvent = Callable[..., Any]
+#: Whether a stored listing is withheld from registries, by its domain's
+#: judgement. Convergence sends a withheld listing no publication or reopen, and
+#: neither does any send of a runtime holding listing locks.
+WithheldListing = Callable[[Mapping[str, Any]], Awaitable[bool]]
+
+
+def _document(payload: Mapping[str, Any]) -> str:
+    """A listing document as JSON values: member order aside, numbers exactly."""
+    return json.dumps(payload, sort_keys=True)
 
 
 class PublicationRuntime(Generic[PayloadT]):
@@ -174,6 +199,8 @@ class PublicationRuntime(Generic[PayloadT]):
         update_listing_request_factory: RequestFactory,
         storefront_url: str,
         on_published: PublishedEvent | None = None,
+        operator_sends: ListingLocks | None = None,
+        withheld: WithheldListing | None = None,
     ) -> None:
         self._repository = repository
         self._hooks = hooks
@@ -184,6 +211,8 @@ class PublicationRuntime(Generic[PayloadT]):
         self._update_listing_request_factory = update_listing_request_factory
         self._storefront_url = storefront_url
         self._on_published = on_published
+        self._locks = operator_sends
+        self._withheld = withheld
         if self._enabled and not self._registry_urls:
             raise ValueError("enabled publication requires at least one registry URL")
         if not isinstance(storefront_url, str) or not storefront_url.strip():
@@ -192,9 +221,16 @@ class PublicationRuntime(Generic[PayloadT]):
     async def publish(
         self, candidate: PublicationCandidate[PayloadT]
     ) -> dict[str, Any]:
-        """Publish only a candidate whose durable binding matches exactly."""
+        """Publish only a candidate whose durable binding matches exactly.
+
+        A runtime holding listing locks sends the listing as stored once its
+        turn comes, not ``candidate``'s payload: its close if it has closed,
+        and nothing if it is withheld.
+        """
         await self._require_persisted_binding(candidate.listing_id, candidate.binding)
         self._hooks.validate_candidate(candidate)
+        if self._takes_turns:
+            return await self._send_stored(candidate.listing_id)
         return await publish_listing_to_registries(
             candidate.payload,
             enabled=self._enabled,
@@ -227,12 +263,17 @@ class PublicationRuntime(Generic[PayloadT]):
                 f"closed_by must be one of {sorted(_CLOSED_BY_VALUES)}, "
                 f"not {closed_by!r}"
             )
-        await self._require_persisted_binding(listing.listing_id, listing.binding)
-        await self._repository.update_listing(
-            listing_id=listing.listing_id,
-            status="closed",
-            closed_by=closed_by,
-        )
+        async with self._state(listing.listing_id):
+            await self._require_persisted_binding(listing.listing_id, listing.binding)
+            await self._repository.update_listing(
+                listing_id=listing.listing_id,
+                status="closed",
+                closed_by=closed_by,
+            )
+        # The local close has committed, so it never waited for a registry; only
+        # telling the registries waits its turn.
+        if self._takes_turns:
+            return await self._send_stored(listing.listing_id)
         return await close_listing_in_registries(
             listing.listing_id,
             enabled=self._enabled,
@@ -257,13 +298,18 @@ class PublicationRuntime(Generic[PayloadT]):
                 f"reopened_by must be one of {sorted(_CLOSED_BY_VALUES)}, "
                 f"not {reopened_by!r}"
             )
-        await self._require_persisted_binding(candidate.listing_id, candidate.binding)
-        self._hooks.validate_candidate(candidate)
-        await self._repository.update_listing(
-            listing_id=candidate.listing_id,
-            status="open",
-            reopened_by=reopened_by,
-        )
+        async with self._state(candidate.listing_id):
+            await self._require_persisted_binding(
+                candidate.listing_id, candidate.binding
+            )
+            self._hooks.validate_candidate(candidate)
+            await self._repository.update_listing(
+                listing_id=candidate.listing_id,
+                status="open",
+                reopened_by=reopened_by,
+            )
+        if self._takes_turns:
+            return await self._send_stored(candidate.listing_id, open_status=True)
         published = await self.publish(candidate)
         if published.get("status") != "published":
             return published
@@ -403,7 +449,11 @@ class PublicationRuntime(Generic[PayloadT]):
 
         Read from the durable per-registry records: a registry that missed a
         publish, close, or reopen recorded it as failed, and disagrees with the
-        listing's local status until repaired.
+        listing's local status until repaired. A runtime holding listing locks
+        also reports an open listing at each configured registry whose last
+        accepted document is not what the listing would publish now, or that
+        accepted none. A withheld listing owes no registry a publication or
+        reopen, so only its close is reported.
         """
         if not self._enabled:
             return ()
@@ -414,6 +464,20 @@ class PublicationRuntime(Generic[PayloadT]):
         for row in rows:
             key = (str(row["listing_id"]), str(row["listing_status"]))
             grouped.setdefault(key, []).append(str(row["registry_url"]))
+        if self._withheld is not None:
+            for listing_id, status in list(grouped):
+                if status != "open":
+                    continue
+                listing = await self._repository.load_listing(listing_id=listing_id)
+                if listing is not None and await self._is_withheld(listing):
+                    del grouped[(listing_id, status)]
+        if self._locks is not None:
+            for listing_id in sorted(await self._repository.open_listing_ids()):
+                behind = await self._behind(listing_id)
+                if not behind:
+                    continue
+                urls = grouped.setdefault((listing_id, "open"), [])
+                urls.extend(url for url in behind if url not in urls)
         return tuple(
             RegistryDivergence(listing_id, status, tuple(urls))
             for (listing_id, status), urls in grouped.items()
@@ -509,13 +573,18 @@ class PublicationRuntime(Generic[PayloadT]):
                         UnheldListingClose(listing_id, url, "planned") for url in urls
                     )
                     continue
-                request = self._update_listing_request_factory(
-                    updates={"status": "closed"}
-                )
-                results = await client.update_listing_per_registry(
-                    listing_id=listing_id,
-                    payloads={url: request for url in urls},
-                )
+                async with self._turn(listing_id):
+                    # A listing opened while this close waited for its turn
+                    # stays open: the close is of what the turn finds stored.
+                    if self._locks is not None and await self._is_open(listing_id):
+                        continue
+                    request = self._update_listing_request_factory(
+                        updates={"status": "closed"}
+                    )
+                    results = await client.update_listing_per_registry(
+                        listing_id=listing_id,
+                        payloads={url: request for url in urls},
+                    )
                 for result in results:
                     closes.append(
                         UnheldListingClose(
@@ -533,18 +602,18 @@ class PublicationRuntime(Generic[PayloadT]):
         async def diverged(_listing_id: str, urls: list[str]) -> list[str]:
             return [url for url in urls if url in targets]
 
-        if divergence.listing_status == "closed":
-            await close_listing_in_registries(
+        if self._takes_turns:
+            await self._send_stored(
                 divergence.listing_id,
-                enabled=self._enabled,
-                registry_client_factory=self._open_registry_client,
-                update_listing_request_factory=self._update_listing_request_factory,
-                select_target_registries=diverged,
-                record_publications=self._record_closures,
+                open_status=True,
+                registry_urls=divergence.registry_urls,
             )
             return
+        if divergence.listing_status == "closed":
+            await self._send_close(divergence.listing_id, divergence.registry_urls)
+            return
         listing = await self._repository.load_listing(listing_id=divergence.listing_id)
-        if listing is None:
+        if listing is None or await self._is_withheld(listing):
             return
         candidate = await self._hooks.publication_candidate(listing)
         await self._require_persisted_binding(candidate.listing_id, candidate.binding)
@@ -568,6 +637,251 @@ class PublicationRuntime(Generic[PayloadT]):
             select_target_registries=diverged,
             record_publications=self._record_reopens,
         )
+
+    # -- turns --------------------------------------------------------------
+
+    @property
+    def _takes_turns(self) -> bool:
+        return self._locks is not None and self._enabled
+
+    def _turn(self, listing_id: str):
+        if self._locks is None:
+            return nullcontext()
+        return self._locks.send_turn(listing_id)
+
+    def _state(self, listing_id: str):
+        if self._locks is None:
+            return nullcontext()
+        return self._locks.state(listing_id)
+
+    async def _is_withheld(self, listing: Mapping[str, Any]) -> bool:
+        return self._withheld is not None and await self._withheld(listing)
+
+    async def _is_open(self, listing_id: str) -> bool:
+        async with self._state(listing_id):
+            listing = await self._repository.load_listing(listing_id=listing_id)
+        return listing is not None and listing.get("status") == "open"
+
+    async def _stored_candidate(
+        self, listing: dict[str, Any]
+    ) -> PublicationCandidate[PayloadT]:
+        """``listing`` as its domain publishes it, checked as a publication is."""
+        candidate = await self._hooks.publication_candidate(listing)
+        await self._require_persisted_binding(candidate.listing_id, candidate.binding)
+        self._hooks.validate_candidate(candidate)
+        return candidate
+
+    async def _behind(self, listing_id: str) -> list[str]:
+        """The configured registries whose last accepted document of an open,
+        unwithheld listing is not what it would publish now.
+
+        A listing whose document cannot be built is behind everywhere, so the
+        repair attempts it and reports why it stays unrepaired.
+        """
+        try:
+            async with self._state(listing_id):
+                listing = await self._repository.load_listing(listing_id=listing_id)
+                if listing is None or listing.get("status") != "open":
+                    return []
+                if await self._is_withheld(listing):
+                    return []
+                accepted = await self._repository.load_published_payloads(
+                    listing_id=listing_id
+                )
+                candidate = await self._stored_candidate(listing)
+            built = listing_publication_payload(
+                candidate.payload,
+                listing_request_factory=self._listing_request_factory,
+            )
+            current = _document(built)
+        except Exception as exc:
+            logger.warning(
+                "[REGISTRY] could not build listing %s to compare it: %s",
+                listing_id,
+                exc,
+            )
+            return list(self._registry_urls)
+        return [
+            url
+            for url in self._registry_urls
+            if url not in accepted or _document(accepted[url]) != current
+        ]
+
+    async def _send_stored(
+        self,
+        listing_id: str,
+        *,
+        open_status: bool = False,
+        registry_urls: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """One turn: send the listing as then stored, and record each outcome.
+
+        A closed listing is sent its close, an open withheld one nothing, and
+        any other its terms, then its open status where ``open_status`` asks or
+        a registry's existing record does not read ``published``. A failure is
+        answered as an ``error`` result, as an unlocked send answers one, so a
+        close that committed locally is never reported as failed to close.
+        """
+        assert self._locks is not None
+        async with self._locks.send_turn(listing_id):
+            try:
+                async with self._locks.state(listing_id):
+                    listing = await self._repository.load_listing(
+                        listing_id=listing_id
+                    )
+                    if listing is None or (
+                        listing.get("status") != "closed"
+                        and await self._is_withheld(listing)
+                    ):
+                        return {"status": "skipped", "listing_id": listing_id}
+                    candidate = (
+                        None
+                        if listing.get("status") == "closed"
+                        else await self._stored_candidate(listing)
+                    )
+                if candidate is None:
+                    return await self._send_close(listing_id, registry_urls)
+                return await self._send_terms(
+                    candidate,
+                    open_status=open_status,
+                    registry_urls=registry_urls or self._registry_urls,
+                )
+            except CapacityBindingError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "[REGISTRY] could not send listing %s: %s", listing_id, exc
+                )
+                return {
+                    "status": "error",
+                    "listing_id": listing_id,
+                    "message": str(exc),
+                }
+
+    async def _send_close(
+        self, listing_id: str, registry_urls: Sequence[str] | None = None
+    ) -> dict[str, Any]:
+        """Close at ``registry_urls``, or at every registry that may hold the
+        listing open."""
+
+        async def select(listing: str, urls: list[str]) -> list[str]:
+            if registry_urls is None:
+                return await self._registries_to_target(listing, urls)
+            return [url for url in urls if url in set(registry_urls)]
+
+        return await close_listing_in_registries(
+            listing_id,
+            enabled=self._enabled,
+            registry_client_factory=self._open_registry_client,
+            update_listing_request_factory=self._update_listing_request_factory,
+            select_target_registries=select,
+            record_publications=self._record_closures,
+        )
+
+    async def _send_terms(
+        self,
+        candidate: PublicationCandidate[PayloadT],
+        *,
+        open_status: bool,
+        registry_urls: Sequence[str],
+    ) -> dict[str, Any]:
+        """Publish ``candidate`` at ``registry_urls``, each target's record
+        written ``failed`` first, so a stop at any later point leaves a record
+        convergence resends."""
+        listing_id = candidate.listing_id
+        payload = listing_publication_payload(
+            candidate.payload,
+            listing_request_factory=self._listing_request_factory,
+        )
+        records = {
+            row["registry_url"]: row
+            for row in await self._repository.load_publications(listing_id=listing_id)
+        }
+        targets: list[str] = []
+        for url in registry_urls:
+            try:
+                await self._repository.upsert_publication(
+                    listing_id=listing_id,
+                    registry_url=url,
+                    payload=payload or {},
+                    status="failed",
+                    registry_assigned_id=records.get(url, {}).get(
+                        "registry_assigned_id"
+                    ),
+                    last_error="the registry's answer has not been recorded",
+                    published_payload=None,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[PUBLICATIONS] Not sending %s to %s, whose record could not "
+                    "be written first: %s",
+                    listing_id,
+                    url,
+                    exc,
+                )
+                continue
+            targets.append(url)
+        if not targets:
+            return {
+                "status": "error",
+                "listing_id": listing_id,
+                "message": "no registry's record could be written before sending",
+            }
+        # A registry whose record did not read published may hold the listing
+        # closed, which republishing alone leaves as it is.
+        opening = {
+            url
+            for url in targets
+            if open_status
+            or (url in records and records[url].get("status") != "published")
+        }
+        accepted: list[str] = []
+
+        async def record(listing: str, results: list[dict[str, Any]]) -> None:
+            then_opened = [
+                result
+                for result in results
+                if result["registry_url"] in opening and result.get("success")
+            ]
+            accepted.extend(result["registry_url"] for result in then_opened)
+            # Accepted terms are kept at once; the record reads published only
+            # once the registry has taken the open status too.
+            await self._record_results(
+                listing,
+                then_opened,
+                success_status="failed",
+                publishes_payload=True,
+            )
+            await self._record_publications(
+                listing,
+                [result for result in results if result not in then_opened],
+            )
+
+        published = await publish_listing_to_registries(
+            candidate.payload,
+            enabled=self._enabled,
+            registry_client_factory=self._open_registry_client,
+            listing_request_factory=self._listing_request_factory,
+            storefront_url=self._storefront_url,
+            record_publications=record,
+            on_published=self._on_published,
+            registry_urls=targets,
+        )
+        if published.get("status") != "published" or not accepted:
+            return published
+
+        async def select(_listing: str, urls: list[str]) -> list[str]:
+            return [url for url in urls if url in set(accepted)]
+
+        reopened = await reopen_listing_in_registries(
+            listing_id,
+            enabled=self._enabled,
+            registry_client_factory=self._open_registry_client,
+            update_listing_request_factory=self._update_listing_request_factory,
+            select_target_registries=select,
+            record_publications=self._record_reopens,
+        )
+        return reopened if reopened.get("status") == "error" else published
 
     async def _record_publications(
         self, listing_id: str, results: list[dict[str, Any]]
