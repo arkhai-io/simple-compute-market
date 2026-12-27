@@ -147,6 +147,25 @@ def test_details_outside_the_one_spelling_are_refused(value: dict) -> None:
         parse(wire.ConsentDetails, value)
 
 
+@pytest.mark.parametrize("permission", wire.PAID_PERMISSIONS)
+def test_a_delivered_permission_is_never_also_retained(permission: str) -> None:
+    with pytest.raises(ValidationError):
+        details(retained=[permission])
+
+
+@pytest.mark.parametrize("identifier", ["a", "7", "a" * 128, "a_.:-"])
+def test_an_identifier_of_one_to_128_characters_is_taken(identifier: str) -> None:
+    assert parse(wire.ConnectionRequest, {"connection": identifier}).connection == identifier
+
+
+@pytest.mark.parametrize(
+    "identifier", ["", "a" * 129, "_a", ".a", ":a", "-a", "a b", "a/b", "a\n", "\u00e9a"]
+)
+def test_another_spelling_of_an_identifier_is_refused(identifier: str) -> None:
+    with pytest.raises(ValidationError):
+        parse(wire.ConnectionRequest, {"connection": identifier})
+
+
 def test_a_set_cannot_choose_the_order_of_a_form() -> None:
     value = details().wire()
     with pytest.raises(ValidationError):
@@ -262,7 +281,7 @@ def status(state: str, **overrides) -> dict:
     return value
 
 
-@pytest.mark.parametrize("state", ["awaiting", "fenced", "withdrawn"])
+@pytest.mark.parametrize("state", ["awaiting", "fenced"])
 def test_a_status_may_not_yet_know_the_key(state: str) -> None:
     assert parse(wire.CustodyStatus, status(state, key_id=None)).key_id is None
 
@@ -271,6 +290,7 @@ def test_a_status_may_not_yet_know_the_key(state: str) -> None:
     ("model", "value"),
     [
         (wire.CustodyStatus, status("sealed", key_id=None)),
+        (wire.CustodyStatus, status("withdrawn", key_id=None)),
         (wire.CustodyStatus, status("sealed", first_acknowledgement={
             "kind": "installed", "at": "2030-01-01T10:04:00Z"})),
         (wire.CustodyStatus, status("sealed", first_acknowledgement=None)),
@@ -337,15 +357,18 @@ def test_each_operation_retries_and_refuses_as_stated() -> None:
     assert {op.role for op in wire.DELIVERY_OPERATIONS.values()} == {"connection-delivery"}
     assert account["grant_state"].resource == "attempt"
     non_final = {code for code, refusal in wire.REFUSALS.items() if not refusal.final}
-    assert non_final == {"attempt_pending", "delivery_unresolved", "storefront_connections_off"}
+    assert non_final == {
+        "attempt_pending", "delivery_unresolved", "storefront_connections_off",
+        "paid_connections_unavailable",
+    }
     for name, operation in account.items():
         if non_final & set(operation.refusals):
             assert operation.exact_retry is ExactRetry.RERUN, name
         assert set(operation.refusals) <= set(wire.REFUSALS)
-    assert [
-        name for name, op in account.items() if "storefront_connections_off" in op.refusals
-    ] == ["consent_request", "grant"]
-    assert wire.REFUSALS["issuance_unresolved"].proves_nothing
+    for code in ("storefront_connections_off", "paid_connections_unavailable"):
+        assert [name for name, op in account.items() if code in op.refusals] == [
+            "consent_request", "grant",
+        ], code
     assert list(wire.RefusalBody.model_fields) == ["code"]
 
 
@@ -376,14 +399,15 @@ def test_each_operation_lists_its_refusals() -> None:
     assert {name: set(op.refusals) for name, op in operations.items()} == {
         "consent_request": {
             "malformed_request", "consent_mismatch", "paid_connections_not_offered",
-            "storefront_connections_off", "consent_requests_limited",
-            "consent_code_unavailable", "consent_request_lapsed",
+            "storefront_connections_off", "paid_connections_unavailable",
+            "consent_requests_limited", "consent_code_unavailable", "consent_request_lapsed",
         },
         "consent_state": {"malformed_request", "connection_not_found", "slow_down"},
         "grant": {
             "malformed_request", "connection_not_found", "consent_mismatch",
             "consent_not_approved", "storefront_connections_off",
-            "paid_connections_not_offered", "grant_in_progress", "issuance_unresolved",
+            "paid_connections_unavailable", "paid_connections_not_offered",
+            "grant_in_progress", "issuance_unresolved",
             "grant_exists", "grant_refused", "consent_lapsed", "grant_window_lapsed",
             "connection_withdrawn", "grant_closed", "attempt_pending",
         },
@@ -418,12 +442,54 @@ def test_each_refusal_has_its_status() -> None:
         "connection_not_found": 404, "attempt_pending": 503, "delivery_unresolved": 503,
         "grant_missing": 409, "payout_readiness_unavailable": 503, "delivery_fenced": 409,
         "delivery_concluded": 409, "delivery_mismatch": 409, "attempt_not_found": 404,
+        "paid_connections_unavailable": 503,
     }
-    assert {code for code, refusal in wire.REFUSALS.items() if refusal.proves_nothing} == {
+
+
+#: The refusals of each operation that show nothing about what was or was not issued
+#: or recorded; every other refusal it lists does.
+INCONCLUSIVE = {
+    "consent_request": {"storefront_connections_off", "paid_connections_unavailable"},
+    "consent_state": {"connection_not_found", "slow_down"},
+    "grant": {
+        "storefront_connections_off", "paid_connections_unavailable", "consent_not_approved",
+        "issuance_unresolved", "grant_in_progress", "grant_exists", "grant_closed",
+        "attempt_pending", "connection_not_found",
+    },
+    "grant_state": {"connection_not_found", "attempt_pending"},
+    "acknowledge": {"connection_not_found", "delivery_unresolved"},
+    "withdraw": {"connection_not_found"},
+    "payout_readiness": {"connection_not_found"},
+    **{name: set(op.refusals) for name, op in wire.DELIVERY_OPERATIONS.items()},
+}
+OPERATIONS = {**wire.ACCOUNT_OPERATIONS, **wire.DELIVERY_OPERATIONS}
+
+
+@pytest.mark.parametrize(
+    ("operation", "code"),
+    [(name, code) for name, op in OPERATIONS.items() for code in op.refusals],
+)
+def test_each_operation_states_what_each_of_its_refusals_proves(operation: str, code: str) -> None:
+    refusal = wire.REFUSALS[code]
+    assert refusal.final is (code not in {
         "attempt_pending", "delivery_unresolved", "storefront_connections_off",
-        "issuance_unresolved", "slow_down", "connection_not_found", "delivery_fenced",
-        "delivery_concluded", "delivery_mismatch", "attempt_not_found",
-    }
+        "paid_connections_unavailable",
+    })
+    assert OPERATIONS[operation].proves_nothing(code) is (code in INCONCLUSIVE[operation])
+
+
+def test_one_code_proves_nothing_of_a_delivery_and_something_of_a_consent_request() -> None:
+    assert OPERATIONS["storefront-connection.deliver"].proves_nothing("malformed_request")
+    assert OPERATIONS["storefront-connection.fence-delivery"].proves_nothing("malformed_request")
+    assert not OPERATIONS["consent_request"].proves_nothing("malformed_request")
+
+
+@pytest.mark.parametrize(
+    ("operation", "code"),
+    [("withdraw", "grant_refused"), ("consent_state", "malformed"), ("grant", "slow_down")],
+)
+def test_a_refusal_an_operation_does_not_list_proves_nothing(operation: str, code: str) -> None:
+    assert OPERATIONS[operation].proves_nothing(code)
 
 
 def test_the_readiness_relay_keeps_the_answer_byte_for_byte() -> None:
@@ -474,11 +540,43 @@ def record_jws(signing: Ed25519Signer, claims: dict, **header: str) -> str:
     )
 
 
-def test_a_record_holds_until_its_exclusive_end() -> None:
-    record = verify(wire.sign_consent_record(CONSENT_SIGNER, parse(wire.ConsentRecord, record_value())))
-    end = wire.parse_instant("2030-01-01T10:09:30Z")
-    assert record.approval_holds(end - 1)
-    assert not record.approval_holds(end)
+APPROVED_AT = wire.parse_instant("2030-01-01T09:59:30Z")
+APPROVAL_END = wire.parse_instant("2030-01-01T10:09:30Z")
+
+
+@pytest.mark.parametrize(
+    ("instant", "holds"),
+    [
+        (APPROVED_AT - 1, False), (APPROVED_AT, True), (APPROVED_AT + 1, True),
+        (APPROVAL_END - 1, True), (APPROVAL_END, False), (APPROVAL_END + 1, False),
+    ],
+)
+def test_the_account_service_judges_both_bounds(instant: int, holds: bool) -> None:
+    record = parse(wire.ConsentRecord, record_value())
+    assert record.holds_for_account_service(instant) is holds
+
+
+@pytest.mark.parametrize(
+    ("instant", "tolerance", "holds"),
+    [
+        # The approval instant is the account service's to judge alone.
+        (APPROVED_AT - 1, 0, True),
+        (APPROVAL_END - 1, 0, True), (APPROVAL_END, 0, False), (APPROVAL_END + 1, 0, False),
+        (APPROVAL_END - 31, 30, True), (APPROVAL_END - 30, 30, False),
+        (APPROVAL_END - 29, 30, False),
+    ],
+)
+def test_the_connection_service_judges_the_end_alone_and_earlier(
+    instant: int, tolerance: int, holds: bool
+) -> None:
+    record = parse(wire.ConsentRecord, record_value())
+    assert record.holds_for_connection_service(instant, clock_tolerance=tolerance) is holds
+
+
+def test_a_tolerance_never_moves_the_end_later() -> None:
+    record = parse(wire.ConsentRecord, record_value())
+    with pytest.raises(ValueError):
+        record.holds_for_connection_service(APPROVAL_END, clock_tolerance=-1)
 
 
 @pytest.mark.parametrize(
@@ -534,3 +632,56 @@ def test_a_record_naming_another_case_or_registry_is_refused() -> None:
     ):
         with pytest.raises(wire.ConsentRecordRefused):
             verify(record_jws(CONSENT_SIGNER, record_value(details=differing)))
+
+
+def messages_of_one_attempt() -> list[wire.AttemptBinding]:
+    return [
+        parse(wire.GrantRequest, FORMS[wire.GrantRequest]),
+        parse(wire.Delivery, FORMS[wire.Delivery]),
+        parse(wire.Fence, FORMS[wire.Fence]),
+        parse(wire.CustodyStatus, FORMS[wire.CustodyStatus]),
+        parse(wire.CustodyStatus, status("awaiting", key_id=None)),
+        parse(wire.CustodyStatus, status("fenced", key_id=None)),
+    ]
+
+
+def test_every_message_about_one_attempt_binds_it_alike() -> None:
+    for first in messages_of_one_attempt():
+        for second in messages_of_one_attempt():
+            assert wire.same_attempt_binding(first, second), (first, second)
+
+
+#: One difference in each member of a binding, a nested member at a time.
+DIFFERENCES = [
+    {("attempt",): "ga_other"},
+    {("connection",): "sc_other"},
+    {("approval",): "ap_other"},
+    {("payee",): "another-payee"},
+    {("permissions_digest",): b64(hashlib.sha256(b"other").digest())},
+    {("recipient", "principal"): principal(signer("other"))},
+    {("recipient", "client_key_digest"): b64(hashlib.sha256(b"other").digest())},
+    # A window's two instants move together, its length being fixed.
+    {
+        ("window", "starts_at"): "2030-01-01T10:00:01Z",
+        ("window", "ends_at"): "2030-01-01T10:10:01Z",
+    },
+    {("key_id",): "key_other"},
+]
+
+
+@pytest.mark.parametrize(
+    "changes", DIFFERENCES, ids=lambda changes: "-".join(next(iter(changes)))
+)
+def test_a_difference_in_any_member_is_another_binding(changes: dict) -> None:
+    value = FORMS[wire.Fence]
+    for path, replacement in changes.items():
+        value = changed(value, path, replacement)
+    other = parse(wire.Fence, value)
+    for message in (wire.Delivery, wire.CustodyStatus):
+        assert not wire.same_attempt_binding(parse(message, FORMS[message]), other)
+        assert not wire.same_attempt_binding(other, parse(message, FORMS[message]))
+
+
+def test_every_member_of_a_binding_has_a_difference_shown() -> None:
+    shown = {path[0] for changes in DIFFERENCES for path in changes}
+    assert shown == set(wire.KeyBinding.model_fields)

@@ -294,6 +294,8 @@ class ConsentDetails(WireModel):
             )
         if len(self.retained) != (1 if self.case == "paid" else 0):
             raise ValueError("a paid detail retains one permission and no other detail any")
+        if set(self.retained) & set(PAID_PERMISSIONS):
+            raise ValueError("a retained permission is never one that is delivered")
         return self
 
 
@@ -511,8 +513,9 @@ class CustodyStatus(AttemptBinding):
     """The delivery's receipt, the status read's answer and the fence's answer.
 
     ``acknowledged``, ``fenced`` and ``withdrawn`` are terminal. ``awaiting`` and
-    ``sealed`` decide nothing. ``key_id`` is ``null`` only while the connection
-    service has not learned it.
+    ``sealed`` decide nothing. ``key_id`` is ``null`` only in ``awaiting`` or
+    ``fenced``, while the connection service has not learned it; the other states
+    each had a key.
     """
 
     _absent_when_none: ClassVar[tuple[str, ...]] = ("first_acknowledgement",)
@@ -524,8 +527,8 @@ class CustodyStatus(AttemptBinding):
 
     @model_validator(mode="after")
     def members_follow_the_state(self) -> CustodyStatus:
-        if self.key_id is None and self.state in ("sealed", "acknowledged"):
-            raise ValueError("a sealed or acknowledged attempt names its key")
+        if self.key_id is None and self.state not in ("awaiting", "fenced"):
+            raise ValueError("a sealed, acknowledged or withdrawn attempt names its key")
         if (self.first_acknowledgement is not None) != (self.state == "acknowledged"):
             raise ValueError("first_acknowledgement is stated exactly when acknowledged")
         return self
@@ -537,23 +540,38 @@ class RefusalBody(WireModel):
     code: Text
 
 
+def same_attempt_binding(first: AttemptBinding, second: AttemptBinding) -> bool:
+    """Whether two messages about an attempt bind it alike.
+
+    Every member of the binding is compared whole, and the key id where both state
+    one: a grant request has none yet, and a status may not have learned it, which
+    the forms admit only in ``awaiting`` and ``fenced``. An attempt has at most one
+    key.
+    """
+
+    if any(
+        getattr(first, name) != getattr(second, name) for name in AttemptBinding.model_fields
+    ):
+        return False
+    keys = {getattr(first, "key_id", None), getattr(second, "key_id", None)} - {None}
+    return len(keys) <= 1
+
+
 # --- Operations and refusals --------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Refusal:
-    """A refusal code of this wire and what a caller may take from it.
+    """A refusal code of this wire.
 
     ``final`` is false where the authority asks to be asked again, having recorded
-    nothing as the outcome. ``proves_nothing`` is true where the caller may infer
-    nothing about what was or was not issued. A refusal an operation does not list,
-    the profile's own apart, proves nothing either.
+    nothing as the outcome. What a refusal shows depends on the operation it answers:
+    see :meth:`Operation.proves_nothing`.
     """
 
     code: str
     status: int
     final: bool = True
-    proves_nothing: bool = False
 
 
 def _refusals(*entries: Refusal) -> dict[str, Refusal]:
@@ -564,12 +582,13 @@ REFUSALS: dict[str, Refusal] = _refusals(
     Refusal("malformed_request", 422),
     Refusal("consent_mismatch", 409),
     Refusal("paid_connections_not_offered", 409),
-    Refusal("storefront_connections_off", 503, final=False, proves_nothing=True),
+    Refusal("storefront_connections_off", 503, final=False),
+    Refusal("paid_connections_unavailable", 503, final=False),
     Refusal("consent_requests_limited", 429),
     Refusal("consent_code_unavailable", 503),
-    Refusal("slow_down", 400, proves_nothing=True),
+    Refusal("slow_down", 400),
     Refusal("grant_in_progress", 409),
-    Refusal("issuance_unresolved", 503, proves_nothing=True),
+    Refusal("issuance_unresolved", 503),
     Refusal("grant_exists", 409),
     Refusal("grant_refused", 502),
     Refusal("consent_lapsed", 410),
@@ -578,18 +597,15 @@ REFUSALS: dict[str, Refusal] = _refusals(
     Refusal("grant_closed", 409),
     Refusal("consent_not_approved", 409),
     Refusal("consent_request_lapsed", 410),
-    # It shows that no standing record exists only on a consent-state read made after
-    # the consent request's commit bound passed, by a caller that never held an
-    # answer showing the connection; anywhere else it is silence.
-    Refusal("connection_not_found", 404, proves_nothing=True),
-    Refusal("attempt_pending", 503, final=False, proves_nothing=True),
-    Refusal("delivery_unresolved", 503, final=False, proves_nothing=True),
+    Refusal("connection_not_found", 404),
+    Refusal("attempt_pending", 503, final=False),
+    Refusal("delivery_unresolved", 503, final=False),
     Refusal("grant_missing", 409),
     Refusal("payout_readiness_unavailable", 503),
-    Refusal("delivery_fenced", 409, proves_nothing=True),
-    Refusal("delivery_concluded", 409, proves_nothing=True),
-    Refusal("delivery_mismatch", 409, proves_nothing=True),
-    Refusal("attempt_not_found", 404, proves_nothing=True),
+    Refusal("delivery_fenced", 409),
+    Refusal("delivery_concluded", 409),
+    Refusal("delivery_mismatch", 409),
+    Refusal("attempt_not_found", 404),
 )
 
 
@@ -607,6 +623,15 @@ class Operation:
     request: type[WireModel] | None
     answers: tuple[type[WireModel], ...]
     refusals: tuple[str, ...]
+    #: The listed refusals that show nothing here.
+    inconclusive: frozenset[str]
+
+    def proves_nothing(self, code: str) -> bool:
+        """Whether a caller refused ``code`` here may infer nothing about what was or
+        was not recorded or issued. A refusal the operation does not list shows
+        nothing."""
+
+        return code not in self.refusals or code in self.inconclusive
 
 
 def _account(
@@ -616,12 +641,14 @@ def _account(
     answers: tuple[type[WireModel], ...],
     refusals: tuple[str, ...],
     *,
+    inconclusive: tuple[str, ...],
     resource: Literal["connection", "attempt"] = "connection",
     exact_retry: ExactRetry = ExactRetry.RERUN,
 ) -> Operation:
     return Operation(
         name, "POST", f"/connections/{path}", resource, exact_retry,
         ROLE_CONNECTION_SERVICE, request, answers, ("malformed_request", *refusals),
+        frozenset(inconclusive),
     )
 
 
@@ -635,67 +662,99 @@ ACCOUNT_OPERATIONS: dict[str, Operation] = {
             (ConsentAnswer, StateRead),
             (
                 "consent_mismatch", "paid_connections_not_offered",
-                "storefront_connections_off", "consent_requests_limited",
-                "consent_code_unavailable", "consent_request_lapsed",
+                "storefront_connections_off", "paid_connections_unavailable",
+                "consent_requests_limited", "consent_code_unavailable",
+                "consent_request_lapsed",
             ),
+            inconclusive=("storefront_connections_off", "paid_connections_unavailable"),
         ),
         _account(
             "consent_state", "{connection}/state", ConnectionRequest, (StateRead,),
             ("connection_not_found", "slow_down"),
+            # ``connection_not_found`` shows that no standing record exists only on a
+            # state read made after the consent request's commit bound passed, by a
+            # caller that never held an answer showing the connection. The caller
+            # judges that; the refusal alone shows nothing.
+            inconclusive=("connection_not_found", "slow_down"),
         ),
         _account(
             "grant", "{connection}/grant", GrantRequest, (GrantAnswer,),
             (
                 "connection_not_found", "consent_mismatch", "consent_not_approved",
-                "storefront_connections_off", "paid_connections_not_offered",
-                "grant_in_progress", "issuance_unresolved", "grant_exists", "grant_refused",
+                "storefront_connections_off", "paid_connections_unavailable",
+                "paid_connections_not_offered", "grant_in_progress", "issuance_unresolved",
+                "grant_exists", "grant_refused",
                 "consent_lapsed", "grant_window_lapsed", "connection_withdrawn",
                 "grant_closed", "attempt_pending",
+            ),
+            # None of these says what became of the attempt: only its key state does.
+            inconclusive=(
+                "connection_not_found", "consent_not_approved", "storefront_connections_off",
+                "paid_connections_unavailable", "grant_in_progress", "issuance_unresolved",
+                "grant_exists", "grant_closed", "attempt_pending",
             ),
         ),
         _account(
             "grant_state", "{connection}/grant/{attempt}", GrantStateRequest, (KeyStateAnswer,),
             ("connection_not_found", "attempt_pending"), resource="attempt",
+            inconclusive=("connection_not_found", "attempt_pending"),
         ),
         _account(
             "acknowledge", "{connection}/acknowledge", AcknowledgeRequest, (AcknowledgeAnswer,),
             ("connection_not_found", "consent_mismatch", "grant_missing", "delivery_unresolved"),
+            inconclusive=("connection_not_found", "delivery_unresolved"),
         ),
         _account(
             "withdraw", "{connection}/withdraw", WithdrawRequest, (WithdrawAnswer,),
-            ("connection_not_found", "consent_mismatch"), exact_retry=ExactRetry.RECORDED,
+            ("connection_not_found", "consent_mismatch"),
+            inconclusive=("connection_not_found",), exact_retry=ExactRetry.RECORDED,
         ),
         _account(
             "payout_readiness", "{connection}/payout-readiness", ConnectionRequest,
             (ReadinessAnswer,), ("connection_not_found", "payout_readiness_unavailable"),
+            inconclusive=("connection_not_found",),
         ),
     )
 }
 
 _DELIVERIES = "/v1/storefront-connection-deliveries/{attempt}"
 
-#: The operations the connection service serves to the account service. No refusal of
-#: one, ``malformed_request`` included, is evidence of an attempt's state: only a
-#: verified custody status is.
+
+def _delivery(
+    name: str,
+    method: str,
+    path: str,
+    request: type[WireModel] | None,
+    refusals: tuple[str, ...],
+    *,
+    exact_retry: ExactRetry = ExactRetry.RERUN,
+) -> Operation:
+    # No refusal of a delivery route, ``malformed_request`` included, is evidence of
+    # an attempt's state: only a verified custody status is.
+    return Operation(
+        name, method, path, "attempt", exact_retry, ROLE_CONNECTION_DELIVERY,
+        request, (CustodyStatus,), refusals, frozenset(refusals),
+    )
+
+
+#: The operations the connection service serves to the account service.
 DELIVERY_OPERATIONS: dict[str, Operation] = {
     operation.name: operation
     for operation in (
-        Operation(
-            "storefront-connection.deliver", "PUT", _DELIVERIES, "attempt",
-            ExactRetry.RECORDED, ROLE_CONNECTION_DELIVERY, Delivery, (CustodyStatus,),
+        _delivery(
+            "storefront-connection.deliver", "PUT", _DELIVERIES, Delivery,
             (
                 "malformed_request", "delivery_mismatch", "delivery_fenced",
                 "delivery_concluded", "attempt_not_found",
             ),
+            exact_retry=ExactRetry.RECORDED,
         ),
-        Operation(
-            "storefront-connection.delivery-status", "GET", _DELIVERIES, "attempt",
-            ExactRetry.RERUN, ROLE_CONNECTION_DELIVERY, None, (CustodyStatus,),
+        _delivery(
+            "storefront-connection.delivery-status", "GET", _DELIVERIES, None,
             ("attempt_not_found",),
         ),
-        Operation(
-            "storefront-connection.fence-delivery", "POST", f"{_DELIVERIES}/fence", "attempt",
-            ExactRetry.RERUN, ROLE_CONNECTION_DELIVERY, Fence, (CustodyStatus,),
+        _delivery(
+            "storefront-connection.fence-delivery", "POST", f"{_DELIVERIES}/fence", Fence,
             ("malformed_request", "delivery_mismatch", "attempt_not_found"),
         ),
     )
@@ -724,10 +783,24 @@ class ConsentRecord(WireModel):
             raise ValueError("an approval ends 600 seconds after it is given")
         return self
 
-    def approval_holds(self, instant: int) -> bool:
-        """Whether the approval still holds at ``instant``; its end is exclusive."""
+    def holds_for_account_service(self, instant: int) -> bool:
+        """The account service's judgement of the approval on its own clock: from
+        the approval instant, inclusive, to the end, exclusive."""
 
-        return instant < parse_instant(self.valid_until)
+        return parse_instant(self.approved_at) <= instant < parse_instant(self.valid_until)
+
+    def holds_for_connection_service(self, instant: int, *, clock_tolerance: int) -> bool:
+        """The connection service's judgement: the end alone, ``clock_tolerance``
+        seconds early.
+
+        The approval instant is not judged: a lower bound on a second clock would
+        refuse a fresh approval for ordinary skew and protect nothing, since the
+        account service judges every paid mint.
+        """
+
+        if clock_tolerance < 0:
+            raise ValueError("a clock tolerance never moves the end later")
+        return instant < parse_instant(self.valid_until) - clock_tolerance
 
 
 class ConsentRecordRefused(ValueError):
@@ -765,7 +838,8 @@ def verify_consent_record(
     addressed to ``audience`` and naming exactly ``details``.
 
     A record stays evidence after its approval ends, so this reads no clock; a
-    caller about to issue asks :meth:`ConsentRecord.approval_holds`.
+    caller about to act on the approval asks the record for its own party's
+    judgement.
     """
 
     if consent_signer.scheme != IdentityScheme.ED25519:
@@ -844,6 +918,7 @@ __all__ = [
     "key_fingerprint",
     "parse_instant",
     "permissions_digest",
+    "same_attempt_binding",
     "sign_consent_record",
     "verify_consent_record",
 ]

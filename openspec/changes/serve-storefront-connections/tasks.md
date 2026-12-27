@@ -135,7 +135,7 @@ fingerprint is computed for display and authorizes nothing". Touches `kit/identi
   and not for the corrected tree. D3's comparisons and the activation record touch no form of
   this wire: the relay stays opaque bytes.
 
-- [ ] 1.5 In `kit/identity/src/market_identity/storefront_connection_consent.py`, add
+- [x] 1.5 In `kit/identity/src/market_identity/storefront_connection_consent.py`, add
   `paid_connections_unavailable`, 503 and non-final, to the consent request and the grant alone,
   and state what a refusal proves on the operation and not on the shared code (D1, D2 items 5
   and 6, D8). Every refusal of a delivery, a status read or a fence proves nothing,
@@ -146,30 +146,53 @@ fingerprint is computed for display and authorizes nothing". Touches `kit/identi
   Verify with unit tests of every operation and refusal pair's status, finality and what it
   proves, `malformed_request` differing between a delivery and a consent request, and a refusal
   an operation does not list proving nothing.
-- [ ] 1.6 In the same module, refuse a custody status `withdrawn` with a null `key_id`, and a
+- [x] 1.6 In the same module, refuse a custody status `withdrawn` with a null `key_id`, and a
   paid detail whose `retained` permission is also delivered (D1, D2 item 3). Verify with unit
   tests of each, of `awaiting` and `fenced` still admitting a null id, and of the identifier at
   1, 128 and 129 characters and with a refused first character.
-- [ ] 1.7 In the same module, give the approval's two judgements apart (D1): the account
+- [x] 1.7 In the same module, give the approval's two judgements apart (D1): the account
   service's, both bounds, the approval instant inclusive and the end exclusive; and the
   connection service's, the end alone, earlier by the tolerance its caller states and never
   later. Neither adds leeway, and no function judges the approval instant for the connection
   service. Verify with unit tests at each bound, one second either side, and with a tolerance.
-- [ ] 1.8 In the same module, give one operation that takes the plain binding of any message
+- [x] 1.8 In the same module, give one operation that takes the plain binding of any message
   about an attempt and compares two whole, the key id included where both state one; a null id,
   admitted only in `awaiting` and `fenced`, is compared on the rest (D2, "The binding" and item
   3). Verify with unit tests that a grant, delivery, fence and status of one attempt compare
   equal, and that a difference in each single member, nested ones included, does not.
-- [ ] 1.9 In `core/storefront-client/README.md`, drop the version from the line naming the
+- [x] 1.9 In `core/storefront-client/README.md`, drop the version from the line naming the
   identity kit, so that it cannot go stale again. Verify by reading; that package already
   carries this change's one bump.
-- [ ] 1.10 Verify the correction of section 1: 1.5–1.8's suites pass (unit). The kit stays at
+- [x] 1.10 Verify the correction of section 1: 1.5–1.8's suites pass (unit). The kit stays at
   0.10.0, since a change bumps a package once (`package-versions.md`, "Versioning policy"). Run
   `make lock` over the corrected tree and commit whatever it rewrites; `make check-locks` and
   `make check-version-bumps CHANGE_BASE=origin/dev` pass, and the search 1b.1 names still finds
   every exact pin at 0.10.0. `change-workflow run pre-commit serve-storefront-connections`
   reports no failure.
   End-to-end: none; no lane runs the wire, and none is owed (D15).
+
+  Notes of the correction of section 1. Evidence for 1.5–1.8:
+  `test_storefront_connection_consent.py`, unit, passed, inside the identity kit's whole unit
+  directory of 1086 passed, the vector replay included. Before the source edits the corrected
+  file failed 89 of its tests. `make check-architecture` passed. 1.9 was verified by reading.
+
+  What a refusal proves is now `Operation.proves_nothing(code)`; `Refusal` keeps only its status
+  and finality. The approval's judgements are `ConsentRecord.holds_for_account_service` and
+  `holds_for_connection_service`, which replace `approval_holds`. Whole bindings are compared by
+  `same_attempt_binding`. The committed vectors needed no change to keep passing; 1a.6–1a.10
+  bring them to the corrected forms.
+
+  Outside the plan and left as it is: `core/storefront-client/README.md` also names that
+  package's own version, 0.31.0, which is stale.
+
+  1.10 evidence, on the tree holding the corrections, before this record of it: `make lock`
+  rewrote nothing; `make check-locks` and `make check-version-bumps CHANGE_BASE=origin/dev`
+  passed; all 25 exact identity-kit pins are at 0.10.0; and the whole pre-commit passed against
+  `origin/dev`, the packaging check and `make test` among its steps. Some suites skipped tests,
+  and a skipped test is no evidence; the registry's and introduction custody's PostgreSQL passes
+  ran 373 and 116 tests and they passed. The unit file of 1.5–1.8, run against the commit before
+  this correction, failed there: 89 tests failed and 95 passed. No end-to-end lane, chart
+  release or hosted service ran.
 
 ## 1a. The wire's producer vectors, replayed by the kit
 
