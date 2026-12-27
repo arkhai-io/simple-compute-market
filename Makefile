@@ -54,7 +54,7 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: build-market-binary build-bare-metal-storefront build-e2e-base build-e2e-vm build-e2e-bare-metal build-e2e-apicredits build-e2e-native-gate test-provisioning-iac-native test-bare-metal-iac-native
 .PHONY: run-e2e run-ci fetch-e2e-logs help
 .PHONY: helm-topology-up helm-topology-down helm-topology-check helm-topology-secrets
-.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
+.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-environment-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
 
 # ---------------------------------------------------------------------------
 # Dist — build pure-Python wheels for internal packages before image builds.
@@ -805,6 +805,15 @@ check-comment-hygiene: ## Fail if change-ID/task-number references leak outside 
 check-time-reads: ## Fail on a direct wall-clock read (time.time, datetime.now, …) in production source or the lane doubles, naming each file and line
 	@python3 scripts/check_time_reads.py
 
+# check-environment-reads — a service's settings reach it through its
+# configuration system (docs/guidance/repository/service-configuration.md): no
+# read of the process environment in a service's source but its resolver
+# variables and the reads its pyproject.toml declares, and no declaration that
+# matches no read. What counts as a read, the projects scanned and the exemption
+# are scripts/check_environment_reads.py's. check-packaging runs it.
+check-environment-reads: ## Fail on a service's undeclared read of its process environment, or a declaration matching no read, naming each file and line
+	@python3 scripts/check_environment_reads.py
+
 # ---------------------------------------------------------------------------
 # check-doc-citations — citations resolve (docs/guidance/engineering/documentation.md),
 # here every openspec/, docs/, tools/, scripts/, e2e-tests/, and .agents/ path
@@ -849,7 +858,7 @@ check-uv-version: ## Fail if the installed uv is older than the minimum that wri
 	@python3 scripts/check_uv_version.py
 
 check-packaging: dist ## Run every packaging check against the tree and a freshly built wheelhouse
-	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads
+	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads check-environment-reads
 
 # Every rule of scripts/check_release_components.py; check-workflow-credentials
 # and check-market-binary each run one of them alone.

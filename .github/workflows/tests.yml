@@ -181,6 +181,15 @@ jobs:
       - name: Check package architecture
         run: make check-architecture
 
+  # Reads only the tree: no wheels, no environments.
+  environment-reads:
+    name: check · environment reads
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every environment read in the services' source
+        run: make check-environment-reads
+
   diagrams:
     name: check · diagrams
     runs-on: ubuntu-latest

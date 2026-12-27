@@ -46,3 +46,20 @@ dev = [
     # The tests read rendered variables files back.
     "pyyaml>=6.0",
 ]
+
+# The reads of the process environment that are not settings, each by its file
+# under src/. make check-environment-reads refuses any other.
+[tool.arkhai.environment-reads."compute_provisioning_ansible/runner.py"]
+kind = "subprocess"
+whole = ["playbook_environment"]
+reason = "Builds the environment ansible-playbook runs in from this process's, with the failure callback added."
+
+[tool.arkhai.environment-reads."compute_provisioning_ansible/host_keys.py"]
+kind = "subprocess"
+whole = ["observe_host_key"]
+reason = "Runs the host key scan in this process's environment under the C locale, so its output parses."
+
+[tool.arkhai.environment-reads."compute_provisioning_ansible/callback_plugins/arkhai_failure_records.py"]
+kind = "subprocess"
+names = ["ARKHAI_FAILURE_RECORDS_PATH"]
+reason = "The callback runs inside ansible-playbook, where the runner names the file it records failures in."

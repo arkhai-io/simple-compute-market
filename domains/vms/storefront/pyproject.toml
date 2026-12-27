@@ -223,3 +223,20 @@ packages = ["src/market_storefront"]
 # reason it is installed. make check-architecture warns on one without a reason.
 [tool.arkhai.architecture.runtime-dependencies]
 arkhai-bare-metal = "Registers the bare-metal storefront domain, which the compute-family shell discovers through market.storefront_domains."
+
+# The reads of the process environment that are not settings, each by its file
+# under src/. make check-environment-reads refuses any other.
+[tool.arkhai.environment-reads."market_storefront/utils/logging_config.py"]
+kind = "platform"
+names = ["K_SERVICE", "K_REVISION"]
+reason = "Selects stdout logging on Cloud Run, which sets both variables itself."
+
+[tool.arkhai.environment-reads."market_storefront/cli_common.py"]
+kind = "subprocess"
+whole = ["run_step"]
+reason = "run_step passes the operator's environment to the commands it launches, with the virtual environment's PATH added."
+
+[tool.arkhai.environment-reads."market_storefront/groups/config.py"]
+kind = "migration-diagnostic"
+whole = ["config_migrate"]
+reason = "The settlement configuration migration names the legacy variables the operator's environment still sets."
