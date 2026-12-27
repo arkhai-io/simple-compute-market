@@ -337,8 +337,13 @@ raises its floor to that minor (`>=0.23.0`, from today's 0.22.0).
 into it must now give that answer. `arkhai-apicredits-storefront` takes a minor
 version, since how its close answers an exact retry changes. `arkhai-request-replay`
 takes a patch version, and the API-credit storefront raises its floor to it, so it
-cannot compose with a guard that would dispatch the row. Packages pinning either of the
-first two exactly move the pin and take a patch version, unless they already take more.
+cannot compose with a guard that would dispatch the row. That floor is a runtime
+dependency (`>=0.1.1`): today the storefront names the package for its tests alone and
+reaches the guard through `arkhai-kit-authenticated-requests`, whose own floor stays, and
+a development dependency constrains no installed storefront. Packages pinning either of
+the first two exactly move the pin and take a patch version, unless they already take
+more; the VM storefront also pins the bare-metal storefront exactly, and moves that pin
+with it.
 
 Rejected:
 

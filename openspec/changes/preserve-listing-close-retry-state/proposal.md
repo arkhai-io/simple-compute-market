@@ -99,6 +99,11 @@ whose design is to be reverified against this.
 - Tests in the three packages and in the API-credit storefront.
 - No chart, configuration key, wire format or stored form changes.
 
+## New paths
+
+- `kit/capacity-publication/tests/integration/`, the kit's first library integration
+  tests.
+
 ## Permanent documentation impact
 
 - [ ] The repository's architecture document
