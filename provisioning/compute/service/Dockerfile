@@ -3,7 +3,7 @@ ARG PYTHON_VERSION=3.13
 # Pin to linux/amd64 — ansible-galaxy collection install hits a SIGILL
 # (illegal instruction) on native arm64 Podman, but runs fine under
 # the same x86_64 emulation the storefront image already uses.
-# Matches `platform: linux/amd64` in docker-compose.yml.
+# Matches `platform: linux/amd64` in domains/vms/compose.yml.
 
 # Stage 1: Install Python deps and Ansible collections
 FROM --platform=linux/amd64 ghcr.io/astral-sh/uv:python${PYTHON_VERSION}-bookworm-slim AS builder

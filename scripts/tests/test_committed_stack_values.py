@@ -51,7 +51,6 @@ STACKS = {
                    "compose.payments-double.yml", "compose.apicredits-lane.yml"),
     "bare-metal": ("compose.bare-metal.yml", "compose.dev.yml", "compose.payments-double.yml",
                    "compose.bare-metal-local.yml"),
-    "full": ("docker-compose.yml", "compose.vms-local.yml", "compose.apicredits-local.yml"),
 }
 # Every overlay, which alone may bind a committed development file.
 OVERLAYS = (
@@ -191,8 +190,8 @@ def test_the_private_registry_bootstrap_key_is_the_one_its_clients_hold() -> Non
 def test_the_lane_profile_recommends_the_mediation_double() -> None:
     recommended = _dotenv(REGISTRY_PROFILES / "config-payments-lane.env")
     authority = _toml(MEDIATION_AUTHORITY)
-    # Beside the recommendation, the lanes' injected time, which the full local
-    # stack, never loading this profile, does not run.
+    # Beside the recommendation, the lanes' injected time, which a run outside
+    # them, never loading this profile, does not take.
     assert set(recommended) == {"REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES",
                                 "TIME_SOURCE"}
     assert recommended["TIME_SOURCE"] == "injected"
@@ -240,7 +239,7 @@ def _site_profile(service: dict) -> dict:
     return yaml.safe_load(Path(path).read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("stack", ["vm", "bare-metal", "full"])
+@pytest.mark.parametrize("stack", ["vm", "bare-metal"])
 def test_each_site_profile_pins_its_signer_and_the_runner_pins_the_same(stack: str) -> None:
     runner = yaml.safe_load(RUNNER_PINS.read_text(encoding="utf-8"))
     services = _render(stack)

@@ -25,8 +25,7 @@ def test_storefront_authorities_are_isolated():
     env = {key: value for key, value in os.environ.items() if key != "PROVISIONING_MODE"}
     result = subprocess.run(
         ["docker", "compose",
-         "-f", "docker-compose.yml", "-f", "compose.vms-local.yml",
-         "-f", "compose.apicredits-local.yml",
+         "-f", "compose.vms.yml", "-f", "compose.vms-local.yml",
          "config", "--format", "json"],
         cwd=REPO_ROOT, capture_output=True, text=True, check=True, env=env,
     )

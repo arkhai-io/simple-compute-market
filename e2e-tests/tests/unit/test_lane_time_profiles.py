@@ -176,12 +176,12 @@ def test_every_service_party_of_the_lane_is_configured_for_injected_time(lane: s
         assert _source(*where) == "injected", name
 
 
-def test_alice_s_lane_configuration_is_her_full_stack_one_with_the_lane_s_time() -> None:
+def test_alice_s_lane_configuration_is_her_local_run_s_with_the_lane_s_time() -> None:
     lane = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.lane.toml").read_text())
-    full = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.toml").read_text())
+    local = tomllib.loads((REPO / "domains/vms/storefront/storefront.alice.toml").read_text())
 
     assert lane.pop("Time") == {"source": "injected"}
-    assert lane == full
+    assert lane == local
 
 
 def test_the_sample_app_s_control_token_is_the_one_the_lane_gives_it() -> None:

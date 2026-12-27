@@ -15,10 +15,9 @@ host.
   discovers the whole `e2e-tests/tests/` tree, then runs only tests
   matching the requested marker.
 - Run every compose command for the local stack through `$SCM_COMPOSE`
-  (section 8): every one, `ps`, `logs`, and `down` included, needs both
-  market overlays, and the Redis port override when it is in use.
+  (section 8): every one, `ps`, `logs`, and `down` included, needs the
+  development overlay, and the Redis port override when it is in use.
 - Use `$SCM_COMPOSE down -v` only when intentionally wiping named volumes.
-  Fresh storefront volumes currently need the ownership workaround below.
 - Keep issue evidence in `.scm-local/notes/issue-notes.md`; this runbook is
   for repeatable execution.
 - The issue-discovery harness is intentionally separate. Use
@@ -282,36 +281,26 @@ YAML
 
 ## 8. Bring Up Local Stack
 
-The full stack needs its development bindings, both market overlays, which bind
-the committed development identities, configuration, secret overlays and
-profiles and run the provisioning services' mock profile by default:
+The local stack is the VM lane's base and development files alone: the dev chain,
+both VM registries, both VM storefronts and their provisioning services, on wall
+time. The development overlay binds the committed development identities,
+configuration, secret overlays and profiles, and runs the provisioning services'
+mock profile by default. The API-credit services' stack is their lane's
+(`make -C e2e-tests test-e2e-apicredits`):
 
 ```bash
 SCM_COMPOSE="docker compose \
-  -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml \
+  -f compose.vms.yml -f compose.vms-local.yml \
   -f /tmp/scm-no-redis-port.yml"
 $SCM_COMPOSE up -d
 ```
 
-A one-shot buyer service (`buyer-cli`, `credits-buyer-cli`, in the `buyer`
-profile) mounts Git-ignored runtime directories under `.e2e-buyer/`; create them
-before running one, or Docker creates them owned by root:
+The one-shot buyer service (`buyer-cli`, in the `buyer` profile) mounts
+Git-ignored runtime directories under `.e2e-buyer/`; create them before running
+it, or Docker creates them owned by root:
 
 ```bash
-mkdir -p .e2e-buyer/profile .e2e-buyer/state \
-  .e2e-buyer/apicredits/profile .e2e-buyer/apicredits/state
-```
-
-If `bob-storefront` or `alice-storefront` exit with SQLite DB errors, fix volume
-ownership:
-
-```bash
-docker run --rm --user 0:0 \
-  -v simple-compute-market_bob-storefront-data:/bob \
-  -v simple-compute-market_alice-storefront-data:/alice \
-  alpine:3.20 sh -c 'chown -R 1000:1000 /bob /alice'
-
-$SCM_COMPOSE up -d bob-storefront alice-storefront
+mkdir -p .e2e-buyer/profile .e2e-buyer/state
 ```
 
 Watch startup:
@@ -390,8 +379,6 @@ For storefront SQLite failures:
 
 ```bash
 $SCM_COMPOSE logs --tail=200 bob-storefront alice-storefront
-docker run --rm -v simple-compute-market_bob-storefront-data:/data alpine:3.20 ls -ldn /data
-docker run --rm -v simple-compute-market_alice-storefront-data:/data alpine:3.20 ls -ldn /data
 ```
 
 ## 11. Deployment Smoke Tests

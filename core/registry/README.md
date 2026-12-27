@@ -24,13 +24,13 @@ Stable publisher rows and listings are owned through canonical
 - Authority-authenticated self-description at
   `/.well-known/arkhai/registry-descriptor.json`.
 
-## Quick start (local docker-compose)
+## Quick start (local Compose)
 
 ```bash
-# From repo root — brings up anvil (contracts pre-baked), registry, both
-# storefronts and provisioning. The base topology starts only with its
-# development overlays, which carry each service's binds.
-docker compose -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml up -d
+# From repo root — brings up anvil (contracts pre-baked), both VM registries,
+# both VM storefronts and their provisioning services. The base topology starts
+# only with its development overlay, which carries each service's binds.
+docker compose -f compose.vms.yml -f compose.vms-local.yml up -d
 
 curl http://localhost:8080/health
 ```

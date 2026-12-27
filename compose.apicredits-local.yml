@@ -11,9 +11,7 @@
 #       -f compose.apicredits.yml -f compose.apicredits-local.yml \
 #       -f compose.payments-double.yml -f compose.apicredits-lane.yml up -d
 #
-# `make -C e2e-tests test-e2e-apicredits` does exactly this. The full local stack
-# layers this file and compose.vms-local.yml over docker-compose.yml instead; see
-# that file.
+# `make -C e2e-tests test-e2e-apicredits` does exactly this.
 #
 # An overlay, applied with `-f`, for the reason compose.vms-local.yml gives.
 # Every path is relative to the repository root, the project directory of every

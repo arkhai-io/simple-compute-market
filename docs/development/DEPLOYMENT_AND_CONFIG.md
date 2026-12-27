@@ -466,8 +466,6 @@ authorities:
   gated sample service, and API-credit storefront.
 - `compose.bare-metal.yml` composes the dedicated bare-metal storefront with a
   compute-family registry and the selected-site provisioning authority.
-- `docker-compose.yml` is the full local stack: it includes `compose.vms.yml`
-  and `domains/apicredits/compose.yml`, so the dev chain enters once.
 
 What a base file and an overlay may bind is
 [`compose-stacks.md`](../guidance/repository/compose-stacks.md). The overlays, each
@@ -478,9 +476,9 @@ of whose headers gives the command it belongs to:
 | `compose.vms-local.yml` | the VM services' identities; Bob's and Alice's `storefront.toml` and secret overlays; both VM registries' profiles and credentials; both provisioning services' site profiles; the development Alkahest address book; the VM buyer service |
 | `compose.apicredits-local.yml` | the API-credit services' identities and admin key; the storefront's `storefront.toml` and secret overlay; the API-credit registry's profile; the credits service's profiles; the credits buyer service |
 | `compose.bare-metal-local.yml` | the bare-metal registry's and site's profiles, identities and definition documents; the storefront's development `storefront.toml`, secret overlay, address book and lane CA; the buyer service and Mailpit |
-| `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and never by the full local stack; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
-| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from and the full local stack never runs, since VM's registry fills that role there |
-| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; the credits service's `dev-env/apicredits/config-lane-time.yml`, which also names its lane `admin` principal, layered as its `lane-time` profile by `compose.apicredits-lane.yml`; and, in `compose.apicredits-lane.yml`, the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. The full local stack stays on wall time |
+| `compose.payments-double.yml` | the payments lane double, run by every end-to-end lane and by no run outside them; both lane doubles on injected time (`PAYMENTS_LANE_DOUBLE_TIME_SOURCE`, `MEDIATION_LANE_DOUBLE_TIME_SOURCE`) |
+| `compose.vms-lane.yml`, `compose.apicredits-lane.yml` | each lane's own bindings: its payment storefront's lane configuration and the lane CA, and the registry profile recommending the double's pinned dispute authority; the VM lane also runs the account lane double, `account-double`, on injected time (`ACCOUNT_LANE_DOUBLE_TIME_SOURCE`) with no host port, and layers the registry profile pinning it as an account issuer, `config-account-lane.env`, on both its registries; the API-credit lane also runs a compute-schema registry of its own, which the credits scenario routes discovery away from |
+| the lanes' time settings | every party of a lane on injected time, in configuration only the lanes load: the registries' lane profile `dev-env/registry/config-payments-lane.env`; the provisioning services' `dev-env/provisioning/config-lane-time.yml`, layered as the `lane-time` profile through `ACTIVE_PROFILES` by `compose.vms-lane.yml` and `compose.bare-metal-local.yml`; each storefront's lane configuration (`storefront.bob.lane.toml`, `storefront.alice.lane.toml`, `storefront.credits.lane.toml`, and the bare-metal lane's `storefront.dev.toml`); in `compose.vms-lane.yml`, the account double's `ACCOUNT_LANE_DOUBLE_TIME_SOURCE`; the credits service's `dev-env/apicredits/config-lane-time.yml`, which also names its lane `admin` principal, layered as its `lane-time` profile by `compose.apicredits-lane.yml`; and, in `compose.apicredits-lane.yml`, the sample app's `APICREDITS_SAMPLE_APP_TIME_SOURCE` and control token. A local run of the VM lane's base and development files stays on wall time |
 
 Each buyer service is a one-shot container in the `buyer` Compose profile, run by
 hand; no stack needs a long-running buyer.
@@ -509,7 +507,7 @@ its site profile, the mount shape the provisioning chart uses. A lane's payment
 storefront reads a lane copy of its configuration with the payments section —
 `domains/vms/storefront/storefront.bob.lane.toml` and
 `domains/apicredits/storefront/storefront.credits.lane.toml` — in place of the
-full stack's `storefront.bob.toml` and `storefront.credits.toml`; the bare-metal
+development overlay's `storefront.bob.toml` and `storefront.credits.toml`; the bare-metal
 lane's `domains/bare_metal/storefront/storefront.dev.toml` carries it itself.
 Every value is a well-known development value never for a public network;
 [`dev-env/identities/README.md`](../../dev-env/identities/README.md) says which
@@ -522,14 +520,16 @@ credential's key file read-only at the path its `[Identity] credential_file`
 names.
 The bare-metal stack also layers `compose.dev.yml` for its dev chain.
 
-The full local stack is
+A local run outside the lanes layers the VM lane's base and development files alone,
+which run the dev chain, both VM registries, both VM storefronts and their
+provisioning services, on wall time and without the lane doubles:
 
 ```console
-docker compose -f docker-compose.yml -f compose.vms-local.yml -f compose.apicredits-local.yml up -d
+docker compose -f compose.vms.yml -f compose.vms-local.yml up -d
 ```
 
-and each end-to-end lane's target in `e2e-tests/Makefile` names its own
-([`compose-stacks.md`](../guidance/repository/compose-stacks.md#a-lane-target-names-only-its-files-its-project-and-its-mode)).
+The API-credit market's stack is its lane's. Each end-to-end lane's target in
+`e2e-tests/Makefile` names its own files ([`compose-stacks.md`](../guidance/repository/compose-stacks.md#a-lane-target-names-only-its-files-its-project-and-its-mode)).
 
 Whether a compute stack provisions through its provisioning service's `mock`
 profile is chosen per run, not per stack file and never by a storefront.

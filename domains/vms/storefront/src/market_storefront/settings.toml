@@ -19,13 +19,11 @@ mcp_server_url  = "http://localhost:8080/mcp"
 zerotier_network = ""
 
 # Storage / logging
-# Persist by default: this is the path the seller compose mounts a named
-# volume at (compose/seller.yml -> .../data/storefront) and the one the
-# quickstart documents, so a config that omits db_path still survives a
-# container recreate. `market-storefront-migrate` creates the parent dir. An
-# ephemeral default (e.g. /tmp) silently loses all listing/deal state on
-# restart. Operators running outside the container should set an absolute
-# db_path in storefront.toml.
+# Relative to the working directory, `/app` in the image, which no volume backs:
+# a deployment keeps its listings and deals across restarts by stating a db_path
+# under the directory its volume mounts, as the storefront chart does for an
+# agent whose configuration omits one. `market-storefront-migrate` creates the
+# parent directory.
 db_path         = "./src/market_storefront/data/storefront/agent.db"
 log_file_path   = ""
 log_level       = "INFO"

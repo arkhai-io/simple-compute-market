@@ -4,16 +4,14 @@
 #
 # The credits scenario reads two registries, so the buyer's schema filter is
 # shown routing discovery to the API-credit one and leaving the compute one
-# alone. In the full local stack that compute registry is VM's; the lane runs
-# no VM services, so it runs this one, layered after compose.apicredits.yml,
+# alone. The lane runs no VM services, so it runs that compute registry itself,
+# layered after compose.apicredits.yml,
 # compose.apicredits-local.yml and compose.payments-double.yml:
 #
 #     docker compose -p simple-market-apicredits \
 #       -f compose.apicredits.yml -f compose.apicredits-local.yml \
 #       -f compose.payments-double.yml -f compose.apicredits-lane.yml up -d
 #
-# The full local stack never layers this file: it would gain a second compute
-# registry beside VM's, and a payments configuration with no double to reach.
 # The compute registry's signer reuses the committed `registry-a.eip191` under
 # the authority `compute-registry`, a well-known development value that must
 # never be used on a public network; see dev-env/identities/README.md, "The
@@ -25,8 +23,7 @@
 # only the lanes load: the registries' lane profile
 # (dev-env/registry/config-payments-lane.env), the credits service's
 # (dev-env/apicredits/config-lane-time.yml), the storefront's lane configuration,
-# and below, in the environment it takes its settings from, the sample app's. The
-# full local stack stays on wall time.
+# and below, in the environment it takes its settings from, the sample app's.
 services:
   # Both registries the buyer reads layer the lane's profile recommending its
   # mediation double as the dispute authority over their own.
@@ -45,8 +42,8 @@ services:
       payments-double:
         condition: service_healthy
     volumes:
-      # The storefront's configuration with payments, in place of the full
-      # stack's. Its payments key is in the secret overlay
+      # The storefront's configuration with payments, in place of
+      # storefront.credits.toml. Its payments key is in the secret overlay
       # compose.apicredits-local.yml mounts.
       - ./domains/apicredits/storefront/storefront.credits.lane.toml:/etc/arkhai/storefront.toml:ro
       # The lane CA, at the ca_bundle_path the lane configuration names: the

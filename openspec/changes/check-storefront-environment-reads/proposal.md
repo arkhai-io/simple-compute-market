@@ -43,10 +43,10 @@ services' definitions into conformance.
   storefronts drop `PYTHONPATH`; the images drop the variables nothing reads, the API-credit
   service's database URL moves into its stack profile, and the provisioning image's Ansible roles
   path becomes a packaged default the service writes into its environment at startup.
-- Remove every Compose stack the end-to-end lanes do not run — `compose/seller.yml`,
-  `compose/registry.yml` with `config.registry.env.example`, `compose/registry.dev.yml`,
-  `compose/external.yml`, `core/registry/docker-compose.yml` and the full local stack
-  `docker-compose.yml` — and move the seller, bare-metal seller and indexer quickstarts and the
+- Remove every Compose stack the end-to-end lanes do not run — `<root>/compose/seller.yml`,
+  `<root>/compose/registry.yml` with `<root>/config.registry.env.example`, `<root>/compose/registry.dev.yml`,
+  `<root>/compose/external.yml`, `<root>/core/registry/docker-compose.yml` and the full local stack
+  `<root>/docker-compose.yml` — and move the seller, bare-metal seller and indexer quickstarts and the
   operator handbook onto the charts. The full local stack's remaining users, the issue-discovery
   harness, the validation runbook and the registry's README, move onto the VM lane's base and
   development files, and `make deploy-compose` and `make stop-compose` go.
@@ -103,9 +103,9 @@ in `scripts/`:
   the root `Makefile`'s `deploy-compose` and `stop-compose`.
 - Static configuration tests under `scripts/tests/` for Compose environments, image environments
   and committed storefront configuration.
-- Deleted: `compose/seller.yml`, `compose/registry.yml`, `compose/registry.dev.yml`,
-  `compose/external.yml`, `config.registry.env.example`, `core/registry/docker-compose.yml` and
-  `docker-compose.yml`, with the tests and citations reading them.
+- Deleted: `<root>/compose/seller.yml`, `<root>/compose/registry.yml`, `<root>/compose/registry.dev.yml`,
+  `<root>/compose/external.yml`, `<root>/config.registry.env.example`, `<root>/core/registry/docker-compose.yml` and
+  `<root>/docker-compose.yml`, with the tests and citations reading them.
 - The provisioning service's packaged `settings.toml` and its startup's environment write;
   `domains/vms/compose.yml`; `domains/apicredits/compose.yml`, `compose.apicredits-lane.yml` and
   committed profiles under `dev-env/apicredits/`.

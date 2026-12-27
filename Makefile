@@ -637,10 +637,6 @@ init-bare-metal-storefront: dist-ci
 init-arkhai-core-registry: dist-ci
 	cd core/registry && make init
 
-deploy-compose:
-	docker compose up
-	docker compose ps
-
 # Top-level Helm deploy consumes pre-existing Secret names from helm/values.yaml;
 # credential files never pass through Helm values, while a host definitions
 # document, which names keys by path and carries none, is the provisioning
@@ -692,11 +688,6 @@ test-deployment:
 
 stop:
 	docker ps -aq | xargs -r docker stop
-
-#We're also going to want some targets built to idempotently smoke test a deployment
-stop-compose:
-	docker compose down
-	docker compose rm
 
 # ---------------------------------------------------------------------------
 # The load (scripts/load.py): one build of the tree, stored in one environment's

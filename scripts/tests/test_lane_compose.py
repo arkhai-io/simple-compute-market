@@ -1,4 +1,4 @@
-"""Render each end-to-end lane's stack, and the full local stack, with Compose."""
+"""Render each end-to-end lane's stack, and the local VM run, with Compose."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ LANE_CA = REPO_ROOT / "tools/lane-double-controls/tls/lane-ca.pem"
 REGISTRY_PROFILES = REPO_ROOT / "dev-env/registry"
 
 # Each stack: its compose project and its files, in the order e2e-tests/Makefile
-# layers them. No stack reads an environment file.
+# layers them, and `vm-local`, the VM lane's base and development files alone,
+# which a run outside the lanes layers. No stack reads an environment file.
 STACKS = {
     "vm": (
         "simple-market-service",
@@ -48,14 +49,11 @@ STACKS = {
             "compose.bare-metal-local.yml",
         ),
     ),
-    "full": (
-        "simple-market-full",
-        ("docker-compose.yml", "compose.vms-local.yml", "compose.apicredits-local.yml"),
-    ),
+    "vm-local": ("simple-market-vm-local", ("compose.vms.yml", "compose.vms-local.yml")),
 }
 
 # Each base file, which composes topology alone.
-BASE_FILES = ("compose.vms.yml", "compose.apicredits.yml", "compose.bare-metal.yml", "docker-compose.yml")
+BASE_FILES = ("compose.vms.yml", "compose.apicredits.yml", "compose.bare-metal.yml")
 
 API_CREDIT_SERVICES = {
     "api-credits-registry",
@@ -145,28 +143,16 @@ def test_the_api_credit_lane_composes_its_own_compute_registry() -> None:
     )
 
 
-def test_only_the_api_credit_lane_runs_the_sample_app_with_no_verify_cache() -> None:
+def test_the_api_credit_lane_runs_the_sample_app_with_no_verify_cache() -> None:
     """The lane's scenario makes one request after a top-up and expects it
     served, which holds whatever the top-up's duration only if the gate
-    re-verifies every request; the local stack keeps its short cache."""
+    re-verifies every request."""
     lane = _render("apicredits")["services"]["sample-app"]["environment"]
-    full = _render("full")["services"]["sample-app"]["environment"]
     assert lane["APICREDITS_MIDDLEWARE_VERIFY_TTL_SECONDS"] == "0"
-    assert full["APICREDITS_MIDDLEWARE_VERIFY_TTL_SECONDS"] == "3"
-
-
-def test_the_full_stack_has_one_chain_and_no_lane_registry() -> None:
-    model = _render("full")
-    services = set(model["services"])
-    assert API_CREDIT_SERVICES <= services
-    assert {"registry", "bob-storefront", "alice-storefront"} <= services
-    assert "compute-registry" not in services
-    assert [name for name, service in model["services"].items()
-            if service.get("container_name") == "anvil"] == ["anvil"]
 
 
 @pytest.mark.parametrize("mode, last", [(None, "mock"), ("mock", "mock"), ("real", "real")])
-@pytest.mark.parametrize("stack", ["vm", "full"])
+@pytest.mark.parametrize("stack", ["vm", "vm-local"])
 def test_vm_provisioning_takes_its_site_profile_then_the_run_mode(
     stack: str, mode: str | None, last: str
 ) -> None:
@@ -175,25 +161,13 @@ def test_vm_provisioning_takes_its_site_profile_then_the_run_mode(
         environment = services[name]["environment"]
         assert environment["CONFIG_DIRECTORY"] == "/app/config"
         # The lane's injected time is its own profile, between the site's and
-        # the run's mode; the full local stack never loads it.
+        # the run's mode; the local run never loads it.
         lane = "lane-time," if stack == "vm" else ""
         assert environment["ACTIVE_PROFILES"] == f"docker,{site},{lane}{last}"
         assert ("/app/config/config-lane-time.yml" in _mounts(services[name])) == bool(lane)
         assert not {key for key in environment if key.startswith("PROVISIONING_")} - {
             "PROVISIONING_DATABASE_URL", "PROVISIONING_STOREFRONT_URL",
         }, name
-
-
-def test_the_full_local_stack_runs_wall_time() -> None:
-    """Only the lanes inject time: the full local stack loads no lane profile,
-    mounts no lane configuration, and states no injected source."""
-    for name, service in _render("full")["services"].items():
-        environment = service.get("environment") or {}
-        assert "injected" not in environment.values(), name
-        assert "lane-time" not in environment.get("ACTIVE_PROFILES", ""), name
-        assert "payments-lane" not in environment.get("ACTIVE_PROFILES", ""), name
-        assert not [source for source in _mounts(service).values()
-                    if source.endswith((".lane.toml", "config-lane-time.yml"))], name
 
 
 @pytest.mark.parametrize("stack", sorted(STACKS))
@@ -311,19 +285,21 @@ def test_only_the_vm_lane_registries_trust_the_account_double(stack: str) -> Non
         assert ("account-lane" in profiles) == expected, (stack, name)
 
 
-def test_the_full_stack_runs_no_payments_double() -> None:
-    services = _render("full")["services"]
-    assert "payments-double" not in services
-    assert "mediation-double" not in services
-    for name, configuration in (
-        ("bob-storefront", "domains/vms/storefront/storefront.bob.toml"),
-        ("credits-storefront", "domains/apicredits/storefront/storefront.credits.toml"),
-    ):
-        mounts = _mounts(services[name])
-        assert mounts["/etc/arkhai/storefront.toml"] == str(REPO_ROOT / configuration), name
-        assert str(LANE_CA) not in mounts.values(), name
-    for name in ("registry", "registry-b", "api-credits-registry"):
-        assert "payments-lane" not in services[name]["environment"]["ACTIVE_PROFILES"], name
+def test_the_local_vm_run_takes_wall_time_and_no_double() -> None:
+    """Only the lanes inject time and settle against the doubles: the local run
+    has VM's own services alone, loads no lane profile, mounts no lane
+    configuration or CA, and states no injected source."""
+    services = _render("vm-local")["services"]
+    assert not {name for name in services if name.endswith("-double")}
+    assert not set(services) & API_CREDIT_SERVICES
+    for name, service in services.items():
+        environment = service.get("environment") or {}
+        assert "injected" not in environment.values(), name
+        assert not {"lane-time", "payments-lane", "account-lane"} & set(
+            environment.get("ACTIVE_PROFILES", "").split(",")
+        ), name
+        assert not [source for source in _mounts(service).values()
+                    if source.endswith((".lane.toml", "config-lane-time.yml", LANE_CA.name))], name
 
 
 # A bind of one of these is a deployment's own, which only an overlay may make.

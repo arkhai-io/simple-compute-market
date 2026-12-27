@@ -245,8 +245,8 @@ def _without_lane_payments(config: dict, settlement: str) -> dict:
 def test_a_lane_storefront_configuration_is_its_stack_profile_plus_payments(
     lane, settlement, profile
 ):
-    """The VM and API-credit lanes run their own copy of a profile the full local
-    stack also runs, so the stack runs no payments and wall time; the copy
+    """The VM and API-credit lanes run their own copy of the profile their
+    development overlay mounts, which runs no payments and wall time; the copy
     differs only in what payments adds and in the lane's injected time."""
     copy = _toml(lane)
     assert copy.pop("Time") == {"source": "injected"}
@@ -353,12 +353,10 @@ def test_a_runner_without_the_lane_profiles_has_no_payments_target():
 def test_the_double_runs_only_in_the_lanes_and_publishes_no_host_port():
     double = _compose("compose.payments-double.yml")["services"]["payments-double"]
     makefile = (_REPO_ROOT / "e2e-tests/Makefile").read_text(encoding="utf-8")
-    full_stack = (_REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
     assert double["image"] == "arkhai:payments-lane-double"
     assert "ports" not in double
     assert makefile.count("-f compose.payments-double.yml") == 3
-    assert "payments" not in full_stack
     for shared in ("compose.vms-local.yml", "compose.apicredits-local.yml"):
         services = _compose(shared)["services"]
         assert "payments-double" not in services

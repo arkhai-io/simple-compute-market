@@ -13,8 +13,7 @@
 # chain) which this file does NOT define — the root `compose.dev.yml` supplies
 # it. Bring this domain up with that overlay via the repo-root wrapper:
 #   docker compose -f compose.apicredits.yml up
-# (compose.apicredits.yml just `include:`s compose.dev.yml + this file.) The
-# full multi-domain stack is the root `docker-compose.yml`.
+# (compose.apicredits.yml just `include:`s compose.dev.yml + this file.)
 #
 # Paths below are relative to THIS file's directory (domains/apicredits/) —
 # Compose `include:` resolves an included file's relative paths against its

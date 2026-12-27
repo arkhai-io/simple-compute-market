@@ -3,10 +3,10 @@
 # The domain stacks (domains/vms/compose.yml, domains/apicredits/compose.yml)
 # gate their chain-touching services on a service named `anvil` but do not
 # define it — this file supplies it: an Anvil chain with the Alkahest
-# contracts + mock tokens pre-baked into its state snapshot. Every assembly
-# (the root docker-compose.yml and the per-domain compose.<domain>.yml
-# wrappers) `include:`s this file, so a single shared dev chain backs
-# whatever domains are brought up. A real deployment uses Helm, not compose.
+# contracts + mock tokens pre-baked into its state snapshot. Every lane's
+# stack takes this file, included by the per-domain compose.<domain>.yml wrapper
+# or layered with `-f`, so one dev chain backs it. A real deployment uses Helm,
+# not compose.
 services:
   # Local test chain (Anvil). The arkhai:dev-env image boots anvil with
   # the Alkahest contracts + mock tokens pre-baked into its state snapshot

@@ -1,5 +1,5 @@
 # Site profile for Alice's provisioning authority, `alice-provisioning`, in the
-# VM lane and the full local stack: compose.vms-local.yml binds it into
+# VM lane and a local run: compose.vms-local.yml binds it into
 # CONFIG_DIRECTORY=/app/config beside the packaged config.yml and
 # config-docker.yml, and loads ACTIVE_PROFILES=docker,vms-alice-site,<mode>.
 #

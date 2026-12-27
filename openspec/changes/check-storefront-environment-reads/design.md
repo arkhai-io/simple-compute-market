@@ -42,7 +42,7 @@ resolver variables:
 | `domains/apicredits/service` | `apicredits_service/config.py` | `STOREFRONT_TOML_PATH` | an application setting: a path to another service's file holding an admin key |
 
 The deployment definitions of the services in scope set these beyond their resolver variables:
-`compose/seller.yml`'s `seller-provisioning` sets eight `PROVISIONING_*` settings, six of them
+`<root>/compose/seller.yml`'s `seller-provisioning` sets eight `PROVISIONING_*` settings, six of them
 interpolated from the operator's shell; `domains/vms/compose.yml` sets `PYTHONPATH=/app:/app/src` on
 both VM storefronts, which the image, holding only the installed wheels, does not need;
 `domains/apicredits/compose.yml` and `compose.apicredits-lane.yml` set the API-credit service's
@@ -318,15 +318,16 @@ runner holds no cluster: `compose.vms.yml`, `compose.vms-local.yml`, `compose.vm
 `compose.apicredits-local.yml`, `compose.apicredits-lane.yml`, `compose.dev.yml`,
 `compose.payments-double.yml` and the domain files they include,
 `domains/{vms,bare_metal,apicredits}/compose.yml`. Every other stack is deleted: no CI lane runs
-one, and each operator stack is maintained beside a chart that does the same work:
+one, and each operator stack is maintained beside a chart that does the same work. `<root>/` before a
+path marks a file this change deletes, which no citation of it can resolve:
 
 | Removed | What it was |
 |---|---|
-| `compose/seller.yml` | the VM seller's stack, its eight `PROVISIONING_*` variables with it |
-| `compose/registry.yml`, `config.registry.env.example` | the indexer's registry stack and its hand-filled env file |
-| `compose/registry.dev.yml`, `compose/external.yml` | a development registry overlay and the network it names, used by nothing else |
-| `core/registry/docker-compose.yml` | the registry project's own stack |
-| `docker-compose.yml` | the full local stack, both markets on one chain, whose users move as below |
+| `<root>/compose/seller.yml` | the VM seller's stack, its eight `PROVISIONING_*` variables with it |
+| `<root>/compose/registry.yml`, `<root>/config.registry.env.example` | the indexer's registry stack and its hand-filled env file |
+| `<root>/compose/registry.dev.yml`, `<root>/compose/external.yml` | a development registry overlay and the network it names, used by nothing else |
+| `<root>/core/registry/docker-compose.yml` | the registry project's own stack |
+| `<root>/docker-compose.yml` | the full local stack, both markets on one chain, whose users move as below |
 
 An operator deploys through the charts: `docs/seller-quickstart.md` walks a VM seller through the
 storefront and provisioning charts, its `config.seller.toml` becoming the agent's `config` beside
@@ -342,7 +343,7 @@ provisioning services, on wall time and without the lane's doubles:
 
 | User | Becomes |
 |---|---|
-| The issue-discovery harness, whose phases, collectors, profiles and workarounds name `-f docker-compose.yml` | the two files, in its configuration and in the two tests of its suite that assert the arguments |
+| The issue-discovery harness, whose phases, collectors, profiles and workarounds name `-f <root>/docker-compose.yml` | the two files, in its configuration and in the two tests of its suite that assert the arguments |
 | The validation runbook's local procedure, `core/registry/README.md`'s quick start and `DEPLOYMENT_AND_CONFIG.md`'s command | the two files; what they say of the API-credit services goes, that market's stack being its lane's |
 | The root `make deploy-compose` and `make stop-compose`, a bare `docker compose` | removed; `make -C e2e-tests test-e2e-vm` and its `-down` target run the VM stack, and the change index's unowned row on the deployment targets stops naming `deploy-compose` |
 | `test_committed_stack_values.py`, `test_lane_compose.py`, `test_multi_storefront_compose.py` and the e2e unit test `test_domain_stack_configuration.py` | the full stack's cases go; the check that Bob's and Alice's provisioning authorities are isolated renders the two files |
@@ -366,13 +367,13 @@ profile in a gitignored copy of a committed example a make target copies, holdin
 development principals; the review found it contradicted "A stack's configuration lives in
 committed files", and the triage recommended modifying that requirement to admit the copy. The
 owner directed instead that the repository's own checks read only committed files, and, shown that
-no CI job runs `compose/seller.yml` or `compose/registry.yml` and that the quickstarts alone send
+no CI job runs `<root>/compose/seller.yml` or `<root>/compose/registry.yml` and that the quickstarts alone send
 operators to them, that every stack the lanes do not run is removed and operators use the charts.
 The full local stack's users were settled in the triage of design review 26 (F1), on the triage's
 recommendation: the design had said only the validation runbook brought that stack up.
 
 Rejected: leaving the harness's configuration naming the deleted file until
-`restore-issue-discovery-thin-runner` lands; keeping `docker-compose.yml` for its remaining users,
+`restore-issue-discovery-thin-runner` lands; keeping `<root>/docker-compose.yml` for its remaining users,
 none of which needs both markets on one chain; the operator copy of a committed example (A′), which
 the stack requirement refused; a required Compose interpolation naming the operator's profile, the
 stack's other operator files' form, which kept a stack nothing tests conforming for its deletion; a
@@ -506,7 +507,7 @@ One round of one session (D9).
 - [The check holds only what the repository commits] → An operator's own file can still state
   `api_key_env` or a container variable; judging conformance in the repository is the rule's
   choice, and the override layer stays theirs.
-- [A seller running `compose/seller.yml` loses the stack] → The seller quickstart walks the same
+- [A seller running `<root>/compose/seller.yml` loses the stack] → The seller quickstart walks the same
   setup through the charts, tried against a cluster before closeout, and the release notes name
   the removal.
 - [An operator who set the RL policy's `ARKHAI_*` variables on a storefront loses them] → No
