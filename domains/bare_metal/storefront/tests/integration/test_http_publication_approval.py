@@ -38,6 +38,7 @@ from test_http_system import (
     _derivation_runtime,
 )
 from test_publication_cycle import (
+    CONTACT_CLAUSE,
     CONFIGURED_CLAUSES_RAW,
     MACHINE_SHAPE,
     REGISTRY_URL,
@@ -88,7 +89,7 @@ class _World:
 
     async def approve(self, entry: dict[str, Any]):
         return await self.approvals.approve_publication(
-            entry["derivation_key"], entry.get("pending_digest") or entry["terms_digest"]
+            entry["derivation_key"], entry.get("pending_digest") or entry["terms_digest"], epoch=entry["epoch"]
         )
 
     async def open_listings(self) -> set[str]:
@@ -165,19 +166,19 @@ async def test_refusals_of_an_unknown_key_and_of_malformed_and_stale_digests(
         entry = await world.awaiting()
 
         status, detail = await _refused(
-            world.approvals.approve_publication(_KEY_NOBODY_DERIVES, _DIGEST)
+            world.approvals.approve_publication(_KEY_NOBODY_DERIVES, _DIGEST, epoch=0)
         )
         assert (status, detail["code"], detail["retryable"]) == (404, "candidate_unknown", False)
 
         for digest in ("sha256:abc", _DIGEST.upper(), entry["terms_digest"].removeprefix("sha256:")):
             status, detail = await _refused(
-                world.approvals.approve_publication(entry["derivation_key"], digest)
+                world.approvals.approve_publication(entry["derivation_key"], digest, epoch=entry["epoch"])
             )
             assert (status, detail["code"]) == (422, "terms_digest_malformed")
 
         earlier = terms_digest({**entry["terms"], "terms_document": 0})
         status, detail = await _refused(
-            world.approvals.approve_publication(entry["derivation_key"], earlier)
+            world.approvals.approve_publication(entry["derivation_key"], earlier, epoch=entry["epoch"])
         )
         assert (status, detail["code"], detail["current_digest"]) == (
             409, "terms_digest_stale", entry["terms_digest"]
@@ -210,7 +211,7 @@ async def test_a_published_listings_change_is_approved_at_its_pending_digest(
         assert waiting["listing_id"] == pending["listing_id"]
         assert waiting["terms_digest"] == pending["pending_digest"]
         status, detail = await _refused(world.approvals.approve_publication(
-            pending["derivation_key"], pending["approved_digest"]
+            pending["derivation_key"], pending["approved_digest"], epoch=pending["epoch"]
         ))
         assert (status, detail["current_digest"]) == (409, pending["pending_digest"])
         await world.approve(pending)
@@ -328,7 +329,7 @@ async def test_an_unknown_mechanism_holds_the_candidate_at_any_digest(tmp_path, 
     ) as restarted:
         for digest in (entry["terms_digest"], _DIGEST):
             status, detail = await _refused(
-                restarted.approvals.approve_publication(entry["derivation_key"], digest)
+                restarted.approvals.approve_publication(entry["derivation_key"], digest, epoch=entry["epoch"])
             )
             assert (status, detail["code"], detail["retryable"]) == (
                 503, "candidate_unavailable", True
@@ -370,7 +371,7 @@ async def test_an_unread_registry_holds_a_candidate_carrying_a_dispute_authority
         assert _of(report, "awaiting_approval") == [] and hold["pool_id"] == "pool-1"
 
         status, detail = await _refused(
-            approvals.approve_publication(held["derivation_key"], _DIGEST)
+            approvals.approve_publication(held["derivation_key"], _DIGEST, epoch=0)
         )
 
         assert (status, detail["code"], detail["reason"]) == (
@@ -395,7 +396,7 @@ async def test_a_failed_site_is_listed_as_failed_and_leaves_unmatched_keys_retry
         entry = await world.awaiting()
 
         status, detail = await _refused(
-            world.approvals.approve_publication(_KEY_NOBODY_DERIVES, _DIGEST)
+            world.approvals.approve_publication(_KEY_NOBODY_DERIVES, _DIGEST, epoch=0)
         )
         approved = await world.approve(entry)
         listed = await world.approvals.list_publication_approvals()
@@ -468,7 +469,7 @@ async def test_an_approval_while_the_loops_run_publishes_without_the_interval(
         await observed.next_cycle()
         (entry,) = (await world.approvals.list_publication_approvals()).sites[0].awaiting
 
-        await world.approvals.approve_publication(entry["derivation_key"], entry["terms_digest"])
+        await world.approvals.approve_publication(entry["derivation_key"], entry["terms_digest"], epoch=entry["epoch"])
 
         # A cycle already woken may run first; none publishes but on the wake.
         while not _of(await observed.next_cycle(), "publish"):
@@ -497,3 +498,52 @@ async def test_an_approval_while_the_loops_are_held_waits_for_a_step_or_a_resume
             await world.admin.admin_resume_lifecycle_loops()
             while not _of(await observed.next_cycle(), "publish"):
                 pass
+
+
+# -- the epoch an approval names, and keys with no candidate ----------------
+
+
+@pytest.mark.parametrize("gone", ["source withdrawn", "capacity taken"])
+async def test_a_listing_with_no_candidate_is_refused_and_records_nothing(
+    tmp_path, monkeypatch, gone
+):
+    sites = _one_site()
+    async with _storefront(tmp_path, monkeypatch, sites) as world:
+        published = await world.publish_approved()
+        recorded = world.recorded()
+        sites[SITE].serve(
+            pool("pool-1")
+            if gone == "source withdrawn"
+            else pool("pool-1", member("r1", "pool-1", available=False))
+        )
+        await world.admin.admin_run_lifecycle_cycle("site-projections")
+
+        status, detail = await _refused(world.approve(published))
+
+        assert (status, detail["code"], detail["reason"], detail["retryable"]) == (
+            503, "candidate_unavailable", "no_candidate_derived", True
+        )
+        assert world.recorded() == recorded
+
+
+async def test_a_listing_with_no_option_to_derive_is_refused_naming_that(tmp_path, monkeypatch):
+    """No hold of the gate's applies, so the reason is why no payload was built:
+    the pool's clause names a mechanism this storefront does not configure."""
+    sites = _one_site()
+    async with _storefront(tmp_path, monkeypatch, sites) as world:
+        published = await world.publish_approved()
+        recorded = world.recorded()
+        sites[SITE].serve(pool("pool-1", member("r1", "pool-1"), policy_tags={
+            "pricing": {"settlements": [CONTACT_CLAUSE]}
+        }))
+        await world.admin.admin_run_lifecycle_cycle("site-projections")
+
+        status, detail = await _refused(world.approve(published))
+        listed = await world.approvals.list_publication_approvals()
+
+        assert (status, detail["code"], detail["reason"]) == (
+            503, "candidate_unavailable", "no_settlement_option"
+        )
+        assert [held["reason"] for held in listed.sites[0].held] == ["no_settlement_option"]
+        assert world.recorded() == recorded
+

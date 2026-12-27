@@ -14,7 +14,11 @@ and before it writes, and the refusal path (``RefusedCandidates``) -- and it
 answers apply, keep the approved terms, narrow them to the options the
 storefront still admits, close for having none, or hold.
 
-Approvals are scoped to a derivation key's withdrawal epoch. Each withdrawal of
+Approvals are scoped to a derivation key's withdrawal epoch, and name the epoch
+their operator was shown: a cycle reads the epochs before it derives any terms,
+so no reported epoch is later than the terms beside it except where the cycle's
+own withdrawal raised it, and the store records an approval only while the epoch
+it names is still the key's. Each withdrawal of
 a settlement option the storefront rules out raises the key's epoch, committed
 in the store's own transaction before the domain's listing write begins, since
 the domain writes listings through its own repository and shares no transaction
@@ -170,8 +174,8 @@ class PublicationApproval:
 
 @dataclass(frozen=True)
 class RecordedApproval:
-    """An approve request's result: the approval of the key's current epoch, and
-    whether this request recorded it or found it already recorded."""
+    """A recorded approve request's result: the approval of the key's current
+    epoch, and whether this request recorded it or found it already recorded."""
 
     approval: PublicationApproval
     recorded: bool
@@ -260,13 +264,17 @@ class SQLitePublicationApprovalStore:
         """Clear the key's ``closed`` mark once its listing has reopened."""
         await asyncio.to_thread(self._clear, derivation_key)
 
-    def _record(self, key: str, digest: str, approved_by: str) -> RecordedApproval:
+    def _record(
+        self, key: str, digest: str, epoch: int, approved_by: str
+    ) -> RecordedApproval | None:
         stamp = _timestamp(self._clock())
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                epoch = self._state(conn, key).epoch
+                if self._state(conn, key).epoch != epoch:
+                    conn.execute("ROLLBACK")
+                    return None
                 cursor = conn.execute(
                     f"INSERT OR IGNORE INTO {PUBLICATION_APPROVALS_TABLE} "
                     "(derivation_key, terms_digest, epoch, approved_by, approved_at) "
@@ -290,14 +298,19 @@ class SQLitePublicationApprovalStore:
         )
 
     async def record_approval(
-        self, derivation_key: str, terms_digest: str, *, approved_by: str
-    ) -> RecordedApproval:
-        """Record an approval in the key's current epoch.
+        self, derivation_key: str, terms_digest: str, *, epoch: int, approved_by: str
+    ) -> RecordedApproval | None:
+        """Record an approval of ``epoch``, or ``None``, writing nothing, when
+        that is not the key's current epoch.
 
-        Idempotent within the epoch: a repeat keeps the first row, its subject
-        and time included. The same digest in a later epoch is a new row.
+        The comparison and the insert are one transaction, so no withdrawal
+        falls between them. Idempotent within the epoch: a repeat keeps the
+        first row, its subject and time included. The same digest in a later
+        epoch is a new row.
         """
-        return await asyncio.to_thread(self._record, derivation_key, terms_digest, approved_by)
+        return await asyncio.to_thread(
+            self._record, derivation_key, terms_digest, epoch, approved_by
+        )
 
     def _approved(self, key: str, digest: str) -> bool:
         conn = self._connect()
@@ -388,6 +401,8 @@ class ApprovalStore(Protocol):
     is the storefronts' one implementation."""
 
     async def withdrawal(self, derivation_key: str) -> WithdrawalState: ...
+
+    async def current_epochs(self) -> dict[str, int]: ...
 
     async def raise_epoch(self, derivation_key: str, *, close: bool = False) -> WithdrawalState: ...
 
@@ -520,6 +535,9 @@ class PublicationGate:
         self._store = store
         self._report = report
         self._retention_seconds = retention_seconds
+        # Each withdrawn key's epoch as of ``read_epochs``, and as this cycle's
+        # own withdrawals raised it since; ``None`` before the read.
+        self._epochs: dict[str, int] | None = None
 
     @property
     def gates(self) -> bool:
@@ -528,6 +546,18 @@ class PublicationGate:
     def _require_store(self) -> ApprovalStore:
         assert self._store is not None
         return self._store
+
+    async def read_epochs(self) -> None:
+        """Read every key's withdrawal epoch, before the cycle derives any
+        terms: the epoch a report names must be one its terms were not derived
+        ahead of."""
+        if self.gates:
+            self._epochs = dict(await self._require_store().current_epochs())
+
+    def _epoch(self, derivation_key: str) -> int:
+        if self._epochs is None:
+            raise RuntimeError("a cycle reads the withdrawal epochs before it derives terms")
+        return self._epochs.get(derivation_key, 0)
 
     def _hold(
         self, source: Mapping[str, Any], reason: str, detail: Mapping[str, Any], **extra: Any
@@ -552,6 +582,7 @@ class PublicationGate:
             **source,
             derivation_key=derivation_key,
             terms_digest=fresh.terms.digest,
+            epoch=self._epoch(derivation_key),
             terms=dict(fresh.terms.document),
             reason=AWAITING_APPROVAL,
         )
@@ -614,7 +645,14 @@ class PublicationGate:
             )
             closes = approved.remaining_options == 0
             if not self._report.dry_run:
-                await store.raise_epoch(derivation_key, close=closes)
+                raised = await store.raise_epoch(derivation_key, close=closes)
+                # Only this raise: an epoch further on also holds a withdrawal
+                # the terms were not derived after.
+                if (
+                    self._epochs is not None
+                    and raised.epoch == self._epoch(derivation_key) + 1
+                ):
+                    self._epochs[derivation_key] = raised.epoch
             if closes:
                 return GateDecision(GateAction.CLOSE, terms=approved, reason=NO_SETTLEMENT_OPTION)
             if fresh_approved:
@@ -651,6 +689,7 @@ class PublicationGate:
             derivation_key=derivation_key,
             approved_digest=approved.digest,
             pending_digest=fresh.terms.digest,
+            epoch=self._epoch(derivation_key),
             fields=approved.differing_fields(fresh.terms),
             terms=dict(fresh.terms.document),
             reason=AWAITING_APPROVAL,

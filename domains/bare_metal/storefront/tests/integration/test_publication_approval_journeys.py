@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import shlex
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -130,6 +131,7 @@ class _Operator:
         return self.publish(
             "approve", entry["derivation_key"],
             "--terms", entry.get("pending_digest") or entry["terms_digest"],
+            "--epoch", str(entry["epoch"]),
         )
 
     def approve_all(self) -> list[dict[str, Any]]:
@@ -553,6 +555,9 @@ async def test_an_unread_registry_holds_a_pending_change_until_it_answers(tmp_pa
         refused = operator.approve(entry)
         assert refused.exit_code == 1, refused.output
         assert "Refused: candidate_unavailable, retryable" in refused.output
+        assert "reason: dispute_authorities_unread" in refused.output
+        (listed,) = json.loads(operator.publish("approvals").output)["sites"]
+        assert [item["reason"] for item in listed["held"]] == ["dispute_authorities_unread"]
         assert _terms((await _open_listings(world))["machine-r1"]) == _terms(approved)
 
         unread.descriptors[REGISTRY_URL] = _descriptor()
@@ -716,7 +721,8 @@ async def test_an_upgraded_storefront_keeps_its_listings_and_an_old_document_app
         assert terms_digest(waiting["terms"]) == waiting["terms_digest"]
         earlier_document = terms_digest({**waiting["terms"], "terms_document": 0})
         await SQLitePublicationApprovalStore(path).record_approval(
-            waiting["derivation_key"], earlier_document, approved_by="operator"
+            waiting["derivation_key"], earlier_document,
+            epoch=waiting["epoch"], approved_by="operator",
         )
         assert upgraded.query("SELECT terms_digest FROM publication_approvals") == [
             (earlier_document,)
@@ -727,3 +733,89 @@ async def test_an_upgraded_storefront_keeps_its_listings_and_an_old_document_app
         assert current["terms_digest"] == waiting["terms_digest"] != earlier_document
         assert "publish" not in report["counts"]
         assert set(upgraded.listings()) == {"machine-r1", "machine-r2"}
+
+
+# -- the epoch the command names ---------------------------------------------
+
+
+async def test_the_command_requires_the_epoch_and_runs_as_reported(tmp_path, monkeypatch):
+    async with _payments_world(tmp_path, monkeypatch) as (world, operator):
+        (entry,) = operator.preview()
+        bare = operator.publish(
+            "approve", entry["derivation_key"], "--terms", entry["terms_digest"]
+        )
+        stale = operator.approve({**entry, "epoch": entry["epoch"] + 1})
+        (listed,) = json.loads(operator.publish("approvals").output)["sites"]
+        program, *arguments = shlex.split(entry["approve_command"])
+        run = runner.invoke(cli, arguments)
+
+        assert bare.exit_code == 2, bare.output
+        assert stale.exit_code == 1, stale.output
+        assert "Refused: candidate_unavailable, retryable" in stale.output
+        assert "reason: withdrawn_during_approval" in stale.output
+        assert [item["approve_command"] for item in listed["awaiting"]] == [
+            entry["approve_command"]
+        ]
+        assert program == "bare-metal-storefront"
+        assert run.exit_code == 0, run.output
+        assert json.loads(run.output)["epoch"] == entry["epoch"]
+
+
+async def test_the_routes_name_the_unread_registry_where_no_option_derives(
+    tmp_path, monkeypatch
+):
+    """The listing's only clause carries the registry's authority, so with no
+    registry read its payload cannot be built at all."""
+    read = RecordingRegistries()
+    read.descriptors[REGISTRY_URL] = _descriptor()
+    carried = {"registry_recommendations": True}
+    async with _payments_world(tmp_path, monkeypatch, recording=read, **carried) as (
+        world, operator
+    ):
+        await PoolOverrideClient(world.admin).put_pool_override(
+            _override([payment_clause("2.5")])
+        )
+        (entry,) = operator.approve_all()
+        operator.report()
+
+    async with _payments_world(
+        tmp_path, monkeypatch, recording=RecordingRegistries(), **carried
+    ) as (world, operator):
+        operator.report()
+        (listed,) = json.loads(operator.publish("approvals").output)["sites"]
+        refused = operator.approve(entry)
+
+        assert [item["reason"] for item in listed["held"]] == ["dispute_authorities_unread"]
+        assert refused.exit_code == 1, refused.output
+        assert "reason: dispute_authorities_unread" in refused.output
+
+
+def _approval_epochs(world) -> list[tuple]:
+    with sqlite3.connect(world.db.db_path) as conn:
+        return conn.execute("SELECT epoch FROM publication_approvals ORDER BY epoch").fetchall()
+
+
+async def test_an_approval_of_an_epoch_before_a_withdrawal_records_nothing(
+    tmp_path, monkeypatch
+):
+    """A rate treatment is withdrawn and declared again, so the digest is current
+    again; the earlier epoch approves nothing and a fresh preview's does."""
+    async with _payments_world(tmp_path, monkeypatch) as (world, operator):
+        (entry,) = operator.approve_all()
+        operator.report()
+        recorded = _approval_epochs(world)
+        declared = dict(world.declarations)
+        world.declare(frozenset({"charged"}))
+        operator.report()
+        world.declarations.update(declared)
+
+        delayed = operator.approve(entry)
+
+        assert delayed.exit_code == 1, delayed.output
+        assert "reason: withdrawn_during_approval" in delayed.output
+        assert _approval_epochs(world) == recorded
+        (again,) = operator.preview()
+        assert again["pending_digest"] == entry["terms_digest"]
+        assert again["epoch"] == entry["epoch"] + 1
+        assert operator.approve(again).exit_code == 0
+

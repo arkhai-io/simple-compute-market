@@ -381,6 +381,7 @@ class BareMetalPublicationCycle:
     async def _derive(self) -> None:
         """Derive every configured site's candidates and act on each."""
         self._enter_stage("compose")
+        await self._gate.read_epochs()
         # Read once, before any site, so every site in a cycle sees one view.
         self._overrides = await asyncio.to_thread(
             read_bare_metal_pool_overrides,

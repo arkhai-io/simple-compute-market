@@ -1321,11 +1321,14 @@ class PublicationApprovalController:
         ),
     ) -> ApproveResponse:
         """Record an approval of one derivation key at its candidate's current
-        terms digest, derived now, and wake the publication loop.
+        terms digest, derived now, in the withdrawal epoch the request names,
+        and wake the publication loop.
 
-        Refused with 404 for a key nothing derives or holds, 503 (retryable)
-        for a candidate held or underivable, 422 for a malformed digest, and
-        409 for one that is not current, naming the current digest.
+        Refused with 404 for a key nothing derives or holds; 503 (retryable)
+        for a candidate held or underivable, a listing with no candidate, or an
+        epoch that is not the key's current one; 422 for a malformed digest or a
+        body naming no epoch; and 409 for a digest that is not current, naming
+        the current digest.
         """
         try:
             return await self._approvals().approve(

@@ -18,6 +18,9 @@ class MemoryStore:
     async def withdrawal(self, derivation_key: str) -> WithdrawalState:
         return self.states.get(derivation_key, WithdrawalState())
 
+    async def current_epochs(self) -> dict[str, int]:
+        return {key: state.epoch for key, state in self.states.items()}
+
     async def raise_epoch(self, derivation_key: str, *, close: bool = False) -> WithdrawalState:
         state = self.states.get(derivation_key, WithdrawalState())
         self.states[derivation_key] = WithdrawalState(state.epoch + 1, close, "now")

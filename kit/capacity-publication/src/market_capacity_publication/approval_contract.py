@@ -7,10 +7,10 @@ the candidates awaiting one and acts on no one key, so it states no resource.
 The storefront's binding and the kit's client both bind requests here, so the
 two cannot disagree byte for byte.
 
-An approval is an idempotent insert within its key's withdrawal epoch, but a
-delayed retry arriving after a later withdrawal would record it again in the
-new epoch, so the approve operation's outcome is recorded and an exact retry
-answered with it; the list re-runs.
+An approval is an idempotent insert within the withdrawal epoch it names, and a
+delayed retry arriving after a later withdrawal would be refused though its
+request had been recorded, so the approve operation's outcome is recorded and an
+exact retry answered with it; the list re-runs.
 """
 
 from __future__ import annotations
@@ -37,6 +37,12 @@ CANDIDATE_UNKNOWN = "candidate_unknown"
 CANDIDATE_UNAVAILABLE = "candidate_unavailable"
 TERMS_DIGEST_MALFORMED = "terms_digest_malformed"
 TERMS_DIGEST_STALE = "terms_digest_stale"
+
+#: Why ``candidate_unavailable``: the key's offers were withdrawn after the
+#: approved terms were previewed, or a listing holds a key its derived site
+#: yields no candidate for.
+WITHDRAWN_DURING_APPROVAL = "withdrawn_during_approval"
+NO_CANDIDATE_DERIVED = "no_candidate_derived"
 
 #: Each refusal code's HTTP status: an unavailable candidate is retryable.
 REFUSAL_STATUS: Mapping[str, int] = MappingProxyType({
@@ -127,11 +133,15 @@ class _Model(BaseModel):
 
 
 class ApproveRequest(_Model):
-    """An approval of one derivation key at one terms digest. The digest's form
-    is the route's to check, so a malformed one is refused with its own code."""
+    """An approval of one derivation key at one terms digest, in the withdrawal
+    epoch its operator was shown. The digest's form is the route's to check, so
+    a malformed one is refused with its own code. The epoch has no default and
+    takes no other kind of value: a request naming none is never read as naming
+    the current one."""
 
     derivation_key: str = Field(min_length=1)
     terms_digest: str
+    epoch: int = Field(ge=0, strict=True)
 
 
 class ApprovalRecord(_Model):
@@ -202,11 +212,13 @@ __all__ = [
     "CANDIDATE_UNAVAILABLE",
     "CANDIDATE_UNKNOWN",
     "LIST_OPERATION",
+    "NO_CANDIDATE_DERIVED",
     "PUBLICATION_APPROVALS_PATH",
     "PUBLICATION_APPROVAL_ROUTES",
     "REFUSAL_STATUS",
     "TERMS_DIGEST_MALFORMED",
     "TERMS_DIGEST_STALE",
+    "WITHDRAWN_DURING_APPROVAL",
     "ApprovalListResponse",
     "ApprovalRecord",
     "ApprovalRefusal",

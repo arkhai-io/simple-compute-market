@@ -24,6 +24,8 @@ import typer
 from market_capacity_publication.approval_client import (
     SyncPublicationApprovalClient,
     approval_refusal_lines,
+    approve_command,
+    with_approve_commands,
 )
 from rich import box
 from rich.console import Console
@@ -39,6 +41,9 @@ from .cli_common import (
 from .cli_common import admin_client
 
 PUBLICATION_LOOP = "publication"
+
+#: The command line the approve commands this module prints are run with.
+_PROGRAM = "market-storefront"
 
 #: The seller command closing every open listing, as its refusal names it.
 ABORT_ALL_COMMAND = "market-storefront publish --abort-all"
@@ -137,19 +142,21 @@ def _print_awaiting(result: dict[str, Any], storefront_url: str | None) -> None:
             typer.echo(f"    differing fields: {', '.join(entry['fields'])}")
         else:
             typer.echo(f"    terms digest: {digest}")
+        typer.echo(f"    epoch: {entry['epoch']}")
         typer.echo(f"    identity and terms: {json.dumps(entry['terms'], sort_keys=True)}")
         typer.echo(
-            "    approve: market-storefront publish approve "
-            f"{entry['derivation_key']} --terms {digest}"
-            + (f" --storefront-url {storefront_url}" if storefront_url else "")
+            f"    approve: {approve_command(_PROGRAM, entry, storefront_url)}"
         )
 
 
-def approve_publication(base_url: str, derivation_key: str, terms_digest: str) -> Any:
-    """Approve one derivation key at one terms digest, as the operator."""
+def approve_publication(
+    base_url: str, derivation_key: str, terms_digest: str, epoch: int
+) -> Any:
+    """Approve one derivation key at one terms digest, in the epoch previewed
+    with it, as the operator."""
     with _admin_client(base_url) as client:
         return SyncPublicationApprovalClient(client).approve_publication(
-            derivation_key, terms_digest
+            derivation_key, terms_digest, epoch=epoch
         )
 
 
@@ -161,6 +168,15 @@ def list_publication_approvals(base_url: str) -> Any:
 
 def _emit(value: Any) -> None:
     typer.echo(json.dumps(value.model_dump(mode="json"), indent=2, sort_keys=True))
+
+
+def _emit_approvals(listed: Any, storefront_url: str | None) -> None:
+    report = listed.model_dump(mode="json")
+    for site in report["sites"]:
+        site["awaiting"] = with_approve_commands(
+            _PROGRAM, site["awaiting"], storefront_url
+        )
+    typer.echo(json.dumps(report, indent=2, sort_keys=True))
 
 
 def _failed(exc: Exception) -> typer.Exit:
@@ -247,12 +263,18 @@ def register(app: typer.Typer) -> None:
             "--terms",
             help="The terms digest being approved: sha256: and 64 hex digits.",
         ),
+        epoch: int = typer.Option(
+            ...,
+            "--epoch",
+            min=0,
+            help="The withdrawal epoch previewed with those terms.",
+        ),
         storefront_url: str | None = _STOREFRONT_URL,
     ) -> None:
         """Approve a candidate's current terms, so publication may offer them."""
         try:
             _emit(approve_publication(
-                _base_url(context, storefront_url), derivation_key, terms
+                _base_url(context, storefront_url), derivation_key, terms, epoch
             ))
         except STOREFRONT_FAILURES as exc:
             raise _failed(exc) from exc
@@ -264,7 +286,10 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """List each site's approvals and the candidates awaiting or held."""
         try:
-            _emit(list_publication_approvals(_base_url(context, storefront_url)))
+            _emit_approvals(
+                list_publication_approvals(_base_url(context, storefront_url)),
+                storefront_url or context.obj,
+            )
         except STOREFRONT_FAILURES as exc:
             raise _failed(exc) from exc
 

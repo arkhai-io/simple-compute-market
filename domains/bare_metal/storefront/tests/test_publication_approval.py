@@ -122,6 +122,7 @@ async def _approve(storefront: Storefront, entry: dict[str, Any]) -> None:
     await _store(storefront).record_approval(
         entry["derivation_key"],
         entry.get("pending_digest") or entry["terms_digest"],
+        epoch=entry["epoch"],
         approved_by="operator",
     )
 
@@ -627,9 +628,9 @@ async def test_the_cycle_prunes_by_the_latest_withdrawals_age(
         return SQLitePublicationApprovalStore(storefront.db.db_path, clock=lambda: instant)
 
     key = "storefront-derivation.v1:pruned"
-    await at(approval_age).record_approval(key, "sha256:" + "1" * 64, approved_by="operator")
+    await at(approval_age).record_approval(key, "sha256:" + "1" * 64, epoch=0, approved_by="operator")
     await at(withdrawal_age).raise_epoch(key)
-    await at(0).record_approval(key, "sha256:" + "2" * 64, approved_by="operator")
+    await at(0).record_approval(key, "sha256:" + "2" * 64, epoch=1, approved_by="operator")
     storefront.approval_retention_seconds = 10 * 86400
     storefront.terms = Terms()
 

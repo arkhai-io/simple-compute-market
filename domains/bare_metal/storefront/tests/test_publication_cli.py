@@ -21,6 +21,7 @@ import ast
 import contextlib
 import dataclasses
 import json
+import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -379,11 +380,19 @@ def test_an_operator_previews_and_approves_through_the_command(monkeypatch, tmp_
             ]
             refused = runner.invoke(cli, [
                 "publish", "approve", entry["derivation_key"], "--terms", stale,
+                "--epoch", str(entry["epoch"]),
             ])
-            approved = runner.invoke(cli, [
+            unnamed = runner.invoke(cli, [
                 "publish", "approve", entry["derivation_key"],
                 "--terms", entry["terms_digest"],
             ])
+            withdrawn = runner.invoke(cli, [
+                "publish", "approve", entry["derivation_key"],
+                "--terms", entry["terms_digest"], "--epoch", str(entry["epoch"] + 1),
+            ])
+            unrecorded = runner.invoke(cli, ["publish", "approvals"])
+            program, *arguments = shlex.split(entry["approve_command"])
+            approved = runner.invoke(cli, arguments)
             listed = runner.invoke(cli, ["publish", "approvals"])
             published = runner.invoke(cli, ["publish"])
             again = runner.invoke(cli, ["publish"])
@@ -392,6 +401,11 @@ def test_an_operator_previews_and_approves_through_the_command(monkeypatch, tmp_
     assert refused.exit_code == 1, refused.output
     assert "Refused: terms_digest_stale" in refused.output
     assert f"current terms digest: {entry['terms_digest']}" in refused.output
+    assert unnamed.exit_code == 2, unnamed.output
+    assert withdrawn.exit_code == 1, withdrawn.output
+    assert "reason: withdrawn_during_approval" in withdrawn.output
+    assert json.loads(unrecorded.output)["sites"][0]["approvals"] == []
+    assert program == "bare-metal-storefront"
     assert approved.exit_code == 0, approved.output
     assert json.loads(approved.output)["approved_by"] == "operator"
     assert listed.exit_code == 0, listed.output

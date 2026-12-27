@@ -113,9 +113,12 @@ def _approved(
     )
 
 
-def _gate(store: MemoryStore, *, mode=OPERATOR, dry_run: bool = False):
+async def _gate(store: MemoryStore, *, mode=OPERATOR, dry_run: bool = False):
+    """A gate that has read the epochs, as a cycle does before it derives."""
     report = PublicationCycleReport(dry_run=dry_run)
-    return PublicationGate(mode=mode, store=store, report=report), report
+    gate = PublicationGate(mode=mode, store=store, report=report)
+    await gate.read_epochs()
+    return gate, report
 
 
 async def _listing(gate, approved, fresh, *, is_open: bool = True):
@@ -131,7 +134,7 @@ async def test_operator_mode_needs_a_store() -> None:
 
 async def test_a_new_candidate_awaits_approval_with_its_terms_and_digest() -> None:
     store = MemoryStore()
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     fresh = CandidateTerms(_terms())
 
     decision = await gate.candidate(KEY, fresh, source=SOURCE)
@@ -148,7 +151,7 @@ async def test_a_new_candidate_publishes_once_its_digest_is_approved() -> None:
     store = MemoryStore()
     fresh = CandidateTerms(_terms())
     store.approve(KEY, fresh.terms)
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
 
     decision = await gate.candidate(KEY, fresh, source=SOURCE)
 
@@ -159,7 +162,7 @@ async def test_a_new_candidate_publishes_once_its_digest_is_approved() -> None:
 async def test_an_approval_of_other_terms_publishes_nothing() -> None:
     store = MemoryStore()
     store.approve(KEY, _terms("2.10"))
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
 
     decision = await gate.candidate(KEY, CandidateTerms(_terms("2.40")), source=SOURCE)
 
@@ -173,7 +176,7 @@ async def test_a_new_candidate_with_an_unknown_mechanism_is_held_not_offered() -
         _terms(), hold=SETTLEMENT_MECHANISM_UNKNOWN, detail={"mechanisms": ["payments"]}
     )
     store.approve(KEY, fresh.terms)
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
 
     decision = await gate.candidate(KEY, fresh, source=SOURCE)
 
@@ -189,7 +192,7 @@ async def test_a_new_candidate_with_an_unknown_mechanism_is_held_not_offered() -
 async def test_unchanged_terms_apply_without_approval() -> None:
     """A reopen at unchanged terms, a refresh disclosing only the backing, and a
     principal rotation each leave the digest as stored."""
-    gate, report = _gate(MemoryStore())
+    gate, report = await _gate(MemoryStore())
     stored = _terms()
 
     for is_open in (True, False):
@@ -200,7 +203,7 @@ async def test_unchanged_terms_apply_without_approval() -> None:
 
 async def test_a_changed_term_keeps_the_approved_terms_and_awaits_approval() -> None:
     store = MemoryStore()
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     stored, fresh = _terms("2.10"), _terms("2.40")
 
     open_decision = await _listing(gate, _approved(stored), CandidateTerms(fresh))
@@ -221,7 +224,7 @@ async def test_a_changed_term_applies_once_its_digest_is_approved() -> None:
     store = MemoryStore()
     fresh = _terms("2.40")
     store.approve(KEY, fresh)
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
 
     decision = await _listing(gate, _approved(_terms("2.10")), CandidateTerms(fresh))
 
@@ -231,7 +234,7 @@ async def test_a_changed_term_applies_once_its_digest_is_approved() -> None:
 
 async def test_a_ruled_out_option_is_withdrawn_while_a_rate_change_waits() -> None:
     store = MemoryStore()
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     stored = _terms("2.10")
     approved = _approved(stored, keep=("escrow",))
     fresh = _terms("2.40", ("escrow",))
@@ -249,7 +252,7 @@ async def test_a_ruled_out_option_is_withdrawn_while_a_rate_change_waits() -> No
 
 async def test_a_withdrawal_already_matching_the_fresh_terms_reports_nothing_waiting() -> None:
     store = MemoryStore()
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     approved = _approved(_terms(), keep=("escrow",))
 
     decision = await _listing(gate, approved, CandidateTerms(approved.narrowed))
@@ -262,7 +265,7 @@ async def test_a_withdrawal_applies_fresh_terms_an_approval_of_the_current_epoch
     store = MemoryStore()
     fresh = _terms("2.40", ("escrow",))
     store.approve(KEY, fresh)
-    gate, _ = _gate(store)
+    gate, _ = await _gate(store)
 
     decision = await _listing(gate, _approved(_terms(), keep=("escrow",)), CandidateTerms(fresh))
 
@@ -272,7 +275,7 @@ async def test_a_withdrawal_applies_fresh_terms_an_approval_of_the_current_epoch
 
 async def test_a_listing_with_no_option_left_closes_with_its_key_marked() -> None:
     store = MemoryStore()
-    gate, _ = _gate(store)
+    gate, _ = await _gate(store)
 
     decision = await _listing(gate, _approved(_terms(), keep=()), None)
 
@@ -283,7 +286,7 @@ async def test_a_listing_with_no_option_left_closes_with_its_key_marked() -> Non
 
 async def test_a_ruled_out_option_beside_an_unknown_one_is_withdrawn_and_the_change_held() -> None:
     store = MemoryStore()
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     approved = _approved(
         _terms(options=("escrow", "payments", "rated")), keep=("escrow", "payments"),
         hold=SETTLEMENT_MECHANISM_UNKNOWN,
@@ -304,7 +307,7 @@ async def test_a_held_change_reports_no_awaiting_entry_and_withdraws_nothing(rea
     store = MemoryStore()
     fresh = _terms("2.40", ("escrow",))
     store.approve(KEY, fresh)
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
 
     decision = await _listing(gate, _approved(_terms(), hold=reason), CandidateTerms(fresh))
 
@@ -317,7 +320,7 @@ async def test_a_held_change_reports_no_awaiting_entry_and_withdraws_nothing(rea
 
 
 async def test_a_fresh_derivation_held_for_an_unread_registry_holds_the_listing() -> None:
-    gate, report = _gate(MemoryStore())
+    gate, report = await _gate(MemoryStore())
 
     decision = await _listing(
         gate, _approved(_terms()),
@@ -332,7 +335,7 @@ async def test_a_returning_option_needs_a_fresh_approval_at_a_digest_approved_be
     store = MemoryStore()
     stored = _terms()
     store.approve(KEY, stored)
-    gate, _ = _gate(store)
+    gate, _ = await _gate(store)
     approved = _approved(stored, keep=("escrow",))
     await _listing(gate, approved, CandidateTerms(approved.narrowed))
 
@@ -350,7 +353,7 @@ async def test_a_key_closed_for_no_option_reopens_only_on_a_current_epoch_approv
     store = MemoryStore()
     stored = _terms()
     store.approve(KEY, stored)
-    gate, report = _gate(store)
+    gate, report = await _gate(store)
     await _listing(gate, _approved(stored, keep=()), None)
 
     waiting = await _listing(gate, _approved(stored), CandidateTerms(stored), is_open=False)
@@ -366,7 +369,7 @@ async def test_a_key_closed_for_no_option_reopens_only_on_a_current_epoch_approv
 
 
 async def test_an_availability_close_reopens_at_unchanged_terms_without_approval() -> None:
-    gate, _ = _gate(MemoryStore())
+    gate, _ = await _gate(MemoryStore())
     stored = _terms()
 
     decision = await _listing(gate, _approved(stored), CandidateTerms(stored), is_open=False)
@@ -375,7 +378,7 @@ async def test_an_availability_close_reopens_at_unchanged_terms_without_approval
 
 
 async def test_a_refused_candidate_with_nothing_ruled_out_is_held_as_it_is() -> None:
-    gate, report = _gate(MemoryStore())
+    gate, report = await _gate(MemoryStore())
 
     decision = await _listing(gate, _approved(_terms()), None)
 
@@ -386,7 +389,7 @@ async def test_a_refused_candidate_with_nothing_ruled_out_is_held_as_it_is() -> 
 async def test_a_preview_raises_no_epoch_and_clears_no_mark() -> None:
     store = MemoryStore()
     store.states[KEY] = WithdrawalState(1, True, "then")
-    gate, _ = _gate(store, dry_run=True)
+    gate, _ = await _gate(store, dry_run=True)
 
     narrowed = await gate.listing(
         "other-key", listing_id="lst_2", is_open=True,
@@ -401,7 +404,7 @@ async def test_a_preview_raises_no_epoch_and_clears_no_mark() -> None:
 async def test_automatic_mode_applies_everything_and_raises_no_epoch() -> None:
     store = MemoryStore()
     store.states[KEY] = WithdrawalState(1, True, "then")
-    gate, report = _gate(store, mode=AUTOMATIC)
+    gate, report = await _gate(store, mode=AUTOMATIC)
 
     decisions = [
         await gate.candidate(KEY, CandidateTerms(_terms(), hold=SETTLEMENT_MECHANISM_UNKNOWN), source=SOURCE),
@@ -413,3 +416,77 @@ async def test_automatic_mode_applies_everything_and_raises_no_epoch() -> None:
     assert all(decision.action is GateAction.APPLY for decision in decisions)
     assert report.actions == [] and store.raises == [] and store.cleared == []
     assert not gate.gates
+
+
+# -- the epoch an entry names ----------------------------------------------------
+
+
+async def test_a_new_candidates_entry_names_the_epoch_read_before_its_terms() -> None:
+    store = MemoryStore()
+    await store.raise_epoch(KEY)
+    await store.raise_epoch(KEY)
+    gate, report = await _gate(store)
+    # A withdrawal committing after the read, while the terms are derived.
+    await store.raise_epoch(KEY)
+
+    await gate.candidate(KEY, CandidateTerms(_terms()), source=SOURCE)
+
+    (entry,) = report.of(AWAITING_APPROVAL)
+    assert entry["epoch"] == 2
+
+
+async def test_a_key_never_withdrawn_is_reported_in_epoch_zero() -> None:
+    gate, report = await _gate(MemoryStore())
+
+    await gate.candidate(KEY, CandidateTerms(_terms()), source=SOURCE)
+
+    assert report.of(AWAITING_APPROVAL)[0]["epoch"] == 0
+
+
+async def test_a_change_waiting_beside_this_cycles_withdrawal_names_the_raised_epoch() -> None:
+    store = MemoryStore()
+    stored = _terms()
+    gate, report = await _gate(store)
+
+    decision = await _listing(
+        gate, _approved(stored, keep=("escrow",)), CandidateTerms(_terms("2.40", ("escrow",)))
+    )
+
+    assert decision.action is GateAction.NARROW
+    (entry,) = report.of(AWAITING_APPROVAL)
+    assert entry["epoch"] == 1 == (await store.withdrawal(KEY)).epoch
+
+
+async def test_a_held_entry_names_no_epoch() -> None:
+    gate, report = await _gate(MemoryStore())
+
+    await gate.candidate(
+        KEY, CandidateTerms(_terms(), hold=SETTLEMENT_MECHANISM_UNKNOWN), source=SOURCE
+    )
+
+    assert "epoch" not in report.of("hold")[0]
+
+
+async def test_a_cycle_that_read_no_epochs_reports_none_it_would_have_to_guess() -> None:
+    gate = PublicationGate(
+        mode=OPERATOR, store=MemoryStore(), report=PublicationCycleReport()
+    )
+
+    with pytest.raises(RuntimeError):
+        await gate.candidate(KEY, CandidateTerms(_terms()), source=SOURCE)
+
+
+async def test_another_withdrawal_since_the_read_is_not_named_beside_earlier_terms() -> None:
+    store = MemoryStore()
+    stored = _terms()
+    gate, report = await _gate(store)
+    # Another writer withdraws after the read, before this cycle's own raise.
+    await store.raise_epoch(KEY)
+
+    await _listing(
+        gate, _approved(stored, keep=("escrow",)), CandidateTerms(_terms("2.40", ("escrow",)))
+    )
+
+    assert report.of(AWAITING_APPROVAL)[0]["epoch"] == 0
+    assert (await store.withdrawal(KEY)).epoch == 2
+

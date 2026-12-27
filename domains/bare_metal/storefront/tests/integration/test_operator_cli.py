@@ -349,6 +349,7 @@ def test_an_operator_lists_and_approves_publication_with_its_own_key(
         refused = runner.invoke(cli, [
             "publish", "approve",
             "storefront-derivation.v1:" + "0" * 62, "--terms", "sha256:" + "0" * 64,
+            "--epoch", "0",
         ])
 
     assert listed.exit_code == 0, listed.output

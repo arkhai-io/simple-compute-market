@@ -895,6 +895,7 @@ Section 6 notes:
   storefront noted for a key with no terms over the gate's hold on its listing. A
   strict expected failure in VM's journeys pins it. Bare metal shares the kit and was
   not driven through this case.
+  Superseded (6c.3): both routes name the gate's hold, and no expected failure remains.
 
 Corrections carried to the replan (implementation triage of `dc6faac1`), each carried to
 a section below:
@@ -1138,7 +1139,7 @@ and approves publication"). Touches `kit/capacity-publication` and, because the 
 required with no default, both compute storefronts' commands and the tests that approve.
 It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's command form.
 
-- [ ] 6c.1 In `kit/capacity-publication/src/market_capacity_publication/approvals.py`,
+- [x] 6c.1 In `kit/capacity-publication/src/market_capacity_publication/approvals.py`,
   have the store's `record_approval` take the previewed epoch as a required argument,
   compare it with the key's current epoch and insert, in one `BEGIN IMMEDIATE`
   transaction, answering a mismatch distinctly with nothing written; and have the gate's
@@ -1151,7 +1152,16 @@ It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's comm
   later epoch as a new row; and with unit tests in
   `kit/capacity-publication/tests/unit/test_publication_gate.py` for the entries' epoch,
   a withdrawal in the same cycle included.
-- [ ] 6c.2 Carry the epoch through `approval_contract.py`, `approval_routes.py`,
+  - Done: `record_approval(..., epoch=)` answers `None` on a mismatch, writing nothing.
+    The gate reads every key's epoch in `read_epochs`, which each compute storefront
+    calls before it derives, takes the raised epoch after its own withdrawal, and
+    raises if asked to report a change having read none. A raise that leaves the epoch
+    more than one past the one read leaves the read one reported, since another
+    withdrawal is in it. Library integration
+    (`test_approval_store.py`: both orders of a withdrawal and an approval held at the
+    write boundary) and unit (`test_publication_gate.py`): passed. With the store's
+    comparison undone by hand, three kit tests failed.
+- [x] 6c.2 Carry the epoch through `approval_contract.py`, `approval_routes.py`,
   `approval_client.py` and `approval_derivation.py`: `epoch` required in the signed body, a
   non-negative whole number and nothing coerced to one, HTTP 422 before anything is
   derived; the route reading each key's epoch before it derives the terms; a current digest
@@ -1163,7 +1173,14 @@ It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's comm
   derivation never run (commented as rejection paths); a withdrawal during the
   derivation; an exact retry answered its recorded outcome across epochs; and the refusal
   naming no epoch.
-- [ ] 6c.3 In the kit's `ApprovalKeys` and route service, name the gate's hold
+  - Done. The approve route leaves the comparison to the store's transaction and reads
+    no epoch of its own first, since a second read would judge nothing the store does
+    not; the list reads the epochs before it derives and states them. An exact retry
+    across epochs is answered by the admission core, so it is proven through the VM
+    routes (application integration) rather than the kit's unit tests. Unit
+    (`test_approval_routes.py`): passed. With the store's comparison undone by hand, the
+    delayed-approval tests of both storefronts' routes failed.
+- [x] 6c.3 In the kit's `ApprovalKeys` and route service, name the gate's hold
   (`settlement_mechanism_unknown`, `dispute_authorities_unread`) over the reason a key's
   payload could not be built, and answer a key a listing holds, whose site derives but
   yields no candidate, as the retryable `candidate_unavailable`, reason
@@ -1179,7 +1196,14 @@ It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's comm
   one whose capacity is taken approved through each storefront's routes
   (`test_publication_approval_routes.py`,
   `domains/bare_metal/storefront/tests/integration/test_http_publication_approval.py`).
-- [ ] 6c.4 Require `--epoch` in both `publish approve` commands
+  - Done: the gate's hold of a listing names its bound key in `ApprovalKeys`
+    (`approval_derivation.py`), and a held key with no candidate is
+    `no_candidate_derived`. The expected failure is removed. Unit
+    (`test_approval_derivation.py`, `test_approval_routes.py`) and application
+    integration through each storefront's routes (the unread registry, a real
+    `no_settlement_option` control, a withdrawn source and taken capacity): passed. With
+    each of the two corrections undone by hand, a kit test failed.
+- [x] 6c.4 Require `--epoch` in both `publish approve` commands
   (`domains/vms/storefront/src/market_storefront/cli_publish.py`,
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_cli.py`), print
   the epoch and the whole approve command for each awaiting entry of the preview and of
@@ -1191,11 +1215,26 @@ It supersedes tasks 1.3's and 1.6's epoch-free approval and 3.3's and 5.3's comm
   storefront's routes that an approval signed before a withdrawal and first run after it,
   its option returned and its digest current again, records nothing, and that a fresh
   preview's epoch then approves it.
-- [ ] 6c.5 Verification point: `make -C kit/capacity-publication test` (unit, library
+  - Done: `--epoch` on both commands. Both print the whole command from one kit helper,
+    `approve_command`; bare metal's preview, a JSON document, and both `publish
+    approvals` carry it as each awaiting entry's `approve_command`. Unit (VM
+    `test_publish_command.py`, the kit helper in `test_approval_routes.py`) and
+    application integration (bare metal's `test_publication_cli.py`: a missing and a
+    withdrawn epoch record nothing, the reported command runs; each storefront's
+    journeys running the printed command; an approval delayed past a real withdrawal,
+    through each storefront's routes): passed. With the store's comparison undone by
+    hand, the delayed-approval tests failed.
+- [x] 6c.5 Verification point: `make -C kit/capacity-publication test` (unit, library
   integration), `make -C domains/vms/storefront test` and `make -C
   domains/bare_metal/storefront test` (unit, application integration) pass, no test in the
   change is an expected failure, and `change-workflow run pre-commit` reports no failure.
   End-to-end: none runs operator mode or the approve command, and none is owed (D14).
+  - Done: `make -C kit/capacity-publication test` (250 passed), both storefronts'
+    suites and `change-workflow run pre-commit` on this commit's tree but for this note.
+    No test in the change is an expected failure. No version moved: the publication kit
+    and both storefronts already carry this change's minor bump. End-to-end: none runs
+    operator mode or the approve command, and none is owed. No `Owed by validation:`
+    lines.
 
 ## 6d. One listing's sends take turns, and convergence compares accepted terms
 

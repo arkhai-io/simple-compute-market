@@ -16,8 +16,13 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from .approval_routes import DerivedKey, SiteApprovalDerivation
-from .approvals import AWAITING_APPROVAL, ApprovedTerms, CandidateTerms
-from .cycle import APPROVAL_UNREADABLE
+from .approvals import (
+    AWAITING_APPROVAL,
+    DISPUTE_AUTHORITIES_UNREAD,
+    ApprovedTerms,
+    CandidateTerms,
+)
+from .cycle import APPROVAL_UNREADABLE, SETTLEMENT_MECHANISM_UNKNOWN
 
 class BoundSource(Protocol):
     """The source a listing's binding records."""
@@ -35,6 +40,20 @@ class _Kept:
     terms_digest: str | None = None
     hold: str | None = None
     detail: Mapping[str, Any] = field(default_factory=dict)
+
+
+#: The gate's holds of a listing, which name why its key cannot be approved.
+_GATE_HOLDS = frozenset({SETTLEMENT_MECHANISM_UNKNOWN, DISPUTE_AUTHORITIES_UNREAD})
+
+
+def _bound_source(listing_id: str, binding: BoundSource) -> dict[str, Any]:
+    """Where a bound listing's key is recorded."""
+    return {
+        "site_id": binding.site_id,
+        "pool_id": binding.pool_id,
+        "physical_resource_id": binding.physical_resource_id,
+        "listing_id": listing_id,
+    }
 
 
 class ApprovalKeys:
@@ -82,21 +101,31 @@ class ApprovalKeys:
         """Each of ``site_ids``' derivation, from the kept keys, the preview's
         ``actions``, and the bound ``listings``.
 
-        A site held whole -- a hold naming no pool, listing, or key -- is a
-        failed derivation. A listing whose key was not derived, because its pool
-        or member is held, is held for that reason: its terms cannot be derived
-        now. ``holding_reports`` names the reasons of the domain's ``report``
+        A listing the gate holds, for an unknown mechanism or an unread
+        registry, holds its key for that reason, whatever kept its payload from
+        being built: what the listing waits for is the hold to clear, not a
+        repair of the payload. A site held whole -- a hold naming no pool,
+        listing, or key -- is a failed derivation. A listing whose key was not
+        derived, because its pool or member is held, is held for that reason:
+        its terms cannot be derived now. ``holding_reports`` names the reasons of the domain's ``report``
         entries that hold a source as a hold does.
         """
         keys = dict(self._keys)
         awaiting: dict[str, dict[str, Any]] = {}
         failed: dict[str, str] = {}
         source_holds: list[dict[str, Any]] = []
+        gate_holds: dict[str, str] = {}
         for item in actions:
             action = item["action"]
             entry = {name: value for name, value in item.items() if name != "action"}
             if action == AWAITING_APPROVAL:
                 awaiting[entry["derivation_key"]] = entry
+            elif (
+                action == "hold"
+                and "listing_id" in entry
+                and entry.get("reason") in _GATE_HOLDS
+            ):
+                gate_holds[entry["listing_id"]] = entry["reason"]
             elif action == "hold" and "listing_id" not in entry and "derivation_key" not in entry:
                 if entry.get("pool_id") is None:
                     failed[entry["site_id"]] = entry["reason"]
@@ -110,6 +139,13 @@ class ApprovalKeys:
             if binding.site_id not in listing_keys:
                 continue
             listing_keys[binding.site_id].add(binding.derivation_key)
+            if listing_id in gate_holds:
+                kept = keys.get(binding.derivation_key)
+                keys[binding.derivation_key] = _Kept(
+                    kept.source if kept is not None else _bound_source(listing_id, binding),
+                    hold=gate_holds[listing_id],
+                    detail=kept.detail if kept is not None else {},
+                )
             if binding.derivation_key in keys:
                 continue
             for hold in source_holds:
@@ -122,13 +158,7 @@ class ApprovalKeys:
                     else hold["pool_id"] == binding.pool_id
                 ):
                     keys[binding.derivation_key] = _Kept(
-                        {
-                            "site_id": binding.site_id,
-                            "pool_id": binding.pool_id,
-                            "physical_resource_id": binding.physical_resource_id,
-                            "listing_id": listing_id,
-                        },
-                        hold=hold["reason"],
+                        _bound_source(listing_id, binding), hold=hold["reason"]
                     )
                     break
 

@@ -31,6 +31,8 @@ from .approval_contract import (
     REFUSAL_STATUS,
     TERMS_DIGEST_MALFORMED,
     TERMS_DIGEST_STALE,
+    NO_CANDIDATE_DERIVED,
+    WITHDRAWN_DURING_APPROVAL,
     ApprovalListResponse,
     ApprovalRecord,
     ApprovalRefusal,
@@ -52,8 +54,10 @@ class ApprovalRecordStore(Protocol):
     ``SQLitePublicationApprovalStore`` is the storefronts' implementation."""
 
     async def record_approval(
-        self, derivation_key: str, terms_digest: str, *, approved_by: str
-    ) -> RecordedApproval: ...
+        self, derivation_key: str, terms_digest: str, *, epoch: int, approved_by: str
+    ) -> RecordedApproval | None: ...
+
+    async def current_epochs(self) -> dict[str, int]: ...
 
     async def approvals(self) -> list[PublicationApproval]: ...
 
@@ -147,8 +151,9 @@ class PublicationApprovalRouteService:
     async def approve(
         self, body: ApproveRequest | Mapping[str, Any], *, approved_by: str
     ) -> ApproveResponse:
-        """Record an approval of the candidate's current digest, in its key's
-        current epoch; an approval already recorded there succeeds unchanged.
+        """Record an approval of the candidate's current digest in the epoch the
+        request names, while that is its key's current one; an approval already
+        recorded there succeeds unchanged.
 
         Refused, recording nothing: a digest of any other form than ``sha256:``
         and 64 lowercase hexadecimal digits as ``terms_digest_malformed``; a key
@@ -156,7 +161,12 @@ class PublicationApprovalRouteService:
         a site's derivation failed, as the retryable ``candidate_unavailable``;
         an unmatched key once every site derived as ``candidate_unknown``; and a
         well-formed digest other than the current one as
-        ``terms_digest_stale``, naming the current digest.
+        ``terms_digest_stale``, naming the current digest. The current digest in
+        any other epoch is the retryable ``candidate_unavailable``, reason
+        ``withdrawn_during_approval``: the current epoch is not named, since
+        approving in it takes a preview of what it offers. A key a listing holds
+        whose site derives no candidate for it is the retryable
+        ``candidate_unavailable``, reason ``no_candidate_derived``.
         """
         store = self._require_store()
         if isinstance(body, ApproveRequest):
@@ -202,9 +212,11 @@ class PublicationApprovalRouteService:
                     reason=site.failure,
                 ))
             raise _refuse(ApprovalRefusal(
-                code=CANDIDATE_UNKNOWN,
+                code=CANDIDATE_UNAVAILABLE,
+                retryable=True,
                 message="a listing holds the key but its site derives no candidate for it",
                 site_id=site.site_id,
+                reason=NO_CANDIDATE_DERIVED,
             ))
         if derived.hold is not None or derived.terms_digest is None:
             raise _refuse(ApprovalRefusal(
@@ -221,7 +233,21 @@ class PublicationApprovalRouteService:
                 site_id=site.site_id,
                 current_digest=derived.terms_digest,
             ))
-        result = await store.record_approval(key, request.terms_digest, approved_by=approved_by)
+        # The store compares the named epoch with the key's as it records, so a
+        # withdrawal committed during the derivation, or before a delayed
+        # request first ran, records nothing.
+        result = await store.record_approval(
+            key, request.terms_digest, epoch=request.epoch, approved_by=approved_by
+        )
+        if result is None:
+            raise _refuse(ApprovalRefusal(
+                code=CANDIDATE_UNAVAILABLE,
+                retryable=True,
+                message="the key's offers were withdrawn since these terms were "
+                "previewed; preview again and approve what it shows",
+                site_id=site.site_id,
+                reason=WITHDRAWN_DURING_APPROVAL,
+            ))
         self._wake()
         return ApproveResponse(
             **_record(result.approval).model_dump(),
@@ -250,6 +276,9 @@ class PublicationApprovalRouteService:
         those held with their reasons; a site whose derivation failed is
         reported as failed, never as having no candidates."""
         store = self._require_store()
+        # Read before the terms are derived, so no entry pairs terms derived
+        # ahead of a withdrawal with the epoch after it.
+        epochs = await store.current_epochs()
         sites = list(await self._derive())
         approvals = await store.approvals()
         attributed: set[int] = set()
@@ -268,7 +297,8 @@ class PublicationApprovalRouteService:
                 approvals=mine,
                 awaiting=[
                     {**derived.entry, "derivation_key": derived.derivation_key,
-                     "terms_digest": derived.terms_digest}
+                     "terms_digest": derived.terms_digest,
+                     "epoch": epochs.get(derived.derivation_key, 0)}
                     for derived in site.candidates if derived.awaiting and derived.hold is None
                 ],
                 held=[

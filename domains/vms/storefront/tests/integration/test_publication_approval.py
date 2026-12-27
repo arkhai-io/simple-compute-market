@@ -85,7 +85,7 @@ async def _approve(world, entry: dict) -> None:
     """Record an approval of the digest a reported candidate or change names."""
     digest = entry.get("pending_digest") or entry["terms_digest"]
     await _store(world).record_approval(
-        entry["derivation_key"], digest, approved_by=_OPERATOR
+        entry["derivation_key"], digest, epoch=entry["epoch"], approved_by=_OPERATOR
     )
 
 

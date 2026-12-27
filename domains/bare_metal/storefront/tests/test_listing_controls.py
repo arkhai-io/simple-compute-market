@@ -279,7 +279,8 @@ async def test_a_resume_in_operator_mode_reopens_the_stored_approved_terms(
                 item for item in preview["actions"] if item["action"] == "awaiting_approval"
             ]
             await approvals.record_approval(
-                entry["derivation_key"], entry["terms_digest"], approved_by="operator"
+                entry["derivation_key"], entry["terms_digest"],
+                epoch=entry["epoch"], approved_by="operator",
             )
             listing_id = await _published(admin)
             stored = (await admin.get_listing(listing_id)).listing_resource

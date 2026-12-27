@@ -22,6 +22,7 @@ import contextlib
 import dataclasses
 import json
 import re
+import shlex
 import sqlite3
 import time
 from collections.abc import AsyncIterator
@@ -40,6 +41,7 @@ from market_deal_servicing.evidence import transaction
 from market_identity import Ed25519Signer
 from market_schema_migrations import SqliteMigrationConnection, migrate
 from market_settlement_runtime import ReadinessBlocker
+from storefront_client import StorefrontClientError
 from typer.testing import CliRunner
 
 import market_storefront.container as container
@@ -121,22 +123,25 @@ class _Operator:
             runner.invoke, cli, ["publish", "--storefront-url", self.url, *args]
         )
 
-    async def preview(self) -> list[tuple[str, str]]:
-        """``(derivation_key, digest)`` for each approval the preview asks for,
-        read from the command it prints."""
+    async def preview(self) -> list[tuple[str, str, str]]:
+        """``(derivation_key, digest, epoch)`` for each approval the preview asks
+        for, read from the command it prints."""
         result = await self.publish("--dry-run")
         assert result.exit_code == 0, result.output
         return re.findall(
-            r"publish approve (\S+) --terms (sha256:[0-9a-f]{64})", result.output
+            r"publish approve (\S+) --terms (sha256:[0-9a-f]{64}) --epoch (\d+)",
+            result.output,
         )
 
-    async def approve(self, derivation_key: str, digest: str):
-        return await self.publish("approve", derivation_key, "--terms", digest)
+    async def approve(self, derivation_key: str, digest: str, epoch: str):
+        return await self.publish(
+            "approve", derivation_key, "--terms", digest, "--epoch", epoch
+        )
 
     async def approve_all(self) -> list[tuple[str, str]]:
         previewed = await self.preview()
-        for key, digest in previewed:
-            result = await self.approve(key, digest)
+        for key, digest, epoch in previewed:
+            result = await self.approve(key, digest, epoch)
             assert result.exit_code == 0, result.output
         return previewed
 
@@ -222,7 +227,7 @@ async def test_previewed_inventory_stays_private_across_a_restart_and_publishes_
             before.pools.append(pool("broker-a", backing="unbacked"))
             await _poll(before)
             async with _operator(before.app, tmp_path) as operator:
-                ((key, digest),) = await operator.preview()
+                ((key, digest, epoch),) = await operator.preview()
                 await operator.run()
             assert before.registries.sent == []
         async with _storefront(tmp_path) as looping:
@@ -234,7 +239,10 @@ async def test_previewed_inventory_stays_private_across_a_restart_and_publishes_
             await asyncio.wait_for(log.recorded.wait(), timeout=5)
             status = await looping.client.get_system_status()
             (awaiting,) = status.publication_derivation[SITE]["awaiting_approval"]
-            assert (awaiting["derivation_key"], awaiting["terms_digest"]) == (key, digest)
+            assert (
+                (awaiting["derivation_key"], awaiting["terms_digest"], str(awaiting["epoch"]))
+                == (key, digest, epoch)
+            )
             assert looping.registries.sent == [] and await _buyers_view(looping) == {}
             await lifecycle.reset_for_tests()
         async with _storefront(tmp_path) as restarted:
@@ -244,7 +252,7 @@ async def test_previewed_inventory_stays_private_across_a_restart_and_publishes_
                 await operator.run()
                 assert restarted.registries.sent == []
                 assert await _buyers_view(restarted) == {}
-                approved = await operator.approve(key, digest)
+                approved = await operator.approve(key, digest, epoch)
                 assert approved.exit_code == 0, approved.output
                 await operator.run()
             published = _terms((await _buyers_view(restarted))["broker-a"])
@@ -270,12 +278,12 @@ async def test_terms_changed_after_the_preview_refuse_the_stale_approval(tmp_pat
             world.pools.append(pool("broker-a", backing="unbacked"))
             await _poll(world)
             async with _operator(world.app, tmp_path) as operator:
-                ((key, digest),) = await operator.preview()
+                ((key, digest, epoch),) = await operator.preview()
                 world.set_settlement_clauses([settlement_clause(rate="250")])
 
-                refused = await operator.approve(key, digest)
+                refused = await operator.approve(key, digest, epoch)
                 await operator.run()
-                ((_, current),) = await operator.preview()
+                ((_, current, _),) = await operator.preview()
 
             assert refused.exit_code == 1, refused.output
             assert "Refused: terms_digest_stale" in refused.output
@@ -322,8 +330,8 @@ async def test_repeated_approvals_and_a_lost_registry_response_publish_one_listi
             registry_b = REGISTRY_URLS[1]
             world.registries.failing = {("publish", registry_b)}
             async with _operator(world.app, tmp_path) as operator:
-                ((key, digest),) = await operator.approve_all()
-                assert (await operator.approve(key, digest)).exit_code == 0
+                ((key, digest, epoch),) = await operator.approve_all()
+                assert (await operator.approve(key, digest, epoch)).exit_code == 0
                 # The double takes the publication and reports no success, which is how a
                 # lost response reads to the storefront.
                 await operator.run()
@@ -331,7 +339,7 @@ async def test_repeated_approvals_and_a_lost_registry_response_publish_one_listi
                 world.registries.failing.clear()
                 world.registries.sent.clear()
 
-                assert (await operator.approve(key, digest)).exit_code == 0
+                assert (await operator.approve(key, digest, epoch)).exit_code == 0
                 await operator.run()
 
             assert [(op, url) for op, url, _, _ in world.registries.sent
@@ -553,7 +561,7 @@ async def test_an_unreadable_member_holds_a_listing_and_its_pending_change(tmp_p
                 await operator.run()
                 approved = (await _buyers_view(world))["broker-a"]
                 world.set_settlement_clauses([settlement_clause(rate="250")])
-                ((key, digest),) = await operator.preview()
+                ((key, digest, epoch),) = await operator.preview()
 
                 world.pools[:] = [pool(
                     "broker-a", backing="unbacked",
@@ -564,14 +572,14 @@ async def test_an_unreadable_member_holds_a_listing_and_its_pending_change(tmp_p
 
                 assert _terms((await _buyers_view(world))["broker-a"]) == _terms(approved)
                 assert await operator.preview() == []
-                refused = await operator.approve(key, digest)
+                refused = await operator.approve(key, digest, epoch)
                 assert refused.exit_code == 1, refused.output
                 assert "Refused: candidate_unavailable, retryable" in refused.output
 
                 world.pools[:] = [pool("broker-a", backing="unbacked", **tags)]
                 await _poll(world)
 
-                assert await operator.preview() == [(key, digest)]
+                assert await operator.preview() == [(key, digest, epoch)]
                 assert _query(world, "SELECT COUNT(*) FROM publication_approvals") == [(1,)]
 
 
@@ -601,7 +609,7 @@ async def _held_for_unread_registries(tmp_path: Path):
             answer(world)
             await _cycle(world)
             async with _operator(world.app, tmp_path) as operator:
-                ((key, digest),) = await operator.approve_all()
+                ((key, digest, epoch),) = await operator.approve_all()
                 await operator.run()
             approved = await _listing_options(world)
         async with _recommending_storefront(tmp_path) as world:
@@ -609,19 +617,19 @@ async def _held_for_unread_registries(tmp_path: Path):
             async with _operator(world.app, tmp_path) as operator:
                 await _poll(world)
                 await operator.run()
-                yield world, operator, (key, digest), approved, lambda: answer(world)
+                yield world, operator, (key, digest, epoch), approved, lambda: answer(world)
 
 
 async def test_an_unread_registry_holds_a_pending_change_until_it_answers(tmp_path):
     async with _held_for_unread_registries(tmp_path) as held:
-        world, operator, (key, digest), approved, answer = held
+        world, operator, (key, digest, epoch), approved, answer = held
         report = await world.client.admin_dry_run_lifecycle_cycle("publication")
 
         assert [item["reason"] for item in _of(report, "hold")] == [
             "dispute_authorities_unread"
         ]
         assert await operator.preview() == []
-        refused = await operator.approve(key, digest)
+        refused = await operator.approve(key, digest, epoch)
         assert "Refused: candidate_unavailable, retryable" in refused.output
         assert await _listing_options(world) == approved
 
@@ -638,23 +646,43 @@ async def test_an_unread_registry_holds_a_pending_change_until_it_answers(tmp_pa
         assert await _listing_options(world) == approved
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "Where the fresh derivation of a held listing has no option at all, the "
-        "approval routes name no_settlement_option rather than the hold the "
-        "cycle reports"
-    ),
-)
 async def test_the_approval_routes_name_the_unread_registry_that_holds_a_listing(tmp_path):
     async with _held_for_unread_registries(tmp_path) as held:
-        world = held[0]
-        listed = await PublicationApprovalClient(world.client).list_publication_approvals()
+        world, _operator_command, (key, digest, epoch), _approved, _answer = held
+        approvals = PublicationApprovalClient(world.client)
+        listed = await approvals.list_publication_approvals()
+        with pytest.raises(StorefrontClientError) as refused:
+            await approvals.approve_publication(key, digest, epoch=int(epoch))
 
         assert [item["reason"] for item in listed.sites[0].held] == [
             "dispute_authorities_unread"
         ]
+        detail = refused.value.body["detail"]
+        assert (refused.value.status_code, detail["code"], detail["reason"]) == (
+            503, "candidate_unavailable", "dispute_authorities_unread"
+        )
+
+
+async def test_the_printed_command_run_as_printed_records_the_approval(tmp_path):
+    with _operator_mode():
+        async with publication_app(
+            tmp_path, mechanism_fulfillment=_UNBACKED_PUBLISHABLE
+        ) as world:
+            world.pools.append(pool("broker-a", backing="unbacked"))
+            await _poll(world)
+            async with _operator(world.app, tmp_path) as operator:
+                preview = await operator.publish("--dry-run")
+                (printed,) = [
+                    line.split("approve: ", 1)[1]
+                    for line in preview.output.splitlines()
+                    if line.strip().startswith("approve: ")
+                ]
+                program, *arguments = shlex.split(printed)
+                result = await asyncio.to_thread(runner.invoke, cli, arguments)
+
+            assert program == "market-storefront" and "--epoch" in arguments
+            assert result.exit_code == 0, result.output
+            assert _query(world, "SELECT COUNT(*) FROM publication_approvals") == [(1,)]
 
 
 # -- the upgrade --------------------------------------------------------------
@@ -715,7 +743,8 @@ async def test_an_upgraded_storefront_keeps_its_listings_and_an_old_document_app
             assert terms_digest(waiting["terms"]) == waiting["terms_digest"]
             earlier_document = terms_digest({**waiting["terms"], "terms_document": 0})
             await SQLitePublicationApprovalStore(upgraded.db.db_path).record_approval(
-                waiting["derivation_key"], earlier_document, approved_by="operator"
+                waiting["derivation_key"], earlier_document,
+                epoch=waiting["epoch"], approved_by="operator",
             )
             assert _query(upgraded, "SELECT terms_digest FROM publication_approvals") == [
                 (earlier_document,)

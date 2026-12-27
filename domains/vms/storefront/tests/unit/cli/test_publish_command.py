@@ -187,7 +187,7 @@ def _refusal(status: int, **detail) -> StorefrontClientError:
 def test_a_refused_approval_prints_its_code_and_fails(app, monkeypatch, status, detail, shown):
     client = _Client(error=_refusal(status, **detail))
 
-    result = _invoke(app, monkeypatch, client, "approve", _KEY, "--terms", _DIGEST)
+    result = _invoke(app, monkeypatch, client, "approve", _KEY, "--terms", _DIGEST, "--epoch", "0")
 
     assert result.exit_code == 1
     for text in shown:
@@ -209,14 +209,14 @@ def test_approve_sends_one_signed_approval_as_the_administrator(app, monkeypatch
         lambda _url: pytest.fail("an approval is not the seller's"),
     )
 
-    result = CliRunner().invoke(app, ["publish", "approve", _KEY, "--terms", _DIGEST])
+    result = CliRunner().invoke(app, ["publish", "approve", _KEY, "--terms", _DIGEST, "--epoch", "2"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["recorded"] is True
     ((method, path, kwargs),) = client.calls
     assert (method, path) == ("POST", "/api/v1/admin/publication-approvals")
     assert (kwargs["role"], kwargs["operation"]) == ("admin", "admin_approve_publication")
-    assert kwargs["body"] == {"derivation_key": _KEY, "terms_digest": _DIGEST}
+    assert kwargs["body"] == {"derivation_key": _KEY, "terms_digest": _DIGEST, "epoch": 2}
 
 
 def test_approvals_prints_what_the_storefront_lists(app, monkeypatch):
@@ -237,14 +237,14 @@ def test_a_preview_prints_each_awaiting_entry_with_its_approval_command(app, mon
         {
             "action": "awaiting_approval", "reason": "awaiting_approval",
             "site_id": "site-a", "pool_id": "broker-a", "derivation_key": _KEY,
-            "terms_digest": _DIGEST, "terms": {"gpu_model": "H100"},
+            "terms_digest": _DIGEST, "epoch": 3, "terms": {"gpu_model": "H100"},
         },
         {
             "action": "awaiting_approval", "reason": "awaiting_approval",
             "site_id": "site-a", "pool_id": "broker-b", "listing_id": "l-1",
             "derivation_key": "storefront-derivation.v1:" + "b" * 62,
             "approved_digest": _DIGEST, "pending_digest": _CURRENT,
-            "fields": ["accepted_escrows"], "terms": {"gpu_model": "H100"},
+            "fields": ["accepted_escrows"], "epoch": 1, "terms": {"gpu_model": "H100"},
         },
     ])
 
@@ -254,9 +254,53 @@ def test_a_preview_prints_each_awaiting_entry_with_its_approval_command(app, mon
 
     assert result.exit_code == 0, result.output
     assert (
-        f"publish approve {_KEY} --terms {_DIGEST} --storefront-url http://seller"
+        f"market-storefront publish approve {_KEY} --terms {_DIGEST} --epoch 3 "
+        "--storefront-url http://seller"
         in result.output
     )
+    assert f"--terms {_CURRENT} --epoch 1 " in result.output
+    assert "epoch: 3" in result.output
     assert f"pending digest: {_CURRENT}" in result.output
     assert "differing fields: accepted_escrows" in result.output
     assert '"gpu_model": "H100"' in result.output
+
+
+def test_an_approval_without_an_epoch_sends_nothing(app, monkeypatch):
+    client = _Client()
+
+    result = _invoke(app, monkeypatch, client, "approve", _KEY, "--terms", _DIGEST)
+
+    assert result.exit_code == 2, result.output
+    assert client.calls == []
+
+
+def test_a_withdrawn_approval_is_printed_and_fails_without_being_resent(app, monkeypatch):
+    client = _Client(error=_refusal(
+        503, code="candidate_unavailable", retryable=True,
+        reason="withdrawn_during_approval",
+    ))
+
+    result = _invoke(
+        app, monkeypatch, client, "approve", _KEY, "--terms", _DIGEST, "--epoch", "0"
+    )
+
+    assert result.exit_code == 1
+    assert "Refused: candidate_unavailable, retryable" in result.output
+    assert "reason: withdrawn_during_approval" in result.output
+    assert len(client.calls) == 1
+
+
+def test_approvals_prints_each_awaiting_entrys_approval_command(app, monkeypatch):
+    client = _Client(report=ApprovalListResponse(mode="operator", sites=[{
+        "site_id": "site-a", "status": "derived",
+        "awaiting": [{"derivation_key": _KEY, "terms_digest": _DIGEST, "epoch": 4}],
+    }]).model_dump(mode="json"))
+
+    result = _invoke(app, monkeypatch, client, "approvals")
+
+    assert result.exit_code == 0, result.output
+    (entry,) = json.loads(result.output)["sites"][0]["awaiting"]
+    assert entry["approve_command"] == (
+        f"market-storefront publish approve {_KEY} --terms {_DIGEST} --epoch 4"
+    )
+

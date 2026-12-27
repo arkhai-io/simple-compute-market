@@ -297,6 +297,7 @@ class VmPublicationCycle:
 
     async def _derive_sources(self) -> None:
         """Derive every configured site's candidates and act on each."""
+        await self._gate.read_epochs()
         self._projection = site_pool_projection(self._site_projections)
         self._buckets = site_capacity_buckets(self._site_projections)
         try:

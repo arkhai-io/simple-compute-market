@@ -9,6 +9,7 @@ identical method signatures. Operations and resources come from
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from typing import Any, Protocol
 
@@ -27,8 +28,10 @@ class _Transport(Protocol):
     def authenticated_request(self, method: str, path: str, **kwargs: Any) -> Any: ...
 
 
-def _approve(derivation_key: str, terms_digest: str) -> tuple[tuple, dict[str, Any]]:
-    body = {"derivation_key": derivation_key, "terms_digest": terms_digest}
+def _approve(
+    derivation_key: str, terms_digest: str, epoch: int
+) -> tuple[tuple, dict[str, Any]]:
+    body = {"derivation_key": derivation_key, "terms_digest": terms_digest, "epoch": epoch}
     return ("POST", PUBLICATION_APPROVALS_PATH), {
         "role": ADMIN_ROLE, "operation": APPROVE_OPERATION,
         "resource": approval_resource(derivation_key), "body": body,
@@ -48,16 +51,22 @@ class PublicationApprovalClient:
         self._client = client
 
     async def approve_publication(
-        self, derivation_key: str, terms_digest: str, *, request_id: str | None = None
+        self,
+        derivation_key: str,
+        terms_digest: str,
+        *,
+        epoch: int,
+        request_id: str | None = None,
     ) -> ApproveResponse:
-        """Approve one derivation key at its candidate's current terms digest.
+        """Approve one derivation key at its candidate's current terms digest,
+        in the withdrawal epoch reported beside it.
 
         A refusal raises the transport's error carrying the route's
         ``ApprovalRefusal``: ``candidate_unknown`` (404),
         ``candidate_unavailable`` (503, retryable), ``terms_digest_malformed``
         (422), or ``terms_digest_stale`` (409) naming the current digest.
         """
-        args, kwargs = _approve(derivation_key, terms_digest)
+        args, kwargs = _approve(derivation_key, terms_digest, epoch)
         return ApproveResponse.model_validate(
             await self._client.authenticated_request(*args, **kwargs, request_id=request_id)
         )
@@ -78,11 +87,16 @@ class SyncPublicationApprovalClient:
         self._client = client
 
     def approve_publication(
-        self, derivation_key: str, terms_digest: str, *, request_id: str | None = None
+        self,
+        derivation_key: str,
+        terms_digest: str,
+        *,
+        epoch: int,
+        request_id: str | None = None,
     ) -> ApproveResponse:
         """Approve one derivation key at its candidate's current terms digest;
         see ``PublicationApprovalClient.approve_publication``."""
-        args, kwargs = _approve(derivation_key, terms_digest)
+        args, kwargs = _approve(derivation_key, terms_digest, epoch)
         return ApproveResponse.model_validate(
             self._client.authenticated_request(*args, **kwargs, request_id=request_id)
         )
@@ -94,6 +108,34 @@ class SyncPublicationApprovalClient:
         return ApprovalListResponse.model_validate(
             self._client.authenticated_request(*args, **kwargs, request_id=request_id)
         )
+
+
+def approve_command(
+    program: str, entry: Mapping[str, Any], storefront_url: str | None = None
+) -> str:
+    """The command approving an awaiting ``entry`` as it was reported, at the
+    storefront ``storefront_url`` names when the report came from one."""
+    digest = entry.get("pending_digest") or entry["terms_digest"]
+    command = (
+        f"{program} publish approve {shlex.quote(entry['derivation_key'])} "
+        f"--terms {digest} --epoch {entry['epoch']}"
+    )
+    if storefront_url:
+        command += f" --storefront-url {shlex.quote(storefront_url)}"
+    return command
+
+
+def with_approve_commands(
+    program: str,
+    entries: list[dict[str, Any]],
+    storefront_url: str | None = None,
+) -> list[dict[str, Any]]:
+    """``entries``, each one awaiting approval carrying the command that
+    approves it as ``approve_command``."""
+    return [
+        {**entry, "approve_command": approve_command(program, entry, storefront_url)}
+        for entry in entries
+    ]
 
 
 def approval_refusal_lines(body: Any) -> list[str] | None:
@@ -123,4 +165,6 @@ __all__ = [
     "PublicationApprovalClient",
     "SyncPublicationApprovalClient",
     "approval_refusal_lines",
+    "approve_command",
+    "with_approve_commands",
 ]

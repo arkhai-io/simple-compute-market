@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from market_capacity_publication import (
     ApprovalKeys,
     ApprovedTerms,
@@ -118,3 +119,42 @@ def test_a_site_held_whole_has_failed_and_a_report_marks_awaiting_keys():
 
     assert [(item.derivation_key, item.awaiting) for item in site_a.candidates] == [("new", True)]
     assert (site_a.failure, site_b.failure) == (None, "site_projection_refused")
+
+
+@pytest.mark.parametrize("reason", ["settlement_mechanism_unknown", "dispute_authorities_unread"])
+def test_the_gates_hold_of_a_listing_names_its_key_over_why_no_payload_was_built(reason):
+    keys = ApprovalKeys()
+    keys.underivable("unbuilt", {"site_id": "site-a", "pool_id": "pool-1"}, "no_settlement_option")
+    actions = [
+        {"action": "hold", "site_id": "site-a", "pool_id": "pool-1", "listing_id": listing,
+         "reason": reason}
+        for listing in ("l-1", "l-2")
+    ]
+
+    (site,) = keys.site_derivations(
+        actions,
+        listings=[("l-1", _bound("unbuilt")), ("l-2", _bound("no-candidate"))],
+        site_ids=["site-a"],
+    )
+    derived = _by_key(site)
+
+    assert {key: (item.hold, item.terms_digest) for key, item in derived.items()} == {
+        "unbuilt": (reason, None),
+        "no-candidate": (reason, None),
+    }
+    assert derived["no-candidate"].entry["listing_id"] == "l-2"
+
+
+def test_a_listings_other_hold_leaves_why_no_payload_was_built():
+    keys = ApprovalKeys()
+    keys.underivable("unbuilt", {"site_id": "site-a"}, "no_settlement_option")
+
+    (site,) = keys.site_derivations(
+        [{"action": "hold", "site_id": "site-a", "listing_id": "l-1",
+          "reason": "no_settlement_option"}],
+        listings=[("l-1", _bound("unbuilt"))],
+        site_ids=["site-a"],
+    )
+
+    assert _by_key(site)["unbuilt"].hold == "no_settlement_option"
+

@@ -23,6 +23,8 @@ from market_capacity_publication.approval_client import (
     PublicationApprovalClient,
     SyncPublicationApprovalClient,
     approval_refusal_lines,
+    approve_command,
+    with_approve_commands,
 )
 from market_capacity_publication.approval_contract import (
     APPROVE_OPERATION,
@@ -42,11 +44,18 @@ class _Record:
     def __init__(self) -> None:
         self.rows: list[PublicationApproval] = []
 
-    async def record_approval(self, derivation_key, terms_digest, *, approved_by):
+        self.epochs: dict[str, int] = {}
+
+    async def current_epochs(self):
+        return dict(self.epochs)
+
+    async def record_approval(self, derivation_key, terms_digest, *, epoch, approved_by):
+        if epoch != self.epochs.get(derivation_key, 0):
+            return None
         for row in self.rows:
-            if (row.derivation_key, row.terms_digest) == (derivation_key, terms_digest):
+            if (row.derivation_key, row.terms_digest, row.epoch) == (derivation_key, terms_digest, epoch):
                 return RecordedApproval(row, recorded=False)
-        row = PublicationApproval(derivation_key, terms_digest, 0, approved_by, "2026-12-01T00:00:00.000Z")
+        row = PublicationApproval(derivation_key, terms_digest, epoch, approved_by, "2026-12-01T00:00:00.000Z")
         self.rows.append(row)
         return RecordedApproval(row, recorded=True)
 
@@ -83,18 +92,20 @@ FAILED_B = SiteApprovalDerivation(
 )
 
 
-async def _refusal(service, key, digest=DIGEST):
+def _body(key="key-new", digest=DIGEST, epoch=0):
+    return {"derivation_key": key, "terms_digest": digest, "epoch": epoch}
+
+
+async def _refusal(service, key, digest=DIGEST, epoch=0):
     with pytest.raises(PublicationApprovalRouteError) as raised:
-        await service.approve({"derivation_key": key, "terms_digest": digest}, approved_by="admin:alice")
+        await service.approve(_body(key, digest, epoch), approved_by="admin:alice")
     return raised.value.status_code, raised.value.detail
 
 
 async def test_the_current_digest_is_recorded_and_wakes_the_loop():
     service, record, woken = _service(SITE_A)
 
-    response = await service.approve(
-        {"derivation_key": "key-new", "terms_digest": DIGEST}, approved_by="admin:alice"
-    )
+    response = await service.approve(_body(), approved_by="admin:alice")
 
     assert response.recorded and response.site_id == "site-a"
     assert (response.derivation_key, response.terms_digest, response.epoch) == ("key-new", DIGEST, 0)
@@ -104,7 +115,7 @@ async def test_the_current_digest_is_recorded_and_wakes_the_loop():
 
 async def test_a_repeated_approval_succeeds_and_changes_nothing():
     service, record, _ = _service(SITE_A)
-    body = {"derivation_key": "key-new", "terms_digest": DIGEST}
+    body = _body()
 
     first = await service.approve(body, approved_by="admin:alice")
     second = await service.approve(body, approved_by="admin:bob")
@@ -168,8 +179,12 @@ async def test_a_key_a_listing_holds_is_judged_against_its_own_site():
     assert (failed_status, failed["code"], failed["site_id"], failed["reason"]) == (
         503, "candidate_unavailable", "site-b", "site_projection_unknown",
     )
-    # Its own site derived, so another site's failure does not make it retryable.
-    assert (derived_status, derived["code"]) == (404, "candidate_unknown")
+    # Its own site derived and yields no candidate for it, so the refusal names
+    # that, and another site's failure does not enter it.
+    assert (derived_status, derived["code"], derived["retryable"], derived["reason"]) == (
+        503, "candidate_unavailable", True, "no_candidate_derived",
+    )
+    assert derived["site_id"] == "site-a" and derived["failed_sites"] == []
     assert record.rows == []
 
 
@@ -211,7 +226,8 @@ async def test_no_store_answers_unavailable():
 async def test_the_list_reports_each_sites_approvals_awaiting_and_held_and_a_failed_site():
     record = _Record()
     service, _, _ = _service(SITE_A, FAILED_B, record=record)
-    await service.approve({"derivation_key": "key-new", "terms_digest": DIGEST}, approved_by="admin:alice")
+    record.epochs["key-new"] = 3
+    await service.approve(_body(epoch=3), approved_by="admin:alice")
     record.rows.append(PublicationApproval("key-b-listed", DIGEST, 2, "admin:bob", "t"))
     record.rows.append(PublicationApproval("key-gone", DIGEST, 0, "admin:bob", "t"))
 
@@ -221,7 +237,9 @@ async def test_the_list_reports_each_sites_approvals_awaiting_and_held_and_a_fai
     site_a, site_b = listed.sites
     assert (site_a.site_id, site_a.status, site_a.reason) == ("site-a", "derived", None)
     assert [approval.derivation_key for approval in site_a.approvals] == ["key-new"]
-    assert site_a.awaiting == [{"pool_id": "gpu", "derivation_key": "key-new", "terms_digest": DIGEST}]
+    assert site_a.awaiting == [
+        {"pool_id": "gpu", "derivation_key": "key-new", "terms_digest": DIGEST, "epoch": 3}
+    ]
     assert site_a.held == [
         {"pool_id": "cpu", "derivation_key": "key-held", "reason": "settlement_mechanism_unknown"},
         {"derivation_key": "key-broken", "reason": "payload_unbuildable"},
@@ -229,6 +247,80 @@ async def test_the_list_reports_each_sites_approvals_awaiting_and_held_and_a_fai
     assert (site_b.status, site_b.reason) == ("failed", "site_projection_unknown")
     assert [approval.epoch for approval in site_b.approvals] == [2]
     assert [approval.derivation_key for approval in listed.unmatched_approvals] == ["key-gone"]
+
+
+# -- the epoch an approval names -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named",
+    [{}, {"epoch": -1}, {"epoch": 0.5}, {"epoch": 0.0}, {"epoch": True}, {"epoch": "0"}, {"epoch": None}],
+    ids=["absent", "negative", "fractional", "whole-float", "boolean", "string", "null"],
+)
+async def test_a_request_naming_no_usable_epoch_is_refused_before_anything_is_derived(named):
+    """Rejection paths: bodies the typed request model cannot be built from."""
+    derived: list[bool] = []
+    service, record, woken = _service(SITE_A, derived=derived)
+
+    with pytest.raises(PublicationApprovalRouteError) as raised:
+        await service.approve(
+            {"derivation_key": "key-new", "terms_digest": DIGEST, **named},
+            approved_by="admin:alice",
+        )
+
+    assert raised.value.status_code == 422
+    assert derived == [] and record.rows == [] and woken == []
+
+
+@pytest.mark.parametrize("named", [0, 2])
+async def test_the_current_digest_in_any_other_epoch_is_refused_naming_none(named):
+    record = _Record()
+    record.epochs["key-new"] = 1
+    service, _, woken = _service(SITE_A, record=record)
+
+    status, detail = await _refusal(service, "key-new", epoch=named)
+
+    assert (status, detail["code"], detail["reason"], detail["retryable"]) == (
+        503, "candidate_unavailable", "withdrawn_during_approval", True,
+    )
+    # The current epoch is named nowhere: approving in it takes a new preview.
+    assert "epoch" not in detail and "current_digest" not in detail
+    assert record.rows == [] and woken == []
+
+
+async def test_a_withdrawal_during_the_derivation_records_nothing():
+    record = _Record()
+
+    async def derive():
+        record.epochs["key-new"] = 1
+        return (SITE_A,)
+
+    service = PublicationApprovalRouteService(
+        record, mode=PublicationApprovalMode.OPERATOR, derive=derive
+    )
+
+    status, detail = await _refusal(service, "key-new")
+
+    assert (status, detail["reason"]) == (503, "withdrawn_during_approval")
+    assert record.rows == []
+
+
+async def test_a_listed_entry_names_the_epoch_read_before_its_terms_were_derived():
+    record = _Record()
+    record.epochs["key-new"] = 1
+
+    async def derive():
+        record.epochs["key-new"] = 2
+        return (SITE_A,)
+
+    service = PublicationApprovalRouteService(
+        record, mode=PublicationApprovalMode.OPERATOR, derive=derive
+    )
+
+    (site,) = (await service.list()).sites
+
+    assert [entry["epoch"] for entry in site.awaiting] == [1]
+    assert all("epoch" not in entry for entry in site.held)
 
 
 # -- the contract and the client ------------------------------------------------
@@ -273,7 +365,7 @@ async def test_the_clients_requests_bind_to_the_contracts_operation_and_resource
         _Transport(_LISTED) if client_type is SyncPublicationApprovalClient else _AsyncTransport(_LISTED)
     )
 
-    approved = client_type(approve_transport).approve_publication("vm:key/with?chars", DIGEST)
+    approved = client_type(approve_transport).approve_publication("vm:key/with?chars", DIGEST, epoch=4)
     listed = client_type(list_transport).list_publication_approvals()
     if client_type is PublicationApprovalClient:
         approved, listed = await approved, await listed
@@ -283,7 +375,7 @@ async def test_the_clients_requests_bind_to_the_contracts_operation_and_resource
     assert (operation, resource) == (signed_operation, signed_resource)
     assert operation == APPROVE_OPERATION and resource == "vm%3Akey%2Fwith%3Fchars"
     assert approve_transport.calls[0][1]["body"] == {
-        "derivation_key": "vm:key/with?chars", "terms_digest": DIGEST,
+        "derivation_key": "vm:key/with?chars", "terms_digest": DIGEST, "epoch": 4,
     }
     assert approve_transport.calls[0][1]["role"] == "admin"
     operation, resource, signed_operation, signed_resource = _admitted(list_transport.calls[0])
@@ -327,3 +419,19 @@ def test_a_refused_approval_prints_its_code_and_what_it_names():
 @pytest.mark.parametrize("body", [None, "text", {"detail": "not found"}])
 def test_any_other_answer_is_not_a_refused_approval(body):
     assert approval_refusal_lines(body) is None
+
+
+def test_the_approve_command_names_the_digest_to_approve_and_its_epoch():
+    candidate = {"derivation_key": "k:1", "terms_digest": DIGEST, "epoch": 0}
+    change = {**candidate, "pending_digest": STALE, "epoch": 2}
+
+    assert approve_command("seller", candidate) == (
+        f"seller publish approve k:1 --terms {DIGEST} --epoch 0"
+    )
+    (reported,) = with_approve_commands("seller", [change], "http://host/a b")
+    assert reported["approve_command"] == (
+        f"seller publish approve k:1 --terms {STALE} --epoch 2 "
+        "--storefront-url 'http://host/a b'"
+    )
+    assert reported["epoch"] == 2 and "approve_command" not in change
+

@@ -162,12 +162,18 @@ def publish_approve_cmd(
         "--terms",
         help="The terms digest being approved: sha256: and 64 hex digits.",
     ),
+    epoch: int = typer.Option(
+        ...,
+        "--epoch",
+        min=0,
+        help="The withdrawal epoch previewed with those terms.",
+    ),
     storefront_url: str | None = _STOREFRONT_URL,
 ) -> None:
     """Approve a candidate's current terms, so publication may offer them."""
     with reporting_failures(), reporting_refusals():
         approved = approve_publication(
-            storefront_url or context.obj, derivation_key, terms
+            storefront_url or context.obj, derivation_key, terms, epoch
         )
     typer.echo(json.dumps(approved.model_dump(mode="json"), sort_keys=True))
 
@@ -180,7 +186,7 @@ def publish_approvals_cmd(
     """List each site's approvals and the candidates awaiting or held."""
     with reporting_failures(), reporting_refusals():
         listed = list_publication_approvals(storefront_url or context.obj)
-    typer.echo(json.dumps(listed.model_dump(mode="json"), sort_keys=True))
+    typer.echo(json.dumps(listed, sort_keys=True))
 
 
 def payments_section() -> Any:
