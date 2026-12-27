@@ -544,7 +544,7 @@ build-provisioning:
 
 # Native gates run the Ansible, collections, playbooks and tests packaged in the
 # candidate image, with loopback networking only. A separate parse pass uses the
-# shared service configuration and image role path, as service jobs do.
+# shared configuration and roles path the service exports for its jobs.
 PROVISIONING_IMAGE ?= arkhai:compute-provisioning$(IMAGE_SUFFIX)
 test-bare-metal-iac-native: ## Native helper account/IPC/mount checks in a disposable private container
 	@docker image inspect $(PROVISIONING_IMAGE) >/dev/null 2>&1 || { \

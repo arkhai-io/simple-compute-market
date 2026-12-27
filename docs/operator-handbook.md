@@ -660,6 +660,12 @@ the configuration packaged with the service's Ansible distribution. The
 contract is the `physical-provisioning` requirement "Ansible output is kept only
 redacted unless an operator configures otherwise".
 
+A configuration of your own also decides where Ansible finds its collections: one
+stating `home` or `collections_path` must keep `/home/appuser/.ansible/collections`,
+where the image installs them, on that path. The shared roles the playbooks name are
+found through the service's `ansible_roles_path` whatever the configuration states;
+set it in a profile only where the roles are not at the image's path.
+
 - **The packaged configuration keeps no log file.** Ansible's output is kept
   only where the service redacts it: a job's logs, and a connectivity check's
   result.

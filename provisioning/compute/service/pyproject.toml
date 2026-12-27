@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.31.0"
+version = "0.32.0"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
@@ -111,4 +111,4 @@ dev = [
 [tool.arkhai.environment-reads."compute_provisioning_service/app_runtime.py"]
 kind = "subprocess"
 whole = ["apply_ansible_config"]
-reason = "Sets ANSIBLE_CONFIG in the environment that ansible-playbook inherits."
+reason = "Sets ANSIBLE_CONFIG and ANSIBLE_ROLES_PATH in the environment that ansible-playbook inherits."

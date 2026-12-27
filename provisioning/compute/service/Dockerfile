@@ -123,6 +123,8 @@ LABEL org.arkhai.wheelhouse-digest="${WHEELHOUSE_DIGEST}"
 COPY --from=builder /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=builder --chown=appuser:appuser /home/appuser/ansible-venv /home/appuser/ansible-venv
 COPY --from=builder --chown=appuser:appuser /app/.venv ./.venv
+# Ansible's default collections path holds this directory for appuser, so nothing
+# names it.
 COPY --from=builder --chown=appuser:appuser /home/appuser/.ansible /home/appuser/.ansible
 
 RUN mkdir -p /app/data && chown appuser:appuser /app/data
@@ -131,8 +133,6 @@ COPY --chown=appuser:appuser domains/vms/provisioning/iac /opt/domains/vms/provi
 COPY --chown=appuser:appuser domains/bare_metal/provisioning/iac /opt/domains/bare_metal/provisioning/iac
 
 ENV PATH="/app/.venv/bin:/home/appuser/ansible-venv/bin:$PATH"
-ENV ANSIBLE_ROLES_PATH="/opt/provisioning/compute/iac/ansible/roles"
-ENV ANSIBLE_COLLECTIONS_PATH="/home/appuser/.ansible/collections:/usr/share/ansible/collections"
 
 # ---------------------------------------------------------------------------
 # Activate the docker profile so config/config-docker.yml is loaded.
