@@ -58,6 +58,21 @@ Coordinate with
 [contract-driven routing](../contract-driven-authenticated-routing/proposal.md)
 without requiring a conversion of every registry route for the first four.
 
+## New paths
+
+The paths the plan creates outside the change, before they exist:
+
+- `sdk/`
+- `core/registry/tests/contract_bindings/`
+- `core/registry/tests/unit/test_generated_discovery_declarations.py`
+- `core/registry/tests/unit/test_mixed_app_composition.py`
+- `core/registry/tests/unit/test_discovery_transport.py`
+- `core/registry/tests/integration/test_generated_discovery_app.py`
+- `core/registry/tests/integration/test_mixed_discovery_app.py`
+- `core/registry/tests/integration/test_generated_discovery_client.py`
+- `core/registry/tests/integration/test_discovery_examples.py`
+- `core/registry/tests/integration/test_discovery_baseline.py`
+
 ## Permanent documentation impact
 
 - [x] The repository's architecture document
