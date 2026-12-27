@@ -80,9 +80,17 @@ None.
   `restore-issue-discovery-thin-runner`'s.
 - Moving the API-credit storefront onto profiles.
 
+## New paths
+
+The paths this change creates, beside the script and the scripts' tests its plan names by file
+in `scripts/`:
+
+- `dev-env/apicredits/`
+- `domains/apicredits/service/tests/unit/test_stack_profiles.py`
+
 ## Impact
 
-- `scripts/check_environment_reads.py` and its unit tests, a root `Makefile` target, its wiring
+- The script `check_environment_reads.py` in `scripts/` and its unit tests, a root `Makefile` target, its wiring
   into `make check-packaging`, and a job in `.github/workflows/tests.yml`.
 - Declarations in the `pyproject.toml` of `domains/vms/storefront`, `provisioning/compute/service`
   and `provisioning/compute/ansible`.
@@ -133,7 +141,7 @@ configuration guidance of `buyer-compute-rfqs` and `introduction-custody`.
   `openspec/specs/deployment-state/spec.md` and `service-configuration.md`; the scope list in the
   script.
 - D3: what the check counts as a read, and that a loader names its resolver variables —
-  `scripts/check_environment_reads.py`'s docstring, and `packaging-checks.md`'s table of checks.
+  the docstring of `check_environment_reads.py` in `scripts/`, and `packaging-checks.md`'s table of checks.
 - D4: the declaration table, its three kinds, its function-keyed whole-environment reads and its
   stale-entry failure —
   `openspec/specs/deployment-state/spec.md` and `service-configuration.md`.

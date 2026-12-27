@@ -233,7 +233,7 @@ values schema the only guard; and amending the rule to admit the form.
 
 ### D6 — The check runs from `check-packaging` and in its own CI job
 
-`scripts/check_environment_reads.py`, behind `make check-environment-reads`, runs from `make
+`check_environment_reads.py`, in `scripts/` and behind `make check-environment-reads`, runs from `make
 check-packaging`, as `check-time-reads` does, and in a CI job of its own in `tests.yml`, `check ·
 environment reads`, beside `architecture` and `diagrams`, since `check-packaging` does not run in
 CI. It reads only the tree. The static configuration tests run in the scripts suite, where CI
@@ -256,7 +256,7 @@ base image sets is not the Dockerfile's, and builder stages' `UV_*` settings are
 | API-credit service | `APICREDITS_PORT`, which nothing reads | removed |
 | API-credit service | `APICREDITS_DATABASE_URL` | `database_url` in the stack's profile (D12) |
 | Provisioning service | `ANSIBLE_ROLES_PATH` | `ansible_roles_path` in the packaged `settings.toml`, defaulting to the image's `/opt/provisioning/compute/iac/ansible/roles` as `vm_playbook_path` defaults to its playbook, any profile overriding it; the service writes it into its environment at startup beside `ANSIBLE_CONFIG` |
-| Provisioning service | `ANSIBLE_COLLECTIONS_PATH` | removed where its value is Ansible's own default for the image's `appuser`, `~/.ansible/collections:/usr/share/ansible/collections`, which planning confirms; otherwise a setting as `ansible_roles_path` is |
+| Provisioning service | `ANSIBLE_COLLECTIONS_PATH` | removed: its value is Ansible's own default for the image's `appuser`, `~/.ansible/collections:/usr/share/ansible/collections` (confirmed in planning, below) |
 | Provisioning service | `ACTIVE_PROFILES="docker"` | stays: a resolver variable |
 
 The Ansible paths follow
@@ -269,6 +269,16 @@ chart's and the stacks' alike. A unit test holds that startup under the producti
 settings exports it, and `test_relay_assets.py` holds the setting where it holds the Dockerfile
 line today. No released form changes meaning: the removed variables have no reader or equal
 Ansible's own default, and the moved value keeps its value under every profile.
+
+Planning confirmed the collections path from the image's definition: the runtime stage pins
+ansible-core `>=2.17,<2.20`, whose default `COLLECTIONS_PATHS` is `{{ ANSIBLE_HOME ~
+"/collections:/usr/share/ansible/collections" }}` with `ANSIBLE_HOME` `~/.ansible`; the stage
+creates `appuser` with `useradd --create-home` and runs as `USER appuser`, so `~` is that user's
+home, and the provisioning chart sets no `runAsUser` or `HOME` that would move it. The
+baked value is that default, so the variable is removed rather than made a setting. The
+implementation confirms it in the built image, `ansible-config dump` showing the same
+`COLLECTIONS_PATHS` without the variable; were it to differ, the variable becomes a setting as
+`ansible_roles_path` is, which this decision already gives as the alternative.
 
 Revised in the triage of design review 13 (F2), on the triage's recommendation, over the paths in
 `config-docker.yml`, which the chart's profiles never load. The triage of design review 26 (F5)
@@ -425,7 +435,7 @@ with its real reason, recorded in D14 and the requirement.
 ### D15 — Names
 
 The change keeps its name, since renaming a change in flight moves its records; its proposal
-describes the services' scope. The check is `scripts/check_environment_reads.py`, behind `make
+describes the services' scope. The check is `check_environment_reads.py` in `scripts/`, behind `make
 check-environment-reads`, and its table is `[tool.arkhai.environment-reads]`.
 
 ### D16 — The RL policy's settings reach it from its caller's configuration
