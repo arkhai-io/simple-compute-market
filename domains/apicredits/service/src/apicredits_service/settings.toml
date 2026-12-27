@@ -16,7 +16,8 @@ port = 8082
 log_level = "info"
 
 # Database
-# Defaults to SQLite so a fresh checkout works without any setup.
+# Defaults to SQLite so a fresh checkout works without any setup. A deployment's
+# profile states its own database, as dev-env/apicredits/config-stack.yml does.
 database_url = "sqlite:///apicredits.db"
 
 # The service uses fallback authentication when it lacks a site signing
@@ -77,7 +78,8 @@ max_timestamp_skew = 300
 # Dynaconf merges rather than replaces, so a principal listed here is *added*
 # to whatever a deployment configures and cannot be removed by overriding it --
 # a committed trust entry would be un-narrowable in every environment. Real
-# principals are supplied per deployment; see domains/apicredits/compose.yml.
+# principals are supplied by a deployment's profile, as
+# dev-env/apicredits/config-stack.yml supplies the stacks'.
 #
 # Each entry is a scheme/identifier pair. The scheme matters: the credits
 # storefront signs eip191 while the gated application signs ed25519, so a bare

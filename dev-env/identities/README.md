@@ -37,8 +37,9 @@ is configuration, such as the TOML overlays, it carries the statement inline.
 overlay in order. Every stack's configuration is in its committed files: the
 overlays bind this directory's files by paths relative to the repository root,
 the registries load their profiles from `dev-env/registry/` by
-`ACTIVE_PROFILES`, and the provisioning services load their site profiles from
-`dev-env/provisioning/`. The one value a run supplies is `PROVISIONING_MODE`,
+`ACTIVE_PROFILES`, the provisioning services load their site profiles from
+`dev-env/provisioning/`, and the API-credits service loads its own from
+`dev-env/apicredits/`. The one value a run supplies is `PROVISIONING_MODE`,
 `mock` unless it says `real`, which the provisioning services take as their
 last profile.
 
@@ -212,8 +213,9 @@ than one shared secret — `api-credits-admin-key` could not express it, and
 every caller holding it could do everything.
 
 Note the storefront's own principal is **eip191**, not ed25519: it signs with
-the key in `api-credits.eip191`, and the authority's trust set names it with an
-explicit scheme for that reason.
+the key in `api-credits.eip191`, and the authority's trust set, in
+`dev-env/apicredits/config-stack.yml`, names it with an explicit scheme for that
+reason.
 
 ## The bare-metal lane
 

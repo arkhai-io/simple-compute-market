@@ -23,9 +23,10 @@
 # Every party of the lane runs injected time, set by the lane-time fixture
 # (e2e-tests/config/config-apicredits-lane.yml names them), from configuration
 # only the lanes load: the registries' lane profile
-# (dev-env/registry/config-payments-lane.env), the storefront's lane
-# configuration, and below, in the environment each takes its settings from, the
-# credits service's and the sample app's. The full local stack stays on wall time.
+# (dev-env/registry/config-payments-lane.env), the credits service's
+# (dev-env/apicredits/config-lane-time.yml), the storefront's lane configuration,
+# and below, in the environment it takes its settings from, the sample app's. The
+# full local stack stays on wall time.
 services:
   # Both registries the buyer reads layer the lane's profile recommending its
   # mediation double as the dispute authority over their own.
@@ -35,13 +36,9 @@ services:
 
   credits-service:
     environment:
-      - APICREDITS_TIME__SOURCE=injected
-      # The full stack's principals and the lane's operator, `admin`: the
-      # lane-time fixture reads the service's time and, under injected time,
-      # sets it, signed as that role. Anvil 9, a well-known development key never
-      # for a public network; e2e-tests/config/config-apicredits-lane.yml holds
-      # its credential.
-      - APICREDITS_TRUSTED_PRINCIPALS=@json {"seller":[{"scheme":"eip191","identifier":"0x90f79bf6eb2c4f870365e785982e1f101e93b906"}],"service":[{"scheme":"ed25519","identifier":"w75DsOFODAFDR0gVcITNTSeEvG_SRQU9GyTulF2w7IM"}],"admin":[{"scheme":"eip191","identifier":"0xa0ee7a142d267c1f36714e4a8f75612f20a79720"}]}
+      # Beside the stack's profile, the lane's: injected time, and the operator
+      # the lane-time fixture signs as to read and set it.
+      - ACTIVE_PROFILES=stack,lane-time
 
   credits-storefront:
     depends_on:

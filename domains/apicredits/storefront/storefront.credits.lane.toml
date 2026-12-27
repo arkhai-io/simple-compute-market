@@ -140,8 +140,8 @@ identities = [
 #
 # Public half of dev-env/identities/api-credits-service.ed25519. Setting
 # this is half of the signed-authentication flip; the other half is
-# APICREDITS_SITE_SIGNING_KEY_FILE on the service in
-# domains/apicredits/compose.yml.
+# site_signing_key_file in the service's profile,
+# dev-env/apicredits/config-stack.yml.
 identities = [
   { scheme = "ed25519", identifier = "MheGyI4OZPRUijPSgdBucxha4zXw5mJ5hSELYon6x_c" },
 ]

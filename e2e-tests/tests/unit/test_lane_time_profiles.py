@@ -15,7 +15,6 @@ development fixture, never used on any network.
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -48,9 +47,9 @@ PARTIES = {
 }
 #: Where each lane configures each service party's time source, in the form that
 #: party takes its settings in: a storefront's lane configuration file, mounted
-#: by the lane's overlay; a provisioning service's lane profile, and a
-#: registry's, each layered through the service's ACTIVE_PROFILES; and the
-#: environment of a service configured by it.
+#: by the lane's overlay; a provisioning service's lane profile, the credits
+#: service's, and a registry's, each layered through the service's
+#: ACTIVE_PROFILES; and the environment of a service configured by it.
 CONFIGURED = {
     "vms": {
         "bob-storefront": ("storefront", "compose.vms-lane.yml", "bob-storefront"),
@@ -72,8 +71,7 @@ CONFIGURED = {
     },
     "apicredits": {
         "credits-storefront": ("storefront", "compose.apicredits-lane.yml", "credits-storefront"),
-        "credits-service": ("environment", "compose.apicredits-lane.yml", "credits-service",
-                            "APICREDITS_TIME__SOURCE"),
+        "credits-service": ("apicredits", "compose.apicredits-lane.yml", "credits-service"),
         "api-credits-registry": ("registry", "compose.apicredits-lane.yml",
                                  "api-credits-registry"),
         "compute-registry": ("registry", "compose.apicredits-lane.yml", "compute-registry"),
@@ -156,9 +154,9 @@ def _source(form: str, compose: str, service: str, *variable: str) -> str | None
                      if volume.split(":")[1] == "/etc/arkhai/storefront.toml"]
         return tomllib.loads((REPO / mounted).read_text())["Time"]["source"]
     profiles = _environment(compose, service)["ACTIVE_PROFILES"].split(",")
-    if form == "provisioning":
+    if form in {"provisioning", "apicredits"}:
         assert "lane-time" in profiles, service
-        lane = yaml.safe_load((REPO / "dev-env/provisioning/config-lane-time.yml").read_text())
+        lane = yaml.safe_load((REPO / f"dev-env/{form}/config-lane-time.yml").read_text())
         return lane["time"]["source"]
     assert "payments-lane" in profiles, service
     return _env(REPO / "dev-env/registry/config-payments-lane.env").get("TIME_SOURCE")
@@ -244,10 +242,8 @@ def test_the_service_credentials_are_the_runner_s_own() -> None:
 
 
 def test_the_credits_operator_is_the_principal_the_lane_trusts_as_admin() -> None:
-    compose = yaml.safe_load((REPO / "compose.apicredits-lane.yml").read_text())
-    [setting] = [entry for entry in compose["services"]["credits-service"]["environment"]
-                 if entry.startswith("APICREDITS_TRUSTED_PRINCIPALS=")]
-    principals = json.loads(re.sub(r"^APICREDITS_TRUSTED_PRINCIPALS=@json ", "", setting))
+    lane = yaml.safe_load((REPO / "dev-env/apicredits/config-lane-time.yml").read_text())
+    principals = lane["trusted_principals"]
     sample_app = yaml.safe_load((REPO / "domains/apicredits/compose.yml").read_text())
     [authority] = [entry for entry in sample_app["services"]["sample-app"]["environment"]
                    if entry.startswith("APICREDITS_MIDDLEWARE_AUTHORITY_PRINCIPALS=")]

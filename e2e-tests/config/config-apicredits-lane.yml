@@ -18,8 +18,8 @@ payments:
 # named here and not reachable fails the session's setup. Every credential is a
 # public development value restated from the lane's committed configuration
 # (config-docker.yml's api_credits, config-payments-lane.yml, dev-env/registry/,
-# compose.apicredits-lane.yml's credits operator, Anvil 9), never for a public
-# network.
+# dev-env/apicredits/config-lane-time.yml's credits operator, Anvil 9), never for
+# a public network.
 lane_time:
   mode: injected
   target: "the API-credit Compose lane"
