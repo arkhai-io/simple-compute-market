@@ -39,75 +39,59 @@ The release record's latest tag is `marketplace-v0.5.0`
 ## Goals / Non-Goals
 
 **Goals:** a repeated close leaves what a completed close recorded as it was, at the
-listing and at the registries; an exact retry of a close the listing already holds
-writes nothing; a new close and each publication pass still repair a registry that
-missed the close; the first close is unchanged; the proof does not depend on when its
-calls fall.
+listing and at the registries; an exact retry of the API-credit close is answered with
+its first attempt's outcome, as the compute storefronts' is; a new close and each
+publication pass still repair a registry that missed the close; the first close is
+unchanged; the proof does not depend on when its calls fall.
 
-**Non-Goals:** the route's declaration, a seller's reopen in the API-credit storefront,
-and any change to convergence, the registry sweep, or listing policy.
+**Non-Goals:** a seller's reopen in the API-credit storefront, a timed publication
+pass, and any change to convergence, the registry sweep, or listing policy.
 
 ## Decisions
 
 The owner directed the change to continue and asked to be brought only the decisions
-that need them, relayed by the coordinator. No decision here was put to the owner for
-individual approval. The coordinator selected D1 under that standing technical
-delegation. D2 to D6 were settled as recommended under it, D2 as amended by the
-triage of design review 04, where the coordinator concurred on the exact retry.
+that need them, relayed by the coordinator. The owner chose D1, in the triage of design
+review 08. D2 to D6 were settled as recommended under that standing direction, as
+amended by the triages of design reviews 04 and 08.
 
-### D1 — The API-credit close stays `RERUN`, and the close recognises a repeat
+### D1 — The API-credit close is declared `RECORDED`
 
-The declaration is right for a storefront where a seller's close is terminal: the
-closed state itself recognises the repeat. What fails is the close, which does not
-look. Making it recognise a repeat fixes the rewrite for every storefront, repeats
-under a new request ID included, and, with what the admission already tells the
-handler about an exact retry (D2), meets the declaration's rule.
+An exact retry of the close is answered with the outcome of its first attempt, for the
+authority's retention, and runs no handler, as the VM and bare-metal storefronts
+already declare it. It therefore writes nothing after any later write, an
+administrator's resume among them, and the shared close needs to know nothing of
+retries. A seller who wants the close made again, after a failed answer or to repair a
+registry, sends a new request.
+
+The costs are the declaration's own
+([marketplace identity, "Each route declares how an exact retry is resolved"](../../specs/marketplace-identity/spec.md#requirement-each-route-declares-how-an-exact-retry-is-resolved)).
+A first answer of `error`, or a signed 500, is replayed for the retention although the
+registries may since have been repaired. An attempt that ended without recording an
+outcome is answered `exact_retry_outcome_unknown`: the seller reads the listing and
+sends a new close, which repairs (D2). The close needs no further read, being
+idempotent once it recognises a repeat (D3).
+
+This takes over, for the API-credit storefront alone, the declaration
+`kit-owned-storefront-shell` proposes for every storefront (its D13).
 
 Rejected:
 
-- **Declaring the close `RECORDED`.** It is a route change this change excludes. Its
-  exact retry would answer the first attempt's outcome for the whole retention, after
-  the registries were repaired, where a re-run answers what their records say now. A
-  repeat under a new request ID would still rewrite the state.
-  `kit-owned-storefront-shell` proposes this declaration together with the seller's
-  reopen that makes it necessary, and stays free to; the shared close's recognition
-  keeps its value then.
-- **Doing both.** It takes that decision before the reopen that is its reason exists.
+- **Keeping `RERUN`, the retry only reading.** The listing's closed state recognises
+  the repeat, and `marketplace-identity` requires such a repeat be answered as a first
+  request would be in the current state. A retry that may not write cannot do that: a
+  new close might send again and answer `closed` where the records answer `error`.
+- **Keeping `RERUN` and amending `marketplace-identity` to admit such a re-run.** It
+  loosens a rule every `RERUN` route follows.
+- **Keeping `RERUN`, the retry sending as a new close does.** After a later write, an
+  API-credit resume among them, it writes, which `RERUN` does not allow.
 - **Holding the test's time still.** The test would pass over a storefront that breaks
   the requirement.
 
-### D2 — An exact retry of a held close only reads; a new close repairs what is missing
+### D2 — A repeated close repairs only what is missing
 
-The listing write says whether the listing already held this close (D3). The close
-takes one more argument, whether it serves an exact retry, which the API-credit
-handler passes from its admission (`Admitted.exact_retry`), as
-`marketplace-identity` requires a `RERUN` handler be told.
-
-**An exact retry of a seller's close the listing already held** writes nothing: not the
-listing, not a publication record, and no registry is called. It answers from the
-records as they are:
-
-| State | The retry answers |
-|---|---|
-| Publication disabled | `skipped` |
-| A configured registry's record is `unpublished` | `closed` |
-| No configured registry's record is `unpublished`, or the records cannot be read | `error` |
-
-So a retry after any later write changes nothing, an API-credit resume of the closed
-listing included, which republishes it and records `published`: the retry then
-answers `error`, the records no longer showing the close.
-
-The requirement asks that a repeat recognised by the state it produced be answered as
-a first request would be in the current state. A retry that may not write can answer
-only what the records show now. Where none shows the close it answers `error`, though
-a new close, sending again, might answer `closed`; it does not guess a send's outcome.
-
-**An exact retry whose listing does not hold the close** is the close's first
-application, the first attempt having ended before its local write: it runs as any
-close does.
-
-**Any other repeated close** — a seller's close under a new request ID, or a
-reconciliation close — leaves the listing as it is and repairs:
+The listing write says whether the listing already held this close (D3). **A repeated
+close** — a seller's close under a new request ID, or a reconciliation close — leaves
+the listing as it is and repairs:
 
 | A configured registry's record | The repeat |
 |---|---|
@@ -132,26 +116,28 @@ every pass would then resend. Only configured registries are read: a record at a
 no longer configured can never be repaired.
 
 The narrower selection applies to a repeat alone. A close that changed the listing
-selects as today, because an `unpublished` record beside a listing that was open may be
-the one thing a failed record write left behind, and a close sent once too often there
-costs nothing.
+selects as today, which this change leaves as it is: an `unpublished` record beside an
+open listing is sent the close only where no configured registry's record is otherwise,
+and the registry sweep is the backstop for one that still holds the listing open.
 
-The cost: an exact retry no longer repairs. Where the storefront stopped after the
-local close and before telling a registry, or a registry missed the close, the next
-publication pass repairs a record that disagrees, the sweep a registry with none, or
-the seller closes again under a new request ID.
+A registry that missed the close is repaired by a publication pass, where its record
+disagrees, by the sweep, where it has none, or by a new close. The API-credit
+storefront makes its passes only within capacity reconciliation: when a site poller
+first positions itself, when a site's event feed resets, and on each capacity event.
+No deadline bounds that, and a quiet storefront makes no pass. A new authorized close
+is the immediate repair, with the errors any close has. A timed pass is an unowned gap
+in the change index.
 
 Rejected:
 
-- **An exact retry that resends what a record says was missed.** After a later write,
-  an API-credit resume among them, it writes, which `RERUN` does not allow; and no
-  record tells an unfinished close from a later write.
-- **Amending `marketplace-identity` to admit such a re-run.** It loosens a rule every
-  `RERUN` route follows, for one route's repair that publication passes already make.
 - **Leaving the registries out of repeat recognition.** A repeat would still rewrite
   `published_at` and could still turn a converged record into a failed one.
 - **Sending nothing on any repeat.** A seller would have no immediate way to repair a
   registry that missed the close.
+- **A first close that also sends to every registry holding a record.** It changes a
+  first close, which this change leaves alone.
+- **A timed publication pass for the API-credit storefront, here.** A new loop with
+  its own controls, more than this repair needs.
 
 ### D3 — The listing write recognises the repeat, and says whether it wrote
 
@@ -189,8 +175,7 @@ query orders or selects listings by `updated_at`.
 
 Callers of the write, and what each does with the answer:
 
-- `PublicationRuntime.close` decides by it what an exact retry and any other repeat do
-  (D2).
+- `PublicationRuntime.close` decides by it what a repeat does (D2).
 - `PublicationRuntime.reopen` and the compute storefronts' own calls — listing
   refreshes, the VM storefront's capacity-event close and reopen, its claim and refund,
   its delivery and its failure policy — need nothing of it and ignore it. The claim closes a listing for reconciliation with a date of its own, and on a
@@ -210,32 +195,32 @@ Rejected:
 ### D4 — One requirement is added, proven at the lowest level that shows it
 
 `storefront-publication` gains "A repeated close changes nothing a completed close
-recorded". The exact-retry requirement in `marketplace-identity` already asks this of a
-`RERUN` route and is not changed; the new requirement states what the close does, on
-which the declaration rests. Its registry and answer statements govern a close made
-through the publication lifecycle with publication enabled; a direct listing write,
-such as the VM escrow claim's, sends nothing, as today.
+recorded". `marketplace-identity` governs what a `RECORDED` route does and is not
+changed; the new requirement states what the close does, and that the seller's close
+route is answered from its recorded outcome. Its registry and answer statements govern
+a close made through the publication lifecycle with publication enabled; a direct
+listing write, such as the VM escrow claim's, sends nothing, as today.
 
 - The listing write's cases, D3's table and a listing the database does not hold, by
   library integration over real SQLite:
   `core/storefront/tests/integration/test_listing_closure.py`.
-- D2's selection and answers, by library integration in
-  `kit/capacity-publication`, over the real `SQLiteClient` and a
-  registry double: two registries with mixed records and with one recorded and one
-  not, no record, unreadable records, an exact retry after records turned `published`,
-  an exact retry of a close never sent and the convergence pass that repairs it, and
-  an exact retry whose listing is still open. The kit has only unit tests
-  today, so it gains an integration directory beside them, which its test
-  configuration takes in. Its unit doubles give D3's answer.
-- The route's exact retry, by application integration through the canonical client:
-  `domains/apicredits/storefront/tests/integration/test_exact_retries.py`. Injected
-  time moves before the later write and again before the retry. The double-dispatch
-  case, the later write a pause, runs with registries disabled, with every registry
-  converged, and with a registry unreachable at the retry. A second test resumes the
-  closed listing and asserts that the retry changes nothing, calls no registry, and
-  answers from the records; a third has a registry miss the close, the exact retry
-  leave it, and a new close repair it. The second asserts its answer directly, since
-  a new close, which the harness compares with, would send again.
+- D2's selection and answers, by library integration in `kit/capacity-publication`,
+  over the real `SQLiteClient` and a registry double: two registries with mixed records
+  and with one recorded and one not, no record, unreadable records, a repeat after the
+  records turned `published`, and the convergence pass that repairs a missed close. The
+  kit has only unit tests today, so it gains an integration directory beside them,
+  which its test configuration takes in. Its unit doubles give D3's answer.
+- The route, by application integration through the canonical client:
+  `domains/apicredits/storefront/tests/integration/test_exact_retries.py`. The close
+  leaves the double-dispatch cases, which prove `RERUN` routes. Injected time moves
+  before the later write and again before the retry. With a registry converged and with
+  one unreachable at the first close, after a pause and after a resume, the exact retry
+  answers the first response, changes nothing and calls no registry; a new close
+  repairs the registry that missed it.
+- The registry double reaches the composed application through its composition root:
+  `ApiCreditCompositionSeams` gains a registry-client factory, defaulting to
+  production's, and no test patches the publication module around it
+  ([`test-seams.md`, "Injected collaborators"](../../../docs/guidance/engineering/test-seams.md#injected-collaborators)).
 
 No test sleeps or reads the wall clock to cross a second.
 
@@ -243,26 +228,33 @@ No test sleeps or reads the wall clock to cross a second.
 
 `arkhai-core-storefront` takes a minor version, for the answer its listing write gains.
 `arkhai-kit-capacity-publication` takes a minor version, since a repository composed
-into it must now give that answer, and for its close's exact-retry argument, which
-defaults to not a retry. Packages pinning either exactly move the pin and
-take a patch version. Read against `marketplace-v0.5.0`: no stored form, message,
-route or configuration key changes, so no migration or compatibility path is built. A
-listing or record an earlier retry rewrote stays as it is, being valid.
+into it must now give that answer. `arkhai-apicredits-storefront` takes a minor
+version, since how its close answers an exact retry changes. Packages pinning either of
+the first two exactly move the pin and take a patch version, unless they already take
+more.
+
+Read against `marketplace-v0.5.0`: no stored form, message or configuration key
+changes, so no migration or compatibility path is built. A close admitted before the
+upgrade has no recorded outcome, so its exact retry, arriving while the released replay
+row still allows it, may run once more as a repeated close. A listing or record an
+earlier retry rewrote stays as it is, being valid.
 
 ### D6 — Implementation cadence
 
-One round, one session: the listing write, the runtime's selection and answer, their
-tests, the API-credit proof, and the version and pin moves. The runtime depends on the
-write's answer, and neither is worth a review alone. The API-credit handler's passing
-of the retry indication is in the same session.
+One round, one session: the listing write, the runtime's selection and answer, the
+route's declaration, their tests, the composition seam, and the version and pin moves.
+The runtime depends on the write's answer, and neither is worth a review alone.
 
 ## Risks / Trade-offs
 
 - **A record that wrongly says `unpublished`.** A repeat trusts it and sends nothing.
   Convergence trusts it too; the registry sweep, which reads the registries
-  themselves, closes such a listing on the next pass.
-- **An exact retry does not repair.** A registry that missed the close waits for the
-  next publication pass or a new close (D2).
+  themselves, closes such a listing on a later pass.
+- **A missed close can stay advertised.** On the API-credit storefront, until a
+  capacity event, a feed reset, a restart or a new close (D2).
+- **A replayed answer can be stale.** An exact retry repeats a first `error` after the
+  registry has been repaired; reading the listing or a new close tells the present
+  state (D1).
 - **A seller can no longer force a resend by closing again** once every record says the
   registry took the close. The sweep is the repair for that case.
 

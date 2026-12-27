@@ -6,31 +6,21 @@ This requirement governs VM, API-credit, and bare-metal publication.
 
 A close of a listing already closed for the reason the close would record, a seller's close keeping the seller as its reason, is a repeat, whatever request it arrives under. A repeat MUST leave the listing as it is stored, the time of its last update included. A close that changes the recorded reason is not a repeat.
 
+A storefront's seller close route is `RECORDED` (`marketplace-identity`, "Each route declares how an exact retry is resolved"): an exact retry of the request is answered with its recorded outcome and closes nothing again.
+
 The rest of this requirement governs a close made through the publication lifecycle with publication enabled. With publication disabled, a repeat sends nothing and answers as a first close would.
 
-An exact retry of a seller's close that finds its listing already closed by its seller MUST send nothing to any registry and MUST change no publication record. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, and otherwise, the outcomes unreadable included, that the close is not confirmed (`error`). An exact retry that finds the listing not closed by its seller is not a repeat.
-
-Any other repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry has one. Where no configured registry has a recorded outcome, or the outcomes cannot be read, it MUST send the close to every configured registry. Each outcome of a close it sends MUST be recorded as any close's is. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, whatever another registry answers it, and otherwise as a first close would.
+A repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry has one. Where no configured registry has a recorded outcome, or the outcomes cannot be read, it MUST send the close to every configured registry. Each outcome of a close it sends MUST be recorded as any close's is. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, whatever another registry answers it, and otherwise as a first close would.
 
 #### Scenario: A close is retried after a later write
 
-- **WHEN** a seller closes an API-credit listing, an administrator then pauses it, and the close's exact retry arrives at a later second
-- **THEN** the listing stays closed by its seller and paused, with the update time the pause gave it, and the retry answers as a new close would
+- **WHEN** a seller closes an API-credit listing, an administrator then pauses or resumes it, and the close's exact retry arrives at a later second
+- **THEN** the retry is answered with the first attempt's response, the listing and every publication record are as the later write left them, and no registry is sent anything
 
-#### Scenario: A close is retried after the listing is republished
+#### Scenario: A failed close is retried
 
-- **WHEN** an administrator resumes a seller-closed API-credit listing, which republishes it without reopening it, and the close's exact retry then arrives
-- **THEN** no registry is sent anything, the listing and every publication record are unchanged, and the retry answers `error`, no record confirming the close
-
-#### Scenario: A retried close that a registry missed
-
-- **WHEN** one of two configured registries missed a close and the close's exact retry arrives
-- **THEN** neither registry is sent anything, both records are unchanged, and the retry answers that the listing is closed
-
-#### Scenario: A retried close whose first attempt closed nothing
-
-- **WHEN** a close's exact retry arrives and the listing is still open
-- **THEN** the listing is closed and the registries are told as for a first close
+- **WHEN** a close that no registry took is retried exactly, and the seller then closes again under a new request identity
+- **THEN** the exact retry is answered with the recorded `error` and sends nothing, and the new close is sent to the registries that missed it
 
 #### Scenario: Every registry already took the close
 

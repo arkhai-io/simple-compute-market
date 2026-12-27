@@ -25,9 +25,9 @@ the same rewrites only when a close is repeated under a new request ID.
 - A close that finds its listing already closed for the same recorded reason writes
   nothing to the listing, and the listing write reports that it wrote nothing (design
   D3).
-- An exact retry of a seller's close that the listing already holds writes nothing,
-  calls no registry, and answers from the publication records as they are (D2).
-- Any other repeated close sends the close only to configured registries whose record
+- The API-credit storefront declares the close `RECORDED`, as the compute storefronts
+  do: an exact retry is answered with the first attempt's outcome and runs nothing (D1).
+- A repeated close sends the close only to configured registries whose record
   says they did not take it, so a new close or a publication pass still repairs one
   that missed it (D2).
 - A repeated close answers `closed` where a configured registry already holds the
@@ -35,7 +35,7 @@ the same rewrites only when a close is repeated under a new request ID.
 - A first close, a seller's close of a listing reconciliation closed, a reopen, and
   every publication pass behave as they do.
 - The close's exact retry is proven under injected time that moves between the calls,
-  with registries enabled as well as disabled.
+  with registries enabled.
 
 ## Capabilities
 
@@ -50,22 +50,31 @@ None. `marketplace-identity` is applied and not modified.
 
 ## Non-Goals
 
-- Do not change a route's exact-retry declaration, its authentication or its
-  contract; `kit-owned-storefront-shell` proposes the close's declaration for every
-  storefront, beside the seller's reopen that would make `RERUN` unsound here (D1).
+- Do not change any other route's exact-retry declaration, or a route's authentication
+  or contract.
 - Do not give the API-credit storefront a seller's reopen, or change what its resume
   of a closed listing does; that is `kit-owned-storefront-shell`'s.
+- Do not add a timed publication pass to the API-credit storefront; the missing bound
+  on its repair is an unowned gap in the change index.
 - Do not change listing policy, publication approval, or what convergence and the
   registry sweep do.
 - No database migration and no live operation.
+
+## Work taken from another change
+
+`kit-owned-storefront-shell` proposes declaring the close `RECORDED` for every
+storefront (its D13). This change takes over that declaration for the API-credit
+storefront; the reopen, its conflict answers and the shared route stay that change's,
+whose design is to be reverified against this.
 
 ## Impact
 
 - `core/storefront`: the listing write recognises a repeated close and reports whether
   it wrote.
 - `kit/capacity-publication`: the close's registry selection and answer on a repeat,
-  its exact-retry argument, and what `PublicationRepository.update_listing` returns.
-- The API-credit storefront's close passes its admission's exact-retry indication.
+  and what `PublicationRepository.update_listing` returns.
+- The API-credit storefront's close route is declared `RECORDED`, and its composition
+  root takes a registry-client factory, for its tests.
 - The packages that pin the two exactly move their pins (D5).
 - Tests in both packages and in the API-credit storefront.
 - No chart, configuration key, wire format or stored form changes.
@@ -79,12 +88,13 @@ None. `marketplace-identity` is applied and not modified.
 
 ### Knowledge to promote
 
-- D1: no permanent destination — the route's declaration and the rule it follows,
-  in `marketplace-identity`, stay as they are.
+- D1: `openspec/specs/storefront-publication/spec.md`, the added requirement. The
+  rule the declaration follows, in `marketplace-identity`, stays as it is.
 - D2: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Registry convergence":
-  why an exact retry of a held close only reads, and why any other repeated close sends
-  only what a registry's record says it missed.
+  why a repeated close sends only what a registry's record says it missed, and what
+  triggers a repair on each storefront, the API-credit storefront's passes having no
+  deadline and a new close being its immediate repair.
 - D3: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
   the listing write recognises the repeat.
