@@ -26,18 +26,21 @@ the same rewrites only when a close is repeated under a new request ID.
   nothing to the listing, and the listing write reports that it wrote nothing (design
   D3).
 - The API-credit storefront declares the close `RECORDED`, as the compute storefronts
-  do: an exact retry is answered with the first attempt's outcome and runs nothing (D1).
+  do: an exact retry is answered with the first attempt's recorded outcome, or as
+  `marketplace-identity` answers one with none, and runs nothing (D1).
 - A repeated close sends the close to configured registries whose record says they
   did not take it, so a new close or a publication pass still repairs one. Once none
   says so, a seller's new close probes each configured registry with no record,
   recording only a success. Where no configured registry has a record, or the records
   cannot be read, a repeat sends to all of them, recording only successes (D2).
-- An exact retry of a close admitted before the upgrade is told its outcome is unknown,
-  and dispatches nothing, while its row is retained: about ten minutes from the
+- An exact retry of a close admitted before the upgrade dispatches nothing while its row
+  is retained, being told the request is in progress while its lease is held and that
+  its outcome is unknown after: about ten minutes from the
   request's first signing at the default skew, after which it has expired (D5).
 - An API-credit close proven to have failed before the listing was written is answered
-  503 `listing_close_incomplete`, for the seller to send again under a new request ID
-  (D7).
+  503 `listing_close_incomplete`, for the seller to send again under a new request ID.
+  Any other unexpected failure of that route is the signed 500 with its fixed detail,
+  no longer the error's text (D7).
 - A repeated close answers `closed` where a configured registry already holds the
   close, whatever another registry answers (D2).
 - A first close's registry sends, a seller's close of a listing reconciliation closed, a reopen, and
@@ -88,9 +91,10 @@ whose design is to be reverified against this.
 - `kit/capacity-publication`: the close's registry selection and answer on a repeat,
   and what `PublicationRepository.update_listing` returns.
 - The API-credit storefront's close route is declared `RECORDED`, and its composition
-  root takes a registry-client factory, for its tests; the route gains the 503 answer.
+  root takes a registry-client factory and the listing close, for its tests; the route
+  gains the 503 answer and loses its catch-all.
 - `tools/request-replay`: the guard never dispatches a retained `RERUN` row for a
-  `RECORDED` request; the API-credit storefront raises its floor on it.
+  `RECORDED` request; the API-credit storefront raises its floor on it, and on `core/storefront`.
 - The packages that pin the two exactly move their pins (D5).
 - Tests in the three packages and in the API-credit storefront.
 - No chart, configuration key, wire format or stored form changes.

@@ -6,7 +6,7 @@ This requirement governs VM, API-credit, and bare-metal publication.
 
 A close of a listing already closed for the reason the close would record, a seller's close keeping the seller as its reason, and supplying no other field change, is a repeat, whatever request it arrives under. A repeat MUST leave the listing as it is stored, the time of its last update included. A close that changes the recorded reason, or supplies another field change, is not a repeat.
 
-A storefront's seller close route is `RECORDED` (`marketplace-identity`, "Each route declares how an exact retry is resolved"): an exact retry of the request is answered with its recorded outcome and closes nothing again. An exact retry of a request with no recorded outcome, one admitted before the route was `RECORDED` among them, closes nothing and is answered as that requirement answers an unknown outcome, while the request is retained.
+A storefront's seller close route is `RECORDED` (`marketplace-identity`, "Each route declares how an exact retry is resolved"): an exact retry of the request is answered as that requirement resolves it and closes nothing again. This holds for a request admitted before the route was `RECORDED`, for as long as it is retained.
 
 The API-credit seller close route MUST answer 503 `listing_close_incomplete`, directing the seller to send a new request under a new request identity, where an operational failure of its database is proven to precede the local close's commit. It MUST NOT give that answer for a failure at or after the commit, and the answer MUST NOT state that the listing is unchanged.
 
@@ -16,17 +16,22 @@ A repeat MUST send the close to each configured registry whose recorded outcome 
 
 #### Scenario: A close is retried after a later write
 
-- **WHEN** a seller closes an API-credit listing, an administrator then pauses or resumes it, and the close's exact retry arrives at a later second
+- **WHEN** a seller closes an API-credit listing, the close's response is recorded, an administrator then pauses or resumes the listing, and the close's exact retry arrives at a later second
 - **THEN** the retry is answered with the first attempt's response, the listing and every publication record are as the later write left them, and no registry is sent anything
 
-#### Scenario: A close admitted before the route was recorded is retried
+#### Scenario: A close admitted before the route was recorded is retried while its lease is held
 
-- **WHEN** an exact retry, then a second, arrives for a close the API-credit storefront admitted as `RERUN` and still retains
+- **WHEN** an exact retry arrives for a close the API-credit storefront admitted as `RERUN`, while that attempt's lease is held
+- **THEN** it is answered `request_in_progress` and nothing is dispatched
+
+#### Scenario: A close admitted before the route was recorded is retried after its lease
+
+- **WHEN** an exact retry, then a second, arrives for a close the API-credit storefront admitted as `RERUN` and still retains, after its lease has ended
 - **THEN** each is answered `exact_retry_outcome_unknown`, and neither writes the listing or its publication records or sends a registry anything
 
 #### Scenario: A failed close is retried
 
-- **WHEN** a close that no registry took is retried exactly, and the seller then closes again under a new request identity
+- **WHEN** a close that no registry took, its response recorded, is retried exactly, and the seller then closes again under a new request identity
 - **THEN** the exact retry is answered with the recorded `error` and sends nothing, and the new close is sent to the registries that missed it
 
 #### Scenario: Every registry already took the close
@@ -62,7 +67,12 @@ A repeat MUST send the close to each configured registry whose recorded outcome 
 #### Scenario: A close fails before the listing is written
 
 - **WHEN** an API-credit close's database fails operationally before the local close commits
-- **THEN** no registry is told, the route answers 503 `listing_close_incomplete` directing a new request identity, and the exact retry is answered with that response
+- **THEN** no registry is told, the route answers 503 `listing_close_incomplete` directing a new request identity, and, where that response was recorded, the exact retry is answered with it
+
+#### Scenario: A close's response cannot be recorded
+
+- **WHEN** an API-credit close is answered but recording its response fails, and its exact retry arrives after the attempt's lease has ended
+- **THEN** the retry is answered `exact_retry_outcome_unknown` and nothing is dispatched
 
 #### Scenario: A seller closes a listing reconciliation closed
 

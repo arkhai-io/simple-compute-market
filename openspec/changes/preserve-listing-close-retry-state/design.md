@@ -48,7 +48,8 @@ which no later retry can replay or reclaim, and each is answered
 **Goals:** a repeated close leaves what a completed close recorded as it was, at the
 listing and, where the publication records can be read, at the registries; an exact
 retry of the API-credit close is answered with its first attempt's outcome, as the
-compute storefronts' is, or with an unknown outcome where none was recorded, and runs
+compute storefronts' is, or, where none was recorded, as `marketplace-identity`
+answers a retry while the lease is held and after it has ended, and runs
 nothing; a new close and each publication pass still repair a registry whose record
 disagrees, and a new seller's close a registry with no record once none disagrees (D2
 gives what they do not reach); an API-credit close that did not reach the listing is
@@ -63,7 +64,7 @@ pass, and any change to convergence, the registry sweep, or listing policy.
 The owner directed the change to continue and asked to be brought only the decisions
 that need them, relayed by the coordinator. The owner chose D1, in the triage of design
 review 08. D2 to D6 were settled as recommended under that standing direction, as
-amended by the triages of design reviews 04, 08, 13 and 16.
+amended by the triages of design reviews 04, 08, 13, 16 and 19.
 
 ### D1 — The API-credit close is declared `RECORDED`
 
@@ -234,7 +235,12 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
 
 - The listing write's cases, D3's table and a listing the database does not hold, by
   library integration over real SQLite:
-  `core/storefront/tests/integration/test_listing_closure.py`.
+  `core/storefront/tests/integration/test_listing_closure.py`. D7's commit phase is proven
+  there too, over the real `SQLiteClient` and real database locks: another connection's
+  write lock fails the write before its commit, raised as `ListingWriteNotCommitted`, and
+  another connection's open read, under the rollback journal these databases use, fails
+  the commit itself, raised as a plain `sqlite3.OperationalError`. Each waits out SQLite's
+  own busy timeout; the test sleeps nowhere.
 - D2's selection and answers, by library integration in `kit/capacity-publication`,
   over the real `SQLiteClient` and a registry double: two registries with mixed records;
   one `unpublished` and one with no record, where a seller's repeat probes it, a failed
@@ -242,8 +248,8 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   beside a missing one, where nothing is probed; no record and unreadable records, where
   a failure writes none; a repeat after the records turned `published`; a local read or
   write that fails, which calls no registry; an operational error before the write's
-  commit, raised as D7's type, and one at the commit, not; and the convergence pass that
-  repairs a missed close. The
+  commit, raised as D7's type from the kit close's binding check, through a hooks double,
+  and from the listing write; and the convergence pass that repairs a missed close. The
   kit has only unit tests today, so it gains an integration directory beside them,
   which its test configuration takes in. Its unit doubles give D3's answer.
 - The route, by application integration through the canonical client:
@@ -252,9 +258,18 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   before the later write and again before the retry. With a registry converged and with
   one unreachable at the first close, after a pause and after a resume, the exact retry
   answers the first response, changes nothing and calls no registry; a new close
-  repairs the registry that missed it. An operational error before the commit is
-  answered 503 `listing_close_incomplete` and replayed by the exact retry; one at the
-  commit, and one of another kind, is the signed 500.
+  repairs the registry that missed it.
+- The route's failure answers, in the same module. A real fault shows the composed close
+  answering 503: after startup the listing's binding table is renamed, so the domain's
+  binding read fails and the replay table is untouched. The answers by failure type come
+  from the close collaborator below, supplied to raise `ListingWriteNotCommitted` (503),
+  a plain `sqlite3.OperationalError` (as a commit failure raises) and an error of another
+  kind (each the signed 500 with the fixed detail, carrying none of the error's text).
+  Each answer is replayed by the exact retry, which does not call the collaborator again.
+  A lock on the database is not used here: it would refuse the replay reservation first.
+- That collaborator is the one further seam: `ListingService` takes the publication close
+  it calls through its constructor, and `ApiCreditCompositionSeams` supplies it,
+  defaulting to `close_order`.
 - The registry double reaches the listing routes through the composition root.
   `ApiCreditCompositionSeams` gains a registry-client factory, defaulting to
   `_make_registry_client`; the lifespan holds it in the container as it holds its
@@ -315,7 +330,9 @@ migration is built. The store's schema and each row's expiry are unchanged, and 
 other resolution's retry changes. The guard's module docstring and the admission table
 in `tools/request-replay/README.md`, the component's interface, describe the rule.
 
-`arkhai-core-storefront` takes a minor version, for the answer its listing write gains.
+`arkhai-core-storefront` takes a minor version, for the answer its listing write gains
+and the failure type it names, and the API-credit storefront, which imports that type,
+raises its floor to that minor (`>=0.23.0`, from today's 0.22.0).
 `arkhai-kit-capacity-publication` takes a minor version, since a repository composed
 into it must now give that answer. `arkhai-apicredits-storefront` takes a minor
 version, since how its close answers an exact retry changes. `arkhai-request-replay`
@@ -334,7 +351,7 @@ Rejected:
 
 One round, one session: the listing write, the runtime's selection and answer, the
 route's declaration, the replay guard's rule for a retained row, their tests, the
-composition seam, the route's 503 answer (D7), and the version and pin moves.
+composition seams, the route's 503 answer and removed catch-all (D7), and the version and pin moves.
 The runtime depends on the write's answer, and neither is worth a review alone.
 
 ### D7 — A close that did not reach the listing is answered as retryable
@@ -342,8 +359,8 @@ The runtime depends on the write's answer, and neither is worth a review alone.
 The API-credit route answers 503 with
 
 ```json
-{"error": "listing_close_incomplete",
- "hint": "This attempt did not close the listing. Send the close again as a new request, under a new request ID."}
+{"detail": {"error": "listing_close_incomplete",
+            "hint": "This attempt did not close the listing. Send the close again as a new request, under a new request ID."}}
 ```
 
 where an operational database error is proven to precede the local close's commit: in
@@ -353,16 +370,29 @@ a hint that fits a recorded answer: the 503 is the request's outcome, so an exac
 replays it, possibly after later writes, and the hint therefore speaks of the attempt
 and never says the listing is unchanged.
 
-A failure at the commit or after it, fan-out included, is not proven, and stays the
-signed 500, whose effect is unknown: the seller reads the listing before sending a new
-request. So does a failure of another kind. A database that cannot take the replay
-reservation is answered earlier, 503 `admission_unavailable`, as today.
+A failure at the commit or after it, fan-out included, is not proven: its effect is
+unknown, and the seller reads the listing before sending a new request. So is a failure
+of any other kind. The route's catch-all, which answers with the error's text, is removed
+from this route alone, so the admission core answers these with its signed 500 and fixed
+detail, logs the error, and records that answer
+([marketplace identity, the signed-response requirement](../../specs/marketplace-identity/spec.md)).
+The route's existing 400 for a `ValueError` refusal is unchanged. A database that cannot
+take the replay reservation is answered earlier, 503 `admission_unavailable`, as today.
 
-The route cannot tell where an `sqlite3.OperationalError` arose, so the close says so:
-an operational error raised before the commit, by the listing write or by either
-binding read, reaches the route as `ListingWriteNotCommitted`, a subclass of
-`sqlite3.OperationalError` that `core/storefront` defines. The route catches that type
-alone. The compute storefronts' broader catch still catches it and is not changed.
+The route cannot tell where an `sqlite3.OperationalError` arose, so the close says so: an
+operational error proven to precede the commit reaches the route as
+`ListingWriteNotCommitted`, a subclass of `sqlite3.OperationalError` that
+`core/storefront` defines. The route catches that type alone. It is raised at three call
+sites and no other:
+
+| Call site | What is wrapped |
+|---|---|
+| `close_order`, `apicredits_storefront/services/publication_service.py` | its `binding_for_listing` read |
+| `PublicationRuntime.close`, `kit/capacity-publication` | its call to `_require_persisted_binding`; the helper, which publish and reopen also call, is unchanged |
+| `SQLiteClient.update_listing`, `core/storefront` | for a write asking `closed`, everything before `commit`; the commit itself is outside, and other writes raise as today |
+
+The compute storefronts' broader catch and `reconcile` still catch the subclass and are
+not changed.
 
 Rejected:
 
