@@ -1,0 +1,1158 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Registry discovery",
+    "version": "0.1.0",
+    "summary": "Reading a listing registry: its descriptor, its filter specification, its listings.",
+    "description": "Each operation's `x-scm-operation` states how its request is authenticated and admitted. The profile's fields and rules are in the README beside this document. Every object may carry fields this document does not name; a client keeps them. Integers are unbounded: a client keeps every digit. An absent field and a null one are different values.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The selected registry's base URL. A proxy's path prefix is part of it and is never signed."
+    }
+  ],
+  "tags": [
+    {
+      "name": "discovery",
+      "description": "The reads a client needs to find listings on one registry."
+    }
+  ],
+  "paths": {
+    "/.well-known/arkhai/registry-descriptor.json": {
+      "get": {
+        "operationId": "get_registry_descriptor__well_known_arkhai_registry_descriptor_json_get",
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Read who the registry is and how it admits requests.",
+        "description": "The trust bootstrap of a client that knows only the registry's URL: the request carries a request identity and no signature, and the answer is signed by a principal the descriptor names.",
+        "x-scm-operation": {
+          "version": "1",
+          "signed_operation": "registry.descriptor.read",
+          "access": "public",
+          "request_profile": "arkhai.market-request-signature.v3",
+          "response_profile": "arkhai.market-response-signature.v3",
+          "audience": null,
+          "roles": [],
+          "resource": null,
+          "credential_policy": null,
+          "exact_retry": null
+        },
+        "responses": {
+          "200": {
+            "description": "The registry's descriptor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryDescriptor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not have a public operation's form. `operation_mismatch`: it states another operation, or a resource. With no code: it states no request identity, or carries a field only a signed request carries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "description": "The registry has no descriptor to serve.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/filter-spec": {
+      "get": {
+        "operationId": "get_filter_spec_filter_spec_get",
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Read the listing shape and the filters the registry honours.",
+        "description": "The filters a listing search may name are those of the selected registry's specification, read at runtime. A client caches it by registry and ETag, and sends that ETag with each search it compiles from it.",
+        "x-scm-operation": {
+          "version": "1",
+          "signed_operation": "filter.get",
+          "access": "signed",
+          "request_profile": "arkhai.market-request-signature.v3",
+          "response_profile": "arkhai.market-response-signature.v3",
+          "audience": "registry-authority",
+          "roles": [
+            "buyer",
+            "seller",
+            "service"
+          ],
+          "resource": null,
+          "credential_policy": "registry.read-key",
+          "exact_retry": "rerun"
+        },
+        "responses": {
+          "200": {
+            "description": "The filter specification.",
+            "headers": {
+              "ETag": {
+                "description": "The specification's `etag`, in double quotes.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterSpecification"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/listings": {
+      "get": {
+        "operationId": "query_listings_listings_get",
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Search the registry's listings.",
+        "description": "Returns one page of the matching listings, newest first. `count` is the page's length and `total_after_filter` the number of matches on every page.",
+        "x-scm-operation": {
+          "version": "1",
+          "signed_operation": "listing.list",
+          "access": "signed",
+          "request_profile": "arkhai.market-request-signature.v3",
+          "response_profile": "arkhai.market-response-signature.v3",
+          "audience": "registry-authority",
+          "roles": [
+            "buyer",
+            "seller",
+            "service"
+          ],
+          "resource": null,
+          "credential_policy": "registry.read-key",
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "The listing status to read. Omitted, open listings are read; empty, listings of every status are.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "expired",
+                ""
+              ],
+              "default": "open"
+            },
+            "allowEmptyValue": true
+          },
+          {
+            "name": "publisher_scheme",
+            "in": "query",
+            "required": false,
+            "description": "The identity scheme of the publisher to read. Sent only with `publisher_identifier`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "publisher_identifier",
+            "in": "query",
+            "required": false,
+            "description": "The identifier of the publisher to read. Sent only with `publisher_scheme`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most listings on the page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "How many matching listings to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "filter_spec_etag",
+            "in": "query",
+            "required": false,
+            "description": "The `etag` of the filter specification the filters were compiled from. The registry refuses any other than its current one, an empty one included. It is never sent as `If-Match`.",
+            "schema": {
+              "type": "string"
+            },
+            "allowEmptyValue": true
+          },
+          {
+            "name": "filters",
+            "in": "query",
+            "required": false,
+            "description": "Every other query parameter: a filter by a name the selected registry's filter specification gives, each sent as a parameter of its own. An empty value is ignored. A name the specification does not give is refused. `strict.` before a filter's name, with the value `true` or `false`, says whether a listing without that filter's value fails. An entry named as another parameter of this operation is refused before it is sent.",
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": true,
+            "allowEmptyValue": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of listings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is refused. `unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation, or a resource. With no code, `detail` says which input is refused: an `If-Match` header, `publisher_scheme` or `publisher_identifier` sent alone, an invalid publisher or status, or a filter the specification does not give.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestRefusal"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "412": {
+            "description": "`filter_spec_etag` is not the current specification's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterSpecificationStale"
+                }
+              }
+            }
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "422": {
+            "description": "`limit` or `offset` is not a number in its range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParameterRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    },
+    "/listings/{listing_id}": {
+      "get": {
+        "operationId": "get_listing_listings__listing_id__get",
+        "tags": [
+          "discovery"
+        ],
+        "summary": "Read one listing.",
+        "x-scm-operation": {
+          "version": "1",
+          "signed_operation": "listing.get",
+          "access": "signed",
+          "request_profile": "arkhai.market-request-signature.v3",
+          "response_profile": "arkhai.market-response-signature.v3",
+          "audience": "registry-authority",
+          "roles": [
+            "buyer",
+            "seller",
+            "service"
+          ],
+          "resource": {
+            "parameter": "listing_id"
+          },
+          "credential_policy": "registry.read-key",
+          "exact_retry": "rerun"
+        },
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "description": "The listing's ID, as one path segment that decodes to exactly this value. An ID a search returned that this form refuses cannot be read on its own.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^(?!\\.{1,2}$)[!-.0-~]([ -.0-~]*[!-.0-~])?$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The listing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListingDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/RequestRefused"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/RoleRefused"
+          },
+          "404": {
+            "description": "The registry has no listing with this ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/RequestConflict"
+          },
+          "421": {
+            "$ref": "#/components/responses/AudienceRefused"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/AdmissionUnavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "RequestRefused": {
+        "description": "The request is refused before it is admitted. `unsupported_protocol`: it is not signed under a supported request profile. `operation_mismatch`: it states another operation or resource than its route's.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RequestRefusal"
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "The request is not authenticated. `account_certificate_refused`: its account certificate failed the check `check` names. With no code: its signature does not verify or is not fresh, or, once its signature and role are admitted, the read-key policy found no active key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AuthenticationRefusal"
+            }
+          }
+        }
+      },
+      "RoleRefused": {
+        "description": "The request's role is not one the operation admits.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "RequestConflict": {
+        "description": "`request_in_progress`: an earlier attempt of this exact request is still running. With no code: the request ID was used before for a different request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ConflictRefusal"
+            }
+          }
+        }
+      },
+      "AudienceRefused": {
+        "description": "The request is addressed to another authority.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AudienceRefusal"
+            }
+          }
+        }
+      },
+      "Failed": {
+        "description": "The registry failed while answering.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Refusal"
+            }
+          }
+        }
+      },
+      "AdmissionUnavailable": {
+        "description": "`admission_unavailable`: the registry could not admit the request, and concluded nothing about it. The same request may be sent again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UnavailableRefusal"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "RegistryDescriptor": {
+        "type": "object",
+        "description": "Who the registry is, what it lists, and how it admits requests.",
+        "required": [
+          "access",
+          "authority",
+          "baseUrl",
+          "displayName",
+          "operatorIdentity",
+          "schema",
+          "accountIssuers",
+          "writeAdmission",
+          "rfqs"
+        ],
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/RegistryAccess"
+          },
+          "authority": {
+            "$ref": "#/components/schemas/RegistryAuthority"
+          },
+          "baseUrl": {
+            "type": "string",
+            "description": "The registry's own base URL.",
+            "maxLength": 2048
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "operatorIdentity": {
+            "type": "string",
+            "description": "The operator's name for itself.",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "schema": {
+            "$ref": "#/components/schemas/DescriptorSchema"
+          },
+          "accountIssuers": {
+            "type": "array",
+            "description": "The issuers the registry authenticates accounts from, empty when it trusts none.",
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 2048
+            }
+          },
+          "writeAdmission": {
+            "$ref": "#/components/schemas/WriteAdmission"
+          },
+          "rfqs": {
+            "$ref": "#/components/schemas/RfqOffer"
+          },
+          "recommendedDisputeAuthorities": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Dispute authorities the operator recommends, each in its own interface's form. Absent when it recommends none.",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "RegistryAccess": {
+        "type": "object",
+        "description": "The registry's read gate.",
+        "required": [
+          "posture"
+        ],
+        "properties": {
+          "posture": {
+            "type": "string",
+            "description": "`key-gated` when the `registry.read-key` policy asks for a key, `public` when it asks nothing.",
+            "enum": [
+              "public",
+              "key-gated"
+            ]
+          },
+          "acquisitionPointer": {
+            "type": "string",
+            "description": "Where to ask for a key. Present exactly when the posture is `key-gated`.",
+            "maxLength": 2048
+          }
+        },
+        "if": {
+          "properties": {
+            "posture": {
+              "const": "key-gated"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "acquisitionPointer"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "acquisitionPointer"
+            ]
+          }
+        }
+      },
+      "RegistryAuthority": {
+        "type": "object",
+        "description": "The authority that signs the registry's answers.",
+        "required": [
+          "name",
+          "principals"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$"
+          },
+          "principals": {
+            "type": "array",
+            "description": "The principals an answer may be signed by, in order: two while a key is being replaced.",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/Principal"
+            }
+          }
+        }
+      },
+      "Principal": {
+        "type": "object",
+        "description": "A signing principal.",
+        "required": [
+          "scheme",
+          "identifier"
+        ],
+        "properties": {
+          "scheme": {
+            "type": "string",
+            "enum": [
+              "ed25519",
+              "eip191"
+            ]
+          },
+          "identifier": {
+            "type": "string",
+            "description": "For `ed25519`, the public key in unpadded base64url; for `eip191`, the lower-case address."
+          }
+        }
+      },
+      "DescriptorSchema": {
+        "type": "object",
+        "description": "The listing schema the registry serves.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "WriteAdmission": {
+        "type": "object",
+        "description": "Whether the registry's writes need a grant.",
+        "required": [
+          "gated"
+        ],
+        "properties": {
+          "gated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RfqOffer": {
+        "type": "object",
+        "description": "Whether the registry offers requests for quotes.",
+        "required": [
+          "offered"
+        ],
+        "properties": {
+          "offered": {
+            "type": "boolean"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/RfqRetention"
+          }
+        },
+        "if": {
+          "properties": {
+            "offered": {
+              "const": true
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "retention"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "retention"
+            ]
+          }
+        }
+      },
+      "RfqRetention": {
+        "type": "object",
+        "description": "How long the registry keeps an introduction's contacts. Present exactly when it offers requests for quotes.",
+        "required": [
+          "window_seconds",
+          "basis",
+          "scope"
+        ],
+        "properties": {
+          "window_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "basis": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "scope": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "FilterSpecification": {
+        "type": "object",
+        "description": "What a listing holds and how listings are searched on one registry.",
+        "required": [
+          "version",
+          "etag",
+          "listing_shape",
+          "filters"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "etag": {
+            "type": "string",
+            "description": "A hash of the specification's content. It changes exactly when the specification does."
+          },
+          "listing_shape": {
+            "type": "object",
+            "description": "The JSON Schema (draft 2020-12) of a publishable listing."
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDeclaration"
+            }
+          },
+          "schema": {
+            "$ref": "#/components/schemas/ListingSchemaIdentity"
+          }
+        }
+      },
+      "ListingSchemaIdentity": {
+        "type": "object",
+        "description": "The listing schema's identity. Absent when the registry declares none.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "FilterDeclaration": {
+        "type": "object",
+        "description": "One filter a search may name.",
+        "required": [
+          "name",
+          "path",
+          "op",
+          "value_type",
+          "on_missing"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The query parameter's name.",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "description": "The JSONPath (RFC 9535) of the values compared.",
+            "minLength": 1
+          },
+          "query_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The field name a client's search language may offer for the filter."
+          },
+          "query_aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "op": {
+            "type": "string",
+            "description": "How values are compared, such as `in`, `range`, `not_in` or `exists`."
+          },
+          "value_type": {
+            "type": "string",
+            "description": "The compared values' type, such as `string`, `integer` or `decimal_text`."
+          },
+          "alias_kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`lower_bound` or `upper_bound` for a filter that is one end of a range."
+          },
+          "on_missing": {
+            "type": "string",
+            "description": "Whether a listing without the value passes: `fail` or `pass`."
+          },
+          "indexed": {
+            "type": "boolean"
+          },
+          "requires": {
+            "type": "array",
+            "description": "The filters that must accompany this one. Absent when there are none.",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ListingPage": {
+        "type": "object",
+        "description": "One page of a search.",
+        "required": [
+          "items",
+          "count",
+          "total_after_filter"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Listing"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of listings on this page."
+          },
+          "total_after_filter": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of listings that match, on every page."
+          }
+        }
+      },
+      "ListingDetail": {
+        "type": "object",
+        "description": "One listing.",
+        "required": [
+          "listing"
+        ],
+        "properties": {
+          "listing": {
+            "$ref": "#/components/schemas/Listing"
+          }
+        }
+      },
+      "Listing": {
+        "type": "object",
+        "description": "A published listing. Beside the fields named here it holds the fields its publisher published, in the shape the registry's filter specification gives.",
+        "required": [
+          "listing_id",
+          "status",
+          "publisher_id",
+          "publisher_principals",
+          "publication",
+          "updates",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "description": "The listing's ID on this registry. It may be one that cannot be read on its own."
+          },
+          "status": {
+            "type": "string",
+            "description": "The listing's status, such as `open`, `closed` or `expired`."
+          },
+          "publisher_id": {
+            "type": "integer",
+            "description": "The registry's own number for the publisher. It means nothing on another registry."
+          },
+          "publisher_principals": {
+            "description": "The principals the publisher signs with, or null when the registry holds none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrincipalSet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publication": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The publisher's signed request as the registry keeps it, or null when it keeps none."
+          },
+          "updates": {
+            "type": "object",
+            "description": "The signed request of the last update of each updated field, by field name."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "The UTC time the listing was first published, in ISO 8601 with no offset."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "The UTC time the listing last changed, in ISO 8601 with no offset."
+          }
+        }
+      },
+      "PrincipalSet": {
+        "type": "object",
+        "description": "A set of principals.",
+        "required": [
+          "identities"
+        ],
+        "properties": {
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Principal"
+            }
+          }
+        }
+      },
+      "Refusal": {
+        "type": "object",
+        "description": "A refusal explained in words.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestRefusal": {
+        "type": "object",
+        "description": "A refusal of a request's form, by its code where it has one.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unsupported_protocol",
+              "operation_mismatch"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "array",
+            "description": "With `unsupported_protocol`, the request profiles supported.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "stated": {
+            "$ref": "#/components/schemas/OperationBinding"
+          },
+          "bound": {
+            "$ref": "#/components/schemas/OperationBinding"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "OperationBinding": {
+        "type": "object",
+        "description": "With `operation_mismatch`, the operation and resource the request states, or those its route binds.",
+        "required": [
+          "operation",
+          "resource"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string"
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resource, or null for none."
+          }
+        }
+      },
+      "AuthenticationRefusal": {
+        "type": "object",
+        "description": "A refusal of a request's proof, account certificate or read key.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "account_certificate_refused"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string",
+            "description": "With `account_certificate_refused`, the check that failed."
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "code",
+              "check"
+            ]
+          },
+          {
+            "required": [
+              "detail"
+            ]
+          }
+        ]
+      },
+      "ConflictRefusal": {
+        "type": "object",
+        "description": "A refusal of a request ID already used.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "request_in_progress"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "AudienceRefusal": {
+        "type": "object",
+        "description": "A refusal of a request meant for another authority.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "audience_mismatch"
+            ]
+          }
+        }
+      },
+      "UnavailableRefusal": {
+        "type": "object",
+        "description": "A refusal that concludes nothing about the request.",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "admission_unavailable"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "FilterSpecificationStale": {
+        "type": "object",
+        "description": "A refusal of filters compiled from another specification.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/StaleEtag"
+          }
+        }
+      },
+      "StaleEtag": {
+        "type": "object",
+        "description": "The specification to read again.",
+        "required": [
+          "error",
+          "current_etag"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "current_etag": {
+            "type": "string",
+            "description": "The current specification's `etag`."
+          }
+        }
+      },
+      "ParameterRefusal": {
+        "type": "object",
+        "description": "A refusal of a parameter's value.",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  }
+}

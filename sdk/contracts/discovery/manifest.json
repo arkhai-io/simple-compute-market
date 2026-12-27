@@ -1,0 +1,31 @@
+{
+  "name": "discovery",
+  "version": "0.1.0",
+  "extension_profile": {
+    "name": "x-scm-operation",
+    "version": "1"
+  },
+  "identity_profiles": [
+    "arkhai.market-request-signature.v3",
+    "arkhai.market-response-signature.v3"
+  ],
+  "methods": {
+    "python": {
+      "get_registry_descriptor__well_known_arkhai_registry_descriptor_json_get": "get_registry_descriptor",
+      "get_filter_spec_filter_spec_get": "get_filter_spec",
+      "query_listings_listings_get": "list_listings",
+      "get_listing_listings__listing_id__get": "get_listing"
+    }
+  },
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "dd635ec7081af4cab292d7e6c107394c18861019bc9fe4ebe9d91350c30dfac0"
+    },
+    {
+      "path": "openapi.json",
+      "sha256": "125c0bc3b3d5b6ba96864c19e56191f6471314c39757993d6654134a172fdd85"
+    }
+  ],
+  "digest": "c68d2fd72f928edd1ff3ac41a687ea053a9b023eaa8c70098fe638fcbc641a90"
+}

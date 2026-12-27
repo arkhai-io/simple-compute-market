@@ -138,7 +138,7 @@ Files:
 - in `scripts/`, `sdk_contract.py`, and in `scripts/tests/`, `test_sdk_contract.py`;
 - the root `Makefile`, its `check-sdk-contract` target.
 
-- [ ] 2.1 Author `openapi.json` for the four reads (D1, D2), in the released HTTP forms
+- [x] 2.1 Author `openapi.json` for the four reads (D1, D2), in the released HTTP forms
   that section 1 captured.
   - **Identities.** Each operation's `operationId` is the released one where the
     release served one, and the stable protocol name where it did not.
@@ -161,7 +161,18 @@ Files:
   Verify: the validator of 2.5 accepts the document. Each response schema accepts the
   matching answer in section 1's `exchanges.json`, through a test in
   `test_sdk_contract.py`.
-- [ ] 2.2 Declare each operation's `x-scm-operation` exactly as D4 settles it:
+
+  Done: `test_sdk_contract.py` holds each captured answer's body to its response schema,
+  refuses an answer lacking `items`, `count`, `total_after_filter`, `listing` or
+  `filters`, and tells an absent descriptor field from a null one. The runtime filters are
+  one free-form query parameter, `filters`, so the document names none.
+
+  Outside the plan's files: `test_discovery_contract_refusals.py`, application
+  integration over the unchanged registry with raw signed requests, holds its refusals to
+  the declared schemas, on SQLite and PostgreSQL. It covers every declared status but 500
+  and 503, and not the 401 for an account certificate or the 409 for a request still
+  running. No test holds the `ETag` header to the document.
+- [x] 2.2 Declare each operation's `x-scm-operation` exactly as D4 settles it:
   - `registry.descriptor.read` is public, with no signature, roles, resource or
     credential, and no read key whatever the read gate.
   - `filter.get`, `listing.list` and `listing.get` are signed, admit the read roles,
@@ -174,7 +185,11 @@ Files:
   the extension's version. Verify: a unit test reads the four declarations from the
   committed document and asserts each field, `listing.get`'s binding and
   `listing.list`'s absence among them.
-- [ ] 2.3 Write `manifest.json` (D1, D2):
+
+  Done: two unit tests assert every field of the four declarations. A third asserts each
+  `operationId` and signed operation is the captured one. A public operation states its
+  absences as `null` and an empty role list, so no field is ever left out.
+- [x] 2.3 Write `manifest.json` (D1, D2):
   - the bundle version, 0.1.0;
   - the extension profile's version;
   - the identity profiles the declarations name;
@@ -183,7 +198,11 @@ Files:
 
   Verify: the validator refuses a manifest whose digest or file list differs from the
   files.
-- [ ] 2.4 Write `sdk/contracts/discovery/README.md`. It documents the profile and its
+
+  Done: `make refresh-sdk-contract` rewrites the file digests after an edit. The bundle's digest
+  covers every file but the manifest and `baseline/`, which is evidence about a release
+  and no part of what a consumer pins.
+- [x] 2.4 Write `sdk/contracts/discovery/README.md`. It documents the profile and its
   rules for an independent client implementer (D1–D4), who needs no Python to read it:
   - the bundle's layout, its version and digest, and that a consumer pins both;
   - every `x-scm-operation` field, its access modes and retry policies;
@@ -203,7 +222,11 @@ Files:
 
   Verify: the README's statements of each declaration match 2.2's test values, read by
   the reviewer of the round.
-- [ ] 2.5 Write the validator, `sdk_contract.py validate` (D1, D2, D4). It
+
+  Done. A unit test holds the README's declaration table to the document. The README also
+  states what the plan's list omits and the registry does: the request-ID check between
+  the role and the read key, `strict.<filter>`, and a filter's `requires`.
+- [x] 2.5 Write the validator, `sdk_contract.py validate` (D1, D2, D4). It
   checks the document's OpenAPI 3.1 structure with an established validator library.
   It refuses, naming the operation and the field:
   - an unresolved reference;
@@ -220,10 +243,19 @@ Files:
   an altered copy of the committed bundle: the retry policy dropped, an unknown
   extension version, a resource absent from its path, two colliding method names, an
   unknown policy. A further test validates the committed bundle and passes.
-- [ ] 2.6 Add `make check-sdk-contract`, which runs the validator over the committed
+
+  Done: `openapi-spec-validator` checks the document's structure. Each refusal has a unit
+  test over an altered copy of the committed bundle, its digests refreshed so that the
+  refusal under test is not hidden by the manifest's. A field given twice in one
+  object is refused too, since `json` would keep the last and hide the conflict.
+- [x] 2.6 Add `make check-sdk-contract`, which runs the validator over the committed
   bundle. Later sections extend it. Verify: it passes, and exits non-zero naming the
   operation over a copy with a declaration removed.
-- [ ] 2.7 Verification. These are tooling tests and a compliance check:
+
+  Done: `make check-sdk-contract` passes. The command, run by hand over a copy with
+  `listing.list`'s declaration removed, exits 1 naming
+  `query_listings_listings_get`; a unit test holds the same for `listing.get`.
+- [x] 2.7 Verification. These are tooling tests and a compliance check:
   - `make test-release-tooling`, its `TESTS` naming `test_sdk_contract.py`, passes;
   - `make test-deployment-packaging` passes;
   - `make check-sdk-contract` passes;
@@ -231,6 +263,21 @@ Files:
 
   End-to-end: none exercises the bundle's checks, and none is owed. They read
   committed files.
+
+  Done: `test_sdk_contract.py` (71 unit tests), `test_discovery_contract_refusals.py` on
+  both databases, `make test-deployment-packaging`, `make check-sdk-contract` and
+  `change-workflow run pre-commit` pass. Production modules are unchanged. End-to-end:
+  none, confirmed. Owed by validation: nothing.
+
+  Handoff:
+  - An edit of any bundle file needs `make refresh-sdk-contract`, or the check refuses the
+    digest.
+  - `METHOD_NAMES` in `sdk_contract.py` is the one conversion of method names; the
+    generator takes the converted names from it.
+  - An unresolved reference is reported alone: the OpenAPI validator cannot walk a
+    document holding one.
+  - The released registry answers 422 for `limit` or `offset` out of range, which no task
+    names; the document declares it.
 
 ## 3. The coverage inventory
 
