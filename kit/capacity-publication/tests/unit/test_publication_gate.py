@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import partial
 
+import operator_doubles as operator
 import pytest
 from approval_doubles import MemoryStore
 
@@ -19,9 +21,11 @@ from market_capacity_publication import (
     ApprovedTerms,
     CandidateTerms,
     GateAction,
+    ListingLocks,
     PublicationApprovalMode,
     PublicationCycleReport,
     PublicationGate,
+    SettlementChoices,
     TermsDocument,
     WithdrawalState,
     is_terms_digest,
@@ -490,3 +494,100 @@ async def test_another_withdrawal_since_the_read_is_not_named_beside_earlier_ter
     assert report.of(AWAITING_APPROVAL)[0]["epoch"] == 0
     assert (await store.withdrawal(KEY)).epoch == 2
 
+
+
+# -- removal and an interrupted close -------------------------------------
+
+
+@pytest.mark.parametrize("hold", [None, SETTLEMENT_MECHANISM_UNKNOWN, DISPUTE_AUTHORITIES_UNREAD])
+async def test_a_removal_closes_ahead_of_either_hold(hold) -> None:
+    store = MemoryStore()
+    gate, report = await _gate(store)
+
+    decision = await gate.listing(
+        KEY, listing_id="lst_1", is_open=True, approved=_approved(_terms(), hold=hold),
+        fresh=None, source=SOURCE, choices=SettlementChoices.REMOVED,
+    )
+
+    assert decision.action is GateAction.CLOSE
+    assert store.raises == [(KEY, True)]
+    assert report.actions == []
+
+
+async def test_automatic_mode_leaves_a_removal_and_a_mark_alone() -> None:
+    store = MemoryStore()
+    store.states[KEY] = WithdrawalState(1, True, "then")
+    gate, _ = await _gate(store, mode=AUTOMATIC)
+
+    assert await gate.closing(
+        KEY, listing_id="lst_1", choices=SettlementChoices.REMOVED
+    ) is None
+    assert store.raises == []
+
+
+async def test_an_interrupted_close_completes_though_the_choices_are_restored() -> None:
+    """A stop left the key marked and the listing open; its terms are the
+    approved ones again, and approved in the current epoch."""
+    store = MemoryStore()
+    store.states[KEY] = WithdrawalState(1, True, "then")
+    store.approve(KEY, _terms())
+    gate, _ = await _gate(store)
+
+    decision = await _listing(gate, _approved(_terms()), CandidateTerms(_terms()))
+
+    assert decision.action is GateAction.CLOSE
+    assert store.raises == []
+
+
+async def test_a_reopen_whose_send_fails_clears_the_mark_and_owes_convergence() -> None:
+    store = MemoryStore()
+    store.states[KEY] = WithdrawalState(1, True, "then")
+    gate, _ = await _gate(store)
+    repository = operator.Repository(operator.listing(status="closed"))
+    registries = operator.Registries(repository)
+    registries.failing = {("publish", operator.A)}
+    publication = operator.runtime(repository, registries, locks=ListingLocks())
+
+    await publication.reopen(
+        operator.candidate(repository),
+        reopened_by="reconciliation",
+        written=partial(gate.reopened, KEY),
+    )
+
+    assert not store.states[KEY].closed
+    assert repository.listings["listing-1"]["status"] == "open"
+    (divergence,) = await publication.publication_divergence()
+    assert divergence.registry_urls == (operator.A,)
+
+
+async def test_a_local_reopen_clears_the_mark_under_the_state_lock() -> None:
+    store = MemoryStore()
+    store.states[KEY] = WithdrawalState(1, True, "then")
+    locks = ListingLocks()
+    gate = PublicationGate(
+        mode=OPERATOR, store=store, report=PublicationCycleReport(), locks=locks
+    )
+    held: list[bool] = []
+
+    async def write() -> str:
+        held.append(locks.held == 1)
+        return "written"
+
+    assert await gate.write_reopen(KEY, listing_id="lst_1", write=write) == "written"
+    assert held == [True] and locks.held == 0
+    assert not store.states[KEY].closed
+
+
+async def test_removing_some_choices_awaits_approval_like_any_narrowing() -> None:
+    store = MemoryStore()
+    gate, report = await _gate(store)
+
+    decision = await gate.listing(
+        KEY, listing_id="lst_1", is_open=True, approved=_approved(_terms()),
+        fresh=CandidateTerms(_terms(options=("escrow",))), source=SOURCE,
+        choices=SettlementChoices.STATED,
+    )
+
+    assert decision.action is GateAction.KEEP
+    assert [item["action"] for item in report.actions] == ["awaiting_approval"]
+    assert store.raises == []

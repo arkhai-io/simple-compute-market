@@ -44,6 +44,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any, TypeVar
 
 import injected_time
@@ -1053,8 +1054,6 @@ class BareMetalPublicationCycle:
         result = await self._publish_stored(listing_id)
         if result.get("status") == REOPEN_UNCHANGED:
             return result
-        if not is_open:
-            await self._gate.reopened(key)
         self.report.record(
             "refresh" if is_open else "reopen",
             listing_id=listing_id,
@@ -1070,8 +1069,14 @@ class BareMetalPublicationCycle:
         publication = await bare_metal_publication_candidate(self._db, listing_id)
         if stored is not None and stored.get("status") == "open":
             return await self._runtime.publish(publication)
+        binding = await self._db.load_listing_binding(listing_id=listing_id)
         try:
-            return await self._runtime.reopen(publication, reopened_by="reconciliation")
+            # A reopened listing's mark clears with the write that reopens it.
+            return await self._runtime.reopen(
+                publication,
+                reopened_by="reconciliation",
+                written=partial(self._gate.reopened, binding.derivation_key),
+            )
         except SellerClosedListingError:
             self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
             return {"status": REOPEN_UNCHANGED}
@@ -1192,19 +1197,15 @@ class BareMetalPublicationCycle:
             )
             if self._dry_run:
                 return unchanged
-            result = await self._approval.write_narrowed(listing_id, decision.terms)
-        else:
-            # KEEP: the approved terms stay; a listing reconciliation closed
-            # reopens at them.
-            if is_open:
-                return unchanged
-            self.report.record("reopen", listing_id=listing_id, reason="approved_terms")
-            if self._dry_run:
-                return unchanged
-            result = await self._publish_stored(listing_id)
-        if not is_open and result.get("status") != REOPEN_UNCHANGED:
-            await self._gate.reopened(key)
-        return result
+            return await self._approval.write_narrowed(listing_id, decision.terms)
+        # KEEP: the approved terms stay; a listing reconciliation closed reopens
+        # at them.
+        if is_open:
+            return unchanged
+        self.report.record("reopen", listing_id=listing_id, reason="approved_terms")
+        if self._dry_run:
+            return unchanged
+        return await self._publish_stored(listing_id)
 
 
 def _apply_override(candidate: dict[str, Any], override: BareMetalPoolOverride) -> None:

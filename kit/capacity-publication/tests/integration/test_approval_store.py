@@ -15,7 +15,14 @@ from pathlib import Path
 import pytest
 
 from market_capacity_publication import (
+    GateAction,
+    ListingLocks,
+    PublicationApprovalMode,
+    PublicationCycleReport,
+    PublicationGate,
+    SettlementChoices,
     SQLitePublicationApprovalStore,
+    reopen_unless_marked,
     TermsDocument,
     WithdrawalState,
 )
@@ -306,3 +313,101 @@ async def test_a_withdrawal_holding_the_write_leaves_the_earlier_epochs_approval
 
     assert raised.epoch == 1 and recorded is None
     assert _rows(database, "publication_approvals") == []
+
+
+# -- an interrupted close, and a reopen beside a withdrawal -------------------
+
+
+class _Arriving(ListingLocks):
+    """Signals as a second task asks for a state lock."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.second = asyncio.Event()
+        self._asked = 0
+
+    def state(self, listing_id: str):
+        self._asked += 1
+        if self._asked == 2:
+            self.second.set()
+        return super().state(listing_id)
+
+
+def _gate(store, locks=None) -> PublicationGate:
+    return PublicationGate(
+        mode=PublicationApprovalMode.OPERATOR,
+        store=store,
+        report=PublicationCycleReport(),
+        locks=locks,
+    )
+
+
+async def test_a_stop_after_the_mark_is_completed_by_the_next_process(
+    database: str, clock: Clock,
+) -> None:
+    """The close's raise committed and the process ended before the listing
+    write; a new store and gate over the same file still close it, and only a
+    current-epoch approval reopens it."""
+    before = SQLitePublicationApprovalStore(database, clock=clock)
+    await before.record_approval(KEY, DIGEST, epoch=0, approved_by="admin:alice")
+    await _gate(before).closing(
+        KEY, listing_id="lst_1", choices=SettlementChoices.REMOVED
+    )
+
+    store = SQLitePublicationApprovalStore(database, clock=clock)
+    decision = await _gate(store).closing(
+        KEY, listing_id="lst_1", choices=SettlementChoices.STATED
+    )
+
+    assert decision is not None and decision.action is GateAction.CLOSE
+    assert (await store.withdrawal(KEY)).epoch == 1
+    assert not await store.approved(KEY, DIGEST)
+
+
+async def _close(gate) -> None:
+    await gate.closing(KEY, listing_id="lst_1", choices=SettlementChoices.REMOVED)
+
+
+async def test_a_reopen_holding_the_state_lock_lands_before_the_withdrawal(
+    database: str, clock: Clock,
+) -> None:
+    store = SQLitePublicationApprovalStore(database, clock=clock)
+    locks = _Arriving()
+    writing, release = asyncio.Event(), asyncio.Event()
+    order: list[str] = []
+
+    async def write() -> None:
+        writing.set()
+        await asyncio.wait_for(release.wait(), 4)
+        order.append(f"reopened in epoch {(await store.withdrawal(KEY)).epoch}")
+
+    reopening = asyncio.create_task(
+        reopen_unless_marked(store, locks, KEY, listing_id="lst_1", write=write)
+    )
+    await asyncio.wait_for(writing.wait(), 4)
+    withdrawing = asyncio.create_task(_close(_gate(store, locks)))
+    await asyncio.wait_for(locks.second.wait(), 4)
+    release.set()
+    reopened, _ = await asyncio.wait_for(asyncio.gather(reopening, withdrawing), 10)
+
+    assert reopened is True
+    assert order == ["reopened in epoch 0"]
+    assert (await store.withdrawal(KEY)).closed
+
+
+async def test_a_reopen_after_the_withdrawal_leaves_the_marked_key_alone(
+    database: str, clock: Clock,
+) -> None:
+    store = SQLitePublicationApprovalStore(database, clock=clock)
+    locks = ListingLocks()
+    written: list[str] = []
+
+    async def write() -> None:
+        written.append("reopened")
+
+    await _close(_gate(store, locks))
+
+    assert not await reopen_unless_marked(
+        store, locks, KEY, listing_id="lst_1", write=write
+    )
+    assert written == []

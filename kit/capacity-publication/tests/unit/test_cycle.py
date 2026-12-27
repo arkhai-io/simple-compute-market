@@ -25,6 +25,8 @@ from market_capacity_publication import (
     PublicationCycleReport,
     PublicationGate,
     RefusedCandidates,
+    SettlementChoices,
+    WithdrawalState,
     TermsDocument,
     RegistryDivergence,
     SiteDerivationLog,
@@ -945,3 +947,147 @@ def test_a_narrowed_write_that_fails_is_reported_after_the_raise():
         "action": "fail", "listing_id": "L1",
         "reason": "narrowed write failed: database is locked",
     }]
+
+
+# -- a seller's settlement choices, each row of the decision ------------------
+
+
+class _AnsweringHook(_ApprovalHook):
+    """A domain that answers what it read of the candidate's choices."""
+
+    def __init__(self, choices, keep=("escrow", "payments"), *, hold=None):
+        super().__init__(keep, hold=hold)
+        self.choices = choices
+        self.asked = []
+
+    async def candidate_choices(self, candidate, refusal):
+        self.asked.append(candidate["key"])
+        return self.choices
+
+
+def _entries(report):
+    return [(item["action"], item["reason"]) for item in report.actions]
+
+
+@pytest.mark.parametrize("hold", [None, "settlement_mechanism_unknown", "dispute_authorities_unread"])
+@pytest.mark.parametrize("refusal", [_RULED_OUT, _UNKNOWN], ids=["ruled-out", "unknown"])
+def test_a_proven_removal_closes_whatever_the_stored_options_report(refusal, hold):
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _AnsweringHook(SettlementChoices.REMOVED, hold=hold)
+    refusals, _ = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, refusal)
+
+    assert isinstance(returned, NoSettlementOption) and returned.ruled_out_by_configuration
+    assert store.states["key-1"] == WithdrawalState(1, True, "now")
+    assert _entries(report) == [("refuse", "no_settlement_option")]
+    assert hook.written == []
+
+
+def test_unreadable_clauses_hold_the_listing_at_its_approved_terms():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _AnsweringHook(SettlementChoices.UNREADABLE)
+    refusals, _ = _gated(report, hook, store)
+
+    assert refusals.refuse(_CANDIDATE, _RULED_OUT) == str(_RULED_OUT)
+
+    assert _entries(report) == [("hold", "settlement_clauses_unreadable")]
+    assert store.raises == [] and hook.written == []
+
+
+@pytest.mark.parametrize(
+    "choices", [SettlementChoices.STATED, None], ids=["stated", "unanswered"]
+)
+def test_clauses_that_publish_nothing_hold_while_an_option_is_admitted(choices):
+    report = PublicationCycleReport()
+    store = MemoryStore()
+    hook = (
+        _ApprovalHook(("escrow", "payments"))
+        if choices is None
+        else _AnsweringHook(choices)
+    )
+    refusals, _ = _gated(report, hook, store)
+
+    refusals.refuse(_CANDIDATE, _RULED_OUT)
+
+    assert _entries(report) == [("hold", "no_settlement_option")]
+    assert store.raises == [] and hook.written == []
+
+
+def test_clauses_that_publish_nothing_still_withdraw_a_ruled_out_option():
+    report = PublicationCycleReport()
+    store = MemoryStore()
+    hook = _AnsweringHook(SettlementChoices.STATED, keep=("escrow",))
+    refusals, _ = _gated(report, hook, store)
+
+    refusals.refuse(_CANDIDATE, _RULED_OUT)
+
+    assert hook.written == [("L1", ["escrow"])]
+    assert store.states["key-1"] == WithdrawalState(1, False, "now")
+
+
+def test_a_payload_that_cannot_be_built_is_no_removal():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _AnsweringHook(SettlementChoices.REMOVED)
+    refusals, _ = _gated(report, hook, store)
+    error = ValueError("a clause that cannot be compiled")
+
+    assert refusals.refuse(_CANDIDATE, error) == str(error)
+
+    assert _entries(report) == [("refuse", "payload_unbuildable")]
+    assert hook.asked == [] and store.raises == []
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [_UNKNOWN, ValueError("a clause that cannot be compiled")],
+    ids=["unknown", "unbuildable"],
+)
+def test_a_marked_open_listing_closes_whatever_refused_its_candidate(refusal):
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _ApprovalHook(("escrow", "payments"))
+    store.states["key-1"] = WithdrawalState(1, True, "then")
+    refusals, _ = _gated(report, hook, store)
+
+    returned = refusals.refuse(_CANDIDATE, refusal)
+
+    assert isinstance(returned, NoSettlementOption) and returned.ruled_out_by_configuration
+    assert _entries(report) == [("refuse", "no_settlement_option")]
+    assert store.raises == []
+
+
+def test_a_previewed_removal_raises_no_epoch():
+    report = PublicationCycleReport(dry_run=True)
+    store, hook = MemoryStore(), _AnsweringHook(SettlementChoices.REMOVED)
+    refusals, _ = _gated(report, hook, store)
+
+    refusals.refuse(_CANDIDATE, _RULED_OUT)
+
+    assert store.raises == [] and store.states == {}
+
+
+def test_a_backing_change_closes_before_any_removal_is_asked():
+    report = PublicationCycleReport()
+    store, hook = MemoryStore(), _AnsweringHook(SettlementChoices.REMOVED)
+    refusals, _ = _gated(report, hook, store)
+
+    refusals.refuse({**_CANDIDATE, "backing": "unbacked"}, _RULED_OUT)
+
+    assert hook.asked == [] and store.raises == []
+
+
+def test_a_failed_lookup_leaves_an_unbuildable_payload_reported_as_that() -> None:
+    class _Unreadable(MemoryStore):
+        async def withdrawal(self, derivation_key):
+            raise OSError("disk")
+
+    report = PublicationCycleReport()
+    refusals, _ = _gated(report, _ApprovalHook(("escrow", "payments")), _Unreadable())
+    error = ValueError("a clause that cannot be compiled")
+
+    assert refusals.refuse(_CANDIDATE, error) == str(error)
+
+    assert _entries(report) == [
+        ("fail", "open listing lookup failed: disk"),
+        ("refuse", "payload_unbuildable"),
+    ]

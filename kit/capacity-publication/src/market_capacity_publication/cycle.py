@@ -43,6 +43,7 @@ from .approvals import (
     GateAction,
     PublicationApprovalHook,
     PublicationGate,
+    SettlementChoices,
 )
 from .publication import PublicationRuntime
 
@@ -162,8 +163,9 @@ class RefusedCandidates:
     ``PublicationCycleDriver``. ``refuse`` records the refusal under the
     candidate's site (``record_payload_refusal``) and hands the runner its
     result; ``close_candidate_listing`` is the source's close hook, which the
-    runner calls when configuration rules out every mechanism the candidate
-    could publish. It closes the open listing bound under the candidate's
+    runner calls when the refusal it was handed closes the listing: configuration
+    rules out every mechanism the candidate could publish, or the gate decided
+    the close. It closes the open listing bound under the candidate's
     derivation key through reconciliation, so the listing reopens under the
     same identity on the first cycle whose payload builds again; a listing its
     seller closed is not open and is left alone. A preview, the report's
@@ -179,14 +181,17 @@ class RefusedCandidates:
     hook, and ``source_backing``, the backing label a candidate's source now
     declares, a candidate refused for having no settlement option
     whose open listing's approved terms the gate decides is handled by that
-    decision rather than closed outright: a listing whose approved terms keep
-    an option is narrowed to them through the hook's write, one with none left
-    closes with its key's epoch raised and marked, and one held for an unknown
-    mechanism or an unread registry is left as it is. The gate raises the
-    epoch before the close or the narrowed write, and a preview raises and
-    writes nothing. A source whose backing differs from the one the listing is
-    bound under is not the gate's to decide: a backing change closes without
-    approval, so it is refused as without the gate.
+    decision rather than closed outright. A proven removal of every choice
+    closes it first. Otherwise a listing whose approved terms keep an option is
+    narrowed to them through the hook's write, one with none left closes with
+    its key's epoch raised and marked, and one held for an unknown mechanism,
+    an unread registry or unreadable clauses is left as it is. An open listing
+    whose key is already marked ``closed`` closes whatever refused its
+    candidate. The gate raises the epoch before the close or the narrowed
+    write, and a preview raises and writes nothing. A source whose backing
+    differs from the one the listing is bound under is not the gate's to
+    decide: a backing change closes without approval, so it is refused as
+    without the gate.
     """
 
     def __init__(
@@ -226,11 +231,7 @@ class RefusedCandidates:
         """Record ``refusal`` under the candidate's site and return what the
         runner takes in place of a payload."""
         self._refused.add(id(candidate))
-        if (
-            isinstance(refusal, NoSettlementOption)
-            and self._gate is not None
-            and self._gate.gates
-        ):
+        if self._gate is not None and self._gate.gates:
             gated = self._gated_refusal(candidate, refusal)
             if gated is not None:
                 return gated
@@ -261,13 +262,30 @@ class RefusedCandidates:
         )
         return refusal if isinstance(refusal, NoSettlementOption) else str(refusal)
 
+    def _choices(
+        self, candidate: Mapping[str, Any], refusal: Exception
+    ) -> SettlementChoices | None:
+        answer = getattr(self._approval, "candidate_choices", None)
+        return None if answer is None else self._call(answer(candidate, refusal))
+
+    def _close(
+        self, source: Mapping[str, Any], refusal: Exception
+    ) -> NoSettlementOption:
+        """The refusal the runner closes the open listing on."""
+        closing = NoSettlementOption(
+            str(refusal), mechanisms=getattr(refusal, "mechanisms", ())
+        )
+        record_payload_refusal(self._report, source, closing, listing_open=True)
+        return closing
+
     def _gated_refusal(
-        self, candidate: Mapping[str, Any], refusal: NoSettlementOption
+        self, candidate: Mapping[str, Any], refusal: Exception
     ) -> NoSettlementOption | str | None:
         """The gate's handling of a refused candidate's open listing, or
         ``None`` when it has none to decide and the refusal is recorded as
         without the gate."""
         source = dict(self._derivation_source(candidate))
+        refused_choices = isinstance(refusal, NoSettlementOption)
         try:
             found = self._open_listing(candidate)
             if found is None:
@@ -277,6 +295,19 @@ class RefusedCandidates:
             if self._source_backing(candidate) != bound_backing:
                 return None
             assert self._gate is not None and self._approval is not None
+            choices = self._choices(candidate, refusal) if refused_choices else None
+            # Ahead of the approved terms, which a close does not depend on.
+            closing = self._call(
+                self._gate.closing(
+                    self._derivation_key(candidate),
+                    listing_id=listing_id,
+                    choices=choices,
+                )
+            )
+            if closing is not None:
+                return self._close(source, refusal)
+            if not refused_choices:
+                return None
             approved = self._call(self._approval.approved_terms(stored))
             decision = self._call(
                 self._gate.listing(
@@ -286,9 +317,17 @@ class RefusedCandidates:
                     approved=approved,
                     fresh=None,
                     source=source,
+                    choices=choices,
                 )
             )
         except Exception as exc:
+            # A payload that could not be built leaves its listing either way,
+            # so it is still reported as that.
+            if not refused_choices:
+                self._report.record(
+                    "fail", source=source, reason=f"open listing lookup failed: {exc}"
+                )
+                return None
             # As an unknown mechanism's lookup failure is: the listing is left
             # as it is, and the failure reported beside the hold.
             self._report.record(
@@ -296,9 +335,7 @@ class RefusedCandidates:
             )
             return str(refusal)
         if decision.action is GateAction.CLOSE:
-            closing = NoSettlementOption(str(refusal), mechanisms=refusal.mechanisms)
-            record_payload_refusal(self._report, source, closing, listing_open=True)
-            return closing
+            return self._close(source, refusal)
         if decision.action is GateAction.NARROW:
             assert decision.terms is not None
             self._report.record(

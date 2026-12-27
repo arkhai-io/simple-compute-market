@@ -23,6 +23,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
+from functools import partial
 from typing import Any, TypeVar
 
 from core_storefront.publication_runner import (
@@ -685,7 +686,13 @@ class VmPublicationCycle:
         runtime = self._runtime()
         if stored.get("status") == "open":
             return await runtime.publish(publication)
-        return await runtime.reopen(publication, reopened_by="reconciliation")
+        binding = await self._db.load_listing_binding(listing_id=listing_id)
+        # A reopened listing's mark clears with the write that reopens it.
+        return await runtime.reopen(
+            publication,
+            reopened_by="reconciliation",
+            written=partial(self._gate.reopened, binding.derivation_key),
+        )
 
     async def _reconcile_existing(
         self, candidate: dict[str, Any], derived: Any
@@ -787,10 +794,7 @@ class VmPublicationCycle:
             available_until_utc=fresh.get("available_until_utc"),
             rate_structure=derived.rate_structure,
         )
-        result = await self._publish_stored(listing_id)
-        if not is_open and result.get("status") != REOPEN_UNCHANGED:
-            await self._gate.reopened(key)
-        return result
+        return await self._publish_stored(listing_id)
 
     async def _gated_listing(
         self,
@@ -842,20 +846,14 @@ class VmPublicationCycle:
             )
             if self.dry_run:
                 return unchanged
-            result = await self._approval.write_narrowed(listing_id, decision.terms)
-            if not is_open and result.get("status") != REOPEN_UNCHANGED:
-                await self._gate.reopened(key)
-            return result
+            return await self._approval.write_narrowed(listing_id, decision.terms)
         # KEEP: the approved terms stay; a listing reconciliation closed reopens at them.
         if is_open:
             return unchanged
         self.report.record("reopen", listing_id=listing_id, reason="approved_terms")
         if self.dry_run:
             return unchanged
-        result = await self._publish_stored(listing_id)
-        if result.get("status") != REOPEN_UNCHANGED:
-            await self._gate.reopened(key)
-        return result
+        return await self._publish_stored(listing_id)
 
     def _runtime(self) -> Any:
         return build_publication_runtime(

@@ -1358,7 +1358,7 @@ awaits approval", "Source publication and capacity availability reconcile separa
 "Acceptance and resume respect current permissions"). Touches `kit/capacity-publication`.
 It supersedes task 1.5's hold of a listing whose clauses are all gone.
 
-- [ ] 6e.1 In `approvals.py` and `cycle.py`, give the domain hook two answers about a
+- [x] 6e.1 In `approvals.py` and `cycle.py`, give the domain hook two answers about a
   listing's settlement choices, for a refused candidate and for one stored listing, each
   *removed*, *stated* or *unreadable*; and in `RefusedCandidates` and the gate, on
   *removed*, raise the epoch with the mark and close as `no_settlement_option` whatever the
@@ -1371,7 +1371,7 @@ It supersedes task 1.5's hold of a listing whose clauses are all gone.
   `kit/capacity-publication/tests/unit/test_cycle.py` and `test_publication_gate.py`, one
   per row of D4's table, with an unknown mechanism and an unread registry beside a removal,
   a preview writing nothing, and a source's backing change still closing first.
-- [ ] 6e.2 In the gate, have a cycle that finds an open listing whose key is marked
+- [x] 6e.2 In the gate, have a cycle that finds an open listing whose key is marked
   `closed` complete the close, whatever its source then states; clear the mark with the
   write of every reopen, a local reopen of a withheld listing included, under the state
   lock; and offer one check-and-write, under that lock, for a reopen outside the cycle that
@@ -1381,7 +1381,7 @@ It supersedes task 1.5's hold of a listing whose clauses are all gone.
   stop after the mark and before the close, completed by the next cycle though the source
   restored its choices; a withdrawal and a reopen in each order; and a reopen whose send
   fails leaving the mark clear, the send owed to convergence.
-- [ ] 6e.3 Add the judgement of current permissions in
+- [x] 6e.3 Add the judgement of current permissions in
   `kit/capacity-publication/src/market_capacity_publication/permissions.py`: for one stored
   listing, from its row, mark, held state, configuration and last known readiness and with
   no network call, whether it is open and unmarked, and whether no option is left, a
@@ -1394,9 +1394,57 @@ It supersedes task 1.5's hold of a listing whose clauses are all gone.
   on any awaited service: each ground; each hold and unreadable source refusing nothing;
   a withdrawal waiting until the context ends; and a resume that narrows, closes, or
   changes nothing.
-- [ ] 6e.4 Verification point: `make -C kit/capacity-publication test` (unit, library
+- [x] 6e.4 Verification point: `make -C kit/capacity-publication test` (unit, library
   integration) passes, and `change-workflow run pre-commit` reports no failure.
   End-to-end: none exercises the kit alone, and none is owed.
+
+Handoff notes (6e):
+
+- The kit answers live on `SettlementChoiceHook` (`candidate_choices`,
+  `listing_choices`). `RefusedCandidates` asks a hook that has `candidate_choices` only
+  for a `NoSettlementOption` refusal. Neither domain answers yet, so no removal or
+  unreadable hold arises until 6f.4 and 6h.
+- *Unreadable* is applied as the other holds are: a ruled-out option is still withdrawn
+  beside it.
+- The two compute domains' publish-stored paths now clear the mark through
+  `PublicationRuntime.reopen(written=)`, because a mark left set until a registry answered
+  would have the next cycle close the listing just reopened. Each domain's existing
+  approval tests fail without that clear.
+- For 6f and 6h: give `PublicationGate` the storefront's `ListingLocks`; without them a
+  raise takes no state lock. VM's reconciliation returns early for an open listing whose
+  terms are unchanged, before the gate, so an interrupted close there completes only once
+  the path asks `PublicationGate.closing`; check bare metal for the same shortcut, and
+  for listings whose site or source cannot be derived, which the refusal path never
+  visits.
+- For 6f.2, a withheld listing's local reopen goes through `PublicationGate.write_reopen`.
+  For 6f.5, the reopens outside the cycle go through `reopen_unless_marked`.
+- For 6g and 6i: `PublicationPermissions.apply_due`'s `close` and `narrow` run under the
+  state lock, so they write locally and send nothing; `write_narrowed` publishes and
+  cannot be passed as it is. `commits` must name what the hook's `ruled_out` names.
+- D4's first row, a projection not held, has no kit path: the domain never reaches the
+  refusal, so its test belongs to 6f.4 and 6h.
+- The kit's suite (335) passed, and each of the single-edit mutations tried on the new
+  source was detected. Both storefronts' suites passed on rebuilt wheels before the
+  fresh-context check's source fixes.
+- Found by the fresh-context check and left open:
+  - In `automatic` mode `PublicationGate.reopened` clears nothing, and without a retention
+    limit the gate has no record at all. A key marked in `operator` mode, reopened under
+    `automatic` and switched back is then an open marked listing, which the next cycle
+    that reaches the gate closes until a fresh approval. 6f or a design answer settles
+    whether an `automatic` reopen clears the mark.
+  - A removal judges open listings only. A listing closed for another reason whose seller
+    removes every choice and later restores the same ones reopens without a fresh
+    approval; D4 does not say whether it should.
+  - A cycle decides a reopen before it takes the state lock and `write_reopen` and
+    `reopen(written=)` clear the mark without re-reading it, so once 6g and 6i add
+    `apply_due` as a second raiser, its mark can be cleared by a reopen decided before it.
+    6g and 6i settle it.
+
+    `change-workflow run pre-commit` passed on this commit's tree but for this note. No
+    version moved: the publication kit and both storefronts already carry this change's
+    minor bump. End-to-end: by reading the plan and the diff, not by running a lane: none
+    exercises the kit alone or runs operator mode, and none is owed. No
+    `Owed by validation:` lines.
 
 ## 6f. VM's cycle and its other writers follow the corrected gate
 

@@ -28,6 +28,13 @@ authorize publication, so no approval made before a withdrawal re-adds what it
 withdrew. The reverse order would let a listing be narrowed under an epoch an
 earlier approval still names.
 
+A seller who removes every settlement choice leaves nothing an approval could
+name, so a proven removal closes the listing through the same no-option close,
+whatever its options' mechanisms report. A domain answers what it could read of
+a listing's settlement choices (:class:`SettlementChoices`); only *removed*
+closes, and *unreadable* holds. A cycle that finds an open listing whose key is
+marked ``closed`` closes it, which completes a close a stop interrupted.
+
 A stored listing is its own approved baseline: a listing is stored only by a
 publication its mode admitted, a refresh to approved terms or a withdrawal, a
 seller's own create, or a carry-over of published terms. Pending candidates are
@@ -43,15 +50,20 @@ import asyncio
 import hashlib
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 import injected_time
 from core_storefront.publication_runner import NO_SETTLEMENT_OPTION
 from market_identity import canonical_json
+
+from .listing_locks import ListingLocks
+
+T = TypeVar("T")
 
 
 #: The version of every domain's identity-and-terms document. A change to the
@@ -70,6 +82,9 @@ DISPUTE_AUTHORITIES_UNREAD = "dispute_authorities_unread"
 #: The cycle report's action, and the site derivation's entry, for a candidate
 #: or a listing's change that waits for a publication approval.
 AWAITING_APPROVAL = "awaiting_approval"
+#: Why a published listing is held when no settlement choice is left to derive
+#: and the source that could state one cannot be read.
+SETTLEMENT_CLAUSES_UNREADABLE = "settlement_clauses_unreadable"
 
 PUBLICATION_APPROVALS_TABLE = "publication_approvals"
 PUBLICATION_WITHDRAWALS_TABLE = "publication_withdrawals"
@@ -81,6 +96,21 @@ class PublicationApprovalMode(str, Enum):
 
     AUTOMATIC = "automatic"
     OPERATOR = "operator"
+
+
+class SettlementChoices(str, Enum):
+    """What a domain could read of a listing's settlement choices.
+
+    - ``REMOVED`` -- every source that may state them was read, and together
+      they state none: the seller removed every choice.
+    - ``STATED`` -- some source states a choice.
+    - ``UNREADABLE`` -- none is stated, but a source that could state one holds
+      something that cannot be read, which proves nothing.
+    """
+
+    REMOVED = "removed"
+    STATED = "stated"
+    UNREADABLE = "unreadable"
 
 
 class CycleReport(Protocol):
@@ -470,6 +500,49 @@ class PublicationApprovalHook(Protocol):
     async def write_narrowed(self, listing_id: str, terms: ApprovedTerms) -> Any: ...
 
 
+class SettlementChoiceHook(Protocol):
+    """A domain's two answers about a listing's settlement choices: for a
+    candidate its payload builder refused, from the derivation that refused it,
+    and for one stored listing, from what the storefront holds, with no network
+    call. A cycle takes a domain with no ``candidate_choices`` to prove
+    nothing, closing and holding nothing on that ground; the judgement of
+    current permissions requires ``listing_choices``."""
+
+    async def candidate_choices(
+        self, candidate: Mapping[str, Any], refusal: Exception
+    ) -> SettlementChoices: ...
+
+    async def listing_choices(
+        self, listing: Mapping[str, Any]
+    ) -> SettlementChoices: ...
+
+
+# -- reopening outside a cycle ------------------------------------------------
+
+
+async def reopen_unless_marked(
+    store: ApprovalStore,
+    locks: ListingLocks,
+    derivation_key: str,
+    *,
+    listing_id: str,
+    write: Callable[[], Awaitable[Any]],
+) -> bool:
+    """Run ``write``, a local reopen of ``listing_id``, unless its key is marked
+    ``closed``; returns whether it ran.
+
+    The check and the write are one step under the listing's state lock, which
+    a withdrawal's raise also takes, so no withdrawal falls between them. A
+    marked key reopens only through a publication cycle, on a current approval.
+    ``write`` is local only: it takes no lock and sends nothing.
+    """
+    async with locks.state(listing_id):
+        if (await store.withdrawal(derivation_key)).closed:
+            return False
+        await write()
+    return True
+
+
 # -- the gate ----------------------------------------------------------------
 
 
@@ -519,6 +592,10 @@ class PublicationGate:
     under the entry's ``source`` (its site and pool at least), so each entry
     reaches its site's derivation. A preview, the report's ``dry_run``, raises
     no epoch and writes nothing; it reports what it would decide.
+
+    Given the storefront's ``locks``, each epoch raise is made under the
+    listing's state lock, so none falls between another path's check of the
+    mark and its write.
     """
 
     def __init__(
@@ -528,6 +605,7 @@ class PublicationGate:
         store: ApprovalStore | None,
         report: CycleReport,
         retention_seconds: int | None = None,
+        locks: ListingLocks | None = None,
     ) -> None:
         if mode is PublicationApprovalMode.OPERATOR and store is None:
             raise ValueError("operator mode needs an approval store")
@@ -535,6 +613,7 @@ class PublicationGate:
         self._store = store
         self._report = report
         self._retention_seconds = retention_seconds
+        self._locks = locks
         # Each withdrawn key's epoch as of ``read_epochs``, and as this cycle's
         # own withdrawals raised it since; ``None`` before the read.
         self._epochs: dict[str, int] | None = None
@@ -588,6 +667,52 @@ class PublicationGate:
         )
         return GateDecision(GateAction.HOLD, reason=AWAITING_APPROVAL)
 
+    def _state_lock(self, listing_id: str):
+        return nullcontext() if self._locks is None else self._locks.state(listing_id)
+
+    async def _raise(
+        self, derivation_key: str, listing_id: str, *, close: bool
+    ) -> None:
+        """Raise the key's withdrawal epoch, marked for a close; a preview
+        raises nothing."""
+        if self._report.dry_run:
+            return
+        async with self._state_lock(listing_id):
+            raised = await self._require_store().raise_epoch(
+                derivation_key, close=close
+            )
+        # Only this raise: an epoch further on also holds a withdrawal the
+        # terms were not derived after.
+        if (
+            self._epochs is not None
+            and raised.epoch == self._epoch(derivation_key) + 1
+        ):
+            self._epochs[derivation_key] = raised.epoch
+
+    async def closing(
+        self,
+        derivation_key: str,
+        *,
+        listing_id: str,
+        choices: SettlementChoices | None = None,
+    ) -> GateDecision | None:
+        """The close an open listing is due before any of its options is judged,
+        or ``None``.
+
+        A key already marked ``closed`` closes, whatever the source now states,
+        which completes a close a stop interrupted. ``choices`` of ``REMOVED``
+        closes too, raising the epoch and marking the key, whatever the stored
+        options' mechanisms report and ahead of any hold.
+        """
+        if not self.gates:
+            return None
+        if (await self._require_store().withdrawal(derivation_key)).closed:
+            return GateDecision(GateAction.CLOSE, reason=NO_SETTLEMENT_OPTION)
+        if choices is SettlementChoices.REMOVED:
+            await self._raise(derivation_key, listing_id, close=True)
+            return GateDecision(GateAction.CLOSE, reason=NO_SETTLEMENT_OPTION)
+        return None
+
     async def listing(
         self,
         derivation_key: str,
@@ -597,12 +722,18 @@ class PublicationGate:
         approved: ApprovedTerms,
         fresh: CandidateTerms | None,
         source: Mapping[str, Any],
+        choices: SettlementChoices | None = None,
     ) -> GateDecision:
         """Decide a listing the key's candidate is bound to.
 
         ``fresh`` is the candidate's fresh derivation, or ``None`` on the
-        refusal path, where nothing could be derived. In order:
+        refusal path, where nothing could be derived, and ``choices`` what the
+        domain read of its settlement choices there. In order:
 
+        - an open listing whose key is marked ``closed``, or whose seller
+          removed every choice, closes (``closing``);
+        - ``UNREADABLE`` choices hold the listing as an unknown mechanism does,
+          as ``settlement_clauses_unreadable``;
         - a key marked ``closed`` reopens only on an approval of the current
           epoch naming the fresh digest; until then it is held, awaiting it;
         - approved options the storefront rules out are withdrawn: the epoch
@@ -619,11 +750,19 @@ class PublicationGate:
         if not self.gates:
             return _APPLY
         store = self._require_store()
+        if is_open:
+            closing = await self.closing(
+                derivation_key, listing_id=listing_id, choices=choices
+            )
+            if closing is not None:
+                return closing
         held = (fresh.hold if fresh is not None else None) or approved.hold
         detail = {
             **(dict(fresh.detail) if fresh is not None and fresh.hold else {}),
             **(dict(approved.detail) if approved.hold else {}),
         }
+        if choices is SettlementChoices.UNREADABLE:
+            held, detail = SETTLEMENT_CLAUSES_UNREADABLE, {}
         state = await store.withdrawal(derivation_key)
 
         if state.closed and not is_open:
@@ -644,15 +783,7 @@ class PublicationGate:
                 and await store.approved(derivation_key, fresh.terms.digest)
             )
             closes = approved.remaining_options == 0
-            if not self._report.dry_run:
-                raised = await store.raise_epoch(derivation_key, close=closes)
-                # Only this raise: an epoch further on also holds a withdrawal
-                # the terms were not derived after.
-                if (
-                    self._epochs is not None
-                    and raised.epoch == self._epoch(derivation_key) + 1
-                ):
-                    self._epochs[derivation_key] = raised.epoch
+            await self._raise(derivation_key, listing_id, close=closes)
             if closes:
                 return GateDecision(GateAction.CLOSE, terms=approved, reason=NO_SETTLEMENT_OPTION)
             if fresh_approved:
@@ -695,9 +826,24 @@ class PublicationGate:
             reason=AWAITING_APPROVAL,
         )
 
+    async def write_reopen(
+        self,
+        derivation_key: str,
+        *,
+        listing_id: str,
+        write: Callable[[], Awaitable[T]],
+    ) -> T:
+        """Run a cycle's local reopen, one no registry is told of included, and
+        clear the key's mark with it, under the listing's state lock."""
+        async with self._state_lock(listing_id):
+            written = await write()
+            await self.reopened(derivation_key)
+        return written
+
     async def reopened(self, derivation_key: str) -> None:
-        """Clear a ``closed`` mark once the domain has reopened the key's
-        listing: until the reopen succeeds the mark keeps it closed."""
+        """Clear the key's ``closed`` mark with the write that reopens its
+        listing, under the listing's state lock. Whether a registry then takes
+        the reopen does not matter: the send is owed to convergence."""
         if self.gates and not self._report.dry_run:
             await self._require_store().clear_closed(derivation_key)
 
@@ -717,6 +863,7 @@ __all__ = [
     "DISPUTE_AUTHORITIES_UNREAD",
     "PUBLICATION_APPROVALS_TABLE",
     "PUBLICATION_WITHDRAWALS_TABLE",
+    "SETTLEMENT_CLAUSES_UNREADABLE",
     "TERMS_DOCUMENT_KEY",
     "TERMS_DOCUMENT_VERSION",
     "ApprovalStore",
@@ -731,8 +878,11 @@ __all__ = [
     "PublicationGate",
     "RecordedApproval",
     "SQLitePublicationApprovalStore",
+    "SettlementChoiceHook",
+    "SettlementChoices",
     "TermsDocument",
     "WithdrawalState",
     "is_terms_digest",
+    "reopen_unless_marked",
     "terms_digest",
 ]
