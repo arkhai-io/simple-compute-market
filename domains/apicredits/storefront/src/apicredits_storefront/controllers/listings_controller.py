@@ -23,6 +23,7 @@ from apicredits_storefront.listing_publication import (
 )
 from apicredits_storefront.admission import admission
 from apicredits_storefront.services.listing_service import SettlementMechanismUnreachable
+from core_storefront.sqlite_client import ListingWriteNotCommitted
 from core_storefront.models.listing_models import (
     CloseListingResponse,
     ListingListResponse,
@@ -179,7 +180,21 @@ class ListingsController:
             result = await self._listing_svc.close_listing(listing_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-        except Exception as exc:
-            logger.error("[LISTINGS] close unexpected: %s", exc, exc_info=True)
-            raise HTTPException(status_code=500, detail=str(exc))
+        except ListingWriteNotCommitted as exc:
+            # Recorded as this request's answer and replayed to its exact retry,
+            # possibly after later writes, so it speaks of this attempt and never
+            # of how the listing stands.
+            logger.error(
+                "[LISTINGS] close of %s not committed: %s", listing_id, exc, exc_info=True
+            )
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "listing_close_incomplete",
+                    "hint": (
+                        "This attempt did not close the listing. Send the close "
+                        "again as a new request, under a new request ID."
+                    ),
+                },
+            )
         return CloseListingResponse(**result)

@@ -19,6 +19,11 @@ answers what to do with it:
   is too old for a first use and whose row is gone; or one whose row expired
   after the retry read it, another request perhaps holding its key now.
 
+A recorded request is never dispatched over a row, whatever resolution the row
+was admitted under, as when a route's declaration has changed since. Over a row
+that was not admitted as recorded it is in progress while the row's lease is
+held, and its outcome is unknown after; the row is left as it is.
+
 Once its handler returns or raises, an attempt is completed: a recorded request's
 response is recorded, a re-run request's lease released.
 
@@ -225,6 +230,16 @@ class RequestReplay:
             return OutcomeUnknown() if after.concluded else InProgress()
         if row.lease_held(now):
             return InProgress()
+        if entry.resolution is Resolution.RECORDED:
+            # The row's attempt recorded nothing and never will, so what it did is
+            # not known; reclaiming it would dispatch the request a second time, on
+            # a row that could keep no response. The concluding write leaves such a
+            # row as it is, and still orders this answer behind a transaction the
+            # attempt holds.
+            after = self._step(self._store.conclude, entry, now=now)
+            if after is None or not same_request(after, entry):
+                return Expired()
+            return OutcomeUnknown()
         owner = self._new_owner()
         lease_until = now + self._policy.lease_seconds
         reclaimed = self._step(

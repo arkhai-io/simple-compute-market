@@ -31,7 +31,13 @@ class _Repository:
         self.records = {}
 
     async def update_listing(self, *, listing_id, status, closed_by=None, reopened_by=None):
-        self.listings[listing_id]["status"] = status
+        listing = self.listings[listing_id]
+        if status == "closed" and listing["status"] == "closed":
+            if listing.get("closed_by") in (closed_by, "seller"):
+                return False
+        listing["status"] = status
+        listing["closed_by"] = closed_by
+        return True
 
     async def load_listing(self, *, listing_id):
         return dict(self.listings[listing_id])

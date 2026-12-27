@@ -73,9 +73,7 @@ ROUTES: Mapping[str, Declaration] = {
     "admin_pause_listing": Declaration(_ADMIN, RECORDED, "listing_id"),
     "admin_resume_listing": Declaration(_ADMIN, RECORDED, "listing_id"),
     PUBLISH_FROM_QUOTA_OPERATION: Declaration(_SELLER, RECORDED),
-    # A seller close is terminal here, so a re-run after any later write
-    # changes nothing.
-    "close_listing": Declaration(_SELLER, RERUN, "listing_id"),
+    "close_listing": Declaration(_SELLER, RECORDED, "listing_id"),
     "negotiate_new": Declaration(_BUYER, RECORDED, "listing_id", target_in_body=True),
     "negotiate_continue": Declaration(_BUYER, RECORDED, "neg_id"),
     "admin_list_negotiations": Declaration(_ADMIN, RERUN, "listing_id"),

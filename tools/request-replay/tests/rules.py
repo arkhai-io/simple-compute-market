@@ -346,3 +346,82 @@ def test_the_concluding_write_leaves_another_requests_row_and_answers_none(store
     # identity keeps the write off it.
     assert store.conclude(entry(RECORDED), now=later()) is None
     assert store.get("scheme:caller-1", "request-1", now=later()) == before
+
+
+def _rerun_row_left_by_a_crash(store):
+    """A request admitted as re-run whose attempt recorded nothing and whose lease
+    has ended: the clock, the guard, and the row as stored."""
+
+    clock = ManualClock()
+    replay = guard(store, clock)
+    assert isinstance(replay.admit(entry(RERUN)), Dispatch)
+    clock.advance(LEASE)
+    return clock, replay, store.get("scheme:caller-1", "request-1", now=clock())
+
+
+def test_a_recorded_retry_of_an_ended_rerun_row_is_outcome_unknown_and_leaves_it(store) -> None:
+    clock, replay, before = _rerun_row_left_by_a_crash(store)
+
+    assert replay.admit(entry(RECORDED)) == OutcomeUnknown()
+    assert replay.admit(entry(RECORDED)) == OutcomeUnknown()
+    assert store.get("scheme:caller-1", "request-1", now=clock()) == before
+
+
+def test_a_recorded_retry_of_a_completed_rerun_row_is_outcome_unknown(store) -> None:
+    clock = ManualClock()
+    replay = guard(store, clock)
+    first = replay.admit(entry(RERUN))
+    assert isinstance(first, Dispatch)
+    replay.complete(first.attempt, OUTCOME)
+    before = store.get("scheme:caller-1", "request-1", now=clock())
+
+    assert replay.admit(entry(RECORDED)) == OutcomeUnknown()
+    assert store.get("scheme:caller-1", "request-1", now=clock()) == before
+
+
+def test_a_recorded_retry_of_a_running_rerun_row_is_in_progress(store) -> None:
+    clock = ManualClock()
+    replay = guard(store, clock)
+    assert isinstance(replay.admit(entry(RERUN)), Dispatch)
+    before = store.get("scheme:caller-1", "request-1", now=clock())
+
+    clock.advance(LEASE - 1)
+
+    assert replay.admit(entry(RECORDED)) == InProgress()
+    assert store.get("scheme:caller-1", "request-1", now=clock()) == before
+
+
+def test_a_recorded_retry_of_a_rerun_row_with_another_hash_is_changed_reuse(store) -> None:
+    clock, replay, before = _rerun_row_left_by_a_crash(store)
+
+    assert replay.admit(entry(RECORDED, request_hash="hash-b")) == ChangedReuse()
+    assert store.get("scheme:caller-1", "request-1", now=clock()) == before
+
+
+def test_a_recorded_retry_at_a_rerun_rows_expiry_is_expired(store) -> None:
+    clock, replay, before = _rerun_row_left_by_a_crash(store)
+
+    clock.now = before.expires_at
+
+    assert replay.admit(entry(RECORDED)) == Expired()
+
+
+def test_a_recorded_retry_whose_rerun_row_expired_and_was_taken_is_expired(store) -> None:
+    clock, replay, before = _rerun_row_left_by_a_crash(store)
+    later = ManualClock(before.expires_at)
+    replacement = entry(RECORDED, request_hash="hash-b", origin=later())
+
+    def take() -> None:
+        assert isinstance(guard(store, later).admit(replacement), Dispatch)
+
+    assert guard(TakenFirst(store, take), clock).admit(entry(RECORDED)) == Expired()
+    assert store.get("scheme:caller-1", "request-1", now=later()).request_hash == "hash-b"
+
+
+def test_a_rerun_retry_reclaims_a_row_a_recorded_retry_left(store) -> None:
+    clock, replay, _ = _rerun_row_left_by_a_crash(store)
+    assert replay.admit(entry(RECORDED)) == OutcomeUnknown()
+
+    reclaimed = replay.admit(entry(RERUN))
+
+    assert isinstance(reclaimed, Dispatch) and reclaimed.exact_retry is True

@@ -42,15 +42,22 @@ The caller admits each request as an `Entry`:
 | `Dispatch(attempt, exact_retry=False)` | A first use | Runs the handler, then `complete(attempt, outcome)` |
 | `Dispatch(attempt, exact_retry=True)` | An exact retry of a `RERUN` request whose lease has ended | Runs the handler again, telling it the request is a retry, then `complete` |
 | `Answered(outcome)` | An exact retry of a `RECORDED` request whose response is recorded | Answers the recorded status, headers and body |
-| `InProgress()` | An attempt holds the lease | Refuses the retry as in progress |
+| `InProgress()` | An attempt holds the lease, under either resolution | Refuses the retry as in progress |
 | `ChangedReuse()` | The key is held under another hash | Refuses the request |
-| `OutcomeUnknown()` | A `RECORDED` attempt's lease ended with no response recorded, and the retry concluded it | Refuses the retry; the sender reads current state before writing again under a new ID |
-| `Expired()` | A `RECORDED` retry whose origin is older than the retention, older than the skew with no row, or whose row expired since the retry's read, another request perhaps taking its key | Refuses the retry as expired |
+| `OutcomeUnknown()` | A `RECORDED` attempt's lease ended with no response recorded, and the retry concluded it; or a `RECORDED` retry's row was admitted under another resolution and its lease has ended | Refuses the retry; the sender reads current state before writing again under a new ID |
+| `Expired()` | A `RECORDED` retry whose origin is older than the retention, older than the skew with no live row, or whose row expired since the retry's read, another request perhaps taking its key | Refuses the retry as expired |
 
 A `RECORDED` request is dispatched once: its lease is never reclaimed. A `RERUN`
 request's ended lease is reclaimed by one retry. `complete` records a `RECORDED`
 attempt's `Outcome` and clears its lease; for a `RERUN` attempt it only clears the
 lease, recording nothing.
+
+A `RECORDED` request is never dispatched over a row admitted under another
+resolution, as when a route's declaration has changed while the row is retained.
+Such a row holds no response and takes none, so the retry is `InProgress` while its
+lease is held and `OutcomeUnknown` after, however often it is retried, and `Expired`
+once the row has expired and the origin is too old for a first use. The row is left
+as it is, so a route declared `RERUN` again reclaims it.
 
 A retry that finds a `RECORDED` attempt's lease ended with no response first
 concludes the attempt, by one conditional write in the store, and only then is

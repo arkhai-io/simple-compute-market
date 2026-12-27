@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import logging
+import sqlite3
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, Protocol, TypeVar
@@ -13,7 +14,10 @@ from core_storefront.registry_publication import (
     publish_listing_to_registries,
     reopen_listing_in_registries,
 )
-from core_storefront.sqlite_client import SellerClosedListingError
+from core_storefront.sqlite_client import (
+    ListingWriteNotCommitted,
+    SellerClosedListingError,
+)
 
 from .capacity import CapacityBindingError, PublicationBinding
 
@@ -72,7 +76,11 @@ class PublicationRepository(Protocol):
         status: str,
         closed_by: str | None = None,
         reopened_by: str | None = None,
-    ) -> Any: ...
+    ) -> bool:
+        """Write the listing, answering ``False`` for a repeated close, which
+        changes nothing."""
+        ...
+
     async def load_publications(self, *, listing_id: str) -> list[dict[str, Any]]: ...
     async def load_listing(self, *, listing_id: str) -> dict[str, Any] | None: ...
     async def list_publication_divergence(
@@ -221,18 +229,29 @@ class PublicationRuntime(Generic[PayloadT]):
         storefront still says open is a state neither side can reconcile from.
         A registry that misses the close is recorded as failed and repaired by
         :meth:`converge`, which every publication pass runs.
+
+        A close the listing already holds is a repeat: the listing stays as
+        stored, and registries are sent only what their records say is missing
+        (:meth:`_repeat_close`). An ``sqlite3.OperationalError`` met before the
+        local close commits is raised as
+        :class:`~core_storefront.sqlite_client.ListingWriteNotCommitted`.
         """
         if closed_by not in _CLOSED_BY_VALUES:
             raise ValueError(
                 f"closed_by must be one of {sorted(_CLOSED_BY_VALUES)}, "
                 f"not {closed_by!r}"
             )
-        await self._require_persisted_binding(listing.listing_id, listing.binding)
-        await self._repository.update_listing(
+        try:
+            await self._require_persisted_binding(listing.listing_id, listing.binding)
+        except sqlite3.OperationalError as error:
+            raise ListingWriteNotCommitted(str(error)) from error
+        wrote = await self._repository.update_listing(
             listing_id=listing.listing_id,
             status="closed",
             closed_by=closed_by,
         )
+        if not wrote:
+            return await self._repeat_close(listing.listing_id, closed_by=closed_by)
         return await close_listing_in_registries(
             listing.listing_id,
             enabled=self._enabled,
@@ -241,6 +260,96 @@ class PublicationRuntime(Generic[PayloadT]):
             select_target_registries=self._registries_to_target,
             record_publications=self._record_closures,
         )
+
+    async def _repeat_close(
+        self, listing_id: str, *, closed_by: str
+    ) -> dict[str, Any]:
+        """Send a repeated close only where the configured records show it missing.
+
+        A registry whose record disagrees is sent the close, and those alone.
+        Where none disagrees, a seller's repeat probes each registry with no
+        record, since its record may have been lost, and a reconciliation repeat
+        sends nothing. With no record to go by, every registry is sent it.
+
+        A failure is recorded only over a record that was read. A registry
+        without one may never have held the listing, and a failed record there
+        would be resent by every publication pass without end; an unreadable
+        record may say the registry already took the close.
+
+        The answer is ``closed`` where any configured registry's record shows it
+        took the close, whatever the others answer now.
+        """
+        records = await self._configured_records(listing_id) if self._enabled else {}
+        unrecorded = [url for url in self._registry_urls if url not in records]
+        disagreeing = [
+            url for url, status in records.items() if status != "unpublished"
+        ]
+        if disagreeing:
+            targets = disagreeing
+        elif not records or closed_by == "seller":
+            targets = unrecorded
+        else:
+            targets = []
+
+        async def missing(_listing_id: str, _urls: list[str]) -> list[str]:
+            return targets
+
+        async def record(listing: str, results: list[dict[str, Any]]) -> None:
+            kept = []
+            for result in results:
+                if result.get("success") or result["registry_url"] in records:
+                    kept.append(result)
+                    continue
+                logger.warning(
+                    "[REGISTRY] repeated close of listing %s was not taken by %s: %s",
+                    listing,
+                    result["registry_url"],
+                    result.get("error"),
+                )
+            await self._record_closures(listing, kept)
+
+        answer: dict[str, Any] = {"status": "error", "listing_id": listing_id}
+        if targets or not self._enabled:
+            answer = await close_listing_in_registries(
+                listing_id,
+                enabled=self._enabled,
+                registry_client_factory=self._open_registry_client,
+                update_listing_request_factory=self._update_listing_request_factory,
+                select_target_registries=missing,
+                record_publications=record,
+            )
+        # Nothing is sent only where some record already shows the close taken.
+        if "unpublished" in records.values() and answer["status"] != "closed":
+            return {
+                "status": "closed",
+                "message": f"Order {listing_id} marked closed in registry",
+                "listing_id": listing_id,
+            }
+        return answer
+
+    async def _configured_records(self, listing_id: str) -> dict[str, str]:
+        """Each configured registry's recorded status for the listing.
+
+        A registry with no record is absent, and all are where the records
+        cannot be read. A record at a URL that is not configured can never be
+        repaired, so it is ignored.
+        """
+        try:
+            publications = await self._repository.load_publications(
+                listing_id=listing_id
+            )
+        except Exception as exc:
+            logger.warning(
+                "[PUBLICATIONS] Failed to read registry records for %s: %s",
+                listing_id,
+                exc,
+            )
+            return {}
+        return {
+            row["registry_url"]: row.get("status")
+            for row in publications
+            if row["registry_url"] in self._registry_urls
+        }
 
     async def reopen(
         self, candidate: PublicationCandidate[PayloadT], *, reopened_by: str

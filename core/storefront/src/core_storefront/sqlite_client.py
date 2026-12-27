@@ -176,6 +176,15 @@ class SellerClosedListingError(ValueError):
         self.listing_id = listing_id
 
 
+class ListingWriteNotCommitted(sqlite3.OperationalError):
+    """A close met an operational database error before its commit was issued.
+
+    The attempt that raised it wrote nothing, so its caller may answer that the
+    listing was not closed by it. An error from the commit itself is not this
+    one: whether the write took effect is then unknown.
+    """
+
+
 def _require_consistent_closure(status: str, closed_by: str | None) -> None:
     """Refuse a close without a reason and a reason without a close.
 
@@ -247,8 +256,14 @@ def write_listing_update(
     closed_by: str | None = None,
     reopened_by: str | None = None,
     rate_structure: Any = UNSET,
-) -> None:
+) -> bool:
     """Update the supplied listing columns inside the caller's transaction.
+
+    Answers ``False``, writing nothing, for a repeated close: ``closed`` asked
+    of a listing already closed for the reason the write would record, with no
+    column but ``updated_at`` supplied. That time dates a change, and there is
+    none, so the stored one stands. Every other call answers ``True``, one
+    naming a listing the database does not hold included.
 
     ``None`` on a column means "not supplied", except the capacity bounds and
     ``rate_structure``, which are written whenever passed: withdrawing a term
@@ -274,7 +289,10 @@ def write_listing_update(
                 f"reopened_by must be one of {sorted(LISTING_CLOSED_BY_VALUES)}, "
                 f"not {reopened_by!r}"
             )
-    if status in ("open", "closed") and _stored_closed_by(conn, listing_id) == "seller":
+    stored_closed_by = (
+        _stored_closed_by(conn, listing_id) if status in ("open", "closed") else None
+    )
+    if stored_closed_by == "seller":
         if status == "open" and reopened_by != "seller":
             raise SellerClosedListingError(listing_id)
         if status == "closed":
@@ -289,11 +307,6 @@ def write_listing_update(
         updates.append(f"{field}=?")
         values.append(_serialize_json(value) if serialize else value)
 
-    add("status", status)
-    if status is not None:
-        updates.append("closed_by=?")
-        values.append(closed_by)
-    add("updated_at", updated_at or store_timestamp())
     add("listing_resource", listing_resource, serialize=True)
     add("fulfillment_resource", fulfillment_resource, serialize=True)
     for name, value in (
@@ -316,10 +329,20 @@ def write_listing_update(
     if rate_structure is not UNSET:
         updates.append("rate_structure=?")
         values.append(None if rate_structure is None else _serialize_json(rate_structure))
+    # Only a closed listing records a reason, so a stored reason equal to the one
+    # to be written means the listing already holds this close.
+    if status == "closed" and stored_closed_by == closed_by and not updates:
+        return False
+    add("status", status)
+    if status is not None:
+        updates.append("closed_by=?")
+        values.append(closed_by)
+    add("updated_at", updated_at or store_timestamp())
     conn.execute(
         f"UPDATE listings SET {', '.join(updates)} WHERE listing_id=?",
         (*values, listing_id),
     )
+    return True
 
 
 def read_listing_binding(
@@ -884,8 +907,12 @@ class SQLiteClient:
         closed_by: str | None = None,
         reopened_by: str | None = None,
         rate_structure: Any = UNSET,
-    ) -> None:
-        """Update the supplied listing columns.
+    ) -> bool:
+        """Update the supplied listing columns, and answer whether it wrote.
+
+        ``False`` is a repeated close, which changes nothing. A close that meets
+        an ``sqlite3.OperationalError`` before its commit raises
+        :class:`ListingWriteNotCommitted`.
 
         A change to ``closed`` must name who closed the listing; any other
         status change clears the reason. Reopening a listing its seller closed
@@ -893,38 +920,50 @@ class SQLiteClient:
         ``seller``. See :func:`write_listing_update`.
         """
 
-        def _save() -> None:
-            conn = sqlite3.connect(self.db_path)
+        def _write(conn: sqlite3.Connection) -> bool:
+            conn.execute("BEGIN IMMEDIATE")
+            return write_listing_update(
+                conn,
+                listing_id=listing_id,
+                status=status,
+                updated_at=updated_at,
+                listing_resource=listing_resource,
+                fulfillment_resource=fulfillment_resource,
+                max_duration_seconds=max_duration_seconds,
+                available_until_utc=available_until_utc,
+                storefront_url=storefront_url,
+                seller_principal=seller_principal,
+                oracle_address=oracle_address,
+                accepted_escrows=accepted_escrows,
+                settlement_options=settlement_options,
+                publication_clauses=publication_clauses,
+                demands=demands,
+                closed_by=closed_by,
+                reopened_by=reopened_by,
+                rate_structure=rate_structure,
+            )
+
+        def _save() -> bool:
+            conn: sqlite3.Connection | None = None
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                write_listing_update(
-                    conn,
-                    listing_id=listing_id,
-                    status=status,
-                    updated_at=updated_at,
-                    listing_resource=listing_resource,
-                    fulfillment_resource=fulfillment_resource,
-                    max_duration_seconds=max_duration_seconds,
-                    available_until_utc=available_until_utc,
-                    storefront_url=storefront_url,
-                    seller_principal=seller_principal,
-                    oracle_address=oracle_address,
-                    accepted_escrows=accepted_escrows,
-                    settlement_options=settlement_options,
-                    publication_clauses=publication_clauses,
-                    demands=demands,
-                    closed_by=closed_by,
-                    reopened_by=reopened_by,
-                    rate_structure=rate_structure,
-                )
+                try:
+                    conn = sqlite3.connect(self.db_path)
+                    wrote = _write(conn)
+                except sqlite3.OperationalError as error:
+                    if status != "closed":
+                        raise
+                    raise ListingWriteNotCommitted(str(error)) from error
                 conn.commit()
+                return wrote
             except Exception:
-                conn.rollback()
+                if conn is not None:
+                    conn.rollback()
                 raise
             finally:
-                conn.close()
+                if conn is not None:
+                    conn.close()
 
-        await asyncio.to_thread(_save)
+        return await asyncio.to_thread(_save)
 
     async def load_listing(self, *, listing_id: str) -> dict[str, Any] | None:
         """Return a single order by listing_id, or None if not found.

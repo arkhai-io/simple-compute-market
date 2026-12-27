@@ -14,6 +14,7 @@ from market_storefront_kit import TradingPause
 
 if TYPE_CHECKING:
     from market_alkahest import AlkahestChainProbe
+    from market_capacity_publication.publication import RegistryClientFactory
     from market_core import MarketDomainContract
     from core_storefront.services.negotiation_service import NegotiationService
     from market_negotiation_runtime import NegotiationRuntime
@@ -54,6 +55,8 @@ resolved_alkahest_clients: dict[str, Any] = {}
 #: Each configured chain's last probe result; None while Alkahest is not enabled.
 resolved_alkahest_chain_probe: "AlkahestChainProbe | None" = None
 resolved_listing_service: "ListingService | None" = None
+#: How publication builds its registry client; None outside a lifespan.
+resolved_registry_client_factory: "RegistryClientFactory | None" = None
 #: The configured seed listing's progress; None without a ``[seed]`` table.
 resolved_listing_seed: "ListingSeed | None" = None
 resolved_negotiation_service: "NegotiationService | None" = None
@@ -84,6 +87,7 @@ def clear_lifespan_state(*, domain: "MarketDomainContract") -> None:
     global resolved_alkahest_chain_probe
     global resolved_listing_service
     global resolved_listing_seed
+    global resolved_registry_client_factory
     global resolved_negotiation_service
     global resolved_system_service
     global resolved_marketplace_signer
@@ -108,6 +112,7 @@ def clear_lifespan_state(*, domain: "MarketDomainContract") -> None:
     resolved_alkahest_chain_probe = None
     resolved_listing_service = None
     resolved_listing_seed = None
+    resolved_registry_client_factory = None
     resolved_negotiation_service = None
     resolved_system_service = None
     resolved_marketplace_signer = None

@@ -23,7 +23,7 @@ EXPECTED = {
     ("POST", "/api/v1/listings/{listing_id}/pause"): ("admin_pause_listing", {"admin"}, RECORDED, True),
     ("POST", "/api/v1/listings/{listing_id}/resume"): ("admin_resume_listing", {"admin"}, RECORDED, True),
     ("POST", "/api/v1/listings/publish-from-quota"): ("create_listing", {"seller"}, RECORDED, False),
-    ("POST", "/api/v1/listings/{listing_id}/close"): ("close_listing", {"seller"}, RERUN, True),
+    ("POST", "/api/v1/listings/{listing_id}/close"): ("close_listing", {"seller"}, RECORDED, True),
     ("POST", "/api/v1/negotiate/new"): ("negotiate_new", {"buyer"}, RECORDED, True),
     ("POST", "/api/v1/negotiate/{neg_id}"): ("negotiate_continue", {"buyer"}, RECORDED, True),
     ("GET", "/api/v1/listings/{listing_id}/negotiations"): ("admin_list_negotiations", {"admin"}, RERUN, True),

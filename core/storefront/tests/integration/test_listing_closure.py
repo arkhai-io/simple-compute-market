@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import base64
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
+import injected_time
 import pytest
+from injected_time import InjectedTime
 
 from market_core import DomainIdentity
 from market_identity import Identity, IdentityScheme
@@ -20,6 +23,7 @@ from core_storefront.domain_registry import (
     build_storefront_derivation_key,
 )
 from core_storefront.sqlite_client import (
+    ListingWriteNotCommitted,
     SellerClosedListingError,
     SQLiteClient,
     write_listing_update,
@@ -267,3 +271,154 @@ async def test_divergence_is_every_configured_record_disagreeing_with_local_stat
             "registry_url": "https://b.example",
         },
     ]
+
+
+#: 2026-11-16T09:30:00 UTC, and the same instant and a later one as stored.
+_FIRST_INSTANT = 1794821400
+_FIRST_STORED = "2026-11-16T09:30:00"
+_LATER_STORED = "2026-11-16T09:31:00"
+
+
+@pytest.fixture
+def source() -> Iterator[InjectedTime]:
+    before = injected_time.installed()
+    installed = InjectedTime(start=_FIRST_INSTANT)
+    injected_time.install(installed)
+    yield installed
+    injected_time.install(before)
+
+
+def _stored_row(client: SQLiteClient, listing_id: str = "listing-a") -> dict:
+    conn = sqlite3.connect(client.db_path)
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM listings WHERE listing_id = ?", (listing_id,)
+        ).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+async def _closed_at_the_first_instant(client, closed_by: str | None) -> dict:
+    await _persist(client)
+    if closed_by is not None:
+        assert await client.update_listing(
+            listing_id="listing-a", status="closed", closed_by=closed_by
+        )
+    return _stored_row(client)
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked", "recorded"),
+    [
+        (None, "seller", "seller"),
+        (None, "reconciliation", "reconciliation"),
+        ("reconciliation", "seller", "seller"),
+    ],
+)
+async def test_a_close_that_changes_the_reason_is_written(
+    source, client, stored, asked, recorded
+):
+    await _closed_at_the_first_instant(client, stored)
+    source.set(_FIRST_INSTANT + 60)
+
+    assert await client.update_listing(
+        listing_id="listing-a", status="closed", closed_by=asked
+    )
+
+    row = _stored_row(client)
+    assert (row["status"], row["closed_by"], row["updated_at"]) == (
+        "closed",
+        recorded,
+        _LATER_STORED,
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "asked"),
+    [
+        ("seller", "seller"),
+        ("seller", "reconciliation"),
+        ("reconciliation", "reconciliation"),
+    ],
+)
+@pytest.mark.parametrize("supplied_time", [None, "2030-01-01T00:00:00"])
+async def test_a_repeated_close_writes_nothing(
+    source, client, stored, asked, supplied_time
+):
+    before = await _closed_at_the_first_instant(client, stored)
+    assert before["updated_at"] == _FIRST_STORED
+    source.set(_FIRST_INSTANT + 60)
+
+    wrote = await client.update_listing(
+        listing_id="listing-a",
+        status="closed",
+        closed_by=asked,
+        updated_at=supplied_time,
+    )
+
+    assert wrote is False
+    assert _stored_row(client) == before
+
+
+async def test_a_repeated_close_with_another_column_is_written(source, client):
+    await _closed_at_the_first_instant(client, "seller")
+    source.set(_FIRST_INSTANT + 60)
+
+    assert await client.update_listing(
+        listing_id="listing-a",
+        status="closed",
+        closed_by="seller",
+        max_duration_seconds=60,
+    )
+
+    row = _stored_row(client)
+    assert (row["max_duration_seconds"], row["updated_at"]) == (60, _LATER_STORED)
+
+
+async def test_closing_a_listing_the_database_does_not_hold_is_not_a_repeat(client):
+    assert await client.update_listing(
+        listing_id="no-such-listing", status="closed", closed_by="seller"
+    )
+    assert await client.load_listing(listing_id="no-such-listing") is None
+
+
+async def test_a_close_locked_out_of_writing_is_not_committed(client):
+    """Waits out SQLite's own busy timeout behind another connection's write lock."""
+
+    await _persist(client)
+    before = _stored_row(client)
+    holder = sqlite3.connect(client.db_path, isolation_level=None)
+    try:
+        holder.execute("BEGIN IMMEDIATE")
+        with pytest.raises(ListingWriteNotCommitted):
+            await client.update_listing(
+                listing_id="listing-a", status="closed", closed_by="seller"
+            )
+    finally:
+        holder.close()
+
+    assert _stored_row(client) == before
+
+
+async def test_a_failed_commit_is_not_reported_as_uncommitted(client):
+    """Another connection's open read blocks the commit, not the write before it,
+    under the rollback journal."""
+
+    await _persist(client)
+    before = _stored_row(client)
+    holder = sqlite3.connect(client.db_path, isolation_level=None)
+    try:
+        assert holder.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        holder.execute("BEGIN")
+        holder.execute("SELECT listing_id FROM listings").fetchall()
+        with pytest.raises(sqlite3.OperationalError) as refused:
+            await client.update_listing(
+                listing_id="listing-a", status="closed", closed_by="seller"
+            )
+    finally:
+        holder.close()
+
+    assert not isinstance(refused.value, ListingWriteNotCommitted)
+    assert _stored_row(client) == before

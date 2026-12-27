@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from market_core.schemas import settlement_option_schema
@@ -29,6 +29,7 @@ from apicredits_storefront.listing_binding import (
     quota_pool,
 )
 from apicredits_storefront.services import capacity_client
+from apicredits_storefront.services.publication_service import close_order
 from apicredits_storefront.settlement_composition import SELLER_STAGES, alkahest_ready
 from apicredits_storefront.utils.config import (
     BASE_URL_OVERRIDE,
@@ -36,6 +37,9 @@ from apicredits_storefront.utils.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: A seller's close of one listing, named by ``listing_id``, answering its outcome.
+ListingClose = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 class SettlementMechanismUnreachable(Exception):
@@ -173,7 +177,9 @@ class ListingService:
         sqlite_client,
         seller_principal: Identity,
         settlement_composition,
+        close: ListingClose = close_order,
     ) -> None:
+        self._close = close
         self._db = sqlite_client
         self._seller_principal = seller_principal
         self._settlement_composition = settlement_composition
@@ -383,9 +389,7 @@ class ListingService:
         }
 
     async def close_listing(self, listing_id: str) -> dict[str, Any]:
-        from apicredits_storefront.services.publication_service import close_order
-
-        result = await close_order({"listing_id": listing_id})
+        result = await self._close({"listing_id": listing_id})
         return {
             "status": result.get("status", "closed"),
             "listing_id": listing_id,

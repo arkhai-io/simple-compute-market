@@ -511,10 +511,10 @@ wheels = [
 
 [[package]]
 name = "arkhai-request-replay"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "../../../.dist" }
 wheels = [
-    { path = "arkhai_request_replay-0.1.0-py3-none-any.whl" },
+    { path = "arkhai_request_replay-0.1.1-py3-none-any.whl" },
 ]
 
 [package.optional-dependencies]

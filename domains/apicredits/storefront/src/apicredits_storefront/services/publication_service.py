@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Collection
 from typing import Any
 
+from core_storefront.sqlite_client import ListingWriteNotCommitted
 from arkhai_apicredits.listings.reconciler import (
     CreditListingSource,
     reopenable_credit_listing_ids,
@@ -20,6 +22,7 @@ from market_capacity_publication import (
     RegistrySweep,
     backing_changed,
 )
+from market_capacity_publication.publication import RegistryClientFactory
 from market_identity import Identity
 from registry_client import ListingRequest, UpdateListingRequest
 
@@ -94,7 +97,9 @@ def build_publication_runtime(db: Any) -> PublicationRuntime[dict[str, Any]]:
         repository=db, hooks=ApiCreditPublicationHooks(db),
         enabled=settings.enable_registry_discovery,
         registry_urls=tuple(settings.registry.urls),
-        registry_client_factory=_make_registry_client,
+        registry_client_factory=(
+            container.resolved_registry_client_factory or _make_registry_client
+        ),
         listing_request_factory=ListingRequest,
         update_listing_request_factory=UpdateListingRequest,
         storefront_url=BASE_URL_OVERRIDE,
@@ -118,7 +123,10 @@ async def close_order(parameters: dict[str, Any] | None = None) -> dict[str, Any
     if not isinstance(listing_id, str) or not listing_id.strip():
         return {"status": "error", "message": "Missing listing_id for close_listing"}
     db = get_sqlite_client()
-    binding = await ApiCreditPublicationHooks(db).binding_for_listing(listing_id)
+    try:
+        binding = await ApiCreditPublicationHooks(db).binding_for_listing(listing_id)
+    except sqlite3.OperationalError as error:
+        raise ListingWriteNotCommitted(str(error)) from error
     if binding is None:
         raise CapacityBindingError("API-credit listing has no durable capacity binding")
     return await build_publication_runtime(db).close(

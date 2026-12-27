@@ -26,7 +26,11 @@ from market_alkahest import (
     ProbedChain,
     json_rpc_call,
 )
-from apicredits_storefront.services.publication_service import _make_registry_client
+from apicredits_storefront.services.publication_service import (
+    _make_registry_client,
+    close_order,
+)
+from market_capacity_publication.publication import RegistryClientFactory
 from market_core import MarketDomainContract
 from market_settlement_runtime import SettlementJobCoordinator
 import injected_time
@@ -61,7 +65,7 @@ from apicredits_storefront.negotiation_runtime import (
 from apicredits_storefront.services.fulfillment_service import (
     build_api_credit_failure_policy,
 )
-from apicredits_storefront.services.listing_service import ListingService
+from apicredits_storefront.services.listing_service import ListingClose, ListingService
 from apicredits_storefront.services.system_service import SystemService
 from apicredits_storefront.lifecycle_steps import (
     api_credit_loop_controller,
@@ -117,15 +121,20 @@ AlkahestClientConstructor = Callable[
 
 @dataclass(frozen=True, slots=True)
 class ApiCreditCompositionSeams:
-    """What the composition root reaches its Alkahest chains through.
+    """The collaborators the composition root reaches past the storefront through,
+    and the close its seller route calls.
 
-    The defaults are production's: the SDK's per-chain client construction and
-    JSON-RPC over each chain's ``rpc_url``. A test of the root's wiring supplies
-    compatible objects instead of patching the module.
+    The defaults are production's: the SDK's per-chain client construction,
+    JSON-RPC over each chain's ``rpc_url``, the signing client of the configured
+    registries that publication sends through, and the publication lifecycle's
+    seller close. A test of the root's wiring supplies compatible objects
+    instead of patching the module.
     """
 
     alkahest_client_constructor: AlkahestClientConstructor = alkahest_client_constructor
     alkahest_json_rpc: JsonRpcCall = json_rpc_call
+    registry_client_factory: RegistryClientFactory = _make_registry_client
+    listing_close: ListingClose = close_order
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +155,7 @@ class ApiCreditsStorefrontServices:
     private_result_repository: Any
     failure_policy: Any
     listing_service: Any
+    registry_client_factory: RegistryClientFactory
     negotiation_runtime: Any
     negotiation_service: Any
     system_service: Any
@@ -302,7 +312,9 @@ def _build_api_credit_services(
             sqlite_client=sqlite_client,
             seller_principal=marketplace_signer.identity,
             settlement_composition=settlement_composition,
+            close=seams.listing_close,
         ),
+        registry_client_factory=seams.registry_client_factory,
         negotiation_runtime=negotiation_runtime,
         negotiation_service=NegotiationService(
             sqlite_client=sqlite_client,
@@ -334,6 +346,7 @@ async def _start_api_credit_services(
     _container.resolved_marketplace_signer = services.marketplace_signer
     _container.resolved_failure_policy = services.failure_policy
     _container.resolved_listing_service = services.listing_service
+    _container.resolved_registry_client_factory = services.registry_client_factory
     # The seed is created by its loop step, never here: a mechanism it uses
     # may not have been reached yet.
     _container.resolved_listing_seed = configured_listing_seed(

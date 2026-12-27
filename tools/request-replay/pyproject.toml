@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-request-replay"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 description = "Replay refusal, exact-retry resolution and in-flight leasing over an opaque request key, with durable stores"
 readme = "README.md"
