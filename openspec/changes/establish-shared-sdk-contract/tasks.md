@@ -291,7 +291,7 @@ Files:
 - in `scripts/`, `sdk_coverage.py`, and in `scripts/tests/`, `test_sdk_coverage.py`;
 - the root `Makefile`'s `check-sdk-coverage` target, run by `check-sdk-contract`.
 
-- [ ] 3.1 Write `coverage.json` (D6). It has one row per method and path of each
+- [x] 3.1 Write `coverage.json` (D6). It has one row per method and path of each
   application that serves HTTP in the runtime service map: the registry, the VM,
   bare-metal and API-credit storefronts, the compute provisioning service, and any
   other HTTP application found there. Each row names:
@@ -305,13 +305,38 @@ Files:
   Only an internal route is `excluded`. The four discovery reads are `supported` for
   Python, and every other public route is `pending`. Verify: 3.3's check passes over
   it.
-- [ ] 3.2 Write the route enumeration in `sdk_coverage.py` (D6, "against the
+
+  Done: 344 rows over six applications: 4 `supported`, 297 `pending`, 43 `excluded`. The
+  sixth application is the API-credit service. `sdk/contracts/README.md`, a file the plan
+  does not name, defines the fields. Three readings of the task are recorded there:
+  - internal means a documentation page, or a route mounted only by a configuration for
+    tests and local stacks, injected time or the provisioning service's mock profile. Admin,
+    health and service-to-service routes are public, so `pending`;
+  - `consumers` are the caller roles a route admits, or `admin` or `anyone` where it
+    admits none, not a survey of who calls it. The check cannot tell those two apart;
+  - `signed_operations` is a list, since a pool-override read serves two.
+
+  The lane doubles and the API-credit sample application are not deployed market
+  services, and have no rows.
+- [x] 3.2 Write the route enumeration in `sdk_coverage.py` (D6, "against the
   server inventory"). For each application it lists the mounted methods and paths in
   each optional configuration, building the application in its own project
   environment as that project's integration tests build it. The registry is built with
   RFQs enabled and disabled. Verify: an external-process test of the registry with
   RFQs off lists no RFQ route, and with them on lists them.
-- [ ] 3.3 Write the check (D6, "Fail on unclassified additions"). It fails, naming the
+
+  Done: each application is imported in its own project environment, refreshed first, from
+  an empty directory and an empty user configuration, and its routes are read from the
+  application. The registry with RFQs on refuses to start without a custody keyset, so the
+  script makes a fresh one. The API-credit service signs nothing without its site
+  configuration, so its operations are read from its route contracts, not its admission.
+
+  The external-process test covers the registry alone, and finds no route under `/rfqs`
+  with RFQs off. The operator's two routes under `/admin/rfqs` are mounted either way.
+  The test is skipped where `make dist` has not built the wheels, and
+  `make check-sdk-coverage` runs it with the skip refused. The other applications are read
+  only by the check itself.
+- [x] 3.3 Write the check (D6, "Fail on unclassified additions"). It fails, naming the
   application, method and path, on:
   - a mounted route without a row;
   - a row naming no mounted route;
@@ -323,9 +348,16 @@ Files:
   Verify: unit tests over injected route listings, one per refusal. They include an
   optional route mounted only under one configuration and missing from the inventory,
   which fails until its row records its status for each binding.
-- [ ] 3.4 Add `make check-sdk-coverage` to `check-sdk-contract`. Verify: `make
+
+  Done. The check also refuses, each with a unit test, a route with two rows, a row that
+  misstates its route's configuration, operations or caller roles, a malformed row, and a
+  `supported` row no contract describes.
+- [x] 3.4 Add `make check-sdk-coverage` to `check-sdk-contract`. Verify: `make
   check-sdk-coverage` passes over the committed inventory and the real applications.
-- [ ] 3.5 Verification. Tooling unit tests, one external-process enumeration, and a
+
+  Done: `make check-sdk-coverage` passes over the committed inventory and the real
+  applications, and `check-sdk-contract` runs it.
+- [x] 3.5 Verification. Tooling unit tests, one external-process enumeration, and a
   compliance check:
   - `make test-release-tooling`, its `TESTS` naming `test_sdk_coverage.py`, passes;
   - `make check-sdk-contract` passes;
@@ -333,6 +365,17 @@ Files:
 
   End-to-end: none exercises the inventory, and none is owed. It reads the
   applications in process.
+
+  Done: `test_sdk_coverage.py` (26 unit tests and the external-process test),
+  `make check-sdk-contract` and `change-workflow run pre-commit` pass. End-to-end: none,
+  confirmed. Owed by validation: nothing.
+
+  Handoff:
+  - `make check-sdk-coverage`, and so `make check-sdk-contract`, needs the wheels
+    `make dist` builds and `uv`; a CI job running it must build them first.
+  - An application added to the runtime service map, or an optional configuration added to
+    one, needs an entry in `APPLICATIONS` in `scripts/sdk_coverage.py`; no check finds one
+    that is missing.
 
 ## 4. The pinned generator and reproducible bindings
 
