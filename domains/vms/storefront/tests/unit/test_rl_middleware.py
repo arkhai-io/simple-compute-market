@@ -2,8 +2,9 @@
 
 Covers the end-to-end path that production runs:
 
-  1. ``torch_arkhai_strategy`` imports cleanly and self-registers under
-     the name ``"rl"`` (chain lookup by name).
+  1. ``register_rl_middleware`` builds the strategy from the settings it is
+     given and registers it under ``"rl"`` and its escrow-kind aliases
+     (chain lookup by name).
   2. ``ArkhaiInferencePolicy`` — the inline replacement for
      ``pufferlib.models.Default`` — is state-dict self-consistent:
      a save/load round-trip preserves outputs bit-for-bit.
@@ -19,12 +20,22 @@ plain torch.
 """
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 torch = pytest.importorskip("torch")
 
-import arkhai_vms_negotiation.rl.torch_arkhai_strategy as strat_mod
+from arkhai_vms_negotiation import storefront_round
 from arkhai_vms_negotiation.rl import arkhai_common
+from arkhai_vms_negotiation.rl.settings import (
+    DEFAULT_BUYER_MODEL_PATH,
+    DEFAULT_SELLER_MODEL_PATH,
+    RlPolicySettings,
+)
+from arkhai_vms_negotiation.rl.torch_arkhai_strategy import register_rl_middleware
+from market_policy import negotiation_middleware
 from market_policy.negotiation_middleware import (
     NegotiationContext,
     NegotiationDecision,
@@ -66,47 +77,41 @@ def _round0(direction: str, our_amount: float, their_amount: int) -> tuple[list,
     return history, context
 
 
-class _StubModel(torch.nn.Module):
-    """Deterministic stand-in for the trained pufferlib policy.
+def _checkpoint(directory: Path, price_idx: int, *, node_types: int = 5) -> Path:
+    """Write a checkpoint that chooses ``price_idx`` whatever it observes.
 
-    Returns dummy logits; the middleware passes them through
-    ``extract_actions_from_logits`` which the fixture monkeypatches
-    to return whatever ``price_idx`` the test wants. The model itself
-    isn't consulted for the index — only the multiplier branch the
-    index selects.
-    """
-
-    def forward(self, obs):
-        batch = obs.shape[0]
-        return (torch.zeros(batch, 9), torch.zeros(batch, 2)), torch.zeros(batch, 1)
-
-
-@pytest.fixture
-def stub_strategy(monkeypatch):
-    """Replace the singleton's models with deterministic stubs and
-    expose a ``set_price_idx`` knob to control which ``_MULTIPLIERS``
-    entry is used per test case.
+    Its weights are zero, so the decoder's bias alone picks the action:
 
     _MULTIPLIERS = [-0.20, -0.15, -0.10, -0.05, 0.00, +0.05, +0.10, +0.15, +0.20]
                        0      1      2      3     4     5      6      7      8
     """
-    strat_mod._singleton = None
-    s = strat_mod._get_singleton()
-    s._models = {"maximize": _StubModel(), "minimize": _StubModel()}
+    model = arkhai_common.create_model(arkhai_common.obs_dim(node_types))
+    state = {name: torch.zeros_like(value) for name, value in model.state_dict().items()}
+    state["decoder.bias"][price_idx] = 1.0
+    path = directory / f"price-{price_idx}-slots-{node_types}.pt"
+    torch.save(state, path)
+    return path
 
-    holder = {"price_idx": 5}
 
-    def _fake_extract(output):
-        return holder["price_idx"], 0  # (price_idx, sell_flag)
+@pytest.fixture(autouse=True)
+def _registry(monkeypatch):
+    """Leave the process's registered middlewares as each test found them."""
+    monkeypatch.setattr(
+        negotiation_middleware, "_REGISTRY", dict(negotiation_middleware._REGISTRY)
+    )
 
-    monkeypatch.setattr(arkhai_common, "extract_actions_from_logits", _fake_extract)
 
-    def set_price_idx(idx: int) -> None:
-        holder["price_idx"] = idx
+@pytest.fixture
+def choose_price(tmp_path):
+    """Register the policy running a checkpoint that always picks one index."""
 
-    s.set_price_idx = set_price_idx  # type: ignore[attr-defined]
-    yield s
-    strat_mod._singleton = None
+    def choose(price_idx: int) -> None:
+        path = _checkpoint(tmp_path, price_idx)
+        register_rl_middleware(
+            RlPolicySettings(seller_model_path=path, buyer_model_path=path)
+        )
+
+    return choose
 
 
 # ---------------------------------------------------------------------------
@@ -114,19 +119,77 @@ def stub_strategy(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-class TestMiddlewareRegistration:
-    def test_rl_middleware_registers_under_name_rl(self):
-        """``torch_arkhai_strategy`` self-registers at import time so
-        ``load_negotiation_chain(["rl"])`` resolves it without ceremony."""
-        chain = load_negotiation_chain(["rl"])
-        assert len(chain) == 1
-        assert getattr(chain[0], "__name__", "") == "rl_middleware"
+def _decide(name: str = "rl", direction: str = "maximize") -> NegotiationDecision:
+    history, context = _round0(direction, our_amount=10_000, their_amount=9500)
+    return run_negotiation_chain(load_negotiation_chain([name]), history, context)
 
-    @pytest.mark.parametrize("name", ["erc20_rl", "native_token_rl", "erc1155_rl"])
-    def test_rl_middleware_registers_escrow_family_aliases(self, name):
-        chain = load_negotiation_chain([name])
-        assert len(chain) == 1
-        assert chain[0] is strat_mod.rl_middleware
+
+class TestMiddlewareRegistration:
+    @pytest.mark.parametrize("name", ["rl", "erc20_rl", "native_token_rl", "erc1155_rl"])
+    def test_the_policy_registers_under_its_name_and_escrow_kind_aliases(self, name):
+        registered = register_rl_middleware(RlPolicySettings())
+        assert load_negotiation_chain([name]) == [registered]
+
+    @pytest.mark.parametrize(
+        ("direction", "setting"),
+        [("maximize", "seller_model_path"), ("minimize", "buyer_model_path")],
+    )
+    def test_each_direction_runs_the_checkpoint_its_setting_names(
+        self, tmp_path, direction, setting
+    ):
+        """The other direction's checkpoint is missing, so a decision shows the
+        named one was read."""
+        paths = {
+            "seller_model_path": tmp_path / "missing.pt",
+            "buyer_model_path": tmp_path / "missing.pt",
+            setting: _checkpoint(tmp_path, 4),
+        }
+        register_rl_middleware(RlPolicySettings(**paths))
+        assert _decide(direction=direction).reason != "rl_model_unavailable"
+        other = "minimize" if direction == "maximize" else "maximize"
+        assert _decide(direction=other).reason == "rl_model_unavailable"
+
+    def test_the_node_type_count_is_the_settings(self, tmp_path):
+        """A checkpoint trained with three slots runs only when the count says so."""
+        path = _checkpoint(tmp_path, 5, node_types=3)
+        register_rl_middleware(RlPolicySettings(node_types=3, seller_model_path=path))
+        assert _decide().proposal["fields"]["amount"] == "10500"
+        register_rl_middleware(RlPolicySettings(seller_model_path=path))
+        assert _decide().reason == "rl_model_unavailable"
+
+    def test_a_checkpoint_is_read_once_and_a_missing_one_looked_for_again(self, tmp_path):
+        """Every round registers the policy anew, so neither depends on the
+        strategy that first asked for the checkpoint."""
+        path = tmp_path / "price-5-slots-5.pt"
+        settings = RlPolicySettings(seller_model_path=path)
+        register_rl_middleware(settings)
+        assert _decide().reason == "rl_model_unavailable"
+        assert _checkpoint(tmp_path, 5) == path
+        register_rl_middleware(settings)
+        assert _decide().proposal["fields"]["amount"] == "10500"
+        path.unlink()
+        register_rl_middleware(settings)
+        assert _decide().proposal["fields"]["amount"] == "10500"
+
+    @pytest.mark.parametrize("path", [DEFAULT_SELLER_MODEL_PATH, DEFAULT_BUYER_MODEL_PATH])
+    def test_the_packaged_checkpoints_load_at_the_default_count(self, path):
+        observation = arkhai_common.obs_dim(RlPolicySettings().node_types)
+        assert arkhai_common.load_state_dict(path, observation) is not None
+
+    @pytest.mark.parametrize(
+        "policies", [["rl"], {"erc20": "erc20_rl"}], ids=["ordered list", "by escrow kind"]
+    )
+    def test_the_storefront_chain_registers_the_policy_with_the_settings_it_is_given(
+        self, tmp_path, policies
+    ):
+        """Both forms of `[negotiation] policies` reach the registration."""
+        storefront_round._load_storefront_chain(
+            negotiation_config=SimpleNamespace(policies=policies, policy_mode=""),
+            extra_policy_paths=[],
+            rl_settings=RlPolicySettings(seller_model_path=_checkpoint(tmp_path, 7)),
+        )
+        # Index 7 is +15%, which only the checkpoint the settings name chooses.
+        assert _decide().proposal["fields"]["amount"] == "11500"
 
 
 # ---------------------------------------------------------------------------
@@ -215,12 +278,12 @@ class TestSellerDecisions:
     """Seller (``direction='maximize'``): accept high peer offers,
     counter mid-range, exit on lowball."""
 
-    def test_counters_with_proposed_amount_echoing_peer_skeleton(self, stub_strategy):
+    def test_counters_with_proposed_amount_echoing_peer_skeleton(self, choose_price):
         """Peer below proposed but above reasonable → counter at
         ``our_reference * (1 + multiplier)``. The returned proposal
         copies every pinned field from the peer's skeleton and only
         overrides ``fields["amount"]``."""
-        stub_strategy.set_price_idx(5)  # +5% → proposed = 10500
+        choose_price(5)  # +5% → proposed = 10500
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=9500)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
@@ -234,9 +297,9 @@ class TestSellerDecisions:
         assert decision.proposal["fields"]["token"] == _PEER_SKELETON["fields"]["token"]
         assert decision.proposal["expiration_unix"] == _PEER_SKELETON["expiration_unix"]
 
-    def test_accepts_when_peer_within_convergence_of_proposed(self, stub_strategy):
+    def test_accepts_when_peer_within_convergence_of_proposed(self, choose_price):
         """``their >= proposed * (1 - conv)`` → accept at the peer's amount."""
-        stub_strategy.set_price_idx(5)  # +5% → proposed = 10500
+        choose_price(5)  # +5% → proposed = 10500
         # 10395 = 10500 * (1 - 0.01) — the convergence threshold
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=10400)
         chain = load_negotiation_chain(["rl"])
@@ -246,10 +309,10 @@ class TestSellerDecisions:
         assert decision.reason == "convergence"
         assert decision.proposal["fields"]["amount"] == "10400"
 
-    def test_exits_when_peer_below_reasonable_threshold(self, stub_strategy):
+    def test_exits_when_peer_below_reasonable_threshold(self, choose_price):
         """``their < our / reasonable`` → exit price_unreasonable.
         reasonable=1.5 → floor = 10000 / 1.5 ≈ 6667."""
-        stub_strategy.set_price_idx(4)  # 0% multiplier
+        choose_price(4)  # 0% multiplier
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=1_000)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
@@ -268,9 +331,9 @@ class TestBuyerDecisions:
     """Buyer (``direction='minimize'``): accept low peer offers,
     counter clamped at our ceiling, exit on ask-too-high."""
 
-    def test_accepts_when_peer_below_proposed_within_convergence(self, stub_strategy):
+    def test_accepts_when_peer_below_proposed_within_convergence(self, choose_price):
         """``their <= proposed * (1 + conv)`` → accept at the peer's amount."""
-        stub_strategy.set_price_idx(5)  # +5% → proposed = 10500
+        choose_price(5)  # +5% → proposed = 10500
         history, ctx = _round0("minimize", our_amount=10_000, their_amount=9500)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
@@ -279,7 +342,7 @@ class TestBuyerDecisions:
         assert decision.reason == "convergence"
         assert decision.proposal["fields"]["amount"] == "9500"
 
-    def test_counter_clamped_at_our_reference_ceiling(self, stub_strategy):
+    def test_counter_clamped_at_our_reference_ceiling(self, choose_price):
         """When the model's proposed amount exceeds our ceiling, the
         counter is clamped to ``our_reference_amount`` — the buyer
         never bids above its own ceiling.
@@ -289,7 +352,7 @@ class TestBuyerDecisions:
         15000), so the flow reaches the clamp branch instead of
         accepting on convergence.
         """
-        stub_strategy.set_price_idx(8)  # +20% → proposed = 12000, above ceiling 10000
+        choose_price(8)  # +20% → proposed = 12000, above ceiling 10000
         history, ctx = _round0("minimize", our_amount=10_000, their_amount=13_000)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
@@ -297,10 +360,10 @@ class TestBuyerDecisions:
         assert decision.action == "counter"
         assert decision.proposal["fields"]["amount"] == "10000"
 
-    def test_exits_when_peer_above_reasonable_threshold(self, stub_strategy):
+    def test_exits_when_peer_above_reasonable_threshold(self, choose_price):
         """``their > our * reasonable`` → exit price_unreasonable.
         reasonable=1.5 → ceiling = 10000 * 1.5 = 15000."""
-        stub_strategy.set_price_idx(4)  # 0%
+        choose_price(4)  # 0%
         history, ctx = _round0("minimize", our_amount=10_000, their_amount=20_000)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
@@ -315,20 +378,22 @@ class TestBuyerDecisions:
 
 
 class TestEdgeCases:
-    def test_open_counter_with_no_peer(self, stub_strategy):
+    def test_open_counter_with_no_peer(self, choose_price):
         """First counter with no peer proposal yet — opens at
         ``our_reference_amount`` with a minimal proposal dict
         (no skeleton to echo)."""
+        choose_price(5)
         chain = load_negotiation_chain(["rl"])
         ctx = NegotiationContext(direction="maximize", our_reference_amount=10_000.0)
         decision = run_negotiation_chain(chain, [], ctx)
 
         assert decision.action == "counter"
-        assert decision.proposal == {"fields": {"amount": 10_000}}
+        assert decision.proposal == {"fields": {"amount": "10000"}}
 
-    def test_max_rounds_exit(self, stub_strategy):
+    def test_max_rounds_exit(self, choose_price):
         """After ``max_rounds`` of our counters, the chain exits before
         consulting the model."""
+        choose_price(5)
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=9500)
         # Inject prior "us" counter rounds
         us = _peer_proposal(10_500)
@@ -342,8 +407,9 @@ class TestEdgeCases:
         assert decision.action == "exit"
         assert decision.reason == "max_rounds"
 
-    def test_stale_negotiation_exit(self, stub_strategy):
+    def test_stale_negotiation_exit(self, choose_price):
         """Our last two counters identical → exit ``stale_negotiation``."""
+        choose_price(5)
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=9500)
         us = _peer_proposal(10_500)
         history.extend([
@@ -356,18 +422,14 @@ class TestEdgeCases:
         assert decision.action == "exit"
         assert decision.reason == "stale_negotiation"
 
-    def test_exits_when_model_unavailable(self, stub_strategy):
-        """No model loaded for the direction → ``rl_model_unavailable``.
-
-        Set the cached entry to ``None`` (rather than purging the
-        dict) so the strategy's ``_get_model`` short-circuits on the
-        ``direction in self._models`` lookup without trying to read
-        the real ``.pt`` file from disk.
-        """
-        stub_strategy._models = {"maximize": None}
+    def test_exits_when_model_unavailable(self, tmp_path, caplog):
+        """A path naming no file logs it and ends the negotiation."""
+        missing = tmp_path / "missing.pt"
+        register_rl_middleware(RlPolicySettings(seller_model_path=missing))
         history, ctx = _round0("maximize", our_amount=10_000, their_amount=9500)
         chain = load_negotiation_chain(["rl"])
         decision = run_negotiation_chain(chain, history, ctx)
 
         assert decision.action == "exit"
         assert decision.reason == "rl_model_unavailable"
+        assert f"Model checkpoint not found at {missing}" in caplog.text

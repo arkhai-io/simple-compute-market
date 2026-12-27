@@ -220,9 +220,20 @@ repository. The supported release is the one CI pins
 ([`chart-render-tests.md`, "The supported Helm"](../guidance/repository/chart-render-tests.md#the-supported-helm));
 the render log records whichever version actually ran.
 
-Policy training/RL dependencies are not part of the standard local validation:
-no suite exercises training or RL, and its validation is documented here once
-runnable tests exist.
+The RL policy's inference needs `torch`, which the default environments do not
+install, so the standard local validation and CI skip its tests. To run them, install
+the `rl` extra in an environment of its own, in each project:
+
+```bash
+cd domains/vms/storefront
+UV_PROJECT_ENVIRONMENT=$(mktemp -d) uv run --extra rl --find-links ../../../.dist \
+  pytest tests/unit/test_rl_middleware.py
+cd ../buyer
+UV_PROJECT_ENVIRONMENT=$(mktemp -d) uv run --extra rl --find-links ../../../.dist \
+  pytest tests/test_buyer_client.py
+```
+
+No test exercises training.
 
 ## 6. Known Exclusions For Local Mock Validation
 
@@ -242,8 +253,8 @@ These are not covered by the standard local run above:
   release and is separate from the local compose stack.
 - `domains/vms/provisioning/iac make validate-acceptance`: requires a real KVM host
   and `KVM_HOST` set to an inventory alias.
-- Policy training/RL behavior: no current standard local test command covers
-  the training stack or trained model inference.
+- Policy training: no test covers the training stack. The RL policy's inference tests
+  need the `rl` extra, as section 5 says.
 - Production/non-mock provisioning: the local mock path runs the provisioning
   services' mock profile, which the development overlays select unless
   `PROVISIONING_MODE=real` is in the environment; real Ansible/KVM coverage

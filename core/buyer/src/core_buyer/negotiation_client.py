@@ -76,9 +76,9 @@ _RL_POLICY_NAMES = {"rl", "erc20_rl", "native_token_rl", "erc1155_rl"}
 DEFAULT_CHAIN_GUARDS: tuple[str, ...] = ("buyer_escrow_shape_guard",)
 
 #: Hook a domain package installs (at import, like the storefront's
-#: accepted-escrows synthesizer) so the chain loader can trigger
-#: self-registration of optional middlewares the core cannot import —
-#: today the VM plugin's torch RL strategy. Best-effort by contract.
+#: accepted-escrows synthesizer) so the chain loader can have it register
+#: middlewares the core cannot import: the VM plugin's torch RL strategy.
+#: Best-effort by contract.
 _RL_MIDDLEWARE_REGISTRAR: Callable[[], None] | None = None
 
 
@@ -88,11 +88,10 @@ def set_rl_middleware_registrar(fn: Callable[[], None] | None) -> None:
 
 
 def _maybe_register_rl_middleware() -> None:
-    """Trigger self-registration of the RL middleware, if a domain
-    package installed a registrar. Best-effort — if the strategy's
-    dependencies aren't installed, the middleware stays unregistered and
-    the chain loader's KeyError names it and the entry-point group that
-    would provide it."""
+    """Have the domain package register the RL middleware, if one installed a
+    registrar. Best-effort: with no registrar, or one that fails, the
+    middleware stays unregistered and the chain loader's KeyError names it and
+    the entry-point group that would provide it."""
     if _RL_MIDDLEWARE_REGISTRAR is None:
         return
     try:

@@ -484,6 +484,16 @@ def test_the_renamed_servicing_interval_is_refused_in_any_spelling() -> None:
     assert config["settlement_servicing_interval_seconds"] == 30
 
 
+def test_the_renamed_seller_checkpoint_is_refused_in_any_spelling() -> None:
+    """The storefront refuses to start on the checkpoint's old key; the schema
+    refuses it first, and its replacement passes through."""
+    for key in ("seller_model_path", "Seller_Model_Path"):
+        _refused(_render(agent=_with_config(negotiation={key: "/models/seller.pt"})), key)
+    rl = {"seller_model_path": "/models/seller.pt"}
+    config = _config(_ok(_render(agent=_with_config(negotiation={"rl": rl}))))
+    assert config["negotiation"]["rl"] == rl
+
+
 def test_the_removed_registry_switch_is_refused_in_any_spelling() -> None:
     """The storefront refuses to start on the switch it no longer honours,
     whatever its value; the schema refuses it first."""

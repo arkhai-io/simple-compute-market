@@ -393,8 +393,9 @@ dispute credential binds a token to an authority, so the entry is incomplete
 without its token and belongs in the overlay entire. `api_key_env` stays a field
 of the shared payments model, the form a buyer's provider reads, so the storefront
 generators refuse it rather than the model. Untyped sections such as
-`provisioning`, `negotiation`, and `pricing` pass through unchecked, and a
-misspelled key there is ignored by the storefront. A chart passing a service's
+`provisioning`, `negotiation`, and `pricing` pass through unchecked but for their
+retired keys, and a misspelled key there is ignored by the storefront, except in
+`[negotiation.rl]`, where it refuses startup. A chart passing a service's
 configuration through otherwise carries no schema of it, as the provisioning chart
 carries none; the storefront charts' generated definitions stand in for refusals the
 storefront's loader does not yet make, and moving those refusals into the loader is
@@ -407,7 +408,10 @@ catalogue, `market_storefront.retired_settings`: the generated definition refuse
 it in any spelling, `market-storefront config set` refuses to write it, naming what
 replaces it, and startup refuses a renamed or removed key under its own heading,
 "the storefront states retired settings". The catalogue holds the renamed
-`claims_sweep_interval` (state `settlement_servicing_interval_seconds`); the removed
+`claims_sweep_interval` (state `settlement_servicing_interval_seconds`) and
+`negotiation.seller_model_path` (state `negotiation.rl.seller_model_path`), refused
+rather than ignored so an operator who chose a checkpoint does not silently run the
+packaged one; the removed
 `enable_registry_discovery`, refused whatever its value, so an operator who had
 turned publication off is not silently switched on, since VM always publishes to
 every `[registry].urls` entry; the removed `[provisioning.identity]`, since every

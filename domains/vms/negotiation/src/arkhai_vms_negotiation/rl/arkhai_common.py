@@ -2,7 +2,7 @@
 
 Observation layout, model creation, checkpoint loading, and action extraction
 are identical for both sides. Role-specific logic (accept/counter/reject
-thresholds, model path, env var) lives in the role-specific modules.
+thresholds, which checkpoint) lives in ``torch_arkhai_strategy``.
 
 Inference here does **not** depend on pufferlib. The trained checkpoints
 were produced by ``pufferlib.models.Default(env_stub, hidden_size=128)``
@@ -18,11 +18,8 @@ from __future__ import annotations
 
 import importlib
 import logging
-import os
 from pathlib import Path
 from typing import Any, Optional
-
-from arkhai_vms_listings.models import GPUModel
 
 try:  # Torch is optional at runtime; fail gracefully if unavailable.
     torch: Any = importlib.import_module("torch")
@@ -78,96 +75,8 @@ def _build_inference_policy(obs_dim_val: int) -> Optional[Any]:
 
 
 # ---------------------------------------------------------------------------
-# Config parsing helpers
+# Observation layout
 # ---------------------------------------------------------------------------
-
-def parse_node_types() -> int:
-    try:
-        return max(1, int(os.getenv("ARKHAI_NODE_TYPES", "5")))
-    except ValueError:
-        return 5
-
-
-def parse_job_nodes(node_types: int) -> list[float]:
-    raw = os.getenv("ARKHAI_JOB_GPU_NODES", "")
-    if not raw.strip():
-        values: list[float] = []
-        for slot in range(node_types):
-            slot_raw = os.getenv(f"ARKHAI_JOB_GPU_{slot}_NODES", "").strip()
-            if not slot_raw:
-                values.append(10.0)
-                continue
-            try:
-                values.append(float(slot_raw))
-            except ValueError:
-                logger.warning(
-                    "[ARKHAI COMMON] Invalid ARKHAI_JOB_GPU_%s_NODES value '%s'; using default",
-                    slot,
-                    slot_raw,
-                )
-                values.append(10.0)
-        return values
-    values = []
-    for item in raw.split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            values.append(float(item))
-        except ValueError:
-            logger.warning(
-                "[ARKHAI COMMON] Invalid ARKHAI_JOB_GPU_NODES value '%s'; using defaults",
-                raw,
-            )
-            return [10.0] * node_types
-    if not values:
-        return [10.0] * node_types
-    if len(values) < node_types:
-        values.extend([values[-1]] * (node_types - len(values)))
-    return values[:node_types]
-
-
-def parse_gpu_slot_map(node_types: int) -> dict[str, int]:
-    mapping: dict[str, int] = {
-        GPUModel.H200.value: 0,
-        GPUModel.TESLA_V100.value: 1,
-        GPUModel.RTX_5080.value: 2,
-        GPUModel.RTX_A5000.value: 3,
-        GPUModel.RTX_4090.value: 4,
-    }
-    raw = os.getenv("ARKHAI_GPU_SLOT_MAP", "").strip()
-    if not raw:
-        return {
-            key: slot
-            for key, slot in mapping.items()
-            if 0 <= slot < node_types
-        }
-
-    parsed: dict[str, int] = {}
-    for pair in raw.split(","):
-        pair = pair.strip()
-        if not pair or ":" not in pair:
-            continue
-        gpu_name, slot_str = pair.split(":", 1)
-        try:
-            slot = int(slot_str.strip())
-        except ValueError:
-            continue
-        if 0 <= slot < node_types:
-            parsed[gpu_name.strip()] = slot
-
-    if parsed:
-        return parsed
-    logger.warning(
-        "[ARKHAI COMMON] Invalid ARKHAI_GPU_SLOT_MAP='%s'; using defaults",
-        raw,
-    )
-    return {
-        key: slot
-        for key, slot in mapping.items()
-        if 0 <= slot < node_types
-    }
-
 
 def obs_dim(node_types: int) -> int:
     # Upstream Arkhai layout:
@@ -231,54 +140,33 @@ def load_state_dict(model_file: Path, obs_dim_val: int) -> Optional[Any]:
     return model
 
 
-def get_model(
-    env_var_name: str,
-    default_model_path: Path,
-    obs_dim_val: int,
-    *,
-    _cache: dict[str, Any] | None = None,
-) -> Optional[Any]:
-    """Lazily load an Arkhai model checkpoint.
+def get_model(model_file: Path, obs_dim_val: int) -> Optional[Any]:
+    """Load the checkpoint at ``model_file``, once per file and observation size.
 
-    Uses a module-level cache keyed by (env_var_name, obs_dim) to avoid
-    re-loading the same model.
+    Only a loaded model is cached, so a checkpoint put in place after a failed
+    load is found by the next one.
     """
     if torch is None:
         logger.warning("[ARKHAI COMMON] PyTorch not available; skipping model load")
         return None
 
-    if _cache is None:
-        _cache = _MODEL_CACHE
+    cache_key = (model_file, obs_dim_val)
+    if cache_key in _MODEL_CACHE:
+        return _MODEL_CACHE[cache_key]
 
-    cache_key = f"{env_var_name}:{obs_dim_val}"
-    if cache_key in _cache:
-        return _cache[cache_key]
-
-    env_path = os.getenv(env_var_name, "").strip()
-    if env_path:
-        p = Path(env_path)
-        # Resolve relative paths against this module's directory, not CWD
-        model_file = p if p.is_absolute() else Path(__file__).resolve().parent / p
-    else:
-        model_file = default_model_path
     if not model_file.exists():
-        logger.warning(
-            "[ARKHAI COMMON] Model checkpoint not found at %s. "
-            "Set %s to a puffer checkpoint path.",
-            model_file,
-            env_var_name,
-        )
+        logger.warning("[ARKHAI COMMON] Model checkpoint not found at %s", model_file)
         return None
 
     loaded = load_state_dict(model_file, obs_dim_val)
     if loaded is None:
         return None
 
-    _cache[cache_key] = loaded
+    _MODEL_CACHE[cache_key] = loaded
     return loaded
 
 
-_MODEL_CACHE: dict[str, Any] = {}
+_MODEL_CACHE: dict[tuple[Path, int], Any] = {}
 
 
 MAX_GPU = 10.0
