@@ -28,15 +28,19 @@ the same rewrites only when a close is repeated under a new request ID.
 - The API-credit storefront declares the close `RECORDED`, as the compute storefronts
   do: an exact retry is answered with the first attempt's outcome and runs nothing (D1).
 - A repeated close sends the close to configured registries whose record says they
-  did not take it, so a new close or a publication pass still repairs one. Where no
-  configured registry has a record, or the records cannot be read, a new close sends to
-  all of them. A registry with no record beside one with a record is left to the
-  registry sweep (D2).
+  did not take it, so a new close or a publication pass still repairs one. Once none
+  says so, a seller's new close probes each configured registry with no record,
+  recording only a success. Where no configured registry has a record, or the records
+  cannot be read, a repeat sends to all of them, recording only successes (D2).
 - An exact retry of a close admitted before the upgrade is told its outcome is unknown,
-  and dispatches nothing (D5).
+  and dispatches nothing, while its row is retained: about ten minutes from the
+  request's first signing at the default skew, after which it has expired (D5).
+- An API-credit close proven to have failed before the listing was written is answered
+  503 `listing_close_incomplete`, for the seller to send again under a new request ID
+  (D7).
 - A repeated close answers `closed` where a configured registry already holds the
   close, whatever another registry answers (D2).
-- A first close, a seller's close of a listing reconciliation closed, a reopen, and
+- A first close's registry sends, a seller's close of a listing reconciliation closed, a reopen, and
   every publication pass behave as they do.
 - The close's exact retry is proven under injected time that moves between the calls,
   with registries enabled.
@@ -57,8 +61,8 @@ to it for a row whose route has since become `RECORDED`.
 
 ## Non-Goals
 
-- Do not change any other route's exact-retry declaration, or a route's authentication
-  or contract.
+- Do not change any other route's exact-retry declaration or answers, or any route's
+  authentication.
 - Do not change the replay store's schema, or how the guard resolves any other row.
 - Do not give the API-credit storefront a seller's reopen, or change what its resume
   of a closed listing does; that is `kit-owned-storefront-shell`'s.
@@ -72,17 +76,19 @@ to it for a row whose route has since become `RECORDED`.
 
 `kit-owned-storefront-shell` proposes declaring the close `RECORDED` for every
 storefront (its D13). This change takes over that declaration for the API-credit
-storefront; the reopen, its conflict answers and the shared route stay that change's,
+storefront, and its 503 `listing_close_incomplete` answer, narrowed to failures proven
+to precede the commit; the reopen, its conflict answers and the shared route stay that
+change's,
 whose design is to be reverified against this.
 
 ## Impact
 
 - `core/storefront`: the listing write recognises a repeated close and reports whether
-  it wrote.
+  it wrote, and names a failure that preceded its commit.
 - `kit/capacity-publication`: the close's registry selection and answer on a repeat,
   and what `PublicationRepository.update_listing` returns.
 - The API-credit storefront's close route is declared `RECORDED`, and its composition
-  root takes a registry-client factory, for its tests.
+  root takes a registry-client factory, for its tests; the route gains the 503 answer.
 - `tools/request-replay`: the guard never dispatches a retained `RERUN` row for a
   `RECORDED` request; the API-credit storefront raises its floor on it.
 - The packages that pin the two exactly move their pins (D5).
@@ -102,8 +108,8 @@ whose design is to be reverified against this.
   rule the declaration follows, in `marketplace-identity`, stays as it is.
 - D2: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Registry convergence":
-  why a repeated close sends only what a registry's record says it missed, and what
-  triggers a repair on each storefront, what a new close and a pass do not reach, and
+  why a repeated close sends only what a registry's record says it missed, why a
+  seller's close probes an unrecorded one and records no failure for it, what triggers a repair on each storefront, what a new close and a pass do not reach, and
   that the API-credit storefront's passes have no deadline.
 - D3: `openspec/specs/storefront-publication/spec.md`, the added requirement, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
@@ -111,6 +117,11 @@ whose design is to be reverified against this.
 - D4: `openspec/specs/storefront-publication/spec.md`, its evidence list, naming the
   tests that prove the added requirement.
 - D5: `openspec/specs/marketplace-identity/architecture.md`, "Exact-retry resolution":
-  why a retained `RERUN` row under a `RECORDED` route is answered unknown and never
-  dispatched. The versions have no permanent destination.
+  why a `RECORDED` request never dispatches over a row not admitted as `RECORDED`; and
+  `tools/request-replay/README.md`, "Admission", with the guard's module docstring: what
+  such a row's retry is answered. The versions have no permanent destination.
 - D6: no permanent destination — the cadence orders this change's own work.
+- D7: `openspec/specs/storefront-publication/spec.md`, the added requirement and the
+  modified one, and
+  `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
+  only a failure proven to precede the commit is answered as retryable.

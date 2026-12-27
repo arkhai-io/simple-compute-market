@@ -50,7 +50,9 @@ listing and, where the publication records can be read, at the registries; an ex
 retry of the API-credit close is answered with its first attempt's outcome, as the
 compute storefronts' is, or with an unknown outcome where none was recorded, and runs
 nothing; a new close and each publication pass still repair a registry whose record
-disagrees (D2 gives what they do not reach); the first close is unchanged; the proof
+disagrees, and a new seller's close a registry with no record once none disagrees (D2
+gives what they do not reach); an API-credit close that did not reach the listing is
+answered as retryable (D7); the first close's registry sends are unchanged; the proof
 does not depend on when its calls fall.
 
 **Non-Goals:** a seller's reopen in the API-credit storefront, a timed publication
@@ -61,7 +63,7 @@ pass, and any change to convergence, the registry sweep, or listing policy.
 The owner directed the change to continue and asked to be brought only the decisions
 that need them, relayed by the coordinator. The owner chose D1, in the triage of design
 review 08. D2 to D6 were settled as recommended under that standing direction, as
-amended by the triages of design reviews 04, 08 and 13.
+amended by the triages of design reviews 04, 08, 13 and 16.
 
 ### D1 — The API-credit close is declared `RECORDED`
 
@@ -75,8 +77,8 @@ registry, sends a new request.
 
 The costs are the declaration's own
 ([marketplace identity, "Each route declares how an exact retry is resolved"](../../specs/marketplace-identity/spec.md#requirement-each-route-declares-how-an-exact-retry-is-resolved)).
-A first answer of `error`, or a signed 500, is replayed for the retention although the
-registries may since have been repaired. An attempt that ended without recording an
+A first answer of `error`, a 503 (D7), or a signed 500, is replayed for the retention
+although the registries or the database may since have recovered. An attempt that ended without recording an
 outcome is answered `exact_retry_outcome_unknown`: the seller reads the listing and
 sends a new close, which repairs (D2). The close needs no further read, being
 idempotent once it recognises a repeat (D3).
@@ -101,43 +103,48 @@ Rejected:
 
 The listing write says whether the listing already held this close (D3). **A repeated
 close** — a seller's close under a new request ID, or a reconciliation close — leaves
-the listing as it is and repairs:
+the listing as it is and repairs. Only configured registries' records are read, a
+record at a URL no longer configured being one that can never be repaired:
 
-| A configured registry's record | The repeat |
-|---|---|
-| `unpublished` | sends it nothing and leaves its record |
-| any other status | sends it the close and records the outcome |
-| none, while another configured registry has one | sends it nothing |
+| The configured registries' records | The repeat sends the close to | It records |
+|---|---|---|
+| any says other than `unpublished` | those registries alone | each outcome, as any close's |
+| every record there is says `unpublished`, a registry has none, a seller's close | each registry with none, a probe | a success only |
+| the same, a reconciliation close | nothing | — |
+| every registry's says `unpublished` | nothing; no client is opened | — |
+| no registry has one, or they cannot be read | every registry | a success only |
 
-Where no configured registry has a record, or the records cannot be read, it sends to
-every configured registry, as a first close does: a failed record write leaves that
-state. Where every record at the configured registries is `unpublished`, no client is
-opened. It answers `closed` where a configured registry's record is `unpublished`,
-whatever the others answer it, so that the answer keeps the meaning the first close's
-had; otherwise by the answers of those it sends to; `skipped` with publication
-disabled.
+It answers `closed` where a configured registry's record is `unpublished`, whatever
+the others answer it, so that the answer keeps the meaning the first close's had;
+otherwise by the answers of those it sends to; `skipped` with publication disabled.
+`closed` says that a registry holds the close, not that every one does: a probe that
+failed is logged and leaves no record, so no record claims that registry took it.
 
-A registry with no record beside one with a record is convergence's case: convergence
-resends only where a record disagrees
-([storefront publication, "Registries converge on each listing's local status"](../../specs/storefront-publication/spec.md#requirement-registries-converge-on-each-listings-local-status)),
-and the registry sweep closes what a registry holds open with none. Sending there
-could record a `failed` outcome, for a registry that never held the listing, that
-every pass would then resend. Only configured registries are read: a record at a URL
-no longer configured can never be repaired.
+The probe keeps a repair the released close has. Its selection reaches every
+configured registry once no record says other than `unpublished`, so a seller closing
+again reaches a registry whose record was lost. Converged registries are not sent to
+again for it. A failure at a registry with no readable record is not recorded: it may
+never have held the listing, and a `failed` record would be resent by every
+publication pass without end
+([storefront publication, "Registries converge on each listing's local status"](../../specs/storefront-publication/spec.md#requirement-registries-converge-on-each-listings-local-status)).
+It is therefore attempted once for each new close and by nothing else. Recording only
+a success also means that unreadable records never turn an `unpublished` one into
+`failed`.
 
 The narrower selection applies to a repeat alone. A close that changed the listing
-selects as today, which this change leaves as it is: an `unpublished` record beside an
-open listing is sent the close only where no configured registry's record is otherwise,
-and the registry sweep is the backstop for one that still holds the listing open.
+selects and records as today: an `unpublished` record beside an open listing is sent
+the close only where no configured registry's record is otherwise, and the registry
+sweep is the backstop for one that still holds the listing open.
 
 What repairs a registry that missed the close depends on the records:
 
-| The configured records | A new close reaches it | A publication pass | The sweep |
+| The configured records | A new seller's close reaches it | A publication pass | The sweep |
 |---|---|---|---|
 | its own disagrees | yes | yes | where the registry holds the listing open |
+| none for it, none of the others disagrees | yes, as a probe | no | where it holds it open |
+| none for it, another disagrees | not until that one is repaired | no | where it holds it open |
 | none at any registry | yes, with every configured registry | no | where it holds it open |
 | unreadable | yes, with every configured registry, those that already took the close included | no, while unreadable | where it holds it open |
-| none for it, one for another | no | no | where it holds it open |
 
 The API-credit
 storefront makes its passes only within capacity reconciliation: when a site poller
@@ -150,8 +157,13 @@ Rejected:
 
 - **Leaving the registries out of repeat recognition.** A repeat would still rewrite
   `published_at` and could still turn a converged record into a failed one.
-- **Sending nothing on any repeat.** A seller would have no immediate way to repair a
-  registry that missed the close.
+- **Sending nothing on any repeat, or nothing to a registry with no record.** A seller
+  would lose an immediate repair the released close has.
+- **Probing in the same close as the disagreeing registries.** As bounded, and it
+  would reach an unrecorded registry while another stays down; the released close does
+  not reach it then either, and the sweep covers it.
+- **Recording a probe's failure.** Every pass would resend it, to a registry that may
+  never have held the listing.
 - **A first close that also sends to every registry holding a record.** It changes a
   first close, which this change leaves alone.
 - **A timed publication pass for the API-credit storefront, here.** A new loop with
@@ -224,10 +236,14 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   library integration over real SQLite:
   `core/storefront/tests/integration/test_listing_closure.py`.
 - D2's selection and answers, by library integration in `kit/capacity-publication`,
-  over the real `SQLiteClient` and a registry double: two registries with mixed records
-  and with one recorded and one not, no record, unreadable records, a repeat after the
-  records turned `published`, a local read or write that fails, which calls no
-  registry, and the convergence pass that repairs a missed close. The
+  over the real `SQLiteClient` and a registry double: two registries with mixed records;
+  one `unpublished` and one with no record, where a seller's repeat probes it, a failed
+  probe writes no record and a reconciliation repeat sends nothing; a disagreeing record
+  beside a missing one, where nothing is probed; no record and unreadable records, where
+  a failure writes none; a repeat after the records turned `published`; a local read or
+  write that fails, which calls no registry; an operational error before the write's
+  commit, raised as D7's type, and one at the commit, not; and the convergence pass that
+  repairs a missed close. The
   kit has only unit tests today, so it gains an integration directory beside them,
   which its test configuration takes in. Its unit doubles give D3's answer.
 - The route, by application integration through the canonical client:
@@ -236,7 +252,9 @@ listing write, such as the VM escrow claim's, sends nothing, as today.
   before the later write and again before the retry. With a registry converged and with
   one unreachable at the first close, after a pause and after a resume, the exact retry
   answers the first response, changes nothing and calls no registry; a new close
-  repairs the registry that missed it.
+  repairs the registry that missed it. An operational error before the commit is
+  answered 503 `listing_close_incomplete` and replayed by the exact retry; one at the
+  commit, and one of another kind, is the signed 500.
 - The registry double reaches the listing routes through the composition root.
   `ApiCreditCompositionSeams` gains a registry-client factory, defaulting to
   `_make_registry_client`; the lifespan holds it in the container as it holds its
@@ -261,10 +279,16 @@ No test sleeps or reads the wall clock to cross a second.
 
 ### D5 — A replay row admitted before the upgrade is never dispatched again
 
-`marketplace-v0.5.0` admitted the API-credit close as `RERUN`, and its rows are
-retained until they expire. Such a row records no outcome, so what its attempt did is
-not known. Where the incoming declaration is `RECORDED` and the row is `RERUN`, the
-replay guard never reclaims it:
+A `RECORDED` request never dispatches over a row that was not admitted as `RECORDED`.
+This is the guard's permanent behaviour for any route whose declaration changes, not a
+compatibility path for one release's rows, so it has no retirement and no
+release-handbook row. It is what `marketplace-identity`'s "A `RECORDED` request MUST
+NOT be dispatched more than once" already asks.
+
+The case that needs it now: `marketplace-v0.5.0` admitted the API-credit close as
+`RERUN`. Such a row records no outcome, so what its attempt did is not known. It is
+kept to its origin plus twice the skew, or its lease's end if later — ten minutes from
+the request's first signing at the default 300-second skew, not the 24-hour retention:
 
 | The retained `RERUN` row | An exact retry is answered |
 |---|---|
@@ -287,7 +311,9 @@ answering its recorded outcome or an unknown one.
 
 A listing or record an earlier retry rewrote stays as it is, being valid. Read against
 `marketplace-v0.5.0`, no stored form, message or configuration key changes, so no
-migration is built.
+migration is built. The store's schema and each row's expiry are unchanged, and no
+other resolution's retry changes. The guard's module docstring and the admission table
+in `tools/request-replay/README.md`, the component's interface, describe the rule.
 
 `arkhai-core-storefront` takes a minor version, for the answer its listing write gains.
 `arkhai-kit-capacity-publication` takes a minor version, since a repository composed
@@ -308,8 +334,42 @@ Rejected:
 
 One round, one session: the listing write, the runtime's selection and answer, the
 route's declaration, the replay guard's rule for a retained row, their tests, the
-composition seam, and the version and pin moves.
+composition seam, the route's 503 answer (D7), and the version and pin moves.
 The runtime depends on the write's answer, and neither is worth a review alone.
+
+### D7 — A close that did not reach the listing is answered as retryable
+
+The API-credit route answers 503 with
+
+```json
+{"error": "listing_close_incomplete",
+ "hint": "This attempt did not close the listing. Send the close again as a new request, under a new request ID."}
+```
+
+where an operational database error is proven to precede the local close's commit: in
+a read of the listing's binding, or in the listing write before it issues its commit.
+No registry has been told. It is the compute storefronts' status and error code, with
+a hint that fits a recorded answer: the 503 is the request's outcome, so an exact retry
+replays it, possibly after later writes, and the hint therefore speaks of the attempt
+and never says the listing is unchanged.
+
+A failure at the commit or after it, fan-out included, is not proven, and stays the
+signed 500, whose effect is unknown: the seller reads the listing before sending a new
+request. So does a failure of another kind. A database that cannot take the replay
+reservation is answered earlier, 503 `admission_unavailable`, as today.
+
+The route cannot tell where an `sqlite3.OperationalError` arose, so the close says so:
+an operational error raised before the commit, by the listing write or by either
+binding read, reaches the route as `ListingWriteNotCommitted`, a subclass of
+`sqlite3.OperationalError` that `core/storefront` defines. The route catches that type
+alone. The compute storefronts' broader catch still catches it and is not changed.
+
+Rejected:
+
+- **Catching every `sqlite3.OperationalError`, as the compute routes do.** It would
+  claim a failure at the commit left the listing as it was.
+- **Leaving it to `kit-owned-storefront-shell`.** Until then a locked database would be
+  a recorded 500 carrying the error's text, replayed while the listing stayed open.
 
 ## Risks / Trade-offs
 
@@ -318,7 +378,10 @@ The runtime depends on the write's answer, and neither is worth a review alone.
   themselves, closes such a listing on a later pass.
 - **A missed close can stay advertised.** On the API-credit storefront, until a
   capacity event, a feed reset, a restart or, where it reaches the registry, a new
-  close. A registry with no record beside one with a record waits for the sweep (D2).
+  close. A registry with no record beside a disagreeing one waits for that repair or
+  the sweep (D2).
+- **A registry that never held a listing is probed again** by each new close of it
+  while others are converged: one send for each seller request, and no record.
 - **A retry across the upgrade learns nothing.** It is told the outcome is unknown, and
   the seller reads the listing (D5).
 - **A replayed answer can be stale.** An exact retry repeats a first `error` after the

@@ -8,9 +8,11 @@ A close of a listing already closed for the reason the close would record, a sel
 
 A storefront's seller close route is `RECORDED` (`marketplace-identity`, "Each route declares how an exact retry is resolved"): an exact retry of the request is answered with its recorded outcome and closes nothing again. An exact retry of a request with no recorded outcome, one admitted before the route was `RECORDED` among them, closes nothing and is answered as that requirement answers an unknown outcome, while the request is retained.
 
+The API-credit seller close route MUST answer 503 `listing_close_incomplete`, directing the seller to send a new request under a new request identity, where an operational failure of its database is proven to precede the local close's commit. It MUST NOT give that answer for a failure at or after the commit, and the answer MUST NOT state that the listing is unchanged.
+
 The rest of this requirement governs a close made through the publication lifecycle with publication enabled. With publication disabled, a repeat sends nothing and answers as a first close would.
 
-A repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry has one. Where no configured registry has a recorded outcome, or the outcomes cannot be read, it MUST send the close to every configured registry. Each outcome of a close it sends MUST be recorded as any close's is. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, whatever another registry answers it, and otherwise as a first close would.
+A repeat MUST send the close to each configured registry whose recorded outcome says it did not take it, and MUST NOT send to, or change the record of, a configured registry whose recorded outcome says it did. It MUST NOT send to a configured registry with no recorded outcome for the listing while another configured registry's recorded outcome says it did not take the close. Where none says so and some configured registry has no recorded outcome while another has one, a seller's repeat MUST send the close to each registry with none, and a reconciliation repeat MUST NOT. Where no configured registry has a recorded outcome, or the outcomes cannot be read, a repeat MUST send the close to every configured registry. A repeat MUST record the outcome of a close it sends to a registry whose recorded outcome it read as any close's is; for a registry with no recorded outcome, or one it could not read, it MUST record a success and MUST NOT record a failure. It MUST answer that the listing is closed where a configured registry's recorded outcome says it took the close, whatever another registry answers it, and otherwise as a first close would.
 
 #### Scenario: A close is retried after a later write
 
@@ -42,10 +44,25 @@ A repeat MUST send the close to each configured registry whose recorded outcome 
 - **WHEN** one of two configured registries missed a close and the seller closes again under a new request identity
 - **THEN** the close is sent to that registry alone and its outcome recorded, the other's record is unchanged, and the close answers that the listing is closed whether or not that registry took it
 
-#### Scenario: A registry has no record
+#### Scenario: A registry has no record and none disagrees
 
-- **WHEN** a close is repeated and one configured registry records the close while another has no record for the listing
+- **WHEN** a seller's close is repeated, one configured registry records the close and another has no record for the listing
+- **THEN** the close is sent to the registry with no record alone, its success is recorded, its failure creates no record, and the repeat answers that the listing is closed
+
+#### Scenario: A registry has no record beside one that missed the close
+
+- **WHEN** a close is repeated, one configured registry's record says it did not take the close and another has no record
+- **THEN** the close is sent to the first alone
+
+#### Scenario: Reconciliation repeats a close beside a missing record
+
+- **WHEN** reconciliation repeats a close one configured registry records and another has no record for
 - **THEN** neither registry is sent anything and no record is created
+
+#### Scenario: A close fails before the listing is written
+
+- **WHEN** an API-credit close's database fails operationally before the local close commits
+- **THEN** no registry is told, the route answers 503 `listing_close_incomplete` directing a new request identity, and the exact retry is answered with that response
 
 #### Scenario: A seller closes a listing reconciliation closed
 
@@ -63,7 +80,7 @@ A repeat MUST send the close to each configured registry whose recorded outcome 
 
 This requirement governs VM, API-credit, and bare-metal publication.
 
-For those, a listing's local status is the publication decision and its registries follow it. A new listing MUST be recorded locally, with its durable binding, before any registry is told of it, so no registry can hold a listing the storefront has no record of. A close or reopen MUST change the local listing before any registry is told, except that a close the local listing already durably holds ("A repeated close changes nothing a completed close recorded") has no change to make. A local write, or the read it makes of the listing, that fails MUST be reported to its caller with no registry told — a seller's close is reported as retryable. Each registry's outcome for every publish, close, and reopen MUST be recorded durably. Every publication pass — each VM publication cycle, each API-credit capacity reconciliation, and each run of the bare-metal publication command — MUST then resend, to each configured registry whose recorded outcome disagrees with its listing's local status, exactly what that status implies — a close for a closed listing, and for an open one the listing republished and reopened — and to no other registry. A registry still unreachable stays recorded as diverged for the next pass.
+For those, a listing's local status is the publication decision and its registries follow it. A new listing MUST be recorded locally, with its durable binding, before any registry is told of it, so no registry can hold a listing the storefront has no record of. A close or reopen MUST change the local listing before any registry is told, except that a close the local listing already durably holds ("A repeated close changes nothing a completed close recorded") has no change to make. A local write, or the read it makes of the listing, that fails MUST be reported to its caller with no registry told — a seller's close that failed before its local write could commit is reported as retryable. Each registry's outcome for every publish, close, and reopen MUST be recorded durably, except a failure a repeated close meets at a registry it has no readable outcome for. Every publication pass — each VM publication cycle, each API-credit capacity reconciliation, and each run of the bare-metal publication command — MUST then resend, to each configured registry whose recorded outcome disagrees with its listing's local status, exactly what that status implies — a close for a closed listing, and for an open one the listing republished and reopened — and to no other registry. A registry still unreachable stays recorded as diverged for the next pass.
 
 #### Scenario: A registry misses a close
 
@@ -77,7 +94,7 @@ For those, a listing's local status is the publication decision and its registri
 
 #### Scenario: A local close fails
 
-- **WHEN** the local close of a listing fails
+- **WHEN** the local close of a listing fails before it commits
 - **THEN** no registry is told, and a seller's close is reported as retryable with the listing unchanged
 
 #### Scenario: A new listing's local record fails
