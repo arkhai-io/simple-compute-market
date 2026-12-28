@@ -700,8 +700,8 @@ seller-secrets: ## Create a seller's Secrets in NAMESPACE=<namespace> from the f
 seller-install: ## Install or upgrade a seller's two charts, SELLER=vm|bare-metal, in NAMESPACE=<namespace> from the values files in DIR=<directory>, and wait for each ([HELM_CONTEXT=<context>])
 	@$(OPERATOR_RELEASE) install seller --seller $(call given,SELLER) --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
 
-seller-check-host: ## Reach a host from the provisioning pod with its mounted key (SELLER=vm|bare-metal NAMESPACE=<namespace> HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<type> <base64>" [HELM_CONTEXT=<context>])
-	@$(OPERATOR_RELEASE) check-host --seller $(call given,SELLER) --host $(call given,HOST) --host-user $(call given,HOST_USER) --host-key $(call given,HOST_KEY) $(OPERATOR_NAMESPACE)
+seller-check-host: ## Reach a host from the provisioning pod with its mounted key (SELLER=vm|bare-metal NAMESPACE=<namespace> HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<type> <base64>" [HOST_PORT=<ssh_port>, 22 when not given] [HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) check-host --seller $(call given,SELLER) --host $(call given,HOST) --host-port $(call given,HOST_PORT) --host-user $(call given,HOST_USER) --host-key $(call given,HOST_KEY) $(OPERATOR_NAMESPACE)
 
 registry-keys: ## Generate a registry's signing key in DIR=<directory>/keys, keeping one that exists
 	@$(OPERATOR_RELEASE) keys registry --dir $(call given,DIR)

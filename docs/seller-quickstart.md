@@ -637,7 +637,10 @@ make seller-check-host SELLER=vm NAMESPACE=compute-seller \
   HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<host key>"
 ```
 
-`SUCCESS / ping: pong` means a settled deal can create a VM on that host.
+For an entry that states `ssh_port`, add `HOST_PORT=<ssh_port>`; the check uses port 22
+without it. `SUCCESS / ping: pong` means the pod logs in to that host with the mounted
+key, under that pin, and can run Ansible there. It does not show that the host's entry
+states the same values, or that the host can run a VM.
 
 The storefront's Service, `vm-storefront-seller`, is reachable only inside the
 cluster. Route your public endpoint to it — an Ingress, a Gateway, or a

@@ -521,7 +521,7 @@ The steps of the seller and indexer quickstarts that were blocks of shell are ta
 | `seller-keys`, `registry-keys` | Generate the signing keys, and a seller's SSH key, in the operator's directory |
 | `seller-secrets`, `registry-secrets` | Create the Secrets the values name from that directory's files |
 | `seller-install`, `registry-install` | Install or upgrade the charts from its values files, awaiting each |
-| `seller-check-host` | Reach a host from the provisioning pod with its mounted key, under the host's pin |
+| `seller-check-host` | Reach a host from the provisioning pod with its mounted key, under the host's pin, at port 22 unless `HOST_PORT` gives another |
 | `registry-mint-key` | Mint an API key with the administrator key of its settings file |
 
 Each refuses and changes nothing without the parameters naming its target
@@ -535,11 +535,19 @@ the RL policy's tests the validation runbook had as a block. A step of one short
 `ssh-copy-id`, stays in the document. The rest of the runbook's blocks are an unowned row in the
 change index.
 
-Decided by the owner in the triage of the owner's notes 41 (O2), on the triage's recommendation.
+`seller-check-host` checks the endpoint it is given, not the host's registered entry: its success
+shows that the pod logs in under that pin, and the quickstart claims no more.
 
-Rejected: the runbook's other blocks in this change, a developer's procedures it does not otherwise
-touch; a shell script per block, which leaves the operator the paths and their quoting; and
-replacing an existing Secret, which a mistyped namespace would turn into another deployment's.
+Decided by the owner in the triage of the owner's notes 41 (O2), on the triage's recommendation.
+`HOST_PORT` joined in the triage of implementation review 52 (F2), on the triage's recommendation:
+a connection states its own `ssh_port`, and the check reached port 22 alone.
+
+Rejected: checking the registered host by its ID through the service's connectivity operation,
+which would cover the stored endpoint and pins but needs a request signed with the administrator
+key, which no operator command here makes, to a service with no public route; the runbook's other
+blocks in this change, a developer's procedures it does not otherwise touch; a shell script per
+block, which leaves the operator the paths and their quoting; and replacing an existing Secret,
+which a mistyped namespace would turn into another deployment's.
 
 ### D18 — The provisioning image installs its Ansible collections from committed archives
 

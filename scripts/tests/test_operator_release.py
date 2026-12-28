@@ -99,6 +99,7 @@ GIVEN = {
     "NAMESPACE": "example-namespace",
     "SELLER": "bare-metal",
     "HOST": "192.0.2.5",
+    "HOST_PORT": "2222",
     "HOST_USER": "example-user",
     "HOST_KEY": "ssh-ed25519 AAAA+/=",
     "URL": "https://registry.example.com",
@@ -112,7 +113,7 @@ GIVEN = {
     ("seller-secrets", ["secrets", "seller"], ["DIR", "NAMESPACE"]),
     ("seller-install", ["install", "seller"], ["SELLER", "DIR", "NAMESPACE"]),
     ("seller-check-host", ["check-host"],
-     ["SELLER", "HOST", "HOST_USER", "HOST_KEY", "NAMESPACE"]),
+     ["SELLER", "HOST", "HOST_PORT", "HOST_USER", "HOST_KEY", "NAMESPACE"]),
     ("registry-keys", ["keys", "registry"], ["DIR"]),
     ("registry-secrets", ["secrets", "registry"], ["DIR", "NAMESPACE"]),
     ("registry-install", ["install", "registry"], ["DIR", "NAMESPACE"]),
@@ -284,18 +285,39 @@ def test_every_release_s_chart_is_in_the_checkout() -> None:
     assert all((operator_release.CHARTS / chart / "Chart.yaml").is_file() for chart in charts)
 
 
-def test_a_host_is_checked_from_the_provisioning_service_s_container() -> None:
+@pytest.mark.parametrize("stated, port, endpoint", [
+    ((), "22", "192.0.2.5"),
+    (("--host-port", "22"), "22", "192.0.2.5"),
+    (("--host-port", "2222"), "2222", "[192.0.2.5]:2222"),
+])
+def test_a_host_is_checked_from_the_provisioning_service_s_container(
+    stated: tuple[str, ...], port: str, endpoint: str
+) -> None:
     programs = Programs()
 
     assert run(programs, "check-host", "--seller", "bare-metal", "--namespace", "example",
-               "--host", "192.0.2.5", "--host-user", "ubuntu",
+               "--host", "192.0.2.5", *stated, "--host-user", "ubuntu",
                "--host-key", "ssh-ed25519 AAAA") == 0
 
     command = programs.commands[-1]
     assert command[:8] == ["kubectl", "--context", CONTEXT, "--namespace", "example",
                            "exec", "deployment/site-provisioning", "--"]
     # The values are the script's own arguments, never part of its text.
-    assert command[-4:] == ["sh", "192.0.2.5", "ubuntu", "ssh-ed25519 AAAA"]
+    assert command[-5:] == ["sh", "192.0.2.5", port, "ubuntu", f"{endpoint} ssh-ed25519 AAAA"]
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "-1", "ssh", "22 "])
+def test_a_port_that_is_not_one_is_refused(
+    port: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    programs = Programs()
+
+    assert run(programs, "check-host", "--seller", "vm", "--namespace", "example",
+               "--host", "192.0.2.5", f"--host-port={port}", "--host-user", "ubuntu",
+               "--host-key", "ssh-ed25519 AAAA") == 1
+
+    assert "HOST_PORT is a port from 1 to 65535" in capsys.readouterr().err
+    assert programs.commands == []
 
 
 def test_the_check_compares_the_given_host_key_on_a_connection_of_its_own(tmp_path: Path) -> None:
@@ -304,7 +326,7 @@ def test_the_check_compares_the_given_host_key_on_a_connection_of_its_own(tmp_pa
     ansible = tmp_path / "ansible"
     ansible.write_text(
         "#!/bin/sh\n"
-        'for argument; do echo "$argument"; done\n'
+        'for argument; do printf "%s\\n" "$argument"; done\n'
         'for argument; do case "$argument" in --ssh-common-args=*)\n'
         "  file=${argument#*UserKnownHostsFile=}; echo \"pins: $(cat \"${file%% *}\")\";; esac; done\n"
         "exit 4\n",
@@ -313,15 +335,17 @@ def test_the_check_compares_the_given_host_key_on_a_connection_of_its_own(tmp_pa
     ansible.chmod(0o755)
 
     result = subprocess.run(
-        ["sh", "-c", operator_release.CHECK_HOST, "sh", "192.0.2.5", "a user", "ssh-ed25519 $(id)"],
+        ["sh", "-c", operator_release.CHECK_HOST, "sh", "192.0.2.5", "2222", "a user",
+         "[192.0.2.5]:2222 ssh-ed25519 $(id)"],
         capture_output=True, text=True, env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
     )
 
     assert result.returncode == 4
     lines = result.stdout.splitlines()
     assert lines[lines.index("-i") + 1] == "192.0.2.5,"
+    assert lines[lines.index("-e") + 1] == "ansible_port=2222"
     assert lines[lines.index("-u") + 1] == "a user"
-    assert "pins: 192.0.2.5 ssh-ed25519 $(id)" in lines
+    assert "pins: [192.0.2.5]:2222 ssh-ed25519 $(id)" in lines
     # Without it a check reuses the connection an earlier one left open.
     assert any("-o ControlPath=none" in line for line in lines)
 

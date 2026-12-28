@@ -582,6 +582,9 @@ make seller-check-host SELLER=bare-metal NAMESPACE=bare-metal-seller \
   HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<host key>"
 ```
 
+For an entry that states `ssh_port`, add `HOST_PORT=<ssh_port>`; the check uses port 22
+without it.
+
 The storefront's Service is reachable only inside the cluster. Route your public
 endpoint to `seller-bare-metal-storefront:8000`, at `base_url`; the provisioning
 service needs no public route. After editing a values file, run `make seller-install`

@@ -125,10 +125,11 @@ jobs:
       # Where the script suites run, a real-gitleaks, real-Helm, real-Compose, or
       # stand-in packing image case that would skip fails instead, and pytest's
       # summary names each skip and its reason beside the failures and errors it
-      # lists by default, whose lines the CI evidence reads failing tests from.
+      # lists by default, whose lines the CI evidence reads failing tests from. `-v`
+      # cancels the target's `-q`, so the log names each test file as it runs.
       - name: make ${{ matrix.target }}
         env:
-          PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs' || '' }}
+          PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' && '-rfEs -v' || '' }}
           GITLEAKS_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           HELM_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}
           COMPOSE_REQUIRED: ${{ matrix.target == 'test-deployment-packaging' && '1' || '' }}

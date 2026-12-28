@@ -91,15 +91,15 @@ RELEASES = {
 
 SELLERS = ("vm", "bare-metal")
 
-#: Run in the provisioning container as `sh -c <this> sh <host> <user> <host key>`,
-#: so no value is read as shell. The host key is pinned in a file of its own, since
-#: Ansible refuses a host whose key it does not know, and `ControlPath=none` has each
-#: check open its own connection: Ansible otherwise reuses one an earlier check left
-#: open, which compares no key.
+#: Run in the provisioning container as `sh -c <this> sh <host> <port> <user> <pin>`,
+#: so no value is read as shell. The pin is a `known_hosts` line, in a file of its own
+#: since Ansible refuses a host whose key it does not know, and `ControlPath=none` has
+#: each check open its own connection: Ansible otherwise reuses one an earlier check
+#: left open, which compares no key.
 CHECK_HOST = """
 known=$(mktemp) || exit 1
-printf '%s %s\\n' "$1" "$3" > "$known"
-ansible all -i "$1," -u "$2" --private-key /home/appuser/.ssh/id_ed25519 \
+printf '%s\\n' "$4" > "$known"
+ansible all -i "$1," -e "ansible_port=$2" -u "$3" --private-key /home/appuser/.ssh/id_ed25519 \
   --ssh-common-args="-o UserKnownHostsFile=$known -o ControlPath=none" -m ping
 status=$?
 rm -f "$known"
@@ -117,6 +117,16 @@ def _seller(kind: str) -> str:
     if kind not in SELLERS:
         raise Refused(f"SELLER is {' or '.join(SELLERS)}, not {kind!r}")
     return kind
+
+
+def _ssh_port(given: str) -> int:
+    """The port given, or the one a host's registered connection has when it states none."""
+    if not given:
+        return 22
+    port = int(given) if given.isascii() and given.isdigit() else 0
+    if not 1 <= port <= 65535:
+        raise Refused(f"HOST_PORT is a port from 1 to 65535, not {given!r}")
+    return port
 
 
 def _directory(given: str) -> Path:
@@ -262,15 +272,20 @@ def install(
 
 
 def check_host(
-    seller: str, namespace: str, context: str, host: str, user: str, key: str,
+    seller: str, namespace: str, context: str, host: str, port: str, user: str, key: str,
     *, run: Run, which: Which,
 ) -> int:
     """Reach a host over SSH from the provisioning container, with its mounted key."""
     _required(seller=seller, namespace=namespace, host=host, host_user=user, host_key=key)
     deployment = RELEASES[_seller(seller)][0].name
+    ssh_port = _ssh_port(port)
+    # The name OpenSSH records a host's key under: bare at port 22, with its port at others.
+    endpoint = host if ssh_port == 22 else f"[{host}]:{ssh_port}"
     _tool(which, "kubectl")
     cluster = Cluster(run, namespace, context)
-    return cluster.execute(deployment, ["sh", "-c", CHECK_HOST, "sh", host, user, key])
+    return cluster.execute(
+        deployment, ["sh", "-c", CHECK_HOST, "sh", host, str(ssh_port), user, f"{endpoint} {key}"]
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -344,7 +359,8 @@ def _parser() -> argparse.ArgumentParser:
     step("install", "dir", "namespace", "context", "seller").add_argument(
         "role", choices=PRINCIPALS
     )
-    step("check-host", "seller", "namespace", "context", "host", "host-user", "host-key")
+    step("check-host", "seller", "namespace", "context", "host", "host-port", "host-user",
+         "host-key")
     step("mint-key", "dir", "url", "name", "scope")
     return parser
 
@@ -364,7 +380,8 @@ def main(
                     run=run, which=which)
         elif given.step == "check-host":
             return check_host(given.seller, given.namespace, given.context, given.host,
-                              given.host_user, given.host_key, run=run, which=which)
+                              given.host_port, given.host_user, given.host_key,
+                              run=run, which=which)
         else:
             mint_key(given.dir, given.url, given.name, given.scope)
     except Refused as refusal:
