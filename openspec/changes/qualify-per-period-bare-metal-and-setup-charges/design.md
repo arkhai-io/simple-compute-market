@@ -399,9 +399,12 @@ A live observation counts only with basis `adjudicator` and the adjudicator id
 because the name was not held, does not count. Everything SCM does — filing, contesting,
 and servicing what the ruling's effects left at payments — is the same whoever rules.
 
-A person's ruling of a contested case stays unobserved live. The roadmap says so: it rests
-on lane rows, whose double answers with basis `operator`, and on the authority's own
-qualification of its operator route (D2).
+A person's ruling of a contested case stays unobserved live, and Goal 8 completes without
+it (51 F1). The roadmap states this under Goal 8's "Accepted limitations": in production a
+person at the dispute authority rules such a case, SCM's handling of that ruling rests on
+lane rows, whose double answers with basis `operator`, and the operator route itself is
+qualified by the payments service's own live tests
+(`openspec/specs/deal-lifecycle/architecture.md`, "External authorities").
 
 Rejected:
 
@@ -409,9 +412,13 @@ Rejected:
   earliest form whose required observations were the other five; the goal's completion
   claims a buyer's remedy against a seller that contests, which this observation is the
   only live evidence of.
-- A person ruling during the run, alone or beside the adjudicator. They would have to rule
-  within a module's polling bound with exactly the listed effects, and what it adds is
-  evidence about the authority's own operator route.
+- A person ruling during the run, alone or beside the adjudicator (51 F1). A person cannot
+  be part of an automated, repeatable live verification test: they would have to rule within
+  a module's polling bound with exactly the listed effects, and what it adds is evidence
+  about the authority's own operator route. A topology policy ruling as an operator is no
+  such evidence either, since it is a double for that person
+  (`docs/guidance/engineering/system-tests.md`, "Locally verifiable and external-topology
+  scenarios").
 - Accepting either basis. The evidence would no longer say who ruled, and a case that
   reached the wrong judge would pass.
 
@@ -854,8 +861,9 @@ Rejected:
 ### D19 — A rule system's name is checked by its form at load, and against the authority by `check-mediation`
 
 The authority refuses no name, so a misspelled one publishes, is accepted and is signed; the
-case it governs then waits for a person, and the Agreement cannot be corrected. Two checks
-stand before that:
+case it governs then takes the authority's default, waiting for a person where that holds no
+mechanical rules, and the Agreement cannot be corrected. Two checks can find a wrong name,
+and only the first always runs:
 
 - **Form, when configuration loads.** The entry model holds `rule_system` to the contract's
   pattern, `^[a-z0-9][a-z0-9_-]{0,63}$`, in a storefront's, a buyer's and a registry's
@@ -887,18 +895,31 @@ over the function in `kit/arkhai-mediation` that the VM storefront's already cal
 take the same `[[Dispute]]` entries. The Helm test stays the VM chart's.
 
 Publication makes no network call to the authority, before or after this, so an authority's
-outage never stops a seller publishing. What the two checks leave is a rule system the
-authority drops while a seller is live, found when the command is run again. A storefront's
-status reading the authority as it runs is revisited if authorities drop rule systems while
-sellers are live.
+outage never stops a seller publishing. The two checks therefore leave two gaps (51 F2): a
+well-formed name the authority does not hold, published and signed because nobody ran the
+command, and a rule system the authority drops while a seller is live, found when the command
+is run again. Nothing enforces the command. A storefront's status reading the authority as it
+runs is revisited if authorities drop rule systems while sellers are live.
+
+**The documents give an order that keeps a wrong name out of a deal.** A name takes effect
+when the storefront restarts, and a restarted storefront publishes and trades at once, so in
+a chart deployment the Helm test and a command run in the pod both report after offers are
+open. The step that comes first needs no command:
+
+1. Whoever writes a name, a seller in its own entry or a registry operator in a
+   recommendation, copies it from `rule_systems` in the authority's public description.
+2. The seller runs `check-mediation` as soon as the storefront has restarted with the name,
+   its own or a recommended one. A seller that starts its storefront by hand runs it before,
+   since the command needs no running server.
 
 Rejected:
 
 - The advertisement copy listing the authority's rule systems, with or without their chains,
   and publication checking against it. The person who writes the name writes the list beside
   it, so the entry would mostly be checked against itself.
-- Publication reading the live description. It makes publishing depend on the authority
-  being reachable.
+- Publication reading the live description and refusing a name it lacks. It would find every
+  wrong name before a deal, and makes publishing depend on the authority being reachable, which
+  a mistake that delays a ruling does not justify.
 
 ### D20 — A buyer that states a rule system holds an option to it; a buyer that states none is shown it
 

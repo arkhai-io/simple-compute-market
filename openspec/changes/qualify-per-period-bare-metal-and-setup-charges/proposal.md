@@ -71,9 +71,10 @@ evidence rests on.
   `rule_system`, `dispute_window_seconds` and `case_hold_max_seconds`, a registry's
   recommendation carries them, and a payments clause may leave its window to the entry. The
   published option and the Agreement carry the name.
-- **A misspelled name is found before a dispute** (D19): `check-mediation` asks the
-  authority whether it holds the rule system, and the bare-metal and API-credits
-  storefronts gain the command.
+- **An operator can check a name against the authority** (D19): `check-mediation`, when it is
+  run, asks the authority whether it holds the rule system, and the bare-metal and
+  API-credits storefronts gain the command. Nothing forces it to be run, so the documents
+  give the order that keeps a misspelled name out of a deal.
 - **A buyer that states a rule system holds an option to it**, and every buyer is shown the
   one an option names (D20).
 - **Evidence is packaged in one place** (D21): a buyer's appended evidence names the buyer
@@ -261,8 +262,9 @@ The paths this change creates:
 - D5: `openspec/specs/test-compatibility/architecture.md`, "Payment evidence
   ownership", for which observations are live and which are lane rows; Goal 8's "Done
   when" in `docs/development/ROADMAP.md`, its live-evidence clause reworded to the rule.
-- D6: `docs/development/ROADMAP.md`, Goal 8, for the criterion and for a person's ruling
-  staying unobserved live; `openspec/specs/test-compatibility/spec.md` and
+- D6: `docs/development/ROADMAP.md`, Goal 8: its "Done when" for the criterion, and its
+  "Accepted limitations" for a person's ruling staying unobserved live, naming the payments
+  service's own live tests as what qualifies that route; `openspec/specs/test-compatibility/spec.md` and
   `e2e-tests/README.md`, for the adjudicator's two rulings.
 - D7: `docs/development/ROADMAP.md`, Goal 8; `openspec/specs/deal-lifecycle/architecture.md`,
   "External authorities" and "Current limits".
@@ -296,7 +298,11 @@ The paths this change creates:
   `docs/seller-quickstart.md` and `docs/bare-metal-seller-quickstart.md`, for an entry with
   placeholder values; `docs/operator-handbook.md`, for the upgrade order.
 - D19: `openspec/specs/deployment-state/spec.md`, through this change's delta;
-  `docs/operator-handbook.md`, for `check-mediation` in the three storefronts.
+  `docs/operator-handbook.md`, for `check-mediation` in the three storefronts, that nothing
+  runs it for the operator, and the order for stating a name; `docs/seller-quickstart.md` and
+  `docs/bare-metal-seller-quickstart.md`, for that order beside the entry's example;
+  `openspec/specs/registry-discovery/configuration.md`, for a registry operator copying a
+  recommended name from the authority's public description.
 - D20: `openspec/specs/deal-lifecycle/spec.md` and
   `openspec/specs/buyer-orchestration/spec.md`, through this change's deltas;
   `docs/buyer-quickstart.md`; `docs/seller-quickstart.md`, for naming one once buyers have
