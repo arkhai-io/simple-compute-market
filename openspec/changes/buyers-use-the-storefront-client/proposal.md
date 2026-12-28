@@ -1,5 +1,16 @@
 # Buyers call storefronts through the typed client
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. It moves production buyers onto generated
+> storefront clients, deletes `core_buyer`'s transport, rewrites the tests bound to it, and
+> gives the heartbeat, the fulfillment reads and the seller's lifecycle commands generated
+> methods. That answers D1, D2, D3, D6 and D7 here, and Q1, Q2, Q4, Q5, Q6, Q7, Q9 and Q10.
+> This change keeps the four buyer command behaviours (D9, Q8), the buyer command tests
+> that replace a library's name rather than their module's factory (D8), and API credits'
+> `chain_name` (Q3). `contract-driven-authenticated-routing`, which the text below names, was
+> absorbed by that change and is removed.
+
 ## Why
 
 A storefront's routes have a typed client, `StorefrontClient` and

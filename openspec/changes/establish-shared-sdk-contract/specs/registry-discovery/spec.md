@@ -1,124 +1,55 @@
 ## ADDED Requirements
 
-### Requirement: Discovery clients share a checked contract
+### Requirement: Discovery's behaviour is recorded in examples
 
-SCM SHALL expose one language-independent description of registry discovery
-authored in OpenAPI and shared by server and client generators. It SHALL
-cover the descriptor, filter
-specification, listing search and listing detail. SCM SHALL check this
-description against the service and supply common protocol examples that
-client packages can exercise independently. Each example SHALL state a
-result's expected provenance as the registry authority and the source URL it
-was read from, without prescribing a client's result shape or merging results,
-and SHALL trace each input of the four reads to the exact request a client
-sends and the verified answer it receives, leaving errors of a host language's
-own types to that language. A generated client operation SHALL enter one
-operation-aware protocol transport with the operation and resource its
-declaration names, never with a path the transport interprets, and SHALL
-convert no response to a model before its raw status, headers and body are
-verified; the descriptor read SHALL enter it as an explicit unsigned public
-bootstrap.
+The registry package MUST carry, beside its specification, examples of what the specification cannot express about reading listings, each stating the exact request a client sends and the verified answer or refusal it receives. They MUST cover an omitted and an empty status, an empty filter value, an unknown filter and a `strict.` override of one, a filter-specification ETag, a page shorter than its total, one listing ID at two registries and at two addresses of one registry, and inputs refused before signing. Every value in them MUST be synthetic. The registry's tests MUST replay them through its client.
 
-#### Scenario: A partial page contains fewer listings than the total
+#### Scenario: A search omits its status, then empties it
 
-- **WHEN** a registry returns ten listings out of seventeen matches
-- **THEN** the shared contract check requires the response to report seventeen in `total_after_filter`
-- **AND** the check fails if a new description omits that field or silently substitutes the page length
+- **WHEN** the examples search with `status` omitted and then with `status=`
+- **THEN** the first answer holds open listings alone and the second holds listings of every status
 
-#### Scenario: Two registries publish the same listing
+#### Scenario: A filter the registry does not know
 
-- **WHEN** two independent registry authorities return the same listing identifier in the shared examples
-- **THEN** the examples retain both publications and identify the authority and the source URL that supplied each one
+- **WHEN** an example sends a filter, or a `strict.` override of one, that the registry's filter specification does not name
+- **THEN** the answer is a verified 400
 
-#### Scenario: One authority answers on two endpoints
+#### Scenario: Two registries hold one listing ID
 
-- **WHEN** two configured endpoints of one registry authority return the same listing identifier in the shared examples
-- **THEN** each expected result names the same authority and its own source URL
-- **AND** a publisher field named `source` alters neither value
+- **WHEN** two registries of different authorities answer with the same listing ID
+- **THEN** the example expects both publications, each with the authority that signed it and the address it was read from
 
-#### Scenario: A listing search keeps the released meaning of its inputs
+#### Scenario: An input cannot form the request
 
-- **WHEN** the shared examples search listings with status omitted, status empty, an empty filter value, an unknown filter name, a `strict.` override of an unknown filter, or a filter-spec ETag that is empty
-- **THEN** each example names the exact query string sent and the verified answer: open listings for an omitted status, no status restriction for an empty one, the empty filter ignored, a verified 400 for either unknown name, and the ETag sent as the signed `filter_spec_etag` parameter with no `If-Match` header
+- **WHEN** an example supplies a publisher scheme with no identifier, or a listing ID that is not one path segment
+- **THEN** the expected outcome is a refusal before anything is signed or sent
 
-#### Scenario: An input that cannot form the request is refused before signing
+### Requirement: The filter specification's ETag is its body's
 
-- **WHEN** the shared examples supply an incomplete publisher pair, a reserved key among the filters, or a listing identifier for detail that is not one lossless path segment
-- **THEN** the expected outcome is a refusal before any request is signed or sent
-- **AND** a listing search still returns every published identifier unchanged, including one that cannot be fetched separately
+The registry's answer to a filter-specification read MUST carry an `ETag` header whose value is the body's `etag`.
 
-#### Scenario: A generated client receives an unverifiable answer
+#### Scenario: A client caches the filter specification
 
-- **WHEN** a generated listing read receives a response whose signature or binding does not verify
-- **THEN** the transport refuses it before any model is built from its body
+- **WHEN** a client reads the filter specification
+- **THEN** the `ETag` header and the body's `etag` name the same version, which a search sent under it accepts
 
-#### Scenario: Authentication information disappears
+## MODIFIED Requirements
 
-- **WHEN** a signed read loses its exact retry rule or names a resource absent from its path
-- **THEN** the shared check rejects the input before it can become a client or server binding
+### Requirement: The key issuance contract is recorded in versioned artifacts
 
-#### Scenario: A generator silently changes data
+The registry's specification, which [service-api-contracts](../service-api-contracts/spec.md) governs, MUST state for the recovery operations — the issuance route, the withdrawal route and `DELETE /admin/api-keys/{key_id}` — each operation's bearer authorization, its `Expected-Registry-Authority` header, and every answer with its schema, the `401`, `409`, `412`, `422` and `503` refusals and the revocation's bodyless `204` and its `404` included, `registry_authority` on the `201`, the `200` answers and the `412` alone. The registry package MUST carry `api-key-issuance.v1.cases.json`, recorded cases of requests each with its expected answer or a lost response, covering a first issue, an exact replay, a conflict, a withdrawn id with no key, an issuance minted then withdrawn, a lost response, an unauthorized request on each operation, a malformed issuance id, a malformed request under an id that minted, a revocation and its repeat after a lost answer, a revocation of an unknown key, a request without the authority header on each operation, and two registries holding the same key id, each operation stating the other's authority refused `412`. Each recorded request MUST state its headers, `Expected-Registry-Authority` included wherever its operation requires it; a value the replayer supplies — the administrator key, and the authority principal of the registry under test or of the other registry — MUST be a named binding the replayer resolves, never a recorded value. Every value in them MUST be synthetic, and no secret or real administrator credential MUST be recorded. The package MUST declare the exact contract versions the registry serves. The registry's tests MUST replay every served version's cases over HTTP against the registry on SQLite and PostgreSQL, holding each answer to the specification, checking generated values by type and pattern, and checking that no repeat answer carries a secret field. A change that breaks the contract MUST add a new version on a path of its own beside the earlier one rather than change it, and the earlier version's routes and behaviour MUST stay served while it is supported.
 
-- **WHEN** a regenerated client introduces a null retention field in an RFQ-disabled descriptor or drops a registry-specific listing field
-- **THEN** the shared examples expose the difference from the original verified response
+#### Scenario: The served contract drifts
 
-#### Scenario: The registry migrates one route at a time
+- **WHEN** a change makes an issuance route answer a status or a body the registry's specification does not state for it
+- **THEN** the replay of the recorded cases fails, naming the operation and the difference
 
-- **WHEN** a test application serves the existing registry routes with the four discovery routes substituted by their generated declarations, with RFQs enabled and with them disabled
-- **THEN** each request meets one admission path and the normal inventory check passes
-- **AND** signed successes and refusals agree with the unchanged service
+#### Scenario: The recorded cases replay
 
-### Requirement: Each discovery operation declares its identity and admission once
+- **WHEN** the registry's tests replay `api-key-issuance.v1.cases.json`
+- **THEN** every step answers as recorded, a lost response's repeat answering the receipt of the key its first step minted
 
-Each operation of the shared contract SHALL keep its released OpenAPI `operationId` where one was served, or take its stable protocol name where none was, and SHALL record its exact signed operation name separately. Each SHALL map to one stable public method per client language, and a generator SHALL refuse two operations whose method names collide after name conversion. Each operation SHALL carry one `x-scm-operation` declaration naming its signed operation, access mode, permitted roles, audience, resource parameter or its explicit absence, credential rules and exact retry policy, and SHALL defer the signed bytes and their verification to the `marketplace-identity` request profile it names by version. A declaration that is missing, conflicting, or carries an unknown policy or extension version SHALL be refused before any binding is generated. Read-key enforcement SHALL be declared apart from role checks, as a named credential policy the server's native code enforces and no generated adapter enforces again, and the server SHALL decide admission whatever checks a client performs. The descriptor SHALL be declared public, needing no signature, role or read key whatever the registry's read gate; the filter specification, listing search and listing detail SHALL be declared signed, admitting the read roles, and SHALL name the read-key policy, which asks any active read- or write-scoped key while the read gate is on and nothing while it is off. Admission SHALL keep the released order: the signature, audience and resource, then the role, then the read-key policy. Wherever generated and existing route declarations coexist, each request SHALL meet exactly one admission path, and an application in which two routes would match one method and path SHALL be refused before it serves a request.
+#### Scenario: A breaking version is added
 
-#### Scenario: A listing detail binds its listing
-
-- **WHEN** the declaration for `listing.get` is read
-- **THEN** it binds `listing_id` as the resource, and the declaration for `listing.list` binds no resource
-
-#### Scenario: A read gate is on
-
-- **WHEN** a registry's read gate is on and a client reads the descriptor unsigned and keyless, then sends a correctly signed listing search with no key
-- **THEN** the descriptor is answered, and the search is refused by the read-key policy after its signature and role are admitted
-- **AND** with the read gate off the same search is answered, while an unsigned one is refused in either setting
-
-#### Scenario: A declaration is incomplete
-
-- **WHEN** an operation's `x-scm-operation` omits its retry policy, or names an extension version the generator does not know
-- **THEN** generation is refused and no binding is written
-
-#### Scenario: Two method names collide
-
-- **WHEN** two operations convert to the same public method name in one client language
-- **THEN** generation for that language is refused
-
-#### Scenario: A client skips its own checks
-
-- **WHEN** a client sends a listing read without the role or read key its declaration requires
-- **THEN** the registry refuses it under the declaration, whatever the client checked
-
-#### Scenario: A route is declared twice
-
-- **WHEN** a generated route declaration and an existing one would both admit the same request
-- **THEN** the application is refused before it serves a request, naming the method and path
-
-### Requirement: Stable bindings and explicit coverage
-
-SCM SHALL classify each public operation by client coverage and preserve published identifiers independently of server handler names. Every supported binding SHALL be reproducible from the same pinned input.
-
-#### Scenario: An implementation changes name
-
-- **WHEN** a handler is renamed without a contract change
-- **THEN** regeneration preserves the public operation ID, signed name and native method names
-
-#### Scenario: A new optional route appears
-
-- **WHEN** an optional public route is missing from the coverage inventory
-- **THEN** the inventory check fails until its delivery status is recorded for each supported binding
-- **AND** marking the operation pending does not expose a method prematurely
-
-#### Scenario: Regeneration masks a break
-
-- **WHEN** a candidate removes a required result field and refreshes all bindings without an approved migration
-- **THEN** the comparison with the released baseline still fails
+- **WHEN** a change breaks the issuance contract
+- **THEN** it adds a new version's operations on a path beside v1's in the specification, with cases of their own, the package declares both served, and the tests replay each served version's cases

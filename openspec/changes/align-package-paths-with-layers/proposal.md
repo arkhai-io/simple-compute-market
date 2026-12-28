@@ -123,6 +123,11 @@ The paths this change creates, each marked possible where its design decides whe
 
 ## Dependencies and Related Changes
 
+- **`establish-shared-sdk-contract`** removes `core/storefront-client`, so its move and its
+  override row go with it if that change lands first. It adds client packages under
+  `domains/` whose paths already say their layer, leaves `core/registry-client` and
+  `provisioning/compute/client` where they are for this change to move, and puts each
+  service's specification inside the package this change moves.
 - `enforce-package-layers`'s audit should land first, so the override rows exist
   to be deleted and the check proves each move conforms. The moves are not blocked
   on it; without it, the acceptance test is the citation and packaging checks alone.

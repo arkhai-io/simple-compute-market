@@ -1,285 +1,493 @@
-# One SCM discovery contract
+# One API specification per service, with controllers and clients generated from it
 
 ## Context
 
-A client implementer needs a contract usable without reading Python. Today a
-handler can return an untyped dictionary and a client can silently read the
-wrong count. Existing installations must keep working during adoption.
+Six services answer 320 operations: provisioning 110, the VM storefront 56, the
+bare-metal storefront 51, the registry 44, the API-credit service 32 and its storefront
+27. Nothing states any of these APIs completely in a form another language can read.
+
+- **A route is stated several times.** The server declares it, the client restates it,
+  and buyers write some of it a third time over `core_buyer`'s own transport. The
+  declarations have five row types.
+- **Copies have drifted.** A registry page of ten listings out of seventeen reports
+  `total_after_filter: 17`, and the Python page adapter reads `total` and loses it. A
+  production buyer sends a selection-only opening in a spelling the typed client does
+  not. No test noticed either.
+- **Admission has two forms.** Provisioning and the API-credit service check a request
+  against a route table before the application runs. The registry, the storefronts and
+  deal-servicing check inside each route, and need a fallback and a startup inventory to
+  cover what no route runs.
+- **Seven hand-written client packages** (about 12,500 lines) hold what a generator can
+  write, and exist in Python alone.
+
+The operations by how they admit: 282 signed, 6 more signed pool-override routes that
+bind a composite resource, 1 public (the registry's descriptor, unsigned request and
+signed answer) and 31 unsigned (14 behind the registry's administrator key, 17 open to
+anyone). Of the signed ones, 187 re-run an exact retry and 95 answer it from the record;
+109 act on no single object, 144 bind one path parameter, and the rest bind a body field
+or a value composed of several.
+
+Round 1 built an earlier design for the registry's four discovery reads: a contract
+bundle under `sdk/`, generated test bindings and a coverage inventory. Its triage widened
+the change, and the owner settled D8 to D21. They replace D1 to D7 whole, which the
+reviews and the ledger still cite by number and Git history holds. What round 1 built and
+this design does not use is deleted (D18).
 
 ## Decisions
 
-### D1 — Author OpenAPI in SCM
+### D8 — Request and response classes are generated from the specification, and a hand-written class can stand in
 
-Maintain OpenAPI 3.1, a documented extension profile, protocol examples and
-a manifest together under `sdk/contracts/discovery/`. Version this bundle
-independently with SemVer, starting the first local bundle at 0.1.0, and
-identify its exact bytes by digest. Pin both in each consumer. Reject missing references and undeclared extension versions.
-A Python wheel may carry these files but never defines them. Exporting FastAPI
-misses untyped results and forces a Python build on other implementers.
+A service's handlers take and return classes generated from its specification by
+`datamodel-code-generator`. A hand-written class can stand in for any schema, named in the
+service's class mapping by its import path. A test holds each mapped class and its schema
+together: what one admits, refuses and serializes, the other does.
 
-Cover the public descriptor and signed filter specification, listing search
-and listing detail first. Keep envelopes strict about required fields while
-retaining arbitrary domain fields, integer precision and absent versus null
-values. Resolve filters from the selected registry at runtime. A registry URL
-or a listing ID alone cannot identify a publication across marketplaces.
+```toml
+# the registry's class mapping
+[classes]
+ListingRecord = "market_core.publications.ListingRecord"
+```
 
-### D2 — Keep operation identities stable
+The mapping is the list of what is still written by hand. A service converts with many
+rows, and a row goes when its class has no behaviour a schema cannot state.
 
-For each method and path freeze the existing released OpenAPI operationId
-where present. For a new one use the stable protocol name. Record the exact
-signed operation separately in the extension. Map each operation to a stable
-public method per language and reject collisions after name conversion.
-For example, GET /listings records listing.list as its signed operation.
-A Python handler rename cannot change either identifier or the signed bytes.
-Deriving public names from controller names would break callers on refactors.
+Rejected: generating every class at once, since some carry validation shared with code
+that reads no HTTP; and keeping every class by hand, which leaves the specification a
+second statement.
 
-### D3 — Generate bindings and isolate protocol code
+### D9 — A service builds its routes from its packaged specification when it starts
 
-Pin OpenAPI Generator 7.29.0 by artifact digest, local templates and build
-dependencies. Generate offline into an empty tree and compare deterministic
-outputs. Generate FastAPI route declarations, model bindings, admission
-declarations and handler interfaces. Attach existing business handlers through
-an adapter in a test app. Import and exercise the generated app. A valid schema
-or a compiling client alone misses server import failures.
+Each service lists the function that handles each operation and nothing else about the
+route:
 
-Generate Python operations and models as a test consumer here. Each generated
-operation yields a request descriptor — its operationId, the signed operation
-and resource its `x-scm-operation` declares, the method, the path and the exact
-query and body — and enters one operation-aware native protocol transport
-(design review 01, F1). The transport signs the declared operation, sends the
-exact bytes, and verifies the raw status, headers and body before any generated
-model conversion; a response that fails verification reaches no model. The
-descriptor read enters the same transport as an explicit unsigned public
-bootstrap carrying only a request identity, verified against the principals its
-answer names. The transport takes its operation and resource from the
-descriptor, never from a path switch, so the generated operations are the one
-route list. The existing Python transport, `RegistryClient` and its
-`request_route`, is unchanged and serves only as an independent baseline.
-Compare the generated consumer with both the live handler wire results and that
-baseline before convenience mapping. Keep the
-legacy page adapter discrepancy visible separately. The Python SDK migration
-will ship generated bindings in a native package behind compatible interfaces.
-Each language owns its generated client and native package. Keep trust
-decisions with callers and reusable signing, verification,
-lossless decoding and retries outside templates. Stock model conversions can
-silently inject nulls, round integers or discard fields. A convenience SDK
-wraps the generated client without duplicating its route list.
+```python
+HANDLERS = {
+    "negotiate_new": negotiations.open,
+    "negotiate_continue": negotiations.advance,
+}
+```
 
-### D4 — Declare admission once and migrate separately
+A reader in `kit/authenticated-requests` loads the specification shipped in the service's
+wheel, builds the admission core's route table and registers each route with its handler.
+It is ordinary JSON reading: on a synthetic specification of 112 operations and 600 KB,
+parsing took 2 ms and adding the routes 6 ms, without building the admission rules, which
+were not written.
 
-Document an x-scm-operation object per operation with signed name, access
-mode, permitted roles, audience, resource parameter or explicit absence,
-credential rules and retry policy. Reference the versioned marketplace
-identity profile for exact byte encoding and verification. Identity v3 signs
-the method, the raw query, the content digest and its covered fields, never
-the base path or target URI: the route derives the operation and resource, so
-a proxy's path spelling changes no signed byte. For listing.get
-bind listing_id. For listing.list bind no resource. Reject missing, conflicting
-or unknown policies before generation. Separate read-key enforcement from
-role checks. The server decides admission even when a client skips its checks.
+- **No code generator runs in a service or ships in its image.** Generated classes are
+  made by the build and packaged in the wheel (D13).
+- **Startup refuses a mismatch**: an operation with no handler, a handler with no
+  operation, a declaration that is incomplete or of an unknown version, or two paths whose
+  order cannot be decided. CI builds each service's application, so each refusal is met
+  there first.
+- **Every service uses the route-table form.** The per-route form, the unmatched-request
+  fallback and the startup inventory retire. A request no operation matches is answered as
+  [marketplace-identity](../../specs/marketplace-identity/spec.md) requires.
+- **The table's unsigned routes are named by method and path.** By path alone, as the core
+  marks them today, an open read would open a signed write on the same path.
+- **A literal segment decides before a parameter**, as OpenAPI says. Two templates neither
+  of which is the more literal are refused. None of the six services has such a pair.
+- **A path has one form, without a trailing slash.** Five of provisioning's paths, nine
+  operations, are declared with one: `/hosts/`, `/hosts/{host}/vms/`, `/jobs/`, `/pools/`
+  and `/relays/`. The slash form stops being served.
+- `/openapi.json` answers the specification itself. The documentation pages are not
+  operations and are declared nowhere.
+- Where a specification cannot say something, the service's code does: that setting an
+  injected clock is exempt from request freshness is decided by whether the clock is
+  injected.
 
-The four declarations preserve the released admission (design review 01, F3).
-`registry.descriptor.read` is public: no signature, roles, resource or
-credential, and no read key whatever the registry's read gate. `filter.get`,
-`listing.list` and `listing.get` are signed always, admit the read roles, take
-`RERUN`, bind `listing_id` for `listing.get` alone, and name one credential
-policy, `registry.read-key`. The extension profile defines that policy: when
-the registry's read gate is on, which its descriptor advertises as the
-`key-gated` access posture, a request presents any active read- or
-write-scoped key; when it is off, the policy asks nothing. The policy is
-declared, not generated: the existing native handler keeps enforcing it, and a
-generated adapter never enforces it again. Evaluation keeps the released order —
-signature, audience and resource first, then role, then the read-key policy — so
-each refusal is the one the released service gives. The generated application
-proves a signed success and each refusal with the gate on and off.
+Rejected:
 
-Prove the one-admission-path guarantee in a mixed test application (design
-review 01, F2): the existing registry router with the four routes substituted by
-their generated declarations, in both optional configurations, RFQs enabled and
-disabled. Composing it refuses, before serving any request, a method and path
-that two routes would both match, naming them, so a generated declaration
-cannot sit unreached behind an existing one. Signed successes and refusals
-agree with the unchanged service. Keep production unchanged. A global switch with partial coverage would
-leave gaps. The routing change owns full inventory parity, unmatched requests,
-cutover and rollback. Do not copy policies into a second authored table.
+- **Generating the controllers with the stock server templates.** In round 1 the generated
+  application could not be imported with two of the registry's patterns, gave handlers no
+  request, and lost unknown fields.
+- **Generating a route file at build time.** It keeps routing off the specification at
+  runtime, but needs a generator of our own, and the image would hold the same facts
+  twice.
+- **Keeping hand-written routes, tested against the specification**, which leaves two
+  statements of each route.
 
-### D5 — Compare behavior across versions
+### D10 — Each service has one complete specification, shipped in its own package
 
-Use marketplace-v0.5.0 as the initial released service reference and check
-for newer releases at implementation. Capture operation IDs and actual wire
-examples even where earlier schemas lack detail. Compare with the last released
-contract and landing branch thereafter. Fail closed on missing required
-baselines. Reject unreviewed breaking changes even after regeneration.
-The bundle follows the repository's versioning rule (design review 01, F4): an
-incompatible revision is never made in place but takes a new contract version,
-with a minor bump before 1.0.0 and a major one from 1.0.0, and an explicit
-migration. Use minor versions for compatible features and patches for
-compatible fixes. Moving the bundle to 1.0.0 is a deliberate decision, not a
-consequence of a change.
+A service's specification describes every operation it serves, in one OpenAPI 3.1 JSON
+document inside its Python package. Services that serve the same route each describe it.
+The copies may differ, and nothing compares them: that the services work together is what
+the end-to-end tests prove.
 
-Check ten items out of seventeen, empty pages, wrong detail IDs, two sources
-for one listing, optional RFQ fields, unknown fields and exact large integers.
-State each result's expected provenance as its authority and the source URL
-it was read from, for independent authorities and for two endpoints of one
-authority, a publisher field named `source` altering neither. Prescribe no
-native result shape and no merging of results.
+Two results follow:
 
-Trace each input of the released reads to the exact query or path sent and
-the verified answer. An omitted status reads open listings; an empty one removes the
-restriction. An empty filter value is sent and the registry ignores it. An
-unknown filter name, or a `strict.` override of one, is sent and answered
-with a verified 400. Explicit pagination is sent unchanged; omitted pagination
-takes the registry's defaults. The ETag, an empty one included, travels as the
-signed `filter_spec_etag` parameter, never as `If-Match`. An incomplete
-publisher pair, a reserved key among the filters and a listing ID that is not
-one lossless path segment are refused before signing. Every published ID is
-returned unchanged. Errors of a host language's types stay native.
+- No contracts package is created for the specifications.
+- Routes a kit provides to several services, the site authority's and the deal lifecycle's
+  among them, keep that kit's hand-written classes permanently. Each service's
+  specification is mapped to them (D8) and tested against them.
 
-Exercise Ed25519 and EIP-191, query encoding, modified proofs, wrong role,
-authority and resource, stale filters and exact retries. Compare verified
-outcomes, allowing randomized signatures. Run common checks once in existing
-test lanes and package checks per language. Keep running-service exercises
-in existing end-to-end lanes. Do not introduce per-commit remote runs.
+Rejected: one specification per capability in a contracts package, assembled per service.
+A shared route is written once, but every service's API is then spread over several
+documents that an implementer must assemble.
 
-### D6 — Grow to the complete public SCM API
+### D11 — Two OpenAPI extensions state how requests are signed and admitted
 
-Track method, path, operation, optional configuration, consumers, status by
-language and reason for any exclusion against the server inventory. Fail on
-unclassified additions. Only internal routes can be permanently out of scope.
-Demand orders delivery. It cannot remove a public operation from the goal.
-After discovery, verify consumer usage at each stage and use it to prioritize
-operations, including RFQs. Independent developers must ultimately have access
-to every public operation.
+The document states its profiles once:
 
-### D7 — Review three rounds
+```json
+"x-scm-service": {
+  "version": "1",
+  "request_profile": "arkhai.market-request-signature.v3",
+  "response_profile": "arkhai.market-response-signature.v3"
+}
+```
 
-One implementation session and review per round. First define the bundle,
-inventory and generator inputs. Second exercise the generated server and
-Python bindings against real handlers. Third enforce compatibility, negative
-examples and CI. This separates generator failures from protocol failures
-without waiting for another SDK, production routing or publication.
+Each operation states its own admission:
 
-## Settled at round 1's triage
+```json
+"post": {
+  "operationId": "advance_negotiation",
+  "x-scm-operation": {
+    "access": "signed",
+    "signed_operation": "advance_negotiation",
+    "roles": ["seller"],
+    "resource": {"value": "{$request.path.listing_id}/{$request.path.neg_id}"},
+    "exact_retry": "recorded"
+  }
+}
+```
 
-The triage of round 1 (`cf16faf5a`, validated with `dev` merged at `41bd99102`)
-widened the change past what D1–D7 decide, so it returns to design. The owner settled
-what follows. D1–D7 stand as written until the design revises them, and where they
-disagree with this section, this section holds. Labels name the finding: F1–F5 are
-implementation review 06's, O1–O3 the owner's notes in 09.
+| Field | Value |
+|---|---|
+| `access` | `signed`; `public`, an unsigned request with a signed answer; or `unsigned`, neither signed |
+| `signed_operation` | The operation name the signature covers. Absent from an `unsigned` operation |
+| `roles` | Every role admitted, the administrator's included |
+| `resource` | `null`, or a template of OpenAPI runtime expressions: `{$request.path.x}`, `{$request.query.x}`, `{$request.body#/a/b}`. `"percent_encode": true` encodes each value, for one composed of parts that may hold a `/` |
+| `exact_retry` | `rerun` or `recorded`, on a `signed` operation |
 
-### The specs are the only contract
+- **Keys are OpenAPI `security`.** `admin_key`, `read_key`, `write_key` and
+  `account_certificate` are security schemes; alternatives are separate entries, and `{}`
+  among them says a gate may be off. A service's code enforces them, and a specification
+  never turns one on.
+- **The audience is not declared.** A core has one signer, so a service's audience is
+  always its own principals.
+- **`operationId` is the public method name**, in snake case, taking the names today's
+  clients use. This revises round 1's triage, which put a method name in the extension
+  beside an `operationId` FastAPI had made from a handler's name.
+- **One method and path is one operation.** The single pool-override read shares
+  `GET /api/v1/admin/pool-overrides` with the list today, told apart by its query. It
+  becomes `GET /api/v1/admin/pool-overrides/entry?site_id=…&pool_id=…&offering_mode=…`.
+- An unknown field, value or version is refused, by the build and at startup.
 
-- **Every application's API is specified in this change** (O1, F3). OpenAPI documents
-  cover the 316 routes discovery does not: provisioning 110, the VM storefront 56, the
-  bare-metal storefront 51, the registry's other 40, the API-credit service 32, its
-  storefront 27. Nineteen of them are test controls. Their controllers and clients are
-  generated and tested before the next release. Every documented operation is generated
-  onto every client: there is no "internal" or "excluded" route. Documentation pages
-  (`/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect`) are not operations and
-  are listed nowhere. This replaces D6's inventory: `coverage.json` and its check go.
-- **`x-scm-operation` stays on each operation** (O1) as the OpenAPI extension that says
-  how its request is signed and admitted. It names no Python class.
-- **`manifest.json` goes** (O1, F1). Each operation's public method name moves into its
-  `x-scm-operation`, one name that each language converts to its own spelling. The
-  version is `info.version`. The digest is computed from the contract's files, so it
-  covers the method names. A test shows that renaming a method changes it. This
-  replaces D1's manifest.
-- **No captured release answers are kept** (O1). They are deleted, with their capture
-  script. Compatibility compares a spec with the same spec on `dev` and at the last
-  release's tag, read from Git. `marketplace-v0.5.0` holds no spec. Before the deletion
-  its ten captured answers satisfied the discovery schemas, and its four `operationId`s
-  and signed names were the contract's. This replaces D5's captured reference.
+Rejected: naming the profiles, the audience and a credential policy on each operation,
+which repeats one value 320 times; and naming a resource by a function in service code,
+which a client in another language cannot read.
 
-### Checks
+### D12 — Generated clients replace the seven client packages
 
-- **Admission declarations are held to independent references** (F2, with the
-  reviewer's condition). No table of correct values is kept in a validator.
-  - Before generated controllers serve an application, its spec is compared with the
-    application as it stands, on every admission field: access mode, signed name,
-    audience, roles, resource and retry rule. Compared afterwards, the check would be
-    circular. `scripts/sdk_coverage.py` already reads the names and roles of mounted
-    routes, and its reader is kept and extended.
-  - The handlers enforce the read key whatever a spec says. Its tests therefore take
-    the expected result from the spec, with the read gate on and off.
-  - After the switch, an admission change is compared with the spec on `dev` and at the
-    last release. A breaking one needs a new version and a reviewed migration.
-- **One shared check holds a whole answer to its spec** (F5): a declared status, every
-  required header, and the body. Application tests and the end-to-end scenario use it.
-  One more assertion holds the filter specification's `ETag` to the body's `etag`.
-- **Integration tests use the generated client** (F4). A request no client can build
-  stays raw, is labelled a rejection test, and asserts the status and error code alone.
-  The shared check sits in the test connection beneath both.
-- **CI runs each check from the section that adds it**, not from a last section. Until
-  then a check that needs built wheels can be skipped in CI unseen.
+Every service has one client class, with one method per operation, sync and async. OpenAPI
+Generator 7.29.0 writes it from stock templates, for every language, so there is one
+generator's behaviour to learn.
 
-### Generation
+| Client | Package | Takes over from |
+|---|---|---|
+| Registry | `core/registry-client` | itself; it keeps the query compiler |
+| Provisioning | `provisioning/compute/client` | itself, and the resource-pool, site and VM operator clients |
+| VM storefront | `domains/vms/storefront-client` | the storefront and deal-lifecycle clients |
+| Bare-metal storefront | `domains/bare_metal/storefront-client` | the same |
+| API-credit storefront | `domains/apicredits/storefront-client` | the storefront client |
+| API-credit service | `domains/apicredits/service-client` | the site client |
 
-- **No template is written by hand** (O2). The spec holds the facts, the generator's
-  own templates write the client, and a small tested library signs, verifies and
-  admits. A stock template that proves unusable comes back to the owner before one is
-  written. This replaces D3's local templates.
-- What was tried, on the four discovery reads with OpenAPI Generator 7.29.0 and no
-  template of ours:
-  - The stock Python client passes every call through `ApiClient.param_serialize`, with
-    the method and the path as the spec writes it. A hook there finds the operation's
-    declaration and resource without interpreting a path.
-  - With `disallowAdditionalPropertiesIfNotPresent=false`, its models returned all nine
-    captured successful answers exactly. Two malformed answers were accepted: a missing
-    required nullable field became null, and a null the schema forbids was dropped.
-  - The stock FastAPI server could not be imported with the free-form `filters`
-    parameter or with the look-ahead in `listing_id`'s pattern. With both removed it
-    ran, but a handler is given no request, and a returned dictionary lost unknown
-    fields and gained `additional_properties`. A returned response kept its bytes.
-  - A 21-line function that builds the routes from the spec at startup served all four
-    reads, their filters and the `ETag`.
-  - Not tried: real signing or verification, request bodies, any other operation.
+`signed_client(...)` builds one with signing attached. Signing is a transport beneath the
+generated class: an `httpx` transport in Python, `fetchApi` in TypeScript. It is the only
+layer this repository writes per language, and it is held to shared signed examples such as
+`kit/identity/tests/unit/vectors/market_v3.json`.
 
-### Terms
+A package may subclass its generated class where a caller needs more than the
+specification says. The storefront clients keep `settle_evm` and `settle_agreement` that
+way, two named forms of one operation. About 740 lines of helpers that call no route move
+to the packages that own their subjects.
 
-- **"Client", not "SDK"** (O3). A generated client has one method for each operation. A
-  client package is what someone installs: the generated client, signing, and helpers.
-  Folders, scripts and Make targets lose "sdk"; `openapi/` is suggested for the specs.
-  The change keeps its name.
+The API-credit middleware's small Python, TypeScript and Rust clients stay hand-written
+and are tested against the API-credit service's specification.
 
-### Correction to D4
+What was tried: a stock Python client of the storefront, with a signing transport, sent a
+signed `negotiate_new` that the real admission core admitted; its exact retry was answered
+from the record with one dispatch, and a tampered answer was refused. Large integers and
+unknown fields were kept. A required field that is null-able, when missing, reads as null:
+accepted, since the answer check (D16) catches it in tests. The TypeScript client compiled
+under `--strict`.
 
-The released registry checks more than D4's order states: the signature, the operation
-and resource, the audience, freshness; the role, then a certificate the request
-carries; the request ID; the read-key policy. The discovery README states this order.
-D4 and the delta take it.
+Rejected: `openapi-python-client`, whose operations are functions in modules and which
+would be a second generator beside TypeScript's; and leaving today's packages beside
+generated ones, which keeps every route stated twice.
+
+### D13 — The build produces generated code, which is never committed and is reused by digest
+
+Generated folders are ignored by Git. Each holds a stamp, packaged with it:
+
+```json
+{"inputs": "sha256:9f2c…", "output": "sha256:41ab…"}
+```
+
+- **`inputs`** covers the specification, the pinned generator's version, its settings, the
+  class mapping and the generation script. It is computed from those files, never written
+  by hand.
+- When `inputs` matches, nothing runs. Otherwise the folder is filled from a per-user
+  cache keyed by that digest, or generated.
+- **`output`** covers the generated files, so a hand edit is detected and replaced.
+- `make dist`, environment setup and validation check the stamp first, so tests never run
+  on stale code.
+
+Only a machine that builds wheels needs the generator and its Java runtime, a pinned
+download of about 190 MB that is then cached.
+
+The wheels must carry files Git ignores, which Hatchling omits unless the wheel target
+lists them as `artifacts`. The packaging rule that nothing beside `packages` configures
+the wheel is amended to admit that one entry for generated code.
+
+Rejected: committing it, about 150,000 lines of Python that every change of a
+specification would rewrite in review; and generating it in every build, which costs Java
+and time when nothing has changed.
+
+### D14 — One change converts all six services, each in one step
+
+The six services convert in this change, the bare-metal storefront as fully as the rest:
+the change that would delete it, `unify-vm-and-bare-metal-storefronts`, has no date, and a
+service left between two forms is maintained in both.
+
+For each service:
+
+1. Write its specification from the application as it stands.
+2. Compare the two on every admission field: access, signed name, roles, resource and
+   retry. Run the service's tests with the answer check (D16). Both come before any route
+   changes; afterwards the comparison would be circular.
+3. Switch every route in one commit.
+4. Generate its client, move its callers, and delete what it replaces.
+
+There is no runtime switch. Rolling back is deploying the previous version, which is safe
+because no stored state changes. Signed messages are unchanged, so an old client works
+against a converted service, except on the paths this design changes (D9, D11), whose old
+client is corrected in the same commit. That is what lets services and their callers move
+at different times.
+
+Rejected: a change per service or group of services; and serving both forms behind a flag,
+which doubles what every test must cover.
+
+### D15 — What this change takes from its neighbours, and what follows it
+
+- **`contract-driven-authenticated-routing` and `site-route-contracts` are absorbed
+  whole** and retired. D9 gives every authority one admission form, and D8 and D10 settle
+  what `kit/site`'s routes and classes are.
+- **From `kit-owned-storefront-shell`**: declaring the storefronts' routes and building
+  them from the declaration. Its shared table disappears, since each storefront has its own
+  specification. It keeps the kit's route services, the contracts carve-out, the
+  convergence of behaviour and the listing controls.
+- **From `buyers-use-the-storefront-client`**: production buyers move onto the generated
+  clients, `core_buyer`'s own transport is deleted, and the tests bound to it are
+  rewritten. It keeps the four buyer behaviours of its D9 and what remains of its open
+  questions.
+- **From `sign-multi-language-credits-middleware`**: nothing.
+- **`generate-typescript-clients` follows this change.** It owns the TypeScript signing
+  transport, its tests against running services, and shipping the packages. Here, CI
+  generates and compiles a TypeScript client from every specification, so a specification
+  that language cannot use is refused as it is written.
+
+Moving the buyers changes two things they send, both toward what every storefront already
+serves: an opening carries its settlement selection beside the proposal, the member the
+request names; and a buyer whose policy rejects sends `exit`, since the route admits no
+`reject`. API credits' `chain_name` stays, stated in that storefront's own specification.
+
+### D16 — Specifications are versioned, compared across versions, and held to real answers
+
+- **Version.** Each specification has its own, in `info.version`, starting at `0.1.0`. Its
+  package's version would change with every internal fix and regenerate the clients for
+  nothing. Before 1.0.0 an incompatible revision takes a minor version and no
+  compatibility path ([`versioning.md`](../../../docs/guidance/engineering/versioning.md#before-100)).
+- **Digest.** Computed from the document when wanted. It is recorded in no manifest.
+- **Comparison.** CI compares each specification with the same one on `dev` and at the last
+  release's tag, read from Git, and refuses a break with no minor version. A change of any
+  admission field is reported by name; admitting more callers is a break as admitting fewer
+  is. `marketplace-v0.5.0`, the newest release tag, holds no specification, so there is
+  none to compare with until the next release.
+- **The comparison's tool is chosen in the first round.** An existing OpenAPI comparison
+  tool is tried first, and code is written here for the two extensions alone, which no tool
+  knows. If none handles OpenAPI 3.1, the finding returns to the owner before a comparison
+  of our own is written.
+- **Answers.** One check holds a whole answer to its specification: a declared status, each
+  required header, and the body. It sits in the test connection, beneath the generated
+  client and beneath a raw request alike, and the end-to-end scenarios use it. A request
+  no client can build stays raw, is labelled a rejection test, and asserts the status and
+  code alone.
+- **The key-issuance contract folds into the registry's specification.** Its separate
+  OpenAPI document and its list of served versions go. Its recorded cases stay and are
+  checked against the registry's specification, and a breaking version still takes a path of
+  its own beside the earlier one. The separate document is in no release, and no consumer
+  outside the repository is known.
+
+Rejected: captured release answers, which round 1 kept and its triage deleted; and a
+second key-issuance document held equal by a test.
+
+### D17 — Rules and examples live in the specification
+
+- A rule about one operation is in that operation's description.
+- An example body is written once, in `components.examples`.
+- One `examples.json` beside a specification holds what OpenAPI cannot express: a request
+  repeated, two registries answering with one listing ID, the inputs refused before
+  signing.
+- The [`service-api-contracts`](specs/service-api-contracts/spec.md) capability's companion
+  explains the extensions, the order in which a service checks a request, versioning, and
+  what identifies a publication across marketplaces.
+
+The order the registry checks in is the released one: the signature, the operation and
+resource, the audience, freshness; the role, then a certificate the request carries; the
+request ID; the key; the operation's own inputs.
+
+Rejected: a README beside each specification, which repeats it and can disagree with it.
+
+### D18 — Implementation cadence: two rounds
+
+**Round 1 proves the shared parts on one service, the registry**: the extensions and their
+reader, generation with its stamp and cache, the signing kit, the answer check, the
+compatibility comparison and the TypeScript compile; then the registry's specification,
+its switch, its client and its callers. It deletes round 1 of the earlier design: `sdk/`,
+`scripts/sdk_contract.py`, the hand-written templates, the coverage inventory and the
+committed test bindings. The route reader in `scripts/sdk_coverage.py` is kept and
+extended for D14's comparison.
+
+The registry is the service because it has nearly every kind of access: signed, public,
+administrator, read and write keys, and account certificates. A gap in the extensions is
+met there.
+
+**Round 2 converts the other five services together**, in an order that lets each stand on
+what is done: the API-credit service and storefront with the credits buyer and the shared
+buyer loop's calls; provisioning, its client and the storefront code that calls it; the VM
+storefront and its buyer; the bare-metal storefront, its buyer and provisioning's calls to
+storefronts. It ends by deleting the old shared clients and `core_buyer`'s transport.
+
+The sessions, in terms of the work: three in round 1, the shared parts, the registry's
+service and the registry's client with its callers; in round 2, one or two for each service
+with its client and callers, and one for the retirements. A service finishes, with its
+suites passing, before the next begins, so round 2 can be stopped between services. Each
+check runs in CI from the session that adds it.
+
+Rejected: one round, which would build five services on shared parts nobody had reviewed;
+and a round for each service or pair, whose reviews cost more than they would catch once
+the pattern is proven.
+
+### D19 — Shared code states the calls it needs, and each application supplies them
+
+Code that serves several markets cannot import one market's client. It declares the calls
+it makes, and each buyer or storefront passes them from its own client:
+
+```python
+class StorefrontCalls(Protocol):          # in core_buyer
+    def negotiate_new(self, body: dict, *, request_id: str) -> dict: ...
+    def negotiate_continue(self, negotiation_id: str, body: dict, *, request_id: str) -> dict: ...
+    def settle_escrow(self, escrow_uid: str, body: dict, *, request_id: str) -> dict: ...
+    def settle_status(self, escrow_uid: str) -> dict: ...
+```
+
+| Shared code | Calls it states | Supplied by |
+|---|---|---|
+| `core_buyer` | open, continue, settle, settle status | each market's buyer |
+| `kit/capacity-publication` | reserve, commit, release, truncate and activate a lease, subscribe, snapshot | each storefront, from the provisioning client or the API-credit service's |
+| `kit/contact-exchange` | start, read and end an introduction | the VM and bare-metal buyers and storefront commands |
+| `kit/deal-lifecycle-buyer` | commit, hint, end delivery, read | the VM and bare-metal buyers |
+
+`kit/pool-overrides` and `domains/compute/delivery` use a client only through objects they
+are given, and take the shared refusal error in place of the site client's.
+
+**The provisioning service uses the VM storefront's client for both compute storefronts.**
+It makes four calls to the one storefront it is configured with: capacity released, lease
+ended, health and system status. A test checks the four requests, and the answers read from
+them, against both storefronts' specifications.
+
+Rejected: a client for "a storefront" in general, whose specification would belong to no
+service (D10); and a provisioning setting naming the storefront's kind, which every
+deployment would have to fill in and which one compute storefront makes pointless. That
+setting is revisited if the four operations come to differ between the storefronts.
+
+### D20 — Where the code lives, and what the signing kit does
+
+| What | Where |
+|---|---|
+| A specification, its class mapping and its `examples.json` | Its service's Python package |
+| Reading a specification, building routes and the route table | `kit/authenticated-requests` |
+| Signing for clients, `signed_client`'s transport and the refusal error | A new kit, `kit/signed-http` |
+| Clients | The packages of D12 |
+
+`kit/identity` is not the place for the transport: everything that signs or verifies would
+then install an HTTP library. The architecture check's client allowlist gains
+`kit/signed-http`, the one internal package a client needs beyond what it may use today.
+
+The signing kit:
+
+- signs the operation and resource the specification declares for the request, and never
+  reads them from a path of its own;
+- verifies an answer's status, headers and body before a class is built from it;
+- takes the principals it trusts as a set or as a function returning one, called for each
+  request, since a buyer resolves its seller's principals each time;
+- takes a request ID and origin from its caller, through the generated methods' per-call
+  headers, so an exact retry repeats the identity of the request it repeats. The templates
+  accept such headers in Python and TypeScript; this has been read and not yet run;
+- hands the signed request and the verified answer to a capture its caller supplies, which
+  buyers keep as evidence;
+- raises one error for a refusal, carrying the status, the verified body and its code. For
+  an answer it cannot verify, the error says whether the answer carried no authentication
+  or a proof that failed, and holds no body, header value or credential. This takes over
+  what `name-unverifiable-responses` gave `core_buyer`, with its tests.
+
+### D21 — The guidance is rewritten around specifications and generated code
+
+The owner settled four principles, each with the layer that holds it:
+
+| Principle | Layer |
+|---|---|
+| A service's API specification is its only API contract: everything else about the API is generated from it or tested against it | engineering |
+| Generated code comes from the build, is never committed, and is reused until one of its inputs changes | engineering |
+| A code generator runs in the build and never ships in an image | engineering |
+| Each service owns its whole specification: copies of a shared route may differ, and the end-to-end tests prove the services work together | repository |
+
+The first changes how the guidance structures contracts and model classes, so it is a
+rewrite and no added sentence:
+
+- `docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP binding",
+  gives the capability that owns a route its contract, its wire models and its client. It
+  becomes: the service's specification is the contract, classes and clients are generated
+  from it, and a service's own code is its handlers and the route services beneath them.
+  The diagram beside it is redrawn.
+- `docs/guidance/engineering/generated-code.md` is new, under a new `generated-code` tag:
+  what is generated and what is written, inputs and digests, reuse, hand edits, and where a
+  generator runs.
+- `docs/guidance/engineering/packaging-hatchling.md` admits the one `artifacts` entry (D13).
+- `docs/guidance/repository/production-code.md`, `package-layers.md` and
+  `package-versions.md` follow: where each piece lives here, what a client package may
+  depend on, and that a specification is a versioned contract.
+- What the testing files say of typed clients and contract fixtures is brought to generated
+  clients and the answer check.
+
+Guidance is promoted at closeout, when the code it describes exists.
+
+Rejected: leaving the shared layer as it is and declaring this repository's exceptions to
+it. The principles hold in any repository, and the exceptions would contradict the rule
+they except.
+
+## Risks
+
+- **An edit to a specification changes who a service admits.** D16's comparison names every
+  admission change against `dev` and the last release, so a loosened one cannot pass as a
+  documentation edit.
+- **The second round is large**: 276 operations and three buyers before a review.
+  Its services are converted one at a time behind the pattern round 1 proves, and each one's
+  admission comparison is made before its routes move.
+- **Changes in flight edit the same files.** `dev` is merged into this branch between the
+  rounds. A route another change adds meanwhile is added to its service's specification at
+  the merge, and the service refuses to start until it is.
+
+## Not yet proven, and met in the first round
+
+- The registry's account certificates and its key gates in the route-table form, which
+  no authority using them has been in.
+- A caller-chosen request ID and origin through a generated method (D20).
+- Which comparison tool fits (D16).
 
 ## Open Questions
 
-For the design that revises D1–D7:
-
-- How are the specs divided between applications that share routes, and between
-  packages that ship them?
-- How do generated or spec-built controllers take over production routes, application
-  by application, and how is a cutover rolled back? D4 leaves production unchanged.
-- Which parts of
-  [`contract-driven-authenticated-routing`](../contract-driven-authenticated-routing/proposal.md)
-  and [`kit-owned-storefront-shell`](../kit-owned-storefront-shell/design.md) does this
-  change supersede? The owner expects all of the first and part of the second, whose
-  route contract table the specs would replace and whose non-goals name a generator.
-- Are the server's routes built from the spec at startup, or generated by the stock
-  templates with the spec and handlers adapted? Settle it by trying both on harder
-  operations, a signed `POST` with a body among them. Round 1's triage leaned to the
-  first. `kit/authenticated-requests` already admits from a route table.
-- Which access modes does `x-scm-operation` need beyond `signed` and `public`? Thirty-one
-  of the 316 routes are outside the request signature: 14 behind an administrator key
-  and 17 open to anyone, whose answers `public` would wrongly promise are signed.
-- Do the generated clients replace the seven existing client packages in this change,
-  or first sit beside them?
-- Is generated code committed, or ignored and generated by the build? The stock client
-  is about 6,300 lines for four operations, and generating it needs Java.
-- Should the contract README's repeated rules move into the OpenAPI descriptions,
-  leaving it the extension's fields, the order of checks, versioning, naming and what
-  identifies a publication? Recommended.
-- Should example bodies sit once in `components.examples`, with one `examples.json`
-  holding the scenarios OpenAPI cannot express? Recommended.
-- What cadence suits a change of 320 operations? D7's three rounds were for four.
-
-For later:
-
-- At first public distribution choose the hosting location and release
-  credentials. Local versioned artifacts suffice for the discovery stage.
+- Where specifications and packages are published, and with which credentials. Triggered by
+  the first publication outside this repository's own release, which
+  `generate-typescript-clients` meets first.

@@ -1,5 +1,16 @@
 # Design: kit-owned-storefront-shell
 
+> **Owed before this design is settled: reverification against
+> [`establish-shared-sdk-contract`](../establish-shared-sdk-contract/design.md)**,
+> which on 2026-12-28 took part of this change. Each storefront's routes are declared in that
+> storefront's own OpenAPI specification and built from it, and its client is generated
+> from it. So there is no shared route contract table and no binder (D2), and where the
+> table lives, which admission form routes use and how a contribution declares its own
+> routes (Q2, Q3, Q4) are answered. This change keeps the kit's route services, the contracts
+> carve-out (D4, Q1), the convergence of behaviour (D8, D13, Q5), assembly and the status
+> service. `contract-driven-authenticated-routing`, which the text below names, was absorbed
+> by that change and is removed.
+
 ## Context
 
 **What the kit owns.** `kit/storefront` builds every storefront's application from a

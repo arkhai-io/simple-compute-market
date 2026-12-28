@@ -94,3 +94,12 @@ Until this change lands, the TypeScript and Rust middlewares work only
 against a credits service that has not enabled signed authentication.
 `conformance/README.md` says so, so a third-party user discovers it from
 documentation rather than from a 401.
+
+## Dependencies and Related Changes
+
+- **Waits for [`generate-typescript-clients`](../generate-typescript-clients/proposal.md)**,
+  whose TypeScript signing transport this change's TypeScript half uses rather than writing
+  one. The Rust half has no such transport to wait for.
+- `establish-shared-sdk-contract` gives the API-credit service a specification stating each
+  operation's signed name and resource, which replaces `CREDITS_ROUTE_CONTRACTS` as what
+  both middlewares agree with.
