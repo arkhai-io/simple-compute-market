@@ -156,9 +156,26 @@ Each operation states its own admission:
 | `access` | `signed`; `public`, an unsigned request with a signed answer; or `unsigned`, neither signed |
 | `signed_operation` | The operation name the signature covers. Absent from an `unsigned` operation |
 | `roles` | Every role admitted, the administrator's included |
-| `resource` | `null`, or a template of OpenAPI runtime expressions: `{$request.path.x}`, `{$request.query.x}`, `{$request.body#/a/b}`. `"percent_encode": true` encodes each value, for one composed of parts that may hold a `/` |
+| `resource` | `null`, or a template of OpenAPI runtime expressions: `{$request.path.x}`, `{$request.query.x}`, `{$request.body#/a/b}`. `"percent_encode": true` encodes each value, for one composed of parts that may hold a `/`. What a value may be is below |
 | `exact_retry` | `rerun` or `recorded`, on a `signed` operation |
 
+- **A resource is made of non-empty text, and anything else is refused.** Every language
+  must derive the same bytes, so the rules leave no value to a language's own conversion:
+  - a body value is a non-empty JSON string. A missing member, `null`, `""`, a number, a
+    boolean, an array and an object are refused;
+  - a path or query value is its decoded text, not empty, and a query name the template
+    reads appears once;
+  - `percent_encode` encodes the value's UTF-8 bytes, all but the letters, the digits and
+    `-`, `.`, `_`, `~`. That is what `quote(value, safe="")` does today. JavaScript's
+    `encodeURIComponent` leaves `!`, `*`, `'`, `(` and `)` as they are, and a pool's name
+    may hold any of them;
+  - the finished resource is one the profile can carry: printable ASCII with no space at
+    either end, at most 1,024 characters.
+
+  A client refuses before it signs, and a service answers 400 naming the field. One
+  function in `kit/identity` applies the rules for the services and the Python clients
+  alike, held to one file of examples covering each boundary, which a client in another
+  language is held to as well.
 - **Keys are OpenAPI `security`.** `admin_key`, `read_key`, `write_key` and
   `account_certificate` are security schemes; alternatives are separate entries, and `{}`
   among them says a gate may be off. A service's code enforces them, and a specification
@@ -175,7 +192,10 @@ Each operation states its own admission:
 
 Rejected: naming the profiles, the audience and a credential policy on each operation,
 which repeats one value 320 times; and naming a resource by a function in service code,
-which a client in another language cannot read.
+which a client in another language cannot read. Also rejected: a text form for every kind of
+value, which would need one spelling of a number across languages, where a TypeScript client
+already loses digits above 2^53, and which no operation needs, since each binds its body's
+value as a non-empty string today.
 
 ### D12 — Generated clients replace the seven client packages
 
@@ -196,6 +216,11 @@ generator's behaviour to learn.
 generated class: an `httpx` transport in Python, `fetchApi` in TypeScript. It is the only
 layer this repository writes per language, and it is held to shared signed examples such as
 `kit/identity/tests/unit/vectors/market_v3.json`.
+
+The two forms, the signing and the refusal error (D20) are what a Python client owes. Of
+TypeScript this change proves only that each specification yields a client that compiles
+(D15); what such a client owes beyond the rules of a signed resource (D11) is settled by
+`generate-typescript-clients`.
 
 A package may subclass its generated class where a caller needs more than the
 specification says. The storefront clients keep `settle_evm` and `settle_agreement` that
@@ -314,13 +339,16 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
   no client can build stays raw, is labelled a rejection test, and asserts the status and
   code alone.
 - **The key-issuance contract folds into the registry's specification.** Its separate
-  OpenAPI document and its list of served versions go. Its recorded cases stay and are
-  checked against the registry's specification, and a breaking version still takes a path of
-  its own beside the earlier one. The separate document is in no release, and no consumer
-  outside the repository is known.
+  OpenAPI document and its list of served versions go. Its recorded cases stay, one file for
+  each version, and are checked against the registry's specification. The specification's
+  paths and those files say what is served: the tests replay every cases file the package
+  carries, and a case naming an operation the specification does not declare fails, so a
+  version cannot lose its routes while its cases remain. A breaking version still takes a
+  path and a cases file of its own beside the earlier one. The separate document and the
+  list are in no release, and no consumer outside the repository is known.
 
 Rejected: captured release answers, which round 1 kept and its triage deleted; and a
-second key-issuance document held equal by a test.
+second key-issuance document, or a list of its versions, held equal by a test.
 
 ### D17 — Rules and examples live in the specification
 
@@ -408,7 +436,8 @@ setting is revisited if the four operations come to differ between the storefron
 |---|---|
 | A specification, its class mapping and its `examples.json` | Its service's Python package |
 | Reading a specification, building routes and the route table | `kit/authenticated-requests` |
-| Signing for clients, `signed_client`'s transport and the refusal error | A new kit, `kit/signed-http` |
+| Deriving a signed resource from its template (D11), and its examples | `kit/identity`, which `kit/authenticated-requests` and `kit/signed-http` both use |
+| Signing for Python clients, `signed_client`'s transport and the refusal error | A new kit, `kit/signed-http` |
 | Clients | The packages of D12 |
 
 `kit/identity` is not the place for the transport: everything that signs or verifies would

@@ -14,20 +14,22 @@ verifying answers, proof against running services, and a package to install.
   the operation and resource the specification declares, verifies the answer before the
   client reads it, repeats a request's identity on an exact retry, and raises one refusal
   error, as the Python transport in `kit/signed-http` does.
-- **It is held to the same signed examples** as the Python one, so the two cannot disagree
-  about a byte.
+- **It is held to the same signed examples** as the Python one, and the same examples of
+  deriving a signed resource, so the two cannot disagree about a byte.
 - **Tests against running services**: a TypeScript client reads the registry, and opens and
   settles a deal at a storefront.
 - **Packages**, one for each client worth shipping and one for the transport, built from the
   same wheels' specifications.
 
-Three things found while the generator was tried are this change's to solve:
+Four things found while the generator was tried are this change's to solve:
 
 - The generated client parses JSON with the language's own numbers, so an integer above
   2^53 loses digits. A `fetch` that parses losslessly worked for answers; requests were not
   tried.
 - Fields a specification does not name are dropped from an answer.
 - An error the transport raises reaches the caller wrapped in the generator's `FetchError`.
+- `encodeURIComponent` leaves `!`, `*`, `'`, `(` and `)` unencoded, which a signed resource
+  must encode.
 
 Its design settles:
 
@@ -35,6 +37,8 @@ Its design settles:
 - where a private key comes from in a browser and in Node, and which signature schemes are
   supported first;
 - how large integers are typed;
+- what a TypeScript client owes of what `service-api-contracts` asks of the Python clients:
+  the signing transport's behaviour and the form of a refusal;
 - the package names, the npm organisation, and who publishes;
 - whether a client runs in the browser at all, given what the services' CORS answers allow.
 

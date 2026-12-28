@@ -35,7 +35,14 @@ A specification MUST state its request and response signature profiles once, in 
 
 ### Requirement: A signed operation states its resource as a template
 
-A signed operation that acts on one object MUST state its resource as a template of OpenAPI runtime expressions over the request's path, query and body, percent-encoding each value where it says so, and one that acts on none MUST state `null`. The service and every client MUST derive the signed resource from that template and nothing else. A request whose body holds no value the template names MUST be refused as [marketplace-identity](../../../../specs/marketplace-identity/spec.md) refuses a request that cannot be bound.
+A signed operation that acts on one object MUST state its resource as a template of OpenAPI runtime expressions over the request's path, query and body, percent-encoding each value where it says so, and one that acts on none MUST state `null`. The service and every client, in any language, MUST derive the signed resource from that template and nothing else, by these rules:
+
+- A value from the body MUST be a non-empty JSON string. A missing member, `null`, an empty string, a number, a boolean, an array and an object name no resource.
+- A value from the path or the query MUST be its decoded text and MUST NOT be empty. A query name the template reads MUST appear once.
+- Percent-encoding MUST encode the UTF-8 bytes of the value, every one but the ASCII letters and digits and `-`, `.`, `_` and `~`.
+- The resource MUST be printable ASCII with no surrounding whitespace, of at most 1,024 characters.
+
+A client MUST refuse a request that breaks a rule before signing it. A service MUST refuse one whose template cannot be filled, naming the field, as [marketplace-identity](../../../../specs/marketplace-identity/spec.md) refuses a request that cannot be bound. The rules MUST be recorded as shared examples covering each boundary, which the services and each language's client that signs reproduce.
 
 #### Scenario: A resource is composed of two path values
 
@@ -51,6 +58,21 @@ A signed operation that acts on one object MUST state its resource as a template
 
 - **WHEN** a request's body omits the field its operation's template reads
 - **THEN** the service answers 400 naming the field, and no handler runs
+
+#### Scenario: The body's value is not text
+
+- **WHEN** the body member a template reads is `null`, `""`, `5`, `true`, a list or an object
+- **THEN** a client refuses the request before signing it, and a service that receives it from another sender answers 400 naming the field
+
+#### Scenario: A query names a value twice
+
+- **WHEN** a request's query holds two `pool_id` values and its operation's template reads `pool_id`
+- **THEN** the service answers 400 naming `pool_id`, and no handler runs
+
+#### Scenario: A value holds characters languages encode differently
+
+- **WHEN** a template that percent-encodes its values binds the pool `gpu (east)` beside the site `s`
+- **THEN** every client and the service derive `s/gpu%20%28east%29`
 
 ### Requirement: A service serves exactly the operations its specification declares
 
@@ -125,7 +147,7 @@ Tests that call a service over HTTP MUST hold each whole answer to its specifica
 
 ### Requirement: Each service has one generated client
 
-Each service MUST have one client class generated from its specification, with one method for each operation, named by its `operationId`, in an asynchronous and a synchronous form. A client package MUST NOT state an operation's method, path, signed name, roles or resource itself. It MAY extend the generated class with calls that use its methods. A client package MUST install no service, persistence or web-framework package.
+Each service MUST have one Python client class generated from its specification, with one method for each operation, named by its `operationId`, in an asynchronous and a synchronous form. A client package MUST NOT state an operation's method, path, signed name, roles or resource itself. It MAY extend the generated class with calls that use its methods. A client package MUST install no service, persistence or web-framework package.
 
 #### Scenario: A specification gains an operation
 
@@ -139,7 +161,7 @@ Each service MUST have one client class generated from its specification, with o
 
 ### Requirement: Generated clients sign and verify through one transport
 
-A generated client MUST send a signed operation through the shared signing transport, which signs the operation and resource its specification declares and verifies the answer's status, headers and body under the marketplace profile before any class is built from it. The transport MUST take the principals it trusts as a set or as a function called for each request, MUST accept a request ID and origin from its caller for an exact retry, and MUST hand the signed request and the verified answer to a capture its caller supplies. Each language's transport MUST reproduce the shared signed examples.
+A generated Python client MUST send a signed operation through the shared signing transport, which signs the operation and resource its specification declares and verifies the answer's status, headers and body under the marketplace profile before any class is built from it. The transport MUST take the principals it trusts as a set or as a function called for each request, MUST accept a request ID and origin from its caller for an exact retry, and MUST hand the signed request and the verified answer to a capture its caller supplies. The transport MUST reproduce the shared signed examples.
 
 #### Scenario: An answer is altered on the way
 
@@ -158,7 +180,7 @@ A generated client MUST send a signed operation through the shared signing trans
 
 ### Requirement: A client reports a refusal in one form
 
-Every generated client in a language MUST raise the same error type for a refusal, carrying the status, the verified body and its error code. For an answer it cannot verify, the error MUST carry the status and say whether the answer held no response authentication or a proof that failed, and MUST contain no part of the body, no header value and no credential.
+Every generated Python client MUST raise the same error type for a refusal, carrying the status, the verified body and its error code. For an answer it cannot verify, the error MUST carry the status and say whether the answer held no response authentication or a proof that failed, and MUST contain no part of the body, no header value and no credential.
 
 #### Scenario: A gateway answers in the service's place
 
