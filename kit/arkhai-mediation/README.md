@@ -107,6 +107,12 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   verification failure remain failures.
   Pass `client=None` when only local `DeliveryEndClaims` signing/verification is
   available: receipt-only surrender needs no authority credential or network.
+- `evidence.evidence_item(kind, producer=..., at=..., body=...)` packages exact bytes
+  as one evidence item, for a filing or an append alike. The caller states the
+  producer, the party that produced those bytes: its own for its own evidence, another
+  service's for a document that service signed. `build_append(case_ref, items,
+  producer=...)` packages marketplace evidence items through it, and `build_answer`
+  states the seller that signs the answer.
 - `read` verifies the pinned key, Agreement, transaction, sequence continuity and
   case association across all pages. It returns signed records as independent
   evidence and projects per-part/delivery effects. Aggregate penalties stay in

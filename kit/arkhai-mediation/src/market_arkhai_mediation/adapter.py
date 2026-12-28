@@ -25,6 +25,7 @@ from .client import (
 )
 from .claims import sign_claim, verify_claim
 from .contract import INTERFACE, validate, wire
+from .evidence import MARKET_EVIDENCE, evidence_item
 from .models import (
     Append, DeliveryEndClaim, Effect, Filing, ReadAfter, RespondentAfter, SignedDeliveryEndClaim, SignedRecordEntry,
 )
@@ -130,22 +131,18 @@ class MediationAdapter:
             raise ValueError(refusal.reason)
         return request
 
-    def build_append(self, case_ref: str, items: list[EvidenceItem]) -> dict[str, JsonValue] | Rejected:
+    def build_append(
+        self, case_ref: str, items: list[EvidenceItem], *, producer: Identity,
+    ) -> dict[str, JsonValue] | Rejected:
         """Package exact bodies with their proof headers and verification context.
 
-        The outer evidence is a seller-produced export, not a new signature on
+        The outer evidence is an export ``producer`` made, not a new signature on
         the inner bytes. Its original body and authentication context remain
         available together for the authority to verify independently.
         """
-        producer = Identity.model_validate(self._agreement["seller"])
         value = {"case_ref": case_ref, "items": [
-            {
-                "kind": "arkhai.market-evidence.v1",
-                "producer": f"{producer.scheme.value}:{producer.identifier}",
-                "at": item.recorded_at,
-                "sha256": hashlib.sha256(canonical_json(item)).hexdigest(),
-                "bytes": base64.urlsafe_b64encode(canonical_json(item)).decode().rstrip("="),
-            } for item in items
+            evidence_item(MARKET_EVIDENCE, producer=producer, at=item.recorded_at, body=canonical_json(item))
+            for item in items
         ]}
         try:
             return validate("Append", value)
@@ -189,7 +186,8 @@ class MediationAdapter:
                 or signer.identity != Identity.model_validate(self._agreement["seller"])):
             return Rejected(reason="respondent answer differs from the exact Agreement or seller")
         if not matching or case.intent is None:
-            return self.build_append(case.case_ref, items)
+            # The signer, which the check above holds to the Agreement's seller.
+            return self.build_append(case.case_ref, items, producer=signer.identity)
         signed = self.sign_delivery_end(case.intent, signer)
         return validate("Append", {"case_ref": case.case_ref, "concurrence": signed})
 

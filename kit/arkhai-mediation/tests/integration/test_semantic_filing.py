@@ -2,17 +2,20 @@
 duplicates, and a changed claim is filed at once as a case of its own."""
 
 import asyncio
+import base64
 import hashlib
 
 import httpx
-from market_identity import canonical_json
+from market_identity import Ed25519Signer, canonical_json
 from pydantic import SecretStr
 
 from market_deal_lifecycle.adapters import DeliveryEndIntent, DisputeAdapterTable, submit_dispute
-from market_deal_lifecycle_contracts.models import LifecycleCommand
+from market_deal_lifecycle.respondent import RespondentCase
+from market_deal_lifecycle_contracts.models import EvidenceItem, LifecycleCommand
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import INTERFACE, wire
+from market_arkhai_mediation.fixtures import market_signer
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_mediation.models import Filing
 from .test_adapter import Operations, Scenario
@@ -283,6 +286,44 @@ def test_an_equal_claim_adopts_the_case_whoever_filed_it():
             adopted = await s.submit("delivery_end", "seller", claim.model_dump(mode="json"))
             assert adopted.status == "accepted" and adopted.filing.case_ref == first.filing.case_ref
             assert len([request for request in s.peer.requests if request.method == "POST"]) == posts
+        finally:
+            await buyer.client.close()
+            await s.client.close()
+    asyncio.run(drive())
+
+
+def test_each_party_s_appended_evidence_names_that_party():
+    """The buyer appends to the seller's case, then the seller contests it: every
+    item on the authority's record names the producer its packager stated, though one
+    Agreement binds both adapters."""
+    async def drive():
+        s = Scenario()
+        buyer = Buyer(s)
+        # A public deterministic development seed; never use on a public network.
+        payer = Ed25519Signer(bytes([1]) * 32).identity
+        seller = market_signer("ed25519")
+        outage = EvidenceItem(evidence_id="outage", kind="probe", classification="buyer_observation",
+                              recorded_at=1800001000, body=base64.b64encode(b"probe log"))
+        uptime = EvidenceItem(evidence_id="uptime", kind="host_log", classification="seller_assertion",
+                              recorded_at=1800001100, body=base64.b64encode(b"host log"))
+        try:
+            filed = await s.submit("delivery_end", "failure", DeliveryEndIntent(
+                ended_at=1800000000, delivered=True, cause="payee").model_dump(mode="json"))
+            case_ref = filed.filing.case_ref
+            sent = await submit_dispute(LifecycleCommand(
+                negotiation_id=buyer.binding.negotiation_id, kind="append", operation_key="buyer-evidence",
+                payload=buyer.adapter.build_append(case_ref, [outage], producer=payer),
+            ), buyer.binding, buyer.table, buyer.operations)
+            contest = s.adapter.build_answer(RespondentCase(
+                case_ref=case_ref, agreement_ref=s.adapter.agreement_digest,
+                commitment_ref=s.binding.commitment_ref, filed_at=1800001800, filed_record_ref="filed",
+            ), matching=False, items=[uptime], signer=seller)
+            assert sent.status == (await s.submit("append", "seller-contest", contest)).status == "accepted"
+            appended = [record["entry"] for record in s.peer.entries if record["entry"]["kind"] == "appended"]
+            assert [(entry["actor"], [item["producer"] for item in entry["items"]]) for entry in appended] == [
+                (s.peer.payer, ["ed25519:" + payer.identifier]),
+                (s.peer.payee, ["ed25519:" + seller.identity.identifier]),
+            ]
         finally:
             await buyer.client.close()
             await s.client.close()

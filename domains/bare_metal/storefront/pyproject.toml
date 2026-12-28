@@ -9,8 +9,8 @@ dependencies = [
     "arkhai-compute-delivery>=0.3.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-arkhai-mediation>=0.5.0",
-    "arkhai-kit-deal-servicing>=0.6.0",
-    "arkhai-kit-deal-lifecycle>=0.6.0",
+    "arkhai-kit-deal-servicing>=0.6.1",
+    "arkhai-kit-deal-lifecycle>=0.7.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.4.0",
     "arkhai-kit-deal-lifecycle-client>=0.3.0",
     "arkhai-compute-provisioning-contracts>=0.18.0",
@@ -68,7 +68,7 @@ dev = [
     "arkhai-core-buyer>=0.9.0",
     # The buyer half the bare-metal buyer composes, whose evidence store and
     # watchdog journal the purchase-command tests read back. Test-only.
-    "arkhai-kit-deal-lifecycle-buyer>=0.4.0",
+    "arkhai-kit-deal-lifecycle-buyer>=0.4.1",
     # The double-dispatch harness the route suites prove each re-run mutation
     # with. Test-only.
     "arkhai-request-replay>=0.1.0",

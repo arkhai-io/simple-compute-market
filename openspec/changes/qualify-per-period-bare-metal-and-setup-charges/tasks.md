@@ -1516,11 +1516,17 @@ produced it. Implements D21's kit half; "An evidence item names the party that p
 `kit/deal-lifecycle` (`adapters.py`), `kit/deal-servicing` (`watch.py`) and
 `kit/deal-lifecycle-buyer` (`lifecycle.py`, `examples/first_use.py`).
 
-- [ ] 8f.1 Add the function to `kit/arkhai-mediation`: an envelope from a kind, a producer
+- [x] 8f.1 Add the function to `kit/arkhai-mediation`: an envelope from a kind, a producer
   identity, an instant and exact bytes, its hash over those bytes (D21). Verify, unit: the
   envelope of a market evidence item equal to the one `build_append` makes today, and one of
   kind `arkhai.payments.signed-snapshot.v1` over given bytes.
-- [ ] 8f.2 Have `build_append`, and the protocol declaring it, take the producer from the
+  Done: `evidence_item(kind, producer=, at=, body=)` in the new
+  `kit/arkhai-mediation/src/market_arkhai_mediation/evidence.py`, beside `MARKET_EVIDENCE`, the
+  kind of an item whose bytes are a deal-lifecycle `EvidenceItem`. Unit, `tests/unit/test_evidence.py`:
+  the market evidence envelope against the literal `build_append` gave at this section's starting
+  commit, and a signed-snapshot envelope over given bytes, each held to the published schema. The
+  second test's bytes are a stand-in, not a payments-signed snapshot, which section 8h attaches.
+- [x] 8f.2 Have `build_append`, and the protocol declaring it, take the producer from the
   caller and package through 8f.1; `build_answer` and the seller's watch pass the
   Agreement's seller, and the buyer's lifecycle the Agreement's buyer, refusing before
   anything is sent where the deal names none (D21). Verify, library integration:
@@ -1528,11 +1534,55 @@ produced it. Implements D21's kit half; "An evidence item names the party that p
   `kit/deal-servicing/tests/integration/test_watch_and_seller.py`, and the buyer lifecycle
   kit's integration suite, a buyer's append naming the buyer, which fails before the fix
   (`change-workflow run test-before`).
-- [ ] 8f.3 Verify the section: `make -C kit/<kit> test` for the four kits (unit and library
+  Done: `build_append(case_ref, items, *, producer)` in the adapter and in `DisputeAdapter`, the
+  producer keyword-only. `build_answer` states its signer, which it already holds to the
+  Agreement's seller; the watch states the `seller` of the deal's `DeliveryRecord`, which both
+  storefronts register from the Agreement; the buyer's lifecycle states `BuyerDeal.buyer`, and
+  answers a rejection where there is none, before the adapter is asked for anything.
+  Library integration: `test_semantic_filing.py`, the buyer's append and then the seller's contest,
+  each through the adapter to the contract fake, whose record holds for each the producer its
+  packager stated; `test_watch_and_seller.py`, the watch stating the deal's seller; the respondent's
+  contest in `test_respondent.py`, beyond the plan; and the buyer kit's new
+  `tests/integration/test_append.py`, over its real evidence store and a double of the dispute
+  adapter. `test_adapter.py` needed no change: its appends are the published vector's payloads.
+  At this section's starting commit both tests of `test_append.py` fail on their assertions, the
+  append naming no producer and the deal without a buyer accepted; `test_semantic_filing.py` and
+  `test_watch_and_seller.py` fail by the missing parameter, which shows less. The assertion in
+  `test_respondent.py` guards what was already true there, a seller's contest naming the seller. No test composes the buyer's lifecycle with the mediation
+  adapter itself: each half is shown against the interface between them.
+  Versions: `kit/deal-servicing` 0.6.1 and `kit/deal-lifecycle-buyer` 0.4.1; the mediation and
+  deal-lifecycle kits had taken this change's bump. Both domains' buyers and storefronts raise
+  their bounds, since either consumer kit at its earlier version calls `build_append` without a
+  producer. Beyond the plan's files: the READMEs of `kit/deal-servicing` and
+  `kit/deal-lifecycle-buyer`, the second also saying how authority selection reads an entry's rule
+  system, which section 8d left to this one.
+- [x] 8f.3 Verify the section: `make -C kit/<kit> test` for the four kits (unit and library
   integration), the storefronts' and buyers' suites through `make test-domains`, and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, whose contested rows
   hold the storefront's appended contest to its seller.
+  Done: `change-workflow run pre-commit` passes, its three hooks each by its own closing line, over
+  every suite. Unit and library integration: the mediation kit 189 passed, `kit/deal-lifecycle` 126,
+  `kit/deal-servicing` 242, `kit/deal-lifecycle-buyer` 67. In `make test-domains`, the VM storefront's
+  unit suite 1202 passed and 1 skipped and its integration suite 786, the bare-metal storefront's
+  817, the VM buyer's 360 passed and 1 skipped, the bare-metal buyer's 90. The buyer kit's
+  `examples/first_use.py`, which no target runs, passed by hand.
+  Fresh-context check: no bug, no caller missed, no departure from D21. Taken: the protocol's
+  documentation string called the producer the party whose evidence the items are, where a seller's
+  contest also exports what the buyer signed; the mediation test had the seller contest with the
+  buyer's own item; two evidence claims were narrowed. Declined: a minor version for
+  `kit/deal-lifecycle-buyer`, as refusing a deal without a buyer corrects a defect and the
+  incompatible interface is `DisputeAdapter`, in a package that took its minor version; and a
+  stricter double in `test_append.py`, whose default is what lets the test fail on its assertion
+  before the fix. It was not run again over these wording and test edits.
+  End-to-end, confirmed: `test_contested_evidence.py` in `e2e_vm_rate_dispute` and in
+  `e2e_bare_metal_rate_dispute`, whose `assert_contested_evidence` holds the storefront's contest to
+  the Agreement's seller. That was so before this section too: no scenario appends a buyer's
+  evidence, so none exercises the corrected producer.
+  Handoff: section 8h packages the buyer's filing with `evidence_item`, passing
+  `canonical_json(item)` and `MARKET_EVIDENCE` for the watchdog's observation and the signed
+  object's canonical JSON for the snapshot. The producer is an `Identity`, where the harness's
+  `market_evidence` takes a mapping.
 
 ## 8g. The double's adjudicator and description, and the lanes' rule system
 
