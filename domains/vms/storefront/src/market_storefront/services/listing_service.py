@@ -51,7 +51,11 @@ from market_settlement_runtime import (
 
 from market_storefront.models.listing_models import VmCreateListingRequest
 from market_storefront.publication_binding import prepare_vm_listing_binding
-from market_storefront.services.publication_service import publish_order_to_registry
+from market_storefront.services.publication_service import (
+    listing_state,
+    listing_withheld,
+    publish_order_to_registry,
+)
 from market_storefront.services.publication_terms import (
     configured_alkahest_section,
 )
@@ -873,18 +877,20 @@ class ListingService:
         )
         if not accepted_escrows and not settlement_options:
             raise RuntimeError("no enabled settlement mechanism is ready")
-        await self._db.update_listing(
-            listing_id=listing_id,
-            accepted_escrows=accepted_escrows,
-            settlement_options=settlement_options,
-        )
+        async with listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                accepted_escrows=accepted_escrows,
+                settlement_options=settlement_options,
+            )
         updated = {
             **stored,
             "accepted_escrows": accepted_escrows,
             "settlement_options": settlement_options,
         }
         listing = Listing.model_validate(updated)
-        await self._publish_to_registries(listing)
+        if not await listing_withheld(self._db, updated):
+            await self._publish_to_registries(listing)
         return listing.model_dump(mode="json")
 
     async def close_listing(self, listing_id: str) -> CloseListingResponse:
@@ -976,11 +982,12 @@ class ListingService:
             )
         except RuntimeError as exc:
             return 502, {"error": "Token transfer failed", "detail": str(exc)}
-        await self._db.update_listing(
-            listing_id=listing_id,
-            status="refunded",
-            updated_at=store_timestamp(),
-        )
+        async with listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                status="refunded",
+                updated_at=store_timestamp(),
+            )
         stage_event(
             "post_settlement",
             "refund_transferred",
@@ -1077,12 +1084,13 @@ class ListingService:
         # A listing closed because its escrow was collected is withdrawn by the
         # deal, not by its seller: capacity reconciliation reopens its slice when
         # the capacity is released, as it always has.
-        await self._db.update_listing(
-            listing_id=listing_id,
-            status="closed",
-            closed_by="reconciliation",
-            updated_at=store_timestamp(),
-        )
+        async with listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                status="closed",
+                closed_by="reconciliation",
+                updated_at=store_timestamp(),
+            )
         stage_event(
             "post_settlement",
             "escrow_claimed",
@@ -1169,11 +1177,12 @@ class ListingService:
                 "detail": str(exc),
                 "listing_id": listing_id,
             }
-        await self._db.update_listing(
-            listing_id=listing_id,
-            status="reclaimed",
-            updated_at=store_timestamp(),
-        )
+        async with listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                status="reclaimed",
+                updated_at=store_timestamp(),
+            )
         stage_event(
             "post_settlement",
             "escrow_reclaimed",

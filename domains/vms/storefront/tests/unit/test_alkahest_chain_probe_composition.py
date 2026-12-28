@@ -11,6 +11,7 @@ a public network.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -158,3 +159,62 @@ async def test_the_root_hands_readiness_and_the_loop_one_probe_over_one_client_m
     assert [blocker.code for blocker in unprobed.blockers] == ["alkahest.chain_unreachable"]
     assert [blocker.code for blocker in refused.blockers] == ["alkahest.chain_unreachable"]
     assert reached.ready is True
+
+
+@pytest.mark.asyncio
+async def test_readiness_judges_alkahest_over_the_chains_asked_about(tmp_path) -> None:
+    """A configured chain that is unreachable and has no address book leaves a
+    listing on another chain ready."""
+    chain = _Chain()
+    chain.answering = True
+
+    def rpc(rpc_url, method, params, timeout):
+        if "unused" in rpc_url:
+            raise ConnectionRefusedError("connection refused")
+        return chain.rpc(rpc_url, method, params, timeout)
+
+    chains = {
+        **_CHAINS,
+        "unused": ChainConfig(name="unused", rpc_url="http://unused.invalid", chain_id=1),
+    }
+    domain = build_vm_storefront_domain()
+    # Readiness reads no database.
+    sqlite_client = SimpleNamespace(
+        db_path=str(tmp_path / "unopened.db"),
+        domain_registry=build_vm_storefront_registry(domain),
+    )
+    with replaced_setting(
+        "settlement",
+        {
+            "schema_version": 1,
+            "priority": ["alkahest.v1"],
+            "alkahest": {"enabled": True, "address_books": _BOOKS},
+        },
+    ), replaced_setting("wallet", _WALLET), patch.dict(
+        storefront_config.CHAINS, chains, clear=True
+    ):
+        clients: dict[str, object] = {}
+        probe = server._build_alkahest_chain_probe(
+            clients, constructor=chain.constructor, json_rpc=rpc
+        )
+        composition = server._build_settlement_composition(
+            domain=domain,
+            sqlite_client=sqlite_client,
+            alkahest_clients=clients,
+            marketplace_signer=Ed25519Signer(b"\x31" * 32),
+            chain_probe=probe,
+        )
+        await probe.step()
+
+        async def alkahest(**kwargs):
+            statuses = await composition.readiness(**kwargs)
+            (status,) = [item for item in statuses if item.mechanism == "alkahest.v1"]
+            return status
+
+        used = await alkahest(chains=("anvil",))
+        unused = await alkahest(chains=("unused",))
+        every = await alkahest()
+
+    assert used.ready is True
+    assert unused.ready is False
+    assert every.ready is False

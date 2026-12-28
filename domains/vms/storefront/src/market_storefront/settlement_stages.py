@@ -112,6 +112,17 @@ def accepted_alkahest_proposal(
     return proposal
 
 
+def clause_chain(mechanism_input: Any) -> str | None:
+    """The chain an Alkahest publication clause names, ``None`` where it names
+    none: what publication and the publication gate both judge readiness over."""
+    chain = (
+        mechanism_input.get("chain")
+        if isinstance(mechanism_input, Mapping)
+        else None
+    )
+    return chain if isinstance(chain, str) and chain else None
+
+
 @dataclass(frozen=True)
 class VmAlkahestSellerStage:
     # Whether a deal through this entry settles from the accepted Agreement
@@ -143,9 +154,9 @@ class VmAlkahestSellerStage:
     def readiness_inputs(self, clauses: Any) -> dict[str, Any]:
         chains = tuple(
             dict.fromkeys(
-                str(clause.mechanism_input["chain"])
+                chain
                 for clause in clauses
-                if isinstance(clause.mechanism_input.get("chain"), str)
+                if (chain := clause_chain(clause.mechanism_input)) is not None
             )
         )
         return (

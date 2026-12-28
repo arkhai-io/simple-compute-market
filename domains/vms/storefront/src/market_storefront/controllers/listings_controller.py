@@ -73,6 +73,10 @@ from core_storefront.models.listing_models import (
     RefundResponse,
 )
 from market_storefront.models.listing_models import VmCreateListingRequest
+from market_storefront.services.publication_service import (
+    reopen_order,
+    resume_open_order,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -221,11 +225,6 @@ class ListingsController:
                 },
             ) from exc
 
-        from market_storefront.services.publication_service import (
-            publish_order_to_registry,
-            reopen_order,
-        )
-
         if row.get("status") == "closed":
             # Only a listing its seller withdrew is the seller's to re-list. One
             # reconciliation closed has no source supporting it right now, and
@@ -246,10 +245,8 @@ class ListingsController:
             await self._db.set_listing_paused(listing_id=listing_id, paused=False)
             publish_result = await reopen_order(listing, sqlite_client=self._db)
         else:
-            await self._db.set_listing_paused(listing_id=listing_id, paused=False)
-            publish_result = await publish_order_to_registry(
-                listing,
-                sqlite_client=self._db,
+            publish_result = await resume_open_order(
+                listing, row, sqlite_client=self._db
             )
         registry_status = publish_result.get("status", "unknown")
         return PauseListingResponse(

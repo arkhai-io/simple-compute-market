@@ -87,6 +87,9 @@ from market_storefront.services.publication_service import (
     _candidate,
     _make_registry_client,
     build_publication_runtime,
+    listing_state,
+    listing_withheld,
+    operator_listing_locks,
 )
 from market_storefront.services.listing_source_check import (
     stored_listing_resource,
@@ -225,11 +228,17 @@ class VmPublicationCycle:
             ),
             report=self.report,
             retention_seconds=approval_retention_seconds,
+            locks=operator_listing_locks(),
         )
         self._approval = VmPublicationApproval(
             composition=lambda: self._listings.settlement_composition(),
             sqlite_client=sqlite_client,
             republish=self._publish_stored,
+            held_projection=lambda: site_pool_projection(self._site_projections),
+            hint_resolution=lambda: pool_hint_resolution_settings(
+                admissibility_default=self._admissibility_default
+            ),
+            shape_feasible=self._shape_feasible,
         )
         # The derivation keys the gate let through to a new listing's
         # persistence, so no listing is created that the gate did not decide.
@@ -268,6 +277,7 @@ class VmPublicationCycle:
     async def run(self) -> dict[str, Any]:
         self._enter_stage("compose")
         self._sites = tuple(self._capacity.site_ids)
+        await self._complete_interrupted_closes()
         if not self._sites:
             self._enter_stage("converge")
             await self._converge_registries()
@@ -668,31 +678,64 @@ class VmPublicationCycle:
         self._cleared.add(key)
         return None
 
-    async def _held_locally(self, record: Mapping[str, Any]) -> bool:
-        """Whether a listing is paused and no registry holds it: its seller
-        withheld it, so only its seller's resume publishes it."""
-        if not record.get("paused"):
-            return False
-        publications = await self._db.load_publications(listing_id=record["listing_id"])
-        return not any(row.get("status") == "published" for row in publications)
-
     async def _publish_stored(self, listing_id: str) -> dict[str, Any]:
-        """Publish, or reopen, a listing at the terms it stores, unless it is
-        held locally."""
+        """Publish, or reopen, a listing at the terms it stores. A withheld one
+        is reopened locally, and no registry is told."""
         stored = await self._db.load_listing(listing_id=listing_id)
-        if await self._held_locally(stored):
+        is_open = stored.get("status") == "open"
+        withheld = await listing_withheld(self._db, stored)
+        if is_open and withheld:
             return {"status": REOPEN_UNCHANGED}
-        publication = await _candidate(self._db, stored)
+        publication = None if withheld else await _candidate(self._db, stored)
         runtime = self._runtime()
-        if stored.get("status") == "open":
+        if is_open:
             return await runtime.publish(publication)
         binding = await self._db.load_listing_binding(listing_id=listing_id)
+        if withheld:
+            await self._gate.write_reopen(
+                binding.derivation_key,
+                listing_id=listing_id,
+                write=partial(
+                    self._db.update_listing,
+                    listing_id=listing_id,
+                    status="open",
+                    reopened_by="reconciliation",
+                ),
+            )
+            return {"status": REOPEN_UNCHANGED}
         # A reopened listing's mark clears with the write that reopens it.
         return await runtime.reopen(
             publication,
             reopened_by="reconciliation",
             written=partial(self._gate.reopened, binding.derivation_key),
         )
+
+    async def _complete_interrupted_closes(self) -> None:
+        """Close each open listing whose key is marked ``closed``, whatever its
+        source now states: a stop fell between the mark and the close. A pool
+        that is held derives no candidate, so no other step would reach it."""
+        if not self._gate.gates:
+            return
+        for listing_id, _envelope in await self._db.list_listing_source_envelopes(
+            offering_mode="vm"
+        ):
+            stored = await self._db.load_listing(listing_id=listing_id)
+            binding = await self._db.load_listing_binding(listing_id=listing_id)
+            if stored is None or binding is None or stored.get("status") != "open":
+                continue
+            decision = await self._gate.closing(
+                binding.derivation_key, listing_id=listing_id
+            )
+            if decision is None:
+                continue
+            self.report.record("close", listing_id=listing_id, reason=decision.reason)
+            if self.dry_run:
+                continue
+            result = await self._reconciliation_close([listing_id])
+            for failed_id in result["failed_closes"]:
+                self.report.record(
+                    "fail", listing_id=failed_id, reason="local_close_failed"
+                )
 
     async def _reconcile_existing(
         self, candidate: dict[str, Any], derived: Any
@@ -779,21 +822,22 @@ class VmPublicationCycle:
         if self.dry_run:
             return {"status": REOPEN_UNCHANGED}
         assert comparison.outcome in REFRESH_IN_PLACE or not is_open
-        await self._db.update_listing(
-            listing_id=listing_id,
-            listing_resource=refreshed_listing_resource(
-                stored_resource=stored_resource,
-                fresh_resource=fresh["listing_resource"],
-                binding_backing=binding_backing,
-            ),
-            accepted_escrows=fresh.get("accepted_escrows"),
-            settlement_options=fresh.get("settlement_options"),
-            publication_clauses=derived.publication_clauses(),
-            demands=fresh.get("demands"),
-            max_duration_seconds=fresh.get("max_duration_seconds"),
-            available_until_utc=fresh.get("available_until_utc"),
-            rate_structure=derived.rate_structure,
-        )
+        async with listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                listing_resource=refreshed_listing_resource(
+                    stored_resource=stored_resource,
+                    fresh_resource=fresh["listing_resource"],
+                    binding_backing=binding_backing,
+                ),
+                accepted_escrows=fresh.get("accepted_escrows"),
+                settlement_options=fresh.get("settlement_options"),
+                publication_clauses=derived.publication_clauses(),
+                demands=fresh.get("demands"),
+                max_duration_seconds=fresh.get("max_duration_seconds"),
+                available_until_utc=fresh.get("available_until_utc"),
+                rate_structure=derived.rate_structure,
+            )
         return await self._publish_stored(listing_id)
 
     async def _gated_listing(

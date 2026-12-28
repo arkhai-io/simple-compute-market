@@ -19,7 +19,7 @@ dependencies = [
     # and the readers of a site's projected pool declarations and asking rates,
     # which derivation resolves each pool through. A contracts package, so the
     # buyer that imports the listing models stays free of the pool authority.
-    "arkhai-kit-resource-pools-contracts>=0.7.0",
+    "arkhai-kit-resource-pools-contracts>=0.8.0",
 ]
 
 [project.optional-dependencies]

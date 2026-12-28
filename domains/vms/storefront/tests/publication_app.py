@@ -32,7 +32,7 @@ from core_storefront.multi_registry_client import RegistryListings
 from fastapi import FastAPI
 from registry_client.models import ListingSummary
 from market_config.config_loader import ChainConfig
-from market_capacity_publication import SiteDerivationLog
+from market_capacity_publication import ListingLocks, SiteDerivationLog
 from market_capacity_publication.capacity_remote import reset_site_event_cursors
 from market_site_client.fixtures.resource_pools import (
     build_projected_resource,
@@ -219,6 +219,9 @@ class SettlementCompositionDouble:
     #: Several blockers Alkahest readiness reports together, as
     #: ``alkahest_blocker`` reports one.
     alkahest_blockers: tuple[ReadinessBlocker, ...] = ()
+    #: Blockers by chain, reported where readiness judges that chain: the
+    #: chains asked about, or every configured one when none is.
+    chain_blockers: Mapping[str, ReadinessBlocker] = {}
 
     def __init__(self, mechanism_fulfillment: Mapping[str, bool]) -> None:
         self.rate_servicing = RateServicing()
@@ -278,7 +281,7 @@ class SettlementCompositionDouble:
             dispatch[mechanism_id] = build
         return dispatch
 
-    async def readiness(self):
+    async def readiness(self, *, chains=()):
         """Each mechanism's readiness, evaluated by the real registry.
 
         Alkahest's preflight reads the chain probe the container holds, as the
@@ -296,6 +299,11 @@ class SettlementCompositionDouble:
         )
         blockers = self.alkahest_blockers or (
             (self.alkahest_blocker,) if self.alkahest_blocker is not None else ()
+        )
+        blockers += tuple(
+            self.chain_blockers[chain]
+            for chain in (chains or storefront_config.CHAINS)
+            if chain in self.chain_blockers
         )
         if not blockers:
             return statuses
@@ -781,6 +789,7 @@ async def publication_app(
                 "resolved_sqlite_client",
                 "resolved_listing_service",
                 "resolved_capacity_runtime",
+                "resolved_listing_locks",
                 "resolved_site_projections",
                 "resolved_site_derivation_log",
                 "resolved_domain_registry",
@@ -795,6 +804,7 @@ async def publication_app(
         container.resolved_sqlite_client = db
         container.resolved_listing_service = listings
         container.resolved_capacity_runtime = capacity
+        container.resolved_listing_locks = ListingLocks()
         container.resolved_site_projections = site_projections
         container.resolved_site_derivation_log = SiteDerivationLog()
         container.resolved_domain_registry = registry

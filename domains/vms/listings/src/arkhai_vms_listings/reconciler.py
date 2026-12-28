@@ -17,7 +17,11 @@ from arkhai_vms import (
     listing_shape_key,
 )
 
-from market_resource_pools_contracts import ResolvedPool, read_site_declarations
+from market_resource_pools_contracts import (
+    ResolvedPool,
+    SettlementChoices,
+    read_site_declarations,
+)
 from market_resource_pools_contracts.backing import (
     CapacityBacking,
     capacity_backing,
@@ -42,6 +46,7 @@ from arkhai_vms_listings.pricing_resolution import (
     RETIRED_PRICING_KEYS,
     GpuPricingFields,
     resolve_family_rates,
+    gpu_settlement_choices,
     resolve_gpu_pricing,
 )
 
@@ -879,6 +884,16 @@ def _projected_pool_rows(
             )
             for model in models
         }
+        choices_by_model = {
+            model: gpu_settlement_choices(
+                policy_tags,
+                gpu_model=model,
+                storefront_override=storefront_pricing_override,
+                config_defaults_by_model=hint_resolution.gpu_pricing_defaults_by_model,
+                flat_default=hint_resolution.gpu_pricing_flat_default,
+            )
+            for model in models
+        }
     except ValueError as exc:
         report.unreadable_capacity_bounds[pool_id] = [str(exc)]
         holds.add(("pool", site_id, pool_id))
@@ -935,6 +950,7 @@ def _projected_pool_rows(
         "listing_shapes": shapes,
         "shape_source": resolution.source,
         "pricing_by_model": pricing_by_model,
+        "settlement_choices_by_model": choices_by_model,
         "family_rates_by_model": family_rates_by_model,
         "asking_rates_by_digest": {
             digest: rate.published() for digest, rate in rates.rates.items()
@@ -1242,6 +1258,69 @@ def declared_shape_feasibility(
     return feasible
 
 
+def stored_listing_settlement_choices(
+    db_path: str,
+    site_pools: list[Mapping[str, Any]] | None,
+    *,
+    site_id: str,
+    pool_id: str,
+    resource_id: str | None,
+    gpu_model: str | None,
+    hint_resolution: PoolHintResolutionSettings,
+    shape_feasible: ShapeFeasibility,
+) -> SettlementChoices:
+    """What the sources of one stored listing state of its settlement choices.
+
+    ``site_pools`` is the site's held resource-pool projection, or ``None``
+    where none is held. Reads that projection, the stored override and the
+    configured defaults: no availability and no registry. ``UNREADABLE``
+    wherever any of them cannot be read for this listing -- no projection, a
+    pool the projection does not declare or that derivation holds -- so that
+    nothing is proven by what was not read. The answer is the one a candidate
+    derived from the same state carries.
+    """
+    if site_pools is None:
+        return SettlementChoices.UNREADABLE
+    pools = [dict(pool) for pool in site_pools]
+    declaration = read_site_declarations(pools).resolved.get(pool_id)
+    pool = next(
+        (item for item in pools if str(item.get("pool_id") or "").strip() == pool_id),
+        None,
+    )
+    if declaration is None or pool is None:
+        return SettlementChoices.UNREADABLE
+    holds: set[tuple[str, str, str]] = set()
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro&nolock=1", uri=True, timeout=5)
+    conn.row_factory = sqlite3.Row
+    try:
+        override = _site_pool_overrides(conn).get((site_id, pool_id))
+        _pool_rows_from_projection(
+            conn,
+            {site_id: pools},
+            member_availability=None,
+            hint_resolution=hint_resolution,
+            holds=holds,
+            shape_feasible=shape_feasible,
+            declared_only=True,
+        )
+    finally:
+        conn.close()
+    # Derivation passes over a disabled pool before it reads its override, so an
+    # override nobody can read is asked about here.
+    if override and override.get("problems"):
+        return SettlementChoices.UNREADABLE
+    if ("pool", site_id, pool_id) in holds or ("resource", site_id, resource_id) in holds:
+        return SettlementChoices.UNREADABLE
+    override_settlements = override.get("settlements") if override else None
+    return gpu_settlement_choices(
+        (pool.get("pool_metadata") or {}).get("policy_tags") or {},
+        gpu_model=gpu_model,
+        storefront_override=GpuPricingFields(settlements=override_settlements),
+        config_defaults_by_model=hint_resolution.gpu_pricing_defaults_by_model,
+        flat_default=hint_resolution.gpu_pricing_flat_default,
+    )
+
+
 def _parsed_escrows(raw: Any) -> list[dict[str, Any]] | None:
     """Accepted escrows stored as JSON text, or None when absent or unreadable."""
     if isinstance(raw, str) and raw.strip():
@@ -1418,6 +1497,11 @@ def available_compute_slices(
                 },
                 "accepted_escrows": None,
                 "settlements": None,
+                # What the tiers state, which the resolved terms above cannot
+                # tell from an unreadable tier read past.
+                "settlement_choices": (row.get("settlement_choices_by_model") or {}).get(
+                    shape.gpu_model
+                ),
                 "max_duration_seconds": (
                     pricing.max_duration_seconds if pricing else None
                 ),

@@ -219,27 +219,62 @@ class PublicationRuntime(Generic[PayloadT]):
             raise ValueError("publication storefront_url must be non-empty")
 
     async def publish(
-        self, candidate: PublicationCandidate[PayloadT]
+        self,
+        candidate: PublicationCandidate[PayloadT],
+        *,
+        open_status: bool = False,
     ) -> dict[str, Any]:
         """Publish only a candidate whose durable binding matches exactly.
 
         A runtime holding listing locks sends the listing as stored once its
         turn comes, not ``candidate``'s payload: its close if it has closed,
         and nothing if it is withheld.
+
+        ``open_status`` also sends each registry that accepts the publication
+        the listing's open status, which republishing alone does not change.
         """
         await self._require_persisted_binding(candidate.listing_id, candidate.binding)
         self._hooks.validate_candidate(candidate)
         if self._takes_turns:
-            return await self._send_stored(candidate.listing_id)
-        return await publish_listing_to_registries(
+            return await self._send_stored(
+                candidate.listing_id, open_status=open_status
+            )
+        accepted: set[str] = set()
+
+        async def record(listing_id: str, results: list[dict[str, Any]]) -> None:
+            accepted.update(
+                result["registry_url"] for result in results if result.get("success")
+            )
+            await self._record_publications(listing_id, results)
+
+        published = await publish_listing_to_registries(
             candidate.payload,
             enabled=self._enabled,
             registry_client_factory=self._open_registry_client,
             listing_request_factory=self._listing_request_factory,
             storefront_url=self._storefront_url,
-            record_publications=self._record_publications,
+            record_publications=record,
             on_published=self._on_published,
         )
+        if not open_status or published.get("status") != "published":
+            return published
+
+        # A registry that refused the publication keeps its failed record, so
+        # convergence resends it both.
+        async def select(_listing: str, urls: list[str]) -> list[str]:
+            return [url for url in urls if url in accepted]
+
+        reopened = await reopen_listing_in_registries(
+            candidate.listing_id,
+            enabled=self._enabled,
+            registry_client_factory=self._open_registry_client,
+            update_listing_request_factory=self._update_listing_request_factory,
+            select_target_registries=select,
+            record_publications=self._record_reopens,
+        )
+        if reopened.get("status") == "error":
+            return reopened
+        return published
 
     async def close(
         self, listing: BoundListing, *, closed_by: str

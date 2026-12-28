@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
+from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 
+from core_storefront.sqlite_client import SellerClosedListingError
 from core_storefront.stage_log import stage_event
 from market_identity import Identity
 from arkhai_vms_listings.models import Listing
@@ -17,17 +20,26 @@ from arkhai_vms_listings.reconciler import (
 from market_capacity_publication import (
     BoundListing,
     CapacityBindingError,
+    ListingLocks,
+    PublicationApprovalMode,
     PublicationBinding,
     PublicationCandidate,
     PublicationRuntime,
     ReconciliationPlan,
+    SQLitePublicationAcceptances,
+    SQLitePublicationApprovalStore,
+    reopen_unless_marked,
 )
 from registry_client import ListingRequest, UpdateListingRequest
 
 import market_storefront.container as container
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
 from market_storefront.services.capacity_client import capacity_binding_for_listing
-from market_storefront.utils.config import BASE_URL_OVERRIDE, settings
+from market_storefront.utils.config import (
+    BASE_URL_OVERRIDE,
+    publication_approval_mode,
+    settings,
+)
 
 
 class VmPublicationHooks:
@@ -91,6 +103,78 @@ def _make_registry_client():
     )
 
 
+def operator_listing_locks() -> ListingLocks | None:
+    """The process's listing locks in ``operator`` approval mode, else ``None``:
+    ``automatic`` mode takes neither lock."""
+    if publication_approval_mode() is not PublicationApprovalMode.OPERATOR:
+        return None
+    locks = container.resolved_listing_locks
+    if locks is None:
+        raise RuntimeError("listing locks are not composed")
+    return locks
+
+
+@asynccontextmanager
+async def listing_state(listing_id: str) -> AsyncIterator[None]:
+    """Hold a listing's state lock around one local write of its status or
+    terms, so that in ``operator`` mode no send reads it half made and no
+    withdrawal falls between a check and the write. Nothing is sent inside."""
+    locks = operator_listing_locks()
+    if locks is None:
+        yield
+        return
+    async with locks.state(listing_id):
+        yield
+
+
+async def listing_withheld(sqlite_client: Any, listing: Mapping[str, Any]) -> bool:
+    """Whether a listing is paused and no registry is recorded as having
+    accepted it: its seller withheld it, so only its seller's resume publishes
+    it."""
+    if not listing.get("paused"):
+        return False
+    return not await SQLitePublicationAcceptances(
+        sqlite_client.db_path
+    ).accepted_by_a_registry(listing["listing_id"], sqlite_client)
+
+
+async def reopen_outside_cycle(
+    sqlite_client: Any,
+    listing_id: str,
+    write: Callable[[], Awaitable[Any]] | None = None,
+) -> bool:
+    """Reconciliation's local reopen for a path that asks no publication gate: a
+    capacity event, the capacity-released route and a failed deal's release.
+    Returns whether it reopened.
+
+    In ``operator`` mode a listing whose key is marked closed for having no
+    settlement option is left alone, for the publication cycle to reopen on a
+    current approval. ``write`` defaults to the local status write.
+    """
+    write = write or partial(
+        sqlite_client.update_listing,
+        listing_id=listing_id,
+        status="open",
+        reopened_by="reconciliation",
+    )
+    locks = operator_listing_locks()
+    if locks is None:
+        await write()
+        return True
+    binding = await sqlite_client.load_listing_binding(listing_id=listing_id)
+    if binding is None:
+        raise CapacityBindingError(
+            f"listing {listing_id!r} has no durable capacity binding"
+        )
+    return await reopen_unless_marked(
+        SQLitePublicationApprovalStore(sqlite_client.db_path),
+        locks,
+        binding.derivation_key,
+        listing_id=listing_id,
+        write=write,
+    )
+
+
 def build_publication_runtime(
     sqlite_client: Any,
     *,
@@ -109,6 +193,8 @@ def build_publication_runtime(
         update_listing_request_factory=UpdateListingRequest,
         storefront_url=BASE_URL_OVERRIDE,
         on_published=_record_listing_published_stage_event,
+        operator_sends=operator_listing_locks(),
+        withheld=partial(listing_withheld, sqlite_client),
     )
 
 
@@ -136,12 +222,36 @@ async def publish_order_to_registry(
     order: Listing | dict,
     *,
     sqlite_client: Any,
+    open_status: bool = False,
 ) -> dict[str, Any]:
-    """Publish a domain-validated, durably bound VM candidate."""
+    """Publish a domain-validated, durably bound VM candidate, sending its open
+    status as well where ``open_status`` asks."""
     return await build_publication_runtime(
         sqlite_client,
         registry_client_factory=_make_registry_client,
-    ).publish(await _candidate(sqlite_client, order))
+    ).publish(await _candidate(sqlite_client, order), open_status=open_status)
+
+
+async def resume_open_order(
+    listing: Listing,
+    stored: Mapping[str, Any],
+    *,
+    sqlite_client: Any,
+) -> dict[str, Any]:
+    """Unpause an open listing and publish it, as its seller's resume does.
+
+    A withheld listing is closed and reopened locally with nothing published, so
+    a registry that took such a close still reads it closed until it is sent the
+    open status. ``stored`` is the listing as read before it is unpaused.
+    """
+    listing_id = stored["listing_id"]
+    open_status = await listing_withheld(sqlite_client, stored) and bool(
+        await sqlite_client.load_publications(listing_id=listing_id)
+    )
+    await sqlite_client.set_listing_paused(listing_id=listing_id, paused=False)
+    return await publish_order_to_registry(
+        listing, sqlite_client=sqlite_client, open_status=open_status
+    )
 
 
 async def reopen_order(
@@ -233,17 +343,33 @@ async def reopen_available_compute_listings_after_capacity_change(
         configured_sites=configured_sites,
         admissibility_default=container.resolved_admissibility_default,
     )
+    runtime = build_publication_runtime(
+        sqlite_client,
+        registry_client_factory=_make_registry_client,
+    )
+    operator = operator_listing_locks() is not None
+    reopened: list[str] = []
     candidates: list[PublicationCandidate[dict[str, Any]]] = []
     for listing_id in ids:
         row = await sqlite_client.load_listing(listing_id=listing_id)
         if row is None:
             continue
-        candidates.append(await _candidate(sqlite_client, row))
-    result = await build_publication_runtime(
-        sqlite_client,
-        registry_client_factory=_make_registry_client,
-    ).reconcile(ReconciliationPlan(reopen=tuple(candidates)))
-    return list(result["reopened"])
+        withheld = await listing_withheld(sqlite_client, row)
+        if not (operator or withheld):
+            candidates.append(await _candidate(sqlite_client, row))
+            continue
+        # The local reopen is made here, behind the mark, and the send follows
+        # outside the state lock. A withheld listing is sent nothing.
+        try:
+            if not await reopen_outside_cycle(sqlite_client, listing_id):
+                continue
+        except SellerClosedListingError:
+            continue
+        reopened.append(listing_id)
+        if not withheld:
+            await runtime.publish(await _candidate(sqlite_client, row))
+    result = await runtime.reconcile(ReconciliationPlan(reopen=tuple(candidates)))
+    return [*reopened, *result["reopened"]]
 
 
 def _record_listing_published_stage_event(

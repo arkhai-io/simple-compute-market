@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
@@ -30,6 +30,7 @@ from core_storefront.service_peers import ServicePeerConfigs, ServicePeerTrust
 from core_storefront.services.negotiation_service import NegotiationService
 from core_storefront.stage_log import set_stage_event_db_path, stage_event
 from market_capacity_publication import (
+    ListingLocks,
     CapacityRuntime,
     SiteDerivationLog,
     SiteProjectionState,
@@ -326,6 +327,7 @@ class VmStorefrontServices:
     settlement_composition: Any
     contact_exchange: Any
     introduction_delivery: Any
+    listing_locks: ListingLocks = field(default_factory=ListingLocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -531,6 +533,7 @@ async def _start_vm_services(services: VmStorefrontServices) -> None:
         _container.resolved_alkahest_clients = services.alkahest_clients
         _container.resolved_alkahest_chain_probe = services.alkahest_chain_probe
         _container.resolved_capacity_runtime = services.capacity_runtime
+        _container.resolved_listing_locks = services.listing_locks
         _container.resolved_site_projections = services.site_projections
         _container.resolved_site_derivation_log = services.site_derivation_log
         _container.resolved_listing_service = services.listing_service

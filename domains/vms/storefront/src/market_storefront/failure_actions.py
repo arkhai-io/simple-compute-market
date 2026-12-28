@@ -43,6 +43,10 @@ from market_storefront.services.capacity_client import (
     site_capacity_buckets,
     site_pool_projection,
 )
+from market_storefront.services.publication_service import (
+    listing_state,
+    reopen_outside_cycle,
+)
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
 from market_storefront.utils.config import (
     chain_address_book,
@@ -282,7 +286,8 @@ async def _refund_from_escrow_proposal(
         }
 
     if hasattr(db, "update_listing"):
-        await db.update_listing(listing_id=listing_id, status="refunded")
+        async with listing_state(listing_id):
+            await db.update_listing(listing_id=listing_id, status="refunded")
     if hasattr(db, "update_escrow") and ctx.escrow_uid:
         await db.update_escrow(escrow_uid=ctx.escrow_uid, status="refunded")
     stage_event(
@@ -443,11 +448,11 @@ async def _release_capacity(
                 configured_sites=runtime.site_ids,
                 admissibility_default=_container.resolved_admissibility_default,
             )
-        for listing_id in reopened:
-            await db.update_listing(
-                listing_id=listing_id, status="open", reopened_by="reconciliation"
-            )
-        result.reopened_listing_ids = reopened
+        result.reopened_listing_ids = [
+            listing_id
+            for listing_id in reopened
+            if await reopen_outside_cycle(db, listing_id)
+        ]
     return result
 
 

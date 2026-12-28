@@ -64,6 +64,10 @@ from market_storefront.services.publication_loop import (
     derive_publication_approvals,
     wake_publication_loop,
 )
+from market_storefront.services.publication_service import (
+    listing_state,
+    reopen_outside_cycle,
+)
 from market_storefront.services.shape_feasibility import vm_shape_feasibility
 from market_storefront.utils.config import publication_approval_mode
 from market_storefront.admission import (
@@ -942,11 +946,12 @@ class AdminController:
             admissibility_default=_container.resolved_admissibility_default,
         )
         for listing_id in closed_listing_ids:
-            await self._db.update_listing(
-                listing_id=listing_id,
-                status="closed",
-                closed_by="reconciliation",
-            )
+            async with listing_state(listing_id):
+                await self._db.update_listing(
+                    listing_id=listing_id,
+                    status="closed",
+                    closed_by="reconciliation",
+                )
         return closed_listing_ids
 
     async def _reopen_available_compute_listings(self, changed_site: str) -> list[str]:
@@ -969,11 +974,11 @@ class AdminController:
             configured_sites=self._runtime().site_ids,
             admissibility_default=_container.resolved_admissibility_default,
         )
-        for listing_id in reopened_listing_ids:
-            await self._db.update_listing(
-                listing_id=listing_id, status="open", reopened_by="reconciliation"
-            )
-        return reopened_listing_ids
+        return [
+            listing_id
+            for listing_id in reopened_listing_ids
+            if await reopen_outside_cycle(self._db, listing_id)
+        ]
 
     @router.post(
         "/fulfillment/events/capacity-released",

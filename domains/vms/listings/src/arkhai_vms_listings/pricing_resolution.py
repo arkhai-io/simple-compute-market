@@ -50,10 +50,12 @@ from market_resource_pools_contracts.hints import raw_pricing
 from market_resource_pools_contracts import (
     CapacityBounds,
     ListingTerms,
+    SettlementChoices,
     capacity_bound_hint,
     model_hint_bounds,
     resolve_capacity_bounds,
     resolve_listing_terms,
+    settlement_choices,
 )
 
 GPU_FAMILY_KEY = "gpu"
@@ -147,6 +149,29 @@ def resolve_gpu_pricing(
         available_until_utc=bounds.available_until_utc,
         accepted_escrows=terms.accepted_escrows,
         settlements=terms.settlements,
+    )
+
+
+def gpu_settlement_choices(
+    policy_tags: Mapping[str, Any],
+    *,
+    gpu_model: str | None,
+    storefront_override: GpuPricingFields,
+    config_defaults_by_model: Mapping[str, GpuPricingFields],
+    flat_default: GpuPricingFields,
+) -> SettlementChoices:
+    """Whether the tiers ``resolve_gpu_pricing`` reads for one GPU model state
+    any settlement clause or accepted escrow, state none, or include one that
+    cannot be read."""
+    return settlement_choices(
+        policy_tags,
+        model_family=GPU_FAMILY_KEY,
+        model=gpu_model,
+        storefront_override=_terms(storefront_override),
+        config_defaults_by_model={
+            model: _terms(fields) for model, fields in config_defaults_by_model.items()
+        },
+        flat_default=_terms(flat_default),
     )
 
 

@@ -14,18 +14,47 @@ development value that must never be used on a public network.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
 import pytest
-from market_capacity_publication import SQLitePublicationApprovalStore
+from market_capacity_publication import (
+    ListingLocks,
+    PublicationCycleReport,
+    BoundListing,
+    PublicationApprovalMode,
+    PublicationGate,
+    SettlementChoices,
+    SQLitePublicationApprovalStore,
+)
+from market_config.config_loader import ChainConfig
 from market_settlement_runtime import ReadinessBlocker
+from market_storefront.utils import config as storefront_config
 
+import market_storefront.container as container
+from market_storefront.failure_actions import (
+    FulfillmentFailureContext,
+    apply_fulfillment_failure_policy,
+)
+from market_storefront.services.capacity_client import capacity_binding_for_listing
+from market_storefront.services.publication_service import (
+    _make_registry_client,
+    build_publication_runtime,
+)
 from tests._settings_overrides import replaced_setting
 from tests.fixtures.publication_cycle import validate_cycle_report
-from tests.publication_app import SITE, pool, publication_app, settlement_clause
+from tests.publication_app import (
+    REGISTRY_URLS,
+    SITE,
+    SITE_CONTACTS,
+    contact_clause,
+    pool,
+    publication_app,
+    settlement_clause,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -482,13 +511,29 @@ async def _approving_and_cycling(world) -> dict:
 
 async def test_a_listing_created_paused_is_refreshed_before_its_resume(either_world):
     world = either_world
-    listing_id = await _publish_one(world)
-    _withheld(world, listing_id)
+    world.pools.append(pool("broker-a", backing="unbacked"))
+    await world.client.admin_run_lifecycle_cycle("site-projections")
+    created = await world.seller.create_listing(
+        listing_resource={
+            "pool_id": "broker-a", "gpu_model": "H100", "gpu_count": 1,
+            "region": "us-east", "offering_mode": "vm", "sla": 99.0,
+        },
+        capacity_source={
+            "site_id": SITE,
+            "pool_id": "broker-a",
+            "listing_shape": {"gpu": {"count": 1, "model": "H100"}},
+        },
+        settlements=[settlement_clause()],
+        paused=True,
+    )
+    listing_id = created.listing_id
+    assert world.registries.sent == []
 
     world.set_settlement_clauses([settlement_clause(rate="250")])
     refreshed = await _approving_and_cycling(world)
 
     assert [item["listing_id"] for item in _of(refreshed, "refresh")] == [listing_id]
+    assert _of(refreshed, "fail") == []
     row = (await _listings(world))[listing_id]
     assert _escrow_rate(row) == "250"
     assert world.registries.sent == []
@@ -623,3 +668,675 @@ async def test_a_pool_recreated_without_backing_closes_its_listing_without_appro
             assert [item["listing_id"] for item in _of(report, "close")] == [listing_id]
             assert await _listings(world) == {}
             assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]
+
+
+# -- one listing's sends and local writes -------------------------------------
+
+_BOUND = 10
+
+
+class _Watched(ListingLocks):
+    """Signals the next time a state lock or a send turn is asked for, once a
+    test is watching for it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.state_asked: asyncio.Event | None = None
+        self.turn_asked: asyncio.Event | None = None
+
+    def state(self, listing_id: str):
+        if self.state_asked is not None:
+            self.state_asked.set()
+        return super().state(listing_id)
+
+    def send_turn(self, listing_id: str):
+        if self.turn_asked is not None:
+            self.turn_asked.set()
+        return super().send_turn(listing_id)
+
+
+def _hold_first_publish(world):
+    """Hold the next publication a registry is sent until released; returns
+    the events and the largest number of publications in flight at once."""
+    held, release, flight = asyncio.Event(), asyncio.Event(), {"now": 0, "most": 0}
+    send = world.registries.publish_listing_per_registry
+
+    async def publish(*, payloads):
+        flight["now"] += 1
+        flight["most"] = max(flight["most"], flight["now"])
+        try:
+            if not held.is_set():
+                held.set()
+                await asyncio.wait_for(release.wait(), _BOUND)
+            return await send(payloads=payloads)
+        finally:
+            flight["now"] -= 1
+
+    world.registries.publish_listing_per_registry = publish
+    return held, release, flight
+
+
+async def _pending_change_approved(world, rate: str) -> None:
+    world.set_settlement_clauses([settlement_clause(rate=rate)])
+    (awaiting,) = _of(await _cycle(world), "awaiting_approval")
+    await _approve(world, awaiting)
+
+
+async def test_a_sellers_resume_waits_its_turn_and_sends_the_stored_terms(world):
+    container.resolved_listing_locks = locks = _Watched()
+    listing_id, _ = await _approved_listing(world)
+    await _pending_change_approved(world, "250")
+    world.registries.sent.clear()
+    held, release, flight = _hold_first_publish(world)
+
+    cycling = asyncio.create_task(_cycle(world))
+    await asyncio.wait_for(held.wait(), _BOUND)
+    locks.turn_asked = asyncio.Event()
+    resuming = asyncio.create_task(world.client.resume_listing(listing_id))
+    await asyncio.wait_for(locks.turn_asked.wait(), _BOUND)
+    # Stored while the first send is held: the waiting send carries it.
+    row = (await _listings(world))[listing_id]
+    escrow = {**row["accepted_escrows"][0]}
+    escrow["rates"] = [{**escrow["rates"][0], "value": "275"}]
+    await world.db.update_listing(listing_id=listing_id, accepted_escrows=[escrow])
+    release.set()
+    await asyncio.wait_for(asyncio.gather(cycling, resuming), _BOUND)
+
+    assert flight["most"] == 1
+    sent = [
+        body["accepted_escrows"][0]["rates"][0]["value"]
+        for _, body in world.registries.to("publish", listing_id)
+    ]
+    assert sent[:2] == ["250", "250"] and sent[-2:] == ["275", "275"]
+
+
+@pytest.mark.parametrize("closer", ["seller", "removal"])
+async def test_a_close_and_a_removal_commit_while_a_send_is_held(world, closer):
+    container.resolved_listing_locks = locks = _Watched()
+    listing_id, key = await _approved_listing(world)
+    await _pending_change_approved(world, "250")
+    held, release, _ = _hold_first_publish(world)
+    cycling = asyncio.create_task(_cycle(world))
+    await asyncio.wait_for(held.wait(), _BOUND)
+
+    gate = PublicationGate(
+        mode=PublicationApprovalMode.OPERATOR,
+        store=_store(world),
+        report=PublicationCycleReport(),
+        locks=locks,
+    )
+    if closer == "removal":
+        await asyncio.wait_for(
+            gate.closing(key, listing_id=listing_id, choices=SettlementChoices.REMOVED),
+            _BOUND,
+        )
+        assert (await _store(world).withdrawal(key)).closed
+        close = build_publication_runtime(
+            world.db, registry_client_factory=_make_registry_client
+        ).close(
+            BoundListing(
+                listing_id, await capacity_binding_for_listing(world.db, listing_id)
+            ),
+            closed_by="reconciliation",
+        )
+    else:
+        close = world.seller.close_listing(listing_id)
+    locks.turn_asked = asyncio.Event()
+    closing = asyncio.create_task(close)
+    await asyncio.wait_for(locks.turn_asked.wait(), _BOUND)
+
+    assert listing_id in await _listings(world, status="closed")
+    assert not cycling.done()
+    release.set()
+    await asyncio.wait_for(asyncio.gather(cycling, closing), _BOUND)
+    assert world.registries.sent[-1][3]["status"] == "closed"
+
+
+async def test_automatic_mode_takes_neither_lock(tmp_path):
+    async with publication_app(tmp_path, mechanism_fulfillment=_UNBACKED_PUBLISHABLE) as world:
+        # Nothing may ask for them.
+        container.resolved_listing_locks = None
+        world.pools.append(pool("broker-a", backing="unbacked"))
+        assert (await _cycle(world))["counts"] == {"publish": 1}
+        (listing_id,) = await _listings(world)
+        await world.seller.close_listing(listing_id)
+        await world.client.resume_listing(listing_id)
+        assert listing_id in await _listings(world)
+        # As released: a publish, the close, then the reopen's publish and status.
+        assert [
+            (operation, body.get("status") if operation == "update" else None)
+            for operation, url, _, body in world.registries.sent
+            if url == REGISTRY_URLS[0]
+        ] == [
+            ("publish", None), ("update", "closed"),
+            ("publish", None), ("update", "open"),
+        ]
+
+
+# -- withheld by evidence of acceptance ---------------------------------------
+
+
+async def _gone_and_back(world) -> tuple[dict, dict]:
+    """Withdraw the source and restore it, a cycle after each."""
+    pools = list(world.pools)
+    world.pools.clear()
+    gone = await _cycle(world)
+    assert await _listings(world) == {}
+    world.pools.extend(pools)
+    return gone, await _cycle(world)
+
+
+def _published_to(world, listing_id: str) -> set[str]:
+    return {url for url, _ in world.registries.to("publish", listing_id)}
+
+
+def _closed_at(world, listing_id: str) -> set[str]:
+    return {
+        url
+        for op, url, sent_id, body in world.registries.sent
+        if op == "update" and sent_id == listing_id and body.get("status") == "closed"
+    }
+
+
+def _opened_at(world, listing_id: str) -> set[str]:
+    return {
+        url
+        for op, url, sent_id, body in world.registries.sent
+        if op == "update" and sent_id == listing_id and body.get("status") == "open"
+    }
+
+
+async def test_a_paused_listing_a_registry_accepted_follows_its_source(either_world):
+    world = either_world
+    listing_id = await _publish_one(world)
+    await world.client.pause_listing(listing_id)
+    world.registries.sent.clear()
+
+    _, back = await _gone_and_back(world)
+
+    assert [item["listing_id"] for item in _of(back, "reopen")] == [listing_id]
+    assert _closed_at(world, listing_id) == set(REGISTRY_URLS)
+    assert _published_to(world, listing_id) == set(REGISTRY_URLS)
+    assert (await _listings(world))[listing_id]["paused"]
+
+    world.registries.sent.clear()
+    await world.client.resume_listing(listing_id)
+
+    assert _published_to(world, listing_id) == set(REGISTRY_URLS)
+
+
+@pytest.mark.parametrize("held", ["never-sent", "unknown-outcome", "legacy-failed"])
+async def test_a_withheld_listing_is_maintained_locally_until_its_seller_resumes(
+    either_world, held
+):
+    """Created paused, or carried over paused, it is stored alike, with no
+    record (``never-sent``); a first send with no answer, or an older record
+    left failed, shows no acceptance."""
+    world = either_world
+    listing_id = await _publish_one(world)
+    _withheld(world, listing_id)
+    if held == "unknown-outcome":
+        world.registries.failing = {("publish", url) for url in REGISTRY_URLS}
+        await world.client.resume_listing(listing_id)
+        await world.client.pause_listing(listing_id)
+        world.registries.failing = set()
+        world.registries.sent.clear()
+    if held == "legacy-failed":
+        for url in REGISTRY_URLS:
+            await world.db.upsert_publication(
+                listing_id=listing_id,
+                registry_url=url,
+                payload={"listing_id": listing_id},
+                status="failed",
+                registry_assigned_id=None,
+                last_error="no answer",
+            )
+
+    gone, back = await _gone_and_back(world)
+
+    assert [item["listing_id"] for item in _of(gone, "close")] == [listing_id]
+    assert [item["listing_id"] for item in _of(back, "reopen")] == [listing_id]
+    assert listing_id in await _listings(world)
+    assert _closed_at(world, listing_id) == set(REGISTRY_URLS)
+    await _cycle(world)
+    assert _published_to(world, listing_id) == set()
+
+    await world.client.resume_listing(listing_id)
+
+    assert _published_to(world, listing_id) == set(REGISTRY_URLS)
+    # The registries took its close, so each is told it is open again.
+    assert _opened_at(world, listing_id) == set(REGISTRY_URLS)
+
+
+@pytest.mark.parametrize("mode", ["automatic", "operator"])
+async def test_a_withheld_listing_is_narrowed_with_nothing_sent(tmp_path, mode):
+    with replaced_setting("capacity.publication_approval", mode):
+        async with publication_app(
+            tmp_path,
+            mechanism_fulfillment={"alkahest.v1": False, "contact-exchange.v1": False},
+            contacts={SITE: SITE_CONTACTS[SITE]},
+        ) as world:
+            world.mode = mode
+            world.set_settlement_clauses([settlement_clause(), contact_clause()])
+            listing_id = await _publish_one(world)
+            _withheld(world, listing_id)
+            assert len((await _listings(world))[listing_id]["settlement_options"]) == 2
+
+            world.composition.alkahest_blocker = _RULED_OUT
+            await _cycle(world)
+
+            row = (await _listings(world))[listing_id]
+            assert len(row["settlement_options"]) == 1
+            assert row["accepted_escrows"] == []
+            assert world.registries.sent == []
+
+
+async def test_a_legacy_acceptance_outlives_a_resend_with_no_answer(either_world):
+    world = either_world
+    listing_id = await _publish_one(world)
+    await world.client.pause_listing(listing_id)
+    with sqlite3.connect(world.db.db_path) as conn:
+        conn.execute("UPDATE publications SET published_payload_json = NULL")
+        conn.executemany(
+            "INSERT INTO publication_acceptances (listing_id, registry_url) "
+            "VALUES (?, ?)",
+            [(listing_id, url) for url in REGISTRY_URLS],
+        )
+    world.registries.failing = {("publish", url) for url in REGISTRY_URLS}
+    world.set_settlement_clauses([settlement_clause(rate="250")])
+    await _approving_and_cycling(world)
+    world.registries.sent.clear()
+
+    await _cycle(world)
+
+    assert _published_to(world, listing_id) == set(REGISTRY_URLS)
+
+
+# -- readiness is judged over the listing's own chains ------------------------
+
+
+async def test_a_chain_no_option_settles_on_holds_and_withdraws_nothing(world):
+    listing_id, key = await _approved_listing(world)
+    storefront_config.CHAINS["unused"] = ChainConfig(
+        name="unused", rpc_url="http://unused.test", chain_id=1
+    )
+    world.composition.chain_blockers = {"unused": _RULED_OUT}
+    world.set_settlement_clauses([settlement_clause(rate="250")])
+
+    report = await _cycle(world)
+
+    assert [item["listing_id"] for item in _of(report, "awaiting_approval")] == [listing_id]
+    assert _of(report, "hold") == []
+    assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]
+
+    world.composition.chain_blockers = {"anvil": _UNREACHED}
+    held = await _cycle(world)
+
+    assert _of(held, "awaiting_approval") == []
+    assert [item["reason"] for item in _of(held, "hold")] == ["settlement_mechanism_unknown"]
+
+
+# -- a seller who removes every settlement choice -----------------------------
+
+_REMOVALS = {"emptied": {"settlements": []}, "deleted": {}}
+
+
+def _hinted(pricing) -> dict:
+    return pool("broker-a", backing="unbacked", pricing=pricing)
+
+
+async def _published_from_hint(world) -> tuple[str, str]:
+    """A listing priced by its pool's hint alone."""
+    world.set_settlement_clauses([])
+    world.pools.append(_hinted({"settlements": [settlement_clause()]}))
+    (awaiting,) = _of(await _cycle(world), "awaiting_approval")
+    await _approve(world, awaiting)
+    assert (await _cycle(world))["counts"] == {"publish": 1}
+    (listing_id,) = await _listings(world)
+    return listing_id, awaiting["derivation_key"]
+
+
+@pytest.mark.parametrize("blocker", [None, _UNREACHED], ids=["ready", "unknown"])
+@pytest.mark.parametrize("removal", sorted(_REMOVALS))
+async def test_removing_every_choice_closes_until_a_fresh_approval(world, removal, blocker):
+    listing_id, key = await _published_from_hint(world)
+    world.composition.alkahest_blocker = blocker
+    world.pools[:] = [_hinted(_REMOVALS[removal])]
+
+    report = await _cycle(world)
+
+    assert await _listings(world) == {}
+    assert [item["reason"] for item in _of(report, "refuse")] == ["no_settlement_option"]
+    assert (await _store(world).withdrawal(key)).closed
+
+    world.composition.alkahest_blocker = None
+    world.pools[:] = [_hinted({"settlements": [settlement_clause()]})]
+    returned = await _cycle(world)
+
+    # The digest approved before the removal does not reopen it.
+    (awaiting,) = _of(returned, "awaiting_approval")
+    assert await _listings(world) == {}
+    await _approve(world, awaiting)
+    await _cycle(world)
+    assert list(await _listings(world)) == [listing_id]
+
+
+async def test_a_withheld_listing_returns_from_a_removal_with_its_mark_cleared(world):
+    listing_id, key = await _published_from_hint(world)
+    _withheld(world, listing_id)
+    world.pools[:] = [_hinted(_REMOVALS["emptied"])]
+    await _cycle(world)
+    assert (await _store(world).withdrawal(key)).closed
+
+    world.pools[:] = [_hinted({"settlements": [settlement_clause()]})]
+    (awaiting,) = _of(await _cycle(world), "awaiting_approval")
+    await _approve(world, awaiting)
+    await _cycle(world)
+
+    assert list(await _listings(world)) == [listing_id]
+    assert not (await _store(world).withdrawal(key)).closed
+    assert world.registries.to("publish", listing_id) == []
+
+
+@pytest.mark.parametrize(
+    "pricing, reason",
+    [
+        ({"gpu": "H100"}, "settlement_clauses_unreadable"),
+        ({"settlements": "all"}, "settlement_clauses_unreadable"),
+        ({"settlements": [{"mechanism": "alkahest.v1"}]}, "payload_unbuildable"),
+    ],
+    ids=["wrong-shaped-container", "wrong-shaped-list", "uncompilable"],
+)
+async def test_what_cannot_be_read_closes_nothing(world, pricing, reason):
+    listing_id, _ = await _published_from_hint(world)
+    world.pools[:] = [_hinted(pricing)]
+
+    report = await _cycle(world)
+
+    assert list(await _listings(world)) == [listing_id]
+    reasons = [item["reason"] for item in report["actions"] if "reason" in item]
+    assert reason in reasons
+    assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]
+
+
+async def test_a_clause_naming_a_disabled_mechanism_is_no_removal(world):
+    listing_id, _ = await _published_from_hint(world)
+    # This storefront composes no contact exchange.
+    world.pools[:] = [_hinted({"settlements": [contact_clause()]})]
+
+    report = await _cycle(world)
+
+    # The stored option is still admitted, so the listing is held.
+    assert [item["reason"] for item in report["actions"] if "reason" in item] == ["no_settlement_option"]
+    assert list(await _listings(world)) == [listing_id]
+    assert _rows(world, "SELECT closed FROM publication_withdrawals WHERE closed = 1") == []
+
+
+async def test_a_partial_removal_awaits_approval(world):
+    world.set_settlement_clauses([])
+    both = [settlement_clause(), settlement_clause(rate="200")]
+    world.pools.append(_hinted({"settlements": both}))
+    (awaiting,) = _of(await _cycle(world), "awaiting_approval")
+    await _approve(world, awaiting)
+    await _cycle(world)
+    (listing_id,) = await _listings(world)
+    world.pools[:] = [_hinted({"settlements": both[:1]})]
+
+    report = await _cycle(world)
+
+    assert [item["listing_id"] for item in _of(report, "awaiting_approval")] == [listing_id]
+    assert len((await _listings(world))[listing_id]["accepted_escrows"]) == 2
+
+
+async def test_an_interrupted_close_completes_while_its_pool_is_held(world):
+    listing_id, key = await _approved_listing(world)
+    await _store(world).raise_epoch(key, close=True)
+    world.pools[:] = [pool("broker-a", backing="unbacked", listing_shapes="unreadable")]
+
+    report = await _cycle(world)
+
+    assert [item["listing_id"] for item in _of(report, "close")] == [listing_id]
+    assert await _listings(world) == {}
+
+
+async def test_an_interrupted_close_that_fails_is_reported(world):
+    listing_id, key = await _approved_listing(world)
+    await _store(world).raise_epoch(key, close=True)
+    write = world.db.update_listing
+
+    async def failing(**fields):
+        if fields.get("status") == "closed":
+            raise sqlite3.OperationalError("database is locked")
+        return await write(**fields)
+
+    world.db.update_listing = failing
+
+    report = await _cycle(world)
+
+    assert [(i["listing_id"], i["reason"]) for i in _of(report, "fail")] == [
+        (listing_id, "local_close_failed")
+    ]
+
+
+# -- reopens outside the cycle ------------------------------------------------
+
+
+@pytest.fixture(params=["automatic", "operator"])
+async def backed_world(request, tmp_path):
+    with replaced_setting("capacity.publication_approval", request.param):
+        async with publication_app(tmp_path) as app:
+            app.mode = request.param
+            container.resolved_listing_locks = _Watched()
+            yield app
+
+
+@pytest.fixture
+async def operator_backed_world(tmp_path):
+    with replaced_setting("capacity.publication_approval", "operator"):
+        async with publication_app(tmp_path) as app:
+            app.mode = "operator"
+            container.resolved_listing_locks = _Watched()
+            yield app
+
+
+async def _taken(world) -> tuple[str, str, str]:
+    """A published backed listing whose capacity is reserved, so reconciliation
+    holds it closed: its ID, key and reservation."""
+    world.pools.append(pool("broker-a", backing="backed"))
+    world.site.add_resource("broker-a-res", 1, attributes={"region": "us-east", "gpu_model": "H100"})
+    report = await _cycle(world)
+    if world.mode == "operator":
+        (awaiting,) = _of(report, "awaiting_approval")
+        await _approve(world, awaiting)
+        await _cycle(world)
+    (listing_id,) = await _listings(world)
+    key = (await world.db.load_listing_binding(listing_id=listing_id)).derivation_key
+    reserved = await world.client.admin_reserve_capacity(
+        required_attributes={}, listing_id=listing_id
+    )
+    assert await _listings(world) == {}
+    world.registries.sent.clear()
+    return listing_id, key, reserved.capacity_reservation_id
+
+
+async def _by_capacity_event(world, listing_id: str, reservation: str) -> list[str]:
+    binding = await capacity_binding_for_listing(world.db, listing_id)
+    await container.resolved_capacity_runtime.release(
+        binding, capacity_reservation_id=reservation
+    )
+    await world.client.admin_run_lifecycle_cycle("capacity-events")
+    return list(await _listings(world))
+
+
+async def _by_released_route(world, listing_id: str, reservation: str) -> list[str]:
+    released = await world.service.notify_capacity_released(reservation, site_id=SITE)
+    return released["reopened_listing_ids"]
+
+
+async def _by_failure_release(world, listing_id: str, reservation: str) -> list[str]:
+    result = await apply_fulfillment_failure_policy(
+        world.db,
+        FulfillmentFailureContext(
+            listing_id=listing_id,
+            capacity_reservation_id=reservation,
+            reason="provisioning_error",
+            source="test",
+        ),
+        capacity=container.resolved_capacity_runtime,
+        site_projections=world.site_projections,
+    )
+    return result.reopened_listing_ids
+
+
+_PATHS = {
+    "capacity-event": _by_capacity_event,
+    "released-route": _by_released_route,
+    "failure-release": _by_failure_release,
+}
+
+
+@pytest.fixture
+def failure_releases():
+    with replaced_setting("fulfillment.failure_policy.actions", ["release_capacity"]):
+        yield
+
+
+@pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_capacity_coming_back_reopens_at_unchanged_terms(
+    backed_world, failure_releases, path
+):
+    listing_id, _, reservation = await _taken(backed_world)
+    closed = (await _listings(backed_world, status="closed"))[listing_id]
+
+    assert await _PATHS[path](backed_world, listing_id, reservation) == [listing_id]
+
+    reopened = (await _listings(backed_world))[listing_id]
+    assert reopened["accepted_escrows"] == closed["accepted_escrows"]
+    # The capacity event publishes at once; the other two leave it to convergence.
+    if path == "capacity-event":
+        assert _published_to(backed_world, listing_id) == set(REGISTRY_URLS)
+
+
+@pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_a_marked_key_is_left_closed_outside_the_cycle(
+    operator_backed_world, failure_releases, path
+):
+    listing_id, key, reservation = await _taken(operator_backed_world)
+    await _store(operator_backed_world).raise_epoch(key, close=True)
+
+    assert await _PATHS[path](operator_backed_world, listing_id, reservation) == []
+    assert await _listings(operator_backed_world) == {}
+    assert operator_backed_world.registries.to("publish", listing_id) == []
+
+
+@pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_a_withdrawal_waits_for_a_reopen_already_writing(
+    operator_backed_world, failure_releases, path
+):
+    world = operator_backed_world
+    listing_id, key, reservation = await _taken(world)
+    locks = container.resolved_listing_locks
+    writing, release, epochs = asyncio.Event(), asyncio.Event(), []
+    write = world.db.update_listing
+
+    async def held_write(**fields):
+        if fields.get("status") == "open":
+            writing.set()
+            await asyncio.wait_for(release.wait(), _BOUND)
+            epochs.append((await _store(world).withdrawal(key)).epoch)
+        return await write(**fields)
+
+    world.db.update_listing = held_write
+    reopening = asyncio.create_task(_PATHS[path](world, listing_id, reservation))
+    await asyncio.wait_for(writing.wait(), _BOUND)
+    locks.state_asked = asyncio.Event()
+    gate = PublicationGate(
+        mode=PublicationApprovalMode.OPERATOR,
+        store=_store(world),
+        report=PublicationCycleReport(),
+        locks=locks,
+    )
+    withdrawing = asyncio.create_task(
+        gate.closing(key, listing_id=listing_id, choices=SettlementChoices.REMOVED)
+    )
+    await asyncio.wait_for(locks.state_asked.wait(), _BOUND)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(reopening, withdrawing), _BOUND)
+
+    assert epochs == [0]
+    assert (await _store(world).withdrawal(key)).closed
+
+
+@pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_a_reopen_waits_for_a_withdrawal_already_writing(
+    operator_backed_world, failure_releases, path
+):
+    world = operator_backed_world
+    listing_id, key, reservation = await _taken(world)
+    locks = container.resolved_listing_locks
+
+    # The withdrawal holds the state lock across its mark, as the gate's does.
+    async with locks.state(listing_id):
+        locks.state_asked = asyncio.Event()
+        reopening = asyncio.create_task(_PATHS[path](world, listing_id, reservation))
+        await asyncio.wait_for(locks.state_asked.wait(), _BOUND)
+        await _store(world).raise_epoch(key, close=True)
+
+    assert await asyncio.wait_for(reopening, _BOUND) == []
+    assert await _listings(world) == {}
+
+
+async def test_an_override_nobody_can_read_closes_nothing(world):
+    listing_id, _ = await _published_from_hint(world)
+    with sqlite3.connect(world.db.db_path) as conn:
+        conn.execute(
+            "INSERT INTO pool_overrides (site_id, pool_id, offering_mode, settlements) "
+            "VALUES (?, 'broker-a', 'vm', 'not json')",
+            (SITE,),
+        )
+    world.pools[:] = [_hinted({})]
+
+    report = await _cycle(world)
+
+    assert list(await _listings(world)) == [listing_id]
+    assert _of(report, "refuse") == []
+    assert [item["reason"] for item in _of(report, "hold")] == [
+        "listing_shapes_unreadable"
+    ]
+    assert _rows(world, "SELECT COUNT(*) FROM publication_withdrawals") == [(0,)]
+
+
+async def test_a_projection_not_held_closes_nothing(tmp_path):
+    with replaced_setting("capacity.publication_approval", "operator"):
+        async with publication_app(
+            tmp_path, mechanism_fulfillment=_UNBACKED_PUBLISHABLE
+        ) as first:
+            listing_id, _ = await _published_from_hint(first)
+        async with publication_app(
+            tmp_path,
+            mechanism_fulfillment=_UNBACKED_PUBLISHABLE,
+            unreachable_sites=(SITE,),
+        ) as restarted:
+            restarted.set_settlement_clauses([])
+
+            report = await _cycle(restarted)
+
+            assert [item["reason"] for item in _of(report, "hold")] == [
+                "site_projection_unknown"
+            ]
+            assert list(await _listings(restarted)) == [listing_id]
+            assert _rows(
+                restarted, "SELECT COUNT(*) FROM publication_withdrawals"
+            ) == [(0,)]
+
+
+@pytest.mark.parametrize("path", sorted(_PATHS))
+async def test_a_withheld_listing_reopens_outside_the_cycle_with_nothing_sent(
+    backed_world, failure_releases, path
+):
+    listing_id, _, reservation = await _taken(backed_world)
+    _withheld(backed_world, listing_id)
+
+    assert await _PATHS[path](backed_world, listing_id, reservation) == [listing_id]
+    assert list(await _listings(backed_world)) == [listing_id]
+    assert backed_world.registries.to("publish", listing_id) == []

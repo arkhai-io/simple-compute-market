@@ -708,3 +708,43 @@ async def test_a_send_that_cannot_build_its_listing_answers_an_error():
 
     assert result["status"] == "error"
     assert registries.requests == []
+
+
+class _RefusingFirstRegistry(_RecordingRegistry):
+    """Two registries, the first of which refuses every publication."""
+
+    urls = ("https://refusing.example", "https://accepting.example")
+
+    def __init__(self):
+        super().__init__()
+        self.opened = []
+
+    async def publish_listing_per_registry(self, *, payloads):
+        return [
+            {"registry_url": url, "success": url != self.urls[0], "payload": {}}
+            for url in payloads
+        ]
+
+    async def update_listing_per_registry(self, *, listing_id, payloads):
+        self.opened.extend(payloads)
+        return await super().update_listing_per_registry(
+            listing_id=listing_id, payloads=payloads
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_publish_asked_to_open_opens_only_where_it_was_accepted():
+    binding = PublicationBinding("site-a", "vm", "pool-a", BACKED)
+    hooks = Hooks({"listing-1": binding})
+    repository, registry = Repository(), _RefusingFirstRegistry()
+
+    result = await _enabled_runtime(repository, hooks, registry).publish(
+        _published_candidate(binding), open_status=True
+    )
+
+    assert result["status"] == "published"
+    assert registry.opened == [registry.urls[1]]
+    refused = [
+        row for row in repository.publications if row["registry_url"] == registry.urls[0]
+    ]
+    assert [row["status"] for row in refused] == ["failed"]

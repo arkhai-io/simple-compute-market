@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from market_capability_admissibility import Declaration
     from market_capacity_publication import (
         CapacityRuntime,
+        ListingLocks,
         SiteDerivationLog,
         SiteProjectionState,
     )
@@ -47,6 +48,10 @@ resolved_sqlite_client: SQLiteClient | None = None
 resolved_marketplace_signer: Signer | None = None
 resolved_negotiation_runtime: NegotiationRuntime | None = None
 resolved_capacity_runtime: CapacityRuntime | None = None
+# The process's one send turn and state lock per listing, shared by every
+# publication runtime and local listing write of an ``operator``-approval
+# storefront.
+resolved_listing_locks: ListingLocks | None = None
 # Both projection families of every configured site, built once over the
 # capacity runtime's aggregate and read by every consumer in the process.
 resolved_site_projections: SiteProjectionState | None = None
@@ -95,6 +100,7 @@ def clear_lifespan_state(*, registry: StorefrontDomainRegistry) -> None:
     global resolved_marketplace_signer
     global resolved_negotiation_runtime
     global resolved_capacity_runtime
+    global resolved_listing_locks
     global resolved_site_projections
     global resolved_site_derivation_log
     global resolved_service_peer_trust
@@ -125,6 +131,7 @@ def clear_lifespan_state(*, registry: StorefrontDomainRegistry) -> None:
     resolved_alkahest_chain_probe = None
     resolved_negotiation_runtime = None
     resolved_capacity_runtime = None
+    resolved_listing_locks = None
     resolved_site_projections = None
     resolved_site_derivation_log = None
     resolved_service_peer_trust = None

@@ -6,7 +6,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from functools import partial
@@ -146,11 +146,25 @@ class VmSettlementComposition:
     def seller_stages(self) -> SettlementStageTable[Any]:
         return _seller_stages(self.domain)
 
-    async def readiness(self) -> tuple[MechanismReadiness, ...]:
+    async def readiness(
+        self, *, chains: Sequence[str] = ()
+    ) -> tuple[MechanismReadiness, ...]:
+        """Each composed mechanism's readiness. With ``chains``, Alkahest is
+        judged over those alone, as publishing escrows on them judges it;
+        without, over every configured chain, as servicing needs."""
+        selection = (
+            {"accepted_escrows": [{"chain_name": chain} for chain in chains]}
+            if chains
+            else {}
+        )
         statuses = await self.configuration_registry.ordered_readiness(
             self.settlement_config,
             role="seller",
-            resources={**self.mechanism_resources, **self.disputes.readiness_resources()},
+            resources={
+                **self.mechanism_resources,
+                **self.disputes.readiness_resources(),
+                **selection,
+            },
         )
         return tuple(
             status for status in statuses if status.mechanism in self.seller_stages

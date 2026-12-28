@@ -1456,7 +1456,7 @@ carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 
 `_held_locally`'s reading of `published` rows, readiness judged over every chain, and the
 `closed` mark a locally held listing kept.
 
-- [ ] 6f.1 Build the two locks in VM's composition root (`server.py`, `container.py`) and
+- [x] 6f.1 Build the two locks in VM's composition root (`server.py`, `container.py`) and
   give them to every `PublicationRuntime`, asked for operator behaviour in `operator` mode:
   the cycle's (`services/publication_loop.py`) and those of a seller's create, resume,
   reopen and close and of a capacity event (`services/publication_service.py`,
@@ -1469,7 +1469,7 @@ carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 
   resume and a cycle publishing one listing at once make one send after the other, the
   later carrying the stored terms; a seller's close and a removal each commit while a send
   is held open; and `automatic` mode's sends are the released ones.
-- [ ] 6f.2 Replace `_held_locally` with the kit's evidence of acceptance (6d.4), in both
+- [x] 6f.2 Replace `_held_locally` with the kit's evidence of acceptance (6d.4), in both
   modes, for the cycle, its convergence and every sender but the seller's own request: a
   paused listing some registry accepted is refreshed, closed, reopened through the gate and
   republished with its source, its pause still refusing negotiations; a withheld one is
@@ -1482,7 +1482,7 @@ carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 
   seller's resume; a legacy listing whose resend gets no answer sent to again at the next
   pass; a legacy record already `failed` withheld until resume; and the close of a withheld
   listing sent to each registry.
-- [ ] 6f.3 In `services/publication_approval.py`, judge readiness as publication judges it
+- [x] 6f.3 In `services/publication_approval.py`, judge readiness as publication judges it
   for the same listing: over the clauses a candidate derived, or a stored listing's own, or,
   for one storing none, the exact chains its stored escrows name; a selection that cannot
   be determined, or that contradicts the stored options, is unknown; and the readiness deal
@@ -1491,7 +1491,7 @@ carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 
   `test_publication_approval.py`: with two chains configured, an unused one unreachable and
   misconfigured holding and withdrawing nothing, a used one holding and withdrawing; and a
   contradictory selection never read as ready.
-- [ ] 6f.4 Answer both removal questions from the shared resolver (6b.1): for a refused
+- [x] 6f.4 Answer both removal questions from the shared resolver (6b.1): for a refused
   candidate, from the derivation that refused it; for one stored listing, from its binding's
   site and pool over the held projection, stored override and configuration, reading no
   availability and no registry, and *unreadable* wherever the projection is not held or the
@@ -1505,20 +1505,84 @@ carried, `domains/vms/listings`. It supersedes the stale behaviour of tasks 2.3 
   that a projection not held, an unreadable override, a wrong-shaped container or list, a
   clause that cannot be compiled and clauses naming a disabled mechanism close nothing,
   each held under D4's reason.
-- [ ] 6f.5 Route VM's three reopens outside the cycle — a capacity event
+- [x] 6f.5 Route VM's three reopens outside the cycle — a capacity event
   (`services/publication_service.py`), the capacity-released route
   (`controllers/admin_controller.py`) and a failed deal's release (`failure_actions.py`) —
   through one storefront helper over 6e.2's check-and-write (D3; 59 F1). Verify, per path,
   in `test_publication_approval.py`: a key marked `closed` left closed, unreported and
   unsent; a concurrent withdrawal in each order, synchronized on events; and, as the
   control, an availability close reopened at its unchanged terms, in both modes.
-- [ ] 6f.6 Verification point: `make -C domains/vms/storefront test` passes (unit, library
+- [x] 6f.6 Verification point: `make -C domains/vms/storefront test` passes (unit, library
   integration, application integration for the seller's routes), and `change-workflow run
   pre-commit` reports no failure.
   End-to-end: `e2e_listing_shapes`, `e2e_compute_dynamic_listings`, `multi_registry` and
   `e2e_vm_payment_purchase` run VM publication and its capacity reopens in `automatic`
   mode, whose one change is which paused listings are withheld; no scenario runs operator
   mode, and none is owed (D14).
+
+Handoff notes (6f):
+
+- The process's locks are `container.resolved_listing_locks`, built in VM's composition.
+  `services/publication_service.py` holds the storefront's side: `operator_listing_locks`
+  (`None` in `automatic` mode), `listing_state` around a local write, `listing_withheld`
+  and `reopen_outside_cycle`.
+- A path that sends without taking a lock asks `listing_withheld` itself.
+- A withheld listing is closed and reopened locally, so a registry that took its close
+  reads it closed. Its seller's resume therefore sends the open status too, through
+  `PublicationRuntime.publish(open_status=True)` in the publication kit. 6h's bare-metal
+  resume needs the same.
+- A close interrupted after its key was marked is completed by a sweep at the start of
+  each cycle (`_complete_interrupted_closes`), which reaches a listing whose pool is held
+  and so derives no candidate.
+- The resolver's answer reaches the hook through `arkhai_vms_listings`: a candidate carries
+  `settlement_choices`, and `stored_listing_settlement_choices` answers for one stored
+  listing from held state. A listing with no binding or pool answers unreadable.
+- For 6g: `VmPublicationApproval` needs `held_projection`, `hint_resolution` and
+  `shape_feasible` wherever it is built outside a cycle.
+- `ListingService.reconcile_settlement_options` has no production caller.
+- The three questions 6e's notes leave open are unchanged: this section leaves an
+  `automatic` reopen's mark and the removal of a listing already closed as they were.
+- The clause-to-chain reading is `settlement_stages.clause_chain`, used by publication and
+  the gate. The database-backed tests of the two settlement-choice answers are in
+  `tests/integration/test_publication_choices.py`, not the unit file 6f.4 names.
+- Tests: the VM storefront's unit tests of the hook over a fake composition (chains a
+  listing settles on, per-listing readiness) and of readiness over named chains through the
+  composition root's composition and chain probe; its library-integration tests over a
+  migrated database (the two settlement-choice answers); its application-integration tests
+  of the composed storefront with a fake site and fake registries, with some direct calls
+  into its services (send turns, withheld listings, removal, reopens outside
+  the cycle); and the publication kit's unit test of an open status sent only where the
+  publication was accepted. The registry double records what it is sent and keeps no
+  listing status. An override nobody can read is compared through the cycle and through the
+  stored answer alone, since it derives no candidate. Carried and never-sent withheld
+  listings are stored as a created-paused one (paused, no publication row), and are set up
+  directly.
+- Open for triage:
+  - A selected chain's fault is judged per chain by the probe, but an address-book file that
+    cannot be loaded blocks Alkahest whichever chain it names, for publication and the gate
+    alike. The delta spec says a fault on a chain nothing selects holds and withdraws
+    nothing, "judged as publication judges it". Changing it changes what `automatic` mode
+    publishes.
+  - The start-of-cycle sweep makes 6e's first open question bite sooner: a key marked in
+    `operator` mode and reopened under `automatic` is closed by the first `operator` cycle,
+    terms unchanged or not.
+  - A preview of an interrupted close can list the close twice.
+  - In `automatic` mode `publish(open_status=True)` records the publication before it sends
+    the open status, as `reopen` does, so a stop between the two leaves a registry closed
+    that convergence reads as `published`.
+- What the tests show less of than 6f's text: the removal that commits during a held send
+  and the withdrawal a reopen waits for are driven by the test through the gate, the
+  runtime and the state lock, not by a cycle; `automatic` mode's sends are asserted for a
+  first publish, a seller's close and a resume; a paused listing's refusal of negotiations
+  and a marked key's unreported capacity event are not asserted.
+- `make -C domains/vms/storefront test` and `make -C kit/capacity-publication test`
+  passed. `change-workflow run pre-commit` passed its test, packaging and repository checks
+  on this commit's tree but for this note; its `scripts/openspec validate` step could not
+  write the package runner's cache in the sandbox, and the same pinned OpenSpec 1.14.0,
+  run from that cache, validated the change strictly.
+- End-to-end: by reading the plan and the diff, not by running a lane: the scenarios named
+  in 6f.6 run `automatic` mode, none runs operator mode, and none is owed. No
+  `Owed by validation:` lines.
 
 ## 6g. VM accepts and resumes only what it permits now, and starts only migrated
 

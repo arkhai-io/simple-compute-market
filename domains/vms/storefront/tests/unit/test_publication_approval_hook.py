@@ -18,7 +18,13 @@ from market_core.schemas import derive_settlement_option_id
 from market_settlement_runtime import MechanismReadiness, ReadinessBlocker
 from market_settlement_runtime.rate_servicing import RateServicing
 
-from market_storefront.services.publication_approval import VmPublicationApproval
+from market_capacity_publication import SettlementChoices
+
+from market_storefront.services.publication_approval import (
+    VmPublicationApproval,
+    selected_chains,
+)
+from tests.publication_app import SITE
 
 pytestmark = pytest.mark.asyncio
 
@@ -70,7 +76,7 @@ class _Composition:
         self.disputes = disputes or _Disputes()
         self.rate_servicing = servicing or RateServicing()
 
-    async def readiness(self):
+    async def readiness(self, *, chains=()):
         return tuple(self._statuses)
 
 
@@ -91,7 +97,12 @@ def _hook(composition: _Composition, db: _Db | None = None, published=None) -> V
         return {"status": "published"}
 
     return VmPublicationApproval(
-        composition=lambda: composition, sqlite_client=db or _Db(), republish=republish
+        composition=lambda: composition,
+        sqlite_client=db or _Db(),
+        republish=republish,
+        held_projection=dict,
+        hint_resolution=lambda: None,
+        shape_feasible=None,
     )
 
 
@@ -262,8 +273,102 @@ async def test_a_contact_option_is_withdrawn_when_its_origin_has_no_contact(
 
 async def test_a_composition_that_is_not_composed_is_an_error_not_a_pass():
     hook = VmPublicationApproval(
-        composition=lambda: None, sqlite_client=_Db(), republish=None
+        composition=lambda: None,
+        sqlite_client=_Db(),
+        republish=None,
+        held_projection=dict,
+        hint_resolution=lambda: None,
+        shape_feasible=None,
     )
 
     with pytest.raises(RuntimeError, match="composition"):
         await hook.approved_terms(_listing([_option("a.v1", "o1")]))
+
+
+# -- the chains readiness is judged over --------------------------------------
+
+
+def _escrow(chain: str) -> dict[str, Any]:
+    return {"chain_name": chain}
+
+
+def _clause(chain: str | None) -> dict[str, Any]:
+    return {
+        "mechanism": "alkahest.v1",
+        "mechanism_input": {} if chain is None else {"chain": chain},
+    }
+
+
+@pytest.mark.parametrize(
+    "clauses, escrows, chains",
+    [
+        ([_clause("a")], ["a"], ("a",)),
+        ([_clause("a"), _clause("b")], ["a"], ("a", "b")),
+        ([], ["b", "b"], ("b",)),
+        ([], [], ()),
+        ([_clause(None)], ["a"], None),
+        ([_clause("a")], ["b"], None),
+        ([{"mechanism": "arkhai.payments.v1"}], ["a"], None),
+        ([], [None], None),
+    ],
+    ids=[
+        "clause", "two-clauses", "stored-escrows", "no-chain",
+        "clause-names-none", "contradicts", "no-alkahest-clause", "escrow-names-none",
+    ],
+)
+async def test_the_chains_a_listing_settles_on(clauses, escrows, chains):
+    listing = {"accepted_escrows": [_escrow(chain) for chain in escrows]}
+
+    assert selected_chains(clauses, listing) == chains
+
+
+class _ByChain(_Composition):
+    """Alkahest readiness from the chains asked about, every one when none."""
+
+    def __init__(self, blockers: dict[str, ReadinessBlocker]) -> None:
+        super().__init__([])
+        self.blockers = blockers
+
+    async def readiness(self, *, chains=()):
+        judged = chains or ("used", "unused")
+        return (
+            _readiness(
+                "alkahest.v1",
+                *(self.blockers[chain] for chain in judged if chain in self.blockers),
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    "blockers, clauses, withdraws, hold",
+    [
+        ({"unused": _RULED_OUT}, [_clause("used")], False, None),
+        ({"unused": _UNREACHED}, [_clause("used")], False, None),
+        ({"used": _RULED_OUT}, [_clause("used")], True, None),
+        ({"used": _UNREACHED}, [_clause("used")], False, "settlement_mechanism_unknown"),
+        ({}, [_clause("unused")], False, "settlement_mechanism_unknown"),
+    ],
+    ids=["unused-invalid", "unused-unreached", "used-invalid", "used-unreached", "contradicts"],
+)
+async def test_readiness_is_judged_per_listing(blockers, clauses, withdraws, hold):
+    listing = _listing([], escrows=False, clauses=clauses)
+    listing["accepted_escrows"] = [_escrow("used")]
+
+    approved = await _hook(_ByChain(blockers)).approved_terms(listing)
+
+    assert (approved.withdraws, approved.hold) == (withdraws, hold)
+
+
+# -- what a seller's sources state of their settlement choices ----------------
+
+
+async def test_a_site_holding_no_projection_proves_nothing(tmp_path):
+    class _Bound(_Db):
+        db_path = str(tmp_path / "unused.db")
+
+        async def load_listing_binding(self, *, listing_id: str) -> Any:
+            return SimpleNamespace(site_id=SITE, pool_id="broker-a")
+
+    hook = _hook(_Composition([]), _Bound())
+
+    assert await hook.listing_choices(_listing([])) is SettlementChoices.UNREADABLE
