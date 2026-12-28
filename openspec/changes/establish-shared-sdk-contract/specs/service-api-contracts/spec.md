@@ -2,12 +2,22 @@
 
 ### Requirement: Each service has one complete API specification
 
-Each of the registry, the compute provisioning service, the VM, bare-metal and API-credit storefronts and the API-credit service MUST ship one OpenAPI 3.1 document in its own package that describes every operation it serves, administrator, test-control and unsigned operations included. The service MUST answer `/openapi.json` with that document. Pages that only document the API are not operations. A route two services serve is described in each one's document, and the descriptions need not agree.
+Each of the registry, the compute provisioning service, the VM, bare-metal and API-credit storefronts and the API-credit service MUST ship one OpenAPI 3.1 document in its own package that describes every operation it serves, administrator, test-control and unsigned operations included. The service MUST answer `/openapi.json` with that whole document, operations it does not serve in its present configuration included, adding only a `servers` entry naming the root path the request arrived under, where there is one. The document itself MUST NOT state `servers`, and the build MUST refuse one that does. Pages that only document the API are not operations. A route two services serve is described in each one's document, and the descriptions need not agree.
 
 #### Scenario: An implementer reads a service's API
 
 - **WHEN** a caller requests `/openapi.json` from a running service
 - **THEN** the answer is the document its package ships, holding every operation the service serves
+
+#### Scenario: A service is deployed behind a gateway's prefix
+
+- **WHEN** a storefront whose configured root path is `/storefront` is asked for `/openapi.json`
+- **THEN** the answer is the document its package ships with `servers` naming `/storefront`, and nothing else differs
+
+#### Scenario: A specification states an address
+
+- **WHEN** a specification states `servers`
+- **THEN** the build refuses it
 
 #### Scenario: Two storefronts describe one route differently
 
@@ -16,12 +26,17 @@ Each of the registry, the compute provisioning service, the VM, bare-metal and A
 
 ### Requirement: A specification declares how each operation is admitted
 
-A specification MUST state its request and response signature profiles once, in `x-scm-service`, with the version of these extensions. Each operation MUST carry one `x-scm-operation` stating its access: `signed`; `public`, an unsigned request with a signed answer; or `unsigned`. A signed operation MUST state its signed operation name, every role it admits, its resource or `null`, and whether an exact retry is `rerun` or `recorded`; a public one states its signed operation name alone. The keys an operation asks for beside a signature MUST be OpenAPI security schemes, an empty alternative saying a gate may be off. A missing, unknown or contradictory declaration MUST be refused by the build and at the service's startup.
+A specification MUST state its request and response signature profiles once, in `x-scm-service`, with the version of these extensions. Each operation MUST carry one `x-scm-operation` stating its access: `signed`; `public`, an unsigned request with a signed answer; or `unsigned`. A signed operation MUST state its signed operation name, every role it admits, its resource or `null`, and whether an exact retry is `rerun` or `recorded`; a public one states its signed operation name alone. The keys an operation asks for beside a signature MUST be OpenAPI security schemes, an empty alternative saying a gate may be off. An operation served only in some configurations MUST name its condition in `served_when`, one of those the document declares, each with a description, in `x-scm-service`; it MUST declare a 404 answer, and its description MUST state the condition. The build MUST refuse a condition no operation names. A missing, unknown or contradictory declaration MUST be refused by the build and at the service's startup.
 
 #### Scenario: A signed operation omits its retry rule
 
 - **WHEN** a signed operation's declaration states no exact-retry resolution
 - **THEN** the build refuses the specification, and a service given it refuses to start, naming the operation
+
+#### Scenario: An operation names a condition nobody declared
+
+- **WHEN** an operation's `served_when` is `rfq` and the document declares `rfqs` alone
+- **THEN** the build refuses the specification, and a service given it refuses to start, naming the operation and the condition
 
 #### Scenario: An operation is open to anyone
 
@@ -76,12 +91,27 @@ A client MUST refuse a request that breaks a rule before signing it. A service M
 
 ### Requirement: A service serves exactly the operations its specification declares
 
-A service MUST build its routes from its specification when it starts, giving each operation the one handler named for its `operationId`. It MUST refuse to start, naming the operation or path, over an operation with no handler, a handler with no operation, or two paths one request could match of which neither is the more literal. A literal segment MUST decide before a parameter. Each segment of a path MUST be literal text or one parameter. A path MUST be declared without a trailing slash and served in that form alone. Every operation MUST be admitted by the admission core before its handler runs, from the one route table built from the specification.
+A service MUST build its routes from its specification when it starts, giving each operation the one handler named for its `operationId`. It MUST state whether each condition the specification declares holds, and MUST NOT serve an operation whose condition does not: a request for one MUST be answered as a request no operation serves. It MUST refuse to start, naming the operation, condition or path, over an operation with no handler, whether or not its condition holds, a handler with no operation, a declared condition it does not state, a condition it states and the specification does not declare, or two paths one request could match of which neither is the more literal. A literal segment MUST decide before a parameter. Each segment of a path MUST be literal text or one parameter. A path MUST be declared without a trailing slash and served in that form alone. Every operation MUST be admitted by the admission core before its handler runs, from the one route table built from the specification, under the declaration of the route that serves the request, whatever root path the request arrived under. The API-credit service without an identity is the one exception, which [api-credits](../api-credits/spec.md) governs.
 
 #### Scenario: A handler is left out
 
 - **WHEN** a service's specification declares an operation its handlers do not name
 - **THEN** the service refuses to start, naming the operation, and the test that builds its application fails in CI
+
+#### Scenario: An operation's condition does not hold
+
+- **WHEN** a client signs `POST /rfqs` to a registry whose condition `rfqs` does not hold
+- **THEN** the registry answers the signed 404 `operation_not_served`, and no handler runs
+
+#### Scenario: A service leaves a condition unstated
+
+- **WHEN** a specification declares `injected-time` and the service's composition does not say whether it holds
+- **THEN** the service refuses to start, naming `injected-time`
+
+#### Scenario: A signed request arrives under a gateway's prefix
+
+- **WHEN** a storefront configured with the root path `/storefront` receives, through its gateway, a signed request a caller sent to `/storefront/api/v1/admin/pool-overrides`
+- **THEN** it is admitted and answered as the same request to a storefront with no root path
 
 #### Scenario: A literal path and a parameter overlap
 
@@ -114,7 +144,7 @@ The classes a handler takes and returns MUST be generated from the service's spe
 
 ### Requirement: A specification's version says when it breaks
 
-Each specification MUST carry its own semantic version in `info.version`. A check MUST compare it with the same specification on the branch a change lands on and at the last release that ships one, and MUST fail, naming the operation, for an incompatible difference without the version an incompatible change takes. A change of an operation's access, signed name, roles, resource, security or retry rule is an incompatible difference, whether it admits more callers or fewer.
+Each specification MUST carry its own semantic version in `info.version`. A check MUST compare it with the same specification on the branch a change lands on and at the last release that ships one, and MUST fail, naming the operation, for an incompatible difference without the version an incompatible change takes. A change of an operation's access, signed name, roles, resource, security, retry rule or condition is an incompatible difference, whether it admits more callers or fewer.
 
 #### Scenario: A required answer field is removed
 
@@ -125,6 +155,11 @@ Each specification MUST carry its own semantic version in `info.version`. A chec
 
 - **WHEN** a change adds `buyer` to the roles of an administrator's operation and takes a patch version
 - **THEN** the check fails, naming the operation and the role
+
+#### Scenario: A conditional operation becomes always served
+
+- **WHEN** a change removes `served_when` from the operation that sets a service's time and takes a patch version
+- **THEN** the check fails, naming the operation and the condition
 
 #### Scenario: No release holds the specification
 

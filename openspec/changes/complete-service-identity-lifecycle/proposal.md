@@ -79,6 +79,13 @@ None expected.
   follows `redesign-authenticated-requests`.
 - Its routes authenticate through `redesign-authenticated-requests`' admission core.
 
+- **`establish-shared-sdk-contract`** takes the API-credit storefront's shared-key path: its
+  client is generated and always signs. It keeps the service's shared-key mode as the one
+  exception to `service-api-contracts`' "A service serves exactly the operations its
+  specification declares", stated in `api-credits`' "The credits service without an identity
+  admits by its shared key". What is left here is the removal of that mode, of the
+  requirement and the exception, and of the Python middleware's shared-key path.
+
 ## Impact
 
 The API-credits service and its clients, each storefront's site wiring, the

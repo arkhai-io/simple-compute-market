@@ -14,8 +14,8 @@ so a caller installs no persistence package to import definitions.
 
 ### Requirement: A site authority answers an unroutable request by what failed to match
 
-A service hosting the site authority MUST answer a request no operation of its
-specification serves with 404 when none names its path, 405 naming the allowed methods
+A service hosting the site authority MUST answer a request that matches no operation it
+serves with 404 when none names its path, 405 naming the allowed methods
 when one names its path under another method, and 400 naming the field when its
 operation's resource cannot be bound from the body, signed or unsigned as
 [marketplace-identity](../../../../specs/marketplace-identity/spec.md#requirement-a-public-operation-is-answered-signed-without-request-authentication)

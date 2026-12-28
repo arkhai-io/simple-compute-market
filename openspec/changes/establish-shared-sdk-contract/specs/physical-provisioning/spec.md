@@ -80,7 +80,7 @@ A host-import route that reads an implementation's inventory format MUST be cont
 
 ### Requirement: The provisioning service answers an unroutable request by what failed to match
 
-The provisioning service MUST answer a request no operation of its specification serves with
+The provisioning service MUST answer a request that matches no operation it serves with
 404 when none names its path, 405 naming the allowed methods when one names its path under
 another method, and 400 naming the field when its operation's resource cannot be bound from
 the body. The answer is signed over the request identity the request states, and unsigned

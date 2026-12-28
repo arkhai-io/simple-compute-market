@@ -25,11 +25,16 @@ bind a composite resource, 1 public (the registry's descriptor, unsigned request
 signed answer) and 31 unsigned (14 behind the registry's administrator key, 17 open to
 anyone). Of the signed ones, 187 re-run an exact retry and 95 answer it from the record;
 109 act on no single object, 144 bind one path parameter, and the rest bind a body field
-or a value composed of several.
+or a value composed of several. Splitting the pool-override read (D11) on the two compute
+storefronts makes the specifications' total 322.
+
+Two things vary with a service's configuration. Thirty-three operations are served in some
+configurations alone (D22), and the API-credit service without an identity checks a shared
+key, or admits anyone where none is set (D23).
 
 Round 1 built an earlier design for the registry's four discovery reads: a contract
 bundle under `sdk/`, generated test bindings and a coverage inventory. Its triage widened
-the change, and the owner settled D8 to D21. They replace D1 to D7 whole, which the
+the change, and the owner settled D8 to D24. They replace D1 to D7 whole, which the
 reviews and the ledger still cite by number and Git history holds. What round 1 built and
 this design does not use is deleted (D18).
 
@@ -76,12 +81,19 @@ were not written.
 - **No code generator runs in a service or ships in its image.** Generated classes are
   made by the build and packaged in the wheel (D13).
 - **Startup refuses a mismatch**: an operation with no handler, a handler with no
-  operation, a declaration that is incomplete or of an unknown version, or two paths whose
-  order cannot be decided. CI builds each service's application, so each refusal is met
-  there first.
+  operation, a declaration that is incomplete or of an unknown version, a condition the
+  service does not answer (D22), or two paths whose order cannot be decided. CI builds each
+  service's application, so each refusal is met there first.
 - **Every service uses the route-table form.** The per-route form, the unmatched-request
   fallback and the startup inventory retire. A request no operation matches is answered as
-  [marketplace-identity](../../specs/marketplace-identity/spec.md) requires.
+  [marketplace-identity](../../specs/marketplace-identity/spec.md) requires. The API-credit
+  service without an identity is the one exception (D23).
+- **One match decides the route and its admission.** The core binds a request by the route
+  the application matched, and does not match the path again. Today's table matches the raw
+  path, which holds a gateway's prefix where the server is given one, as the storefronts'
+  `gateway.root_path` gives it. Under uvicorn with the prefix `/x`, the admission kit's own
+  test service answered a signed request 200 in the per-route form and 404
+  `operation_not_served` in the table's.
 - **The table's unsigned routes are named by method and path.** By path alone, as the core
   marks them today, an open read would open a signed write on the same path.
 - **A literal segment decides before a parameter**, as OpenAPI says. Two templates neither
@@ -89,8 +101,8 @@ were not written.
 - **A path has one form, without a trailing slash.** Five of provisioning's paths, nine
   operations, are declared with one: `/hosts/`, `/hosts/{host}/vms/`, `/jobs/`, `/pools/`
   and `/relays/`. The slash form stops being served.
-- `/openapi.json` answers the specification itself. The documentation pages are not
-  operations and are declared nowhere.
+- `/openapi.json` answers the whole specification, naming a gateway's prefix where there is
+  one (D24). The documentation pages are not operations and are declared nowhere.
 - Where a specification cannot say something, the service's code does: that setting an
   injected clock is exempt from request freshness is decided by whether the clock is
   injected.
@@ -158,6 +170,7 @@ Each operation states its own admission:
 | `roles` | Every role admitted, the administrator's included |
 | `resource` | `null`, or a template of OpenAPI runtime expressions: `{$request.path.x}`, `{$request.query.x}`, `{$request.body#/a/b}`. `"percent_encode": true` encodes each value, for one composed of parts that may hold a `/`. What a value may be is below |
 | `exact_retry` | `rerun` or `recorded`, on a `signed` operation |
+| `served_when` | Optional: the condition under which the operation is served, one the document declares (D22) |
 
 - **A resource is made of non-empty text, and anything else is refused.** Every language
   must derive the same bytes, so the rules leave no value to a language's own conversion:
@@ -228,10 +241,15 @@ way, two named forms of one operation. About 740 lines of helpers that call no r
 to the packages that own their subjects.
 
 `credits_client.py`, in the API-credit domain package, calls the API-credit service
-itself. Its route calls move to that service's client.
+itself. Its route calls move to that service's client, which always signs. The storefront's
+shared-key path to that service goes with them: `credits.admin_key` and
+`credits.admin_key_file` retire, and the storefront refuses to start without
+`credits.expected_authorities`, naming it.
 
 The API-credit middleware's small Python, TypeScript and Rust clients stay hand-written
-and are tested against the API-credit service's specification.
+and are tested against the API-credit service's specification: their paths, bodies and the
+answers they read. The TypeScript and Rust ones do not sign, so their signatures are not
+checked.
 
 What was tried: a stock Python client of the storefront, with a signing transport, sent a
 signed `negotiate_new` that the real admission core admitted; its exact retry was answered
@@ -282,7 +300,9 @@ For each service:
 
 1. Write its specification from the application as it stands.
 2. Compare the two on every admission field: access, signed name, roles, resource and
-   retry. Run the service's tests with the answer check (D16). Both come before any route
+   retry; and the condition each is served under (D22), by reading the application's routes
+   in every configuration that changes them. Run the service's tests with the answer check
+   (D16). Both come before any route
    changes; afterwards the comparison would be circular.
 3. Switch every route in one commit.
 4. Generate its client, move its callers, and delete what it replaces.
@@ -310,6 +330,9 @@ which doubles what every test must cover.
   rewritten. It keeps the four buyer behaviours of its D9 and what remains of its open
   questions.
 - **From `sign-multi-language-credits-middleware`**: nothing.
+- **From `complete-service-identity-lifecycle`**: the storefront's shared-key path (D12). It
+  keeps the removal of the API-credit service's shared-key mode and the Python middleware's,
+  and with them deletes D9's exception (D23).
 - **`generate-typescript-clients` follows this change.** It owns the TypeScript signing
   transport, its tests against running services, and shipping the packages. Here, CI
   generates and compiles a TypeScript client from every specification, so a specification
@@ -325,11 +348,13 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
 - **Version.** Each specification has its own, in `info.version`, starting at `0.1.0`. Its
   package's version would change with every internal fix and regenerate the clients for
   nothing. Before 1.0.0 an incompatible revision takes a minor version and no
-  compatibility path ([`versioning.md`](../../../docs/guidance/engineering/versioning.md#before-100)).
+  compatibility path
+  ([`versioning.md`](../../../docs/guidance/engineering/versioning.md#before-100)).
 - **Digest.** Computed from the document when wanted. It is recorded in no manifest.
 - **Comparison.** CI compares each specification with the same one on `dev` and at the last
   release's tag, read from Git, and refuses a break with no minor version. A change of any
-  admission field is reported by name; admitting more callers is a break as admitting fewer
+  admission field, the condition an operation is served under included (D22), is reported by
+  name; admitting more callers is a break as admitting fewer
   is. `marketplace-v0.5.0`, the newest release tag, holds no specification, so there is
   none to compare with until the next release.
 - **The comparison's tool is chosen in the first round.** An existing OpenAPI comparison
@@ -355,7 +380,8 @@ second key-issuance document, or a list of its versions, held equal by a test.
 
 ### D17 — Rules and examples live in the specification
 
-- A rule about one operation is in that operation's description.
+- A rule about one operation is in that operation's description, the condition it is served
+  under among them (D22), since a generated client shows no extension field.
 - An example body is written once, in `components.examples`.
 - One `examples.json` beside a specification holds what OpenAPI cannot express: a request
   repeated, two registries answering with one listing ID, the inputs refused before
@@ -381,14 +407,17 @@ committed test bindings. The route reader in `scripts/sdk_coverage.py` is kept a
 extended for D14's comparison.
 
 The registry is the service because it has nearly every kind of access: signed, public,
-administrator, read and write keys, and account certificates. A gap in the extensions is
-met there.
+administrator, read and write keys, and account certificates. It also has operations under
+two conditions (D22), RFQs and injected time. A gap in the extensions is met there. The
+single route match (D9) and the gateway's prefix (D24) are shared parts, so this round has
+them too.
 
 **Round 2 converts the other five services together**, in an order that lets each stand on
-what is done: the API-credit service and storefront with the credits buyer and the shared
-buyer loop's calls; provisioning, its client and the storefront code that calls it; the VM
-storefront and its buyer; the bare-metal storefront, its buyer and provisioning's calls to
-storefronts. It ends by deleting the old shared clients and `core_buyer`'s transport.
+what is done: the API-credit service, with its mode without an identity (D23), and
+storefront, with the credits buyer and the shared buyer loop's calls; provisioning, its
+client and the storefront code that calls it; the VM storefront and its buyer; the
+bare-metal storefront, its buyer and provisioning's calls to storefronts. It ends by
+deleting the old shared clients and `core_buyer`'s transport.
 
 The sessions, in terms of the work: three in round 1, the shared parts, the registry's
 service and the registry's client with its callers; in round 2, one or two for each service
@@ -500,6 +529,126 @@ Rejected: leaving the shared layer as it is and declaring this repository's exce
 it. The principles hold in any repository, and the exceptions would contradict the rule
 they except.
 
+### D22 — The specification says when an operation is served, by a condition it declares
+
+Thirty-three operations are served in some configurations alone:
+
+| Operations | Condition | Required when it does not hold |
+|---|---|---|
+| The registry's 14 under `/rfqs` | `REGISTRY_RFQS_ENABLED` is on | A signed 404 `operation_not_served` ([buyer-compute-rfqs](../../specs/buyer-compute-rfqs/spec.md)) |
+| Each service's setting of its time, 6 in all | The process runs on injected time | No such route ([injected-time](../../specs/injected-time/spec.md#requirement-an-instances-time-is-changed-only-under-injected-time)) |
+| Provisioning's 13 under `/test` | Its mock profile is active | No such route |
+
+Each specification declares its own conditions, and an operation names the one it is served
+under:
+
+```json
+"x-scm-service": {
+  "version": "1",
+  "conditions": {
+    "rfqs": "The registry offers RFQs.",
+    "injected-time": "The service runs on injected time."
+  }
+}
+```
+
+```json
+"x-scm-operation": {"access": "signed", "signed_operation": "rfq.create", "served_when": "rfqs"}
+```
+
+The service says which hold as it builds its routes:
+
+```python
+conditions={"rfqs": settings.rfqs_enabled, "injected-time": time_is_injected}
+```
+
+- **An operation whose condition does not hold is in neither the routes nor the admission
+  table.** Its request is answered as one no operation serves: the signed 404 where the
+  request states an identity, the framework's own 404 where it states none, as today.
+- **A forgotten condition refuses startup.** The service answers every declared condition and
+  no other, each true or false, so an omission cannot serve the operation that sets the
+  clock. A handler is still required for every operation.
+- **The build refuses** an operation naming an undeclared condition, a condition no operation
+  names, and a conditional operation that declares no 404.
+- **A client has the method whatever the condition**, and reports the 404 as any refusal. A
+  buyer's RFQ command still reads the registry's descriptor first.
+- **Tests give the conditions when they build the application**, in place of mounting routers
+  on it afterwards.
+- **`/openapi.json` answers the whole document**, operations that are not served included.
+  Today it leaves them out. The registry's descriptor and a service's status say what an
+  instance offers.
+
+Rejected:
+
+- **A fixed list of conditions in the shared kit.** The kit would name the registry's RFQs and
+  provisioning's mock profile, and each new condition would need a release of it and a new
+  version of the extension, since a reader refuses a value it does not know.
+- **A list in the service's code.** The specification would say it in prose nothing checks,
+  and an operation that became always served would pass the comparison (D16).
+- **Serving the route always, its handler refusing.** It breaks the injected-time requirement,
+  and an unsigned caller would be answered by admission in place of the 404.
+- **Leaving unserved operations out of `/openapi.json`.** The served document would differ
+  from the packaged one.
+
+### D23 — The API-credit service keeps its mode without an identity until its middlewares sign
+
+The API-credit service signs only with a credential and at least one trusted principal.
+Without either it takes a shared secret, `X-Admin-Key`, from every caller, or admits anyone
+where no key is set. `marketplace-v0.5.0` ships that mode. The TypeScript and Rust middlewares
+send the shared key alone, so they work in no other.
+
+It stays, as the one exception to D9's admission:
+
+- the service builds the same routes from the same specification in both modes, conditions
+  (D22) included. Without an identity it installs no admission core and keeps today's key
+  check;
+- the specification describes the signed mode, and its introduction says so;
+- `complete-service-identity-lifecycle` removes the mode, and the exception with it, after
+  `sign-multi-language-credits-middleware`.
+
+A storefront cannot sell from a service in this mode that holds its quota, which is the
+default deployment. Its site client signs every read and refuses an unsigned answer: a signed
+quota read sent to a service holding a shared key and no identity was answered an unsigned
+401. So the default deployment loses nothing when the storefront's credits client always
+signs (D12). A storefront whose quota another site holds must give its credits service an
+identity.
+
+The vLLM seller cookbook configures the shared key throughout, and names no capacity site,
+which its storefront requires. It is rewritten here for a service with an identity.
+
+Rejected:
+
+- **Removing the mode in this change.** Two middlewares would have no service to call until
+  three more changes land. The mode's removal here is revisited if nobody is known to run
+  either.
+- **Stating the shared key as an alternative on each signed operation.** `signed` would no
+  longer mean signed, and generated clients would have to accept unsigned answers, for a mode
+  that is to be removed.
+
+### D24 — `/openapi.json` names a gateway's prefix, and a packaged specification names no address
+
+Where a request reaches a service under a root path, the answer to `/openapi.json` adds it:
+
+```json
+"servers": [{"url": "/storefront"}]
+```
+
+`kit/authenticated-requests` adds it from the request's root path, however the deployment set
+it. Nothing else in the answer differs from the packaged document. A reader of a document with
+no `servers` takes its paths to start at `/`, which behind a prefix is wrong, and the
+documentation page would call the wrong address.
+
+The build refuses a specification that states `servers`, since an address belongs to a
+deployment.
+
+The registry, the VM and the API-credit storefronts add the prefix today, by code this change
+deletes. The framework does not do it for them: given a document of the service's own, the
+FastAPI versions the registry and the storefronts lock add nothing, and the later ones the
+API-credit and provisioning services lock do. The kit's answer names the prefix once under
+either.
+
+Rejected: answering the packaged document unchanged.
+
 ## Risks
 
 - **An edit to a specification changes who a service admits.** D16's comparison names every
@@ -519,45 +668,10 @@ they except.
 - A caller-chosen request ID and origin, signed by the transport and resolved by a service
   as an exact retry (D20). Only the header's way to the transport has been run.
 - Which comparison tool fits (D16).
+- Binding a request by the route the application matched (D9), under a prefix.
 
 ## Open Questions
 
-- **What a service does with an operation its configuration switches off.** Planning found
-  that D9 does not say, on 2026-12-28, and stopped for it. Thirty-three operations are served
-  only in some configurations:
-
-  | Operations | Served only when | Required today, when it is off |
-  |---|---|---|
-  | The registry's 14 under `/rfqs` | `REGISTRY_RFQS_ENABLED` is on | A signed 404 `operation_not_served` ([buyer-compute-rfqs](../../specs/buyer-compute-rfqs/spec.md)) |
-  | Each service's setting of its time, 6 in all | Its time source is injected | The route is not mounted ([injected-time](../../specs/injected-time/spec.md#requirement-an-instances-time-is-changed-only-under-injected-time)) |
-  | Provisioning's 13 under `/test` | Its mock profile is active | They are not mounted (`docs/development/TESTING.md`) |
-
-  D10 puts all of them in the specifications. D9 and its requirement, "A service serves
-  exactly the operations its specification declares", refuse to start over an operation with
-  no handler and serve every one declared. A registry with RFQs off could then not start,
-  and a deployment in wall time would serve a route to set its time. The choices:
-
-  - **A. The specification names the condition.** `x-scm-operation` gains an optional
-    `served_when`, one of `rfqs`, `injected-time` and `mock-profile`. The service says which
-    conditions hold. An operation whose condition does not is not registered, and is
-    answered as a path no operation serves, as today. Startup still asks for a handler for
-    every operation and refuses a condition it does not know. The comparison (D16) treats a
-    changed condition as a break. *Recommended*: a client's author must know an operation
-    may be absent, and the specification is the only place they read.
-  - **B. The service's code names what it leaves out**, beside its handlers. The extension
-    gains nothing, and the specification says it in prose alone, which nothing checks.
-  - **C. The operation is always served, and its handler refuses.** This breaks the
-    injected-time requirement, and an unsigned or wrongly signed request to an operation
-    that is off is answered by its admission instead of 404.
-
-  A and B both amend that requirement. `/openapi.json` answers the whole document in either.
-- **Whether `/openapi.json` still names a gateway's path prefix.** The registry and the
-  storefronts add the configured prefix (`root_path`) to the served document as `servers`, so
-  the documentation page's trial requests reach a service behind a gateway. D9 answers the
-  packaged document itself, which holds no deployment's prefix, so those requests would miss
-  the service. Either the answer adds `servers` alone where a prefix is configured, or the
-  page's trial requests stop working there. *Recommended*: add it, and say so in the
-  requirement "Each service has one complete API specification".
 - Where specifications and packages are published, and with which credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.

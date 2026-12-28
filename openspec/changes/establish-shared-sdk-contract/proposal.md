@@ -20,13 +20,17 @@ sometimes a third time by a buyer, in Python each time.
 
 - **Each service ships one complete OpenAPI 3.1 specification** of every operation it
   serves, with two extensions stating how a request is signed and admitted (design D10,
-  D11).
+  D11), and under which condition an operation is served where a configuration switches it
+  off (D22).
 - **Services build their routes from it.** Handlers are named by operation, every authority
   admits through one route table, and a mismatch refuses startup (D9). Request and response
   classes are generated, with hand-written classes mapped in where they are still needed
   (D8).
 - **One generated client per service replaces seven hand-written packages** (D12), signing
   through one small shared kit (D20).
+- **The API-credit service keeps its mode without an identity**, the one exception to a
+  single admission form, until its TypeScript and Rust middlewares sign (D23). The storefront
+  that calls it always signs.
 - **Production buyers use those clients**, and `core_buyer`'s own transport goes (D15).
 - **Generated code comes from the build**, is never committed, and is reused until an input
   changes; no image holds a generator (D13).
@@ -55,6 +59,8 @@ What this design does not use of it is deleted (D18).
 - `physical-provisioning`, `resource-pool-management`, `site-capacity`, `api-credits`: a
   hosted route is declared by the service that hosts it, and one generated client offers all
   of a service's routes.
+- `api-credits`: what the credits service does without an identity, and that its storefront
+  always signs.
 - `storefront-publication`: one pool override is read at a path of its own.
 - `contact-exchange-settlement`, `buyer-orchestration`, `deal-lifecycle`: shared code states
   the storefront calls it makes and receives them, and a production buyer reaches a
@@ -74,6 +80,7 @@ What this design does not use of it is deleted (D18).
 - The compute buyers' SSH-key rule, early demand check, closed result models and shared run
   shape: `buyers-use-the-storefront-client`.
 - Retiring the settle routes: `move-settle-out-of-core`.
+- Removing the API-credit service's shared-key mode: `complete-service-identity-lifecycle`.
 - Merging the two compute storefronts: `unify-vm-and-bare-metal-storefronts`.
 - Moving any package to the path its layer gives it: `align-package-paths-with-layers`.
 - Publishing a package to a public registry.
@@ -98,6 +105,9 @@ What this design does not use of it is deleted (D18).
 - **`move-settle-out-of-core`, `unify-vm-and-bare-metal-storefronts` and
   `align-package-paths-with-layers`** meet this change in the packages it replaces, and
   reverify against it if they are designed first.
+- **Takes from `complete-service-identity-lifecycle`** the API-credit storefront's shared-key
+  path. That change keeps the removal of the service's mode and the Python middleware's, and
+  deletes this change's exception with them.
 - **`discover-open-ended-compute-listings`** edits the same buyer packages; whichever lands
   second reverifies.
 - **Carries over** what `name-unverifiable-responses` gave `core_buyer`'s transport: a
@@ -124,19 +134,25 @@ The paths this change creates, before they exist:
   the newest release tag, and each takes a minor version and no compatibility path, as
   rules before 1.0.0 allow: five provisioning paths lose their trailing slash; one pool
   override is read at a path of its own; and each `/openapi.json` changes its operation
-  names. What a buyer sends changes in two places, to forms storefronts already accept.
+  names, and lists every operation, those a configuration switches off included. What a buyer
+  sends changes in two places, to forms storefronts already accept.
 - **Packages.** Removed: `arkhai-core-storefront-client`, the site, resource-pool and
   deal-lifecycle clients, and the VM operator client. Added: `kit/signed-http` and four
   client packages. The registry and provisioning clients keep their names and change their
   interface.
-- **State.** No table, stored record, run log or configuration key changes. A service rolls
-  back by deploying its previous version.
+- **State.** No table, stored record or run log changes. A service rolls back by deploying
+  its previous version.
+- **Configuration.** The API-credit storefront's `credits.admin_key` and
+  `credits.admin_key_file` retire, ignored where stated, and it refuses to start without
+  `credits.expected_authorities`. This breaks a storefront `marketplace-v0.5.0` admits by a
+  shared key; it takes a minor version and no compatibility path.
 - **Builds.** A machine that builds wheels downloads a pinned generator and Java runtime
   once, about 190 MB. Images gain nothing.
 - **Contributors.** An API change starts in a service's specification. A route cannot be
   added in code alone.
 - **Documentation and checks.** The architecture check's client allowlist, the packaging
-  rule for wheels, CI, and the guidance D21 lists.
+  rule for wheels, CI, the guidance D21 lists, and the vLLM seller cookbook, rewritten for a
+  credits service with an identity.
 
 ## Permanent documentation impact
 
@@ -161,3 +177,6 @@ The paths this change creates, before they exist:
 - D19: `openspec/specs/physical-provisioning/spec.md`, "The provisioning service's storefront calls fit both compute storefronts"; `openspec/specs/contact-exchange-settlement/spec.md`; `docs/guidance/repository/production-code.md`.
 - D20: `docs/guidance/repository/package-layers.md` and `docs/development/ARCHITECTURE.toml`, the client allowlist; `openspec/specs/service-api-contracts/spec.md`, "Generated clients sign and verify through one transport" and "A client reports a refusal in one form"; `docs/development/ARCHITECTURE.md`, its kit areas.
 - D21: `docs/guidance/engineering/implementation.md` with its diagram, `docs/guidance/engineering/generated-code.md` with its tag, `docs/guidance/engineering/integration-tests.md`, `docs/guidance/engineering/contract-fixtures.md`, `docs/guidance/repository/production-code.md`, `docs/guidance/repository/package-layers.md` and `docs/guidance/repository/package-versions.md`.
+- D22: `openspec/specs/service-api-contracts/spec.md`, "A specification declares how each operation is admitted" and "A service serves exactly the operations its specification declares"; its companion, for why a service declares its own conditions.
+- D23: `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; `openspec/specs/api-credits/configuration.md`, the shared admin key; `docs/cookbooks/vllm-apicredits-seller.md`.
+- D24: `openspec/specs/service-api-contracts/spec.md`, "Each service has one complete API specification"; its companion, for why a specification names no address.

@@ -1,3 +1,33 @@
+## ADDED Requirements
+
+### Requirement: The credits service without an identity admits by its shared key
+
+The API-credits service MUST admit requests through the admission core when it has a site signing credential and at least one trusted principal. Without either, it MUST build the same routes from its specification, install no admission core, and gate them by its shared admin key: with a key configured, a request without that key in `X-Admin-Key` MUST be refused `401`, `/health` and the pages documenting the API excepted; with none configured, the gate is open. The service MUST log at startup that it runs in this mode. Its specification MUST describe the signed mode alone and say so.
+
+#### Scenario: A middleware that does not sign calls a service with no identity
+
+- **WHEN** a credits service holding a shared key and no signing credential receives a key verification carrying that key in `X-Admin-Key`
+- **THEN** it answers it, unsigned
+
+#### Scenario: The shared key is sent to a service with an identity
+
+- **WHEN** a credits service with a signing credential and a trusted principal receives an unsigned request carrying its shared key
+- **THEN** it is refused, and no handler runs
+
+### Requirement: The API-credit storefront signs every request to its credits service
+
+The API-credit storefront MUST sign every request it sends its credits service and verify every answer against the principals `credits.expected_authorities` names. It MUST refuse to start without them, naming the setting, and MUST NOT send a shared key.
+
+#### Scenario: No authority is configured
+
+- **WHEN** an API-credit storefront starts with `credits.service_url` stated and `credits.expected_authorities` unset
+- **THEN** it refuses to start, naming `credits.expected_authorities`
+
+#### Scenario: The credits service answers unsigned
+
+- **WHEN** a credits service with no identity answers the storefront's issuance request
+- **THEN** the storefront refuses the answer as unauthenticated
+
 ## MODIFIED Requirements
 
 ### Requirement: The credits service's site authority admits the administrator on every route
