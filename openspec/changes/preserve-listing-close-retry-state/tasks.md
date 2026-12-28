@@ -110,16 +110,38 @@ helm@4.3.0 conda:make@4.4.1 --`. Without them it failed on a missing Rust toolch
 release-tooling tests that need that `make` and Helm. An earlier attempt also reported a
 docstring's history wording, since reworded.
 
+## 4a. The provisioning image installs its Ansible collections offline
+
+Delivers D8: the image build asks Galaxy for nothing, so the pipeline evidence no longer
+depends on it. Everything is taken from `1d03accdb` on `origin/dev`, whose parent holds
+the same text as this branch in every file named here. Touches
+`provisioning/compute/service`, the public-content check in `scripts/`, `.gitattributes`
+and three documents; no package's version, no lock, and nothing sections 1-4 delivered.
+All of it is one commit, since the public-content check holds each commit to the list that
+commit carries.
+
+- [ ] 4a.1 Take whole from `1d03accdb`, with `git checkout 1d03accdb -- <path>`: `scripts/check_public_content.py`, `scripts/tests/test_check_public_content.py`, `reviewed-binaries.toml` in `scripts/`, `.gitattributes`, `provisioning/compute/service/collections/`, `provisioning/compute/service/Dockerfile.dockerignore` and `provisioning/compute/service/tests/unit/test_image_collections.py`. Edit none (D8). Verify that `git diff 1d03accdb -- <those paths>` is empty and that `sha256sum` of each archive is its entry's `sha256`.
+- [ ] 4a.2 In `provisioning/compute/service/Dockerfile`, take `1d03accdb`'s text from the comment "Keep Ansible in its own venv" to the comment "The lock is used as committed": the `curl` layers go, and the bind-mounted `ansible-galaxy collection install --offline` comes in. Keep the rest of the file, `ANSIBLE_ROLES_PATH` and `ANSIBLE_COLLECTIONS_PATH` included (D8). Verify with `test_image_collections.py`, and with `make test-provisioning-iac`, whose `test_relay_assets.py` reads the roles path.
+- [ ] 4a.3 Take `1d03accdb`'s text for what describes this alone: the "No credentials" row of `AGENTS.md`, "Exceptions to shared guidance"; the collections bullet of `docs/guidance/repository/images.md`; and the binary-file sentences of `openspec/specs/market-change-workflow/README.md`, "Public repository content checks". Leave out the environment-read rows beside them, whose check this branch does not have (D8). Verify with `make check-guidance` and `make check-doc-citations CHANGE=preserve-listing-close-retry-state`.
+- [ ] 4a.4 With the section staged, run `make check-public-content`: it passes, and no finding is suppressed ([`market-change-workflow`'s "Public repository content checks"](../../specs/market-change-workflow/README.md#public-repository-content-checks)). The guarded push runs both checks again over the commit.
+- [ ] 4a.5 Verification point: `make test-release-tooling TESTS=scripts/tests/test_check_public_content.py` (unit); `make test-provisioning` (unit and integration), `test_image_collections.py` among it; `make build-e2e-native-gate`, then `make test-provisioning-iac-native` (system: the built image's own Ansible and collections, with no network but loopback); and the functional checks, with the pinned tools the note under 4.7 names. Record any that could not run as not run, with its reason.
+  End-to-end: the pipeline's `native-ansible-gate` job and its VM and bare-metal lanes each build this image, so their reaching their tests shows the build without Galaxy; `e2e_deal` and `e2e_bare_metal_deal` run deals over it with mock provisioning. No scenario is added and none is owed.
+
+Validation of the resulting commit gathers `local`, `helm` and `pipeline` anew, and an
+independent implementation review reads it. The results recorded for `0386056ba`, failed
+ones included, stay as they are and stand for no later commit. The full merge of `dev`
+remains owed after the triage.
+
 ## 5. Closeout
 
 - [ ] 5.1 Comment hygiene: confirm it, changing no code: run `change-workflow check change-names preserve-listing-close-retry-state`, `change-workflow check task-references preserve-listing-close-retry-state` and `make check-comment-hygiene`, and read the comments and docstrings the change added in the five packages against "Comments describe the current system", the guard's docstring among them; anything to reword returns the change to implementation.
 - [ ] 5.2 Import placement: confirm the imports the change added sit at module level, running `make check-local-imports CHANGE_BASE=dev`; one that should move returns the change to implementation.
-- [ ] 5.3 Documentation compliance: confirm the delta states behaviour alone and the companions reasons, that `tools/request-replay/README.md` and `published-packages.md` agree with the code, and that nothing names private evidence, a host or a real identifier.
+- [ ] 5.3 Documentation compliance: confirm the delta states behaviour alone and the companions reasons, that `tools/request-replay/README.md`, `published-packages.md` and the documents 4a.3 names agree with the code, and that nothing names private evidence, a host or a real identifier.
 - [ ] 5.4 Narrative compression: shorten this file's completed notes to final behaviour, material validation evidence, deferred work and permanent destinations, moving any rationale they hold into `design.md` first.
 - [ ] 5.5 Roadmap currency: in the gap row of `docs/development/ROADMAP.md` owned by `kit-owned-storefront-shell`, on the API-credit storefront answering resume and close differently, state what still differs once the close is `RECORDED` with its 503; name the update in the design-promotion record.
 - [ ] 5.6 Campaign index currency: in `openspec/changes/README.md`, set this change's row to its closeout state, keeping its note that `verify-reserved-delivery-before-service` waits on it; say in the `kit-owned-storefront-shell` row that the API-credit close's declaration and 503 have been taken, so its D13 is reverified against them; keep the unowned row on the API-credit storefront's untimed repair passes. Run `make check-change-index`, and name the update in the design-promotion record.
 - [ ] 5.7 Packaging: run `make check-packaging` and resolve every failure; run `make check-architecture-change CHANGE=preserve-listing-close-retry-state`.
-- [ ] 5.8 End-to-end pipeline: record the run the latest passing validation gathered, its result, and what the scenarios named in 2.5, 3.5 and 4.7 showed, from that validation's record.
+- [ ] 5.8 End-to-end pipeline: record the run the latest passing validation gathered, its result, and what the scenarios and jobs named in 2.5, 3.5, 4.7 and 4a.5 showed, from that validation's record.
 - [ ] 5.9 Promotion, completing the design-promotion record:
   - `openspec/specs/storefront-publication/spec.md`: the added "A repeated close changes nothing a completed close recorded" and the modified "Registries converge on each listing's local status", merged by the archive (D1, D2, D3, D7); after the merge, its evidence list names `test_listing_closure.py`, `test_repeated_close.py`, `test_exact_retries.py` and the replay rules for the repeated close (D4).
   - `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why the listing write recognises the repeat (D3), and why only a failure proven to precede the commit is answered as retryable (D7).
@@ -127,7 +149,8 @@ docstring's history wording, since reworded.
   - `openspec/specs/marketplace-identity/architecture.md`, "Exact-retry resolution": why a `RECORDED` request never dispatches over a row not admitted as `RECORDED` (D5).
   - `openspec/specs/marketplace-identity/testing.md`: confirm its account of `test_exact_retries.py` still holds.
   - `tools/request-replay/README.md`, "Admission": confirm it, as 1.3 wrote it.
-  Neither capability has an `index.md`, so no entry is written; D6 and the versions have no permanent destination. Run `make check-spec-index CHANGE=preserve-listing-close-retry-state`.
-- [ ] 5.10 Guidance placement: read the dependency-table edit of 4.6, the one guidance file the change touches, against the layer rules, and run `make check-guidance`.
+  - The documents 4a.3 names and `provisioning/compute/service/collections/README.md`: confirm them, as section 4a wrote them (D8).
+  Neither `storefront-publication` nor `marketplace-identity` has an `index.md`, so no entry is written; D6 and the versions have no permanent destination. Run `make check-spec-index CHANGE=preserve-listing-close-retry-state`.
+- [ ] 5.10 Guidance placement: read the guidance the change touches, the dependency-table edit of 4.6 and the `AGENTS.md` and `images.md` edits of 4a.3, against the layer rules, and run `make check-guidance`.
 - [ ] 5.11 Documentation citations: run `make check-doc-citations CHANGE=preserve-listing-close-retry-state`, resolve every citation it reports, then `change-workflow openspec validate preserve-listing-close-retry-state --strict`.
 - [ ] 5.12 Archival: archive with `change-workflow openspec archive preserve-listing-close-retry-state`, merging the `storefront-publication` delta, and validate the specifications strictly after it.

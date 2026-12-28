@@ -64,7 +64,8 @@ pass, and any change to convergence, the registry sweep, or listing policy.
 The owner directed the change to continue and asked to be brought only the decisions
 that need them, relayed by the coordinator. The owner chose D1, in the triage of design
 review 08. D2 to D6 were settled as recommended under that standing direction, as
-amended by the triages of design reviews 04, 08, 13, 16 and 19.
+amended by the triages of design reviews 04, 08, 13, 16 and 19. The owner directed D8
+after design.
 
 ### D1 — The API-credit close is declared `RECORDED`
 
@@ -405,6 +406,56 @@ Rejected:
   claim a failure at the commit left the listing as it was.
 - **Leaving it to `kit-owned-storefront-shell`.** Until then a locked database would be
   a recorded 500 carrying the error's text, replayed while the listing stayed open.
+
+### D8 — The provisioning image installs its Ansible collections from committed archives
+
+The owner directed this on 2026-12-28, after design. The pipeline evidence every
+validation requires builds the provisioning image, whose build downloads four
+collections from Ansible Galaxy. Galaxy answered 503 for one for hours, so three of the
+pipeline's four jobs stopped before any scenario ran. `dev` has since removed the
+download (pull request 493, `1d03accdb`). This change takes that part of it ahead of the
+full merge of `dev`, which the workflow makes only after the open round's triage. No
+design review has read this decision; the implementation review of its section reads it
+as new.
+
+The part is taken exactly as `dev` holds it, so the later merge meets identical text:
+
+| Taken | How |
+|---|---|
+| `provisioning/compute/service/collections/`: the four archives and their README | whole |
+| `provisioning/compute/service/Dockerfile.dockerignore`, its two entries admitting the archives | whole |
+| `provisioning/compute/service/tests/unit/test_image_collections.py` | whole |
+| `reviewed-binaries.toml` in `scripts/`, `scripts/check_public_content.py` and `scripts/tests/test_check_public_content.py`: without them the public-content check refuses the archives | whole |
+| `.gitattributes`, its `*.tar.gz` line | whole |
+| `provisioning/compute/service/Dockerfile` | the offline install in place of the download, with the comments on it |
+| `AGENTS.md`, `docs/guidance/repository/images.md`, `openspec/specs/market-change-workflow/README.md` | the exception row, the bullet and the paragraph that describe the archives and the list |
+
+The versions stay the ones the image installs today, and the SHA-256 of each archive is
+the one `dev`'s list records as reviewed. The rest of pull request 493 — the check of
+environment reads, the retired operator stacks, the configuration, charts and versions —
+comes with the full merge. The Dockerfile therefore keeps its `ANSIBLE_ROLES_PATH` and
+`ANSIBLE_COLLECTIONS_PATH`, which this branch's service and
+`provisioning/compute/iac/tests/test_relay_assets.py` still rely on, and does not take
+the comment saying that nothing names the collections path.
+
+An isolated trial of the archives with this branch's Dockerfile passed the four tests of
+`test_image_collections.py` and installed all four collections with `--offline`. Its
+script then exited 1 on its own last count: it expected four `MANIFEST.json` files, and
+`community.general` holds a fifth among its test fixtures. The trial built no image, so it
+stands in for no evidence.
+
+Nothing about the close changes. No evidence kind, review or test is waived: earlier
+results stay as recorded, and the new commit is validated and reviewed afresh. The work
+is one round of one session, beside D6's.
+
+Rejected:
+
+- **Waiting for Galaxy.** Its recovery has no known time, and the next outage would stop
+  the pipeline again.
+- **Merging all of `dev` now.** The workflow refuses it while a round is untriaged. It is
+  still owed after triage.
+- **Taking all of pull request 493 here.** Most of it is unrelated to the outage, and it
+  would be reviewed twice.
 
 ## Risks / Trade-offs
 

@@ -47,6 +47,9 @@ the same rewrites only when a close is repeated under a new request ID.
   every publication pass behave as they do.
 - The close's exact retry is proven under injected time that moves between the calls,
   with registries enabled.
+- The provisioning image installs its Ansible collections from archives committed beside
+  its Dockerfile, as `dev` already does, so a Galaxy outage no longer stops this change's
+  pipeline evidence (D8).
 
 ## Capabilities
 
@@ -97,12 +100,16 @@ whose design is to be reverified against this.
   `RECORDED` request; the API-credit storefront raises its floor on it, and on `core/storefront`.
 - The packages that pin the two exactly move their pins (D5).
 - Tests in the three packages and in the API-credit storefront.
+- The provisioning image's build reads four committed archives in place of a download;
+  the public-content check admits a binary file listed with its digest (D8).
 - No chart, configuration key, wire format or stored form changes.
 
 ## New paths
 
 - `kit/capacity-publication/tests/integration/`, the kit's first library integration
   tests.
+- `provisioning/compute/service/collections/`, the Ansible collections' archives.
+- `reviewed-binaries.toml` in `scripts/`, the binary files the public-content check admits.
 
 ## Permanent documentation impact
 
@@ -134,3 +141,7 @@ whose design is to be reverified against this.
   modified one, and
   `openspec/specs/storefront-publication/architecture.md`, "Durable seller close": why
   only a failure proven to precede the commit is answered as retryable.
+- D8: `docs/guidance/repository/images.md`, `AGENTS.md`, "Exceptions to shared
+  guidance", `openspec/specs/market-change-workflow/README.md`, "Public repository
+  content checks", and `provisioning/compute/service/collections/README.md`, each in the
+  words `dev` holds and written with the section, not at closeout.
