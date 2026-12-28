@@ -294,6 +294,20 @@ def test_the_renamed_servicing_interval_is_refused_naming_its_replacement(
     assert retired_setting_problems(_source()) == []
 
 
+def test_the_renamed_seller_checkpoint_is_refused_naming_its_replacement() -> None:
+    """The buyer's own path stays unrefused: a storefront never runs the
+    buyer's direction, so stating it chooses nothing."""
+    source = _source(
+        negotiation={"seller_model_path": "/models/seller.pt", "buyer_model_path": "/b.pt"}
+    )
+    assert retired_setting_problems(source) == [
+        "negotiation.seller_model_path was renamed negotiation.rl.seller_model_path; "
+        "state negotiation.rl.seller_model_path instead"
+    ]
+    replaced = _source(negotiation={"rl": {"seller_model_path": "/models/seller.pt"}})
+    assert retired_setting_problems(replaced) == []
+
+
 def test_every_problem_is_named_in_one_refusal() -> None:
     source = _source(
         claims_sweep_interval=30,

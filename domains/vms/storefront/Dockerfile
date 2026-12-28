@@ -93,13 +93,9 @@ ENV XDG_CONFIG_HOME="/etc"
 RUN python -c 'import importlib.metadata as m, json; import arkhai_vms_listings, arkhai_vms_negotiation, arkhai_vms_settlement, market_storefront.cli; assert all(not (json.loads(text).get("dir_info") or {}).get("editable", False) for dist in m.distributions() if (text := dist.read_text("direct_url.json")))'
 
 ARG PORT=8080
-ENV PORT=${PORT}
 EXPOSE ${PORT}
 
 COPY --chown=appuser:appuser domains/vms/storefront/entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh
-
-ARG MODEL_VERSION=""
-ENV MODEL_VERSION=${MODEL_VERSION}
 
 CMD ["./entrypoint.sh"]

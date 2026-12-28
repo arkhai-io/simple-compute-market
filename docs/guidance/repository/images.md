@@ -43,6 +43,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
   ([`packaging-docker.md`, "A Dockerfile's own ignore file"](../engineering/packaging-docker.md#a-dockerfiles-own-ignore-file)),
   Ansible's logs and retry files, an operator's inventories, and Terraform's state and
   variables among them.
+- The provisioning image installs its Ansible collections from the archives committed
+  in [`provisioning/compute/service/collections/`](../../../provisioning/compute/service/collections/README.md),
+  never from Galaxy, so an outage there stops no build. A service test holds them to
+  the union of the domains' `requirements.yml`.
 - An image built from the wheelhouse records which wheelhouse it was built from. Its
   build target runs `scripts/wheelhouse_digest.py` before `docker build` and passes the
   digest as `WHEELHOUSE_DIGEST`. The Dockerfile declares the argument before copying

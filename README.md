@@ -293,9 +293,7 @@ simple-compute-market/
 │   ├── bare_metal/
 │   └── apicredits/
 ├── provisioning/   # Physical-capacity and provisioning authority
-├── compose/        # Reusable Docker Compose stacks
-├── compose.*.yml    # Domain and development Compose configurations
-├── docker-compose.yml
+├── compose.*.yml    # The end-to-end lanes' Compose stacks
 ├── helm/           # Kubernetes/Helm deployments
 ├── e2e-tests/       # Smoke and complete-deal scenarios
 ├── dev-env/        # Development environment and state generation

@@ -54,7 +54,8 @@ DIST_DIR := ${CURDIR}/.dist
 .PHONY: build-market-binary build-bare-metal-storefront build-e2e-base build-e2e-vm build-e2e-bare-metal build-e2e-apicredits build-e2e-native-gate test-provisioning-iac-native test-bare-metal-iac-native
 .PHONY: run-e2e run-ci fetch-e2e-logs help
 .PHONY: helm-topology-up helm-topology-down helm-topology-check helm-topology-secrets
-.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
+.PHONY: seller-keys seller-secrets seller-install seller-check-host registry-keys registry-secrets registry-install registry-mint-key test-rl
+.PHONY: validate-local validate-ci validate-helm validate-parallel check-repository install-gitleaks check-public-content check-secrets audit-secrets check-history-wording check-version-bumps check-local-imports check-time-reads check-environment-reads check-capability-index check-guidance record-capacity review-diff last-diff code-snapshot review-wheelhouse-prepare review-locks pre-push
 
 # ---------------------------------------------------------------------------
 # Dist — build pure-Python wheels for internal packages before image builds.
@@ -234,6 +235,18 @@ test-release-tooling: dist-identity ## Run the scripts' tests, among them the re
 	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
 		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
 		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
+
+# The RL policy's inference needs torch, which no default environment installs, so
+# `make test` skips these tests. Each project's `rl` extra goes into an environment
+# removed afterwards, leaving the project's own as it is. The wheelhouse is named
+# relative to the project, as its lock names it: uv rewrites the lock to follow the
+# path it is given.
+RL_PYTEST = environment=$$(mktemp -d) && trap 'rm -rf "$$environment"' EXIT && \
+	UV_PROJECT_ENVIRONMENT="$$environment" uv run --extra rl --find-links ../../../.dist pytest
+
+test-rl: dist-ci ## Run the RL policy's inference tests, the storefront's and the VM buyer's; downloads torch
+	cd domains/vms/storefront && $(RL_PYTEST) tests/unit/test_rl_middleware.py
+	cd domains/vms/buyer && $(RL_PYTEST) tests/test_buyer_client.py
 
 test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm schema/render contracts.
 	$(MAKE) -C helm test-render
@@ -485,14 +498,6 @@ build-e2e-native-gate: ## Build the provisioning image the native Ansible gate r
 build-seller: init-prerequisites dist-release-set ## Build only what a seller needs: storefront + provisioning images.
 	$(MAKE) -j3 build-storefront build-bare-metal-storefront build-provisioning
 
-# Same as build-seller, but the provisioning image's in-container appuser
-# is built with the current host user's UID/GID. Required on hosts where
-# the operator's UID isn't 1000 — otherwise the seller-provisioning
-# container can't read mode-0600 SSH keys bind-mounted from the operator's
-# home, and ansible falls over with `Permission denied (publickey)`.
-build-seller-for-host: ## build-seller with appuser UID/GID matching the current user
-	$(MAKE) build-seller APPUSER_UID=$(shell id -u) APPUSER_GID=$(shell id -g)
-
 # The release's `market` binary: the buyer CLI frozen with every declared buyer
 # domain, installed from its locked project, core/buyer/market-binary, in the
 # build image that project's Dockerfile pins by digest. scripts/market_binary.py
@@ -544,7 +549,7 @@ build-provisioning:
 
 # Native gates run the Ansible, collections, playbooks and tests packaged in the
 # candidate image, with loopback networking only. A separate parse pass uses the
-# shared service configuration and image role path, as service jobs do.
+# shared configuration and roles path the service exports for its jobs.
 PROVISIONING_IMAGE ?= arkhai:compute-provisioning$(IMAGE_SUFFIX)
 test-bare-metal-iac-native: ## Native helper account/IPC/mount checks in a disposable private container
 	@docker image inspect $(PROVISIONING_IMAGE) >/dev/null 2>&1 || { \
@@ -645,10 +650,6 @@ init-bare-metal-storefront: dist-ci
 init-arkhai-core-registry: dist-ci
 	cd core/registry && make init
 
-deploy-compose:
-	docker compose up
-	docker compose ps
-
 # Top-level Helm deploy consumes pre-existing Secret names from helm/values.yaml;
 # credential files never pass through Helm values, while a host definitions
 # document, which names keys by path and carries none, is the provisioning
@@ -679,6 +680,41 @@ helm-topology-down: ## Uninstall the local two-release Helm topology, the bare-m
 helm-topology-check: ## Run both releases' helm tests against the installed two-release topology
 	$(MAKE) -C helm topology-check
 
+# A first deployment's steps, as the seller and indexer quickstarts run them
+# (scripts/operator_release.py). Each acts only on what its parameters name, given on
+# the command line: `given` ignores a variable of that name in the environment, where
+# a shell may set NAME or HOST. HELM_CONTEXT, the cluster's context, is read from
+# either, and is the current one when neither gives it. DIR is the operator's directory
+# outside the checkout. `quoted` hands a value to the shell as one word, unread.
+quoted = '$(subst ','\'',$(1))'
+given = $(call quoted,$(if $(findstring command line,$(origin $(1))),$($(1))))
+OPERATOR_RELEASE = python3 scripts/operator_release.py
+OPERATOR_NAMESPACE = --namespace $(call given,NAMESPACE) --context $(call quoted,$(HELM_CONTEXT))
+
+seller-keys: ## Generate a seller's signing keys and provisioning SSH key in DIR=<directory>/keys, keeping any that exist
+	@$(OPERATOR_RELEASE) keys seller --dir $(call given,DIR)
+
+seller-secrets: ## Create a seller's Secrets in NAMESPACE=<namespace> from the files in DIR=<directory>, keeping any that exist ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) secrets seller --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+seller-install: ## Install or upgrade a seller's two charts, SELLER=vm|bare-metal, in NAMESPACE=<namespace> from the values files in DIR=<directory>, and wait for each ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) install seller --seller $(call given,SELLER) --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+seller-check-host: ## Reach a host from the provisioning pod with its mounted key (SELLER=vm|bare-metal NAMESPACE=<namespace> HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<type> <base64>" [HOST_PORT=<ssh_port>, 22 when not given] [HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) check-host --seller $(call given,SELLER) --host $(call given,HOST) --host-port $(call given,HOST_PORT) --host-user $(call given,HOST_USER) --host-key $(call given,HOST_KEY) $(OPERATOR_NAMESPACE)
+
+registry-keys: ## Generate a registry's signing key in DIR=<directory>/keys, keeping one that exists
+	@$(OPERATOR_RELEASE) keys registry --dir $(call given,DIR)
+
+registry-secrets: ## Create a registry's Secrets in NAMESPACE=<namespace> from the files in DIR=<directory>, keeping any that exist ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) secrets registry --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+registry-install: ## Install or upgrade the registry's chart in NAMESPACE=<namespace> from the values file in DIR=<directory>, and wait for it ([HELM_CONTEXT=<context>])
+	@$(OPERATOR_RELEASE) install registry --dir $(call given,DIR) $(OPERATOR_NAMESPACE)
+
+registry-mint-key: ## Mint an API key at a registry and print it: URL=<registry URL> NAME=<who holds it> SCOPE=read|write, with the administrator key of DIR=<directory>/config-secret.env
+	@$(OPERATOR_RELEASE) mint-key --dir $(call given,DIR) --url $(call given,URL) --name $(call given,NAME) --scope $(call given,SCOPE)
+
 ## Docker-run based local deploy (legacy, still useful for local dev without k8s).
 deploy-docker: deploy-dev-env deploy-registry deploy-storefront deploy-provisioning
 
@@ -700,11 +736,6 @@ test-deployment:
 
 stop:
 	docker ps -aq | xargs -r docker stop
-
-#We're also going to want some targets built to idempotently smoke test a deployment
-stop-compose:
-	docker compose down
-	docker compose rm
 
 # ---------------------------------------------------------------------------
 # The load (scripts/load.py): one build of the tree, stored in one environment's
@@ -805,6 +836,15 @@ check-comment-hygiene: ## Fail if change-ID/task-number references leak outside 
 check-time-reads: ## Fail on a direct wall-clock read (time.time, datetime.now, …) in production source or the lane doubles, naming each file and line
 	@python3 scripts/check_time_reads.py
 
+# check-environment-reads — a service's settings reach it through its
+# configuration system (docs/guidance/repository/service-configuration.md): no
+# read of the process environment in a service's source but its resolver
+# variables and the reads its pyproject.toml declares, and no declaration that
+# matches no read. What counts as a read, the projects scanned and the exemption
+# are scripts/check_environment_reads.py's. check-packaging runs it.
+check-environment-reads: ## Fail on a service's undeclared read of its process environment, or a declaration matching no read, naming each file and line
+	@python3 scripts/check_environment_reads.py
+
 # ---------------------------------------------------------------------------
 # check-doc-citations — citations resolve (docs/guidance/engineering/documentation.md),
 # here every openspec/, docs/, tools/, scripts/, e2e-tests/, and .agents/ path
@@ -849,7 +889,7 @@ check-uv-version: ## Fail if the installed uv is older than the minimum that wri
 	@python3 scripts/check_uv_version.py
 
 check-packaging: dist ## Run every packaging check against the tree and a freshly built wheelhouse
-	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads
+	@$(MAKE) --no-print-directory check-uv-setup check-locks check-python-version check-build-requirements check-project-layout check-architecture check-release-components check-time-reads check-environment-reads
 
 # Every rule of scripts/check_release_components.py; check-workflow-credentials
 # and check-market-binary each run one of them alone.

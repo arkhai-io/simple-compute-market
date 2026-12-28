@@ -30,6 +30,10 @@ def test_the_interpreter_is_the_python_beside_the_command(tmp_path: Path, first_
                 f"{first_line.format(directory=installed)}\necho '{fragment}'\n")
     (on_path / "change-workflow").symlink_to(installed / "change-workflow")
     environment = {**os.environ, "PATH": f"{on_path}{os.pathsep}{os.environ['PATH']}"}
+    # The target passes on a change its caller names, in the environment or on the
+    # command line of a make this runs under, which MAKEFLAGS carries.
+    for name in ("CHANGE", "MAKEFLAGS"):
+        environment.pop(name, None)
 
     ran = subprocess.run(["make", "--no-print-directory", "--dry-run", "check-citations"],
                          cwd=ROOT, env=environment, capture_output=True, text=True, check=True)

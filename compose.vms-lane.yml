@@ -1,5 +1,5 @@
-# The VM end-to-end lane's own bindings, beyond the development overlay the full
-# local stack shares: Bob's storefront configured to settle against the payments
+# The VM end-to-end lane's own bindings, beyond the development overlay a local
+# run shares: Bob's storefront configured to settle against the payments
 # lane double, the dispute authority both VM registries recommend, the
 # mediation lane double, and the account lane double, a stand-in for the account
 # service.
@@ -11,7 +11,7 @@
 #       -f compose.vms.yml -f compose.vms-local.yml \
 #       -f compose.payments-double.yml -f compose.vms-lane.yml up -d
 #
-# `make -C e2e-tests test-e2e-vm` does exactly this. The full local stack never
+# `make -C e2e-tests test-e2e-vm` does exactly this, and no other run
 # layers this file. Paths are relative to the repository root, the project
 # directory of every `-f` file, and every value is a public development value
 # that must never be used on a public network; see dev-env/identities/README.md,
@@ -21,8 +21,8 @@
 # (e2e-tests/config/config-vms-lane.yml names them), from configuration only the
 # lanes load: the registries' lane profile (dev-env/registry/config-payments-lane.env),
 # the provisioning services' lane profile (dev-env/provisioning/config-lane-time.yml)
-# and each storefront's lane configuration, so the full local stack stays on
-# wall time.
+# and each storefront's lane configuration, so a local run of the first two
+# files stays on wall time.
 services:
   # Bob publishes to both registries, and a listing offers only the dispute
   # authorities every one of its destinations recommends, so both layer the
@@ -48,8 +48,8 @@ services:
       - ./dev-env/provisioning/config-lane-time.yml:/app/config/config-lane-time.yml:ro
   alice-storefront:
     volumes:
-      # Alice's configuration with the lane's time, in place of the full
-      # stack's.
+      # Alice's configuration with the lane's time, in place of
+      # storefront.alice.toml.
       - ./domains/vms/storefront/storefront.alice.lane.toml:/etc/arkhai/storefront.toml:ro
   bob-storefront:
     depends_on:
@@ -58,7 +58,7 @@ services:
       mediation-double:
         condition: service_healthy
     volumes:
-      # Bob's configuration with payments, in place of the full stack's. Its
+      # Bob's configuration with payments, in place of storefront.bob.toml. Its
       # payments key and dispute credential are in the secret overlay
       # compose.vms-local.yml mounts.
       - ./domains/vms/storefront/storefront.bob.lane.toml:/etc/arkhai/storefront.toml:ro

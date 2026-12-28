@@ -64,9 +64,11 @@ def _migrate_under(monkeypatch: pytest.MonkeyPatch, database: Path, **configurat
     monkeypatch.setenv("PROVISIONING_DATABASE_URL", f"sqlite:///{database}")
     for name, value in configuration.items():
         monkeypatch.setenv(f"PROVISIONING_{name.upper()}", value)
-    monkeypatch.setattr(
-        settings, "_source", config_module._load_bootstrap(os.environ).settings
+    bootstrap = config_module._load_bootstrap(
+        config_directory=os.environ.get("CONFIG_DIRECTORY"),
+        active_profiles=os.environ.get("ACTIVE_PROFILES", ""),
     )
+    monkeypatch.setattr(settings, "_source", bootstrap.settings)
     migrate.main([])
 
 

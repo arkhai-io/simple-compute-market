@@ -33,7 +33,8 @@ the family HTTP tests also require the `ansible.posix.json` callback.
 the built provisioning image's packaged IaC trees, with no network but loopback.
 A missing image, supported Ansible or required callback, no native test, or a
 skipped native test fails the gate. Both domains' playbooks are parsed with their
-own configuration and with the shared service configuration and image role path.
+own configuration and with the shared configuration and roles path the service
+exports at startup.
 The shared configuration contains no domain path. A structure test holds the VM
 gate's list of native modules to every module defining its skip guard, and the VM
 gate runs its few native tests in series. The compute family's gate
