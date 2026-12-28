@@ -12,9 +12,6 @@ or a server in any language.
 | `manifest.json` | The contract's version, the profiles it uses, each operation's public method name per client language, and the files' digests |
 | `README.md` | This document: the declaration's fields and the rules the OpenAPI document cannot state |
 
-`baseline/` is not part of the contract. It holds what a released registry answered,
-which the repository keeps to check compatibility.
-
 ## Pinning a version
 
 A consumer pins both the contract's `version` and its `digest`, from `manifest.json`.

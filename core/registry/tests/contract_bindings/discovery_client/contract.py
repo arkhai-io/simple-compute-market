@@ -12,7 +12,7 @@ from typing import Any, ClassVar, Dict, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, model_validator
 
 CONTRACT_VERSION = "0.1.0"
-CONTRACT_DIGEST = "c68d2fd72f928edd1ff3ac41a687ea053a9b023eaa8c70098fe638fcbc641a90"
+CONTRACT_DIGEST = "7a3d79a609a03afa551d3287005dd3808385d0b88550ec526dcdca3289d7214f"
 
 
 @dataclass(frozen=True)

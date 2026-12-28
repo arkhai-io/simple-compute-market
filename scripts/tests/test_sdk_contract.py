@@ -19,7 +19,6 @@ DESCRIPTOR = "get_registry_descriptor__well_known_arkhai_registry_descriptor_jso
 FILTER_SPEC = "get_filter_spec_filter_spec_get"
 SEARCH = "query_listings_listings_get"
 DETAIL = "get_listing_listings__listing_id__get"
-BASELINE = sdk_contract.BUNDLE / "baseline" / "marketplace-v0.5.0"
 
 SIGNED_READ = {
     "version": "1", "access": "signed",
@@ -43,7 +42,7 @@ class _Copy:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
-        shutil.copytree(sdk_contract.BUNDLE, directory, ignore=shutil.ignore_patterns("baseline"))
+        shutil.copytree(sdk_contract.BUNDLE, directory)
 
     def alter(self, name: str, change: Callable[[dict[str, Any]], object]) -> None:
         path = self.directory / name
@@ -106,22 +105,6 @@ def test_the_readme_s_table_states_the_declarations() -> None:
     assert stated == [{name: cell(name, declaration[name]) for name in columns} for declaration in declarations]
 
 
-def test_each_operation_keeps_its_released_identity() -> None:
-    released = json.loads((BASELINE / "operations.json").read_text("utf-8"))["operations"]
-    document = _committed()
-
-    assert len(released) == 4
-    for read in released:
-        item = document["paths"][read["path"]][read["method"].lower()]
-        assert item["operationId"] == read["operation_id"]
-        assert item["x-scm-operation"]["signed_operation"] == read["signed_operation"]
-
-
-def _answers() -> list[Any]:
-    exchanges = json.loads((BASELINE / "exchanges.json").read_text("utf-8"))["exchanges"]
-    return [pytest.param(exchange, id=exchange["case"]) for exchange in exchanges]
-
-
 def _response_schema(document: dict[str, Any], signed_operation: str, status: int) -> dict[str, Any]:
     (item,) = [item for item in _operations(document).values()
                if item["x-scm-operation"]["signed_operation"] == signed_operation]
@@ -129,14 +112,6 @@ def _response_schema(document: dict[str, Any], signed_operation: str, status: in
     if "$ref" in response:
         response = document["components"]["responses"][response["$ref"].rsplit("/", 1)[1]]
     return {**response["content"]["application/json"]["schema"], "components": document["components"]}
-
-
-@pytest.mark.parametrize("exchange", _answers())
-def test_a_released_answer_satisfies_its_schema(exchange: dict[str, Any]) -> None:
-    operation = exchange["request"]["headers"]["Market-Operation"]
-    schema = _response_schema(_committed(), operation, exchange["answer"]["status"])
-
-    Draft202012Validator(schema).validate(json.loads(exchange["answer"]["body"]))
 
 
 @pytest.mark.parametrize(("signed_operation", "answer"), [
@@ -150,23 +125,27 @@ def test_an_answer_lacking_a_required_field_is_refused(signed_operation: str, an
     assert not Draft202012Validator(_response_schema(_committed(), signed_operation, 200)).is_valid(answer)
 
 
-def _descriptor(case: str) -> dict[str, Any]:
-    exchanges = json.loads((BASELINE / "exchanges.json").read_text("utf-8"))["exchanges"]
-    return json.loads(next(e for e in exchanges if e["case"] == case)["answer"]["body"])
+DESCRIPTOR_BODY = {
+    "access": {"posture": "public"},
+    "authority": {"name": "registry", "principals": [{"scheme": "ed25519", "identifier": "key"}]},
+    "baseUrl": "https://registry.example", "displayName": "Registry", "operatorIdentity": "Operator",
+    "schema": {"id": "compute", "version": "1"}, "accountIssuers": [], "writeAdmission": {"gated": False},
+    "rfqs": {"offered": False},
+}
 
 
-@pytest.mark.parametrize(("case", "field", "value"), [
-    ("descriptor", "rfqs", {"offered": False, "retention": None}),
-    ("descriptor-rfqs-on", "rfqs", {"offered": True}),
-    ("descriptor-read-gate-on", "access", {"posture": "key-gated"}),
-    ("descriptor", "access", {"posture": "public", "acquisitionPointer": None}),
+@pytest.mark.parametrize(("field", "accepted", "refused"), [
+    ("rfqs", {"offered": False}, {"offered": False, "retention": None}),
+    ("rfqs", {"offered": True, "retention": {"window_seconds": 60, "basis": "b", "scope": "s"}}, {"offered": True}),
+    ("access", {"posture": "key-gated", "acquisitionPointer": "https://registry.example/keys"},
+     {"posture": "key-gated"}),
+    ("access", {"posture": "public"}, {"posture": "public", "acquisitionPointer": None}),
 ])
-def test_a_descriptor_field_absent_is_not_a_null_one(case: str, field: str, value: Any) -> None:
+def test_a_descriptor_field_absent_is_not_a_null_one(field: str, accepted: Any, refused: Any) -> None:
     validator = Draft202012Validator(_response_schema(_committed(), "registry.descriptor.read", 200))
-    released = _descriptor(case)
 
-    assert validator.is_valid(released)
-    assert not validator.is_valid({**released, field: value})
+    assert validator.is_valid({**DESCRIPTOR_BODY, field: accepted})
+    assert not validator.is_valid({**DESCRIPTOR_BODY, field: refused})
 
 
 def _declaration(document: dict[str, Any], operation_id: str) -> dict[str, Any]:

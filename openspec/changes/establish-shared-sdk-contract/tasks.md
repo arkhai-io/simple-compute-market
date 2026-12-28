@@ -29,6 +29,42 @@ Planned 2026-12-27 against `design.md` (D1–D7), as design review 01's triage l
   distribution) is prescribed by no task. The bundle stays a local versioned artifact,
   and nothing is published.
 
+## Return to design
+
+Round 1's triage (reviews 06 to 09) returns the change to design. The owner widened it
+from four operations to every application's API, about 320, with controllers that serve
+production, and dropped the hand-written templates, the coverage inventory, the
+manifest and the captured baseline. D1, D3 to D6 and sections 1 to 10 rest in part on
+what was dropped, so a corrected plan needs a revised design first. What was settled, and the
+questions left, are in `design.md`, "Settled at round 1's triage" and "Open Questions".
+Sections 5 to 10 are not to be implemented as written.
+
+Made at the triage, as work in progress, with no task checked for it:
+
+- The captured baseline, its capture script and their tests are deleted, so section 1's
+  output no longer exists. Just before that, `test_sdk_contract.py` passed all ten
+  captured answers against the discovery schemas, and the four released identities.
+- `test_sdk_contract.py` tests absent against null descriptor fields over a body of its
+  own. No test now holds a successful answer of the registry to the schemas, until the
+  shared answer check of the revised design (F5).
+- The digest was refreshed and the bindings regenerated, since the contract's README
+  changed.
+- `test_discovery_contract_refusals.py` no longer says the typed client sends none of its
+  requests (F4).
+
+Left for the revised plan, since each depends on the design: removing `manifest.json`
+(F1), removing `coverage.json` while keeping the route reader (F3, F2), replacing the
+templates (O2), the shared answer check (F5), moving the refusal tests to the generated
+client (F4), and dropping "sdk" from names (O3). `proposal.md`, which still excludes
+production routing and client migration, and the delta's coverage and captured-release
+scenarios are rewritten once the design settles the scope.
+
+Checks of this work in progress, at `41bd99102` with it staged: `change-workflow run
+pre-commit` passed, its `pre-commit-functional` running `make check-packaging` and `make
+test`. A fresh-context check of the diff found three errors in these records, all
+corrected afterwards: a miscounted route, D1 and section 2 missing above, and the two
+other changes' index rows not naming this one.
+
 ## 1. The release baseline and the operations' identities
 
 Delivers the released service's identities and wire answers for the four reads,

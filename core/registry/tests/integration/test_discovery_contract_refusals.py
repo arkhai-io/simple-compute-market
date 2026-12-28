@@ -1,8 +1,8 @@
 """The registry's refusals of the discovery reads satisfy the discovery contract.
 
-Each request is raw: the typed client sends none of them. The contract is the OpenAPI
-document in ``sdk/contracts/discovery/``, and each answer is held to the schema it
-declares for the operation and status.
+Each request is raw, those the typed client could send included: the malformed ones no
+client builds, and the rest so that each answer's whole body is held to the schema the
+OpenAPI document in ``sdk/contracts/discovery/`` declares for its operation and status.
 """
 
 from __future__ import annotations

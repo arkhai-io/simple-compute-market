@@ -43,8 +43,6 @@ ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "sdk" / "contracts" / "discovery"
 DOCUMENT_FILE = "openapi.json"
 MANIFEST_FILE = "manifest.json"
-#: A release's capture is evidence the bundle is compared with, not part of it.
-BASELINE_DIRECTORY = "baseline"
 
 EXTENSION = "x-scm-operation"
 EXTENSION_VERSIONS = frozenset({"1"})
@@ -140,7 +138,7 @@ class Bundle:
         files = []
         for path in sorted(p for p in self.directory.rglob("*") if p.is_file()):
             name = path.relative_to(self.directory).as_posix()
-            if name != MANIFEST_FILE and not name.startswith(f"{BASELINE_DIRECTORY}/"):
+            if name != MANIFEST_FILE:
                 files.append({"path": name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
         return files
 

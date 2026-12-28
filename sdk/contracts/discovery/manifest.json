@@ -20,12 +20,12 @@
   "files": [
     {
       "path": "README.md",
-      "sha256": "dd635ec7081af4cab292d7e6c107394c18861019bc9fe4ebe9d91350c30dfac0"
+      "sha256": "ce7c95c1b9dbe457a05a8b4b71b7ee0b8db48ea317a6468b860c7f1f49dbf35a"
     },
     {
       "path": "openapi.json",
       "sha256": "125c0bc3b3d5b6ba96864c19e56191f6471314c39757993d6654134a172fdd85"
     }
   ],
-  "digest": "c68d2fd72f928edd1ff3ac41a687ea053a9b023eaa8c70098fe638fcbc641a90"
+  "digest": "7a3d79a609a03afa551d3287005dd3808385d0b88550ec526dcdca3289d7214f"
 }
