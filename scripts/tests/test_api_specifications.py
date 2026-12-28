@@ -5,12 +5,20 @@ from __future__ import annotations
 from pathlib import Path
 
 from api_service_fixtures import SHELF, shelf_tree
-from api_specifications import ROOT, SERVICES, Service, mapped_classes, unlisted_specifications, without_generated
+from api_specifications import (
+    FIXTURE_CLIENTS,
+    ROOT,
+    SERVICES,
+    Service,
+    mapped_classes,
+    unlisted_specifications,
+    without_generated,
+)
 
 
 def test_every_listed_service_is_where_the_list_says() -> None:
     assert len({service.name for service in SERVICES}) == len(SERVICES)
-    for service in SERVICES:
+    for service in (*SERVICES, *FIXTURE_CLIENTS):
         assert (ROOT / service.specification).is_file()
         assert (ROOT / service.package / "__init__.py").is_file()
         assert (ROOT / service.client / "__init__.py").is_file()

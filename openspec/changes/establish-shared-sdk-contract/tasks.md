@@ -882,11 +882,14 @@ Files:
   `kit/Makefile`;
 - `docs/development/ARCHITECTURE.toml`, `[kind_allowlists.client]`.
 
-- [ ] 7.1 Create the distribution `arkhai-kit-signed-http`, depending on `kit/identity`, the
+- [x] 7.1 Create the distribution `arkhai-kit-signed-http`, depending on `kit/identity`, the
   time component and `httpx`, and add it to the client allowlist (D20). Verify:
   `make check-architecture` passes, and `make test-release-tooling
   TESTS=scripts/tests/test_publish_matrix.py` passes.
-- [ ] 7.2 Write the transport, asynchronous and synchronous (D12, D20). It finds the
+  Done: version 0.1.0, with a package allowlist of its own, its lock, its entry in
+  `manifests/release-components.json` and its row in
+  `docs/guidance/repository/published-packages.md`. Both checks pass.
+- [x] 7.2 Write the transport, asynchronous and synchronous (D12, D20). It finds the
   operation in the specification it is given, derives the resource through 5.1's function,
   refuses before signing what that function refuses, signs, sends what it signed, and
   verifies status, headers and body before returning them. An `unsigned` operation is sent
@@ -896,32 +899,81 @@ Files:
   capture. Verify: unit tests replay `signed_resources.json` and
   `kit/identity/tests/unit/vectors/market_v3.json`, and cover each scenario of the
   requirement.
-- [ ] 7.3 Raise one refusal error (D20): status, verified body and code, or, for an answer it
+  Done: one class, `SigningTransport`, is both forms, as `httpx.MockTransport` is, over an
+  inner transport of either. Beyond the plan it takes `account`, a function giving the
+  certificate a signed request carries: the registry's client sends one today, and only what
+  signs can cover it. An origin is the caller's only where the caller gives one. Unit, in both
+  forms: `kit/signed-http/tests/unit/test_transport.py`, over a transport that answers in
+  process, the vectors under both schemes.
+- [x] 7.3 Raise one refusal error (D20): status, verified body and code, or, for an answer it
   cannot verify, the status and whether the answer was unauthenticated or its proof failed,
   with no body, header value or credential. Carry over the cases
   `core/buyer/tests/unit/test_identity_http.py` holds for `core_buyer`'s transport, whose own
   copies go with it in 10i. Verify: unit tests, the 502 page and the signed 409 of the
   requirement among them.
-- [ ] 7.4 Write the answer check (D16) as a wrapper of an `httpx` transport, so that it sits
+  Done: `RefusalError`, raised for every answer that is not a verified success, an unsigned
+  operation's refusal among them, whose body is not verified. An answer lacking part of its
+  authentication counts as a proof that failed, naming the header. The code is the body's
+  `code` or `error`, or its `detail`'s, the forms the services answer with, and prose there is
+  no code. Carried over: every
+  case of `test_identity_http.py` but the settlement retry, which tests `core_buyer`'s own
+  loop. Unit, in both forms, the signed refusals and failed proofs under both schemes:
+  `kit/signed-http/tests/unit/test_refusal.py`.
+- [x] 7.4 Write the answer check (D16) as a wrapper of an `httpx` transport, so that it sits
   beneath a generated client, an old client and a raw request alike: the status is declared,
   each required header present, the body valid under its schema. Ship it in the package's
   `fixtures/`, its schema library behind an extra, since services' suites, the client
   packages' and `e2e-tests` all use it. A request declared as a rejection test asserts status
   and code alone. Verify: unit tests, with an undeclared 409 and a page lacking
   `total_after_filter` each failing by operation and field.
-- [ ] 7.5 Prove the transport against the real admission core, by library integration over
+  Done: `AnswerCheck` in `market_signed_http.fixtures.answer_check`, behind the extra
+  `answer-check`. A rejection test is a request sent with
+  `extensions=rejection_test(status, code)`. It does not assert a schema's `format`. Unit, both
+  forms, and beneath the signing transport in the synchronous one:
+  `kit/signed-http/tests/unit/test_answer_check.py`.
+- [x] 7.5 Prove the transport against the real admission core, by library integration over
   the test service of 5.4 with a generated client of its specification (D20, "Not yet
   proven"): a signed request is admitted; one repeated under its caller's request ID and
   origin is answered as an exact retry, with one dispatch where it is recorded; a tampered
   answer builds no class; and a changed trusted principal takes effect on the next request.
   Verify: the four pass in both client forms.
-- [ ] 7.6 Verification. Unit and library integration:
+  Done: library integration, `kit/signed-http/tests/integration/test_shelf_client.py`, over a
+  real SQLite replay store, through both forms of the generated client's methods and under both
+  schemes, with the answer check beneath the transport. Both forms run the transport's
+  asynchronous form, since the generated `_sync` methods run the asynchronous client; its
+  synchronous form is proven by the unit tests alone. The build generates the client into the kit's tests, from the entry
+  `FIXTURE_CLIENTS` in `scripts/api_specifications.py`, so `make dist` now runs the pinned
+  generator once for each cache.
+- [x] 7.6 Verification. Unit and library integration:
   - `make -C kit test-signed-http`, new and in `kit/Makefile`'s `test`, passes;
   - `make check-packaging` passes;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done: `make -C kit test-signed-http`, 281 passed, and `make check-packaging` pass. The
+  pre-commit run passed every suite and check but one, the history wording of a comment in
+  `test_shelf_client.py`. The comment was reworded, and `make check-repository` and the kit's
+  suite passed after it; the whole run was not repeated for it, and section 8's covers it.
+
   End-to-end: none exercises the transport until section 10, and none is owed here.
   Owed by validation (ci tests.yml): job `test · test-kits` — `kit/signed-http`'s suite runs and passes among the kits'.
+
+Handoff:
+
+- A client's `signed_client(...)` sets `api.rest_client.pool_manager` to an `httpx.AsyncClient`
+  over a `SigningTransport`, given the `openapi.json` beside the generated client; the `_sync`
+  methods run the same asynchronous client. The integration test's fixture shows it whole.
+- `httpx` resolves `..` in a path as it makes the request, before any transport sees it, so an
+  ID of `..` signs and calls another operation. A slash in an ID is signed as part of the ID,
+  as the shared examples require, and no service here can receive it, since a server decodes
+  the path before it is split. Section 10.4's "not one path segment" is therefore the client's
+  to refuse, before `httpx`.
+- The answer check refuses a status the specification leaves out, the admission core's own
+  among them: a request addressed to a principal the service no longer has is answered 421.
+  Sections 9 on declare each status a signed operation can be refused with.
+- The transport's tests read `market_v3.json` from `kit/identity/tests/`, where the plan names
+  it. Beside `signed_resources.json`, in `market_identity.fixtures`, it would reach another
+  package's tests through the installed wheel, as a shared fixture should; the round's triage
+  can settle whether it moves, since the design cites it where it is.
 
 ## 8. The comparisons, their CI job, and the end of the earlier contract
 

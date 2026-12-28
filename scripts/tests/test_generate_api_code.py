@@ -30,6 +30,7 @@ from generate_api_code import (
     is_current,
     refresh,
     refresh_all,
+    targets,
 )
 from install_openapi_generator import Installed
 
@@ -83,10 +84,10 @@ def test_nothing_runs_and_nothing_is_written_when_nothing_changed(tree: Path, ca
 
 def test_a_changed_specification_replaces_its_classes_and_its_client(tree: Path, cache: Path) -> None:
     stand_in = StandIn()
-    refresh_all(root=tree, services=(SHELF,), cache=cache, generate=stand_in)
+    refresh_all(root=tree, wanted=targets((SHELF,)), cache=cache, generate=stand_in)
 
     edit_document(tree, lambda document: document["info"].update(version="0.2.0"))
-    outcomes = refresh_all(root=tree, services=(SHELF,), cache=cache, generate=stand_in)
+    outcomes = refresh_all(root=tree, wanted=targets((SHELF,)), cache=cache, generate=stand_in)
 
     assert outcomes == {CLASSES.folder: Outcome.GENERATED, CLIENT.folder: Outcome.GENERATED}
     for target in (CLASSES, CLIENT):
@@ -136,11 +137,11 @@ def test_what_determines_each_folder_is_its_specification_its_generators_pins_an
 
 def test_a_changed_mapping_replaces_the_classes_alone(tree: Path, cache: Path) -> None:
     stand_in = StandIn()
-    refresh_all(root=tree, services=(SHELF,), cache=cache, generate=stand_in)
+    refresh_all(root=tree, wanted=targets((SHELF,)), cache=cache, generate=stand_in)
 
     (tree / SHELF.class_mapping).write_text("[classes]\n", encoding="utf-8")
 
-    assert refresh_all(root=tree, services=(SHELF,), cache=cache, generate=stand_in) == {
+    assert refresh_all(root=tree, wanted=targets((SHELF,)), cache=cache, generate=stand_in) == {
         CLASSES.folder: Outcome.GENERATED, CLIENT.folder: Outcome.CURRENT}
 
 
@@ -187,7 +188,7 @@ def test_two_builds_at_once_generate_once_and_both_end_with_the_whole_folder(tre
 
 
 def test_a_project_refreshes_its_own_folders_alone(tree: Path, cache: Path) -> None:
-    outcomes = refresh_all(root=tree, project=tree / "shelf-client", services=(SHELF,), cache=cache, generate=StandIn())
+    outcomes = refresh_all(root=tree, project=tree / "shelf-client", wanted=targets((SHELF,)), cache=cache, generate=StandIn())
 
     assert outcomes == {CLIENT.folder: Outcome.GENERATED}
     assert not (tree / CLASSES.folder).exists()
@@ -206,7 +207,7 @@ def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
     edit_document(root, lambda document: document["components"]["schemas"]["ItemCreate"]["properties"].update(
         due={"type": "string", "format": "date-time"}))
     edit_document(root, lambda document: document["paths"]["/items"]["get"].update(tags=["Items"]))
-    refresh_all(root=root, services=(SHELF,), cache=tmp_path_factory.mktemp("cache"), generate=generate)
+    refresh_all(root=root, wanted=targets((SHELF,)), cache=tmp_path_factory.mktemp("cache"), generate=generate)
     return root
 
 
@@ -224,7 +225,7 @@ def test_a_second_run_starts_neither_generator(generated: Path, tmp_path: Path) 
     def started(target: Target, root: Path, into: Path) -> None:
         pytest.fail(f"generated {target.folder} again")
 
-    outcomes = refresh_all(root=generated, services=(SHELF,), cache=tmp_path, generate=started)
+    outcomes = refresh_all(root=generated, wanted=targets((SHELF,)), cache=tmp_path, generate=started)
 
     assert set(outcomes.values()) == {Outcome.CURRENT}
 
@@ -340,5 +341,5 @@ def test_the_command_reports_what_it_could_not_generate(
     def fail(target: Target, root: Path, into: Path) -> None:
         raise GenerationError("the generator failed")
 
-    assert generate_api_code.main([], root=tree, services=(SHELF,), cache=cache, generate=fail) == 1
+    assert generate_api_code.main([], root=tree, wanted=targets((SHELF,)), cache=cache, generate=fail) == 1
     assert capsys.readouterr().err == "ERROR: the generator failed\n"

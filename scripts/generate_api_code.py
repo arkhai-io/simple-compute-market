@@ -30,7 +30,15 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import install_openapi_generator as generator
-from api_specifications import GENERATED_FOLDER, ROOT, SERVICES, SPECIFICATION_FILE, Service, mapped_classes
+from api_specifications import (
+    FIXTURE_CLIENTS,
+    GENERATED_FOLDER,
+    ROOT,
+    SERVICES,
+    SPECIFICATION_FILE,
+    Service,
+    mapped_classes,
+)
 
 STAMP_FILE = "stamp.json"
 CLASS_GENERATOR = Path(__file__).resolve().with_name("class-generator")
@@ -94,10 +102,11 @@ class Target:
 
     @property
     def import_name(self) -> str:
-        """The folder's own import path, under its project's `src/`."""
+        """The folder's own import path: under its project's `src/`, or from its
+        project's `tests` package."""
 
         parts = PurePosixPath(self.folder).parts
-        return ".".join(parts[parts.index("src") + 1:])
+        return ".".join(parts[parts.index("src") + 1:] if "src" in parts else parts[parts.index("tests"):])
 
 
 #: Writes a target's files, given the repository, into a directory that is empty.
@@ -110,6 +119,10 @@ Tools = Callable[[], generator.Installed]
 
 def targets(services: Sequence[Service] = SERVICES) -> list[Target]:
     return [Target(service, kind) for service in services for kind in Kind]
+
+
+#: Every folder the build fills.
+TARGETS = (*targets(), *(Target(each, Kind.CLIENT) for each in FIXTURE_CLIENTS))
 
 
 def default_cache() -> Path:
@@ -294,7 +307,7 @@ def generate(target: Target, root: Path, into: Path, run: Run = run_tool, tools:
 
 
 def refresh_all(
-    *, root: Path = ROOT, project: Path | None = None, services: Sequence[Service] = SERVICES,
+    *, root: Path = ROOT, project: Path | None = None, wanted: Sequence[Target] = TARGETS,
     cache: Path | None = None, generate: Generate = generate,
 ) -> dict[str, Outcome]:
     """Make every generated folder current, or those of `project` alone."""
@@ -302,18 +315,18 @@ def refresh_all(
     within = (project or root).resolve()
     return {
         target.folder: refresh(target, root=root, cache=cache or default_cache(), generate=generate)
-        for target in targets(services)
+        for target in wanted
         if (root / target.folder).resolve().is_relative_to(within)
     }
 
 
-def main(argv: Sequence[str] | None = None, *, root: Path = ROOT, services: Sequence[Service] = SERVICES,
+def main(argv: Sequence[str] | None = None, *, root: Path = ROOT, wanted: Sequence[Target] = TARGETS,
          cache: Path | None = None, generate: Generate = generate) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--project", type=Path, help="a project directory, to refresh its generated folders alone")
     args = parser.parse_args(argv)
     try:
-        outcomes = refresh_all(root=root, project=args.project, services=services, cache=cache, generate=generate)
+        outcomes = refresh_all(root=root, project=args.project, wanted=wanted, cache=cache, generate=generate)
     except (GenerationError, generator.InstallError, OSError, http.client.HTTPException, tarfile.TarError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

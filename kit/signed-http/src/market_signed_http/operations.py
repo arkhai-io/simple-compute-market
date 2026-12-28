@@ -1,0 +1,103 @@
+"""Which operation of an API specification a request is for.
+
+The specification is the document the build has checked and copied beside its generated
+client, so what it declares is read here as it stands.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import unquote
+
+import httpx
+from market_identity import ResourceTemplate
+
+_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+
+
+class UnknownOperation(ValueError):
+    """A request the specification declares no operation for."""
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One operation: its route, its OpenAPI object, and how its request is signed.
+
+    ``signed_operation`` is ``None`` for an unsigned operation, whose answer is unsigned
+    too. ``signs_request`` is false for a public one, whose answer alone is signed.
+    """
+
+    operation_id: str
+    method: str
+    segments: tuple[str, ...]
+    stated: Mapping[str, Any]
+    signed_operation: str | None
+    signs_request: bool
+    resource: ResourceTemplate | None
+
+    def path_values(self, segments: list[str]) -> dict[str, str] | None:
+        """The decoded values of the path's parameters, or ``None`` for another path."""
+
+        if len(segments) != len(self.segments):
+            return None
+        values = {}
+        for declared, given in zip(self.segments, segments):
+            if declared.startswith("{"):
+                values[declared[1:-1]] = given
+            elif declared != given:
+                return None
+        return values
+
+
+class Operations:
+    """A specification's operations, served beneath ``base_url``'s path."""
+
+    def __init__(self, document: Mapping[str, Any], base_url: str) -> None:
+        self._root = _raw_path(httpx.URL(base_url)).rstrip("/")
+        self._operations = [
+            _operation(method.upper(), path, stated[method])
+            for path, stated in document["paths"].items()
+            for method in _METHODS
+            if method in stated
+        ]
+
+    def of(self, request: httpx.Request) -> tuple[Operation, dict[str, str]]:
+        """The operation ``request`` is for, and its decoded path values.
+
+        The path is split before it is decoded, so a slash within a value does not make
+        the request one for another operation.
+        """
+
+        path = _raw_path(request.url)
+        found: list[tuple[Operation, dict[str, str]]] = []
+        if path.startswith(f"{self._root}/"):
+            segments = [unquote(segment) for segment in path.removeprefix(self._root).split("/")[1:]]
+            for operation in self._operations:
+                if operation.method == request.method:
+                    values = operation.path_values(segments)
+                    if values is not None:
+                        found.append((operation, values))
+        if not found:
+            raise UnknownOperation(f"the specification declares no operation for {request.method} {request.url.path}")
+        # Literal text decides before a parameter, as the service decides.
+        return min(found, key=lambda each: [segment.startswith("{") for segment in each[0].segments])
+
+
+def _raw_path(url: httpx.URL) -> str:
+    return url.raw_path.partition(b"?")[0].decode("ascii")
+
+
+def _operation(method: str, path: str, stated: Mapping[str, Any]) -> Operation:
+    declared = stated["x-scm-operation"]
+    resource = declared.get("resource")
+    return Operation(
+        operation_id=stated["operationId"],
+        method=method,
+        segments=tuple(path.split("/")[1:]),
+        stated=stated,
+        signed_operation=declared.get("signed_operation"),
+        signs_request=declared["access"] == "signed",
+        resource=resource and ResourceTemplate(resource["value"], percent_encode=resource.get("percent_encode", False)),
+    )

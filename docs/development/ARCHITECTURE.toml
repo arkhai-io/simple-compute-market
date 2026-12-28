@@ -117,7 +117,7 @@ enforce = true
 [kind_allowlists.client]
 layers = ["core"]
 kinds = ["contracts"]
-distributions = ["arkhai-kit-identity"]
+distributions = ["arkhai-kit-identity", "arkhai-kit-signed-http"]
 enforce = true
 
 [kind_allowlists.dispute]

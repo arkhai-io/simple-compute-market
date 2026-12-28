@@ -42,6 +42,17 @@ class Service:
 
 SERVICES: tuple[Service, ...] = ()
 
+#: The clients the build generates for a kit's own tests, into those tests: of a fixture
+#: service, whose classes are written by hand and whose specification no script over
+#: `SERVICES` reads.
+FIXTURE_CLIENTS: tuple[Service, ...] = (
+    Service(
+        "shelf",
+        package="kit/authenticated-requests/src/market_authenticated_requests/fixtures",
+        client="kit/signed-http/tests/shelf_client",
+    ),
+)
+
 
 def mapped_classes(root: Path, service: Service) -> dict[str, str]:
     """The import path of the class standing in for each schema the mapping names."""

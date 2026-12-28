@@ -36,6 +36,11 @@
       "dist": "arkhai-kit-authenticated-requests"
     },
     {
+      "key": "kit-signed-http",
+      "path": "kit/signed-http",
+      "dist": "arkhai-kit-signed-http"
+    },
+    {
       "key": "kit-deal-lifecycle-contracts",
       "path": "kit/deal-lifecycle-contracts",
       "dist": "arkhai-kit-deal-lifecycle-contracts"
