@@ -100,6 +100,8 @@ evidence rests on.
   match on it; the `adjudicator` ruling basis; and the producer an evidence item names.
 - `settlement-configuration`: the `[[Dispute]]` entry's new keys, where an option's dispute
   window comes from, and the report of registries whose recommendations differ.
+- `storefront-publication`: "A compute option's delivery deadline is its clause's, capped at
+  its pool's", for the second case in which an option is refused alone.
 - `registry-discovery`: "A registry may recommend dispute authorities", for the keys a
   recommendation carries.
 - `buyer-orchestration`: "Buyers approve explicit compute price and end terms", for the

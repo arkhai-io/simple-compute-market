@@ -38,7 +38,7 @@ from market_settlement_runtime import (
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from market_settlement_runtime.presentation import PaymentPresentation, amount_rate_quote
-from market_settlement_runtime.rate_publication import PoolDeliveryDeadline
+from market_settlement_runtime.rate_publication import DisputeWindowUnstated, PoolDeliveryDeadline
 
 from market_arkhai_payments.client import PaymentsClient
 from market_arkhai_payments.mandates import (
@@ -230,7 +230,9 @@ class ArkhaiPaymentsPublicationInput(PaymentsOptionParams):
     """Public payment parameters accepted by a seller publication clause."""
 
     asset: str
-    dispute_window_seconds: int = Field(ge=0)
+    # The window and the case hold are one pair: a clause stating no window, its key
+    # absent or null, takes both from its authority's entry (``option_adjudication``).
+    dispute_window_seconds: int | None = Field(default=None, ge=0)
     case_hold_max_seconds: int | None = Field(default=None, ge=0)
     delivery_deadline_seconds: int | None = Field(default=None, gt=0)
 
@@ -251,6 +253,33 @@ class ArkhaiPaymentsPublicationInput(PaymentsOptionParams):
         if isinstance(value, str) and value in {"true", "false"}:
             return value == "true"
         return value
+
+    @model_validator(mode="after")
+    def case_hold_belongs_to_a_window(self) -> ArkhaiPaymentsPublicationInput:
+        if self.case_hold_max_seconds is not None and self.dispute_window_seconds is None:
+            raise ValueError("case_hold_max_seconds requires dispute_window_seconds beside it")
+        return self
+
+
+def option_adjudication(params: ArkhaiPaymentsPublicationInput, entry: DisputeEntry) -> Adjudication:
+    """The adjudication terms of an option a clause offers under ``entry``'s authority.
+
+    The rule system is the entry's, left out where it states none. The dispute window
+    and the case hold are one pair, the clause's where it states a window and otherwise
+    the entry's, an unstated hold in the pair taken being unbounded.
+    """
+    stating = params if params.dispute_window_seconds is not None else entry
+    if stating.dispute_window_seconds is None:
+        raise DisputeWindowUnstated(
+            "no dispute window: state dispute_window_seconds in the payments clause's "
+            f"mechanism_input, or in the [[Dispute]] entry of {entry.origin}, account {entry.account}"
+        )
+    return Adjudication(
+        version=1, dispute=entry.authority,
+        dispute_window_seconds=stating.dispute_window_seconds,
+        case_hold_max_seconds=stating.case_hold_max_seconds,
+        **({"rule_system": entry.rule_system} if entry.rule_system is not None else {}),
+    )
 
 
 def resolve_payments_api_key(
@@ -505,11 +534,7 @@ def arkhai_payments_option_builder(
     pool_deadline = resources.get("pool_delivery_deadline", PoolDeliveryDeadline())
     deadline = pool_deadline.cap(params.delivery_deadline_seconds)
     lifecycle = LifecycleTerms.model_validate({
-        "adjudication": Adjudication(
-            version=1, dispute=entry.authority,
-            dispute_window_seconds=params.dispute_window_seconds,
-            case_hold_max_seconds=params.case_hold_max_seconds,
-        ),
+        "adjudication": option_adjudication(params, entry),
         **({"delivery_deadline_seconds": deadline} if deadline is not None else {}),
     })
     validate_terms(encode_terms(lifecycle), TermContext(
@@ -735,6 +760,7 @@ __all__ = [
     "arkhai_payments_option_builder",
     "arkhai_payments_preflight",
     "create_arkhai_payments_registration",
+    "option_adjudication",
     "payments_client_for_owner",
     "resolve_payments_api_key",
     "validate_arkhai_payments_publication_input",

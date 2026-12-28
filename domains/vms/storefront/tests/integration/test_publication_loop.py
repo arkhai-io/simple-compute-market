@@ -80,6 +80,7 @@ from tests.publication_app import (
 )
 from tests.recurring_world import (
     AVAILABLE_UNTIL as RECURRING_AVAILABLE_UNTIL,
+    DISPUTE_ENTRY,
     MAX_DURATION_SECONDS as RECURRING_MAX_DURATION_SECONDS,
     MECHANISM as RECURRING_MECHANISM,
     PAYEE as RECURRING_PAYEE,
@@ -2615,6 +2616,58 @@ async def test_an_option_whose_window_cannot_cover_the_pool_s_deadline_is_refuse
     refusals = [item for item in report["actions"] if item.get("reason") == "dispute_window_before_delivery_deadline"]
     assert len(refusals) == 2
     assert {item["mechanism"] for item in refusals} == {RECURRING_MECHANISM}
+    assert not [item for item in report["actions"] if item.get("reason") == "payload_unbuildable"]
+
+
+def _windowless(clause: dict) -> dict:
+    """``clause`` holding its dispute window as null, as a stored clause may."""
+    return {**clause, "mechanism_input": {**clause["mechanism_input"], "dispute_window_seconds": None}}
+
+
+async def test_a_stored_listing_s_clauses_keep_their_own_window_once_the_entry_states_one(tmp_path):
+    """Each payment clause states a window of 604800 seconds and no case hold.
+    The storefront restarts over its database with an entry that states its own
+    window and hold: the next cycle leaves the stored listing's once and
+    recurring options as they were, their hold unbounded."""
+    async with recurring_world(tmp_path) as world:
+        validate_cycle_report(await world.publish())
+        before = await _listings(world.app)
+    entry = DISPUTE_ENTRY.model_copy(update={"dispute_window_seconds": 1209600, "case_hold_max_seconds": 86400})
+    async with recurring_world(tmp_path, dispute_entry=entry) as world:
+        validate_cycle_report(await world.publish())
+        after = await _listings(world.app)
+
+    ((listing_id, listing),) = after.items()
+    assert list(before) == [listing_id]
+    adjudications = [option["lifecycle"]["adjudication"] for option in listing["settlement_options"]
+                     if option["settlement"]["schema"] == RECURRING_MECHANISM]
+    assert len(adjudications) == 3
+    assert {(item["dispute_window_seconds"], item["case_hold_max_seconds"]) for item in adjudications} == {
+        (604800, None),
+    }
+
+
+async def test_an_option_whose_window_is_stated_nowhere_is_refused_alone_on_either_path(tmp_path):
+    """The authority's entry states no window. The once and the on-demand clause
+    state none either: each option is omitted, its refusal naming both places a
+    window can be stated, while the Alkahest and the spot option publish on the
+    same listing."""
+    alkahest, once, on_demand, spot = recurring_clauses()
+    async with recurring_world(
+        tmp_path, published=[alkahest, _windowless(once), _windowless(on_demand), spot],
+    ) as world:
+        report = await world.publish()
+        validate_cycle_report(report)
+        ((_listing_id, listing),) = (await _listings(world.app)).items()
+
+    schemas = [option["settlement"]["schema"] for option in listing["settlement_options"]]
+    assert sorted(schemas) == sorted(["alkahest.v1", RECURRING_MECHANISM])
+    refusals = [item for item in report["actions"] if item.get("reason") == "dispute_window_unstated"]
+    assert len(refusals) == 2
+    for refusal in refusals:
+        assert refusal["mechanism"] == RECURRING_MECHANISM
+        assert "dispute_window_seconds in the payments clause" in refusal["detail"]
+        assert f"[[Dispute]] entry of {DISPUTE_ENTRY.origin}" in refusal["detail"]
     assert not [item for item in report["actions"] if item.get("reason") == "payload_unbuildable"]
 
 

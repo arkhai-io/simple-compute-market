@@ -102,11 +102,16 @@ publication input, public option construction, and buyer-side option filtering.
 It has no conditional-escrow client, accepted-obligation builder, or settlement
 verifier: Arkhai payments settles from the accepted Agreement alone. The kit's
 `PaymentSellerStage` and `PaymentApproval` carry the mechanism; each domain
-keeps its HTTP binding, delivery, and recovery. A publication clause supplies
-`dispute_window_seconds`, optional `case_hold_max_seconds` (omission is unbounded),
-and `delivery_deadline_seconds` for compute. Compositions supply their offered
-`dispute_authorities` and installed `dispute_interfaces`; the first authority
-advertising payments is selected, its minima are checked, and adjudication is
+keeps its HTTP binding, delivery, and recovery. Compositions supply their offered
+`dispute_authorities` and installed `dispute_interfaces`, and the first authority
+advertising payments is selected. `option_adjudication` resolves the option's
+adjudication terms for once and recurring clauses alike: the `rule_system` the
+authority's entry states, left out where it states none, and the dispute window with
+its case hold, one pair, from the clause where it states `dispute_window_seconds` and
+otherwise from the entry. In either, an omitted `case_hold_max_seconds` is unbounded,
+and one stated with no window is refused; where neither states a window the option is
+refused (`DisputeWindowUnstated`). The resolved pair must meet the authority's minima,
+a compute option's window its published delivery deadline as well, and adjudication is
 included in the option hash. An empty list builds no hosted option. The payments
 kit names no concrete dispute interface.
 

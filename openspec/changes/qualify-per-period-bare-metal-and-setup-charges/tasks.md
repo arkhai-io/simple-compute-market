@@ -1200,6 +1200,15 @@ section below, whose code composes these models.
   Handoff: closeout's guidance placement (11.10) reads the `chart-render-tests.md` sentence
   too. `make lock` moves every dependent's lock for a kit's new version, so a section's own
   lock run is not enough until the pre-commit's.
+  Correction: the pre-commit claim above is wrong, and 8b was committed and pushed on it. Its
+  last hook passed, but `pre-commit-functional` had failed: `make test` stopped at the VM
+  storefront's `test_registry_dispute_authorities.py`, so the suites after it, `make
+  test-deployment-packaging` among them, did not run on 8b's tree. The cause is in the tests: a
+  fixture's `DisputeEntry.model_dump()` writes the section's new keys as null, which the entry
+  refuses as it refuses any null for an omission; a registry serves only the keys its
+  recommendation states. 8c's commit corrects the fixtures (the VM and bare-metal registry
+  tests and the API-credits buyer's `test_negotiate_cli.py`), and its verification covers both
+  sections.
 
 ## 8c. Offers take their dispute facts from the authority's entry
 
@@ -1212,7 +1221,7 @@ for one authority differ are reported" (`settlement-configuration`, both added).
 `kit/settlement-runtime` (`rate_publication.py`), `kit/storefront`
 (`dispute_configuration.py`), and the three storefronts' integration tests. Rests on 8b.
 
-- [ ] 8c.1 Make a payments clause's `dispute_window_seconds` optional, an explicit null
+- [x] 8c.1 Make a payments clause's `dispute_window_seconds` optional, an explicit null
   meaning unstated as a stored clause may hold it, and refuse a clause stating a case hold
   and no window (D18). Resolve the pair in one function of `kit/arkhai-payments` that the
   once option's builder and `PaymentsRatePresetHelper` both call: the clause's own pair
@@ -1222,18 +1231,31 @@ for one authority differ are reported" (`settlement-configuration`, both added).
   the once and the recurring path: the clause's window beside an entry's case hold giving an
   unbounded hold; the entry's pair; neither; a case hold alone; an entry's window too short
   for the clause's delivery deadline.
-- [ ] 8c.2 Have both paths write the entry's `rule_system` into the option's adjudication
+  Done: `option_adjudication` in `settlement_config.py` resolves the pair for the once
+  builder and `PaymentsRatePresetHelper`. A window stated nowhere raises
+  `DisputeWindowUnstated`, which `kit/settlement-runtime`'s `rate_publication.py` owns beside
+  the refusal's code: a type of its own, because a plain `ValueError` on the once path refuses
+  the whole candidate as `payload_unbuildable`, where D18 refuses the option alone. Both paths
+  report it as `dispute_window_unstated`. Unit: every named case on both paths,
+  `make -C kit/arkhai-payments test`, 378 passed.
+- [x] 8c.2 Have both paths write the entry's `rule_system` into the option's adjudication
   terms, and omit it where the entry states none (D17). Verify, unit: the name in the
   published terms and in the option's identity on both paths; an option naming none keeping
   its present option id, held as a literal, for a once and a recurring clause;
   `kit/settlement-runtime/tests/unit/test_rate_publication.py`.
-- [ ] 8c.3 Have `RegistryDisputePolicy` warn, naming the authority and the registries, where
+  Done, in the same function. The two literal option ids were computed with the code of 8b's
+  commit. Unit: `kit/arkhai-payments` as above; `make -C kit/settlement-runtime test`, 323
+  passed, the refusal alone on both paths among them.
+- [x] 8c.3 Have `RegistryDisputePolicy` warn, naming the authority and the registries, where
   registries' resolved entries for one authority differ, so that it is offered through none;
   a local entry for it settles the difference and nothing is warned (D18). A registry whose
   read failed recommends nothing and is reported as unread, as now, not as differing.
   Verify, unit: `kit/storefront/tests/unit/test_dispute_configuration.py`, each of those, two
   equal recommendations, and an authority only one registry recommends.
-- [ ] 8c.4 Prove publication in the running storefronts, application integration through each
+  Done: `RegistryDisputePolicy` compares the entries it resolved per registry, so a local entry,
+  which resolves to itself everywhere, leaves nothing differing. Unit, `make -C kit/storefront
+  test`, 153 passed; `test-before` at 8b's commit fails the warning's test alone.
+- [x] 8c.4 Prove publication in the running storefronts, application integration through each
   storefront's typed client: in each of the three `test_registry_dispute_authorities.py`, a
   recommended entry's rule system and window on the listing of a clause stating no window;
   in the VM storefront's `test_publication_loop.py`, a stored clause stating its own window
@@ -1241,7 +1263,20 @@ for one authority differ are reported" (`settlement-configuration`, both added).
   refuses an option today, naming both places; and, in the VM storefront, a deal accepted
   under one name keeping it in its Agreement after the seller's entry names another, the
   storefront servicing it by its Agreement alone (D17, D18).
-- [ ] 8c.5 Verify the section: `make -C kit/arkhai-payments test`, `make -C
+  Done, application integration through the typed clients, the three
+  `test_registry_dispute_authorities.py`, `test_publication_loop.py` and
+  `test_restart_recovery.py` passing. `test-before` at 8b's commit, the kits' wheels rebuilt,
+  fails the two new publication-loop tests and no other. "A stored clause" is shown as a stored
+  listing whose clauses state their window, rederived by a restarted storefront whose entry now
+  states another: the VM storefront's rebuild from a listing's persisted clauses
+  (`reconcile_settlement_options`) has no caller but its unit tests, so no application test can
+  reach it. API credits builds its options through the registry directly, not through the shared
+  publication step, so it refuses the option alone in its own `publication_artifacts`, and a
+  create left with no option names the reason; one more application integration test shows both.
+  A spec delta to `storefront-publication` is added outside the plan: a scenario there gave "the
+  per-option refusal covers only a window short of a published deadline" as its reason, which
+  D18 makes false; its outcome is unchanged.
+- [x] 8c.5 Verify the section: `make -C kit/arkhai-payments test`, `make -C
   kit/settlement-runtime test` and `make -C kit/storefront test` (unit and library
   integration), the three storefronts' suites through `make test-domains` (application
   integration), `make test-deployment-packaging`, whose renders hold both payments examples
@@ -1250,6 +1285,26 @@ for one authority differ are reported" (`settlement-configuration`, both added).
   End-to-end: `e2e_vm_recurring_purchase`, `e2e_bare_metal_recurring_purchase`,
   `e2e_vm_payment_purchase` and `e2e_credits_payment_deal` publish and buy through these
   paths, their clauses stating their own windows; section 8g gives them a rule system.
+  Done: `make -C kit/arkhai-payments test` 378 passed, `make -C kit/settlement-runtime test` 323
+  and `make -C kit/storefront test` 153 (unit and library integration); the storefronts' suites
+  within `make test` (application integration), VM 779 passed and its unit suite 1198, bare metal 808
+  and API credits 325, their unit cases included; `make test-deployment-packaging` in the same run; and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passed, each of
+  its three hooks by its own closing line, on the tree this section commits but for this note. The
+  run covers 8b's code as well. An earlier run failed in the API-credits buyer's suite for the
+  cause 8b.4's correction names.
+  End-to-end confirmed as written: every scenario's clause states its own window and no entry
+  names a rule system, so their options are built as before.
+  Fresh-context check: no departure from the design. Taken: the `storefront-publication` scenario
+  made false (8c.4), a docstring its test disproved, a stored clause shown over a restarted
+  storefront, a docstring claiming more than its test exercises, three module docstrings, the
+  kit owning `DisputeWindowUnstated`, and a README wording. Declined: none. It was not run again
+  after those fixes.
+  Handoff: `openspec/specs/storefront-publication/architecture.md` says any refusal the builder
+  raises but a deadline's refuses the whole candidate, and `docs/seller-quickstart.md` that a
+  payments clause must state its `dispute_window_seconds`; both are 11.9's to rewrite. A test that
+  dumps a `DisputeEntry` into configuration dumps it with `exclude_unset=True`, since the entry
+  refuses an explicit null.
 
 ## 8d. The buyers' match and display of a rule system
 

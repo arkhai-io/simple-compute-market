@@ -87,9 +87,11 @@ def payment_clause(
     *,
     recurring: Mapping[str, Any] | None = None,
     delivery_deadline_seconds: int | None = None,
+    dispute_window_seconds: int | None = 604800,
 ) -> dict[str, Any]:
     """One payments publication clause, recurring when ``recurring`` is given,
-    configuring ``delivery_deadline_seconds`` when it is given."""
+    configuring ``delivery_deadline_seconds`` when it is given, and stating no
+    dispute window when ``dispute_window_seconds`` is ``None``."""
     return {
         "mechanism": MECHANISM,
         "asset": "USD/6",
@@ -99,7 +101,8 @@ def payment_clause(
             "asset": "USD/6",
             "payee_account": PAYEE,
             "window": "PT5M",
-            "dispute_window_seconds": 604800,
+            **({"dispute_window_seconds": dispute_window_seconds}
+               if dispute_window_seconds is not None else {}),
             **({"delivery_deadline_seconds": delivery_deadline_seconds}
                if delivery_deadline_seconds is not None else {}),
         },
@@ -110,14 +113,13 @@ def payment_clause(
 _PAYER = {"period": PERIOD, "reserve_ahead_seconds": 1800}
 
 
-def payment_clauses(*, delivery_deadline_seconds: int | None = None) -> list[dict[str, Any]]:
-    """A once payment, an on-demand and a spot preset, each configuring
-    ``delivery_deadline_seconds`` when it is given."""
-    deadline = {"delivery_deadline_seconds": delivery_deadline_seconds}
+def payment_clauses(**stated: int | None) -> list[dict[str, Any]]:
+    """A once payment, an on-demand and a spot preset, each stating the delivery
+    deadline and dispute window ``payment_clause`` is given."""
     return [
-        payment_clause(**deadline),
-        payment_clause(recurring=_PAYER, **deadline),
-        payment_clause("1.5", recurring={**_PAYER, "payee_notice_seconds": 120}, **deadline),
+        payment_clause(**stated),
+        payment_clause(recurring=_PAYER, **stated),
+        payment_clause("1.5", recurring={**_PAYER, "payee_notice_seconds": 120}, **stated),
     ]
 
 
@@ -231,6 +233,7 @@ async def recurring_world(
     default_penalty_periods: int = DEFAULT_PREMATURE_STOP_PENALTY_PERIODS,
     pool_deadline: int | None = DELIVERY_DEADLINE_SECONDS,
     clause_deadline: int | None = None,
+    clause_dispute_window: int | None = 604800,
     payments: FakePaymentsClient | None = None,
     clock: Callable[[], int] | None = None,
     serve: bool = False,
@@ -248,7 +251,8 @@ async def recurring_world(
     composition's configured penalty multiple. ``pool_deadline`` is the pool's
     effective delivery deadline, ``None`` where the pool supplies none, as in a
     composition built with no pool port; ``clause_deadline`` is the one each
-    payment clause configures. ``projected`` instead wires the port as the
+    payment clause configures, and ``clause_dispute_window`` the dispute window
+    each states, ``None`` for none. ``projected`` instead wires the port as the
     storefront's runtime does, to its site projection state, and maps each pool
     the site projects, one machine each, to the ``delivery_deadline_seconds`` its
     metadata carries, ``None`` for none and any other value as written; the
@@ -327,7 +331,9 @@ async def recurring_world(
         )
         clauses = [
             *(clause.model_dump(mode="json", exclude_none=True) for clause in runtime.publication_clauses),
-            *(payment_clauses(delivery_deadline_seconds=clause_deadline) if payments_section else []),
+            *(payment_clauses(
+                delivery_deadline_seconds=clause_deadline, dispute_window_seconds=clause_dispute_window,
+            ) if payments_section else []),
         ]
         runtime = dataclasses.replace(
             runtime,

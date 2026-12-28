@@ -162,3 +162,22 @@ class RegistryDisputePolicy:
         )
         self.authorities.clear()
         self.authorities.update(resolved)
+        self._report_differences()
+
+    def _report_differences(self) -> None:
+        """Warn of each authority the registries' entries differ over, which
+        :meth:`for_publication` therefore offers through none of them."""
+        differing: dict[tuple[str, str, str, str], dict[str, DisputeEntry]] = {}
+        for url, entries in self.authorities.items():
+            if url:
+                for entry in entries:
+                    differing.setdefault(entry.identity, {})[url] = entry
+        for (interface, origin, account, record_key), by_url in differing.items():
+            first, *others = by_url.values()
+            if any(entry != first for entry in others):
+                logger.warning(
+                    "registries %s recommend dispute authority %s at %s, account %s, record key %s, "
+                    "with different entries, so it is offered through none of them; "
+                    "a [[Dispute]] entry of your own for it settles the difference",
+                    ", ".join(by_url), interface, origin, account, record_key,
+                )

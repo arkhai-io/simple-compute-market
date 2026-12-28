@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-bare-metal-storefront"
-version = "0.34.1"
+version = "0.35.0"
 license = "MIT"
 description = "Seller-side storefront composition for the Arkhai bare-metal domain."
 requires-python = ">=3.12,<3.14"
@@ -18,7 +18,7 @@ dependencies = [
     "arkhai-bare-metal>=0.16.0",
     "arkhai-kit-delivery==0.3.2",
     "arkhai-kit-delivery-apprise==0.2.2",
-    "arkhai-kit-contact-exchange==0.6.3",
+    "arkhai-kit-contact-exchange==0.6.4",
     "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-compute-provisioning-client>=0.13.0",
     "arkhai-core>=0.6.0",
@@ -33,10 +33,10 @@ dependencies = [
     "arkhai-kit-site-client>=0.14.0",
     "arkhai-kit-capacity-publication==0.14.2",
     "arkhai-kit-pool-overrides==0.4.2",
-    "arkhai-kit-arkhai-payments==0.10.4",
-    "arkhai-kit-settlement-runtime>=0.9.0",
+    "arkhai-kit-arkhai-payments==0.11.0",
+    "arkhai-kit-settlement-runtime>=0.10.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.13.2",
+    "arkhai-kit-storefront==0.14.0",
     "arkhai-kit-authenticated-requests>=0.2.0",
     "dynaconf>=3.0.0",
     "fastapi~=0.115.8",

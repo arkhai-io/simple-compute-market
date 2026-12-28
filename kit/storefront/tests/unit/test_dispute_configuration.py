@@ -28,9 +28,11 @@ _B = "https://registry-b.example"
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
-def _authority(account: str) -> dict:
-    """A recommended authority, in reserved example data."""
+def _authority(account: str, **facts: object) -> dict:
+    """A recommended authority, in reserved example data, stating the dispute
+    ``facts`` given."""
     return {
+        **facts,
         "interface": "example.dispute.v1",
         "origin": "https://dispute.example",
         "account": account,
@@ -47,12 +49,15 @@ def _authority(account: str) -> dict:
 class _Registries:
     """The registries behind the client: each URL's account, and which fail.
 
+    ``facts`` maps a URL to the dispute facts its recommended entry states.
     Every client it builds records the selection each read named in
     ``selections``, and ``built`` counts the clients built.
     """
 
-    def __init__(self, accounts: dict[str, str], *, failing: set[str] = frozenset()):
+    def __init__(self, accounts: dict[str, str], *, failing: set[str] = frozenset(),
+                 facts: dict[str, dict] | None = None):
         self.accounts = accounts
+        self.facts = facts or {}
         self.failing = set(failing)
         self.selections: list[list[str]] = []
         self.built = 0
@@ -78,7 +83,9 @@ class _Client:
         self._registries.selections.append(selected)
         return {
             url: None if url in self._registries.failing else SimpleNamespace(
-                recommended_dispute_authorities=[_authority(self._registries.accounts[url])]
+                recommended_dispute_authorities=[
+                    _authority(self._registries.accounts[url], **self._registries.facts.get(url, {}))
+                ]
             )
             for url in selected
         }
@@ -250,3 +257,61 @@ async def test_a_seller_not_using_recommendations_reads_and_reports_nothing():
     assert registries.selections == []
     assert policy.unread_registries() == ()
     assert policy.readiness_resources() == {}
+
+
+def _differences(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "with different entries" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_registries_whose_entries_for_one_authority_differ_are_named_and_offer_it_through_none(caplog):
+    registries = _Registries(
+        {_A: "account", _B: "account"}, facts={_A: {"rule_system": "mechanical-only"}},
+    )
+    policy = _policy(_Clock())
+
+    with caplog.at_level(logging.WARNING):
+        await policy.refresh(registries.factory)
+
+    assert policy.for_publication() == ()
+    (warning,) = _differences(caplog)
+    for named in (_A, _B, "https://dispute.example", "account account", "[[Dispute]]"):
+        assert named in warning
+
+
+@pytest.mark.asyncio
+async def test_a_local_entry_settles_what_the_registries_differ_over(caplog):
+    registries = _Registries(
+        {_A: "account", _B: "account"}, facts={_A: {"rule_system": "mechanical-only"}},
+    )
+    local = _authority("account", rule_system="another")
+    policy = _policy(_Clock(), {"Dispute": [local]})
+
+    with caplog.at_level(logging.WARNING):
+        await policy.refresh(registries.factory)
+
+    assert [entry.rule_system for entry in policy.for_publication()] == ["another"]
+    assert _differences(caplog) == []
+
+
+@pytest.mark.parametrize(("accounts", "failing", "offered"), [
+    ({_A: "account", _B: "account"}, set(), ["account"]),
+    ({_A: "account", _B: "other"}, set(), []),
+    ({_A: "account", _B: "account"}, {_B}, []),
+], ids=["equal", "one-registry-each", "unread"])
+@pytest.mark.asyncio
+async def test_recommendations_that_do_not_differ_are_not_reported_as_differing(
+    caplog, accounts, failing, offered,
+):
+    """An authority one registry alone recommends, and one whose other registry
+    was not read, is offered through none, as a shared listing requires, but no
+    entry for it differs; the registry not read is reported as unread."""
+    facts = {url: {"rule_system": "mechanical-only"} for url in accounts}
+    policy = _policy(_Clock())
+
+    with caplog.at_level(logging.WARNING):
+        await policy.refresh(_Registries(accounts, failing=failing, facts=facts).factory)
+
+    assert [entry.account for entry in policy.for_publication()] == offered
+    assert [registry.url for registry in policy.unread_registries()] == sorted(failing)
+    assert _differences(caplog) == []
