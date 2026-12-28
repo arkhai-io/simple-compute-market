@@ -5,7 +5,9 @@ from copy import deepcopy
 from jsonschema.exceptions import ValidationError
 import pytest
 
-from market_arkhai_mediation.contract import validate, vectors
+from market_deal_lifecycle.terms import Adjudication
+
+from market_arkhai_mediation.contract import schema, validate, vectors
 from market_arkhai_mediation.rule_systems import rule_system_taken
 
 
@@ -51,6 +53,12 @@ def test_a_description_outside_the_published_schema_is_refused(change):
     change(description)
     with pytest.raises(ValidationError):
         validate("Description", description)
+
+
+def test_a_deal_s_terms_admit_the_names_the_contract_admits():
+    named = Adjudication.model_json_schema()["properties"]["rule_system"]["anyOf"][0]
+    published = schema()["$defs"]["RuleSystemId"]
+    assert (named["type"], named["pattern"]) == (published["type"], published["pattern"])
 
 
 ADJUDICATOR = {"id": "contested-payer-end", "key": vectors()["keys"]["record_key"]}

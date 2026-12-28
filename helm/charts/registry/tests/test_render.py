@@ -14,7 +14,8 @@ always render into the profile, the ConfigMap, as public configuration: an empty
 list by default, and in no other document. RFQs render on by default as a
 setting of the profile, off where ``config.rfqsEnabled`` says so; the chart
 mounts nothing for them, introduction custody's keyset reaching the registry in
-its secret profile, which the registry refuses to start without. Standard
+its secret profile, which the registry refuses to start without. A recommended
+dispute authority renders as given, its optional keys only where stated. Standard
 library only: values are written as JSON, which is YAML.
 """
 
@@ -288,6 +289,27 @@ def test_an_overlay_changes_one_issuer_and_null_removes_one() -> None:
     ]
 
 
+def test_a_recommendation_s_optional_keys_render_as_stated() -> None:
+    """The chart passes a recommended dispute authority through as given, the
+    umbrella's schema admitting the optional keys, and adds none it does not state."""
+    # Reserved example identity, never production trust.
+    silent = {
+        "interface": "example.dispute.v1", "origin": "https://dispute.example", "account": "acct_example",
+        "record_key": "example-public-key", "params": {},
+        "advertisement": {"mechanisms": ["example.payment.v1"], "minimum_dispute_window_seconds": 60},
+    }
+    stating = {**silent, "account": "acct_other", "rule_system": "mechanical-only",
+               "dispute_window_seconds": 1296000, "case_hold_max_seconds": 86400}
+    manifest = _helm_template(
+        "umbrella", UMBRELLA,
+        {"registry": {"descriptor": {"recommendedDisputeAuthorities": [silent, stating]}}}, UMBRELLA / "values.yaml",
+    )
+    name = "REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES="
+    (line,) = [line.strip() for line in manifest.splitlines() if line.strip().startswith(name)]
+
+    assert json.loads(line.removeprefix(name + "'").removesuffix("'")) == [silent, stating]
+
+
 def _volume_names(deployment: str) -> list[str]:
     """The names of the pod's volumes, in order."""
     volumes = deployment.split("\n      volumes:\n", 1)[1]
@@ -323,6 +345,7 @@ if __name__ == "__main__":
     test_no_account_issuer_renders_an_empty_list_by_default()
     test_account_issuers_render_as_given_in_the_registry_configmap_alone()
     test_an_overlay_changes_one_issuer_and_null_removes_one()
+    test_a_recommendation_s_optional_keys_render_as_stated()
     test_rfqs_render_on_by_default_and_the_chart_mounts_nothing_for_them()
     test_rfqs_off_render_through_the_config_value()
     print("registry chart render checks passed")

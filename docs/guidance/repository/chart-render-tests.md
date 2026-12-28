@@ -118,7 +118,9 @@ gives obtaining one).
   rendered with an issuer carries its key in plain text in exactly one document, the
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
-  issuers and setting the other to `null` renders the one issuer with both keys.
+  issuers and setting the other to `null` renders the one issuer with both keys. A
+  recommended dispute authority renders into the profile as given, its optional keys
+  only where the values state them.
   It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
   profile from `config.rfqsEnabled`, and off where that value says so; the chart
   names no keyset and mounts nothing for it, introduction custody's keyset

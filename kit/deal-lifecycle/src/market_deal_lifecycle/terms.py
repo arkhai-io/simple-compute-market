@@ -19,6 +19,8 @@ from pydantic import ConfigDict, Field, JsonValue, field_validator, model_valida
 NonnegativeSeconds = Annotated[int, Field(strict=True, ge=0)]
 PositiveSeconds = Annotated[int, Field(strict=True, gt=0)]
 Version = Annotated[int, Field(strict=True, ge=1, le=1)]
+#: A name the dispute authority's contract admits for one of its rule systems.
+RuleSystemName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
 SettlesThrough = Literal["started_period", "last_boundary", "stop"]
 PARTIAL_PERIOD: Mapping[str, str] = MappingProxyType({
     "started_period": "charged", "last_boundary": "returned", "stop": "prorated",
@@ -30,6 +32,7 @@ SEMANTICS: Mapping[str, str] = MappingProxyType({
     "premature_stop_penalty": "Minor units in the option asset; absent or zero means none.",
     "delivery_deadline_seconds": "Availability after max(commitment instant, Agreement start).",
     "case_hold_max_seconds": "Maximum hold extension; null means unbounded.",
+    "rule_system": "The authority's rule system a case takes; omission takes its default.",
     "bond": "Reserved seller-funded stake; refused unless the mechanism supports it.",
 })
 
@@ -74,6 +77,7 @@ class Adjudication(TermModel):
     dispute: DisputeAuthority
     dispute_window_seconds: NonnegativeSeconds
     case_hold_max_seconds: NonnegativeSeconds | None
+    rule_system: RuleSystemName | None = None
 
 
 class Entitlement(TermModel):
@@ -155,9 +159,13 @@ def decode_terms(value: object) -> LifecycleTerms | None:
 
 
 def encode_terms(value: LifecycleTerms) -> dict:
+    adjudication = value.adjudication
     return value.model_dump(mode="json", exclude_none=True) | {
-        # Null is an agreed unbounded cap, not an omitted optional term.
-        "adjudication": value.adjudication.model_dump(mode="json"),
+        # A null case hold is an agreed unbounded cap, not an omitted optional
+        # term; a rule system none is named for is omitted.
+        "adjudication": adjudication.model_dump(
+            mode="json", exclude={"rule_system"} if adjudication.rule_system is None else None,
+        ),
     }
 
 

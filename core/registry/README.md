@@ -101,6 +101,12 @@ read gate. If reads require an API key,
 `REGISTRY_DESCRIPTOR_ACCESS_ACQUISITION_POINTER` is also required; public
 registries reject that setting.
 
+`REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES` lists the dispute
+authorities the registry recommends
+([configuration](../../openspec/specs/registry-discovery/configuration.md)). Startup
+refuses an entry a role's own `[[Dispute]]` configuration would refuse, and the
+descriptor serves the optional keys an entry states and omits the others.
+
 The descriptor read is a public operation: its request carries only a request
 identity, and the registry answers it signed over that identity. Any client can
 bootstrap from only an `https` URL with

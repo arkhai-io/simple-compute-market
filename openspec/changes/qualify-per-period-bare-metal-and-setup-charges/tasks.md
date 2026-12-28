@@ -1139,30 +1139,67 @@ recommendation, and D19's check of form; "An option may name its authority's rul
 (`registry_descriptor.py`, `README.md`), and `helm/charts/registry/tests`. Precedes every
 section below, whose code composes these models.
 
-- [ ] 8b.1 Give `Adjudication` an optional `rule_system` held to the contract's pattern, an
+- [x] 8b.1 Give `Adjudication` an optional `rule_system` held to the contract's pattern, an
   explicit null refused, and have `encode_terms` omit the key where none is named while
   `case_hold_max_seconds` keeps its null (D17). Verify, unit, in
   `kit/deal-lifecycle/tests/unit/test_terms.py`: a named term round-trips; terms naming none
   encode to the bytes they encode to before this section, held as a literal; null and a
   malformed name are refused.
-- [ ] 8b.2 Give `DisputeEntry` optional `rule_system`, `dispute_window_seconds` and
+  Done: `RuleSystemName` in `terms.py` holds the pattern, which a unit test of the mediation
+  kit, now requiring `arkhai-kit-deal-lifecycle>=0.7.0`, holds equal to the vendored
+  contract's; `encode_terms` leaves the key out where none is named. Unit, `test_terms.py`: a named term round-trips and moves the option
+  id; terms naming none keep their encoding, held as a literal; null and malformed names
+  refused.
+- [x] 8b.2 Give `DisputeEntry` optional `rule_system`, `dispute_window_seconds` and
   `case_hold_max_seconds`: the name held to the same pattern in every role's configuration,
   and a case hold with no window refused (D18, D19). A local entry still wins whole over a
   recommendation of its authority. Verify, unit, beside the entry's present tests: each key
   read, a malformed name refused naming the entry and the key, a case hold alone refused, and
   a local entry stating no rule system leaving none though the recommendation names one.
-- [ ] 8b.3 Have the registry's descriptor serve only the optional keys its entry states, no
+  Done: the three keys on `DisputeEntry`, a null `case_hold_max_seconds` read as an
+  absent one: unbounded beside a window, stating nothing alone. Unit, a new `tests/unit/test_dispute_entry.py`, the kit having no
+  module for the entry itself: each key read in both roles, a malformed name refused naming
+  `entries.1` and `rule_system`, a case hold alone refused, and a local entry standing whole
+  over a recommendation. `arkhai-kit-deal-lifecycle` 0.6.0 → 0.7.0.
+- [x] 8b.3 Have the registry's descriptor serve only the optional keys its entry states, no
   key as null, so a recommendation stating none keeps its present signed bytes (D18). Verify,
   unit: `core/registry/tests/unit/test_registry_descriptor.py`; application integration
   through the typed registry client: `tests/integration/test_registry_descriptor.py`, a
   recommendation stating the three keys and one stating none; static configuration:
   `helm/charts/registry/tests/test_render.py`, the keys passing from values to the rendered
   environment.
-- [ ] 8b.4 Verify the section: `make -C kit/deal-lifecycle test` (unit), `make test-registry`
+  Done: the descriptor serves the keys an entry states, a stated null case hold left out as
+  an unstated one is. Unit: `test_registry_descriptor.py`, an entry stating none served as it
+  was before. Application integration: the registry's own startup over two recommendations,
+  one stating the three keys and one none, read through the typed client's bootstrap; and
+  startup refusing a malformed name. Static configuration: the registry chart's render test,
+  the keys passing from the umbrella's values, whose schema leaves an entry's optional keys
+  unconstrained, to the rendered profile. `arkhai-core-registry`
+  0.11.0 → 0.12.0, requiring `arkhai-kit-deal-lifecycle>=0.7.0`; no chart file changes but a
+  test, so no chart version moves. `core/registry/README.md` and
+  `docs/guidance/repository/chart-render-tests.md` name it, the second outside the plan.
+- [x] 8b.4 Verify the section: `make -C kit/deal-lifecycle test` (unit), `make test-registry`
   (unit and application integration), `make test-deployment-packaging` (chart renders), and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: none names a rule system until section 8g; every payment scenario reads the
   registries' recommendation unchanged.
+  Done: `make -C kit/deal-lifecycle test` (unit), 119 passed; `make test-registry` (unit),
+  445 passed, and (application integration) 479 passed, its PostgreSQL variants skipped with
+  no server named; `make -C kit/arkhai-mediation test`, 174 passed; `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passed, `make
+  test-deployment-packaging` among its suites. Before the section (`change-workflow run
+  test-before … --at bd21e6afc`) `test_terms.py`'s named cases and
+  `test_registry_descriptor.py`'s (unit) fail, and the literal encoding of terms naming none
+  passes, so the encoding is the one the terms had. End-to-end confirmed: none names a rule
+  system until 8g; every payment scenario reads the registries' recommendation unchanged.
+  Fresh-context check: taken — an integration case repeating the kit's validation dropped, a
+  docstring on what an option's id is derived from, the registry README cut to what the
+  configuration reference does not hold, `chart-render-tests.md`, and the pattern held equal
+  to the vendored contract's. Declined: refusing a null case hold with no window, since a
+  null states no hold, as in a clause.
+  Handoff: closeout's guidance placement (11.10) reads the `chart-render-tests.md` sentence
+  too. `make lock` moves every dependent's lock for a kit's new version, so a section's own
+  lock run is not enough until the pre-commit's.
 
 ## 8c. Offers take their dispute facts from the authority's entry
 
