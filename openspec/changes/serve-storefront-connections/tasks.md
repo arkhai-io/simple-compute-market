@@ -393,10 +393,10 @@ owes; it claims no implementation. Touches `kit/identity` only.
   cases are pinned; and the test docstring names the checks it means and no case number. Verify
   that altering one `after` member, one path, one embedded record, and removing one case of each
   kind, each fails, in tests over altered copies.
-- [ ] 1a.11 Pass `--refresh` where `kit/identity/tests/integration/test_wheel_vectors.py`
+- [x] 1a.11 Pass `--refresh` where `kit/identity/tests/integration/test_wheel_vectors.py`
   installs, so the wheels it built are the ones read. Verify that test (library integration)
   replaying the corrected vectors, and their count, from the installed wheel alone.
-- [ ] 1a.12 Verify the correction of section 1a: 1a.6–1a.11's suites pass with section 1's (unit;
+- [x] 1a.12 Verify the correction of section 1a: 1a.6–1a.11's suites pass with section 1's (unit;
   library integration), `make check-architecture` finds no new dependency, no `provisional` or
   `unstated` member remains, and the section's list of the vector showing each scenario is
   brought up to date for the identity delta as it now stands. `make lock` leaves the tree
@@ -451,6 +451,19 @@ owes; it claims no implementation. Touches `kit/identity` only.
   prior states, after-states and placements that contradicted D2, and checks that could not fail;
   the second found one vacuous step and two loose checks. All were fixed. The fixes to the second
   were checked by the tests and not reread by a reviewer.
+
+  1a.11 and 1a.12 evidence, on the tree committed as this correction: `make lock` left the tree
+  unchanged, and `make check-locks` and `make check-version-bumps CHANGE_BASE=origin/dev`
+  passed. `change-workflow run pre-commit serve-storefront-connections --base origin/dev`
+  passed. The kit's unit and library integration suites ran 1261 tests with none skipped, the
+  wheel test among them, which holds the installed wheel's replayed count equal to the file's,
+  323 signed vectors. Across the other suites no test failed; some were skipped, and a skipped
+  test is no evidence: the PostgreSQL tests the default passes skip ran in the PostgreSQL passes,
+  373 and 116, and passed, and 52 others in the compute and VM IaC, grant admission, VM
+  storefront, end-to-end package and scripts suites did not run. Run against the commit before,
+  the consent form's tests failed on the two contradicting state reads and passed the rest (2
+  failed, 188 passed). The vector tests and the generator are new or replaced with their
+  vectors, so have no earlier behaviour to fail against. No end-to-end lane ran.
 
 ## 1b. The identity kit's version and its exact pins
 
