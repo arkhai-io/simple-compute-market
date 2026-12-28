@@ -64,7 +64,9 @@ def test_the_installed_wheel_replays_its_vectors(tmp_path: Path) -> None:
     environment = tmp_path / "environment"
     run(uv, "venv", str(environment), cwd=tmp_path)
     python = str(environment / "bin" / "python")
-    run(uv, "pip", "install", "--python", python, "--find-links", str(wheels),
+    # Refreshed, so that a wheel of the same version cached from an earlier build is
+    # never installed in place of the one built above.
+    run(uv, "pip", "install", "--refresh", "--python", python, "--find-links", str(wheels),
         str(identity_wheel), cwd=tmp_path)
 
     # Isolated and outside the checkout, so the kit and its vectors come from the

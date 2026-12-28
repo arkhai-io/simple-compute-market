@@ -347,13 +347,13 @@ owes; it claims no implementation. Touches `kit/identity` only.
   `kit/identity` only. The readings and `unstated` cases listed above are settled by D1, D2 and
   D17, and a marker goes only with the case that shows its settled reading.
 
-- [ ] 1a.6 Commit the generator, `kit/identity/tests/unit/build_connection_vectors.py`, which
+- [x] 1a.6 Commit the generator, `kit/identity/tests/unit/build_connection_vectors.py`, which
   writes the whole of `vectors.json` from the synthetic development keys and fixed instants it
   names, reading no clock, randomness, environment or network. First reproduce the committed
   file with it, so that later differences are the correction's own; then make 1a.7–1a.9 through
   it, never by editing the file. Verify with a unit test that generates the file twice and
   finds both equal, byte for byte, to the committed one.
-- [ ] 1a.7 Add the missing messages (D1, D2). An introductions consent request and its record,
+- [x] 1a.7 Add the missing messages (D1, D2). An introductions consent request and its record,
   and a replacement's request and record; refused forms for a permission both delivered and
   retained, a `withdrawn` status with no key id, and an identifier outside its alphabet or
   length; and a vector for every refusal an operation declares, among them
@@ -363,7 +363,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   read. Verify with a unit test that derives the declared pairs from the kit's operations and
   fails on any with no vector, and one requiring both cases and a non-null `replaces` among the
   requests and the records.
-- [ ] 1a.8 Bring the grant cases to every row of D2's "The vector cases", correcting those that
+- [x] 1a.8 Bring the grant cases to every row of D2's "The vector cases", correcting those that
   differ. Added: a grant before the approval instant; a passing outage alone, with the account
   held, with the gate shut, read and then repeated, and met after the attempt is recorded; the
   recovery of an unmarked attempt after a bound, and inside the bounds with its prerequisite
@@ -377,7 +377,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   `unstated` members and the tests' sets for them. Verify with 1a.3's model, extended to the
   outage, the marks and each hold's proof, finding every answer, record, hold and call count,
   with no case making a second call.
-- [ ] 1a.9 Bring the other sequences to D1, D2 item 6 and D17: an end by a `fenced` and by a
+- [x] 1a.9 Bring the other sequences to D1, D2 item 6 and D17: an end by a `fenced` and by a
   `withdrawn` status before the withdrawal, after it, and with it repeated, each step stating
   the cause, the key's state and the hold; a status contradicting a recorded acknowledgement,
   changing nothing; a `sealed` status read on to `acknowledged` and to `withdrawn`; and a read
@@ -385,7 +385,7 @@ owes; it claims no implementation. Touches `kit/identity` only.
   state read whose `approved`, or whose `expired` with a record, contradicts its own `read_at`
   and `valid_until`, and correct `no_report_ends_nothing`, which reads `approved` past that end.
   Verify with unit tests of the form at the bound, and of each sequence by 1a.10's replay.
-- [ ] 1a.10 Make the replay check what a vector states. For every step, message and event alike,
+- [x] 1a.10 Make the replay check what a vector states. For every step, message and event alike,
   `after` is required and each of its members follows from the steps before it, by a model in the
   tests and not in the kit; the request path is its operation's; every embedded consent record
   verifies under the consent signer for its own connection and details; bindings are compared by
@@ -404,6 +404,53 @@ owes; it claims no implementation. Touches `kit/identity` only.
   failure. The vectors are a reviewed publication only once this correction is reviewed and
   validated and its triage advances (D13, D16).
   End-to-end: none, and none is owed (D15).
+
+  Notes of the correction of section 1a. 1a.6: the committed file as section 1a left it was first
+  reproduced byte for byte, by the script that had written it, recovered from the change's
+  implementation transcript; the committed module was then written from it, so that each later
+  difference is the correction's. The answers and after-states are written out in the generator,
+  and the replay's two models, `tests/unit/connection_vector_models.py`, derive them again.
+
+  The list above of the vector showing each scenario stands, with these for what the correction
+  adds (S a sequence, G a grant case, R a refused message, C a consent record):
+  - First cause kept: S `end_by_fenced_status_before_the_withdrawal`, the fenced status first;
+    `end_by_withdrawn_status_before_the_withdrawal`, the withdrawal following;
+    `end_by_withdrawn_status_after_the_withdrawal`, the withdrawal first; the other three
+    `end_by_*` sequences, each status's remaining orders;
+    `status_contradicting_a_recorded_acknowledgement`.
+  - The account's paid hold: G `another_connection_held_until_the_key_is_acknowledged`, before
+    the send and while `sealed`; `another_connection_held_until_the_key_is_confirmed_revoked`;
+    `minted_key_never_sent_and_closed_to_sending`;
+    `ordinary_end_with_a_retained_key_still_to_revoke`;
+    `eligible_lapse_with_the_retained_key_still_to_revoke`. The held attempt completing: S
+    `fence_loses_to_a_sealed_delivery`, `sealed_status_read_on_to_acknowledged`.
+  - Prerequisite without its secret: G `prerequisite_secret_not_held`,
+    `unknown_prerequisite_found_with_no_secret`.
+  - Outage, apart from the paid gate: G the `outage_*` cases; S
+    `paid_dependency_failing_at_a_consent_request`,
+    `paid_connections_not_offered_at_a_consent_request`.
+  - Mark, closure and recovery: G the `recovery_*` cases, `closure_wins_the_race_with_the_mark`,
+    `mark_wins_the_race_with_a_closure`, `grant_before_the_approval_instant`.
+  - State read and refusals: S `given_approval_read_after_its_end`,
+    `sealed_status_read_on_to_withdrawn`, `status_of_an_unknown_attempt`, `grant_for_an_unknown_connection`,
+    `report_and_withdrawal_of_an_unknown_connection`,
+    `report_and_withdrawal_naming_other_details`; S `report_repeated_after_an_end`, now a
+    replacement's; R `approved_past_its_end`, `expired_before_its_end`,
+    `withdrawn_status_without_a_key`, `permission_delivered_and_retained`,
+    `identifier_outside_its_alphabet`, `identifier_too_long`; C `accepted_introductions`,
+    `accepted_replacement`.
+  `minted_key_not_yet_marked_holds_the_account` is replaced by the two
+  `another_connection_held_until_*` cases. The readings and `unstated` cases above are settled
+  and no marker remains.
+
+  For the review: D1's example of a state read shows `approved` with a `read_at` past its
+  `valid_until`, against D1's own text and 1a.9, which the form follows.
+
+  1a.6–1a.10 evidence: the kit's unit tests passed (1235), the generator's reproduction test
+  among them, and `make check-architecture` passed. Two fresh-context checks: the first found
+  prior states, after-states and placements that contradicted D2, and checks that could not fail;
+  the second found one vacuous step and two loose checks. All were fixed. The fixes to the second
+  were checked by the tests and not reread by a reviewer.
 
 ## 1b. The identity kit's version and its exact pins
 

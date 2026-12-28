@@ -432,7 +432,11 @@ class Standing(WireModel):
 
 
 class StateRead(WireModel):
-    """The one authoritative read of a consent for its whole life."""
+    """The one authoritative read of a consent for its whole life.
+
+    ``approved`` is read only before the approval's end; from that instant on a
+    given approval reads ``expired``, its records kept.
+    """
 
     connection: Token
     approval: Approval
@@ -453,6 +457,10 @@ class StateRead(WireModel):
             state in ("pending", "denied") and approved
         ):
             raise ValueError("an approval state and its records disagree")
+        end = self.approval.valid_until
+        if end is not None and state in ("approved", "expired"):
+            if (parse_instant(self.read_at) < parse_instant(end)) != (state == "approved"):
+                raise ValueError("an approval reads approved exactly before its end")
         return self
 
 

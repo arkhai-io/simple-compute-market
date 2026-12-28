@@ -1,3 +1,12 @@
+"""The storefront-connection wire's vectors, replayed against the kit's forms.
+
+Each signed message is verified as its receiver and the reader of its answer verify it,
+on its operation's path, and every consent record an answer carries is verified for its
+connection. Each sequence and grant case is run through the models beside this module,
+which derive what follows each step. The names of every vector are pinned here, so a
+dropped one fails, and altered copies show that the checks see what they claim to.
+"""
+
 from __future__ import annotations
 
 import copy
@@ -8,41 +17,69 @@ import pytest
 from market_identity import storefront_connection_consent as wire
 from market_identity.fixtures.storefront_connection_consent import load_vectors
 
+import connection_vector_models as models
 import connection_vector_replay as replay
 
 VECTORS = load_vectors()
+OPERATIONS = replay.OPERATIONS
 
-
-def test_every_key_is_the_development_value_it_is_derived_as() -> None:
-    replay.check_keys(VECTORS)
-
-
-def test_the_digests_and_fingerprints_are_reproduced() -> None:
-    replay.check_digests(VECTORS)
-
-
-@pytest.mark.parametrize("name", VECTORS["messages"])
-def test_each_message_verifies(name: str) -> None:
-    replay.check_message(VECTORS, VECTORS["messages"][name])
-
-
-def test_every_operation_has_an_accepted_message() -> None:
-    operations = {message["operation"] for message in VECTORS["messages"].values()}
-    assert operations == set(replay.OPERATIONS)
-
-
-@pytest.mark.parametrize("case", VECTORS["refused_messages"], ids=lambda case: case["name"])
-def test_each_refused_message_is_refused_for_its_reason(case: dict) -> None:
-    replay.check_refused_message(VECTORS, case)
-
-
-@pytest.mark.parametrize("case", VECTORS["consent_records"], ids=lambda case: case["name"])
-def test_each_consent_record_holds_or_is_refused_for_its_reason(case: dict) -> None:
-    replay.check_consent_record(VECTORS, case)
-
-
-# --- Sequences ------------------------------------------------------------------
-
+MESSAGES = {
+    "consent_request",
+    "consent_request_introductions",
+    "consent_request_replacement",
+    "consent_state",
+    "grant",
+    "grant_state",
+    "acknowledge",
+    "withdraw",
+    "payout_readiness",
+    "delivery",
+    "delivery_status",
+    "fence",
+    "delivery_status_acknowledged",
+}
+REFUSED_MESSAGES = {
+    "unsorted_registries",
+    "repeated_registry",
+    "undefined_detail_member",
+    "fingerprint_for_principal",
+    "empty_permissions",
+    "permission_delivered_and_retained",
+    "undefined_state_member",
+    "missing_details_digest",
+    "grant_names_a_key",
+    "identifier_outside_its_alphabet",
+    "identifier_too_long",
+    "missing_attempt",
+    "unknown_kind",
+    "sellers_cause",
+    "replacement_cause",
+    "undefined_readiness_member",
+    "delivery_without_secret",
+    "fence_without_key",
+    "withdrawn_status_without_a_key",
+    "approved_past_its_end",
+    "expired_before_its_end",
+}
+#: And, for every operation, a message refused for its signer, role and audience and
+#: an answer refused for its signer.
+REFUSED_MESSAGES |= {
+    f"{operation}_{reason}"
+    for operation in OPERATIONS
+    for reason in ("wrong_signer", "wrong_role", "wrong_audience", "answer_wrong_signer")
+}
+CONSENT_RECORDS = {
+    "accepted",
+    "signed_by_login_issuer",
+    "signed_by_transfer_signer",
+    "another_type",
+    "another_audience",
+    "wider_details",
+    "another_retained_permission",
+    "longer_approval",
+    "accepted_introductions",
+    "accepted_replacement",
+}
 SEQUENCES = {
     "pending_consent_repeated",
     "pending_consent_named_with_another_body",
@@ -51,6 +88,9 @@ SEQUENCES = {
     "expired_consent_repeated",
     "consent_request_past_its_commit_bound",
     "pending_consent_read_too_soon",
+    "paid_connections_not_offered_at_a_consent_request",
+    "paid_dependency_failing_at_a_consent_request",
+    "given_approval_read_after_its_end",
     "delivery_repeated_exactly",
     "delivery_resent_only_on_awaiting",
     "delivery_not_resent_once_sealed",
@@ -58,6 +98,7 @@ SEQUENCES = {
     "fence_wins_over_a_late_delivery",
     "fence_loses_to_a_sealed_delivery",
     "fence_of_another_binding_or_attempt",
+    "status_of_an_unknown_attempt",
     "delivery_naming_another_connection",
     "delivery_naming_another_approval",
     "delivery_naming_another_key_id",
@@ -75,7 +116,16 @@ SEQUENCES = {
     "revocation_on_a_withdrawn_status",
     "silence_revokes_and_clears_nothing",
     "lost_receipt_reconciled_by_a_status_read",
+    "sealed_status_read_on_to_acknowledged",
+    "sealed_status_read_on_to_withdrawn",
     "confirmed_revocation_ends_the_reads_for_that_key_alone",
+    "end_by_fenced_status_before_the_withdrawal",
+    "end_by_fenced_status_after_the_withdrawal",
+    "end_by_fenced_status_with_the_withdrawal_repeated",
+    "end_by_withdrawn_status_before_the_withdrawal",
+    "end_by_withdrawn_status_after_the_withdrawal",
+    "end_by_withdrawn_status_with_the_withdrawal_repeated",
+    "status_contradicting_a_recorded_acknowledgement",
     "report_for_a_connection_issued_no_key",
     "report_while_the_mint_outcome_is_unknown",
     "report_after_an_end_with_delivery_unproven",
@@ -91,77 +141,18 @@ SEQUENCES = {
     "readiness_without_a_payments_answer",
     "provider_refuses_the_paid_key",
     "key_state_of_an_unrecorded_attempt",
+    "grant_for_an_unknown_connection",
+    "report_and_withdrawal_of_an_unknown_connection",
+    "report_and_withdrawal_naming_other_details",
     "switched_off_refuses_a_consent_request",
     "switched_off_still_ends_what_it_holds",
     "no_report_ends_nothing",
     "seller_withdraws_while_switched_off",
 }
-#: Sequences that show a reading the wire's requirements do not state outright.
-PROVISIONAL_SEQUENCES = {"pending_consent_read_too_soon"}
-_BINDING = tuple(wire.AttemptBinding.model_fields)
-#: Refusals that answer a message naming a binding other than the attempt's own.
-_OTHER_BINDING = ("consent_mismatch", "delivery_mismatch", "attempt_not_found")
-
-
-def test_every_sequence_is_named_and_states_what_follows_each_step() -> None:
-    names = [sequence["name"] for sequence in VECTORS["sequences"]]
-    assert len(names) == len(set(names))
-    assert set(names) == SEQUENCES
-    provisional = {s["name"] for s in VECTORS["sequences"] if "provisional" in s}
-    assert provisional == PROVISIONAL_SEQUENCES
-    for sequence in VECTORS["sequences"]:
-        assert all(step.get("after") for step in sequence["steps"]), sequence["name"]
-
-
-def bodies_named(message: dict):
-    """The message's bodies that speak of the attempt under its own binding."""
-
-    response = message["response"]
-    if response is not None and json.loads(response["body"]).get("code") in _OTHER_BINDING:
-        return
-    bodies = [message["request"]["body"], response["body"] if response else ""]
-    for body in bodies:
-        if body:
-            yield json.loads(body)
-
-
-@pytest.mark.parametrize(
-    "sequence",
-    VECTORS["sequences"] + VECTORS["grant_sequences"],
-    ids=lambda sequence: sequence["name"],
-)
-def test_each_sequence_parses_verifies_and_keeps_one_binding(sequence: dict) -> None:
-    bindings: dict[str, dict] = {}
-    keys: dict[str, str] = {}
-    requests: dict[str, tuple] = {}
-    instants = [step["at"] for step in sequence["steps"]]
-    assert instants == sorted(instants)
-    for step in sequence["steps"]:
-        message = step.get("message")
-        if message is None:
-            continue
-        replay.check_message(VECTORS, message)
-        headers = message["request"]["headers"]
-        asked = (message["request"]["body"], headers["Market-Request-Origin"])
-        assert requests.setdefault(headers["Market-Request-ID"], asked) == asked
-        for value in bodies_named(message):
-            if "permissions_digest" in value:
-                binding = {name: value[name] for name in _BINDING}
-                assert bindings.setdefault(value["attempt"], binding) == binding
-            if value.get("key_id") and value.get("attempt"):
-                assert keys.setdefault(value["attempt"], value["key_id"]) == value["key_id"]
-
-
-def test_an_exact_repeat_of_a_delivery_has_the_same_receipt() -> None:
-    (sequence,) = [s for s in VECTORS["sequences"] if s["name"] == "delivery_repeated_exactly"]
-    first, again = (step["message"] for step in sequence["steps"])
-    assert first == again
-
-
-# --- The order a first grant is judged in ---------------------------------------
-
 GRANT_CASES = {
+    "eligible_lapse_with_the_retained_key_still_to_revoke",
     "consent_not_approved_gate_shut",
+    "grant_before_the_approval_instant",
     "explicit_end_before_any_lapse",
     "approval_and_window_ended_account_held",
     "window_ended_connection_closed",
@@ -191,237 +182,265 @@ GRANT_CASES = {
     "unknown_prerequisite_holds_another_connection",
     "withdrawn_while_the_prerequisite_is_unknown",
     "withdrawn_prerequisite_found_issued",
+    "prerequisite_secret_not_held",
+    "unknown_prerequisite_found_with_no_secret",
     "recorded_attempt_under_another_binding",
     "mint_repeated",
     "key_state_of_an_unrecorded_attempt",
     "paid_call_of_unknown_outcome",
-    "minted_key_not_yet_marked_holds_the_account",
-    "eligible_lapse_with_the_retained_key_still_to_revoke",
+    "another_connection_held_until_the_key_is_acknowledged",
+    "another_connection_held_until_the_key_is_confirmed_revoked",
+    "minted_key_never_sent_and_closed_to_sending",
+    "ordinary_end_with_a_retained_key_still_to_revoke",
+    "outage_then_the_dependency_returns",
+    "outage_with_the_account_held",
+    "outage_with_the_gate_shut",
+    "outage_then_a_read_closes_the_attempt",
+    "outage_after_recording_then_the_dependency_returns",
+    "outage_after_recording_then_closed_at_the_bound",
+    "recovery_of_an_unmarked_attempt_after_a_bound",
+    "recovery_of_an_unmarked_attempt_with_its_prerequisite_unknown",
+    "recovery_of_a_marked_attempt",
+    "closure_wins_the_race_with_the_mark",
+    "mark_wins_the_race_with_a_closure",
 }
-#: Cases that show a reading the wire's requirements do not state outright.
-PROVISIONAL = {
-    "held_then_cleared_then_minted",
-    "switched_off_then_on",
-    "recorded_attempt_under_another_binding",
-    "mint_repeated",
-    "minted_key_not_yet_marked_holds_the_account",
-    "eligible_lapse_with_the_retained_key_still_to_revoke",
+
+
+def names_of(vectors: dict) -> dict[str, list[str]]:
+    return {
+        "messages": list(vectors["messages"]),
+        "refused_messages": [case["name"] for case in vectors["refused_messages"]],
+        "consent_records": [case["name"] for case in vectors["consent_records"]],
+        "sequences": [case["name"] for case in vectors["sequences"]],
+        "grant_sequences": [case["name"] for case in vectors["grant_sequences"]],
+    }
+
+
+PINNED = {
+    "messages": MESSAGES,
+    "refused_messages": REFUSED_MESSAGES,
+    "consent_records": CONSENT_RECORDS,
+    "sequences": SEQUENCES,
+    "grant_sequences": GRANT_CASES,
 }
-#: Cases that give no account hold while a retained key's revocation is unconfirmed,
-#: which nothing states.
-UNSTATED_HOLDS = {
-    "standing_ending_after_the_prerequisite_is_held",
-    "withdrawn_prerequisite_found_issued",
-    "eligible_lapse_with_the_retained_key_still_to_revoke",
-}
-#: What clears a hold, by the event that clears it.
-EVIDENCE = {
-    "hold_cleared": {"confirmed_revocation"},
-    "prerequisite_held": {"issued_and_held"},
-    "prerequisite_reconciled": {"found_issued", "found_not_issued"},
-}
-AFTER = {"record", "key_state", "standing", "account_holds", "paid_calls"}
 
 
-class Account:
-    """What a grant case's account service holds, judged in the stated order."""
+def check_names(vectors: dict) -> None:
+    for kind, names in names_of(vectors).items():
+        assert len(names) == len(set(names)), kind
+        assert set(names) == PINNED[kind], kind
 
-    def __init__(self, prior: dict) -> None:
-        self.state = copy.deepcopy(prior)
-        self.holds = {hold["issuance"]: hold["of"] for hold in prior["account_holds"]}
-        self.retained_key = prior["prerequisite"] == "held"
-        self.attempts: dict[str, dict] = {}
-        self.paid_calls = 0
 
-    def lapsed(self, at: str) -> bool:
-        state = self.state
-        end = state["explicit_end"]
-        return (
-            not state["paid_key_minted_under_approval"]
-            and not state["issuance_outstanding_at_valid_until"]
-            and at >= state["approval_valid_until"]
-            and not (end and end["accepted_at"] < state["approval_valid_until"])
-        )
+def test_every_vector_is_named() -> None:
+    check_names(VECTORS)
 
-    def explicitly_ended(self, at: str) -> bool:
-        end = self.state["explicit_end"]
-        return bool(end) and end["accepted_at"] <= at and not self.lapsed(at)
 
-    def standing(self, at: str) -> dict | None:
-        if self.state["consent"] != "approved":
-            return None
-        if self.lapsed(at):
-            cause = "lapsed"
-        elif self.explicitly_ended(at):
-            cause = self.state["explicit_end"]["cause"]
-        else:
-            return {"state": "active"}
-        owed = self.retained_key or "this_connection" in self.holds.values()
-        return {"state": "revoking" if owed else "ended", "cause": cause}
+def test_every_key_is_the_development_value_it_is_derived_as() -> None:
+    replay.check_keys(VECTORS)
 
-    def refused_now(self, at: str) -> str | None:
-        """Cases 2 to 4, which are judged again before the paid call, as 8 is."""
 
-        if self.explicitly_ended(at):
-            return "connection_withdrawn"
-        if at >= self.state["approval_valid_until"]:
-            return "consent_lapsed"
-        if at >= self.state["window_ends_at"]:
-            return "grant_window_lapsed"
-        return None
+def test_the_digests_and_fingerprints_are_reproduced() -> None:
+    replay.check_digests(VECTORS)
 
-    def close(self, attempt: str, body: dict | None, code: str) -> str:
-        self.attempts[attempt] = {"record": "closed", "answer": code, "body": body}
-        return code
 
-    def grant(self, at: str, body: dict) -> str:
-        attempt, state = body["attempt"], self.state
-        if body["connection"] != "sc_example":
-            assert self.holds, "another connection is shown only while the account is held"
-            return "issuance_unresolved"
-        recorded = self.attempts.get(attempt)
-        if recorded:
-            if recorded["body"] not in (None, body):
-                return "consent_mismatch"
-            return recorded["answer"]
-        if state["switch"] == "off":
-            return "storefront_connections_off"
-        if state["consent"] != "approved":
-            return "consent_not_approved"
-        if code := self.refused_now(at):
-            return self.close(attempt, body, code)
-        if state["connection_closed_to_grants"]:
-            return "grant_closed"
-        if state["other_attempt"]:
-            return {
-                "outstanding": "grant_in_progress",
-                "unknown": "issuance_unresolved",
-                "issued": "grant_exists",
-            }[state["other_attempt"]]
-        if self.holds:
-            return "issuance_unresolved"
-        if state["paid_gate"] == "shut":
-            return self.close(attempt, body, "paid_connections_not_offered")
-        issuing = state["prerequisite_issuing"]
-        if issuing == "fails":
-            return self.close(attempt, body, "grant_refused")
-        if issuing in ("unknown", "in_flight"):
-            self.holds["prerequisite"] = "this_connection"
-            if issuing == "unknown":
-                return self.close(attempt, body, "issuance_unresolved")
-            self.attempts[attempt] = {
-                "record": "in_flight", "answer": "attempt_pending", "body": body,
-            }
-            return "attempt_pending"
-        self.retained_key = True
-        return self.paid_call(at, attempt, body)
+@pytest.mark.parametrize("name", VECTORS["messages"])
+def test_each_message_verifies(name: str) -> None:
+    replay.check_message(VECTORS, VECTORS["messages"][name])
 
-    def paid_call(self, at: str, attempt: str, body: dict) -> str:
-        code = self.refused_now(at)
-        if code is None and self.state["paid_gate"] == "shut":
-            code = "paid_connections_not_offered"
-        if code:
-            return self.close(attempt, body, code)
-        self.paid_calls += 1
-        self.holds["this_attempt"] = "this_connection"
-        minted = self.state["paid_call"] == "minted"
-        self.attempts[attempt] = {
-            "record": "minted" if minted else "in_flight",
-            "answer": "minted" if minted else "attempt_pending",
-            "body": body,
-        }
-        return self.attempts[attempt]["answer"]
 
-    def key_state(self, attempt: str) -> str:
-        recorded = self.attempts.get(attempt)
-        if recorded is None:
-            self.close(attempt, None, "grant_closed")
-            return "not_minted"
-        return {"in_flight": "attempt_pending", "closed": "not_minted", "minted": "minted"}[
-            recorded["record"]
+def test_every_operation_has_an_accepted_message() -> None:
+    operations = {message["operation"] for message in VECTORS["messages"].values()}
+    assert operations == set(OPERATIONS)
+
+
+def test_every_refusal_an_operation_declares_has_a_vector() -> None:
+    declared = {(name, code) for name, op in OPERATIONS.items() for code in op.refusals}
+    shown = set()
+    for message in [*replay.sequence_messages(VECTORS), *VECTORS["refused_messages"]]:
+        response = message["response"]
+        # A case refused for its signer, role or audience shows no refusal of the
+        # operation's own.
+        if message.get("refused") not in (None, "form") or response is None:
+            continue
+        if response["status"] != 200 and not message.get("profile_refusal"):
+            shown.add((message["operation"], json.loads(response["body"])["code"]))
+    assert declared - shown == set()
+
+
+@pytest.mark.parametrize("collection", ["messages", "consent_records"])
+def test_both_cases_and_a_replacement_are_requested_and_recorded(collection: str) -> None:
+    if collection == "messages":
+        consented = [
+            json.loads(message["request"]["body"])
+            for message in VECTORS["messages"].values()
+            if message["operation"] == "consent_request"
         ]
-
-    def event(self, step: dict) -> None:
-        self.state.update(step.get("set", {}))
-        name = step["event"]
-        if name == "hold_cleared":
-            if step["issuance"] == "retained_key":
-                self.retained_key = False
-            else:
-                del self.holds[step["issuance"]]
-        elif name == "prerequisite_reconciled":
-            found = step["evidence"] == "found_issued"
-            del self.holds[step["issuance"]]
-            self.retained_key = found
-        elif name == "another_issuance_unknown":
-            for hold in step["set"]["account_holds"]:
-                self.holds[hold["issuance"]] = hold["of"]
-        elif name == "prerequisite_held":
-            del self.holds["prerequisite"]
-            self.retained_key = True
-            for attempt, recorded in list(self.attempts.items()):
-                if recorded["record"] == "in_flight":
-                    self.paid_call(step["at"], attempt, recorded["body"])
-
-    def after(self, at: str, attempt: str | None) -> dict:
-        recorded = self.attempts.get(attempt)
-        record = recorded["record"] if recorded else "not_recorded"
-        return {
-            "record": record,
-            "key_state": {"closed": "not_minted", "minted": "minted"}.get(record),
-            "standing": self.standing(at),
-            "account_holds": sorted(self.holds),
-            "paid_calls": self.paid_calls,
-        }
+    else:
+        consented = [
+            case.get("details", VECTORS["details"])
+            for case in VECTORS["consent_records"]
+            if case["refused"] is None
+        ]
+    assert {value["case"] for value in consented} == {"paid", "introductions"}
+    assert any(value["replaces"] is not None for value in consented)
 
 
-def outcome(message: dict) -> str:
-    body = json.loads(message["response"]["body"])
-    return body.get("code") or body["state"]
+@pytest.mark.parametrize("case", VECTORS["refused_messages"], ids=lambda case: case["name"])
+def test_each_refused_message_is_refused_for_its_reason(case: dict) -> None:
+    replay.check_refused_message(VECTORS, case)
 
 
-def test_every_grant_case_is_named() -> None:
-    names = [case["name"] for case in VECTORS["grant_sequences"]]
-    assert len(names) == len(set(names))
-    assert set(names) == GRANT_CASES
-    assert {c["name"] for c in VECTORS["grant_sequences"] if "provisional" in c} == PROVISIONAL
-    assert {c["name"] for c in VECTORS["grant_sequences"] if "unstated" in c} == UNSTATED_HOLDS
+@pytest.mark.parametrize("case", VECTORS["consent_records"], ids=lambda case: case["name"])
+def test_each_consent_record_holds_or_is_refused_for_its_reason(case: dict) -> None:
+    replay.check_consent_record(VECTORS, case)
+
+
+# --- Sequences ------------------------------------------------------------------
+
+_BINDING = tuple(wire.AttemptBinding.model_fields)
+#: Refusals that answer a message naming a binding other than the attempt's own.
+_OTHER_BINDING = ("consent_mismatch", "delivery_mismatch", "attempt_not_found")
+
+
+def bindings_named(message: dict):
+    """The attempt bindings a message's bodies state as the attempt's own."""
+
+    response = message["response"]
+    if response is not None and json.loads(response["body"]).get("code") in _OTHER_BINDING:
+        return
+    for body in (message["request"]["body"], response["body"] if response else ""):
+        value = json.loads(body) if body else {}
+        if "permissions_digest" not in value:
+            continue
+        stated = {name: value[name] for name in _BINDING}
+        model = wire.AttemptBinding
+        if value.get("key_id"):
+            stated["key_id"], model = value["key_id"], wire.KeyBinding
+        yield model.model_validate_json(json.dumps(stated))
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    VECTORS["sequences"] + VECTORS["grant_sequences"],
+    ids=lambda sequence: sequence["name"],
+)
+def test_each_sequence_parses_verifies_and_keeps_one_binding(sequence: dict) -> None:
+    bindings: dict[str, list] = {}
+    keys: dict[str, str] = {}
+    requests: dict[str, tuple] = {}
+    instants = [step["at"] for step in sequence["steps"]]
+    assert instants == sorted(instants)
+    for step in sequence["steps"]:
+        message = step.get("message")
+        if message is None:
+            continue
+        replay.check_message(VECTORS, message)
+        headers = message["request"]["headers"]
+        asked = (message["request"]["body"], headers["Market-Request-Origin"])
+        assert requests.setdefault(headers["Market-Request-ID"], asked) == asked
+        for binding in bindings_named(message):
+            seen = bindings.setdefault(binding.attempt, [])
+            assert all(wire.same_attempt_binding(binding, other) for other in seen)
+            seen.append(binding)
+        # A mint answer and a key state name a key without a binding.
+        response = message["response"]
+        answer = json.loads(response["body"]) if response else {}
+        if answer.get("key_id") and answer.get("attempt"):
+            assert keys.setdefault(answer["attempt"], answer["key_id"]) == answer["key_id"]
+
+
+def test_an_exact_repeat_of_a_delivery_has_the_same_receipt() -> None:
+    (sequence,) = [s for s in VECTORS["sequences"] if s["name"] == "delivery_repeated_exactly"]
+    first, again = (step["message"] for step in sequence["steps"])
+    assert first == again
+
+
+@pytest.mark.parametrize("sequence", VECTORS["sequences"], ids=lambda case: case["name"])
+def test_each_after_state_follows_from_the_steps_before_it(sequence: dict) -> None:
+    models.check_sequence(sequence)
 
 
 @pytest.mark.parametrize("case", VECTORS["grant_sequences"], ids=lambda case: case["name"])
 def test_each_grant_case_follows_the_stated_order(case: dict) -> None:
-    account = Account(case["prior"])
-    assert case["prior"]["standing"] == account.standing(case["steps"][0]["at"])
-    last_attempt = None
-    for step in case["steps"]:
-        held, calls = set(account.holds) | ({"retained_key"} if account.retained_key else set()), account.paid_calls
-        if "event" in step:
-            account.event(step)
-            now_held = set(account.holds) | ({"retained_key"} if account.retained_key else set())
-            if held - now_held:
-                assert step["evidence"] in EVIDENCE[step["event"]], step["event"]
-        else:
-            message = step["message"]
-            body = json.loads(message["request"]["body"])
-            last_attempt = body["attempt"]
-            if message["operation"] == "grant" and body["connection"] == "sc_example":
-                # A grant states the window the account holds for its attempt.
-                assert body["window"]["ends_at"] == case["prior"]["window_ends_at"]
-            assert "after" in step, step["at"]
-            if message["operation"] == "grant":
-                answer = account.grant(step["at"], body)
-            else:
-                answer = account.key_state(body["attempt"])
-            assert answer == outcome(message), step["at"]
-            # No refusal has a paid call, nor does reading a key state.
-            if message["response"]["status"] != 200 and answer != "attempt_pending":
-                assert account.paid_calls == calls
-            assert set(account.holds) >= held - {"retained_key"}, "a message clears no hold"
-        if "after" in step:
-            actual = account.after(step["at"], last_attempt)
-            expected = step["after"]
-            unstated = AFTER - set(expected)
-            assert unstated <= ({"account_holds"} if "unstated" in case else set())
-            if "account_holds" in expected:
-                expected = {**expected, "account_holds": sorted(expected["account_holds"])}
-            assert {name: actual[name] for name in expected} == expected, step["at"]
+    models.check_grant_case(case)
+
+
+# --- The checks see an alteration -------------------------------------------------
+
+
+def named(kind: str, name: str) -> dict:
+    (found,) = [case for case in VECTORS[kind] if case["name"] == name]
+    return copy.deepcopy(found)
+
+
+@pytest.mark.parametrize(
+    ("index", "member", "altered"),
+    [(0, "attempt", "fenced"), (2, "standing", "active")],
+    ids=["a_message_step", "an_event_step"],
+)
+def test_an_altered_after_member_of_a_sequence_is_seen(index, member, altered) -> None:
+    sequence = named("sequences", "sealed_status_read_on_to_withdrawn")
+    sequence["steps"][index]["after"][member] = altered
+    with pytest.raises(AssertionError):
+        models.check_sequence(sequence)
+
+
+@pytest.mark.parametrize("index", [0, 2], ids=["a_message_step", "an_event_step"])
+def test_an_altered_or_missing_after_state_of_a_grant_case_is_seen(index: int) -> None:
+    case = named("grant_sequences", "another_connection_held_until_the_key_is_acknowledged")
+    case["steps"][index]["after"]["paid_calls"] += 1
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+    del case["steps"][index]["after"]
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+
+
+def test_a_hold_cleared_without_its_own_proof_is_seen() -> None:
+    case = named("grant_sequences", "held_then_cleared_then_minted")
+    case["steps"][1]["evidence"] = "verified_acknowledged"
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+
+
+def test_an_unsealed_prerequisite_cleared_by_anything_but_revocation_is_seen() -> None:
+    case = named("grant_sequences", "prerequisite_secret_not_held")
+    (cleared,) = [step for step in case["steps"] if step.get("event") == "hold_cleared"]
+    cleared["evidence"] = "issued_and_held"
+    with pytest.raises(AssertionError):
+        models.check_grant_case(case)
+
+
+def test_an_altered_path_is_seen() -> None:
+    message = copy.deepcopy(VECTORS["messages"]["grant"])
+    message["request"]["path"] = "/connections/sc_other/grant"
+    with pytest.raises(AssertionError):
+        replay.check_message(VECTORS, message)
+
+
+@pytest.mark.parametrize("record", ["signed_by_transfer_signer", "accepted_introductions"])
+def test_an_altered_embedded_record_is_seen(record: str) -> None:
+    message = copy.deepcopy(VECTORS["messages"]["consent_state"])
+    body = json.loads(message["response"]["body"])
+    body["record"] = named("consent_records", record)["compact"]
+    message["response"]["body"] = json.dumps(body)
+    with pytest.raises(wire.ConsentRecordRefused):
+        replay.check_embedded_record(VECTORS, message)
+
+
+def test_the_replay_judges_the_record_a_signed_answer_carries() -> None:
+    vectors = copy.deepcopy(VECTORS)
+    vectors["details"]["storefront"]["name"] = "Another rack"
+    with pytest.raises(wire.ConsentRecordRefused):
+        replay.check_message(vectors, vectors["messages"]["consent_state"])
+
+
+@pytest.mark.parametrize("kind", list(PINNED))
+def test_a_removed_vector_of_any_kind_is_seen(kind: str) -> None:
+    vectors = copy.deepcopy(VECTORS)
+    if kind == "messages":
+        del vectors[kind]["grant"]
+    else:
+        del vectors[kind][0]
+    with pytest.raises(AssertionError):
+        check_names(vectors)

@@ -134,36 +134,99 @@ def refusal_reason(vectors: dict, message: dict) -> str | None:
             return "answer_signer"
         assert answered.verified, answered.code
     if operation.request is None:
-        return None if body == b"" else "form"
+        return answer_reason(operation, response) if body == b"" else "form"
     form = parsed(operation.request, request["body"])
     if form is None:
         return "form"
     value = form.wire()
     if operation.resource in value:
         assert stated.resource == value[operation.resource]
-    return None
+    return answer_reason(operation, response)
+
+
+def answer_reason(operation, response: dict | None) -> str | None:
+    """``answer_form`` where a successful answer is outside every form it may take."""
+
+    if response is None or response["status"] != 200:
+        return None
+    if any(parsed(model, response["body"]) for model in operation.answers):
+        return None
+    return "answer_form"
+
+
+def check_path(message: dict) -> None:
+    """The request is made on its operation's path, naming its own resource."""
+
+    operation = OPERATIONS[message["operation"]]
+    request = message["request"]
+    resource = request["headers"]["Market-Resource"]
+    body = json.loads(request["body"]) if request["body"] else {}
+    # An operation on an attempt names its connection, where its path has one, in
+    # its body.
+    connection = body.get("connection", resource) if operation.resource == "attempt" else resource
+    expected = operation.path.replace("{attempt}", resource).replace("{connection}", connection)
+    assert request["path"] == expected, message["operation"]
+
+
+def details_by_connection(vectors: dict) -> dict[str, wire.ConsentDetails]:
+    """What each connection of the vectors asked consent for."""
+
+    requested = [vectors["details"]] + [
+        json.loads(message["request"]["body"])
+        for name, message in vectors["messages"].items()
+        if name.startswith("consent_request_")
+    ]
+    return {
+        value["connection"]: wire.ConsentDetails.model_validate_json(json.dumps(value))
+        for value in requested
+    }
+
+
+def check_embedded_record(vectors: dict, message: dict) -> None:
+    """A record inside an answer is the one for that connection, its details and its
+    standing record."""
+
+    response = message["response"]
+    body = json.loads(response["body"]) if response else {}
+    if response is None or response["status"] != 200 or not body.get("record"):
+        return
+    record = wire.verify_consent_record(
+        body["record"],
+        consent_signer=identity(vectors, "consent_signer"),
+        audience=identity(vectors, "connection_service"),
+        details=details_by_connection(vectors)[body["connection"]],
+    )
+    assert record.standing_record == body["standing"]["id"]
+    assert record.valid_until == body["approval"]["valid_until"]
 
 
 def check_message(vectors: dict, message: dict) -> None:
     assert refusal_reason(vectors, message) is None, message["operation"]
+    check_path(message)
     if message["response"] is not None:
         check_answer(message)
+        check_embedded_record(vectors, message)
 
 
 def check_refused_message(vectors: dict, case: dict) -> None:
     assert refusal_reason(vectors, case) == case["refused"], case["name"]
+    if case["response"] is not None:
+        check_embedded_record(vectors, case)
     if case["refused"] == "form":
         check_answer(case)
         assert json.loads(case["response"]["body"]) == {"code": "malformed_request"}
 
 
 def check_consent_record(vectors: dict, case: dict) -> None:
+    details = details_of(vectors)
+    if "details" in case:
+        details = wire.ConsentDetails.model_validate_json(json.dumps(case["details"]))
     try:
         wire.verify_consent_record(
             case["compact"],
             consent_signer=identity(vectors, "consent_signer"),
             audience=identity(vectors, "connection_service"),
-            details=details_of(vectors),
+            details=details,
         )
     except wire.ConsentRecordRefused as error:
         assert case["refused"] is not None, case["name"]

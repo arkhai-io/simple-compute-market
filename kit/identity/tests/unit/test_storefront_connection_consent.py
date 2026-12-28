@@ -199,7 +199,7 @@ FORMS = {
     wire.StateRead: {
         "connection": "sc_example",
         "approval": {
-            "state": "approved", "expires_at": "2030-01-01T10:08:00Z",
+            "state": "expired", "expires_at": "2030-01-01T10:08:00Z",
             "valid_until": "2030-01-01T10:09:30Z",
         },
         "standing": {"id": "sr_example", "state": "ended", "cause": "failed"},
@@ -490,6 +490,32 @@ def test_one_code_proves_nothing_of_a_delivery_and_something_of_a_consent_reques
 )
 def test_a_refusal_an_operation_does_not_list_proves_nothing(operation: str, code: str) -> None:
     assert OPERATIONS[operation].proves_nothing(code)
+
+
+def state_read(state: str, read_at: str) -> dict:
+    value = changed(FORMS[wire.StateRead], ("approval", "state"), state)
+    return {**value, "read_at": read_at}
+
+
+@pytest.mark.parametrize(
+    ("state", "read_at"),
+    [("approved", "2030-01-01T10:09:29Z"), ("expired", "2030-01-01T10:09:30Z")],
+)
+def test_a_given_approval_reads_approved_before_its_end_and_expired_from_it(
+    state: str, read_at: str
+) -> None:
+    assert parse(wire.StateRead, state_read(state, read_at)).approval.state == state
+
+
+@pytest.mark.parametrize(
+    ("state", "read_at"),
+    [("approved", "2030-01-01T10:09:30Z"), ("expired", "2030-01-01T10:09:29Z")],
+)
+def test_an_approval_state_contradicting_its_own_instants_is_refused(
+    state: str, read_at: str
+) -> None:
+    with pytest.raises(ValidationError):
+        parse(wire.StateRead, state_read(state, read_at))
 
 
 def test_the_readiness_relay_keeps_the_answer_byte_for_byte() -> None:
