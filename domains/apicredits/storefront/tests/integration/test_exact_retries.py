@@ -5,9 +5,8 @@ dispatched again; a re-run route's runs again, and each re-run mutation is
 proven by the double-dispatch harness: the request, a later write to the same
 resource, then the request's exact retry, which changes nothing and answers as
 the route answers now. Settlement runs through the payment-settlement harness's
-real routes and SQLite persistence; publishing and closing through the composed
-application and its lifespan; the time-set through the composed application
-under injected time.
+real routes and SQLite persistence; publishing through the composed application
+and its lifespan; closing and the time-set through it under injected time.
 """
 
 from __future__ import annotations
@@ -165,12 +164,19 @@ def _refund_case(h) -> DoubleDispatchCase:
     )
 
 
-def _close_case(seller, listing_id: str, admin) -> DoubleDispatchCase:
+def _close_case(seller, listing_id: str, admin, source) -> DoubleDispatchCase:
     close = lambda: seller.close_listing(listing_id, request_id="close-1")  # noqa: E731
+
+    async def pause_and_let_a_second_pass() -> None:
+        # The store's times are whole seconds: a retry in the pause's own second
+        # would hide a close that stamps the row again.
+        await admin.pause_listing(listing_id)
+        source.set(T + 1)
+
     return DoubleDispatchCase(
         operation="close_listing",
         request=close,
-        later_write=lambda: admin.pause_listing(listing_id),
+        later_write=pause_and_let_a_second_pass,
         exact_retry=close,
         current_answer=lambda: seller.close_listing(listing_id),
     )
@@ -194,11 +200,12 @@ async def test_a_settlement_routes_exact_retry_after_a_later_write_changes_nothi
     await run_double_dispatch(case(h), snapshot=_snapshot(h.db.db_path))
 
 
-async def test_a_close_retried_after_a_later_write_changes_nothing(storefront):
-    async with _composed() as (seller, admin):
+async def test_a_close_retried_after_a_later_write_changes_nothing(storefront, installed_source):
+    source = InjectedTime(start=T)
+    async with _composed(source=source) as (seller, admin):
         created = await ApiCreditListingClient(seller).publish_from_quota(_supplied_escrows())
         await run_double_dispatch(
-            _close_case(seller, created.listing_id, admin),
+            _close_case(seller, created.listing_id, admin, source),
             snapshot=_snapshot(storefront_config.settings.get("db_path")),
         )
 
@@ -213,7 +220,7 @@ async def test_a_time_set_retried_after_a_later_set_changes_nothing(storefront, 
 
 def test_every_rerun_mutation_has_a_double_dispatch_case():
     cases = [
-        _settle_case(None), _refund_case(None), _close_case(None, "listing", None), _time_case(None),
+        _settle_case(None), _refund_case(None), _close_case(None, "listing", None, None), _time_case(None),
     ]
     rerun_mutations = {
         operation
