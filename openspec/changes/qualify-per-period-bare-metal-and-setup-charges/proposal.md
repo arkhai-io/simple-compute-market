@@ -228,7 +228,9 @@ The paths this change creates:
 
 - `helm/charts/bare-metal-storefront/examples/payments-values.yaml`
 - `e2e-tests/tests/e2e/roles/scenarios/bare_metal/live/`
-- `openspec/specs/deal-lifecycle/contracts.md`
+- `contracts.md`, a guidance file in `openspec/specs/deal-lifecycle/`
+- `domains/bare_metal/storefront/tests/test_check_mediation_cli.py`
+- `domains/apicredits/storefront/tests/unit/test_cli_check_mediation.py`
 - `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`
 
 ## Permanent documentation impact
@@ -309,7 +311,7 @@ The paths this change creates:
   upgraded.
 - D21: `openspec/specs/deal-lifecycle/spec.md`, through this change's delta;
   `openspec/changes/README.md`, the unowned row for a buyer's filing command.
-- D22: `openspec/specs/deal-lifecycle/contracts.md`, the guidance file declaring the
+- D22: a new guidance file in `openspec/specs/deal-lifecycle/`, `contracts.md`, declaring the
   exception, which lands with the refresh; `kit/arkhai-mediation/schema/SOURCE.md`.
 - D23: `openspec/specs/test-compatibility/spec.md`, through this change's delta;
   `openspec/specs/test-compatibility/architecture.md`; `docs/development/TESTING.md`;

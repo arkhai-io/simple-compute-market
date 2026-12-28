@@ -1002,8 +1002,16 @@ Rejected:
 ### D22 — The republished contract is taken in place, the adjudication terms staying version 1
 
 `kit/arkhai-mediation` vendors the authority's republished `arkhai.mediation.v1` schema and
-vectors, by the digests its `schema/SOURCE.md` records, and its models are regenerated from
-them. The option's `adjudication` stays `"version": 1`, the only value the contract admits.
+vectors, by the digests its `contract_data/publication.json` records, as its
+`schema/SOURCE.md` says, and its models are regenerated from them. The publication this
+change takes is identified by its SHA-256 digests:
+
+| File | SHA-256 |
+|---|---|
+| `mediation.schema.json` | `13a8fdb2341543d1c26c31cfbf204fe779d38ed082170c516c2aecba8b4e287c` |
+| `mediation.vectors.json` | `3ac836e682b5610d9e29dcb7b388483ff96a66f6a6bc68712debed219bea8260` |
+
+The option's `adjudication` stays `"version": 1`, the only value the contract admits.
 
 That is an exception to `docs/guidance/engineering/versioning.md`, "A versioned contract is
 never changed in place", and is declared as one, with its reason, in a guidance file beside

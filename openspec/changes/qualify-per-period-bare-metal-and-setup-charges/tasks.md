@@ -7,9 +7,11 @@ A chart's version changes when a file its package stores changes, and the umbrel
 dependency entry names its subchart's version
 ([`package-versions.md`](../../../docs/guidance/repository/package-versions.md)).
 
-Sections 1 to 8 are the local work. Sections 9 and 10 follow the coordinator's live run,
-which runs the modules sections 3 to 7 write at the minimum commits section 8 records
-(D2, D16).
+Sections 1 to 8 are the per-period and setup-charge work. Sections 8a to 8j take up the
+dispute authority's rule systems, 8a to 8f in the product and 8g to 8j in the doubles, the
+lanes and the live modules; they start from a tree holding `dev`'s merge. Sections 9 and 10
+follow the coordinator's live run, which runs the modules of sections 3 to 7 and 8i at the
+minimum commits section 8j records (D2, D16).
 
 ## 1. The bare-metal chart's payments example
 
@@ -972,6 +974,8 @@ requirements".
   triage, before the coordinator's run (9.2). The earlier change's modules
   (`test_term_end.py`, `test_seller_filing.py`, `test_earlier_evidence.py`) run stages
   sections 4–6 changed; D2 owes them no row.
+  Correction: the commits recorded here are superseded by section 8j, and D5 now gives
+  `test_seller_filing.py` and `test_earlier_evidence.py` rows of their own.
 - [x] 8.2 Verify the section: `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; the
   section records the requirements the coordinator's run reads.
@@ -1026,7 +1030,380 @@ requirements".
   change's start, now 0.33.0. End-to-end: none ran; the fix commit's validation
   gathers the lanes and Helm, which validation 26 left missing.
 
+## 8a. The republished dispute contract
+
+Delivers the authority's republished `arkhai.mediation.v1` in the mediation kit, and the
+exception its in-place republication needs, declared where the capability's guidance is.
+Implements D22 and the adjudicator basis of "Mechanical claims require payee agreement and
+guards" (`deal-lifecycle`, modified). Starts from a tree that holds `dev`'s merge (D16):
+without it the section does not start. Touches `kit/arkhai-mediation` (its
+`contract_data/`, generated `models.py`, `schema/SOURCE.md`, `README.md`, fixtures and
+tests), a new `contracts.md` in `openspec/specs/deal-lifecycle/`, and the two readers of the retired
+description field in `e2e-tests` (`tests/e2e/roles/helpers/live_stages.py` and its unit
+tests).
+
+- [ ] 8a.1 Vendor the republished schema and vectors, the owner or the orchestrator supplying
+  the two files, at the digests D22 gives; record those digests in `publication.json`, and
+  regenerate `models.py` with `make -C kit/arkhai-mediation generate-models` (D22). The
+  files are the authority's published bytes, unedited: without them, or where a digest
+  differs, the section stops, and no schema is written by hand. `schema/SOURCE.md` loses its
+  line on setup-bearing presets, which D11 retires. Verify: `make -C kit/arkhai-mediation
+  check-contract check-generated`; every vector passes through the kit's models and client.
+- [ ] 8a.2 Move the kit's own code, fixtures, tests and README off `automatic_rulings`: the
+  description is read through `default_rule_system` and `rule_systems`, a `mechanical`
+  link's `rules` holding what the field stated, and a ruled entry of basis `adjudicator`
+  reads with its adjudicator's id and key (D22, D17). Add the one reader the later sections
+  use: given a description and a name or none, the rule system a case takes, and its chain's
+  links. Verify, library integration: `tests/integration/test_describe.py`,
+  `test_ruling_traces.py` and `test_case_read.py`, a ruled entry by an adjudicator among
+  them; unit: `tests/unit/test_advertisement.py`, a name held, a name not held and no name.
+- [ ] 8a.3 Write `contracts.md` in `openspec/specs/deal-lifecycle/`: a guidance file, with `tags`
+  frontmatter from the declared vocabularies and an exceptions table whose one row overrides
+  [`versioning.md`, "A versioned contract is never changed in place"](../../../docs/guidance/engineering/versioning.md)
+  for `arkhai.mediation.v1`, with D22's reason and what ends it, a version 2 once a party
+  outside this release runs against the interface. It describes the current state and names
+  no change. Verify: `make check-guidance`, and `make check-doc-citations
+  CHANGE=qualify-per-period-bare-metal-and-setup-charges`.
+- [ ] 8a.4 Keep the harness reading the new description: `revision_requirement_unmet` in
+  `live_stages.py`, and the description in `tests/unit/test_live_verification.py` and
+  `test_mediation_helper.py`, take the mechanical rules' `revisions` from the authority's
+  default rule system through 8a.2's reader (D22). Section 8i moves it to the rule system
+  the buyer's registry recommends. Verify, unit: revisions held, a chain without them, and a
+  description the contract refuses.
+- [ ] 8a.5 Verify the section: `make -C kit/arkhai-mediation test` (unit and library
+  integration), `make test-mediation-lane-double` and `make test-lane-double-controls`,
+  whose models are the kit's, `make test-e2e-unit` (unit), and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`, `e2e_vm_payment_deal`
+  and the `e2e_vm_dispute_*` scenarios file and read under the contract.
+
+## 8b. The rule system term and the dispute entry's keys
+
+Delivers the option's optional `rule_system`, the `[[Dispute]]` entry's three optional keys,
+and a registry's recommendation carrying them. Implements D17's term, D18's entry and
+recommendation, and D19's check of form; "An option may name its authority's rule system"
+(`deal-lifecycle`, added), "Dispute authorities are configured as preferences"
+(`settlement-configuration`, modified) and "A registry may recommend dispute authorities"
+(`registry-discovery`, modified). Touches `kit/deal-lifecycle` (`terms.py`,
+`configuration.py`, `examples/dispute_configuration.py`), `core/registry`
+(`registry_descriptor.py`, `README.md`), and `helm/charts/registry/tests`. Precedes every
+section below, whose code composes these models.
+
+- [ ] 8b.1 Give `Adjudication` an optional `rule_system` held to the contract's pattern, an
+  explicit null refused, and have `encode_terms` omit the key where none is named while
+  `case_hold_max_seconds` keeps its null (D17). Verify, unit, in
+  `kit/deal-lifecycle/tests/unit/test_terms.py`: a named term round-trips; terms naming none
+  encode to the bytes they encode to before this section, held as a literal; null and a
+  malformed name are refused.
+- [ ] 8b.2 Give `DisputeEntry` optional `rule_system`, `dispute_window_seconds` and
+  `case_hold_max_seconds`: the name held to the same pattern in every role's configuration,
+  and a case hold with no window refused (D18, D19). A local entry still wins whole over a
+  recommendation of its authority. Verify, unit, beside the entry's present tests: each key
+  read, a malformed name refused naming the entry and the key, a case hold alone refused, and
+  a local entry stating no rule system leaving none though the recommendation names one.
+- [ ] 8b.3 Have the registry's descriptor serve only the optional keys its entry states, no
+  key as null, so a recommendation stating none keeps its present signed bytes (D18). Verify,
+  unit: `core/registry/tests/unit/test_registry_descriptor.py`; application integration
+  through the typed registry client: `tests/integration/test_registry_descriptor.py`, a
+  recommendation stating the three keys and one stating none; static configuration:
+  `helm/charts/registry/tests/test_render.py`, the keys passing from values to the rendered
+  environment.
+- [ ] 8b.4 Verify the section: `make -C kit/deal-lifecycle test` (unit), `make test-registry`
+  (unit and application integration), `make test-deployment-packaging` (chart renders), and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: none names a rule system until section 8g; every payment scenario reads the
+  registries' recommendation unchanged.
+
+## 8c. Offers take their dispute facts from the authority's entry
+
+Delivers publication of options carrying the entry's rule system, and the window and case
+hold from the clause or the entry, in all three storefronts. Implements D17 and D18; "An
+option may name its authority's rule system" (`deal-lifecycle`, added), "An option's dispute
+window comes from its clause or its authority's entry" and "Registries whose recommendations
+for one authority differ are reported" (`settlement-configuration`, both added). Touches
+`kit/arkhai-payments` (`settlement_config.py`, `presets.py`, `README.md`),
+`kit/settlement-runtime` (`rate_publication.py`), `kit/storefront`
+(`dispute_configuration.py`), and the three storefronts' integration tests. Rests on 8b.
+
+- [ ] 8c.1 Make a payments clause's `dispute_window_seconds` optional, an explicit null
+  meaning unstated as a stored clause may hold it, and refuse a clause stating a case hold
+  and no window (D18). Resolve the pair in one function of `kit/arkhai-payments` that the
+  once option's builder and `PaymentsRatePresetHelper` both call: the clause's own pair
+  where it states a window, else the entry's whole pair, else a refusal naming both places.
+  The minimum and delivery-deadline checks run on the resolved pair. Verify, unit, in
+  `kit/arkhai-payments/tests/test_settlement_config.py` and `test_presets.py`, each case on
+  the once and the recurring path: the clause's window beside an entry's case hold giving an
+  unbounded hold; the entry's pair; neither; a case hold alone; an entry's window too short
+  for the clause's delivery deadline.
+- [ ] 8c.2 Have both paths write the entry's `rule_system` into the option's adjudication
+  terms, and omit it where the entry states none (D17). Verify, unit: the name in the
+  published terms and in the option's identity on both paths; an option naming none keeping
+  its present option id, held as a literal, for a once and a recurring clause;
+  `kit/settlement-runtime/tests/unit/test_rate_publication.py`.
+- [ ] 8c.3 Have `RegistryDisputePolicy` warn, naming the authority and the registries, where
+  registries' resolved entries for one authority differ, so that it is offered through none;
+  a local entry for it settles the difference and nothing is warned (D18). A registry whose
+  read failed recommends nothing and is reported as unread, as now, not as differing.
+  Verify, unit: `kit/storefront/tests/unit/test_dispute_configuration.py`, each of those, two
+  equal recommendations, and an authority only one registry recommends.
+- [ ] 8c.4 Prove publication in the running storefronts, application integration through each
+  storefront's typed client: in each of the three `test_registry_dispute_authorities.py`, a
+  recommended entry's rule system and window on the listing of a clause stating no window;
+  in the VM storefront's `test_publication_loop.py`, a stored clause stating its own window
+  keeping it, and a clause with no window under an entry with none refused as publication
+  refuses an option today, naming both places; and, in the VM storefront, a deal accepted
+  under one name keeping it in its Agreement after the seller's entry names another, the
+  storefront servicing it by its Agreement alone (D17, D18).
+- [ ] 8c.5 Verify the section: `make -C kit/arkhai-payments test`, `make -C
+  kit/settlement-runtime test` and `make -C kit/storefront test` (unit and library
+  integration), the three storefronts' suites through `make test-domains` (application
+  integration), `make test-deployment-packaging`, whose renders hold both payments examples
+  publishing as they did, and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: `e2e_vm_recurring_purchase`, `e2e_bare_metal_recurring_purchase`,
+  `e2e_vm_payment_purchase` and `e2e_credits_payment_deal` publish and buy through these
+  paths, their clauses stating their own windows; section 8g gives them a rule system.
+
+## 8d. The buyers' match and display of a rule system
+
+Delivers a buyer that holds an option to the rule system its entry states and always shows
+the one an option names. Implements D20; "A buyer accepts an authority only on an exact
+identity match" (`deal-lifecycle`, modified) and "Buyers approve explicit compute price and
+end terms" (`buyer-orchestration`, modified). Touches `kit/deal-lifecycle` (`terms.py`,
+`selection.py`), `kit/arkhai-payments` (`settlement_config.py`, `presets.py`),
+`kit/settlement-runtime` (`buyer_terms.py`), and the VM, bare-metal and API-credits buyers.
+Rests on 8b.
+
+- [ ] 8d.1 Check the rule system where the authority is matched, for a buyer alone: an entry
+  stating one admits only an option naming the same, the refusal naming both and none as the
+  authority's default; an entry stating none admits any (D20). The check never runs for a
+  seller, whose accepted deal keeps the name its Agreement holds whatever its entry says now
+  (D17). A buyer reads nothing from its entry's window and case hold, and enforces the
+  advertised minimums as before. Verify, unit: D20's table in
+  `kit/deal-lifecycle/tests/unit/test_terms.py`, and in `test_selection.py` a refused option
+  passed over for an admitted one.
+- [ ] 8d.2 Run it on both occasions in every buyer: when an option is selected and on the
+  terms about to be approved, for a local entry and for one accepted from a registry (D20).
+  Verify, unit: `kit/arkhai-payments/tests/test_buyer_term_context.py`;
+  `domains/vms/buyer/tests/test_recurring_option_selection.py`,
+  `domains/bare_metal/buyer/tests/test_recurring_options.py`, and the API-credits buyer's
+  `tests/test_settlement_composition.py`, each refusing at selection and at approval.
+- [ ] 8d.3 Add the "Rule system" row to the approval display of all three buyers: the name,
+  or "none named; the authority's default applies" (D20). Verify, unit:
+  `kit/settlement-runtime/tests/unit/test_buyer_terms.py`, both forms, and one case in each
+  buyer's suite over the display it prints.
+- [ ] 8d.4 Verify the section: `make -C kit/deal-lifecycle test`, `make -C
+  kit/arkhai-payments test` and `make -C kit/settlement-runtime test` (unit), the buyers'
+  suites through `make test-domains` (unit), one application-integration case in
+  `domains/vms/storefront/tests/integration/test_watchdog_buy.py` or beside it, the buyer
+  buying from the running storefront an option naming the rule system its entry states, and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: the purchases section 8c names, whose buyers take the recommended rule system
+  from section 8g on.
+
+## 8e. `check-mediation` checks the rule system, in three storefronts
+
+Delivers the rule-system and registry steps of the mediation check and the command in the
+bare-metal and API-credits storefronts. Implements D19; "A storefront checks its mediation
+configuration from its own container" (`deployment-state`, modified). Touches
+`kit/arkhai-mediation` (`access_check.py`, `README.md`), `kit/storefront`
+(`dispute_configuration.py`), the three storefronts' `cli.py`, and the comment of
+`helm/charts/storefront/templates/tests/mediation-check-test.yaml`, whose pod runs the
+command unchanged. Rests on 8a's reader and 8b's entry.
+
+- [ ] 8e.1 Extend the kit's one check: after the authenticated read, read the public
+  description and compare it with the rule system the storefront's options under the
+  authority name, failing at `rule_system` with the name and the default its cases would
+  take, or passing with the rule system a case takes and whether it holds the mechanical
+  rules (D19). The kit takes what the storefront offers from its caller, as it takes its
+  credentials: the entry, that the authority is not offered, or the registry that could not
+  be read, which fails at `registry`; `kit/arkhai-mediation` imports no storefront kit.
+  Verify, unit: `tests/unit/test_access_check.py`, each scenario of the requirement and that
+  no outcome carries the token; library integration: `tests/integration/test_access_check_tls.py`.
+- [ ] 8e.2 Give `kit/storefront` the caller's side once, for the three storefronts: the entry
+  `RegistryDisputePolicy` resolves for an authority as the running storefront resolves it,
+  no registry read where a local entry settles it, a registry unread where one it needs
+  failed, and not offered where none names the authority or registries differ over it (D18,
+  D19). Verify, unit: `kit/storefront/tests/unit/test_dispute_configuration.py`.
+- [ ] 8e.3 Wire the command in the VM, bare-metal and API-credits storefronts, each a thin
+  command reading its registries through the client factory its publication uses, its help
+  naming the new steps and what it contacts (D19). Verify, unit, through each command
+  module's factories: `domains/vms/storefront/tests/unit/cli/test_check_mediation.py` and
+  its twins `domains/bare_metal/storefront/tests/test_check_mediation_cli.py` and
+  `domains/apicredits/storefront/tests/unit/test_cli_check_mediation.py`, a success, each
+  new step's failure and exit code; static configuration: the VM chart's render test, the
+  check pod carrying the identity credential and registry settings the registry read needs.
+- [ ] 8e.4 Verify the section: `make -C kit/arkhai-mediation test`, `make -C kit/storefront
+  test`, the storefronts' suites through `make test-domains`, `make
+  test-deployment-packaging`, and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: no pipeline scenario runs the command. The local Helm release's
+  mediation-check pod does, against the double, which serves a description from section 8g.
+
+## 8f. One packaging of an evidence item
+
+Delivers one function packaging an evidence item, and an append naming the party that
+produced it. Implements D21's kit half; "An evidence item names the party that produced it"
+(`deal-lifecycle`, added). Touches `kit/arkhai-mediation` (`adapter.py`, `README.md`),
+`kit/deal-lifecycle` (`adapters.py`), `kit/deal-servicing` (`watch.py`) and
+`kit/deal-lifecycle-buyer` (`lifecycle.py`, `examples/first_use.py`).
+
+- [ ] 8f.1 Add the function to `kit/arkhai-mediation`: an envelope from a kind, a producer
+  identity, an instant and exact bytes, its hash over those bytes (D21). Verify, unit: the
+  envelope of a market evidence item equal to the one `build_append` makes today, and one of
+  kind `arkhai.payments.signed-snapshot.v1` over given bytes.
+- [ ] 8f.2 Have `build_append`, and the protocol declaring it, take the producer from the
+  caller and package through 8f.1; `build_answer` and the seller's watch pass the
+  Agreement's seller, and the buyer's lifecycle the Agreement's buyer, refusing before
+  anything is sent where the deal names none (D21). Verify, library integration:
+  `kit/arkhai-mediation/tests/integration/test_adapter.py` and `test_semantic_filing.py`,
+  `kit/deal-servicing/tests/integration/test_watch_and_seller.py`, and the buyer lifecycle
+  kit's integration suite, a buyer's append naming the buyer, which fails before the fix
+  (`change-workflow run test-before`).
+- [ ] 8f.3 Verify the section: `make -C kit/<kit> test` for the four kits (unit and library
+  integration), the storefronts' and buyers' suites through `make test-domains`, and
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, whose contested rows
+  hold the storefront's appended contest to its seller.
+
+## 8g. The double's adjudicator and description, and the lanes' rule system
+
+Delivers a mediation double that rules as an adjudicator and serves its rule systems, and
+lanes whose every hosted deal names one. Implements D23's double and lanes; "Lanes run a
+mediation double that answers from programmed rules" (`test-compatibility`, modified).
+Touches `tools/mediation-lane-double` (`app.py`, `service.py`, `authority.py`, `settings.py`,
+`fixtures/authority.toml`, `README.md`), `tools/lane-double-controls` (`models.py`),
+`dev-env/registry/config-payments-lane.env` and `helm/local-values.yaml`.
+
+- [ ] 8g.1 Let a programmed ruling state basis `adjudicator` with the adjudicator's id and
+  key, recorded on the ruled entry; refuse at install one lacking either, and one of another
+  basis stating them (D23). Verify, unit: `tools/lane-double-controls/tests/unit/test_models.py`;
+  application integration through the typed controls and the mediation client:
+  `tools/mediation-lane-double/tests/integration/test_rulings.py` and `test_controls.py`.
+- [ ] 8g.2 State the double's rule systems and default in `fixtures/authority.toml` and serve
+  the public description at its root from its configuration: a default whose chain is empty,
+  as the packaged one's is, and a named one whose chain holds the mechanical rules with
+  revisions, then `contested-payer-end`, taking `delivery_end` and `effects` (D23). The
+  double still rules only what a scenario programs, and its README says the chains describe
+  and rule nothing. Verify, application integration: the kit's client describing the double,
+  the vendored schema admitting it; `check_mediation_access` passing against it for the named
+  rule system and failing at `rule_system` for one it does not hold.
+- [ ] 8g.3 Name that rule system in the recommendation every lane's registries and the local
+  Helm release's registry serve (D23). Verify, static configuration: the recommendation held
+  equal to the fixture, the name among its rule systems, by
+  `tools/mediation-lane-double/tests/unit/test_lane_profile.py`,
+  `scripts/tests/test_committed_stack_values.py` and
+  `scripts/tests/test_change_build_and_helm_targets.py`.
+- [ ] 8g.4 Verify the section: `make test-lane-double-controls` and `make
+  test-mediation-lane-double` (unit and application integration), `make
+  test-deployment-packaging`, and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: every scenario settling through `arkhai.payments.v1` carries the term from
+  registry to Agreement — the VM and bare-metal purchase, servicing, watchdog and dispute
+  scenarios, `e2e_vm_payment_deal`, `e2e_bare_metal_payment_deal` and
+  `e2e_credits_payment_deal`; the Helm release's mediation-check pod reads the double's
+  description.
+
+## 8h. Who ruled, and the stop's snapshot, in the shared assertions and lane rows
+
+Delivers ruling assertions that state who ruled, and the contested evidence row filing the
+payments-signed snapshot of the buyer's own stop. Implements D6's basis, D21's harness half
+and D23's "Who ruled"; the lane half of "Rate deals and dispute filings are verified live
+against a prepared topology" (`test-compatibility`, modified). Touches, in `e2e-tests`,
+`tests/e2e/roles/helpers/producer_assertions.py`, `rate_dispute_stages.py`, `mediation.py`
+and `recurring_purchase_stages.py`, their unit tests, and `README.md`, "Rate-deal disputes".
+Rests on 8f and 8g.
+
+- [ ] 8h.1 Have `assert_contested_case_ruled` and `assert_payer_stopped_case_ruled` take the
+  expected basis from their caller, with the adjudicator's id where it is `adjudicator`, and
+  compare both with the ruled entry (D23). Verify, unit:
+  `tests/unit/test_producer_dispute_assertions.py`, each assertion failing on the other
+  basis and on another adjudicator's id.
+- [ ] 8h.2 Program the contested case's and the contested evidence's lane rulings as
+  `contested-payer-end`'s, in both compute domains, their effects in D6's order; the rows
+  modelling a person's decision, the seller that never files among them, keep `operator`
+  (D6, D23). The stages' names and prose say who rules. Verify, unit:
+  `tests/unit/test_dispute_coverage.py` and the assertions' cases.
+- [ ] 8h.3 Attach the stop's signed snapshot to the buyer's filing in the contested evidence
+  stages: read as the payments client verified it, its bytes the JCS of the whole signed
+  object, its producer the payments service's identity and its time `observedAt`, packaged
+  by 8f.1's function, as the watchdog's observation now is; the harness's own
+  `market_evidence` is deleted (D21). Have `assert_contested_evidence` expect both items on
+  the buyer's entry and claim nothing of the snapshot but that it was filed. Verify, unit:
+  `tests/unit/test_mediation_helper.py`, the packaged bytes parsing back to a signed snapshot
+  that `verify_snapshot` accepts; `test_producer_dispute_assertions.py`, a missing and an
+  altered snapshot failing.
+- [ ] 8h.4 Verify the section: `make test-e2e-unit` (unit) and `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, the contested case,
+  the contested evidence and the seller that never files in each.
+
+## 8i. The live modules establish their rule system
+
+Delivers live modules that buy only once the authority is shown to hold the rule system
+their case needs, and that hold their deal to it. Implements D2's topology, D5, D6 and D23's
+"The live modules' prerequisites"; the live half of "Rate deals and dispute filings are
+verified live against a prepared topology" (`test-compatibility`, modified). Touches, in
+`e2e-tests`, `tests/e2e/roles/helpers/live_stages.py`, the eight modules under
+`tests/e2e/roles/scenarios/vms/live/` that file, `tests/unit/test_live_verification.py`,
+`pyproject.toml`'s marker descriptions and `README.md`, "Live verification". Rests on 8a, 8b
+and 8h.
+
+- [ ] 8i.1 Before its holds and anything it buys, have each module that files read the rule
+  system the buyer's registry recommends for the run's authority and the authority's
+  description, and skip as blocked, naming what is missing, unless the authority holds that
+  rule system with what D23's table gives the module: `test_seller_filing.py`,
+  `test_undelivered.py` and `test_setup_alone_held.py`, the mechanical rules;
+  `test_earlier_evidence.py` and `test_site_end_unheard.py`, those with revisions;
+  `test_buyer_contested_case.py` and `test_contested_evidence.py`, `contested-payer-end`;
+  `test_paid_out_case.py`, the rule system held and nothing of its chain, beside its short
+  filing window (D23). A registry recommending no rule system is such a requirement unmet.
+  It replaces 8a.4's reading of the default. Verify, unit: `test_live_verification.py`, each
+  requirement met, unmet, and the recommendation naming a rule system the authority lacks.
+- [ ] 8i.2 Once the deal is bought, have each of those modules assert, beside its authority
+  check, that the Agreement names that rule system; a deal naming another or none fails the
+  observations that rest on it rather than leaving them unproven (D23). Verify, unit: the
+  same file, each case.
+- [ ] 8i.3 Have the two contested modules' ruling stages expect basis `adjudicator` and
+  `contested-payer-end`, name what they wait for as the adjudicator's ruling in their stages,
+  logged observations and unproven reasons, and file through 8h.3's stages (D6, D21). A case
+  ruled with another basis, or by another adjudicator, fails. Verify, unit: the same file,
+  the outcomes with no ruling, an adjudicator's and an operator's.
+- [ ] 8i.4 Rewrite the requirements in `README.md`, "Live verification", per compute domain:
+  the rule system the registry recommends and the authority holds, its chain and accepted
+  dispute types, the two rulings of `contested-payer-end` in D6's order and that it exists
+  only in the authority's test and mock modes, and the attached snapshot; retire the ruling
+  policy and `automatic_rulings`. The marker descriptions in `pyproject.toml` follow (D2, D6,
+  D23). Verify: `make check-doc-citations
+  CHANGE=qualify-per-period-bare-metal-and-setup-charges`, and `git grep` finding
+  `automatic_rulings` only in archived changes, `docs/attachments/`, this change's own
+  documents and `openspec/specs/deal-lifecycle/architecture.md`, which 11.9 rewrites.
+- [ ] 8i.5 Verify the section: `make test-e2e-unit` (unit), each live module collected and
+  skipping as blocked where the run names no live target, and `change-workflow run
+  pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
+  End-to-end: none in a lane; `e2e_vm_live_dispute` and `e2e_vm_live_rate_servicing` are the
+  coordinator's (section 9), and their lane twins `e2e_vm_rate_dispute` and
+  `e2e_vm_rate_servicing` run the shared stages.
+
+## 8j. The minimum commits recorded
+
+Records the commit the coordinator runs from. Implements D2's minimum commits, superseding
+8.1's. Touches `design.md`, "Evidence requirements".
+
+- [ ] 8j.1 Give every row of the evidence requirements table but D7's the commit of section
+  8i, the first that holds every module, the shared stages they run and the product code they
+  exercise in the form the table needs, and correct a row's observation name where 8i changed
+  what its module logs (D2). A later commit changing any of those, a triage fix among them,
+  moves every row, and that commit or the next records it. Verify: the commit is an ancestor
+  of `HEAD` and holds each module's path, and `git diff <commit> HEAD` touches no product or
+  harness code.
+- [ ] 8j.2 Verify the section: `change-workflow run pre-commit
+  qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; the section
+  records the requirements the coordinator's run reads.
+
 ## 9. The coordinator's live evidence
+
+Replanned against the reviewed design for rule systems (D5–D7, D17–D23).
 
 Records D2's evidence, D6's ruling and D7's mechanical-remedy evidence. Implements D2,
 D6, D7 and D9, and the live half of `test-compatibility`'s modified "Rate deals and
@@ -1039,17 +1416,20 @@ coordinator writes, and the design's evidence requirements table.
   and writes `live-verification.md` in
   `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`:
   a sanitized summary naming no host, project or path, the commit it ran, and each
-  observation made, failed or unproven naming the requirement; and its evidence that
-  the authority production options name rules a seller's filing without a person (D2,
-  D7). This section's session runs no live scenario: it takes the evidence in good
+  observation made, failed or unproven naming the requirement, a ruling's basis and
+  adjudicator with it; and its evidence that the rule system production's options take,
+  the one they name or the authority's default while they name none, holds the mechanical
+  rules (D2, D6, D7). This section's session runs no live scenario: it takes the evidence in good
   faith, confirms it is present, public-safe and names each observation's outcome, and
   commits it if the coordinator left it uncommitted. Without it the session stops, the
   change waiting on it.
 - [ ] 9.2 Record each observation's outcome against the evidence requirements table, and
   apply D9: every row but the paid-out case's made; the paid-out case made or unproven
-  naming its requirement; a failure on the site's end before the buyer's case or the
-  setup charge alone held goes to section 10; any other failure goes to the round's
-  triage, returning to the change that owns the code (D9). Verify: the table names an
+  naming its requirement; a contested ruling made only with basis `adjudicator` by
+  `contested-payer-end` (D6); a failure on the site's end before the buyer's case or the
+  setup charge alone held goes to section 10; a failure in what D17 to D23 add is this
+  change's own defect, fixed here with the lowest-level test that shows it; any other
+  failure goes to triage, returning to the change that owns the code (D9). Verify: the table names an
   outcome for every row, one row for each observation a module logs.
 - [ ] 9.3 Verify the section: `make check-public-content` on the staged summary and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
@@ -1088,12 +1468,12 @@ whatever the outputs, the descriptions that call these rows unqualified:
   qualify-per-period-bare-metal-and-setup-charges`, `change-workflow check
   task-references qualify-per-period-bare-metal-and-setup-charges` and `make
   check-comment-hygiene`, and read the comments the change added in `e2e-tests`,
-  `helm/charts/bare-metal-storefront`, `domains/bare_metal/storefront` and
-  `tools/mediation-lane-double`; any finding returns the change to implementation.
-- [ ] 11.2 Import placement: check the imports the change added in `e2e-tests`,
-  `helm/charts/bare-metal-storefront/tests` and `tools/mediation-lane-double`; one that
-  should move returns the change to implementation.
-- [ ] 11.3 Documentation compliance: re-check D1–D16 against
+  `helm/charts`, `kit`, `core/registry`, `core/storefront-client`, `domains`, `scripts`,
+  `tools/lane-double-controls` and `tools/mediation-lane-double`; any finding returns the
+  change to implementation.
+- [ ] 11.2 Import placement: check the imports the change added in the paths 11.1 names; one
+  that should move returns the change to implementation.
+- [ ] 11.3 Documentation compliance: re-check D1–D23 against
   [`openspec/README.md`, "Documentation placement"](../../README.md#documentation-placement)
   and the workflow's placement rules, and confirm each permanent document written
   describes the current state with no wording relative to the change.
@@ -1102,23 +1482,30 @@ whatever the outputs, the descriptions that call these rows unqualified:
   destinations, moving any rationale into `design.md` first.
 - [ ] 11.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 8 — remove this
   change's gap row or restate what remains of it; reword the "Done when"'s live-evidence
-  clause to D5's rule and its bare-metal claim as D10 shows it; record mechanical
-  remedies met on the coordinator's evidence, or the row's block where it is not (D7);
-  correct the "Accepted limitations"' advisory time to rule (D15); add the unowned row
+  clause to D5's rule, its contested case's ruling as an adjudicator's (D6) and its
+  bare-metal claim as D10 shows it; record mechanical remedies met on the coordinator's
+  evidence that the rule system production's options take holds the mechanical rules, or
+  the row's block where it is not (D7); in "Accepted limitations", state that a person's
+  ruling of a contested case stays unobserved live and what qualifies that route (D6), and
+  correct the advisory time to rule (D15); add the unowned row
   for a case over paid-out money observed live where it closed unproven (D9). Name the
   update in the design promotion record.
 - [ ] 11.6 Campaign index currency: update this change's row in `openspec/changes/README.md`;
   remove the two rows under converge's unowned work on the double's revision reversal
-  and setup penalty that section 10 retired (D9); run `make check-change-index`. Name
+  and setup penalty that section 10 retired (D9); confirm the row on a buyer's command
+  filing a contested case states only the gap that remains, the append's producer and the
+  harness's second envelope being done (D21); run `make check-change-index`. Name
   the update in the design promotion record.
 - [ ] 11.7 Packaging: run `make check-packaging` and resolve every failure; run `make
   check-architecture-change CHANGE=qualify-per-period-bare-metal-and-setup-charges`.
 - [ ] 11.8 End-to-end pipeline: record the pipeline run the latest passing validation
   gathered, its result, and the scenarios exercising the change — `e2e_bare_metal_rate_servicing`
-  with its setup baseline, the bare-metal rows under the lane's `setup = true`, and,
-  where section 10 changed the double, `e2e_vm_rate_dispute` and
-  `e2e_bare_metal_rate_dispute` — and name the live modules as the coordinator's
-  evidence, in no lane.
+  with its setup baseline, the bare-metal rows under the lane's `setup = true`,
+  `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute` with their adjudicator's rulings
+  and section 10's corrections, and the payment scenarios of all three lanes, whose deals
+  name the lanes' rule system, `e2e_credits_payment_deal` among them — with the local Helm
+  release's mediation-check pod from the same validation, and name the live modules as the
+  coordinator's evidence, in no lane.
 - [ ] 11.9 Promotion: write the permanent documents and complete the design promotion
   record:
   - D1, D11: `docs/bare-metal-seller-quickstart.md`, a new "Offering on-demand and spot"
@@ -1139,12 +1526,45 @@ whatever the outputs, the descriptions that call these rows unqualified:
     `deployment-state`; `e2e-tests/README.md` as sections 3–7 wrote it.
   - D7, D15: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and
     "Current limits"; `docs/operator-handbook.md`, "What each dispute outcome shows".
+  - D6, D7: `docs/development/ROADMAP.md`, Goal 8, as 11.5 writes it.
   - D4, D8: `docs/development/ROADMAP.md`, Goal 8, as 11.5 writes it.
   - D11: `openspec/specs/deal-lifecycle/spec.md`, through this change's delta.
+  - D17: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities": what a
+    rule system is and what SCM does with its name, the text on `automatic_rulings` and R4
+    restated.
+  - D18: `openspec/specs/settlement-configuration/configuration.md`, "Dispute authority
+    preferences", the three keys, the pair and recommendations that differ;
+    `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor
+    configuration"; `docs/seller-quickstart.md`, "2. Configure", and
+    `docs/bare-metal-seller-quickstart.md`, "Configure public bindings", an entry with
+    placeholder values; `docs/operator-handbook.md`, a new subsection of "Upgrading a
+    deployment", the upgrade order and that a storefront holding deals that name a rule
+    system does not go back.
+  - D19: `docs/operator-handbook.md`, "Payments access", its `check-mediation` passage: the
+    three storefronts' commands, the new steps, that nothing runs the check for the
+    operator, and the order of copying a name and then checking it; the same order beside
+    each seller quickstart's entry; `openspec/specs/registry-discovery/configuration.md`,
+    "Registry descriptor configuration", a recommended name copied from the authority's
+    public description.
+  - D20: `docs/buyer-quickstart.md`, "7. On-demand and spot", the match and the display;
+    `docs/seller-quickstart.md`, "Offering on-demand and spot", naming a rule system once
+    the seller's buyers have upgraded.
+  - D21: `openspec/changes/README.md`, the unowned row 11.6 confirms.
+  - D22: `contracts.md` in `openspec/specs/deal-lifecycle/`, and
+    `kit/arkhai-mediation/schema/SOURCE.md`, written by section 8a and confirmed here.
+  - D23: `openspec/specs/test-compatibility/architecture.md`, "The in-lane mediation
+    double"; `docs/development/TESTING.md`, "Private Service Dependencies" and "Live
+    verification"; `e2e-tests/README.md` and the double's README as sections 8g–8i wrote
+    them.
+  - D17–D21, D23, their specification text: through this change's deltas to
+    `deal-lifecycle`, `settlement-configuration`, `registry-discovery`,
+    `buyer-orchestration`, `deployment-state` and `test-compatibility`.
   - D12, D16: no permanent destination, as the proposal records.
 - [ ] 11.10 Guidance placement: read the guidance 11.9 wrote in
   `docs/guidance/repository/qualification-evidence.md` against the layer test — a rule
-  of this repository, not engineering guidance — and run `make check-guidance`.
+  of this repository, not engineering guidance — and
+  `contracts.md` in `openspec/specs/deal-lifecycle/` as an exception beside the one
+  capability it applies to (D22), and run `make check-guidance`.
   Read too, against the same test, round 1's triage edits (1.4, 8.2):
   `chart-render-tests.md`'s paragraph on the bare-metal render test,
   `package-versions.md`'s chart examples left out of the package, and
@@ -1157,5 +1577,6 @@ whatever the outputs, the descriptions that call these rows unqualified:
   --strict`.
 - [ ] 11.12 Archival: `change-workflow openspec archive
   qualify-per-period-bare-metal-and-setup-charges -y`, merging the deltas into
-  `deployment-state`, `deal-lifecycle` and `test-compatibility`; then read each merged
+  `deployment-state`, `deal-lifecycle`, `settlement-configuration`, `registry-discovery`,
+  `buyer-orchestration` and `test-compatibility`; then read each merged
   `spec.md` against what the change shipped and fix text behind it there.
