@@ -50,6 +50,31 @@ def request_route(method: str, path: str) -> tuple[str, str | None]:
         return "listing.validate", None
     if path == "/filter-spec":
         return "filter.get", None
+    if path == "/rfqs/filter-spec":
+        return "rfq.filter.get", None
+    if parts[:1] == ["rfqs"]:
+        if len(parts) == 1:
+            return ("rfq.create" if method == "POST" else "rfq.search"), None
+        if parts[1:] == ["own"]:
+            return "rfq.list_own", None
+        if parts[1:] == ["responses", "own"]:
+            return "rfq.responses.list_own", None
+        if parts[1:2] == ["introductions"] and len(parts) == 3:
+            return "rfq.introduction.get", parts[2]
+        if parts[1:2] == ["introductions"] and len(parts) == 4 and parts[3] == "end":
+            return "rfq.introduction.end", parts[2]
+        if len(parts) == 2:
+            return "rfq.get", parts[1]
+        if len(parts) == 3 and parts[2] == "deadline":
+            return "rfq.deadline.move", parts[1]
+        if len(parts) == 3 and parts[2] == "close":
+            return "rfq.close", parts[1]
+        if len(parts) == 3 and parts[2] == "responses":
+            return "rfq.respond", parts[1]
+        if len(parts) == 3 and parts[2] == "select":
+            return "rfq.select", parts[1]
+        if len(parts) == 5 and parts[2] == "responses" and parts[4] in {"withdraw", "dismiss"}:
+            return f"rfq.response.{parts[4]}", f"{parts[1]}:{parts[3]}"
     if parts[:1] == ["listings"]:
         if len(parts) == 1:
             return ("listing.publish" if method == "POST" else "listing.list"), None

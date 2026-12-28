@@ -161,6 +161,7 @@ from .models import (
     BareMetalFulfillmentResponse,
     BareMetalFulfillmentResultResponse,
     BareMetalHealthResponse,
+    BareMetalSystemStatusResponse,
     BareMetalSettleRequest,
     BareMetalSettleResponse,
     BareMetalSettleStatusResponse,
@@ -895,7 +896,7 @@ async def health(request: Request) -> BareMetalHealthResponse:
     return BareMetalHealthResponse.model_validate(await _runtime(request).health())
 
 
-async def system_status(request: Request) -> BareMetalHealthResponse:
+async def system_status(request: Request) -> BareMetalSystemStatusResponse:
     """The administrator's status, whose readiness a configured site may also read.
 
     Any configured site's authority reads it under the ``service`` role to
@@ -918,7 +919,7 @@ async def system_status(request: Request) -> BareMetalHealthResponse:
             await runtime.settlement_runtime.manual_required_count()
         )
         status["introduction_custody"] = await runtime.contact_exchange.custody_status()
-    return BareMetalHealthResponse.model_validate(status)
+    return BareMetalSystemStatusResponse.model_validate(status)
 
 
 # -- deal controls ------------------------------------------------------------
@@ -1466,7 +1467,7 @@ STOREFRONT_ROUTES: tuple[StorefrontRoute, ...] = (
     StorefrontRoute("GET", "/api/v1/system/health", health, response_model=BareMetalHealthResponse),
     StorefrontRoute(
         "GET", "/api/v1/system/status", system_status, "admin_system_status",
-        frozenset({ADMIN_ROLE, SERVICE_ROLE}), _RERUN, response_model=BareMetalHealthResponse,
+        frozenset({ADMIN_ROLE, SERVICE_ROLE}), _RERUN, response_model=BareMetalSystemStatusResponse,
     ),
     StorefrontRoute(
         "POST", "/api/v1/admin/settle/{escrow_uid}/verify", admin_verify_settlement,

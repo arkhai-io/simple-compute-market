@@ -9,9 +9,11 @@ contacts under, how often it re-encrypts them under the keyset's primary key, an
 retention window it applies — as this repository's instance of
 [`configuration.md`](../../../docs/guidance/engineering/configuration.md). What
 custody does with them is its [specification](spec.md) and its
-[architecture companion](architecture.md). The VM and bare-metal storefronts are the
-hosts composing custody; what a contact-exchange storefront configures beside it is
-[`contact-exchange-settlement`'s](../contact-exchange-settlement/configuration.md).
+[architecture companion](architecture.md). The VM and bare-metal storefronts and the
+registry are the hosts composing custody; what a contact-exchange storefront configures
+beside it is [`contact-exchange-settlement`'s](../contact-exchange-settlement/configuration.md),
+and the registry's settings for it are
+[buyer compute RFQs' configuration](../buyer-compute-rfqs/configuration.md).
 How an operator rotates the keyset, steps the loops and redacts a restored backup is
 the operator handbook's
 ["Introduction custody on a storefront"](../../../docs/operator-handbook.md#introduction-custody-on-a-storefront).
@@ -106,3 +108,13 @@ and committed
 ([`dev-env/identities/README.md`, "The introduction custody keysets"](../../../dev-env/identities/README.md#the-introduction-custody-keysets)
 lists each one's primary key id and what reads it). Anyone can decrypt what one
 encrypts, so a stack holding a real contact never runs with one.
+
+The registry's development keyset is the setting `REGISTRY_INTRODUCTION_CUSTODY_KEYSET` in
+one secret profile, `dev-env/registry/config-introduction-custody.env`, the keyset's Tink
+JSON on one single-quoted line. Every compose stack running a registry layers that profile
+(`ACTIVE_PROFILES=<registry>,introduction-custody`), and `make -C helm topology-secrets`
+appends its keyset line to the registry's runtime Secret, `arkhai-registry-runtime`, so every
+local registry offering RFQs reads the one development keyset
+([`dev-env/identities/README.md`, "The introduction custody keysets"](../../../dev-env/identities/README.md#the-introduction-custody-keysets)
+names its primary key id). Like the storefronts', it is public, so a registry holding a real
+contact never runs with it.

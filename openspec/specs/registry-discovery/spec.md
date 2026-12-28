@@ -175,12 +175,17 @@ A buyer resource-query compiler MUST resolve every field, operator, type, alias,
 
 ### Requirement: Pushdown remains semantic rather than physical
 
-Resource-query explanation MUST identify which canonical predicates are evaluated by the registry and which settlement constraints remain buyer-local. Declaring or compiling a predicate MUST NOT activate database indexing, change the registry HTTP route, or promise a physical execution plan. Any future indexed execution MUST remain semantically equivalent under the separate measured activation contract.
+Resource-query explanation MUST identify which canonical predicates are evaluated by the registry and which settlement constraints remain buyer-local. Declaring or compiling a predicate MUST NOT activate database indexing, change the registry HTTP route, or promise a physical execution plan. Any future indexed execution of listing filters MUST remain semantically equivalent under the separate measured activation contract. RFQ search, whose filters are narrowed in the database and decided by the filter evaluator as the buyer compute RFQs capability requires, is not indexed execution of listing filters and needs no measured activation.
 
 #### Scenario: Query uses an unindexed filter
 
 - **WHEN** a valid DSL comparison compiles to a declared filter whose `indexed` marker is absent or behaviorally inert
 - **THEN** the registry evaluates it with current filter semantics and explanation makes no indexing claim
+
+#### Scenario: RFQ search is narrowed without activation
+
+- **WHEN** a seller searches RFQs with a filter while no measured activation of listing indexing exists
+- **THEN** the registry narrows the search in the database and decides it with the filter evaluator, and listing queries are evaluated as before
 
 ### Requirement: Registry self-description is authority-authenticated
 
@@ -480,12 +485,16 @@ holding a listing's listing-level prices: an optional `asking_rate` and an optio
 stays with the option it prices, and the capacity description carries no price.
 
 `asking_rate` carries `amount`, `asset`, and `period`, all required when the object is
-present. `amount` is exact decimal text; `asset` is an opaque, non-empty identifier of the
-same kind a settlement option's published asset carries, requiring no contract address,
-token decimals, or chain identity; `period` is the time unit the amount is quoted per,
-`hour` in this version. `rate_structure` maps a family name to a list of entries, each
-carrying exactly `asset`, a decimal-text `rate`, and `per`; the specification names no
-family.
+present. `amount` is exact decimal text; `asset` is an opaque identifier matching
+`^[A-Za-z0-9:._-]{1,66}$` — a currency code, a ticker or a `0x` address — requiring no
+contract address, token decimals, or chain identity, from version 10 of the compute
+specification; `period` is the time unit the amount is quoted per, `hour` in this version.
+`rate_structure` maps a family name to a list of entries, each carrying exactly `asset`, a
+decimal-text `rate`, and `per`; the specification names no family. A rate-structure
+entry's asset and a settlement option's price asset are a settlement mechanism's assets,
+such as the scaled code `USD/6`, and MUST admit any non-empty string, so the pattern
+binds no mechanism's asset form. A listing retained under an earlier version MUST still
+be served; its next publication MUST fit.
 
 The object is declared in the compute specification, which is data the generic registry
 serves, and not in registry engine code. The registry validates it wherever it validates
@@ -520,6 +529,23 @@ would match no rate bound and its seller would get no signal.
 - **WHEN** a listing publishes an asking rate in an asset that has no contract
   address, decimals, or chain identity
 - **THEN** the registry stores and serves the asset identifier opaquely
+
+#### Scenario: An asking-rate asset carries free text
+
+- **WHEN** a seller publishes a listing whose asking-rate asset is `US dollars, negotiable`
+- **THEN** the registry refuses it, naming the field
+
+#### Scenario: An asking-rate asset is a token address
+
+- **WHEN** a seller publishes a listing whose asking-rate asset is `0x` followed by 40
+  hexadecimal digits
+- **THEN** the registry accepts it
+
+#### Scenario: Mechanism assets keep their own form
+
+- **WHEN** a seller publishes a listing whose `pricing.rate_structure` entries and
+  settlement option price are in the asset `USD/6`
+- **THEN** the registry accepts it and serves both assets unchanged
 
 #### Scenario: A rate is published inside the capacity description
 
@@ -748,7 +774,7 @@ The registry MUST install its process time source from `TIME_SOURCE`, `"wall"` b
 
 ### Requirement: Registry writes are admitted by a fixed rule over write keys and authenticated accounts
 
-The registry MUST admit every signed write by one rule, `admit_write`, with no admission mode, and each write route MUST declare whether it grants to accounts; listing publication, update and deletion and publisher rotation and retirement MUST NOT grant to accounts. When `REGISTRY_REQUIRE_WRITE_API_KEY` is false, every signed write MUST be admitted as open, whatever key or account it presents. When it is true: a write presenting a valid write-scoped key MUST be admitted by that key, whether or not it carries an authenticated account; a write presenting an invalid or revoked key MUST be refused with a signed 401, and one presenting a key without `write` scope with a signed 403, even where an authenticated account would have granted it; a write presenting no key MUST be admitted by its authenticated account on a route that grants to accounts; and any other write MUST be refused with a signed 403 whose body code is `admission_required` and whose `accepts` lists what the route grants on — `["write_key"]` on a route that does not grant to accounts, `["write_key", "account"]` on one that does. An authenticated account is the one `marketplace-identity`'s "Every authority authenticates the signer's account in its admission core" adds to the admitted request; the rule MUST NOT verify a certificate itself. The rule MUST return what granted the write — `open`, `write_key` or `account` — and the authenticated account, if any, whatever granted the write, and the registry MUST store nothing per account.
+The registry MUST admit every signed write by one rule, `admit_write`, with no admission mode, and each write route MUST declare whether it grants to accounts; listing publication, update and deletion and publisher rotation and retirement MUST NOT grant to accounts. When `REGISTRY_REQUIRE_WRITE_API_KEY` is false, every signed write MUST be admitted as open, whatever key or account it presents. When it is true: a write presenting a valid write-scoped key MUST be admitted by that key, whether or not it carries an authenticated account; a write presenting an invalid or revoked key, a revoked key of any scope included, MUST be refused with a signed 401, and one presenting a valid key without `write` scope with a signed 403, even where an authenticated account would have granted it; a write presenting no key MUST be admitted by its authenticated account on a route that grants to accounts; and any other write MUST be refused with a signed 403 whose body code is `admission_required` and whose `accepts` lists what the route grants on — `["write_key"]` on a route that does not grant to accounts, `["write_key", "account"]` on one that does. An authenticated account is the one `marketplace-identity`'s "Every authority authenticates the signer's account in its admission core" adds to the admitted request; the rule MUST NOT verify a certificate itself. The rule MUST return what granted the write — `open`, `write_key` or `account` — the key that granted it, by its id and name alone, on a `write_key` grant, and the authenticated account, if any, whatever granted the write, and the registry MUST store nothing per account.
 
 #### Scenario: An open registry admits a signed write
 
@@ -778,7 +804,7 @@ The registry MUST admit every signed write by one rule, `admit_write`, with no a
 #### Scenario: A key and an account are both valid
 
 - **WHEN** the write gate is on and a write carries a valid write-scoped key and an authenticated account
-- **THEN** the registry admits it by the key, and the rule returns `write_key` with the account
+- **THEN** the registry admits it by the key, and the rule returns `write_key` with the key's id and name and the account
 
 ### Requirement: A registry pins the keys of the account issuers it trusts
 
@@ -809,6 +835,291 @@ The registry MUST read `REGISTRY_ACCOUNT_ISSUERS` as a JSON list of entries, eac
 - **WHEN** a certificate is signed by a key its issuer publishes but the registry's configuration does not list
 - **THEN** the registry refuses the certificate
 
+### Requirement: Listings can be searched by a minimum SLA
+
+The compute filter specification at version 10 MUST declare `sla_min`, a range filter whose bound is the lowest `sla` a buyer accepts, beside the exact `sla` filter.
+
+#### Scenario: A buyer searches by minimum SLA
+
+- **WHEN** a buyer searches listings with `sla_min=99.5`
+- **THEN** the results are listings whose `sla` is at least 99.5
+
+### Requirement: The filter grammar compares UTC instants
+
+The filter grammar MUST support the value type `utc_instant`, whose values are UTC instant strings compared as parsed instants. A query bound that does not parse MUST be refused as an invalid parameter; a stored value that does not parse MUST be treated as no value, so `on_missing` decides it.
+
+#### Scenario: A malformed instant in a query
+
+- **WHEN** a query bounds a `utc_instant` filter by `next tuesday`
+- **THEN** the registry refuses it as an invalid parameter
+
+#### Scenario: Instants compare as instants
+
+- **WHEN** a `utc_instant` filter's lower bound is `2027-01-15T00:00:00Z` and a document's value is `2027-01-15T01:00:00+00:00`
+- **THEN** the document passes the filter
+
+### Requirement: The filter grammar matches regions by containment
+
+The filter grammar MUST support the value type `region`, admitting only `in`. Each value MUST be an ISO 3166-1 alpha-2 country, a UN M49 area, or an opaque region token: any other trimmed text of 1 to 64 characters with no control character. A query value MUST match a document region it equals, contains, or is contained by, under the registry's packaged code tables; an opaque region token MUST match only a region exactly equal to it.
+
+#### Scenario: A country query
+
+- **WHEN** a query asks `region=DE` and documents state `DE`, `150`, `001` and `FR`
+- **THEN** the first three match and `FR` does not
+
+#### Scenario: An opaque region token
+
+- **WHEN** a query asks `region=eu-central-1` and documents state `DE` and `eu-central-1`
+- **THEN** only the document stating `eu-central-1` matches
+
+### Requirement: The query compiler carries the new value types
+
+A buyer resource-query compiler MUST compile a `utc_instant` filter's bounds as UTC instant strings, refusing one that does not parse, and a `region` filter's values as `in`, refusing one without a region's form, without expanding containment.
+
+#### Scenario: A region named in words
+
+- **WHEN** a user applies `region=Northern Virginia` to a `region` filter
+- **THEN** the compiler sends it unchanged as an `in` value, an opaque region token
+
+#### Scenario: A region with a control character
+
+- **WHEN** a user applies a `region` value containing a tab
+- **THEN** the compiler refuses it before sending the query
+
+### Requirement: The descriptor states whether the registry offers RFQs
+
+The registry descriptor MUST always carry `rfqs`. With RFQs off it MUST be `{"offered": false}`; with RFQs on it MUST carry `offered` true and `retention`, introduction custody's disclosure value of the registry's introduction retention. The strict descriptor model MUST carry the field.
+
+#### Scenario: RFQs are on
+
+- **WHEN** a client reads the descriptor of a registry with RFQs on and a 30-day introduction retention
+- **THEN** `rfqs` carries `offered` true and `retention` with `window_seconds` 2592000
+
+#### Scenario: RFQs are off
+
+- **WHEN** a client reads the descriptor of a registry with RFQs off
+- **THEN** `rfqs` is `{"offered": false}`
+
+### Requirement: Registry writes are attributed to their grant in the registry's logs
+
+For every signed write `admit_write` judges, the registry MUST write one line to its logger `core_registry.writes` once the route has answered: `[WRITE]` and one JSON object carrying `event`, `reason`, `operation`, `resource`, `status`, `principal`, `request_id`, `exact_retry`, `granted_by`, `key` and `account`, each `null` where it does not apply. An admitted write MUST log `admitted` at INFO with its grant, `key` naming a granting write key's id and name only. A line's `account` MUST name the authenticated account's issuer and subject whenever there is one, whatever the judgement. A refused write MUST log `refused` with its reason — `unknown_key`, `revoked_key` or `read_scoped_key` at WARNING, a revoked or read-scoped key named by id and name, or `no_grant` at INFO — and its answer MUST be unchanged. `event` MUST record the rule's judgement, not whether the write was stored: `status` MUST be the status the route answered, a 500 where the route raised, and a route MUST NOT refuse with a 4xx after its write is committed, so a 2xx line is a write that took effect, now or, on a route that answers a write already applied as applied — publisher rotation by its nonce, retirement, a response's selection and an introduction's end — before, its `key` the key presented with the request and not necessarily the key that applied it, a 4xx line, or the 503 a publisher rotation answers while the registry's authority is unset, a write refused before writing, and a 500 line a write whose outcome is unknown. `resource` MUST be the resource the request binds; for a publication, its body's `listing_id` when that is a non-empty string, reported before the rule judges it, so a refused publication names it too; for a creation, the RFQ it created, reported before its commit; and `null` otherwise. A line MUST NOT carry a key's secret or hash. A write answered from its recorded outcome MUST write no line, and an exact retry a re-run route serves MUST log `exact_retry` true. Seeding the bootstrap key MUST log the key's id and name.
+
+#### Scenario: A write key publishes a listing
+
+- **WHEN** the write gate is on and a listing publication presenting a valid write-scoped key is published
+- **THEN** the registry logs one INFO line, `admitted` and `write_key`, naming the key's id and name, the signing principal, the request id, the body's listing id as `resource` and status 201, and the line carries neither the key's secret nor its hash
+
+#### Scenario: A key-admitted write is refused by its route
+
+- **WHEN** the write gate is on and a valid write-scoped key admits an update of a listing another publisher owns
+- **THEN** the registry answers 403 and logs one line, `admitted` with status 403, naming the key
+
+#### Scenario: An admitted write whose route fails is logged as unknown
+
+- **WHEN** a write is admitted and its route raises after admission
+- **THEN** the registry answers the signed 500 and logs one line, `admitted` with status 500
+
+#### Scenario: A refused publication names its listing
+
+- **WHEN** the write gate is on and a listing publication whose body names listing L presents a revoked key
+- **THEN** its `refused` line's `resource` is L
+
+#### Scenario: An open registry ignores a presented key
+
+- **WHEN** the write gate is off and a signed write presenting a key is admitted
+- **THEN** its line's `granted_by` is `open` and its `key` is `null`
+
+#### Scenario: An account closes an RFQ
+
+- **WHEN** the write gate is on and an RFQ close carrying no key is granted to its authenticated account
+- **THEN** its line's `granted_by` is `account`, its `account` names the account's issuer and subject, and its `key` is `null`
+
+#### Scenario: An RFQ creation names the RFQ it created
+
+- **WHEN** an RFQ creation is admitted and creates its RFQ
+- **THEN** its line's `resource` is the created RFQ's id
+
+#### Scenario: A revoked key is presented
+
+- **WHEN** the write gate is on and a write presents a key that has been revoked
+- **THEN** the registry answers the signed 401 `"Invalid or revoked API key"` an unknown key receives, and logs one WARNING line, `refused` with `revoked_key`, naming the key's id and name and the principal that signed
+
+#### Scenario: An unknown key is presented
+
+- **WHEN** the write gate is on and a write presents a key matching no stored key
+- **THEN** the registry answers the signed 401, and logs a WARNING line with `unknown_key` and a `null` key
+
+#### Scenario: A read-scoped key is presented
+
+- **WHEN** the write gate is on and a write presents a valid read-scoped key
+- **THEN** the registry answers the signed 403, and logs a WARNING line with `read_scoped_key` naming the key's id and name
+
+#### Scenario: A gated write presents no grant
+
+- **WHEN** the write gate is on and a listing publication presents neither a key nor an account
+- **THEN** the registry answers `admission_required`, and logs an INFO line with `no_grant`
+
+#### Scenario: A recorded retry writes no line
+
+- **WHEN** an exact retry of a completed listing publication is answered from its recorded outcome
+- **THEN** the registry writes no `[WRITE]` line for the retry
+
+#### Scenario: A re-run retry is marked
+
+- **WHEN** an exact retry of a publisher rotation runs again
+- **THEN** its line's `exact_retry` is `true`
+
+#### Scenario: A retry answered as applied names the key it presented
+
+- **WHEN** the write gate is on, a publisher rotation applied with one write key is retried exactly with another
+- **THEN** the retry's line is `admitted` with status 200 and `exact_retry` true, naming the second key, and no second rotation is stored
+
+#### Scenario: The bootstrap key is seeded
+
+- **WHEN** the registry starts with `REGISTRY_BOOTSTRAP_API_KEY` set and an empty key table
+- **THEN** it logs the seeded key's id and name
+
+### Requirement: Administrator keys are issued, listed and revoked behind the administrator key
+
+The registry MUST serve its key routes only to a request carrying `Authorization: Bearer` with its administrator key, `REGISTRY_ADMIN_API_KEY`, as its other `/admin` routes are, refusing any other with `401` and changing nothing, and answering them unsigned; a request whose body is read as JSON, sent with a JSON content type or with none, and does not parse is refused `422` before the key is checked, the framework parsing such a body ahead of its dependencies, and changes nothing. `POST /admin/api-keys` MUST mint a key from `{"name", "scope"}`, `scope` `read` or `write` and `read` when absent, and answer `201` with the key's id, name, scope, creation time and its secret, `key`. A key's secret MUST be returned only in the answer to the request that minted it, and the registry MUST store only its SHA-256 hash, never the secret. `GET /admin/api-keys` MUST list every key, revoked ones included, by id, name, scope, creation and revocation time, never its secret or hash. `DELETE /admin/api-keys/{key_id}` MUST revoke exactly that key by setting its revocation time only while it has none, in one conditional write in a transaction of its own — on SQLite a bounded `BEGIN IMMEDIATE` on the issuance route's connections over the registry's database, never a connection another session shares — keeping the row, and answer `204` with no body, so that concurrent and repeated revocations of a key answer `204` and keep its first revocation time; it MUST answer `404` for an unknown id. A revocation whose wait for that lock, or for a connection of those the route holds of its own, exceeds its bound MUST roll back only its own transaction, change no row, and be answered `503` with code `revocation_busy` and `Retry-After`, an uncertain outcome its caller resolves by repeating the same revocation. A revocation carrying `Expected-Registry-Authority` that differs from the registry's own authority principal MUST be refused `412` with code `authority_mismatch` and `registry_authority` before any database work, revoking nothing; one without the header MUST be answered as above. Minting MUST log the key's id and name, and only the revocation that set a key's revocation time MUST log its id and name, never a secret or hash.
+
+#### Scenario: A key is minted manually
+
+- **WHEN** an operator posts `{"name": "ops-laptop"}` to `POST /admin/api-keys` with the administrator key
+- **THEN** the registry answers `201` with a read-scoped key and its secret, stores only the secret's hash, and no later answer carries that secret
+
+#### Scenario: A key is revoked by its id
+
+- **WHEN** an operator deletes `/admin/api-keys/{key_id}` for a key that exists, and then again
+- **THEN** both answer `204`, the key keeps its first revocation time, and the list shows it revoked
+
+#### Scenario: Two revocations of one key overlap
+
+- **WHEN** two requests delete `/admin/api-keys/{key_id}` for one unrevoked key, the second arriving while the first has written and not committed, or a revocation whose answer was lost is repeated
+- **THEN** each answers `204`, the key's revocation time is the first one written, every later read shows that time, and one revocation is logged, on SQLite through the registry's served engine and session wiring and on PostgreSQL
+
+#### Scenario: A first revocation rolls back
+
+- **WHEN** a revocation waits while another of the same key has written and not committed, and the first rolls back
+- **THEN** the waiting revocation sets the key's revocation time, logs the one revocation line and answers `204`
+
+#### Scenario: A revocation's lock wait expires
+
+- **WHEN** a revocation waits beyond its bound for the lock another revocation of the same key holds
+- **THEN** it is answered `503` `revocation_busy`, changes no row, and a repeat after the first commits answers `204` with the first revocation time kept
+
+#### Scenario: A key route is called without the administrator key
+
+- **WHEN** a request to any key route carries no bearer key or a wrong one
+- **THEN** it is refused `401` and no key is minted, revoked, issued or withdrawn
+
+#### Scenario: A key route is called with a JSON body that does not parse
+
+- **WHEN** a request to a key route that takes a JSON body carries, with a JSON content type or with none, a body that does not parse as JSON, with or without the administrator key
+- **THEN** it is refused `422` and nothing is minted, revoked, issued or withdrawn
+
+### Requirement: A key issuance is recovered by its issuance id without a second key
+
+The registry MUST serve `PUT /admin/api-keys/issuances/{issuance_id}` behind the administrator key, taking `{"name", "scope"}` with `scope` required, `read` or `write`, `name` of 1 to 128 characters after its surrounding whitespace is stripped, and no other field. An issuance id MUST match `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$` and MUST be compared exactly; a request whose issuance id or body is not admitted, or which carries no `Expected-Registry-Authority` header, MUST be refused `422` before any database work. An id holding an encoded `/` (`%2F`) names a path no route serves, and is answered `404` with nothing changed. A request whose `Expected-Registry-Authority` differs from the registry's own authority principal MUST be refused `412` with code `authority_mismatch` and `registry_authority` after it is admitted and before any database work, minting and reading nothing; no other form of the header MUST proceed. A request whose issuance id has no record MUST mint one key, persisting the key and its issuance record in one transaction, and answer `201` with `registry_authority`, `issuance_id`, the key's `id`, `name`, `scope`, `created_at` and `revoked_at`, and its secret, `key`. A request whose issuance id minted a key whose name and scope equal its normalized input MUST be answered `200` with that key's receipt — the same fields without `key`, its current `revoked_at` included — whatever has happened to the key since, its revocation and the issuance's withdrawal included; one whose input differs MUST be answered `409` with code `issuance_conflict`; and one whose issuance id was withdrawn with no key MUST be answered `409` with code `issuance_withdrawn`; none of these MUST mint or change anything. The `201`, the `200` receipt and the `412` refusal MUST carry `registry_authority`, the authority principal the registry's signed descriptor names, derived from the same configured signer; the `401`, `409`, `422` and `503` answers MUST NOT carry it, keeping their shapes. Concurrent requests under one issuance id MUST serialize on that id through the database's own lock — on SQLite a bounded `BEGIN IMMEDIATE` on connections of the route's own over the registry's database, never a connection another session shares — so at most one key is ever minted under it and each other request waits and is answered from the committed record as above, never refused for being in flight. A request whose wait for that lock, or for one of those connections, exceeds its bound MUST roll back only its own transaction and be answered `503` with code `issuance_busy` and `Retry-After`, an uncertain outcome its caller resolves only by repeating it under the same issuance id. A request whose issuance id or body is not admitted MUST be refused `422` before a repeat is recognised, and a repeat MUST be recognised before a conflict is judged. An issuance id MUST stay bound to what it recorded for the life of the registry's records. The issuance record MUST hold no key secret or hash and no copy of the request. The route MUST NOT answer `404` itself. The registry MUST log, never a secret or hash, `[API_KEY] minted key id=… name=… scope=… issuance=…` for a mint, `[API_KEY] issuance repeated issuance=… key id=…` for a receipt, and `[API_KEY] issuance refused issuance=… reason=conflict`, `reason=withdrawn` or `reason=busy` for a refusal.
+
+#### Scenario: An issuance mints once
+
+- **WHEN** a caller puts `{"name": "storefront-a", "scope": "write"}` under issuance id `case-first-01`
+- **THEN** the registry answers `201` with a write-scoped key, its id and its secret, and stores one key and one issuance record
+
+#### Scenario: A lost reply is recovered without the secret
+
+- **WHEN** the `201` of an issuance is lost and the caller repeats the same request under the same issuance id
+- **THEN** the registry answers `200` with the receipt of the key the first request minted, with no `key` field, and no second key exists
+
+#### Scenario: Concurrent requests resolve to one key
+
+- **WHEN** two requests under one issuance id with the same input reach the registry while the first has inserted and not committed
+- **THEN** exactly one key is minted, one request is answered `201` with its secret and the other `200` with its receipt, on SQLite and on PostgreSQL
+
+#### Scenario: A lock wait expires
+
+- **WHEN** an issuance request waits for the lock of an issuance in flight under the same id beyond its bound
+- **THEN** it is answered `503` `issuance_busy` and mints nothing, and an exact repeat after the first commits is answered from the one key minted
+
+#### Scenario: An issuance answer names its registry
+
+- **WHEN** two registries of distinct authorities each answer an issuance
+- **THEN** each answer's `registry_authority` is the authority principal that registry's signed descriptor names
+
+#### Scenario: A request meant for another registry is refused before effect
+
+- **WHEN** two registries of distinct authorities each hold key 42, and an issuance, a withdrawal and a revocation of key 42 reach one of them stating the other's authority in `Expected-Registry-Authority`
+- **THEN** each is refused `412` `authority_mismatch` naming the answering registry's own authority, and no key is minted, no issuance withdrawn and no key revoked
+
+#### Scenario: A repeat after revocation reports it
+
+- **WHEN** the key an issuance minted has been revoked through `DELETE /admin/api-keys/{key_id}` and the issuance is repeated
+- **THEN** the registry answers `200` with the receipt carrying the key's `revoked_at`, and mints nothing
+
+#### Scenario: Other input under an issuance id is refused
+
+- **WHEN** a caller repeats an issuance id with a scope or name other than the one it minted
+- **THEN** the registry answers `409` `issuance_conflict` and writes nothing
+
+#### Scenario: An issuance request omits its scope
+
+- **WHEN** a caller puts `{"name": "storefront-a"}` under an issuance id
+- **THEN** the registry answers `422` and writes nothing
+
+#### Scenario: A repeat after a restart
+
+- **WHEN** the registry restarts between an issuance and its repeat
+- **THEN** the repeat is answered `200` with the receipt of the original key
+
+### Requirement: An issuance id is withdrawn without minting
+
+The registry MUST serve `DELETE /admin/api-keys/issuances/{issuance_id}` behind the administrator key, admitting the issuance id and refusing a missing or mismatched `Expected-Registry-Authority` as the issuance route does. It MUST NOT mint and MUST NOT revoke. It MUST serialize against an issuance under the same id as the issuance route does, and a wait beyond its bound, for that lock or for one of the issuance route's connections, MUST be answered `503` `issuance_busy`. Where the id minted a key, it MUST record the withdrawal's time once and answer `200` with `registry_authority`, `issuance_id`, `withdrawn_at` and `key`, the key's exact original id, name, scope and creation time with its current `revoked_at`, leaving the key as it is. Where the id has no record, it MUST record the id withdrawn with no key and answer `200` with `registry_authority`, `issuance_id`, `withdrawn_at` and `key` null, and every later issuance request under that id MUST be refused `409` `issuance_withdrawn`. A repeated withdrawal MUST answer the same record. The route MUST NOT answer `404` itself. The registry MUST log `[API_KEY] issuance withdrawn issuance=… key id=…`, or `key none`, never a secret or hash.
+
+#### Scenario: A withdrawal closes an id with no key
+
+- **WHEN** a caller withdraws an issuance id nothing was minted under, and an issuance request under that id arrives afterwards
+- **THEN** the withdrawal answers `200` with `key` null, and the later request is refused `409` `issuance_withdrawn` and mints nothing
+
+#### Scenario: A withdrawal reports a key an earlier issuance minted
+
+- **WHEN** a caller withdraws an issuance id that minted a key
+- **THEN** the registry answers `200` with that key's original metadata, the key stays usable until revoked through `DELETE /admin/api-keys/{key_id}`, and a repeat of the original issuance is answered `200` with its receipt
+
+#### Scenario: Two first withdrawals overlap
+
+- **WHEN** two withdrawals of an issuance id that minted a key overlap, the second arriving while the first has written and not committed
+- **THEN** both answer `200` with the first withdrawal's `withdrawn_at`, a later repeat answers it too, and the key is left as it is, on SQLite and on PostgreSQL
+
+#### Scenario: A withdrawal races an issuance in flight
+
+- **WHEN** a withdrawal arrives while an issuance under the same id has inserted and not committed
+- **THEN** the withdrawal waits for it and answers with the key it minted
+
+#### Scenario: An issuance races a withdrawal in flight
+
+- **WHEN** an issuance request arrives while a withdrawal of the same id with no key has inserted and not committed
+- **THEN** the issuance is refused `409` `issuance_withdrawn` and no key is minted
+
+### Requirement: The key issuance contract is recorded in versioned artifacts
+
+The registry package MUST carry `api-key-issuance.v1.openapi.json`, the OpenAPI document of the recovery operations — the issuance route, the withdrawal route and `DELETE /admin/api-keys/{key_id}` — with `info.version` `"1"`, stating each operation's bearer authorization, its `Expected-Registry-Authority` header, and every answer with its schema, the `401`, `409`, `412`, `422` and `503` refusals and the revocation's bodyless `204` and its `404` included, `registry_authority` on the `201`, the `200` answers and the `412` alone, and no other route; and `api-key-issuance.v1.cases.json`, recorded cases of requests each with its expected answer or a lost response, covering a first issue, an exact replay, a conflict, a withdrawn id with no key, an issuance minted then withdrawn, a lost response, an unauthorized request on each operation, a malformed issuance id, a malformed request under an id that minted, a revocation and its repeat after a lost answer, a revocation of an unknown key, a request without the authority header on each operation, and two registries holding the same key id, each operation stating the other's authority refused `412`. Each recorded request MUST state its headers, `Expected-Registry-Authority` included wherever its operation requires it; a value the replayer supplies — the administrator key, and the authority principal of the registry under test or of the other registry — MUST be a named binding the replayer resolves, never a recorded value. Every value in them MUST be synthetic, and no secret or real administrator credential MUST be recorded. The package MUST declare the exact contract versions the registry serves. The registry's tests MUST fail when the OpenAPI the registry serves for a served version's operations differs from that version's committed document, and MUST replay every served version's cases over HTTP against the registry on SQLite and PostgreSQL, checking generated values by type and pattern, and checking that no repeat answer carries a secret field. A change that breaks the contract MUST add a new version on a path of its own beside the earlier one rather than change it, and the earlier version's routes and behaviour MUST stay served while it is supported.
+
+#### Scenario: The served contract drifts
+
+- **WHEN** a change alters the issuance routes' served OpenAPI without changing the committed document
+- **THEN** the registry's tests fail naming the difference
+
+#### Scenario: The recorded cases replay
+
+- **WHEN** the registry's tests replay `api-key-issuance.v1.cases.json`
+- **THEN** every step answers as recorded, a lost response's repeat answering the receipt of the key its first step minted
+
+#### Scenario: A breaking version is added
+
+- **WHEN** a change breaks the issuance contract
+- **THEN** it adds a new version's documents and path beside v1, the package declares both served, and the tests hold each served version to its own documents
+
 ## Evidence
 
 - Schema loading, validation, and ETag behavior: `core/registry/tests/unit/test_filter_spec.py`, `core/registry/tests/integration/test_filter_spec.py`, and `core/registry/tests/integration/test_validate_publish.py`.
@@ -823,3 +1134,5 @@ The registry MUST read `REGISTRY_ACCOUNT_ISSUERS` as a JSON list of entries, eac
 - The compute schema's asking rate and its filters through the canonical client and the real registry — exact bounds by both names, asset and period exclusion, a rateless-introduction listing found by its rate, and the registry's own refusal of a bound without its co-requirements: `core/registry/tests/integration/test_asking_rate_filter.py`; across running services: `e2e-tests/tests/e2e/roles/scenarios/bare_metal/test_bare_metal_publication.py` (stages 05b–05d).
 - Retained publication documents through the canonical client and the real registry — unknown terms and nulls kept, whole-document replacement, reserved names refused, `PUT` refusing other keys, a schema refusal leaving stored content unchanged, a legacy row rebuilt with null evidence and excluded from a rate bound until republished in `pricing`, update evidence and its reset on republication, and a seller proof verified at its signed timestamp while a forged body fails: `core/registry/tests/integration/test_retained_publications.py`; the reserved list, the `pricing` object's admission and refusals, and the retired price locations with their replacements: `core/registry/tests/unit/test_listing_validation.py` and `core/registry/tests/integration/test_asking_rate_filter.py`; the publication revision on fresh and upgraded databases: `core/registry/tests/integration/test_migrations.py`.
 - The API-credit schema's settlement option admitted at publication: `core/registry/tests/integration/test_settled_envelope_across_specs.py`.
+- Write admission and its attribution in the registry's logs — each grant's and each refusal's line, an admitted write its route refuses or fails, a publication's and an RFQ creation's resource, recorded and re-run retries, no key secret or hash in a line, and the bootstrap seed's line: `core/registry/tests/integration/test_write_admission.py`.
+- The administrator key routes, on SQLite and PostgreSQL where the suite is an integration one: minting, listing and the exact-key revoke with its first time kept, `core/registry/tests/integration/test_api_keys.py`, and the conditional revocation write, `core/registry/tests/integration/test_key_revocation.py`; issuance, repeats, refusals, withdrawal, the authority precondition across two registries and their log lines, `core/registry/tests/integration/test_api_key_issuance.py`; concurrent issuances, withdrawals and revocations, expired lock and connection waits, and two first withdrawals of a minted id overlapping, `core/registry/tests/integration/test_api_key_issuance_races.py`; the served OpenAPI against the committed documents and the replay of the recorded cases, `core/registry/tests/integration/test_api_key_issuance_contract.py`; the request model and the issuance id's form, `core/registry/tests/unit/test_key_issuance_request.py`; the issuance revision on fresh and upgraded databases, `core/registry/tests/integration/test_migrations.py`.

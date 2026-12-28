@@ -79,8 +79,8 @@ None.
 
 ## Non-Goals
 
-- Holding capacity before settlement. `negotiation-time-capacity-hold` moves the hold
-  earlier once held time is charged (D3).
+- Holding capacity before settlement. `offer-paid-capacity-holds` lets a buyer pay to
+  hold capacity before it settles (D3).
 - Removing the race between two negotiations for the same capacity (D4).
 - Any change to the site: its route, its ledger, its client or its matching (D6).
 - Which shapes a seller will consider, and their price. Admissibility and shape pricing
@@ -103,10 +103,11 @@ None.
 - `settle-capacity-claim-vocabulary` adds the category of compute to the claim this
   change probes. The probe sends the claim the reserve would send, so it carries the
   category once that change lands. Whichever lands second reverifies against the other.
-- `negotiation-time-capacity-hold` holds capacity during negotiation. A thread that
-  holds a reservation is judged by resizing it, not by a probe, which is that change's
-  to state (design Q6). Its documents have a buyer verify feasibility; whether a buyer
-  can do so without proposing is this change's Q2.
+- `offer-paid-capacity-holds` sells a buyer a capacity hold. A thread that names a
+  hold is judged against its hold and not by a probe, and how a thread names its hold
+  is that change's to decide (this design's Q6; that change's design, Q1 and Q10). It
+  asks for no buyer-facing feasibility read and names the question as this change's
+  (Q2). Neither needs the other.
 - **Builds on**, all archived: `bare-metal-mock-provisioned-deal` (the kit's
   listing-source check), `capacity-shape-envelope` (admissibility),
   `negotiation-driven-capacity-resize` (a round's shape, the evaluation order and the

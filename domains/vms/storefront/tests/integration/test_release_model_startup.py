@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-
 import pytest
 from market_settlement_runtime import SettlementConfigurationError
 from market_identity import Ed25519Signer
@@ -16,6 +14,7 @@ from market_storefront.domain_runtime import (
 )
 from market_storefront.utils import sqlite_client as sqlite_module
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 
 # A deterministic development key; never used on any network.
 SEED = b"\x75" * 32
@@ -26,9 +25,6 @@ SIGNER = Ed25519Signer(SEED)
 async def test_duplicate_release_models_refuse_startup(
     tmp_path, monkeypatch, enabled
 ):
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(SEED).rstrip(b"=").decode()
-    )
     # The process's database client is created by the first startup; this test
     # starts from none and leaves none behind.
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
@@ -51,6 +47,7 @@ async def test_duplicate_release_models_refuse_startup(
         replaced_setting(
             "identity.principal", SIGNER.identity.model_dump(mode="json")
         ),
+        replaced_setting("identity.credential_file", credential_file(tmp_path, SEED)),
     ):
         with pytest.raises(SettlementConfigurationError, match="Settlement.alkahest"):
             async with app.router.lifespan_context(app):

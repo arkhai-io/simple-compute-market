@@ -75,6 +75,10 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
     * ``[[DisputeCredential]]``, whole. An entry binds a token to an authority
       and is incomplete without one, so the entry belongs in the secret overlay.
 
+    ``[Administrator]``, which the settings model declares for the CLI, is
+    refused too: it references an operator's own credential, on the operator's
+    machine, and the storefront reads nothing from it.
+
     It accepts ``null`` wherever it accepts a key, since a values file's ``null``
     removes the key; a key it refuses stays refused.
     """
@@ -91,6 +95,7 @@ def storefront_config_definition(role: str = ROLE) -> dict[str, Any]:
         sinks, sink_key=SINK_KEY, section_fields=DELIVERY_SETTINGS, role=role
     )
     fields[any_case("disputecredential")] = False
+    fields[any_case("administrator")] = False
     return accepting_null(definition)
 
 

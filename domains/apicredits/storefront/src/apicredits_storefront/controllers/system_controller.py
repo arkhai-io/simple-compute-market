@@ -20,6 +20,7 @@ from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
     HealthResponse,
     LoopStatus,
+    SystemStatusResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,12 +64,12 @@ class SystemController:
 
     @router.get(
         "/api/v1/system/status",
-        response_model=HealthResponse,
+        response_model=SystemStatusResponse,
         summary="Full diagnostic status",
     )
     async def system_status(
         self, admitted: Admitted = admission("admin_system_status")
-    ) -> HealthResponse:
+    ) -> SystemStatusResponse:
         # The administrator's read, signed as the other storefronts' is, so the
         # canonical client reads it: it carries the storefront's principal and
         # every loop's state.
@@ -76,7 +77,11 @@ class SystemController:
         body["paused"] = _container.trading_pause.paused
         body["lifecycle"] = _lifecycle_status()
         body["time"] = StorefrontTimeRouteService().status()
-        return HealthResponse(**body)
+        # Administrators here are configuration alone, admitted as configured,
+        # and the storefront has no service peers: no configured principal can
+        # be inactive, so the report it checked is always empty.
+        body["identity"] = {"inactive_configured": []}
+        return SystemStatusResponse(**body)
 
     @router.get(
         "/api/v1/system/events",

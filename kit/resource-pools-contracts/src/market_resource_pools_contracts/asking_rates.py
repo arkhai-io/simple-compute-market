@@ -22,7 +22,8 @@ no configuration default, because a storefront-wide value would advertise one
 party's price as another site's.
 
 Validation is split by what each layer can know. Every pool-write surface checks
-structure (``validate_asking_rates``), as it does for ``listing_shapes``. The
+structure (``validate_asking_rates``), as it does for ``listing_shapes``,
+including that each asset matches ``ASSET_PATTERN``. The
 reading domain checks what only it can: that each shape is in its vocabulary,
 that no two entries price one shape, and that each period is one this version
 accepts. A declaration failing that holds the pool rather than falling through
@@ -53,6 +54,17 @@ _DECIMAL_AMOUNT = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 _UNIT = re.compile(r"[a-z][a-z0-9_-]*")
 _ENTRY_KEYS = frozenset({"shape", "amount", "asset", "period"})
 
+#: What an asking-rate asset may be: a currency code, a ticker or a ``0x``
+#: address, and no free text, so the one asset a buyer compares across listings
+#: reads as a code. The compute registry's listing schema declares the same
+#: pattern for ``pricing.asking_rate.asset`` and refuses a publication outside
+#: it, so a storefront checking it here holds the pool at configuration rather
+#: than learning of the refusal at publication. It bounds asking rates alone: a
+#: family rate's or a settlement option's asset is its settlement mechanism's,
+#: such as the scaled code ``USD/6``.
+ASSET_PATTERN = r"^[A-Za-z0-9:._-]{1,66}$"
+_ASSET = re.compile(ASSET_PATTERN)
+
 
 def _amount_problem(value: Any) -> str | None:
     if not isinstance(value, str) or not _DECIMAL_AMOUNT.fullmatch(value):
@@ -65,9 +77,12 @@ def _amount_problem(value: Any) -> str | None:
     return None
 
 
-def _token_problem(name: str, value: Any) -> str | None:
-    if not isinstance(value, str) or not value or value != value.strip():
-        return f"{name} must be a non-empty string without surrounding whitespace"
+def _asset_problem(value: Any) -> str | None:
+    # ``fullmatch`` rather than ``search``: the pattern's ``$`` also matches
+    # before a final newline, which the registry's schema refuses by a clause
+    # of its own.
+    if not isinstance(value, str) or not _ASSET.fullmatch(value):
+        return "asset must be a currency code, a ticker or a 0x address matching " + ASSET_PATTERN
     return None
 
 
@@ -93,7 +108,7 @@ def asking_rate_entry_problems(entry: Any) -> list[str]:
             problems.append(f"{where}: {problem.message}")
     if "amount" in entry and (problem := _amount_problem(entry["amount"])):
         problems.append(problem)
-    if "asset" in entry and (problem := _token_problem("asset", entry["asset"])):
+    if "asset" in entry and (problem := _asset_problem(entry["asset"])):
         problems.append(problem)
     if "period" in entry and (
         not isinstance(entry["period"], str) or not _UNIT.fullmatch(entry["period"])
@@ -277,6 +292,7 @@ def resolve_asking_rates(
 __all__ = [
     "ACCEPTED_ASKING_RATE_PERIODS",
     "ASKING_RATES_POLICY_TAG",
+    "ASSET_PATTERN",
     "ASKING_RATE_SOURCE_HINT",
     "ASKING_RATE_SOURCE_NONE",
     "ASKING_RATE_SOURCE_OVERRIDE",

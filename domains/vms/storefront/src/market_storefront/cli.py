@@ -35,6 +35,7 @@ from market_arkhai_mediation.access_check import check_configured_mediation_acce
 from market_arkhai_payments import check_configured_payments_access
 from market_deal_lifecycle.configuration import DisputeCredential, dispute_config
 
+from .cli_administrator import administrator_app, status
 from .cli_logs import logs_app
 from .cli_publish import register as register_publish_command
 from .groups.config import config_app
@@ -255,6 +256,12 @@ app.add_typer(
     help="Set, show, list, or delete the storefront's own terms for one site's pool.",
 )
 app.add_typer(deals_app, name="deals", help="Submit seller notice under the accepted Agreement.")
+app.add_typer(
+    administrator_app,
+    name="administrator",
+    help="Create an operator's administrator key.",
+)
+app.command("status")(status)
 register_publish_command(app)
 
 

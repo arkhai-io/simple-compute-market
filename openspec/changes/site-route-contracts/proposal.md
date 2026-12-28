@@ -50,8 +50,9 @@ None expected.
 ## Dependencies and Related Changes
 
 - Opened by `resolve-compute-family-findings`.
-- Coordinates with `kit-owned-storefront-auth-and-persistence` and
-  `align-package-paths-with-layers`, which touch neighbouring packages.
+- Coordinates with `kit-owned-storefront-shell`, whose first section carves what the
+  kits import out of `core/storefront`, and `align-package-paths-with-layers`, which
+  touch neighbouring packages.
 
 ## New paths
 

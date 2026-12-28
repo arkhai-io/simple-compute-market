@@ -99,6 +99,11 @@ class BuyerCapability(Protocol):
     build_provision_terms: DomainCallable
     select_policy: DomainCallable
     decode_result: DomainCallable
+    #: The listing schema identities (a filter specification's ``schema.id``)
+    #: whose listings the domain's buyer reads, and so whose vocabulary the
+    #: buyer's RFQ commands post and search in. Every buyer states it, empty
+    #: when it reads none; validation refuses a buyer that does not.
+    listing_schema_ids: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -108,6 +113,19 @@ class ImmutableBuyerCapability:
     build_provision_terms: DomainCallable
     select_policy: DomainCallable
     decode_result: DomainCallable
+    #: As :class:`BuyerCapability` states it; none by default.
+    listing_schema_ids: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        # A bare string would read as the set of its characters.
+        if not _schema_names(self.listing_schema_ids):
+            raise TypeError("listing_schema_ids must be a frozenset of non-empty strings")
+
+
+def _schema_names(value: object) -> bool:
+    """Whether ``value`` is a frozenset of non-empty strings, possibly empty."""
+
+    return isinstance(value, frozenset) and all(isinstance(name, str) and name for name in value)
 
 
 @runtime_checkable
@@ -311,6 +329,13 @@ def validate_domain_contract(
             raise DomainContractValidationError(
                 f"domain {contract.identity!s} capability {capability.value!r} "
                 f"is incomplete; missing callable hooks: {', '.join(missing)}"
+            )
+        if capability is DomainCapability.BUYER and not _schema_names(
+            getattr(implementation, "listing_schema_ids", None)
+        ):
+            raise DomainContractValidationError(
+                f"domain {contract.identity!s} buyer must state listing_schema_ids, "
+                "a frozenset of non-empty strings"
             )
         if (
             capability is DomainCapability.BUYER

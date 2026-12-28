@@ -14,6 +14,7 @@ from core_registry.api.filter_eval import (
     FilterParamError,
     build_criteria,
     evaluate_all,
+    path_values,
 )
 from core_registry.api.filter_spec import FilterDecl, FilterSpec, get_loaded_spec
 
@@ -620,3 +621,101 @@ def test_a_non_finite_listing_amount_is_excluded_rather_than_raised_on(stored):
     )
     assert not evaluate_all(_rate_listing(stored), upper)
     assert not evaluate_all(_rate_listing(stored), lower)
+
+
+# ---------------------------------------------------------------------------
+# utc_instant and region, over a constructed spec stating only their filters.
+# ---------------------------------------------------------------------------
+
+def _demand_spec(on_missing: str = "fail") -> FilterSpec:
+    return FilterSpec(
+        version=1,
+        listing_shape={"type": "object"},
+        filters=[
+            FilterDecl(
+                name="start_from",
+                path="$.start_window.latest",
+                op="range",
+                value_type="utc_instant",
+                alias_kind="lower_bound",
+                on_missing=on_missing,
+            ),
+            FilterDecl(name="region", path="$.regions[*]", op="in", value_type="region", on_missing="fail"),
+        ],
+    )
+
+
+def _latest(value) -> dict:
+    return {"start_window": {"latest": value}}
+
+
+class TestUtcInstant:
+    def test_a_bound_that_is_not_an_instant_is_refused(self):
+        with pytest.raises(FilterParamError, match="UTC instant"):
+            build_criteria(_demand_spec(), {"start_from": "next tuesday"})
+
+    def test_instants_compare_as_instants_not_text(self):
+        spec = _demand_spec()
+        assert _match(spec, _latest("2027-01-15T01:00:00+00:00"), start_from="2027-01-15T00:00:00Z")
+        assert _match(spec, _latest("2027-01-15T00:00:00+00:00"), start_from="2027-01-15T00:00:00Z")
+        assert not _match(spec, _latest("2027-01-14T23:59:59Z"), start_from="2027-01-15T00:00:00Z")
+
+    def test_a_set_form_interval_bounds_both_sides(self):
+        spec = _demand_spec()
+        window = "range:[2027-01-01T00:00:00Z,2027-02-01T00:00:00Z)"
+        assert _match(spec, _latest("2027-01-15T00:00:00Z"), start_from=window)
+        assert not _match(spec, _latest("2027-02-01T00:00:00Z"), start_from=window)
+
+    @pytest.mark.parametrize("stored", ["soon", "2027-01-15T00:00:00", "2027-01-15T02:00:00+02:00", 1768435200])
+    @pytest.mark.parametrize("on_missing", ["fail", "pass"])
+    def test_a_stored_value_that_is_not_an_instant_is_decided_by_on_missing(self, stored, on_missing):
+        passed = _match(_demand_spec(on_missing), _latest(stored), start_from="2027-01-15T00:00:00Z")
+        assert passed is (on_missing == "pass")
+
+
+class TestRegion:
+    @pytest.mark.parametrize(("stated", "found"), [("DE", True), ("150", True), ("001", True), ("FR", False)])
+    def test_a_country_finds_the_areas_holding_it(self, stated, found):
+        assert _match(_demand_spec(), {"regions": [stated]}, region="DE") is found
+
+    @pytest.mark.parametrize(("stated", "found"), [("150", True), ("DE", True), ("001", True), ("142", False)])
+    def test_an_area_finds_its_members_and_its_holders(self, stated, found):
+        assert _match(_demand_spec(), {"regions": [stated]}, region="150") is found
+
+    def test_an_opaque_token_finds_only_itself(self):
+        spec = _demand_spec()
+        assert _match(spec, {"regions": ["eu-central-1"]}, region="eu-central-1")
+        assert not _match(spec, {"regions": ["DE"]}, region="eu-central-1")
+
+    def test_any_stated_region_and_any_queried_region_may_match(self):
+        assert _match(_demand_spec(), {"regions": ["JP", "155"]}, region="in:[US,DE]")
+
+    @pytest.mark.parametrize(("value", "fragment"), [("999", "M49 area"), ("eu\tcentral", "control character")])
+    def test_a_query_value_that_is_not_a_region_is_refused(self, value, fragment):
+        with pytest.raises(FilterParamError, match=fragment):
+            build_criteria(_demand_spec(), {"region": value})
+
+
+class TestPathValues:
+    """The evaluator's path resolution, public so the values RFQ search keeps are
+    resolved exactly as a filter resolves them."""
+
+    RFQ = {
+        "requirements": {"gpu_model": "H100", "gpu_count": 8, "sla": 99.5, "static_ip": True},
+        "node_count": 100,
+        "regions": ["DE", "150", "eu-central-1"],
+        "start_window": {"earliest": "2027-01-01T00:00:00Z", "latest": "2027-02-01T00:00:00Z"},
+        "term_seconds": 15552000,
+        "target_rate": {"amount": "18.50", "asset": "USD", "period": "hour"},
+        "note": "Deposits by arrangement.",
+    }
+
+    def test_an_array_projection_yields_every_element(self):
+        assert path_values(self.RFQ, "$.regions[*]") == ["DE", "150", "eu-central-1"]
+
+    def test_a_scalar_path_yields_its_one_value(self):
+        assert path_values(self.RFQ, "$.requirements.gpu_count") == [8]
+
+    def test_a_null_or_absent_value_yields_nothing(self):
+        assert path_values({"requirements": {"gpu_count": None}}, "$.requirements.gpu_count") == []
+        assert path_values(self.RFQ, "$.requirements.vcpu_count") == []

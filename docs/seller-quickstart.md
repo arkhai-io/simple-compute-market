@@ -21,8 +21,9 @@ buyer-side escrow requirements.
 
 ## Prerequisites
 
-- A canonical public marketplace identity and matching signing material
-  injected through `ARKHAI_IDENTITY_CREDENTIAL`.
+- A canonical public marketplace identity, and a file holding only its signing
+  credential, which the stack mounts read-only and the storefront reads once at
+  startup; likewise a provisioning authority identity and its credential file.
 - A listing registry URL, authority principal pin, and any write-scoped bearer
   token required to publish.
 - For Alkahest settlement only: an EVM wallet funded with gas and the accepted
@@ -56,6 +57,11 @@ port = 8001
 base_url = "http://<YOUR_PUBLIC_IP>:8001/"
 db_path = "./src/market_storefront/data/storefront/agent.db"
 log_file_path = "./logs/seller.log"
+
+[identity]
+# Where compose/seller.yml mounts the credential file; the storefront refuses to
+# start unless the credential in it signs as the principal below.
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [identity.principal]
 scheme = "ed25519"
@@ -433,16 +439,30 @@ document declaring them before it starts.
 ## 5. Bring it up
 
 `compose/seller.yml` bundles the storefront and provisioning services. It needs
-three operator-provided files: `config.seller.toml`, and the SSH private key and
-host definitions document from the previous section, which it mounts into the
-provisioning service and names with `PROVISIONING_HOST_DEFINITIONS_PATH`. Pass
-absolute paths via env to avoid docker compose's
-relative-path-resolves-from-the-compose-file gotcha:
+five operator-provided files: `config.seller.toml`; the SSH private key and host
+definitions document from the previous section, which it mounts into the
+provisioning service and names with `PROVISIONING_HOST_DEFINITIONS_PATH`; and the
+two signing credential files, each holding only its credential (unpadded base64url
+for `ed25519`, hexadecimal for `eip191`), which it mounts read-only where
+`credential_file` names them. Each service refuses to start when its file is
+missing, holds another principal's credential, or when `ARKHAI_IDENTITY_CREDENTIAL`
+is set in its environment. The stack also takes the public principals the
+provisioning service pins: its own, the storefront's (the `[identity.principal]`
+of `config.seller.toml`), and its administrator's. Pass absolute paths via env to
+avoid docker compose's relative-path-resolves-from-the-compose-file gotcha:
 
 ```bash
 SELLER_CONFIG_PATH="$PWD/config.seller.toml" \
 SELLER_SSH_PRIVKEY="$PWD/keys/id_ed25519" \
 SELLER_HOST_DEFINITIONS="$PWD/host-definitions.yaml" \
+SELLER_IDENTITY_CREDENTIAL_FILE="$PWD/keys/storefront.credential" \
+SELLER_PROVISIONING_IDENTITY_CREDENTIAL_FILE="$PWD/keys/provisioning.credential" \
+SELLER_IDENTITY_SCHEME=ed25519 \
+SELLER_IDENTITY_IDENTIFIER="<unpadded-base64url-public-key>" \
+SELLER_PROVISIONING_IDENTITY_SCHEME=ed25519 \
+SELLER_PROVISIONING_IDENTITY_IDENTIFIER="<provisioning-authority-public-key>" \
+SELLER_PROVISIONING_ADMIN_IDENTITY_SCHEME=ed25519 \
+SELLER_PROVISIONING_ADMIN_IDENTITY_IDENTIFIER="<provisioning-admin-public-key>" \
 docker compose -f compose/seller.yml up -d
 
 docker compose -f compose/seller.yml logs -f seller-storefront
@@ -459,7 +479,7 @@ docker compose -f compose/seller.yml exec seller-provisioning ansible all \
 
 `SUCCESS / ping: pong` means a settled deal will create a VM on that host.
 
-Keep `admin_api_key`, `ARKHAI_IDENTITY_CREDENTIAL`, and any Alkahest wallet
+Keep `admin_api_key`, the two credential files, and any Alkahest wallet
 private key in the deployment's secret boundary rather than a committed
 configuration. The storefront has no provisioning mode: whether a deal's
 delivery is mocked or live is the provisioning service's to decide.

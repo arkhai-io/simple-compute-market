@@ -9,13 +9,11 @@ unresolvable citation is a blocking defect rather than a stale link.
 the evidence kinds' guides; the harness skill directories mirror its skills through
 links, so it alone is checked.
 
-The existence test this replaces could not fail on a rename-to-tombstone,
-which is the most likely broken citation in a renaming change: a tombstoned
-file still exists on disk, so `Path.exists()` is true of a file that is
-pending deletion and whose content is gone. The predicate for that lives in
-`scripts/tombstones.py` and is imported rather than reimplemented, because a
-check that disagreed with the prune utility about what a tombstone is would
-pass on files the prune then deletes.
+A tombstoned target can still exist on disk, so `Path.exists()` alone
+cannot tell whether a citation has usable content. Import the predicate
+from `scripts/tombstones.py` so citation checking and pruning treat the
+same files as tombstones: a check that disagreed with the prune utility
+would pass on files the prune then deletes.
 
 A specification, the guidance, the architecture description and a handbook also name
 no change (docs/guidance/engineering/documentation.md, "Specifications, guidance,

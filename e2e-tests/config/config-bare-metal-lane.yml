@@ -7,7 +7,7 @@
 # eip191 (Anvil 2), and its whole-host fixture's hourly price in USD/6 minor
 # units and its mandate's authorization window. Public deterministic
 # development values, never for a public network; the credential restates
-# dev-env/identities/bob.identity.env, and
+# dev-env/identities/bob.eip191, and
 # tools/payments-lane-double/tests/integration/test_lane_env.py holds the two
 # equal.
 # ---------------------------------------------------------------------------

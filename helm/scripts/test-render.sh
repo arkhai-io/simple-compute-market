@@ -172,8 +172,9 @@ OVERLAP_PROVISIONING_CONFIGMAP="$(extract_section "$OVERLAP_RENDERED" 'provision
 
 expect_present "$DEFAULT_CONFIGMAP" 'storefront\.json:' "storefront ConfigMap renders"
 expect_present "$DEFAULT_DEPLOYMENT" 'mountPath: +/etc/arkhai/storefront\.json$' "storefront mounts public config"
-expect_present "$DEFAULT_DEPLOYMENT" 'name: +ARKHAI_IDENTITY_CREDENTIAL' "signer credential uses environment injection"
-expect_present "$DEFAULT_DEPLOYMENT" 'name: +\"?arkhai-bob-identity\"?' "signer credential references a Secret"
+expect_absent "$DEFAULT_RENDERED" 'ARKHAI_IDENTITY_CREDENTIAL' "no manifest sets the retired signing-credential variable"
+expect_present "$DEFAULT_DEPLOYMENT" 'mountPath: +"/var/run/secrets/arkhai/storefront-identity"$' "signer credential mounts as a file"
+expect_present "$DEFAULT_DEPLOYMENT" 'secretName: +\"?arkhai-bob-identity\"?' "signer credential references a Secret"
 expect_absent "$DEFAULT_RENDERED" 'private_key|privateKey|request_credential' "default manifests contain no signing key fields"
 expect_absent "$DEFAULT_RENDERED" 'admin_api_key|adminApiKey|X-Admin-Key' "default manifests contain no legacy administrator shared secret"
 expect_absent "$DEFAULT_RENDERED" 'charts/bare-metal-storefront/' "default render omits the dedicated bare-metal storefront"
@@ -236,7 +237,7 @@ expect_present "$TWO_REGISTRIES_RENDERED" 'name: +'"$RELEASE"'-registries-api-cr
 expect_present "$TWO_REGISTRIES_RENDERED" 'name: +'"$RELEASE"'-registries-registry' "dual render keeps an independent compute Service"
 expect_present "$TWO_REGISTRIES_RENDERED" 'name: +'"$RELEASE"'-registries-api-credits-registry' "dual render creates an independent API-credits Service"
 
-expect_present "$PAYMENTS_DEPLOYMENT" 'name: +\"?payments-bob-marketplace-identity\"?' "wallet-free signer comes from a Secret reference"
+expect_present "$PAYMENTS_DEPLOYMENT" 'secretName: +\"?payments-bob-marketplace-identity\"?' "wallet-free signer comes from a Secret reference"
 expect_absent "$PAYMENTS_DEPLOYMENT" 'CHAIN_ID|RPC_URL' "wallet-free storefront pod omits chain configuration"
 expect_absent "$PAYMENTS_DEPLOYMENT" 'STOREFRONT_SETTLEMENT__HOSTED|HOSTED_SETTLEMENT' "wallet-free storefront pod emits no legacy settlement environment"
 expect_absent "$PAYMENTS_REGISTRY" 'CHAIN_ID|RPC_URL' "wallet-free registry profile omits chain configuration"
@@ -252,8 +253,8 @@ expect_absent "$PROVISIONING_CONFIGMAP" '"principals":' "provisioning renders si
 expect_absent "$PAYMENTS_RENDERED" 'admin_api_key|adminApiKey|X-Admin-Key' "wallet-free manifests contain no legacy administrator shared secret"
 expect_present "$PROVISIONING_CONFIGMAP" '"identifier": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"' "wallet-free provisioning pins the trusted storefront principal"
 expect_present "$PROVISIONING_CONFIGMAP" '"identifier": "5zTqbCtiV95yNV5HKqBaTEh-a0Y8Ap7TBt8vAbVja1g"' "wallet-free provisioning pins a distinct administrator principal"
-expect_present "$PROVISIONING_DEPLOYMENT" 'name: +ARKHAI_IDENTITY_CREDENTIAL' "wallet-free provisioning injects its signer credential"
-expect_present "$PROVISIONING_DEPLOYMENT" 'name: +\"?payments-provisioning-identity\"?' "wallet-free provisioning signer is Secret-referenced"
+expect_absent "$PAYMENTS_RENDERED" 'ARKHAI_IDENTITY_CREDENTIAL' "wallet-free manifests set no retired signing-credential variable"
+expect_present "$PROVISIONING_DEPLOYMENT" 'secretName: +\"?payments-provisioning-identity\"?' "wallet-free provisioning signer is Secret-referenced"
 expect_present "$PAYMENTS_RENDERED" 'image: +[^[:space:]]+@sha256:1111111111111111111111111111111111111111111111111111111111111111' "wallet-free registry image is digest-pinned"
 expect_present "$PAYMENTS_RENDERED" 'image: +[^[:space:]]+@sha256:2222222222222222222222222222222222222222222222222222222222222222' "wallet-free provisioning image is digest-pinned"
 expect_present "$PAYMENTS_RENDERED" 'image: +[^[:space:]]+@sha256:3333333333333333333333333333333333333333333333333333333333333333' "wallet-free storefront image is digest-pinned"
@@ -261,7 +262,7 @@ expect_present "$PAYMENTS_RENDERED" 'image: +[^[:space:]]+@sha256:44444444444444
 expect_absent "$PAYMENTS_RENDERED" 'kind: +Secret|sshPrivateKey|golden_root_ssh_password|relay_token' "wallet-free chart renders only pre-existing Secret references"
 
 expect_absent "$OVERLAP_PROVISIONING_CONFIGMAP" '^[[:space:]]+principals:' "overlap profile keeps provisioning bootstrap identities singular"
-expect_present "$EVM_DEPLOYMENT" 'name: +\"?evm-bob-marketplace-identity\"?' "EVM marketplace signer is Secret-referenced"
+expect_present "$EVM_DEPLOYMENT" 'secretName: +\"?evm-bob-marketplace-identity\"?' "EVM marketplace signer is Secret-referenced"
 expect_present "$EVM_DEPLOYMENT" 'secretName: +\"?evm-bob-runtime\"?' "EVM wallet overlay is Secret-referenced"
 expect_absent "$EVM_RENDERED" 'private_key|privateKey|request_credential|sshPrivateKey|golden_root_ssh_password|relay_token' "EVM manifests reference secrets without embedding keys"
 

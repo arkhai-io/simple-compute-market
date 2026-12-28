@@ -179,9 +179,10 @@ sets, its origin as far ahead as its `created`. Everything else about that reque
 verified as for every request, its request-ID reservation included; under frozen,
 forward-only time an exact retry runs again under the route's `RERUN` declaration and
 changes nothing once its instant is reached, and a setting naming an instant earlier
-than the source's is refused. Signing at one instant and verifying at another with a
-per-call clock in the caller, advancing in steps within the skew, and a bearer control
-token on a signed administrator surface were rejected.
+than the source's is refused. On a signed administrator surface, an advance across the
+skew goes through this exemption alone: no caller signs at one instant and verifies at another with a per-call clock of
+its own, no harness advances in steps within the skew, and no signed administrator
+surface takes a bearer control token.
 
 Version 2 — `arkhai.market-request-signature.v2` and its response profile, a
 domain-separated, length-delimited canonical byte sequence over a canonical JSON body
@@ -300,8 +301,12 @@ The unauthenticated mark carries these routes, and no others:
 - the storefronts' own listing reads, `/api/v1/listings` and
   `/api/v1/listings/{listing_id}`;
 - the registry's administrator routes behind its administrator API key,
-  `/admin/api-keys`, `/admin/api-keys/{key_id}` and `/admin/status`, and its injected
-  time route, `/admin/time`, which that key, not a signature, guards.
+  `/admin/api-keys`, `/admin/api-keys/{key_id}`,
+  `/admin/api-keys/issuances/{issuance_id}`, `/admin/status`,
+  `/admin/lifecycle/{loop}/pause`, `/resume`, `/run-cycle` and `/preview`,
+  `/admin/introductions/{introduction_id}`, `/admin/rfqs/{rfq_id}` and its
+  `/takedown`, and its injected time route, `/admin/time`, which that key, not a
+  signature, guards.
 
 A time-setting route its authority signs — a storefront's `POST /api/v1/admin/time`,
 the API-credits service's `POST /api/v1/system/time` — carries a `RERUN` declaration,
@@ -575,7 +580,7 @@ The XDG profile repository is public local metadata, not an identity authority o
 
 Two modules of `kit/identity` hold it. `market_identity.profiles` stores the versioned public XDG metadata: stable random profile UUIDs, canonical principal history, redacted provider references, selection and lifecycle, and opaque authority bindings. `market_identity.credentials` is the closed keyring, strict-file and environment provider registry. Neither depends upward into buyer core or a domain.
 
-Core buyer orchestration resolves a `ResolvedBuyerIdentity` once. Fresh work uses the selected profile's primary principal; recovery uses the profile UUID and canonical principal already reserved in run-log version 3. Rotation therefore changes the signer for new work without mutating accepted operation ownership. Retention blockers are computed across recoverable runs and retained authority bindings before retirement or deletion.
+Core buyer orchestration resolves a `ResolvedBuyerIdentity` once, at the command boundary, from the profiles and credential providers this kit holds, and every buyer plugin receives only the signer and safe profile context ([buyer orchestration, "Core owns profile selection and signer injection"](../buyer-orchestration/spec.md#requirement-core-owns-profile-selection-and-signer-injection)). Fresh work uses the selected profile's primary principal; recovery uses the profile UUID and canonical principal already reserved in run-log version 3. Rotation therefore changes the signer for new work without mutating accepted operation ownership. Retention blockers are computed across recoverable runs and retained authority bindings before retirement or deletion.
 
 Profile-store and run-log migration is one recoverable commit protocol: all candidates are staged and validated, originals are retained behind a durable manifest, and a pre-activation failure restores every replacement. An unresolved manifest blocks runtime rather than admitting mixed legacy/profile identity.
 
@@ -611,6 +616,38 @@ over it. The environment provider, which cannot store, refuses. The keyring loca
 entry may hold `/`-separated segments, so login's references are
 `arkhai-market/<profile UUID>/key` and `.../session`, or a secret file `PATH` and
 `PATH.session`.
+
+`principal_holder` in `market_identity.profiles` is the one rule for which profile holds
+a principal: the active profile with it among its non-retired principals, primary or
+retained, which is the invariant the store's validation holds — an active principal
+belongs to at most one profile. Login asks it through
+`BuyerProfileService.profile_holding` to refuse a held key in its own words;
+`create_account_profile` checks it against the very store it replaces, so a profile
+another process gave the key since login looked is refused before anything is stored;
+and rotation's check that a replacement principal belongs to no other profile calls it.
+A store candidate that breaks an invariant, whether a store function built it or it was
+passed to `ProfileRepository.replace` or `update`, is refused as `ProfileStoreError`,
+naming each invariant from the validation's messages and never quoting the candidate's
+metadata, so any path that would break one reaches the CLI's account handler as a
+refusal rather than a traceback.
+
+A profile mutation that stores a secret and then fails — creating a profile with a
+generated key, a rotation's replacement key, creating an account profile, and renewing
+a session that had ended — deletes only the secrets the store does not name. The
+repository's replacement can fail after its rename made the new store visible, its
+`chmod` or directory fsync failing, with that store already naming the secret, so once
+the replacement was attempted the service reads the store again and deletes only the
+references it does not name; when the store cannot be read, it deletes nothing, since a
+leftover secret is harmless and a profile naming a deleted one is not. The original
+failure propagates unchanged: one after a rename stays an untyped `OSError`, which the
+CLI reports as a traceback, not a refusal. A provider removes a secret it created but
+fails to report stored: the secret-file provider's exclusive create attempts to remove
+the file when the directory fsync after it fails, and a removal that fails leaves an
+orphan secret no profile names. A keyring backend may write an entry and then raise, so
+the keyring provider reads the entry back when its write raises: holding the value
+written, the store took effect and returns; holding anything else, nothing was replaced
+and it raises `CredentialProviderError`; and when the read-back fails too, the outcome is
+unknown and the backend's exception propagates untyped.
 
 ## Account login and the account service
 
@@ -671,11 +708,58 @@ that channel.
 Login writes an account-bound profile and never replaces a key
 ([Login writes the account key into an account-bound profile](spec.md#requirement-login-writes-the-account-key-into-an-account-bound-profile)):
 with no profile bound to the issuer and account it creates one, named by `--profile`
-or `account`, and selects it only when none is selected; with one bound, it stores the
-new refresh token at the same session reference and changes nothing else; a
-`--profile` holding another key is refused naming both principals, since a profile's
-history ties runs and payer bindings to its principal. A failure after either secret is
-stored deletes what was stored. `market logout` revokes the refresh token at the
+or `account`, and selects it only when none is selected; with an active one bound, it
+stores the new refresh token at the same session reference and changes nothing else.
+Before creating a profile, and before its name check, login looks for the profile
+holding the key — an active profile with the key's principal among its non-retired
+principals, the store's own rule ("Local buyer profile boundary" above) — and refuses
+when one does, storing nothing and naming the key, that profile and its binding (to
+this account at another issuer, to another account, or to none), with the remedy of
+retiring it (`market profile retire`) and logging in again: under another name, or
+after deleting the retired profile, when the new profile would take its name. The
+holder is checked first, so the name check finds a profile under the name only when it
+holds another key, refused naming both principals, since a profile's history ties runs
+and payer bindings to its principal, or is retired, refused in its own words with the
+remedies of another name or deleting it.
+
+A profile's account binding is fixed once bound, so a profile bound to the account
+under another issuer is retired, never rebound. Under the configured issuer it can
+refresh no certificate and log out only locally, so retiring it gives up only its UUID
+and its name, which deleting the retired profile frees; and the CLI cannot tell an
+earlier issuer that is gone from a live alias of the same service, between which a
+binding moved on each login would flip, dropping its session each time. A retired
+profile bound to the account is refused at both binding lookups, never renewed: no
+command can use a retired profile, retirement is final, and creation's binding check
+counts retired profiles, so deleting it is the way back. A failure after either secret
+is stored deletes only what the store, read again after the failure, does not name
+("Local buyer profile boundary" above).
+
+A login refused after sign-in revokes the session it obtained (RFC 7009), best effort,
+as logout does: a refresh token left live fetches the account's key by writeback until
+it lapses, and a buyer working through a refusal's remedy logs in more than once. Login
+holds the newest refresh token — the sign-in's, then the writeback refresh's rotated
+one as soon as the refresh answers, a refused answer's included, which the client
+raises as `RefreshAnswerRefused` carrying it — since a service may answer a superseded
+token's revocation `200` without ending the session. The refusals revoked on are the
+failures the CLI's account handler reports (`ACCOUNT_FAILURES`: `AccountLoginError`,
+`ProfileServiceError`, `ProfileStoreError` and `CredentialProviderError`), each raised
+before the write it refuses takes effect, so a refused login has kept no session. A
+failure whose write may have taken effect — an `OSError` after a rename, or a keyring
+write whose read-back fails ("Local buyer profile boundary" above) — is untyped and
+revokes nothing, nor does an interrupt. The refusal says the session was revoked, or,
+when the revocation fails, names the issuer and the failure and says the session is not
+kept on this machine and lapses at the account service; the refusal and its exit status
+stay its own. The refusals' wording is `_held_key_refusal`, `_refuse_retired` and
+`_LoginRefusal` in `core_buyer.account_login`.
+
+Once the session is stored, login caches the sign-in
+grant's market certificate in the profile's certificate cache ("Account certificates"
+below), holding the profile's session lock, which a first login takes before it
+publishes the profile, so no command that finds the new profile can refresh and cache a
+newer certificate before login caches its own. The write is best effort: a login whose
+cache write fails still succeeds, and a later command obtains a certificate from the
+stored session. The certificate never reaches the CLI's output or the profile's
+metadata. `market logout` revokes the refresh token at the
 issuer first (RFC 7009) and, once the issuer answers `200`, nulls the session in the
 store and then deletes the cached certificate and the token, so a deletion that fails
 leaves an unreferenced secret rather than a profile naming a deleted one; a failed
@@ -685,6 +769,14 @@ revoking and warns that the issuer has not confirmed it. A deletion that fails l
 the refresh token stored with no command to delete it, an unowned gap recorded in the
 [change index](../../changes/README.md). `market profile rotate` refuses an
 account-bound profile, which would move it to a key no certificate binds.
+
+The account's other clients sign with that one key without holding it. The hosted web
+client signs a person's version 3 requests through the account service's custody; it
+obtains no account certificate, so its requests carry no `Market-Account` and are
+admitted under their principal alone. That its requests verify under the principal the
+CLI's written-back key holds, for the account the CLI's certificate names, is an
+observation of the account login's live verification
+([`TESTING.md`, "Live verification"](../../../docs/development/TESTING.md#live-verification)).
 
 The account service is relied on to keep each account's one key in custody it can
 destroy per key, recording which keys it has held; to bind in a certificate only the
@@ -809,6 +901,36 @@ attempt signed late in its window still arrives before the certificate expires, 
 otherwise refreshes it through the profile's session, keeping a rotated refresh token.
 It reads the cache only while the profile has a session.
 
+The account service rotates the refresh token on every refresh and detects its reuse
+([The account service rotates refresh tokens and the CLI keeps the newest](spec.md#requirement-the-account-service-rotates-refresh-tokens-and-the-cli-keeps-the-newest);
+RFC 9700's rotation for a public client): a refresh's answer carries a new refresh token
+beside the certificate, and a token a newer one superseded is refused `invalid_grant` at
+any time. Presented past a reuse grace the service fixes, which runs from the refresh
+that superseded it, a superseded token revokes the session's refresh token and every
+access token the service checks itself, the writeback token among them (RFC 9700
+§4.14.2); within the grace the service may take the reuse for a benign race and revoke
+nothing, as the hosted account service does. A certificate the session already issued
+lives to its `exp`, since a verifier checks it offline and consults no revocation, so
+reuse detection ends the session, not the certificates it issued, which live at most 30
+minutes. The contract fixes no grace: its length is the service's.
+
+The CLI serializes its refreshes per profile, since two `market` processes refreshing
+at once would otherwise present one token, and the refused one would send without a
+certificate and tell a buyer whose session is live to run `market login`. The source
+takes an exclusive `flock` on the profile's session lock, an owner-only regular file,
+`.<profile UUID>.session.lock`, beside the profile store in an owner-controlled
+directory. It is not the store's own lock, so a refresh holding it never blocks another
+profile's work or the store's commits. Holding it, the source reads the session and the
+certificate cache again, answers a certificate another process cached meanwhile while
+the refresh margin remains, and otherwise refreshes with the token it read under the
+lock and stores the rotated token and the certificate before releasing it. Login's
+writeback refresh, a repeat login's renewal, logout and account deletion hold the same
+lock across their session mutation. When the token a refresh returned cannot be stored,
+the command still sends the certificate that refresh returned and warns, naming the
+issuer, that the refreshed session was not kept and `market login` is needed: the only
+copy of the current token is the process's, and the superseded token left in the store
+is refused at the next refresh.
+
 Attachment is best effort. When the source cannot obtain a fresh certificate — the
 issuer unreachable, the refresh token expired or revoked, no session, or `[Account]`
 naming another issuer — it answers `NoCertificate` with the reason, the request is
@@ -826,11 +948,11 @@ and work needing no account does not wait on that service. A refused write's out
 is recorded under its request ID, so a replacement goes under a new one. Leaving the
 certificate out costs only the sender, but for one case: a banned account could
 present as its bare principal, and since each account holds exactly one key, a deny of
-the account denies that principal too. Failing every request when no certificate can
-be had, failing only the operations a client marks as granted to accounts, and
-attaching only on such operations were rejected: the first stops reads with the
-account service, and the others put a copy of each authority's route policy in the
-client or make authenticating who signed route-specific.
+the account denies that principal too. The client neither fails every request when
+no certificate can be had, nor fails only the operations it marks as granted to
+accounts, nor attaches a certificate only on such operations: the first would stop
+reads with the account service, and the others would put a copy of each authority's
+route policy in the client or make authenticating who signed route-specific.
 
 ## Protocol ownership
 
@@ -844,9 +966,9 @@ Three surfaces are the market's own: the writeback exchange, `Market-Account` an
 covered position, and the refusal codes `account_certificate_refused` and the
 registry's `admission_required`. Every standard part runs on an existing library —
 Authlib for the OAuth client, `joserfc` for EdDSA, JWK thumbprints and the JWS — and
-nothing is a cryptographic construction of the market's own; an issuance protocol of
-the account service's own was rejected as one the double and the hosted service would
-share as the market's invention.
+nothing is a cryptographic construction of the market's own; the account service has
+no issuance protocol of its own, since the double and the hosted service would share
+one as the market's invention.
 
 ## Related contracts
 

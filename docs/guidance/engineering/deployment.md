@@ -43,6 +43,14 @@ dependency it cannot reach is reported, or exited on where the service has no
 meaningful work without it, never refused as wrong configuration
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
 
+A configuration entry that is well formed but takes no effect — a grant naming a key
+the service holds no record of, an entry left over after a rotation — is not
+incoherent: the service starts, warns at startup naming the entry, and reports it on
+its status surface. Such an entry grants nothing, so refusing it turns a harmless slip
+into an outage at the service's next restart. An entry that grants ambiguously — one
+key named under two identities — is incoherent and refused, naming both, because what
+it grants would depend on a choice nobody made.
+
 ## A deployment checks before it deploys, through the same command
 
 A target or script that deploys what a repository holds has a check, run through the
@@ -54,11 +62,16 @@ which also runs alone, and deploys only under its apply variable, stopping after
 check without it.
 
 What the check covers is the deployment's own: that the cluster or host it deploys
-into is reachable, that the images it deploys are built, that its configuration
-renders. It never waits on the deployed service's dependencies
+into is reachable, that each artifact it deploys is held in the environment's stores
+with the digest the build's inventory records, that its configuration renders. An
+artifact held under its name with another digest, such as one a later load wrote, is
+refused, naming the artifact, since the deployment would run bytes its inventory does
+not describe
+([Releasing, "A build is described by its inventory"](releasing.md#a-build-is-described-by-its-inventory)).
+It never waits on the deployed service's dependencies
 ([A deployment does not wait on a service's dependencies](#a-deployment-does-not-wait-on-a-services-dependencies)).
 The check is the harmless bare run an operational command owes
-([Implementation](implementation.md#an-operational-command-changes-nothing-when-run-bare)),
+([Operational commands](operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),
 and a deployment another repository runs is that repository's to check.
 
 ## A local release configures a service through the values a deployment uses

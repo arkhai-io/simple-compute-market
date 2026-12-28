@@ -22,6 +22,7 @@ from market_core import (
 from . import buy_cli as buy_module
 from . import negotiate_cli as negotiate_module
 from . import settle_cli as settle_module
+from .common import APICREDITS_SCHEMA_ID
 from .listing_cli import listing_app
 from .settlement_composition import (
     buyer_settlement_readiness,
@@ -104,6 +105,7 @@ def _buyer_market_domain() -> MarketDomainContract:
             build_provision_terms=make_api_credits_provision_terms,
             select_policy=configured_buyer_policy,
             decode_result=base.codecs.result,
+            listing_schema_ids=frozenset({APICREDITS_SCHEMA_ID}),
         ),
     )
 

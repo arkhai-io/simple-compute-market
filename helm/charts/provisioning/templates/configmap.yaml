@@ -11,7 +11,8 @@ metadata:
 data:
   config-production.yml: |
     {{- $config := deepCopy .Values.config -}}
-    {{- $_ := set $config "identity" .Values.identity.principal -}}
+    {{- /* The credential file is the mount's, so the two cannot disagree. */}}
+    {{- $_ := set $config "identity" (merge (dict "credential_file" (include "provisioning.credentialFile" .)) (deepCopy .Values.identity.principal)) -}}
     {{- /*
       The path is derived from the document's presence, not configured beside
       it. Two independent settings could disagree, and the failure when they do

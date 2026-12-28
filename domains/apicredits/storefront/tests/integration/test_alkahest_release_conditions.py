@@ -16,7 +16,6 @@ a deterministic development value, never used on a public network.
 from __future__ import annotations
 
 import asyncio
-import base64
 import sqlite3
 import threading
 from contextlib import asynccontextmanager, contextmanager
@@ -42,6 +41,7 @@ from apicredits_storefront.services import capacity_client as capacity_module
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils import sqlite_client as sqlite_module
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.credential_files import credential_file
 from tests.integration.test_publish_reconcile import _QuotaRuntime
 
 SEED = b"\x22" * 32
@@ -112,9 +112,6 @@ def _settlement(*, enabled: bool = True, **alkahest) -> dict:
 def storefront(tmp_path, monkeypatch):
     """The configuration a seller's storefront starts from, and its database path."""
     db_path = tmp_path / "credits-storefront.db"
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(SEED).rstrip(b"=").decode()
-    )
     # The process's database client is created by the first startup; each test
     # starts from none and leaves none behind.
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
@@ -133,8 +130,9 @@ def storefront(tmp_path, monkeypatch):
         identity={
             "scheme": identity.scheme.value,
             "identifier": identity.identifier,
-            "admin_principals": {
-                "identities": [ADMIN_SIGNER.identity.model_dump(mode="json")]
+            "credential_file": credential_file(tmp_path, SEED),
+            "administrators": {
+                "operator": {"principals": [ADMIN_SIGNER.identity.model_dump(mode="json")]}
             },
         },
         wallet={"address": SELLER_WALLET, "private_key": SELLER_WALLET_KEY},

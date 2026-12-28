@@ -40,7 +40,7 @@ Core and registry-client markers/config exist, but core typecheck fails and mark
   `fastapi` are this ratchet's to catch. Suggested resolution: add "every distribution the source imports is declared,
   and every declared internal distribution is imported or carries a stated runtime
   reason" to the acceptance criterion for every ratcheted package, and sequence the `core/storefront` step after
-  `kit-owned-storefront-auth-and-persistence` and `move-escrow-into-alkahest` decide
+  `kit-owned-storefront-shell`'s carve-out of what the kits import, and after `move-escrow-into-alkahest` decides
   whether `refund`, `token_transfer`, and `escrow_identity` leave for `kit/alkahest`
   (the recommended outcome) or stay and are declared. The reverse direction is a warning
   rather than a defect, since a declaration can exist to install a plugin or a

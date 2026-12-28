@@ -6,13 +6,15 @@
 # Public development identities (standard Anvil accounts), never for a public
 # network; see dev-env/identities/README.md, "The bare-metal lane". Quoted, so
 # each hex identifier stays a string. A repository test holds them to the signer
-# credential the service mounts (dev-env/identities/provisioning.identity.env)
+# credential the service mounts (dev-env/identities/provisioning.eip191)
 # and the runner's `bare_metal_lane` pins in e2e-tests/config/config-docker.yml.
 
 # The site authority's own signer: Anvil 0.
 identity:
   scheme: "eip191"
   identifier: "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+  # The signing credential, never a setting: the file the stack mounts here.
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 
 # The storefront the site binds its seller role to: the bare-metal storefront's
 # principal, Anvil 2, as its development storefront.toml states.

@@ -1,7 +1,7 @@
 # Bob (seller) local Compose profile. Public marketplace identity and EVM
-# mechanism address are configuration; the signing credential arrives as
-# ARKHAI_IDENTITY_CREDENTIAL, and the wallet key and registry token in the
-# secret overlay, dev-env/identities/bob.storefront.secrets.toml.
+# mechanism address are configuration; the signing credential is the file
+# Identity.credential_file names, and the wallet key and registry token are in
+# the secret overlay, dev-env/identities/bob.storefront.secrets.toml.
 
 agent_id            = "bob"
 port                = 8001
@@ -33,6 +33,11 @@ offering_mode = "bare_metal"
 domain_identity = "bare_metal.v1"
 contract_version = "1.0"
 
+
+[Identity]
+# The signing credential, never a setting: the file the stack mounts here from
+# dev-env/identities/bob.eip191.
+credential_file = "/var/run/secrets/arkhai/storefront-identity/credential"
 
 [Identity.principal]
 scheme = "eip191"

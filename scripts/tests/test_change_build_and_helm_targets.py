@@ -107,8 +107,8 @@ def _commit() -> str:
 ])
 def test_a_release_image_the_root_builds_is_tagged_with_its_commit_unless_suffixed(
         target: str, image: str) -> None:
-    # The root builds these release images itself, and `make push-images` pushes
-    # each from its commit tag.
+    # The root builds these release images itself, and an unsuffixed build tags
+    # each with its commit beside its bare tag.
     assert _tags(_make_n(target)) == [image, f"{image}-{_commit()}"]
     assert _tags(_make_n(target, f"IMAGE_SUFFIX={SUFFIX}")) == [image + SUFFIX]
 
@@ -138,8 +138,8 @@ def test_an_aggregate_target_suffixes_its_own_images_and_passes_the_suffix_down(
     # the tests above.
     bare = _make_n(target)
     suffixed = _make_n(target, f"IMAGE_SUFFIX={SUFFIX}")
-    # A bare build may also tag an image with its commit, for `make push-images`;
-    # a suffixed build tags each image per change alone.
+    # A bare build may also tag an image with its commit; a suffixed build tags
+    # each image per change alone.
     images = [tag for tag in _tags(bare) if not tag.endswith(f"-{_commit()}")]
 
     assert images and not any(tag.endswith(SUFFIX) for tag in _tags(bare))
@@ -623,6 +623,53 @@ def test_topology_secrets_refuses_an_overlay_stating_no_custody_keyset(
     assert not list(stored.glob("*/*"))
 
 
+def test_topology_secrets_gives_the_registry_its_compose_custody_keyset(
+        tmp_path: Path) -> None:
+    """Release 1's registry's secret profile states, beside its administrator
+    key, the introduction custody keyset line the Compose stacks' registries
+    layer, and no Secret of its own holds the keyset."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+
+    created = _make("topology-secrets", "CHANGE=pilot", path=tmp_path)
+
+    assert created.returncode == 0, created.stderr
+    (committed,) = [
+        line for line in (REPO_ROOT / "dev-env/registry/config-introduction-custody.env").read_text().splitlines()
+        if line.startswith("REGISTRY_INTRODUCTION_CUSTODY_KEYSET=")
+    ]
+    profile = (stored / "arkhai-registry-runtime" / "config-admin.env").read_text().splitlines()
+    assert committed in profile
+    assert any(line.startswith("REGISTRY_ADMIN_API_KEY=") for line in profile)
+    holding = {path.parent.name for path in stored.glob("*/*") if committed in path.read_text()}
+    assert holding == {"arkhai-registry-runtime"}
+
+
+@pytest.mark.parametrize("profile", [
+    "# no keyset stated\n",
+    "REGISTRY_INTRODUCTION_CUSTODY_KEYSET='not a keyset'\n",
+    "REGISTRY_INTRODUCTION_CUSTODY_KEYSET={\"primaryKeyId\":1,\"key\":[{}]}\n",
+])
+def test_topology_secrets_refuses_a_registry_profile_stating_no_usable_keyset(
+        tmp_path: Path, profile: str) -> None:
+    """A registry offering RFQs refuses to start without a usable keyset, so a
+    profile stating none, one that is not a Tink JSON keyset, or one its dotenv
+    reader would not take literally, is refused before any Secret is written."""
+    stored = tmp_path / "secrets"
+    _fake_kubectl(tmp_path, tmp_path / "kubectl.log", namespaces=NAMESPACE, secrets=stored)
+    _cast_answering_account_zero(tmp_path)
+    path = tmp_path / "config-introduction-custody.env"
+    path.write_text(profile)
+
+    refused = _make("topology-secrets", "CHANGE=pilot",
+                    f"REGISTRY_CUSTODY_PROFILE_FILE={path}", path=tmp_path)
+
+    assert refused.returncode != 0
+    assert "REGISTRY_INTRODUCTION_CUSTODY_KEYSET" in refused.stderr
+    assert not list(stored.glob("*/*"))
+
+
 def test_topology_secrets_gives_bob_his_compose_dispute_credential(tmp_path: Path) -> None:
     """Bob's runtime overlay states the Compose overlay's dispute credential,
     bound to the mediation double release 1's registry recommends, its
@@ -703,7 +750,7 @@ def test_topology_secrets_holds_every_credential_the_helm_lane_time_parties_name
     assert all(_dotted(secret, path) for path in named), named
     profile = local["registry"]["secretProfile"]
     admin_env = (stored / profile["secretName"] / f"config-{profile['profile']}.env").read_text()
-    assert admin_env == f"REGISTRY_ADMIN_API_KEY={secret['registry']['admin_key']}\n"
+    assert admin_env.splitlines()[0] == f"REGISTRY_ADMIN_API_KEY={secret['registry']['admin_key']}"
 
 
 def test_topology_secrets_leaves_a_credential_stating_no_ca_bundle_without_one(

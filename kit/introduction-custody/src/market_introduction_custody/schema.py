@@ -174,7 +174,130 @@ _SQLITE: tuple[str, ...] = (
     """,
 )
 
-SCHEMA_STATEMENTS: Mapping[str, tuple[str, ...]] = {"sqlite": _SQLITE}
+#: How a PostgreSQL trigger function refuses: a raised exception carrying the
+#: integrity-violation condition, so a driver reports a trigger's refusal as it
+#: reports a check constraint's, as SQLite's ``RAISE(ABORT, ...)`` is reported.
+_PG_REFUSE = "RAISE EXCEPTION '{message}' USING ERRCODE = 'integrity_constraint_violation'"
+
+# The same tables, checks, index and rules as SQLite's, each SQLite trigger a
+# PL/pgSQL trigger function of the same name run before each row's change.
+# ``IS NOT DISTINCT FROM`` is SQLite's ``IS``, and ``substr`` reads a ``bytea``'s
+# leading bytes as SQLite's reads a ``BLOB``'s. No statement holds a colon, so a
+# host's migration may pass each through SQLAlchemy's ``text`` unchanged.
+_POSTGRESQL: tuple[str, ...] = (
+    """
+    CREATE TABLE custody_introductions (
+        introduction_id TEXT PRIMARY KEY NOT NULL,
+        role_a TEXT NOT NULL,
+        contact_a BYTEA,
+        role_b TEXT NOT NULL,
+        contact_b BYTEA,
+        context TEXT NOT NULL,
+        revealed_at TEXT NOT NULL,
+        redacted_at TEXT,
+        promoted_from TEXT,
+        promoted_slot TEXT,
+        CHECK (
+            (redacted_at IS NULL AND contact_a IS NOT NULL AND contact_b IS NOT NULL)
+            OR (redacted_at IS NOT NULL AND redacted_at <> ''
+                AND contact_a IS NULL AND contact_b IS NULL)
+        ),
+        CHECK (
+            (promoted_from IS NULL AND promoted_slot IS NULL)
+            OR (promoted_from IS NOT NULL AND promoted_slot IS NOT NULL
+                AND promoted_slot IN ('a', 'b'))
+        )
+    )
+    """,
+    f"""
+    CREATE FUNCTION custody_introductions_one_way() RETURNS trigger
+    LANGUAGE plpgsql AS $body$
+    BEGIN
+        IF NOT (
+            OLD.redacted_at IS NULL
+            AND NEW.introduction_id IS NOT DISTINCT FROM OLD.introduction_id
+            AND NEW.role_a IS NOT DISTINCT FROM OLD.role_a
+            AND NEW.role_b IS NOT DISTINCT FROM OLD.role_b
+            AND NEW.context IS NOT DISTINCT FROM OLD.context
+            AND NEW.revealed_at IS NOT DISTINCT FROM OLD.revealed_at
+            AND NEW.promoted_from IS NOT DISTINCT FROM OLD.promoted_from
+            AND NEW.promoted_slot IS NOT DISTINCT FROM OLD.promoted_slot
+            AND (
+                (
+                    NEW.redacted_at IS NOT NULL
+                    AND NEW.contact_a IS NULL
+                    AND NEW.contact_b IS NULL
+                )
+                OR (
+                    NEW.redacted_at IS NULL
+                    AND NEW.contact_a IS NOT NULL
+                    AND NEW.contact_b IS NOT NULL
+                    AND substr(NEW.contact_a, 1, 5) IS DISTINCT FROM substr(OLD.contact_a, 1, 5)
+                    AND substr(NEW.contact_b, 1, 5) IS DISTINCT FROM substr(OLD.contact_b, 1, 5)
+                )
+            )
+        ) THEN
+            {_PG_REFUSE.format(message="a custody introduction changes only by one-way redaction or re-encryption")};
+        END IF;
+        RETURN NEW;
+    END
+    $body$
+    """,
+    """
+    CREATE TRIGGER custody_introductions_one_way
+    BEFORE UPDATE ON custody_introductions
+    FOR EACH ROW EXECUTE FUNCTION custody_introductions_one_way()
+    """,
+    f"""
+    CREATE FUNCTION custody_introductions_keep_unredacted() RETURNS trigger
+    LANGUAGE plpgsql AS $body$
+    BEGIN
+        IF OLD.redacted_at IS NULL THEN
+            {_PG_REFUSE.format(message="an unredacted custody introduction cannot be removed")};
+        END IF;
+        RETURN OLD;
+    END
+    $body$
+    """,
+    """
+    CREATE TRIGGER custody_introductions_keep_unredacted
+    BEFORE DELETE ON custody_introductions
+    FOR EACH ROW EXECUTE FUNCTION custody_introductions_keep_unredacted()
+    """,
+    "CREATE INDEX custody_introductions_unredacted"
+    " ON custody_introductions (revealed_at) WHERE redacted_at IS NULL",
+    """
+    CREATE TABLE custody_held_contacts (
+        held_id TEXT PRIMARY KEY NOT NULL,
+        role TEXT NOT NULL,
+        contact BYTEA NOT NULL,
+        held_at TEXT NOT NULL
+    )
+    """,
+    f"""
+    CREATE FUNCTION custody_held_contacts_reencryption_only() RETURNS trigger
+    LANGUAGE plpgsql AS $body$
+    BEGIN
+        IF NOT (
+            NEW.held_id IS NOT DISTINCT FROM OLD.held_id
+            AND NEW.role IS NOT DISTINCT FROM OLD.role
+            AND NEW.held_at IS NOT DISTINCT FROM OLD.held_at
+            AND substr(NEW.contact, 1, 5) IS DISTINCT FROM substr(OLD.contact, 1, 5)
+        ) THEN
+            {_PG_REFUSE.format(message="a held contact changes only by re-encryption")};
+        END IF;
+        RETURN NEW;
+    END
+    $body$
+    """,
+    """
+    CREATE TRIGGER custody_held_contacts_reencryption_only
+    BEFORE UPDATE ON custody_held_contacts
+    FOR EACH ROW EXECUTE FUNCTION custody_held_contacts_reencryption_only()
+    """,
+)
+
+SCHEMA_STATEMENTS: Mapping[str, tuple[str, ...]] = {"postgresql": _POSTGRESQL, "sqlite": _SQLITE}
 """Custody's schema, by SQLAlchemy dialect name, in the order a chain runs it."""
 
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from market_identity import (
     Identity,
@@ -17,6 +19,60 @@ from market_identity import (
 
 ADMINISTRATOR_AUTHORITY = "storefront.administrator"
 SERVICE_PEER_AUTHORITY = "storefront.service-peer"
+
+InactiveCause = Literal["never_bound", "not_active"]
+
+#: A configured principal never bound to its subject: a second person's key on an
+#: existing subject, which configuration cannot add, or a replacement named before
+#: its rotation is applied.
+NEVER_BOUND: InactiveCause = "never_bound"
+#: A configured principal bound to its subject and since retired, disabled, or past
+#: its overlap.
+NOT_ACTIVE: InactiveCause = "not_active"
+
+
+@dataclass(frozen=True)
+class InactiveConfiguredPrincipal:
+    """A principal configuration names for a durable subject that durable state
+    does not hold as active, so configuration grants it nothing.
+
+    Configuration seeds an uninitialized subject and afterwards only covers its
+    durable active principals; it never activates one, which only the two-proof
+    rotation does. Such a principal does not stop startup, since it grants nothing
+    and a refusal would turn the mistake into an outage, so it is reported instead.
+    """
+
+    authority: str
+    subject: str
+    principal: Identity
+    cause: InactiveCause
+
+    def as_status(self) -> dict[str, Any]:
+        """The entry as the signed status read carries it."""
+        return {
+            "authority": self.authority,
+            "subject": self.subject,
+            "principal": self.principal.model_dump(mode="json"),
+            "cause": self.cause,
+        }
+
+
+def warn_inactive_configured(
+    entries: Iterable[InactiveConfiguredPrincipal], log: logging.Logger
+) -> None:
+    """Log one warning per configured principal that durable state does not hold
+    as active."""
+
+    for entry in entries:
+        log.warning(
+            "[IDENTITY] Configured principal %s:%s of %s subject %r is not an active "
+            "principal (%s); configuration grants it nothing",
+            entry.principal.scheme.value,
+            entry.principal.identifier,
+            entry.authority,
+            entry.subject,
+            entry.cause,
+        )
 
 
 @dataclass(frozen=True)
@@ -54,6 +110,25 @@ class IdentitySubjectStatus:
                 if binding.status == "primary"
             ),
             None,
+        )
+
+    def inactive_configured(
+        self, configured: Iterable[Identity], *, now: int
+    ) -> tuple[InactiveConfiguredPrincipal, ...]:
+        """Each of ``configured`` that this subject does not hold as active at
+        ``now``, in configured order, with its cause."""
+
+        active = self.active_principals(now)
+        bound = {binding.principal for binding in self.bindings}
+        return tuple(
+            InactiveConfiguredPrincipal(
+                authority=self.authority,
+                subject=self.subject,
+                principal=principal,
+                cause=NOT_ACTIVE if principal in bound else NEVER_BOUND,
+            )
+            for principal in dict.fromkeys(configured)
+            if principal not in active
         )
 
 

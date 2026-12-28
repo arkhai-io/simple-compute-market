@@ -141,8 +141,9 @@ alone does not isolate images: every image the chart deploys is pulled
 builds every image under a tag fixed per change, the bare tag with `-<change>`
 appended, and deploys those tags. A tag per change, never per commit: a rebuilt image
 under a fixed tag rolls out by restarting pods, and two changes never write one tag,
-so no build lock is needed. A namespace per validated commit was rejected because
-they accumulate; one per change is bounded by the active changes.
+so no build lock is needed. A namespace is per change, never per validated commit:
+namespaces per commit would accumulate, and one per change is bounded by the active
+changes.
 
 The release is replaced by upgrading it from zero rather than uninstalling it
 (MCW-a0hu): the kind scales the release's workloads to zero if a crashed run left any
@@ -195,8 +196,8 @@ The Helm targets carry the namespace and the tags:
   instead runs a release candidate's release images under its `-<rev9>` suffix
   ([`TESTING.md`, "Release-image mode"](../../../docs/development/TESTING.md#release-image-mode)).
   A suffixed build writes no commit tag; a bare build still writes
-  `arkhai:<tag>-<rev9>`, the nine-character revision, which `make push-images` and
-  `make load-candidate` read.
+  `arkhai:<tag>-<rev9>`, the nine-character revision, beside its bare tag. A load
+  builds under its own suffix, `-<rev9>[-dirty]`, and reads neither.
 - **The upgrade.** The volumes deleted are the release's volume claims and the deal
   test's `arkhai-buyer-profiles`; `topology-secrets` creates the namespace's Secrets;
   `helm upgrade --install` runs with `local-values.yaml` and the change's image
@@ -237,8 +238,8 @@ The figure, in `helm/validation-capacity.toml`, is written by the Helm kind's
 cleanup before archive cleanup's session, from the current Helm attempt of the tree
 the change's latest validation names, and only when that attempt measured memory, so
 a cluster with no metrics source leaves it absent and the preflight warns that it
-skipped its check; installing a metrics source cluster-wide for an advisory check
-was rejected. The cleanup also removes the change's namespace and images
+skipped its check; the repository installs no metrics source cluster-wide for an advisory
+check. The cleanup also removes the change's namespace and images
 (MCW-7ts3), and archive cleanup commits the figure alone, as the Helm guide says. The figure is advisory and expected to be overwritten often — no
 branch's measurement is of the merged code, branches differ little, and it creeps
 up as the code grows — so a merge conflict over it keeps the later measurement.
@@ -458,9 +459,9 @@ no version, and the lock check asked only whether a lock satisfied its project. 
 minimum is therefore the first release that writes the repository's revision, and the
 repository's relock and environment refresh commands refuse an older uv before
 running it; a plain `uv run` that relocks a changed project is not guarded, and the
-revision check fails on what it writes before it lands. Making every `uv run` pass
-`--locked` was rejected: it would touch most Makefiles and need a check of its own,
-and still leave a hand-typed `uv run` unguarded. The check is a minimum, not an exact
+revision check fails on what it writes before it lands. The repository does not make
+every `uv run` pass `--locked`: that would touch most Makefiles and need a check of its
+own, and leave a hand-typed `uv run` unguarded all the same. The check is a minimum, not an exact
 pin, so a newer uv still runs; the revision check stops its rewrite landing unseen.
 The minimum, and how to bring a lock to the running uv's revision, are in
 [`locks.md`](../../../docs/guidance/repository/locks.md#locks).

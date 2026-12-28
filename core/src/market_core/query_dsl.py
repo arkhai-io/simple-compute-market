@@ -15,6 +15,9 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, Iterable, TypeAlias
 
+from .region_forms import region_form_problem
+from .utc_instants import format_utc_instant, parse_utc_instant
+
 
 class ComparisonOperator(str, Enum):
     EQUAL = "="
@@ -32,6 +35,11 @@ class QueryValueType(str, Enum):
     INTEGER = "integer"
     DECIMAL = "decimal"
     BOOLEAN = "boolean"
+    #: A UTC instant, written as ISO 8601 text and sent in its canonical form.
+    UTC_INSTANT = "utc_instant"
+    #: A region (``region_forms``), sent as written: containment is the
+    #: registry's to expand, never a compiler's.
+    REGION = "region"
 
 
 class MissingValueRule(str, Enum):
@@ -75,6 +83,10 @@ LiteralValue: TypeAlias = ScalarValue | tuple[ScalarValue, ...]
 class QueryLiteral:
     value: LiteralValue
     span: SourceSpan
+    #: Each scalar as written: an atom's text or a quoted string's value. A
+    #: field typed by its text alone reads this rather than ``value``, which
+    #: has already read ``001`` as the integer 1.
+    text: str | tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +377,7 @@ def _parse_literal(
         start = token.span.start
         index += 1
         values: list[ScalarValue] = []
+        texts: list[str] = []
         expect_value = True
         while index < len(tokens):
             token = tokens[index]
@@ -376,7 +389,10 @@ def _parse_literal(
                         position=token.span.start,
                         field=field,
                     )
-                return QueryLiteral(tuple(values), SourceSpan(start, token.span.end)), index + 1
+                return (
+                    QueryLiteral(tuple(values), SourceSpan(start, token.span.end), tuple(texts)),
+                    index + 1,
+                )
             if expect_value:
                 if token.kind not in {TokenKind.ATOM, TokenKind.STRING}:
                     raise QuerySyntaxError(
@@ -386,6 +402,7 @@ def _parse_literal(
                         field=field,
                     )
                 values.append(_token_scalar(token))
+                texts.append(_token_text(token))
                 expect_value = False
                 index += 1
                 continue
@@ -411,7 +428,14 @@ def _parse_literal(
             position=token.span.start,
             field=field,
         )
-    return QueryLiteral(_token_scalar(token), token.span), index + 1
+    return QueryLiteral(_token_scalar(token), token.span, _token_text(token)), index + 1
+
+
+def _token_text(token: QueryToken) -> str:
+    if token.kind is TokenKind.STRING:
+        assert token.value is not None
+        return token.value
+    return token.text
 
 
 def _token_scalar(token: QueryToken) -> ScalarValue:
@@ -557,11 +581,50 @@ def _validate_literal_shape(
                 field=descriptor.name,
                 accepted_fields=accepted,
             )
+    if descriptor.value_type in _TEXT_TYPES:
+        text = comparison.literal.text
+        if isinstance(text, tuple):
+            return tuple(
+                _validate_text(item, descriptor, comparison.literal.span.start, accepted)
+                for item in text
+            )
+        return _validate_text(text, descriptor, comparison.literal.span.start, accepted)
+    if isinstance(value, tuple):
         return tuple(
             _validate_scalar(item, descriptor, comparison.literal.span.start, accepted)
             for item in value
         )
     return _validate_scalar(value, descriptor, comparison.literal.span.start, accepted)
+
+
+#: Types read from a scalar's text as written, never from the scalar the lexer
+#: guessed: a region ``001`` is not the integer 1.
+_TEXT_TYPES = frozenset({QueryValueType.UTC_INSTANT, QueryValueType.REGION})
+
+
+def _validate_text(
+    text: str,
+    descriptor: FieldDescriptor,
+    position: int,
+    accepted: tuple[str, ...],
+) -> str:
+    if descriptor.value_type is QueryValueType.UTC_INSTANT:
+        instant = parse_utc_instant(text)
+        if instant is not None:
+            return format_utc_instant(instant)
+        message = f"field {descriptor.name!r} requires a UTC instant such as 2027-01-15T00:00:00Z"
+    else:
+        problem = region_form_problem(text)
+        if problem is None:
+            return text
+        message = f"field {descriptor.name!r} requires a region: {problem}"
+    raise QueryValidationError(
+        "invalid_value_type",
+        message,
+        position=position,
+        field=descriptor.name,
+        accepted_fields=accepted,
+    )
 
 
 def _validate_scalar(

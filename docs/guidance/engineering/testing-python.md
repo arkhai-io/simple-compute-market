@@ -12,6 +12,10 @@ applies.
 Use `unittest.mock.MagicMock` and `AsyncMock` for injected collaborators, passed in
 through the constructor ([Test seams](test-seams.md), "Injected collaborators").
 
+A mock of a client library's class is `MagicMock(spec=<Class>)` or
+`create_autospec(<Class>)`, never a bare `MagicMock()`
+([Test levels](test-levels.md), "Unit tests").
+
 ## A command module's factories are its seam
 
 A command module — a command-line or operator command set whose framework calls its

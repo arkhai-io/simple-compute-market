@@ -96,6 +96,41 @@ def test_external_domain_passes_reusable_conformance_suite():
     )
 
 
+def test_a_buyer_capability_declares_no_listing_schema_unless_it_names_one():
+    buyer = _external_domain().buyer
+
+    assert buyer.listing_schema_ids == frozenset()
+    assert replace(buyer, listing_schema_ids=frozenset({"external.listing"})).listing_schema_ids == {"external.listing"}
+
+
+@pytest.mark.parametrize("declared", ["compute.market", frozenset({""}), {"compute.market"}])
+def test_a_buyer_capability_refuses_listing_schemas_not_a_frozenset_of_names(declared):
+    with pytest.raises(TypeError, match="listing_schema_ids"):
+        replace(_external_domain().buyer, listing_schema_ids=declared)
+
+
+def test_a_buyer_capability_stating_no_listing_schemas_is_refused_at_validation():
+    class OwnBuyer:
+        """A buyer capability of a domain's own, stating every hook but no schemas."""
+
+        identity_injection_contract = "core.resolved-buyer-identity.v1"
+
+        def register_commands(self, app):
+            return None
+
+        def build_provision_terms(self, **payload):
+            return payload
+
+        def select_policy(self):
+            return "policy"
+
+        def decode_result(self, payload):
+            return payload
+
+    with pytest.raises(DomainContractValidationError, match="listing_schema_ids"):
+        validate_domain_contract(replace(_external_domain(), buyer=OwnBuyer()))
+
+
 def test_contract_is_immutable_and_identity_version_are_independent():
     domain = _external_domain()
     assert domain.identity == "external.example"

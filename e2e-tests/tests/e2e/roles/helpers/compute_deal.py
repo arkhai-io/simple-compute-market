@@ -59,8 +59,8 @@ def dry_run_storefront(storefront_admin_client, loop: str) -> dict:
 
 # A scenario that needs a shared service's timer held -- a storefront's
 # lifecycle loops, provisioning's fulfillment convergence, lease watchdog, event
-# delivery or capacity-reservation watchdog -- takes its lane's hold fixture for
-# the whole module with `usefixtures`, listed
+# delivery or capacity-reservation watchdog, a registry's lifecycle loops --
+# takes its lane's hold fixture for the whole module with `usefixtures`, listed
 # first. Each fixture is one of the helpers below: the hold is taken before the
 # module's first stage, waits until every held loop reports itself at its gate,
 # and is released in a `finally` whatever the module's outcome. Stages assert a
@@ -290,6 +290,45 @@ def capacity_reservation_watchdog_held(provisioning_client) -> Iterator[Any]:
     finally:
         provisioning_client.resume_capacity_reservation_watchdog()
         log.info("[hold] capacity-reservation watchdog resumed")
+
+
+def _registry_loops_at_gate(loops: dict) -> bool:
+    assert loops, "the registry runs no lifecycle loop to hold"
+    running = sorted(name for name, status in loops.items() if status.get("paused") is not True)
+    assert not running, f"the registry did not report these loops paused: {running}: {loops!r}"
+    return all(status.get("at_gate") is True for status in loops.values())
+
+
+@contextmanager
+def registry_loops_held(registry) -> Iterator[dict]:
+    """Hold every lifecycle loop a registry runs for a module, and release them after.
+
+    ``registry`` names the registry and carries its typed client and
+    administrator key (`lane_time.RegistryAdmin`). Its loops -- the retention
+    sweep and the RFQ deadline worker, and introduction re-encryption while it
+    offers RFQs -- act on the registry's clock, which lane time moves, and the
+    re-encryption runs whatever the clock; held, each runs only when a stage
+    steps it. Every loop its status reports is paused, and the hold yields their
+    statuses once each is at its gate. Resumed in the `finally`, which also
+    covers a hold that never reached its gate, since the registry is shared
+    across modules. See the module-hold rule above.
+    """
+    client, key = registry.client, registry.admin_key
+    loops = tuple(client.get_admin_status(admin_key=key).loops)
+
+    def pause() -> dict:
+        for loop in loops:
+            client.pause_loop(loop, admin_key=key)
+        return client.get_admin_status(admin_key=key).loops
+
+    try:
+        held = _until_held(pause, _registry_loops_at_gate, f"registry {registry.name}'s lifecycle loops")
+        log.info("[hold] registry %s loops held: %s", registry.name, sorted(held))
+        yield held
+    finally:
+        for loop in loops:
+            client.resume_loop(loop, admin_key=key)
+        log.info("[hold] registry %s loops resumed", registry.name)
 
 
 def wait_for_stage_event(

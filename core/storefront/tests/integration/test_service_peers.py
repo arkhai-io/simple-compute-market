@@ -16,7 +16,10 @@ from market_identity import Ed25519Signer, RotationIntent, TrustedIdentitySet, s
 
 from core_storefront.auth import AuthError
 from core_storefront.identity_authority import (
+    NEVER_BOUND,
+    NOT_ACTIVE,
     SERVICE_PEER_AUTHORITY,
+    InactiveConfiguredPrincipal,
     StorefrontIdentityAuthority,
 )
 from core_storefront.service_peers import (
@@ -124,6 +127,57 @@ def test_seeding_after_a_rotation_keeps_the_durable_principals(db_path: str) -> 
     # Configuration that no longer covers an active principal is refused.
     with pytest.raises(AuthError, match="does not cover"):
         seed_service_peers(db_path, _peers(_CURRENT), now=1_001)
+
+
+def test_a_second_principal_under_a_seeded_peer_is_reported_never_bound(
+    db_path: str,
+) -> None:
+    seed_service_peers(db_path, _peers(_CURRENT), now=1_000)
+
+    trust = ServicePeerTrust(db_path, _peers(_CURRENT, _REPLACEMENT))
+    inactive = trust.seed(now=1_001)
+
+    expected = InactiveConfiguredPrincipal(
+        authority=SERVICE_PEER_AUTHORITY,
+        subject="provisioning-home",
+        principal=_REPLACEMENT.identity,
+        cause=NEVER_BOUND,
+    )
+    assert inactive == (expected,)
+    # It is admitted for nothing, and the loaded trust reports it from memory.
+    assert trust.site_active_principals("home", now=1_001) == {_CURRENT.identity}
+    assert trust.inactive_configured(now=1_001) == (expected,)
+
+
+def test_a_rotated_out_principal_left_in_configuration_is_reported_not_active(
+    db_path: str,
+) -> None:
+    trust = ServicePeerTrust(db_path, _peers(_CURRENT))
+    trust.seed(now=1_000)
+    _rotate(db_path, now=1_000, overlap_seconds=30, authority=trust.identity_authority())
+
+    # During the overlap both configured principals are active: none is listed.
+    during = ServicePeerTrust(db_path, _peers(_REPLACEMENT, _CURRENT))
+    assert during.seed(now=1_010) == ()
+
+    # Past it, the old principal left in configuration is reported, and the
+    # trust's own report follows the clock with no reload.
+    assert during.inactive_configured(now=1_030) == (
+        InactiveConfiguredPrincipal(
+            authority=SERVICE_PEER_AUTHORITY,
+            subject="provisioning-home",
+            principal=_CURRENT.identity,
+            cause=NOT_ACTIVE,
+        ),
+    )
+    assert seed_service_peers(db_path, _peers(_REPLACEMENT, _CURRENT), now=1_031) == (
+        InactiveConfiguredPrincipal(
+            authority=SERVICE_PEER_AUTHORITY,
+            subject="provisioning-home",
+            principal=_CURRENT.identity,
+            cause=NOT_ACTIVE,
+        ),
+    )
 
 
 def test_every_site_must_be_bound_to_exactly_one_peer() -> None:

@@ -13,7 +13,11 @@ from typing import Any
 import injected_time
 from arkhai_compute.end_classification import classify_terminal_settlement
 from core_storefront.auth import AuthError
-from core_storefront.identity_authority import IdentityAuthorityError
+from core_storefront.identity_authority import (
+    IdentityAuthorityError,
+    InactiveConfiguredPrincipal,
+)
+from core_storefront.identity_config import AdministratorTrust
 from core_storefront.service_peers import ServicePeerTrust, seed_service_peers
 from core_storefront.stage_log import stage_event
 from market_alkahest import (
@@ -50,7 +54,7 @@ from compute_provisioning_contracts import COMPUTE_PROVISIONING_CONTRACT_VERSION
 from market_core import MarketDomainContract, validate_domain_contract
 from market_core.schemas import Agreement, SettlementPlan
 from market_deal_servicing import TerminalSettlement
-from market_identity import Identity, Signer, TrustedIdentitySet
+from market_identity import Identity, Signer
 from market_negotiation_runtime import NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
 from market_settlement_runtime import (
@@ -70,10 +74,8 @@ from market_storefront_kit import (
 )
 
 from .config import (
-    IDENTITY_CREDENTIAL_ENV,
     BareMetalStorefrontSettings,
     ChainSettings,
-    identity_credential,
     load_storefront_settings,
     packaged_settings,
 )
@@ -112,7 +114,10 @@ from .site_clients import (
 from .sqlite_client import SQLiteClient
 from .lifecycle import BareMetalLifecycle
 from .lifecycle_records import pool_bound_reader
-from .startup_refusal import require_publishable_storefront
+from .startup_refusal import (
+    refuse_retired_signing_variable,
+    require_publishable_storefront,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +159,7 @@ class BareMetalStorefrontRuntime:
     db: SQLiteClient
     domain: MarketDomainContract
     seller_principal: Identity
-    admin_principals: TrustedIdentitySet
+    admin_principals: AdministratorTrust
     storefront_url: str
     marketplace_signer: Signer = field(repr=False)
     seller_evm_address: str | None = None
@@ -761,6 +766,18 @@ class BareMetalStorefrontRuntime:
             name: loop.to_dict() for name, loop in self.loops.snapshot().items()
         }
         report["publication_derivation"] = self.publication_derivation.latest()
+        # Only service peers are durable subjects here; an administrator is
+        # configuration alone and admitted as configured, so none is inactive.
+        report["identity"] = {
+            "inactive_configured": [
+                entry.as_status()
+                for entry in (
+                    self.service_peer_trust.inactive_configured(now=int(injected_time.now()))
+                    if self.service_peer_trust is not None
+                    else ()
+                )
+            ]
+        }
         # Readiness reads the chain probe's last results and calls no chain.
         # Status names nothing being published, so readiness answers for every
         # configured chain, which servicing accepted deals needs, as every
@@ -822,8 +839,11 @@ def _alkahest_release_models(domain: MarketDomainContract) -> frozenset[str]:
     return frozenset(getattr(stage, "release_models", ()) or ())
 
 
-def seed_service_peer_trust(runtime: BareMetalStorefrontRuntime) -> None:
-    """Seed each configured site's service peer, then load the trust from it.
+def seed_service_peer_trust(
+    runtime: BareMetalStorefrontRuntime,
+) -> tuple[InactiveConfiguredPrincipal, ...]:
+    """Seed each configured site's service peer, then load the trust from it;
+    return every configured peer principal durable state does not hold as active.
 
     The database's durable identity state owns a peer's principals from then
     on: a peer seen for the first time is written from configuration, and one
@@ -833,22 +853,23 @@ def seed_service_peer_trust(runtime: BareMetalStorefrontRuntime) -> None:
     """
     trust = runtime.service_peer_trust
     if trust is None:
-        return
+        return ()
+    inactive: list[InactiveConfiguredPrincipal] = []
     for peer_id, peer in trust.peers.items():
         try:
-            seed_service_peers(runtime.db.db_path, {peer_id: peer})
+            inactive.extend(seed_service_peers(runtime.db.db_path, {peer_id: peer}))
         except (AuthError, IdentityAuthorityError) as exc:
             raise RuntimeError(
                 f"bare-metal storefront service peer {peer_id!r} cannot be seeded "
                 f"into its identity state: {exc}"
             ) from exc
     trust.reload()
+    return tuple(inactive)
 
 
 def build_runtime_from_configuration(
     settings: BareMetalStorefrontSettings | None = None,
     *,
-    credential: str | None = None,
     domain: MarketDomainContract | None = None,
     build_chain_client: Callable[
         [AlkahestClientPolicy], Callable[[str], Any] | None
@@ -858,10 +879,12 @@ def build_runtime_from_configuration(
 ) -> BareMetalStorefrontRuntime:
     """Compose the runtime from the storefront's configuration files.
 
-    ``settings`` defaults to what the configuration files say now, and
-    ``credential`` to ``ARKHAI_IDENTITY_CREDENTIAL``. Nothing durable is built
-    until the configuration is known to publish: the startup refusal runs
-    before the signer, the settlement composition, or the database.
+    ``settings`` defaults to what the configuration files say now. An environment
+    still setting the retired signing variable is refused before anything is
+    read, and nothing durable is built until the configuration is known to
+    publish: the startup refusal runs before the signer, read from the file
+    ``[Identity] credential_file`` names, the settlement composition, or the
+    database.
     ``build_chain_client`` gives the constructor the chain probe builds each
     Alkahest chain client with, the boundary to the chains the storefront
     settles on, ``chain_json_rpc`` the probe's JSON-RPC transport to each chain, and
@@ -873,19 +896,21 @@ def build_runtime_from_configuration(
     selected_domain = validate_domain_contract(
         domain or get_market_domain_contract(),
     )
+    refuse_retired_signing_variable()
     active = load_storefront_settings() if settings is None else settings
     require_publishable_storefront(active)
     try:
-        signer = active.signer(identity_credential() if credential is None else credential)
+        signer = active.signer()
         # The signer resolves only when it owns the configured principal, so its
         # identity is the storefront's public principal.
         principal = signer.identity
-        admin_principals = active.administrator_principals()
+        admin_principals = active.administrator_trust()
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError(
-            "bare-metal storefront requires [Identity.principal], one or two "
-            "administrator principals under [Identity.administrators], and a "
-            f"matching {IDENTITY_CREDENTIAL_ENV}: {exc}",
+            "bare-metal storefront requires [Identity.principal], administrator "
+            "subjects of one or two principals each under [Identity.administrators], "
+            "and an "
+            f"[Identity] credential_file holding its credential: {exc}",
         ) from exc
     settlement_config = active.settlement
     try:

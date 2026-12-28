@@ -744,8 +744,10 @@ class StorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> HealthResponse:
-        """GET signed system status; a verified 503 remains inspectable."""
-        return HealthResponse.from_dict(
+        """GET signed system status; a verified 503 remains inspectable, and a
+        status carrying a malformed field is refused as a broken contract."""
+        return _strict(
+            HealthResponse,
             await self._authenticated_get(
                 "/api/v1/system/status",
                 role=self._system_status_role(),
@@ -753,7 +755,7 @@ class StorefrontClient(_StorefrontClientBase):
                 resource=None,
                 request_id=request_id,
                 allowed_statuses=frozenset({503}),
-            )
+            ),
         )
 
     async def get_events(
@@ -2106,8 +2108,10 @@ class SyncStorefrontClient(_StorefrontClientBase):
         *,
         request_id: str | None = None,
     ) -> HealthResponse:
-        """GET signed system status; a verified 503 remains inspectable."""
-        return HealthResponse.from_dict(
+        """GET signed system status; a verified 503 remains inspectable, and a
+        status carrying a malformed field is refused as a broken contract."""
+        return _strict(
+            HealthResponse,
             self._authenticated_get(
                 "/api/v1/system/status",
                 role=self._system_status_role(),
@@ -2115,7 +2119,7 @@ class SyncStorefrontClient(_StorefrontClientBase):
                 resource=None,
                 request_id=request_id,
                 allowed_statuses=frozenset({503}),
-            )
+            ),
         )
 
     def get_events(

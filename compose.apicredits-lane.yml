@@ -31,7 +31,7 @@ services:
   # mediation double as the dispute authority over their own.
   api-credits-registry:
     environment:
-      - ACTIVE_PROFILES=api-credits-registry,payments-lane
+      - ACTIVE_PROFILES=api-credits-registry,introduction-custody,payments-lane
 
   credits-service:
     environment:
@@ -80,7 +80,7 @@ services:
       - core/registry/.env.docker-compose
     environment:
       - CONFIG_DIRECTORY=/etc/arkhai/registry
-      - ACTIVE_PROFILES=compute-registry,payments-lane
+      - ACTIVE_PROFILES=compute-registry,introduction-custody,payments-lane
     # No host port: the buyer reaches it on the lane's network, at the address
     # its descriptor advertises.
     volumes:

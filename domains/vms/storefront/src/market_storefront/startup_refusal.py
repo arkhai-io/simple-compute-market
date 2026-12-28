@@ -1,8 +1,10 @@
 """Configuration the storefront refuses to start under.
 
-Two kinds of problem stop the storefront before it opens its database or starts
-a loop, each reported under its own heading with every problem of that kind
-named:
+A process whose environment still sets the retired signing variable,
+``ARKHAI_IDENTITY_CREDENTIAL``, is refused first, naming ``credential_file``, the
+setting that names the credential's file. Two kinds of problem then stop the
+storefront before it opens its database or starts a loop, each reported under its
+own heading with every problem of that kind named:
 
 - a retired setting it still states: a renamed one, which would otherwise run
   at a default the operator did not choose, or a removed one, which the
@@ -26,6 +28,10 @@ from __future__ import annotations
 from dynaconf import Dynaconf
 
 from core_storefront.service_peers import require_one_service_peer_per_site
+from market_identity.credential_file import (
+    CredentialFileError,
+    refuse_retired_credential_variable,
+)
 
 from market_storefront.retired_settings import (
     REMOVED_SETTINGS,
@@ -49,6 +55,15 @@ CANNOT_PUBLISH_HEADING = "the storefront cannot publish"
 class StorefrontStartupError(RuntimeError):
     """The storefront's configuration states a retired setting or leaves it
     unable to publish."""
+
+
+def refuse_retired_signing_variable() -> None:
+    """Refuse a process whose environment sets ``ARKHAI_IDENTITY_CREDENTIAL``,
+    naming ``credential_file`` and never the variable's value."""
+    try:
+        refuse_retired_credential_variable()
+    except CredentialFileError as exc:
+        raise StorefrontStartupError(str(exc)) from None
 
 
 def retired_setting_problems(source: Dynaconf | None = None) -> list[str]:
@@ -138,6 +153,7 @@ __all__ = [
     "StorefrontStartupError",
     "publication_startup_problems",
     "refuse_retired_address_book_keys",
+    "refuse_retired_signing_variable",
     "require_publishable_storefront",
     "retired_setting_problems",
 ]

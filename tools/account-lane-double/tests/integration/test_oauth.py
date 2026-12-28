@@ -129,8 +129,43 @@ def test_a_refresh_gives_an_access_token_for_each_resource(double: Double) -> No
     with double.oauth() as client:
         market = client.refresh_token(double.url("/token"), refresh_token=refresh_token,
                                       resource=MARKET_RESOURCE)
-    writeback = _written_back(double, refresh_token)
+    writeback = _written_back(double, market["refresh_token"])
     assert claims_of(market["access_token"])["sub"] == writeback["sub"] == SUBJECT
+
+
+def _refused_refresh(double: Double, refresh_token: str) -> str:
+    with double.oauth() as client, pytest.raises(ClientOAuthError) as refused:
+        client.refresh_token(double.url("/token"), refresh_token=refresh_token)
+    return str(refused.value.error)
+
+
+def test_a_refresh_rotates_and_a_superseded_token_within_the_grace_ends_nothing(
+        double: Double) -> None:
+    original = double.sign_in()["refresh_token"]
+    endpoint = double.url("/token")
+    with double.oauth() as client:
+        first = client.refresh_token(endpoint, refresh_token=original)
+    assert first["refresh_token"] != original
+
+    assert _refused_refresh(double, original) == "invalid_grant"
+
+    with double.controls() as controls:
+        controls.set_time(T0 + double.fixture.refresh_reuse_grace_seconds + 1)
+    with double.oauth() as client:
+        second = client.refresh_token(endpoint, refresh_token=first["refresh_token"])
+    assert claims_of(second["access_token"])["sub"] == SUBJECT
+
+
+def test_a_superseded_token_past_the_grace_is_refused_and_revokes_the_session(
+        double: Double) -> None:
+    original = double.sign_in()["refresh_token"]
+    with double.oauth() as client:
+        current = client.refresh_token(double.url("/token"), refresh_token=original)
+
+    with double.controls() as controls:
+        controls.set_time(T0 + double.fixture.refresh_reuse_grace_seconds + 1)
+    assert _refused_refresh(double, original) == "invalid_grant"
+    assert _refused_refresh(double, current["refresh_token"]) == "invalid_grant"
 
 
 def test_a_certificate_is_dated_by_the_doubles_time(double: Double) -> None:

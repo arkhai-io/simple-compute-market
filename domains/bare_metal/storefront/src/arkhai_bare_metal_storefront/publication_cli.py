@@ -20,6 +20,9 @@ from .admin_cli import storefront_admin_client, storefront_seller_client
 #: The publication loop's lifecycle route.
 PUBLICATION_ROUTE = "publication"
 
+#: The seller command closing every open listing, as its refusal names it.
+ABORT_ALL_COMMAND = "bare-metal-storefront publish --abort-all"
+
 
 def run_publication_cycle(storefront_url: str | None, *, dry_run: bool) -> dict[str, Any]:
     """Run one publication cycle, or with ``dry_run`` preview one, and return its report."""
@@ -36,7 +39,7 @@ def close_all_open_listings(storefront_url: str | None) -> list[str]:
     administrator's resume re-lists one.
     """
     closed: list[str] = []
-    with storefront_seller_client(storefront_url) as client:
+    with storefront_seller_client(storefront_url, command=ABORT_ALL_COMMAND) as client:
         while True:
             page = client.list_listings(status="open", limit=200)
             if not page.listings:

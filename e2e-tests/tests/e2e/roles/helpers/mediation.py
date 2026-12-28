@@ -68,7 +68,7 @@ from market_identity import canonical_json
 from pydantic import SecretStr
 
 from e2e_harness.settings import settings
-from tests.e2e.roles.buyer_cli import _toml_quote
+from tests.e2e.roles.buyer_cli import _toml_quote, proxy_environment
 from tests.e2e.roles.helpers.payments import target_ready
 
 #: The interface every authority the harness files with serves.
@@ -204,11 +204,6 @@ def pinned_authority_difference(target: MediationTarget,
     return f"the Agreement pins the dispute authority {pinned}, not the run's target {ours}"
 
 
-#: The hosts a buyer process reaches directly when the run names a proxy: the
-#: forwards the harness gives it on loopback.
-_LOOPBACK = "127.0.0.1,localhost,::1"
-
-
 def buyer_mediation_environment(target: MediationTarget | None) -> dict[str, str]:
     """For the buyer processes the harness runs: the buyer's mediation token
     under the variable its credential names, and with MEDIATION.PROXY_URL the
@@ -218,10 +213,7 @@ def buyer_mediation_environment(target: MediationTarget | None) -> dict[str, str
     if target is None:
         return {}
     environment = {target.api_key_env: target.buyer_api_key} if target.buyer_api_key else {}
-    if target.proxy_url:
-        environment |= {"HTTPS_PROXY": target.proxy_url, "https_proxy": target.proxy_url,
-                        "NO_PROXY": _LOOPBACK, "no_proxy": _LOOPBACK}
-    return environment
+    return environment | proxy_environment(target.proxy_url)
 
 
 def buyer_dispute_credential_toml(target: MediationTarget | None) -> tuple[str, ...]:

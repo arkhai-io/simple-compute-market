@@ -92,8 +92,8 @@ None.
 - Related: `bare-metal-mock-provisioned-deal` adds `kit/alkahest`'s fulfillment publisher
   and bare metal's parked Alkahest submissions, a second consumer of the lookup (see
   `design.md`, "A second consumer: bare-metal Alkahest delivery (2026-10-07)");
-  `kit-owned-listing-and-fulfillment-lifecycles` proposes moving VM onto the same
-  publisher.
+  `compose-one-alkahest-fulfillment-step` moves the VM and API-credit storefronts onto
+  the same publisher, through one step in `kit/alkahest`.
 - Related: `kit-owned-settlement-runtime` moves storefront settlement machinery into the kit layer. If it lands first, the injection point for this adapter is the kit-owned runtime rather than the VM storefront.
 
 ## Permanent documentation impact

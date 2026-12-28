@@ -343,8 +343,9 @@ class BuyerCli:
         *,
         background: bool = False,
         timeout: float = 180.0,
+        extra_environment: Mapping[str, str] | None = None,
     ) -> MarketRun:
-        """Spawn ``market <args>``.
+        """Spawn ``market <args>``, applying the call's environment overrides last.
 
         Foreground (``background=False``): block until exit; the returned
         :class:`MarketRun` has ``completed`` set and ``returncode``
@@ -362,7 +363,7 @@ class BuyerCli:
             p.stem for p in self.run_dir.glob("*.jsonl")
         ) if self.run_dir.exists() else frozenset()
 
-        env = {**os.environ, **self.environment()}
+        env = {**os.environ, **self.environment(), **(extra_environment or {})}
 
         cmd = [str(self.binary), "--config", str(self.config_path), *args_list]
         log.info("[buyer_cli] %s", " ".join(cmd))
@@ -399,6 +400,22 @@ class BuyerCli:
 
 def _toml_quote(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+#: The hosts a buyer process reaches directly when the run names a proxy: the
+#: forwards and listeners the harness gives it on loopback.
+_LOOPBACK = "127.0.0.1,localhost,::1"
+
+
+def proxy_environment(proxy_url: str | None) -> dict[str, str]:
+    """For a buyer process the harness runs: ``proxy_url`` as the proxy its HTTP
+    client sends every HTTPS request outside loopback through; empty with none.
+    Both cases of each variable are set, since an inherited lowercase one would
+    otherwise win."""
+    if not proxy_url:
+        return {}
+    return {"HTTPS_PROXY": proxy_url, "https_proxy": proxy_url,
+            "NO_PROXY": _LOOPBACK, "no_proxy": _LOOPBACK}
 
 
 def _time_section(time_file: str | None) -> list[str]:

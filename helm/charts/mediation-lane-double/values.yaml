@@ -32,3 +32,9 @@ resources: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# Labels every workload pod of this chart carries after its selector labels:
+# global.podLabels, which a parent chart sets and this chart leaves unset,
+# merged with these, these winning on a key both set. A key naming a selector
+# label fails the render. Helm test pods take none.
+podLabels: {}

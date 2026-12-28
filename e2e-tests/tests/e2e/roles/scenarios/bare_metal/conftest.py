@@ -18,6 +18,7 @@ and bare metal's ``deal_driver``.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -35,6 +36,7 @@ from e2e_harness.settings import settings
 from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
+from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
 )
@@ -344,3 +346,14 @@ def capacity_reservation_watchdog_held(provisioning_client):
     with compute_deal.capacity_reservation_watchdog_held(provisioning_client) as held:
         yield held
 
+
+@pytest.fixture(scope="module")
+def registry_loops_held():
+    """The lifecycle loops of every registry the lane runs, held for the module:
+    each registry the run's ``lane_time`` section names, since lane time moves
+    every registry's clock. Released in the reverse order."""
+    with ExitStack() as stack:
+        yield [
+            stack.enter_context(compute_deal.registry_loops_held(registry))
+            for registry in registry_admins_from(lane_time_settings(settings))
+        ]

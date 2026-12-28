@@ -6,7 +6,7 @@
 # Public development identities, never for a public network; see
 # dev-env/identities/README.md. Quoted, so each hex identifier stays a string. A
 # repository test holds them to the signer credential the service mounts
-# (dev-env/identities/provisioning-alice.identity.env), the storefront principal
+# (dev-env/identities/provisioning-alice.ed25519), the storefront principal
 # storefront.alice.toml states, and the runner's pins in
 # e2e-tests/config/config-docker.yml.
 
@@ -14,6 +14,8 @@
 identity:
   scheme: "ed25519"
   identifier: "3NPn0gInwKKqVkrFl5_C07yYcjLOfVszbq51kw6EnPw"
+  # The signing credential, never a setting: the file the stack mounts here.
+  credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 
 # The storefront whose requests this authority serves: Alice, Anvil 4.
 storefront_identity:

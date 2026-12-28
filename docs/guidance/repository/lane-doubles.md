@@ -22,12 +22,15 @@ The doubles here mirror their producers
 as mock provisioning takes a job's outcome as a programmed answer, and the end-to-end
 lanes' payments double, `tools/payments-lane-double`, and mediation double,
 `tools/mediation-lane-double`, mirror the payments service and the dispute authority.
-The VM lane's account double, `tools/account-lane-double`, has no producer to mirror,
-since the account service is outside this repository, which consumes it through the
-contract it publishes: it mirrors that contract, the identity specification's
-requirements written as the account service's obligations and the test vectors beside
-them, which the contract holds the hosted service to, and its README states the
-deviation.
+The VM lane's account double, `tools/account-lane-double`, mirrors the account service
+contract this repository publishes — the identity specification's requirements, written
+as the account service's obligations, and the test vectors beside them, which the
+contract holds the hosted account service to — and, where the contract leaves the
+account service a choice the hosted account service has made, such as its handling of a
+superseded refresh token within its reuse grace, that service's choice. A value the
+hosted service fixes for itself, such as that grace's length, is not the double's: the
+double's fixture states the lane's own, and a live run reads the hosted service's from
+its topology. Its README states that basis.
 
 ## A mock's default output
 

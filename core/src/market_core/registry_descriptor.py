@@ -6,7 +6,16 @@ import re
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictBool,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 _ED25519_IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 _EIP191_IDENTIFIER = re.compile(r"0x[0-9a-f]{40}")
@@ -83,12 +92,45 @@ class RegistryWriteAdmission(_StrictCarrier):
     gated: StrictBool
 
 
+class RegistryRfqRetention(_StrictCarrier):
+    """How long the registry keeps an introduction's contacts once revealed:
+    introduction custody's disclosure of its retention window, which every reveal
+    carries too. ``basis`` and ``scope`` are custody's enumerated terms, carried
+    here as tokens so the descriptor states the host's value without restating
+    custody's vocabulary."""
+
+    window_seconds: StrictInt = Field(ge=1)
+    basis: str = Field(min_length=1, max_length=64, pattern=_SCHEMA_TOKEN.pattern)
+    scope: str = Field(min_length=1, max_length=64, pattern=_SCHEMA_TOKEN.pattern)
+
+
+class RegistryRfqs(_StrictCarrier):
+    """Whether the registry offers RFQs; ``offered`` fixes which fields follow.
+
+    A registry offering RFQs states the retention of the introductions they
+    lead to, so a party learns the window before it signs a write; one that does
+    not states nothing else.
+    """
+
+    offered: StrictBool
+    retention: RegistryRfqRetention | None = None
+
+    @model_validator(mode="after")
+    def validate_retention_follows_offered(self) -> RegistryRfqs:
+        if self.offered and self.retention is None:
+            raise ValueError("a registry offering RFQs states their introductions' retention")
+        if not self.offered and "retention" in self.model_fields_set:
+            raise ValueError("a registry not offering RFQs states no retention")
+        return self
+
+
 class RegistryDescriptor(_StrictCarrier):
     """One operator-authored registry description on the public wire.
 
-    ``accountIssuers`` and ``writeAdmission`` are each the registry's own statement,
-    always present and kept apart: the issuers it authenticates accounts from, an
-    empty list when it trusts none; and whether its writes need a grant.
+    ``accountIssuers``, ``writeAdmission`` and ``rfqs`` are each the registry's own
+    statement, always present and kept apart: the issuers it authenticates accounts
+    from, an empty list when it trusts none; whether its writes need a grant; and
+    whether it offers RFQs.
     """
 
     access: RegistryAccess
@@ -103,6 +145,7 @@ class RegistryDescriptor(_StrictCarrier):
     schema_identity: RegistrySchemaDescriptor = Field(alias="schema")
     account_issuers: tuple[str, ...] = Field(alias="accountIssuers", max_length=MAX_ACCOUNT_ISSUERS)
     write_admission: RegistryWriteAdmission = Field(alias="writeAdmission")
+    rfqs: RegistryRfqs
     # Interface-owned public advertisement copies are opaque to core.
     recommended_dispute_authorities: list[dict[str, JsonValue]] | None = Field(
         default=None, alias="recommendedDisputeAuthorities"

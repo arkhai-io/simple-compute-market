@@ -12,9 +12,11 @@ from market_identity import (
     AccountBinding,
     AuthorityBindingState,
     AuthorityPayerBinding,
+    BuyerProfile,
     CredentialProviderKind,
     CredentialReference,
     Ed25519Signer,
+    PrincipalState,
     ProfileRetentionError,
     ProfileState,
     ProfileStore,
@@ -23,6 +25,7 @@ from market_identity import (
     add_profile,
     delete_profile,
     new_profile,
+    principal_holder,
     profile_credential_references,
     retire_principal,
     retire_profile,
@@ -161,6 +164,113 @@ def test_dual_proof_rotation_promotes_new_primary_and_retains_old() -> None:
     assert value.history_entry(current.identity).state.value == "retained"
     assert value.history_entry(replacement.identity).state.value == "primary"
     assert value.history_entry(current.identity).rotation_intent_hash is not None
+
+
+def _rotated_store(overlap_seconds: int = 3600):
+    """A store whose one profile rotated from seed ``a`` to seed ``b``, retaining
+    ``a``, beside an unrelated profile on seed ``c``."""
+
+    current = Ed25519Signer(b"a" * 32)
+    replacement = Ed25519Signer(b"b" * 32)
+    profile = new_profile(
+        name="buyer",
+        principal=current.identity,
+        credential_reference=_reference("OLD_SEED"),
+        now=_NOW,
+    )
+    store = add_profile(
+        add_profile(ProfileStore.empty(), profile), _profile("other", b"c" * 32)
+    )
+    intent = RotationIntent(
+        current=current.identity,
+        replacement=replacement.identity,
+        subject=str(profile.profile_id),
+        authority=PROFILE_ROTATION_AUTHORITY,
+        nonce="rotation-1",
+        overlap_seconds=overlap_seconds,
+        expires_at=int(_NOW.timestamp()) + 60,
+    )
+    store = rotate_profile(
+        store,
+        profile.profile_id,
+        request=sign_rotation(
+            current_signer=current,
+            replacement_signer=replacement,
+            intent=intent,
+        ),
+        replacement_credential=_reference("NEW_SEED"),
+        now=_NOW,
+    )
+    return store, profile.profile_id, current.identity, replacement.identity
+
+
+def test_the_holder_of_a_primary_or_retained_principal_is_its_active_profile() -> None:
+    store, profile_id, retained, primary = _rotated_store()
+    assert principal_holder(store, primary).profile_id == profile_id
+    assert principal_holder(store, retained).profile_id == profile_id
+    assert principal_holder(store, Ed25519Signer(b"z" * 32).identity) is None
+
+
+def test_a_retired_principal_or_a_retired_profile_holds_nothing() -> None:
+    store, profile_id, retained, primary = _rotated_store(overlap_seconds=0)
+    store = retire_principal(store, profile_id, retained, now=_NOW)
+    assert principal_holder(store, retained) is None
+    assert principal_holder(store, primary).profile_id == profile_id
+    store = retire_profile(store, profile_id, now=_NOW)
+    assert principal_holder(store, primary) is None
+
+
+def test_a_retired_profile_holds_nothing_even_through_a_retained_principal() -> None:
+    profile = _profile()
+    entry = profile.principal_history[0]
+    # The model admits a retired profile keeping a retained principal, though no
+    # store function writes one; the profile's own state still decides.
+    retired = BuyerProfile.model_validate(
+        profile.model_dump(mode="python")
+        | {
+            "state": ProfileState.RETIRED,
+            "principal_history": (
+                entry.model_copy(update={"state": PrincipalState.RETAINED}),
+            ),
+        }
+    )
+    store = ProfileStore(revision=1, profiles=(retired,))
+    assert principal_holder(store, entry.principal) is None
+
+
+def test_rotation_refuses_a_replacement_another_profile_holds() -> None:
+    store, _, _, primary = _rotated_store()
+    current = Ed25519Signer(b"c" * 32)
+    other = store.profile_named("other")
+    taken = Ed25519Signer(b"b" * 32)
+    intent = RotationIntent(
+        current=current.identity,
+        replacement=primary,
+        subject=str(other.profile_id),
+        authority=PROFILE_ROTATION_AUTHORITY,
+        nonce="rotation-2",
+        overlap_seconds=0,
+        expires_at=int(_NOW.timestamp()) + 60,
+    )
+    with pytest.raises(ProfileStoreError, match="belongs to another profile"):
+        rotate_profile(
+            store,
+            other.profile_id,
+            request=sign_rotation(
+                current_signer=current, replacement_signer=taken, intent=intent
+            ),
+            replacement_credential=_reference("TAKEN_SEED"),
+            now=_NOW,
+        )
+
+
+def test_a_mutation_giving_an_active_principal_to_two_profiles_is_a_store_error() -> None:
+    store = add_profile(ProfileStore.empty(), _profile("first", b"a" * 32))
+    with pytest.raises(
+        ProfileStoreError, match="an active principal may belong to only one profile"
+    ) as error:
+        add_profile(store, _profile("second", b"a" * 32))
+    assert isinstance(error.value.__cause__, ValidationError)
 
 
 def test_principal_retirement_reports_run_and_binding_blockers() -> None:

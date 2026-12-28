@@ -5,7 +5,7 @@
 # config-payments-lane.yml: the seller credential the credits payment scenario
 # refunds with, the credits storefront's key in its own scheme, eip191 (Anvil 3).
 # A public deterministic development value, never for a public network; it
-# restates dev-env/identities/api-credits.identity.env, and
+# restates dev-env/identities/api-credits.eip191, and
 # tools/payments-lane-double/tests/integration/test_lane_env.py holds the two
 # equal.
 # ---------------------------------------------------------------------------

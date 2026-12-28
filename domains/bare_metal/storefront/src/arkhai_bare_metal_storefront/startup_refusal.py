@@ -1,5 +1,9 @@
 """Configuration the bare-metal storefront refuses to start under.
 
+A process whose environment still sets the retired signing variable,
+``ARKHAI_IDENTITY_CREDENTIAL``, is refused before the configuration is read,
+naming ``credential_file``, the setting that names the credential's file.
+
 A storefront that only services deals it has already accepted is not a
 supported deployment, so the storefront refuses to start, before it opens its
 database or starts a loop, when publication is impossible for the whole
@@ -19,6 +23,10 @@ openspec/specs/storefront-publication/spec.md.
 from __future__ import annotations
 
 from core_storefront.service_peers import require_one_service_peer_per_site
+from market_identity.credential_file import (
+    CredentialFileError,
+    refuse_retired_credential_variable,
+)
 
 from .config import BareMetalConfigurationError, BareMetalStorefrontSettings
 from .settlement_composition import build_bare_metal_settlement_registry
@@ -27,7 +35,17 @@ CANNOT_PUBLISH_HEADING = "the storefront cannot publish"
 
 
 class BareMetalStartupError(RuntimeError):
-    """The storefront's configuration leaves it unable to publish."""
+    """The storefront's environment sets the retired signing variable, or its
+    configuration leaves it unable to publish."""
+
+
+def refuse_retired_signing_variable() -> None:
+    """Refuse a process whose environment sets ``ARKHAI_IDENTITY_CREDENTIAL``,
+    naming ``credential_file`` and never the variable's value."""
+    try:
+        refuse_retired_credential_variable()
+    except CredentialFileError as exc:
+        raise BareMetalStartupError(str(exc)) from None
 
 
 def _registry_problems(settings: BareMetalStorefrontSettings) -> list[str]:
@@ -88,5 +106,6 @@ __all__ = [
     "CANNOT_PUBLISH_HEADING",
     "BareMetalStartupError",
     "publication_startup_problems",
+    "refuse_retired_signing_variable",
     "require_publishable_storefront",
 ]

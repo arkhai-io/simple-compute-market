@@ -103,6 +103,23 @@ composition" below).
 What every chart renders for its service is
 [`helm-charts.md`](../guidance/repository/helm-charts.md), and what its render tests
 assert is [`chart-render-tests.md`](../guidance/repository/chart-render-tests.md).
+The storefront, bare-metal storefront, provisioning and registry charts each mount
+their service's signing credential from the Secret key
+`identity.credentialSecret.{name,key}` names, read-only, as one file, and render the
+path the service's configuration names, derived from the mount as the storefront
+charts derive `ca_bundle_path`: the storefront charts at
+`/var/run/secrets/arkhai/storefront-identity/credential`, as `[Identity]
+credential_file`; the provisioning chart at
+`/var/run/secrets/arkhai/provisioning-identity/credential`, as
+`identity.credential_file` in its profile; and the registry chart as
+`REGISTRY_AUTHORITY_CREDENTIAL_FILE`. A storefront chart refuses a stated
+`credential_file` that differs from its mount, and the provisioning chart's values
+schema refuses any stated `config.identity.credential_file`. No pod's environment
+carries the credential: each service refuses to start on a file that does not sign
+as its configured principal, and each storefront and the provisioning service also
+while `ARKHAI_IDENTITY_CREDENTIAL` is set
+([`marketplace-identity`'s configuration, "The signing credential file"](../../openspec/specs/marketplace-identity/configuration.md#the-signing-credential-file)).
+
 Where the charts differ:
 
 - The registry chart: the registry is a Pydantic-settings service whose
@@ -114,6 +131,16 @@ Where the charts differ:
   configuration rendered there from `config.accountIssuers`, keyed by issuer URL,
   `[]` by default, never a Secret
   ([registry discovery configuration, "Account issuers"](../../openspec/specs/registry-discovery/configuration.md#account-issuers)).
+  Whether the registry offers RFQs, `REGISTRY_RFQS_ENABLED`, is rendered there from
+  `config.rfqsEnabled`, `true` by default, though the service's own default is off.
+  A registry offering RFQs holds introduction custody's keyset,
+  `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`, in its secret profile beside the
+  administrator key, so the chart mounts nothing for RFQs and types no RFQ setting:
+  with RFQs on and no keyset in that profile, the registry refuses to start naming
+  the setting. The other RFQ settings — the introduction retention, the RFQ bounds,
+  caps and retention, and the deadline worker's interval — are the registry's
+  defaults unless a profile sets them
+  ([buyer compute RFQs' configuration](../../openspec/specs/buyer-compute-rfqs/configuration.md)).
 - The provisioning chart and the umbrella's generated `helm` profile
   write JSON syntax into that YAML profile so 0x-prefixed EIP-191
   identifiers remain strings when Dynaconf reads it
@@ -462,11 +489,14 @@ contact exchange refuses to start without one; and, for the payment storefronts,
 its payments `api_key` and Bob's `[[DisputeCredential]]`, which only a lane
 configuration enabling payments uses);
 `dev-env/registry/` for the registry profiles, one `config-<registry>.env` per
-registry, `config-payments-lane.env`, which each lane layers last, and
+registry, `config-introduction-custody.env`, the secret profile every stack layers
+next on each registry, carrying introduction custody's public development keyset,
+`config-payments-lane.env`, which each lane layers last, and
 `config-account-lane.env`, which the VM lane layers on both its registries before it,
 pinning the account double's issuer key; and
 `dev-env/provisioning/` for each site's profile (`config-<site>.yml`), holding its
-service, storefront and administrator identities and its site id. Each
+service, storefront and administrator identities, the path of its service's
+credential file, and its site id. Each
 provisioning service sets `CONFIG_DIRECTORY=/app/config` and binds single files
 into it, the packaged `config.yml` and `config-docker.yml` from their source and
 its site profile, the mount shape the provisioning chart uses. A lane's payment
@@ -481,8 +511,9 @@ file each lane uses.
 
 The bare-metal storefront reads its settings only from mounted files: the domain
 file sets `XDG_CONFIG_HOME=/etc`, and the overlay mounts `storefront.toml` and the
-Secret overlay `storefront.secrets.toml` at `/etc/arkhai/` and gives the signer
-credential, the one value it reads from its environment, through an `env_file`.
+Secret overlay `storefront.secrets.toml` at `/etc/arkhai/`, and its signing
+credential's key file read-only at the path its `[Identity] credential_file`
+names.
 The bare-metal stack also layers `compose.dev.yml` for its dev chain.
 
 The full local stack is
@@ -670,9 +701,13 @@ Agreement does not fix is a blocked skip there.
   `arkhai-bare-metal-storefront-runtime`, so the Compose stacks and the local
   cluster hold one development keyset per storefront, refusing an overlay that
   states none. It gives the registry the Compose lanes' development
-  administrator key, in `arkhai-registry-runtime`, and repeats it in
-  `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
-  time source.
+  administrator key, in `arkhai-registry-runtime`'s secret profile, and repeats it
+  in `arkhai-e2e-credentials` for the end-to-end session's read of the registry's
+  time source; beside the key, that secret profile carries the registries'
+  development introduction custody keyset, the `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`
+  line of `dev-env/registry/config-introduction-custody.env`, the secret profile
+  the Compose stacks' registries layer, refusing a profile stating no Tink JSON
+  keyset on one single-quoted line.
   `helm/scripts/topology-secrets.sh` says what each Secret holds. It also
   creates, if absent, the deal test's buyer-profile volume, `arkhai-buyer-profiles`,
   which no chart creates, and leaves an existing claim as it is.
@@ -956,15 +991,15 @@ identity history and operation journals rather than restoring stale state.
 
 `arkhai-bare-metal-buyer` is an installed core buyer-domain wheel. Its TOML contains registry URLs, authority trust pins, and bounded public defaults; the XDG buyer profile service resolves the fresh or run-recorded signer. The `bare-metal` commands use authenticated discovery and the shared storefront transport.
 
-The bare-metal storefront reads its configuration as every storefront does: `$XDG_CONFIG_HOME/arkhai/storefront.toml` (an operator's own file), `storefront.json` (the document a chart renders), and the Secret overlay `storefront.secrets.toml`, a later file winning on a conflicting key, over the packaged `settings.toml`, which states every default once. Its keys are VM's for the same concepts — `[Identity]`, `[Settlement]`, `[registry]`, `[capacity]`, `[pricing]`, `[negotiation]`, `[Delivery]`, `[Wallet]`, `[Chains]`, `base_url`, `port`, `db_path`, and the interval and timeout keys — and its loader's override layer is VM's, `STOREFRONT_` with `__` between levels, an operator's escape hatch only. Section and key names read in any case; a key the storefront does not read is ignored, so an older release starts on a newer configuration, and the chart's values schema, not startup, refuses a misspelling. A setting that cannot be read refuses startup by its key, never echoing a value. The signer credential, `ARKHAI_IDENTITY_CREDENTIAL`, is the only value the storefront reads from its environment besides the configuration directory, and it never enters settings. The image sets no application setting: its database is the packaged relative `db_path`, under the image's working directory, the data volume, and its command is `bare-metal-storefront serve`, which binds the configured `port` (8000 by default) unless `--port` overrides it.
+The bare-metal storefront reads its configuration as every storefront does: `$XDG_CONFIG_HOME/arkhai/storefront.toml` (an operator's own file), `storefront.json` (the document a chart renders), and the Secret overlay `storefront.secrets.toml`, a later file winning on a conflicting key, over the packaged `settings.toml`, which states every default once. Its keys are VM's for the same concepts — `[Identity]`, `[Settlement]`, `[registry]`, `[capacity]`, `[pricing]`, `[negotiation]`, `[Delivery]`, `[Wallet]`, `[Chains]`, `base_url`, `port`, `db_path`, and the interval and timeout keys — and its loader's override layer is VM's, `STOREFRONT_` with `__` between levels, an operator's escape hatch only. Section and key names read in any case; a key the storefront does not read is ignored, so an older release starts on a newer configuration, and the chart's values schema, not startup, refuses a misspelling. A setting that cannot be read refuses startup by its key, never echoing a value. The signer credential is the file `[Identity] credential_file` names, read once to build the signer and never entering settings; the configuration directory is the only value the storefront reads from its environment, and it refuses to start while `ARKHAI_IDENTITY_CREDENTIAL` is set. The image sets no application setting: its database is the packaged relative `db_path`, under the image's working directory, the data volume, and its command is `bare-metal-storefront serve`, which binds the configured `port` (8000 by default) unless `--port` overrides it.
 
 A registry that gates writes behind a bearer token is given its token in the Secret overlay's `[registry.auth]`, a map from each configured `[registry].urls` entry to its token, matched by normalized URL. The storefront sends it beside its signed request, never in its place, on publication and on its status read alike. The chart's values schema refuses the table in public configuration, and an empty token is no token.
 
 `[capacity.sites]` maps each site to its authority URL, and each site is bound to exactly one `[Identity.service_peers.<peer>]`, seeded at the server's start and rotated through the identity routes (see [`site-capacity`'s "Each site is trusted through its service peer"](../../openspec/specs/site-capacity/configuration.md#each-site-is-trusted-through-its-service-peer)). Health and status report each site by its ID, its service peer, and the peer's active principals, primary first, never its URL; a site's error text in status may name the URL, which is public configuration refused at startup when it carries credentials. `[capacity].poll_interval` (5 s), `[capacity].publication_interval_seconds` (30 s), and `[capacity].source_confirmation_seconds` (three poll intervals unless stated) time the projection poller, the publication loop, and the opening recheck's confirmation window. `[pricing].settlements` compile when the storefront starts, so a clause that cannot be read refuses startup naming the key; an empty list is not a refusal. `[negotiation].policies` names the seller chain.
 
-`[Settlement]` is the strict shared settlement root. A configured Alkahest section, enabled or disabled, settles with at least one chain (`[Chains.<name>]` and its `rpc_url`, with an optional address book under `[Settlement.alkahest.address_books]`) and the wallet key (`[Wallet].private_key`, in the Secret overlay only), whose account is the seller's address; `[Wallet].address` may state it, and one naming another account is a blocker (see [`settlement-configuration`'s "Settlement consumer configuration and cutover"](../../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)). A section missing any input starts, and Alkahest readiness names each missing input as a blocker, since disabled sections still service accepted obligations. Those inputs supplied with no Alkahest section are refused at startup. Payments-only configuration supplies none of them and constructs no Alkahest wallet, chain, or RPC client; its payment credentials remain behind the secret boundary. The storefront delivers the `recipient` and `oracle_gated` release models; a section listing `interruptible`, enabled or not, refuses startup (see [`settlement-configuration`'s "Alkahest release models"](../../openspec/specs/settlement-configuration/configuration.md#alkahest-release-models)). Publication additionally requires authenticated registry trust, exact typed clauses, freshly confirmed site projections for its source checks, and a maximum lease duration per pool.
+`[Settlement]` is the strict shared settlement root. A configured Alkahest section, enabled or disabled, settles with at least one chain (`[Chains.<name>]` and its `rpc_url`, with an optional address book under `[Settlement.alkahest.address_books]`) and the wallet key (`[Wallet].private_key`, in the Secret overlay only), whose account is the seller's address; `[Wallet].address` may state it, and one naming another account is a blocker (see [`settlement-configuration`'s "Settlement consumer configuration and cutover"](../../openspec/specs/settlement-configuration/configuration.md#settlement-consumer-configuration-and-cutover)). A section missing any input starts, and Alkahest readiness names each missing input as a blocker, since disabled sections still service accepted obligations. Those inputs supplied with no Alkahest section are refused at startup. Payments-only configuration supplies none of them and constructs no Alkahest wallet, chain, or RPC client; its payment credentials remain behind the secret boundary. The storefront delivers the `recipient` and `oracle_gated` release models; a section listing `interruptible`, enabled or not, refuses startup (see [`settlement-configuration`'s "Alkahest release models"](../../openspec/specs/settlement-configuration/configuration.md#alkahest-release-models)). Publication additionally requires authenticated registry trust, exact typed clauses, and freshly confirmed site projections for its source checks. A pool resolving no positive maximum lease duration — from its override, its `capacity_bounds.bare_metal` hint, or `[pricing].default_max_duration_seconds` (see [`storefront-publication`'s "Storefront listing shapes and pool overrides"](../../openspec/specs/storefront-publication/configuration.md#storefront-listing-shapes-and-pool-overrides)) — is not held: its reserved option publishes with no relative maximum, and each deal is bounded by the duration its buyer names and the pool's `available_until_utc`.
 
-Under Compose, `compose.bare-metal.yml` holds topology only; a deployment's overlay mounts its `storefront.toml` and Secret overlay at `/etc/arkhai/` and gives the identity credential through an environment file, as `compose.bare-metal-local.yml` does for the lane, and nothing gives either a fallback (see "Per-domain stack composition"). The Helm chart, `helm/charts/bare-metal-storefront`, is the storefront chart's agent shape with one agent's keys at its top level: `config` rendered into `storefront.json` in a ConfigMap with null-valued keys removed (see "Storefront agents: pass-through configuration"); `secret` naming an existing Secret whose key is mounted as `storefront.secrets.toml`; `identity.credentialSecret`; `alkahestAddressBook` mounting an existing ConfigMap read-only; `caBundle`, mounting the payments CA bundle and deriving `[Settlement.arkhai_payments].ca_bundle_path` as the storefront chart's option does; `tests.paymentsAccount`, the account its payments check test pod reads; `port`, which the container, probes, and Service share; persistence; and scheduling. The pod's environment carries only `XDG_CONFIG_HOME` and the credential, and service links are off. The chart derives only what the release knows, and only where `config` states none: `port` always (a different stated value refused), `base_url` as the Service's URL, `db_path` under `persistence.mountPath`, `ca_bundle_path` whenever `caBundle` names a source (a different stated value refused), and, in an umbrella release, the internal registry's URL with the chart-level `internalRegistryTrust` under it and `[capacity.sites]` as `{default: <provisioning URL>}`. A site bound to the release's provisioning service must have a role-`service` peer naming `global.provisioningIdentity`, which the chart checks and never adds. Installed alone, with no umbrella globals, it derives all but the last two and refuses `internalRegistryTrust`. Its values schema is closed: the top level refuses every value it does not know, retired ones by name, and `config` is typed by a definition generated from the storefront's settings models, each section closed, so a misspelled or secret key is refused at render. A key stated in two spellings is refused at render too, since the loader would merge them silently. The chart validates no service semantics; the storefront's startup refusal does.
+Under Compose, `compose.bare-metal.yml` holds topology only; a deployment's overlay mounts its `storefront.toml` and Secret overlay at `/etc/arkhai/` and its identity credential's file where `credential_file` names it, as `compose.bare-metal-local.yml` does for the lane, and nothing gives either a fallback (see "Per-domain stack composition"). The Helm chart, `helm/charts/bare-metal-storefront`, is the storefront chart's agent shape with one agent's keys at its top level: `config` rendered into `storefront.json` in a ConfigMap with null-valued keys removed (see "Storefront agents: pass-through configuration"); `secret` naming an existing Secret whose key is mounted as `storefront.secrets.toml`; `identity.credentialSecret`; `alkahestAddressBook` mounting an existing ConfigMap read-only; `caBundle`, mounting the payments CA bundle and deriving `[Settlement.arkhai_payments].ca_bundle_path` as the storefront chart's option does; `tests.paymentsAccount`, the account its payments check test pod reads; `port`, which the container, probes, and Service share; persistence; and scheduling. The pod's environment carries only `XDG_CONFIG_HOME`, and service links are off. The chart derives only what the release knows, and only where `config` states none: `port` always (a different stated value refused), `base_url` as the Service's URL, `db_path` under `persistence.mountPath`, `ca_bundle_path` whenever `caBundle` names a source (a different stated value refused), `[Identity] credential_file` at the mounted `identity.credentialSecret` (a different stated value refused), and, in an umbrella release, the internal registry's URL with the chart-level `internalRegistryTrust` under it and `[capacity.sites]` as `{default: <provisioning URL>}`. A site bound to the release's provisioning service must have a role-`service` peer naming `global.provisioningIdentity`, which the chart checks and never adds. Installed alone, with no umbrella globals, it derives all but the last two and refuses `internalRegistryTrust`. Its values schema is closed: the top level refuses every value it does not know, retired ones by name, and `config` is typed by a definition generated from the storefront's settings models, each section closed, so a misspelled or secret key is refused at render. A key stated in two spellings is refused at render too, since the loader would merge them silently. The chart validates no service semantics; the storefront's startup refusal does.
 
 The selected-site authority owns inventory, executor routing, provisioning credentials, and teardown. The payments authority owns financial state. Buyer, storefront, site, and payment credentials retain their separate authority boundaries.
 

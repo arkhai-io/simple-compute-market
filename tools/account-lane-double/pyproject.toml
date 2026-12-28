@@ -1,6 +1,6 @@
 [project]
 name = "account-lane-double"
-version = "0.1.0"
+version = "0.2.0"
 license = "MIT"
 description = "An HTTPS double of the account service for the VM end-to-end lane: OAuth sign-in, key writeback and account certificates"
 readme = "README.md"
@@ -28,7 +28,7 @@ dev = [
     # The certificates the double issues are verified by the market's own
     # verifier, and its answers held to the contract vectors the kit publishes;
     # only the tests import it.
-    "arkhai-kit-identity==0.7.0",
+    "arkhai-kit-identity==0.9.0",
     # A standard OAuth public client drives the code grant, refresh and
     # revocation.
     "authlib>=1.3",

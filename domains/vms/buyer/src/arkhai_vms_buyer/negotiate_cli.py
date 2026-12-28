@@ -1,11 +1,9 @@
 """`market negotiate` — buyer-as-client sync negotiation, one deal.
 
-Thin wrapper around buyer_client.negotiate_with_seller(). Demonstrates
-the pattern end-to-end: the CLI makes no agent assumptions, runs
-entirely as an HTTP client talking to the seller.
-
-Intended as a building block for the full market-buy rewrite; for now,
-exists to exercise /negotiate/new + /negotiate/{id} directly.
+The CLI runs entirely as an HTTP client of the seller through
+``buyer_client.negotiate_with_seller()``: it opens a negotiation with
+``/negotiate/new``, or resumes one by run-id, and continues it through
+``/negotiate/{id}``.
 """
 
 from __future__ import annotations

@@ -32,6 +32,7 @@
 {{- $lines = append $lines (include "registry.envLine" (list "ROOT_PATH" ($config.rootPath | default ""))) -}}
 {{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_REQUIRE_READ_API_KEY" ($config.requireReadApiKey | default false))) -}}
 {{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_REQUIRE_WRITE_API_KEY" ($config.requireWriteApiKey | default false))) -}}
+{{- $lines = append $lines (include "registry.envLine" (list "REGISTRY_RFQS_ENABLED" ($config.rfqsEnabled | default false))) -}}
 {{- /* The account issuers the registry authenticates accounts from, keyed by
   issuer so an overlay states only the entry it changes, rendered as the one
   JSON list the registry parses, each entry gaining its key as "issuer"; an

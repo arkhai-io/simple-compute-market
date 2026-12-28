@@ -15,6 +15,7 @@ from compute_provisioning_service import container as _container_module
 from compute_provisioning_service.config import settings
 from compute_provisioning_service.container import container
 from compute_provisioning_service.db.database import require_compatible_database
+from compute_provisioning_service.identity import refuse_retired_signing_variable
 from compute_provisioning.jobs.queue import AsyncJobQueue
 from compute_provisioning_service.services.definition_documents import (
     DefinitionDocumentImporter,
@@ -26,7 +27,8 @@ logger = logging.getLogger(__name__)
 
 
 def refuse_retired_settings() -> None:
-    """Refuse a configuration stating a setting the service no longer reads.
+    """Refuse a configuration stating a retired setting, and an environment
+    setting the retired signing-credential variable.
 
     Runs before any other step, so a stale profile stops the service before it
     composes anything that would ignore the key. The migration command does not
@@ -34,6 +36,7 @@ def refuse_retired_settings() -> None:
     cannot change what it does.
     """
     settings.refuse_retired_settings()
+    refuse_retired_signing_variable()
 
 
 def apply_ansible_config(

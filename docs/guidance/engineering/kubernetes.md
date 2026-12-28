@@ -30,6 +30,20 @@ pods run beside it.
   [Configuration, "A stack's configuration lives in committed files"](configuration.md#a-stacks-configuration-lives-in-committed-files)
   describes.
 
+## An image pinned by digest names its tag beside the digest
+
+A workload that pins its image by digest names it as `<name>:<tag>@<digest>` where
+the image has a tag, and as `<name>@<digest>` where it has none. The runtime pulls by
+the digest whenever one is present, so the tag loosens nothing. What it adds is a
+readable name and revision: the pod spec, its events and an image inventory show it
+instead of an opaque digest, which matters most where several images share one name.
+
+The tag is part of the pod template. Changing the tag alone rolls the pods even though
+the image they run is the same. A tag that disagrees with its digest is shown while the
+digest's image runs. So whatever sets the pin sets the tag and the digest together,
+from the record of the push that produced them. This rule does not require an image to
+be pinned by digest, nor an untagged image to be given a tag.
+
 ## Service links are off where a loader reads a prefixed override layer
 
 Kubernetes injects variables for every Service in the namespace into each pod unless

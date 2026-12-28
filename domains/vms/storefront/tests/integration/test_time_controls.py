@@ -19,7 +19,6 @@ import re
 
 from request_replay.harness import DoubleDispatchCase, run_double_dispatch
 
-import base64
 import logging
 import os
 import subprocess
@@ -44,6 +43,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
     _CHAINS,
     _CONFIGURATION,
@@ -84,9 +84,6 @@ def installed_source():
 @asynccontextmanager
 async def _started(tmp_path, monkeypatch, *, source, settlement=None):
     """The composed storefront, started over ``source``, and its administrator."""
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     injected_time.install(source)
     chain = _Chain()
@@ -97,7 +94,11 @@ async def _started(tmp_path, monkeypatch, *, source, settlement=None):
             alkahest_json_rpc=chain.rpc,
         ),
     )
-    configuration = {**_CONFIGURATION, "db_path": str(tmp_path / "storefront.db")}
+    configuration = {
+        **_CONFIGURATION,
+        "db_path": str(tmp_path / "storefront.db"),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
+    }
     if settlement is not None:
         configuration["settlement"] = settlement
     migrate_storefront_database(configuration["db_path"])

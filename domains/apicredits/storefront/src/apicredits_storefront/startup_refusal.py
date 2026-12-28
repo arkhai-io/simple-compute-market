@@ -1,8 +1,11 @@
 """Configuration the storefront refuses to start under.
 
-Each kind of problem stops the storefront before it resolves its signer, opens
-its database, or starts a loop, reported under its own heading with every
-problem of that kind named by its key:
+A process whose environment still sets the retired signing variable,
+``ARKHAI_IDENTITY_CREDENTIAL``, is refused first, naming ``credential_file``, the
+setting that names the credential's file. Each kind of problem in the
+configuration then stops the storefront before it resolves its signer, opens its
+database, or starts a loop, reported under its own heading with every problem of
+that kind named by its key:
 
 - a renamed or removed setting it still states (`retired_settings`);
 - no credits service to sell for: an unset `[credits].service_url`;
@@ -21,6 +24,10 @@ that need them retry.
 from __future__ import annotations
 
 from dynaconf import Dynaconf
+from market_identity.credential_file import (
+    CredentialFileError,
+    refuse_retired_credential_variable,
+)
 
 from apicredits_storefront.retired_settings import (
     RETIRED_SETTINGS_HEADING,
@@ -46,6 +53,15 @@ def credits_configuration_problems() -> list[str]:
 class StorefrontStartupError(RuntimeError):
     """The storefront's configuration states a setting it no longer reads, or
     one it cannot read."""
+
+
+def refuse_retired_signing_variable() -> None:
+    """Refuse a process whose environment sets ``ARKHAI_IDENTITY_CREDENTIAL``,
+    naming ``credential_file`` and never the variable's value."""
+    try:
+        refuse_retired_credential_variable()
+    except CredentialFileError as exc:
+        raise StorefrontStartupError(str(exc)) from None
 
 
 def capacity_configuration_problems() -> list[str]:
@@ -84,5 +100,6 @@ __all__ = [
     "StorefrontStartupError",
     "capacity_configuration_problems",
     "credits_configuration_problems",
+    "refuse_retired_signing_variable",
     "require_startable_storefront",
 ]

@@ -10,7 +10,6 @@ opens its database or starts any loop.
 
 from __future__ import annotations
 
-import base64
 from contextlib import ExitStack
 from typing import Any
 
@@ -31,6 +30,7 @@ from market_storefront.startup_refusal import (
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 
 pytestmark = pytest.mark.asyncio
 
@@ -143,21 +143,19 @@ _CASES = {
 }
 
 
-def _signer_credential(monkeypatch) -> None:
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(SEED).rstrip(b"=").decode()
-    )
-
-
 @pytest.mark.parametrize("case", sorted(_CASES))
 async def test_a_storefront_that_cannot_start_names_why(tmp_path, monkeypatch, case):
     changes, named = _CASES[case]
-    _signer_credential(monkeypatch)
     db_path = tmp_path / "storefront.db"
     app = server.build_vm_storefront_app(
         registry=build_vm_storefront_registry(build_vm_storefront_domain())
     )
-    configuration = {**_PUBLISHABLE, **changes, "db_path": str(db_path)}
+    configuration = {
+        **_PUBLISHABLE,
+        **changes,
+        "db_path": str(db_path),
+        "identity.credential_file": credential_file(tmp_path, SEED),
+    }
     with ExitStack() as stack:
         for key, value in configuration.items():
             stack.enter_context(replaced_setting(key, value))
@@ -182,7 +180,6 @@ async def test_a_storefront_whose_terms_live_in_its_pools_starts(tmp_path, monke
     poll interval, because the steps after it reach the provisioning service and
     the sites; whether such a storefront publishes is
     tests/integration/test_pool_overrides_api.py's."""
-    _signer_credential(monkeypatch)
     # The process's database client is created by the first startup that gets
     # this far and is not the lifespan's to clear; this test starts from none.
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
@@ -195,6 +192,7 @@ async def test_a_storefront_whose_terms_live_in_its_pools_starts(tmp_path, monke
         "pricing": {"settlements": []},
         "capacity": {"sites": {"default": "http://site.test:8081"}, "poll_interval": 0},
         "db_path": str(db_path),
+        "identity.credential_file": credential_file(tmp_path, SEED),
     }
     migrate_storefront_database(db_path)
     with ExitStack() as stack:

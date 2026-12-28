@@ -10,6 +10,11 @@ from typing import Any
 import typer
 from market_contact_exchange_storefront import IntroductionPayloadsDeletedError
 
+from market_storefront.cli_common import refuse_in_operator_mode
+
+#: The seller command re-delivering an introduction, as its refusal names it.
+REDELIVER_COMMAND = "market-storefront settlement contact redeliver"
+
 contact_app = typer.Typer(
     no_args_is_help=True, help="Introduction-only settlement (contact exchange)."
 )
@@ -79,6 +84,9 @@ def redeliver(
 ) -> None:
     """Send an already-revealed introduction to its origin's sinks again."""
 
+    # Before the contact exchange is built, so operator mode is refused before
+    # the database is opened.
+    refuse_in_operator_mode(REDELIVER_COMMAND)
     composition, delivery = _contact_exchange()
     if delivery is None:
         raise typer.BadParameter("no delivery sinks are configured")

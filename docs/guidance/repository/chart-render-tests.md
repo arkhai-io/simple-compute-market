@@ -16,11 +16,28 @@ The supported Helm is the release pinned in
 [`.github/workflows/tests.yml`](../../../.github/workflows/tests.yml).
 `helm/scripts/test-render.sh` prints `helm version --short` before its first
 render, so each render log names the Helm it ran. The script does not enforce
-the pin; a render step's result is recorded for the version it reports. The
-chart's content digest does enforce it: `.helm-version` names the Helm the digest is
-computed with, the digest refuses any other
-([`package-versions.md`, "A version changes when its contents change"](package-versions.md#a-version-changes-when-its-contents-change)),
-and a test holds `.helm-version` equal to `tests.yml`'s pin, so a Helm bump edits both.
+the pin; a render step's result is recorded for the version it reports.
+`.helm-version` names the pinned Helm, and a test holds it equal to `tests.yml`'s pin,
+so a Helm bump edits both. Only the chart's packing needs the packing build, run from
+the deployer's packing image
+([`package-versions.md`, "The version check"](package-versions.md#the-version-check));
+every other Helm command, these renders among them, runs the pinned Helm. The version
+check reads a chart package and never packs one, so it does not refuse a package
+another Helm packed; Helm rewrites every `Chart.yaml` it packages, so such a package
+whose rewrite differs is refused as a changed chart.
+
+A test of what a package of the chart stores packs it with the pinned Helm, by a
+test-only `helm package`, and judges it as a load's package is judged, by the
+build-inventory wheel's `read_chart_package` and Git's answer for `helm/`; no such
+test depends on member order, which the pinned Helm does not fix. These are the
+real-Helm cases of `scripts/tests/test_release_bom.py`. The packing image is
+private, so a test of the packing's `docker run` runs a stand-in packing image built
+from the public Helm `.helm-version` pins, checked against its published checksum,
+on a base pinned by digest, with `helm` as its entrypoint and no shell
+(`scripts/tests/helm_pack_stand_in.Dockerfile`), named by its digest in a registry
+the test starts. The stand-in is no packing build: CI checks no packing's
+determinism, and a change to the packing is validated by packing with the
+deployer's image.
 A Helm binary taken from a redistribution, where `get.helm.sh` is unreachable, is
 kept out of the repository
 ([the validation runbook's "Optional Environment-Dependent Local Tests"](../../development/VALIDATION_RUNBOOK.md#5-optional-environment-dependent-local-tests)
@@ -34,9 +51,19 @@ gives obtaining one).
   `helm/tests/test_release_topology.py`, live in `helm/tests/`, and
   `test-render.sh` runs them beside each chart's. Among them,
   `helm/tests/test_default_images.py` holds that the chart's default values name no
-  release — no semver-shaped or revision-suffixed image tag and no digest — and
+  release — no semver-shaped or revision-suffixed image tag and no digest —
   `helm/tests/test_subchart_pins.py` that each of the umbrella's dependency entries
-  names its subchart's own version.
+  names its subchart's own version, and `helm/tests/test_pod_labels.py` that every
+  chart takes pod labels ([`helm-charts.md`](helm-charts.md#every-chart-takes-pod-labels)):
+  the two topology releases rendered with `global.podLabels`, between them every
+  workload template, label every workload pod and no Helm test pod; the provisioning
+  and bare-metal storefront charts rendered alone take `podLabels`; a chart's own key
+  wins over a global one; a selector label's key fails the render, naming it; and the
+  default renders carry only selector labels. It also builds the stand-in parent,
+  `helm/fixtures/stand-in-parent/`, a chart other than the umbrella taking the
+  provisioning chart as a `file://` dependency and setting `global.podLabels`, in a
+  scratch copy beside a copy of that chart, and asserts the subchart's pods carry the
+  label.
 - A chart's own render tests are `helm/charts/<chart>/tests/test_render.py`. Call
   each from `test-render.sh` so that one target runs every render check; a test
   reachable only through its chart's own Makefile is easily never run.
@@ -92,6 +119,11 @@ gives obtaining one).
   registry's ConfigMap, whose profile line decodes to the entry as given, the issuer
   URL that keys it becoming its `issuer`; and an overlay adding a key to one of two
   issuers and setting the other to `null` renders the one issuer with both keys.
+  It asserts RFQs: on by default, rendering `REGISTRY_RFQS_ENABLED` into the
+  profile from `config.rfqsEnabled`, and off where that value says so; the chart
+  names no keyset and mounts nothing for it, introduction custody's keyset
+  reaching the registry in its secret profile, whose absence the registry refuses
+  at startup.
   `helm/charts/provisioning/tests/test_render.py` asserts the same of
   `compute-provisioning-migrate`, and that the application container mounts the
   SSH key from the Secret `sshKey.secretName` names only without `mockMode`,
@@ -104,6 +136,19 @@ gives obtaining one).
   `app.kubernetes.io/name`, which every selector requires — and that each release
   renders exactly its expected test templates, so a test pod that stops rendering
   fails rather than leaving nothing to check.
+- The storefront, bare-metal storefront and provisioning charts' render tests
+  assert the service's signing credential. The storefront chart's, over the defaults, the local release and every rendering
+  fixture, and the bare-metal storefront chart's, over its production example and
+  its defaults, assert that the migration and the storefront containers mount
+  `identity.credentialSecret`'s key read-only at the storefront credential path,
+  that the rendered configuration names that path as `[Identity] credential_file`,
+  that a configuration stating the same path keeps it and one stating another is
+  refused naming both, and that no manifest names `ARKHAI_IDENTITY_CREDENTIAL`.
+  `helm/charts/provisioning/tests/test_render.py` asserts that the application
+  container alone mounts the credential read-only, that its profile names the path
+  as `identity.credential_file`, and that a stated path is refused; and
+  `helm/scripts/test-render.sh`, that no default or payments render names the
+  variable.
 - Both storefront charts' render tests assert the payments interface: the CA
   bundle option (`caBundle`) mounted from a ConfigMap or a Secret together with
   the `ca_bundle_path` it derives into the rendered configuration, neither
@@ -129,16 +174,22 @@ gives obtaining one).
   `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in the pod environment, layers a
   `secretProfile` after it, and refuses the retired `auth.*KeySecret` values
   naming `secretProfile`; its exact set of a registry's rendered settings includes
-  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one. Through the
+  `REGISTRY_ACCOUNT_ISSUERS`, `[]` for each registry of release one, and
+  `REGISTRY_RFQS_ENABLED`, `true`, with nothing mounted for introduction custody.
+  Through the
   interpreter `REGISTRY_PYTHON` names, which `test-render.sh` sets when
   `core/registry/.venv` exists, it loads the rendered profile with the registry's
   own loader, release one rendered with an account issuer at the minimum lifetime
-  bound parsing to the same entry; without it that check reports a skip.
+  bound parsing to the same entry, and a secret profile after it carrying the
+  Compose stacks' development custody keyset line, which the loader reads as the
+  keyset RFQs need; without it that check reports a skip.
 - Release tooling (`make test-release-tooling`) reads back the secret overlays
   `topology-secrets` writes: the seller payments key in each storefront's
-  runtime overlay, and Bob's `[[DisputeCredential]]` equal to his Compose
+  runtime overlay, Bob's `[[DisputeCredential]]` equal to his Compose
   secret overlay's but for its `ca_bundle_path`, which names the storefront
-  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount
+  chart's CA file (`storefront.caBundleFile`) rather than the Compose mount, and
+  the registry's secret profile carrying the Compose stacks' custody keyset line
+  beside its administrator key
   (`scripts/tests/test_change_build_and_helm_targets.py`).
 
 ## Writing one here

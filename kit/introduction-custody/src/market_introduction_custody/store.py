@@ -32,7 +32,7 @@ from market_introduction_custody_contracts import (
     validate_context,
     validate_role,
 )
-from sqlalchemy import Connection, Row, delete, func, insert, select, update
+from sqlalchemy import ColumnElement, Connection, Row, delete, exists, func, insert, select, update
 
 from .records import (
     ContactNotHeldError,
@@ -117,6 +117,22 @@ def _tombstone(row: Row[Any]) -> RedactedIntroduction:
 def _decode_context(text: str) -> dict[str, Any]:
     value: dict[str, Any] = json.loads(text)
     return value
+
+
+def is_unredacted(introduction_id: ColumnElement[Any]) -> ColumnElement[bool]:
+    """A condition true where ``introduction_id``, a column or expression of the
+    host's, names an introduction custody holds with its contacts.
+
+    An introduction redacted or never revealed, or one whose tombstone was
+    deleted, makes it false, so a host keeping a record that authorizes an
+    introduction can tell, in its own query and transaction, whether custody
+    still holds contacts it authorizes. Needs no keyset."""
+
+    return exists(
+        select(introductions.c.introduction_id).where(
+            introductions.c.introduction_id == introduction_id, introductions.c.redacted_at.is_(None)
+        )
+    )
 
 
 def redact(conn: Connection, introduction_id: str) -> bool:

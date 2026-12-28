@@ -134,8 +134,8 @@ of bare metal's type, which restates its offering mode, since the two are one fi
 the second cannot be answered before the first says what the field means.
 
 Nothing else is in it. The storefronts' whole-claim key `required_attributes` keeps its
-name here; the change index notes it on `kit-owned-storefront-auth-and-persistence`,
-which moves the wire models that carry it. The flat dimension names stand (D2). What a
+name here; the change index records its rename as unowned work this change's rescope
+left. The flat dimension names stand (D2). What a
 capacity claim is, and how its quantities and attributes are matched, is in
 `docs/development/ARCHITECTURE.md`, "Terms", and the `site-capacity` companion. A VM
 listing already publishes no null for an absent capacity attribute

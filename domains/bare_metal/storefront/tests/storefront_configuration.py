@@ -3,7 +3,9 @@
 The storefront reads its settings only from its configuration files, so a test
 that composes it the way the server does writes those files under a temporary
 ``XDG_CONFIG_HOME``: the public document as ``storefront.json``, as a chart
-renders it, and the Secret overlay as ``storefront.secrets.toml``.
+renders it, and the Secret overlay as ``storefront.secrets.toml``. Its signing
+credential is a file of its own, as a chart mounts it from a Secret, whose path
+the document names as ``[Identity] credential_file``.
 
 Every principal, key, address, and URL here is a development fixture and must
 never be used on a public network.
@@ -43,15 +45,25 @@ def _principal(signer: Eip191Signer) -> dict[str, str]:
     return signer.identity.model_dump(mode="json")
 
 
+def credential_file(directory: Path | str, credential: str = SELLER_CREDENTIAL) -> str:
+    """Write ``credential`` as the storefront's credential file under
+    ``directory``, with the trailing newline an editor leaves, and return its path."""
+    path = Path(directory) / "storefront.credential"
+    path.write_text(credential + "\n", encoding="utf-8")
+    return str(path)
+
+
 def publishable_configuration(db_path: Path | str) -> dict[str, Any]:
     """A configuration the storefront starts under: one pinned registry, one
     site bound to one service peer, and contact exchange enabled, which needs
-    no chain or wallet."""
+    no chain or wallet. The seller's credential file is written beside the
+    database."""
     return {
         "base_url": "http://seller:8000",
         "db_path": str(db_path),
         "Identity": {
             "principal": _principal(SELLER),
+            "credential_file": credential_file(Path(db_path).parent),
             "administrators": {"operator": {"principals": [_principal(ADMIN)]}},
             "service_peers": {
                 "site_a_authority": {

@@ -67,7 +67,10 @@ from apicredits_storefront.lifecycle_steps import (
     api_credit_loop_controller,
     register_api_credit_lifecycle_steps,
 )
-from apicredits_storefront.startup_refusal import require_startable_storefront
+from apicredits_storefront.startup_refusal import (
+    refuse_retired_signing_variable,
+    require_startable_storefront,
+)
 from apicredits_storefront.startup import _startup_tasks
 from apicredits_storefront.settlement_composition import (
     ApiCreditsSettlementComposition,
@@ -80,7 +83,7 @@ from apicredits_storefront.utils.config import (
     CHAINS,
     chain_address_books,
     configured_time_source,
-    resolve_admin_identities,
+    resolve_administrators,
     resolve_identity_signer,
     resolve_registry_authorities,
     settings,
@@ -196,6 +199,10 @@ def _build_api_credit_services(
     domain: MarketDomainContract,
     seams: ApiCreditCompositionSeams = ApiCreditCompositionSeams(),
 ) -> ApiCreditsStorefrontServices:
+    # First, before anything is read or constructed: an environment still
+    # setting the retired signing variable would leave its operator believing it
+    # chooses the storefront's key, which only `credential_file` does.
+    refuse_retired_signing_variable()
     # Before anything is constructed: a renamed or removed setting (the
     # retired credits-service preflight settings among them), an unset
     # `[credits].service_url`, a capacity configuration that cannot be read,
@@ -204,7 +211,7 @@ def _build_api_credit_services(
     require_startable_storefront()
     require_coherent_release_model()
     marketplace_signer = resolve_identity_signer()
-    resolve_admin_identities()
+    resolve_administrators()
     if settings.enable_registry_discovery:
         resolve_registry_authorities()
     settlement_registry = build_storefront_settlement_registry()

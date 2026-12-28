@@ -248,8 +248,11 @@ _INIT_USER_TEMPLATE = """\
 # domains/vms/storefront/src/market_storefront/settings.toml (top-level keys +
 # named sections; no [seller] prefix).
 #
-# The public marketplace principal is required. Inject its matching private
-# signer only through ARKHAI_IDENTITY_CREDENTIAL; never write it here.
+# The public marketplace principal is required, and so is the path of the file
+# holding its signing credential; never write the credential itself here.
+
+[identity]
+# credential_file = "/path/to/storefront.credential"
 
 [identity.principal]
 # scheme = "ed25519"

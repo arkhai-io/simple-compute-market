@@ -3,7 +3,8 @@ from collections.abc import Mapping
 
 from market_core import MAX_ACCOUNT_ISSUERS
 from market_identity import AccountIssuer
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator
+from market_introduction_custody import load_keyset
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core_registry.settings_source import (
@@ -16,6 +17,14 @@ from core_registry.settings_source import (
 __all__ = [
     "ACCOUNT_ISSUERS_SETTING",
     "DEFAULT_ENV_FILES",
+    "INTRODUCTION_CUSTODY_KEYSET_SETTING",
+    "INTRODUCTION_RETENTION_SETTING",
+    "RFQ_DEADLINE_INTERVAL_SETTING",
+    "RFQ_DEFAULT_DEADLINE_SECONDS",
+    "RFQ_MAX_HORIZON_SETTING",
+    "RFQ_MAX_OPEN_SETTING",
+    "RFQ_MAX_PENDING_SETTING",
+    "RFQ_RETENTION_SETTING",
     "Settings",
     "load_settings",
     "profile_env_files",
@@ -40,6 +49,53 @@ class AuthenticatedRequests(BaseModel):
 
 #: The setting naming the account issuers the registry authenticates accounts from.
 ACCOUNT_ISSUERS_SETTING = "REGISTRY_ACCOUNT_ISSUERS"
+
+
+#: The setting giving how long an introduction's contacts are kept once revealed.
+INTRODUCTION_RETENTION_SETTING = "REGISTRY_INTRODUCTION_RETENTION_SECONDS"
+
+#: Thirty days: the introduction retention a registry states unless configured.
+DEFAULT_INTRODUCTION_RETENTION_SECONDS = 2_592_000
+
+#: The setting holding introduction custody's keyset, a secret the registry's
+#: secret profile carries, read only with RFQs on.
+INTRODUCTION_CUSTODY_KEYSET_SETTING = "REGISTRY_INTRODUCTION_CUSTODY_KEYSET"
+
+#: The setting giving how often the RFQ deadline worker runs, in seconds.
+RFQ_DEADLINE_INTERVAL_SETTING = "REGISTRY_RFQ_DEADLINE_INTERVAL_SECONDS"
+#: Five minutes: so a held contact is gone well within an hour of its deadline.
+DEFAULT_RFQ_DEADLINE_INTERVAL_SECONDS = 300
+
+#: The setting giving how far past its creation an RFQ's deadline may ever lie.
+RFQ_MAX_HORIZON_SETTING = "REGISTRY_RFQ_MAX_HORIZON_SECONDS"
+#: Thirty days: the deadline an RFQ stating none is given, after its creation.
+RFQ_DEFAULT_DEADLINE_SECONDS = 2_592_000
+#: Ninety days: the horizon a registry allows unless configured.
+DEFAULT_RFQ_MAX_HORIZON_SECONDS = 7_776_000
+#: The setting giving how many open RFQs one principal may hold.
+RFQ_MAX_OPEN_SETTING = "REGISTRY_RFQ_MAX_OPEN_PER_PRINCIPAL"
+DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL = 100
+#: The setting giving how many pending responses one principal may hold.
+RFQ_MAX_PENDING_SETTING = "REGISTRY_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL"
+DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL = 100
+#: The setting giving how long an ended RFQ, its responses and its records are
+#: kept before the deadline worker purges them.
+RFQ_RETENTION_SETTING = "REGISTRY_RFQ_RETENTION_SECONDS"
+#: Ninety days after an RFQ ends.
+DEFAULT_RFQ_RETENTION_SECONDS = 7_776_000
+
+
+def _parse_introduction_retention(value: object) -> object:
+    """A retention window is a positive number of seconds; the registry offers no
+    indefinite window, so contacts it holds always have a time they are redacted.
+    The positive integer itself is the field's own check."""
+
+    if isinstance(value, str) and not value.strip().isdigit():
+        raise ValueError(
+            f"{INTRODUCTION_RETENTION_SETTING} must be a positive number of seconds; "
+            "the registry keeps no introduction indefinitely"
+        )
+    return value
 
 
 def _entry_label(index: int, entry: object) -> str:
@@ -199,6 +255,60 @@ class Settings(BaseSettings):
         validation_alias=ACCOUNT_ISSUERS_SETTING,
     )
 
+    # Whether the registry offers RFQs: off unless a deployment turns it on. Off,
+    # the RFQ routes are not served and the descriptor says RFQs are not offered.
+    rfqs_enabled: bool = Field(default=False, validation_alias="REGISTRY_RFQS_ENABLED")
+
+    # How long an introduction's contacts are kept once revealed, in seconds,
+    # which the descriptor discloses before any party commits a contact.
+    introduction_retention_seconds: PositiveInt = Field(
+        default=DEFAULT_INTRODUCTION_RETENTION_SECONDS,
+        validation_alias=INTRODUCTION_RETENTION_SETTING,
+    )
+
+    # Introduction custody's keyset, a cleartext Tink keyset in Tink's JSON
+    # format, a secret carried in the registry's secret profile as its
+    # administrator key is. Read only with RFQs on: a registry winding down with
+    # them off runs nothing that needs it. Never shown in the settings' repr.
+    introduction_custody_keyset: str | None = Field(
+        default=None,
+        validation_alias=INTRODUCTION_CUSTODY_KEYSET_SETTING,
+        repr=False,
+    )
+
+    # How often the RFQ deadline worker discards the contacts of responses whose
+    # RFQ's deadline passed, in seconds.
+    rfq_deadline_interval_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_DEADLINE_INTERVAL_SECONDS,
+        validation_alias=RFQ_DEADLINE_INTERVAL_SETTING,
+    )
+
+    # How far past its creation an RFQ's deadline may lie, in seconds: fixed at
+    # creation as the RFQ's latest deadline. Never shorter than the deadline an
+    # RFQ stating none is given, so every default deadline is one it may keep.
+    rfq_max_horizon_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_HORIZON_SECONDS,
+        validation_alias=RFQ_MAX_HORIZON_SETTING,
+    )
+    # How many open RFQs one principal may hold, checked as each is created.
+    rfq_max_open_per_principal: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_OPEN_PER_PRINCIPAL,
+        validation_alias=RFQ_MAX_OPEN_SETTING,
+    )
+    # How many pending responses one principal may hold across RFQs, checked as
+    # each is created.
+    rfq_max_pending_responses_per_principal: PositiveInt = Field(
+        default=DEFAULT_RFQ_MAX_PENDING_RESPONSES_PER_PRINCIPAL,
+        validation_alias=RFQ_MAX_PENDING_SETTING,
+    )
+    # How long an ended RFQ is kept, with its responses and records, before it
+    # is purged. Never shorter than the introduction retention, so with both
+    # workers running no purge waits on a live introduction.
+    rfq_retention_seconds: PositiveInt = Field(
+        default=DEFAULT_RFQ_RETENTION_SECONDS,
+        validation_alias=RFQ_RETENTION_SETTING,
+    )
+
     # The process's time source: unset or "wall" for the wall clock, "injected"
     # for a time the administrator sets through POST /admin/time. The
     # composition root installs it, refusing any other value naming it.
@@ -208,6 +318,47 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = "info"
+
+    @field_validator("introduction_retention_seconds", mode="before")
+    @classmethod
+    def validate_introduction_retention(cls, value: object) -> object:
+        return _parse_introduction_retention(value)
+
+    @field_validator("rfq_max_horizon_seconds")
+    @classmethod
+    def validate_rfq_max_horizon(cls, value: int) -> int:
+        if value < RFQ_DEFAULT_DEADLINE_SECONDS:
+            raise ValueError(
+                f"{RFQ_MAX_HORIZON_SETTING} must be at least {RFQ_DEFAULT_DEADLINE_SECONDS} seconds, "
+                "the deadline an RFQ stating none is given"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_rfq_retention(self) -> "Settings":
+        if self.rfq_retention_seconds < self.introduction_retention_seconds:
+            raise ValueError(
+                f"{RFQ_RETENTION_SETTING} ({self.rfq_retention_seconds}) must be at least "
+                f"{INTRODUCTION_RETENTION_SETTING} ({self.introduction_retention_seconds})"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def validate_introduction_custody_keyset(self) -> "Settings":
+        # With RFQs on, a missing keyset or one custody does not admit refuses
+        # the settings, naming the setting and never its value.
+        self.custody_keyset()
+        return self
+
+    def custody_keyset(self):
+        """Introduction custody's keyset, loaded as custody's ``load_keyset``
+        loads it, with RFQs on; ``None`` with them off, when no keyset is read.
+        A missing or unusable keyset is refused by custody's
+        ``KeysetConfigurationError``, naming the setting and never its value."""
+
+        if not self.rfqs_enabled:
+            return None
+        return load_keyset(self.introduction_custody_keyset, setting=INTRODUCTION_CUSTODY_KEYSET_SETTING)
 
     @field_validator("account_issuers", mode="before")
     @classmethod

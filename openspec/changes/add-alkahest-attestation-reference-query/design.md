@@ -71,8 +71,9 @@ publisher's unknown outcome is decided, serving both domains, rather than into V
 fulfillment alone; the scan cursor is written into the same first-write-wins intent; and
 adopting a matching UID records it as the operation's reference and completes the parked
 fulfillment. Bare metal's domain match is the evidence digest recorded in its intent
-rather than connection details. The tasks carry this. If `kit-owned-listing-and-fulfillment-lifecycles` has
-moved VM onto the same publisher by then, there is one injection point.
+rather than connection details. The tasks carry this. If
+`compose-one-alkahest-fulfillment-step` has moved the VM and API-credit storefronts
+onto the same publisher by then, there is one injection point.
 
 ## Design promotion record
 

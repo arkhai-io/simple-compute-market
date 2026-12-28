@@ -268,10 +268,11 @@ def _refused(monkeypatch, tmp_path, **overrides):
     """The composition's refusal under ``overrides``, and whether it created
     its database file.
 
-    With no signing credential in the environment, resolving the signer -- the
-    composition's first collaborator -- would refuse with its own error, so a
-    startup refusal comes before it, and so before the database and the
-    servicing worker.
+    With no credential file configured, resolving the signer -- the first
+    collaborator after the startup refusals -- would refuse with its own error,
+    so a startup refusal comes before it, and so before the database and the
+    servicing worker. The retired signing variable is cleared, since its refusal
+    comes before every other.
     """
     monkeypatch.delenv("ARKHAI_IDENTITY_CREDENTIAL", raising=False)
     db_path = tmp_path / "agent.db"

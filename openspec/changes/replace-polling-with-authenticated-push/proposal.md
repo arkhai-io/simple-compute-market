@@ -124,9 +124,6 @@ None.
 - Hard-depends on `pools-7-storefront-fulfillment-cutover`'s durable Settlement Record,
   fulfillment result, and pull APIs, including the `fulfillment.result.v1` envelope this
   change reuses rather than redesigns.
-- Unblocks the determinism `bare-metal-and-credits-domain-stacks` needs: it carries a
-  task requiring observable barriers rather than sleeps, and is gated on live runs that
-  polling makes slow and timing-sensitive.
 - `pools-8-capacity-projection-and-listing-hints` owns projection semantics; this change
   changes how a storefront learns a projection changed, not what one means.
 - `report-provisioning-failures-to-operators` built the provisioning service's one

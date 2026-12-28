@@ -23,7 +23,7 @@ LOCAL_VALUES := local-values.yaml
 # Bob for payments, arkhai-bob-runtime's overlay also holds his payments key,
 # his introduction custody keyset and his credential toward the mediation double
 # the release's registry recommends, and the registry reads its administrator
-# key from arkhai-registry-runtime.
+# key and its introduction custody keyset from arkhai-registry-runtime.
 LOCAL_SECRETS := arkhai-registry-identity arkhai-registry-runtime arkhai-bob-identity \
 	arkhai-bob-runtime arkhai-provisioning-identity arkhai-provisioning-runtime
 # ConfigMaps the release's workloads read under $(LOCAL_VALUES) and no chart
@@ -45,6 +45,10 @@ BOB_COMPOSE_SECRETS_FILE := ../dev-env/identities/bob.storefront.secrets.toml
 # introduction custody keyset topology-secrets copies into release 2's runtime
 # Secret's overlay. A public development value, never for a public network.
 BARE_METAL_COMPOSE_SECRETS_FILE := ../dev-env/identities/bare-metal.storefront.secrets.toml
+# The registries' secret profile in the Compose stacks, whose introduction
+# custody keyset line topology-secrets copies into release 1's registry's secret
+# profile. A public development value, never for a public network.
+REGISTRY_CUSTODY_PROFILE_FILE := ../dev-env/registry/config-introduction-custody.env
 # The file the storefront chart mounts an agent's caBundle as (its
 # storefront.caBundleFile), which topology-secrets writes as the copied dispute
 # credential's ca_bundle_path in place of the Compose lane's mount. A release
@@ -292,6 +296,7 @@ topology-secrets:
 	PAYMENTS_LANE_CA_FILE="$(PAYMENTS_LANE_CA_FILE)" PAYMENTS_LANE_ENV="$(PAYMENTS_LANE_ENV)" \
 	BOB_COMPOSE_SECRETS_FILE="$(BOB_COMPOSE_SECRETS_FILE)" \
 	BARE_METAL_COMPOSE_SECRETS_FILE="$(BARE_METAL_COMPOSE_SECRETS_FILE)" \
+	REGISTRY_CUSTODY_PROFILE_FILE="$(REGISTRY_CUSTODY_PROFILE_FILE)" \
 	STOREFRONT_CA_BUNDLE_FILE="$(STOREFRONT_CA_BUNDLE_FILE)" \
 	DEV_ACCOUNT_PROVISIONING="$(DEV_ACCOUNT_PROVISIONING)" DEV_ACCOUNT_BUYER="$(DEV_ACCOUNT_BUYER)" \
 	DEV_ACCOUNT_BOB="$(DEV_ACCOUNT_BOB)" DEV_ACCOUNT_REGISTRY="$(DEV_ACCOUNT_REGISTRY)" \

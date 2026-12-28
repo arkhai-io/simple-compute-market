@@ -21,6 +21,9 @@ RETIRED_SETTINGS_HEADING = "the storefront states retired settings"
 #: Settings the storefront has renamed, each to the key that replaced it.
 RENAMED_SETTINGS: Mapping[str, str] = {
     "claims_sweep_interval": "settlement_servicing_interval_seconds",
+    # The flat list names no subjects, and mapping it onto one would choose a
+    # subject no operator chose, so it is refused.
+    "identity.admin_principals": "[identity.administrators.<subject>].principals",
 }
 
 _NO_CREDITS_WAIT = (

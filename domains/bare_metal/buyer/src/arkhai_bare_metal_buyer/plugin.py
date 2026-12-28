@@ -18,6 +18,10 @@ from market_core import (
 from .cli import register_commands
 from .settlement_composition import BUYER_STAGES
 
+#: The listing schema the compute registry serves bare-metal listings under,
+#: whose vocabulary the buyer's RFQ commands post and search in.
+COMPUTE_SCHEMA_ID = "compute.market"
+
 
 def _register_commands(app: object) -> None:
     register_commands(app)
@@ -33,6 +37,7 @@ def _buyer_market_domain() -> MarketDomainContract:
         build_provision_terms=make_bare_metal_provision_terms,
         select_policy=lambda configured: configured,
         decode_result=base.codecs.result,
+        listing_schema_ids=frozenset({COMPUTE_SCHEMA_ID}),
     )
     return replace(
         base,

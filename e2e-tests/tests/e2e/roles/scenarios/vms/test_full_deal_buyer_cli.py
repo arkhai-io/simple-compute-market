@@ -160,6 +160,7 @@ pytestmark = [
         "storefront_loops_held", "alice_loops_held",
         "fulfillment_convergence_held", "lease_watchdog_held",
         "event_delivery_held", "capacity_reservation_watchdog_held", "alice_provisioning_held",
+        "registry_loops_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess", "release_reserved_resources",
     ),
     pytest.mark.e2e_deal_buyer_cli,
@@ -391,9 +392,9 @@ class TestStage00f1_ExecutorHostRegistry:
         cause. The declaration's categorical attributes mirror the seeded listing,
         because the guard compares `region` and `gpu_model` by equality.
 
-        The executor is this scenario's own. Sharing one across scenarios is
-        incompatible with one declaration per executor, and previously let one
-        scenario's GPU count decide another's reservation.
+        Each scenario owns its executor. The site holds one declaration per
+        executor, so sharing one across scenarios would let one scenario's GPU
+        count decide another's reservation.
 
         Registered through the admin API rather than a mounted host definitions
         document, which is deployment configuration every scenario on the stack
@@ -704,7 +705,6 @@ class TestStage04a_PrimaryRegistryPublish:
 
 # ===========================================================================
 # Phase 5 — Negotiation lifecycle
-# (Phase 4 admin pause/resume removed from e2e — see smoke test TODO above)
 # ===========================================================================
 
 
@@ -1276,9 +1276,7 @@ class TestStage09b_BuyerObservesReadyAndCleanExit:
             f"Expected listing status=closed while capacity is held, got {listing.status!r}"
         )
 
-        # Canonical per-deal attestation data on the negotiation endpoint
-        # (was previously rolled up into the registry's now-removed
-        # /system/stats/attestations).
+        # The negotiation endpoint carries the canonical per-deal attestation.
         detail = storefront_admin_client.get_negotiation(
             deal_state.seller_listing_id,
             deal_state.negotiation_id,

@@ -13,7 +13,8 @@ import subprocess
 
 import httpx
 import typer
-from market_identity import TrustedIdentitySet
+from core_storefront.administrator_signing import AdministratorSigningError
+from market_identity import Signer, TrustedIdentitySet
 from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 # parents[2]: market_storefront -> src -> storefront
@@ -83,22 +84,73 @@ def resolve_storefront_url(
     return f"http://localhost:{default_port}"
 
 
-def admin_client(base_url: str) -> SyncStorefrontClient:
-    """A client signing as the storefront's own administrator.
+def _signing_refused(exc: Exception) -> typer.Exit:
+    typer.secho(str(exc), err=True, fg=typer.colors.RED)
+    return typer.Exit(code=2)
 
+
+def admin_client(base_url: str) -> SyncStorefrontClient:
+    """A client signing as the storefront's administrator.
+
+    It signs with the operator's credential where `[Administrator.credential]`
+    names one, and otherwise as the storefront, from its credential file; either
+    way it accepts only answers the configured `[Identity.principal]` signs.
     Administrator routes authenticate a principal the storefront pins under
-    `identity.administrators`, so the storefront's own signer must be
-    configured there for a command using this client to act.
+    `identity.administrators`, so the signing principal must be pinned there.
     """
     # Resolving the signer loads the storefront's settings, which only a
     # command that talks to the storefront needs.
-    from .utils.config import resolve_marketplace_signer
+    from .utils.config import resolve_administrator_signing
 
-    signer = resolve_marketplace_signer()
+    try:
+        signing = resolve_administrator_signing()
+    except AdministratorSigningError as exc:
+        raise _signing_refused(exc) from exc
+    return SyncStorefrontClient(
+        base_url,
+        signer=signing.signer,
+        caller_role="admin",
+        expected_publishers=signing.expected_publishers,
+    )
+
+
+def seller_signer(command: str) -> Signer:
+    """The storefront's own signer for the seller command ``command``.
+
+    A seller's act signs as the storefront and runs in its pod, so the command
+    exits, sending nothing, where `[Administrator.credential]` names an
+    operator's credential.
+    """
+    # Local for the same reason as in `admin_client`.
+    from .utils.config import resolve_seller_signer
+
+    try:
+        return resolve_seller_signer(command)
+    except AdministratorSigningError as exc:
+        raise _signing_refused(exc) from exc
+
+
+def refuse_in_operator_mode(command: str) -> None:
+    """Exit, having done nothing, where `[Administrator.credential]` names an
+    operator's credential: the seller command ``command`` runs in the
+    storefront's pod. For a command that does other work before it signs."""
+    # Local for the same reason as in `admin_client`.
+    from .utils.config import refuse_seller_command_in_operator_mode
+
+    try:
+        refuse_seller_command_in_operator_mode(command)
+    except AdministratorSigningError as exc:
+        raise _signing_refused(exc) from exc
+
+
+def seller_client(base_url: str, *, command: str) -> SyncStorefrontClient:
+    """A client signing as the storefront's seller, for the seller command
+    ``command``; see :func:`seller_signer`."""
+    signer = seller_signer(command)
     return SyncStorefrontClient(
         base_url,
         signer=signer,
-        caller_role="admin",
+        caller_role="seller",
         expected_publishers=TrustedIdentitySet(identities=(signer.identity,)),
     )
 

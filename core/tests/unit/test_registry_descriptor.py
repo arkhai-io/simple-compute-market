@@ -21,6 +21,7 @@ def _descriptor(**overrides: object) -> dict[str, object]:
         "schema": {"id": "compute.market", "version": "1"},
         "accountIssuers": ["https://accounts.example.net"],
         "writeAdmission": {"gated": True},
+        "rfqs": {"offered": False},
     }
     value.update(overrides)
     return value
@@ -41,6 +42,7 @@ def test_descriptor_emits_exact_portable_wire_shape() -> None:
         "schema": {"id": "compute.market", "version": "1"},
         "accountIssuers": ["https://accounts.example.net"],
         "writeAdmission": {"gated": True},
+        "rfqs": {"offered": False},
     }
 
 
@@ -109,8 +111,8 @@ def test_a_registry_trusting_no_issuer_states_an_empty_list_and_its_gate() -> No
     assert descriptor.to_wire()["writeAdmission"] == {"gated": False}
 
 
-@pytest.mark.parametrize("field", ["accountIssuers", "writeAdmission"])
-def test_a_descriptor_missing_either_statement_is_refused(field: str) -> None:
+@pytest.mark.parametrize("field", ["accountIssuers", "writeAdmission", "rfqs"])
+def test_a_descriptor_missing_any_statement_is_refused(field: str) -> None:
     value = _descriptor()
     del value[field]
 
@@ -146,3 +148,44 @@ def test_at_most_64_account_issuers_are_stated() -> None:
     assert len(RegistryDescriptor.model_validate(_descriptor(accountIssuers=issuers[:64])).account_issuers) == 64
     with pytest.raises(ValidationError, match="64"):
         RegistryDescriptor.model_validate(_descriptor(accountIssuers=issuers))
+
+
+_RETENTION = {"window_seconds": 2_592_000, "basis": "current_policy", "scope": "introduction_record"}
+
+
+def test_a_registry_offering_rfqs_states_their_retention() -> None:
+    descriptor = RegistryDescriptor.model_validate(
+        _descriptor(rfqs={"offered": True, "retention": _RETENTION})
+    )
+
+    assert descriptor.to_wire()["rfqs"] == {"offered": True, "retention": _RETENTION}
+
+
+@pytest.mark.parametrize(
+    "rfqs",
+    [
+        {"offered": False, "retention": _RETENTION},
+        {"offered": False, "retention": None},
+        {"offered": True},
+        {"offered": "false"},
+        {},
+        {"offered": True, "retention": _RETENTION | {"window_seconds": 0}},
+        {"offered": True, "retention": _RETENTION | {"window_seconds": "2592000"}},
+        {"offered": True, "retention": {"window_seconds": 2_592_000, "basis": "current_policy"}},
+        {"offered": True, "retention": _RETENTION | {"note": "kept a month"}},
+    ],
+    ids=[
+        "retention-while-not-offered",
+        "null-retention-while-not-offered",
+        "offered-without-retention",
+        "offered-as-text",
+        "nothing-stated",
+        "zero-window",
+        "window-as-text",
+        "no-scope",
+        "unknown-retention-field",
+    ],
+)
+def test_the_rfqs_statement_is_refused_unless_offered_fixes_its_fields(rfqs: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="rfqs"):
+        RegistryDescriptor.model_validate(_descriptor(rfqs=rfqs))

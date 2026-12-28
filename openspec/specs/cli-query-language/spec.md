@@ -8,7 +8,7 @@ Define the two compact, typed command-line languages used to query market resour
 
 ### Requirement: Common comparison grammar
 
-The resource and settlement DSLs MUST parse space-separated comparisons using `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, and `notin` over declared boolean, integer, decimal, string, and list values. Comparisons inside one query or clause MUST be implicitly conjunctive. General boolean operators, parentheses, executable expressions, interpolation, and undeclared coercions MUST be rejected with the source position and accepted vocabulary; malformed input MUST NOT be partially applied.
+The resource and settlement DSLs MUST parse space-separated comparisons using `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, and `notin` over declared boolean, integer, decimal, string, UTC instant (`utc_instant`), region (`region`), and list values. Comparisons inside one query or clause MUST be implicitly conjunctive. General boolean operators, parentheses, executable expressions, interpolation, and undeclared coercions MUST be rejected with the source position and accepted vocabulary; malformed input MUST NOT be partially applied.
 
 #### Scenario: A query contains several comparisons
 

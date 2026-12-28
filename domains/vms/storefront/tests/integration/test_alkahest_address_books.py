@@ -12,7 +12,6 @@ never used on a public network.
 
 from __future__ import annotations
 
-import base64
 from contextlib import ExitStack
 from unittest.mock import patch
 
@@ -30,6 +29,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 from tests.integration.test_degraded_startup import (
     _CONFIGURATION,
     _SEED,
@@ -79,9 +79,6 @@ async def test_a_seller_trading_on_two_chains_uses_each_chains_own_book(
     and the chain probe: ``anvil``'s client and probe read its book, and
     ``base_sepolia``'s read the SDK's built-in addresses, so both are reached
     and Alkahest is ready."""
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL", base64.urlsafe_b64encode(_SEED).rstrip(b"=").decode()
-    )
     monkeypatch.setattr(sqlite_module, "_sqlite_client", None)
     chains = _Chains()
     app = server.build_vm_storefront_app(
@@ -99,6 +96,7 @@ async def test_a_seller_trading_on_two_chains_uses_each_chains_own_book(
             "alkahest": {"enabled": True, "address_books": {"anvil": _BOOK}},
         },
         "db_path": str(tmp_path / "storefront.db"),
+        "identity.credential_file": credential_file(tmp_path, _SEED),
     }
     migrate_storefront_database(configuration["db_path"])
     with ExitStack() as stack:

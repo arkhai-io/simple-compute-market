@@ -245,6 +245,27 @@ def test_an_unreadable_declaration_holds_its_pool(db_path):
     assert "period" in _site_report()["unreadable_asking_rates"]["gpu"][0]
 
 
+def test_an_asking_rate_asset_outside_the_registry_pattern_holds_its_pool(db_path):
+    """The registry refuses an asking-rate asset that is not a code, so the
+    storefront holds the pool at configuration rather than publish it."""
+    holds: set = set()
+    slices = _shape_slices(
+        db_path, [_priced_pool([_rate(_SMALL_SHAPE, "2.10", asset="US dollar")])], holds=holds
+    )
+
+    assert slices == []
+    assert ("pool", "site-a", "gpu") in holds
+    assert "asset" in _site_report()["unreadable_asking_rates"]["gpu"][0]
+
+
+def test_a_currency_code_asking_rate_asset_publishes_with_its_rate(db_path):
+    slices = _shape_slices(
+        db_path, [_priced_pool([_rate(_SMALL_SHAPE, "2.10", asset="USD")], shapes=[_SMALL_SHAPE])]
+    )
+
+    assert _rates_by_gpu_count(slices) == {1: {"amount": "2.10", "asset": "USD", "period": "hour"}}
+
+
 def test_an_unreadable_override_holds_its_pool_rather_than_falling_through(db_path):
     """The override names a shape outside the VM vocabulary. A valid pool
     declaration is below it, and must not speak for it."""

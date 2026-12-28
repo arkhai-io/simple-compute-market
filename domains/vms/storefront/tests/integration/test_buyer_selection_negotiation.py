@@ -410,6 +410,22 @@ async def test_a_buyer_that_named_no_duration_verifies_the_accepted_pricing(tmp_
     )
 
 
+async def test_a_shape_priced_pool_publishes_its_mechanism_assets_unheld(tmp_path) -> None:
+    """Family rates in the payments mechanism's scaled asset are a mechanism
+    asset, not an asking rate: the pool publishes its rate structure and option
+    price in ``USD/6`` and is not held."""
+    on_demand = payment_clause(None, recurring={"period": PERIOD, "reserve_ahead_seconds": 1800})
+    async with recurring_world(tmp_path, pricing=SHAPE_PRICING, published=[on_demand]) as world:
+        report = await world.publish()
+        (summary,) = (await world.app.client.list_listings(status="open")).listings
+        body = world.app.registries.to("publish", summary.listing_id)[0][1]
+
+    assert not [item for item in report["actions"] if item["action"] == "hold"]
+    families = body["pricing"]["rate_structure"]
+    assert families and {entry["asset"] for entries in families.values() for entry in entries} == {"USD/6"}
+    assert [option["price"]["asset"] for option in body["settlement_options"]] == ["USD/6"]
+
+
 # A horizon the buyer names on a recurring option, which the served storefront
 # holds to the runway at acceptance.
 

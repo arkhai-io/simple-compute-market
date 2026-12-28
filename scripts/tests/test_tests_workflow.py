@@ -8,14 +8,29 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "tests.yml"
 MAKEFILE = REPO_ROOT / "Makefile"
+DOMAINS_MAKEFILE = REPO_ROOT / "domains" / "Makefile"
+
+
+def _test_prerequisites(makefile: Path) -> list[str]:
+    """The prerequisites of a Makefile's `test` target, in order."""
+
+    match = re.search(r"^test:([^#\n]*)", makefile.read_text(encoding="utf-8"), re.MULTILINE)
+    assert match, f"{makefile} has no `test` target"
+    return match.group(1).split()
 
 
 def _make_test_targets() -> list[str]:
-    """The prerequisites of the root `test` target, in order."""
+    """The jobs `make test` is made of: the root `test` target's prerequisites in
+    order, with `test-domains` standing for one `domains-<target>` per prerequisite
+    of domains/Makefile's `test`, the root Makefile's way of running each."""
 
-    match = re.search(r"^test:([^#\n]*)", MAKEFILE.read_text(encoding="utf-8"), re.MULTILINE)
-    assert match, "the root Makefile has no `test` target"
-    return match.group(1).split()
+    targets = []
+    for target in _test_prerequisites(MAKEFILE):
+        if target == "test-domains":
+            targets.extend(f"domains-{name}" for name in _test_prerequisites(DOMAINS_MAKEFILE))
+        else:
+            targets.append(target)
+    return targets
 
 
 def _matrix_targets() -> list[str]:

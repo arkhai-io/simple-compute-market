@@ -25,8 +25,8 @@ a fresh checkout with no config-local.yml and no ACTIVE_PROFILES set will
 load only settings.toml, which provides safe defaults for local development.
 Marketplace public principals are ordinary ``identity`` and
 ``storefront_identity`` configuration. The matching service credential is
-read only from ``ARKHAI_IDENTITY_CREDENTIAL`` at composition and is never
-loaded into Dynaconf.
+never a setting: ``identity.credential_file`` names the file holding it, which
+the composition root reads once to build the signer.
 """
 
 from __future__ import annotations

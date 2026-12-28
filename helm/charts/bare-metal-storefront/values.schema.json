@@ -22,9 +22,22 @@
       "properties": {
         "imageRepository": {
           "type": "string"
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": true
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
     },
     "image": {
       "$ref": "#/definitions/image"
@@ -460,6 +473,16 @@
                       ]
                     }
                   }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "^[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]_[fF][iI][lL][eE]$": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -1973,7 +1996,8 @@
               ]
             }
           }
-        }
+        },
+        "^[aA][dD][mM][iI][nN][iI][sS][tT][rR][aA][tT][oO][rR]$": false
       }
     }
   }

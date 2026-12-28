@@ -15,6 +15,7 @@ import json
 import urllib.parse
 import uuid
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Optional, cast
 
 import httpx
@@ -46,11 +47,21 @@ from registry_client.models import (
     AdminStatusResponse,
     FilterSpecResponse,
     HealthResponse,
+    IntroductionDeletionResponse,
+    RfqAdministratorView,
     ListingListResponse,
     ListingRequest,
     ListingSummary,
     Publisher,
     PublisherListResponse,
+    RfqDeclarationResponse,
+    RfqDetail,
+    RfqIntroduction,
+    RfqIntroductionEnded,
+    RfqOwnList,
+    RfqResponseOwnList,
+    RfqResponseView,
+    RfqSearchResponse,
     SystemStatsResponse,
     TimeSettingResponse,
     UpdateListingRequest,
@@ -238,6 +249,18 @@ class _RegistryClientBase:
             params["publisher_identifier"] = publisher.identifier
         if etag is not None:
             params[FILTER_SPEC_ETAG_PARAM] = etag.strip().removeprefix("W/").strip().strip('"')
+        for key, value in filters.items():
+            if value is not None:
+                params[key] = str(value).lower() if isinstance(value, bool) else value
+        return _query(params)
+
+    @staticmethod
+    def _rfq_search_query(*, limit: int, offset: int, etag: str, filters: dict[str, Any]) -> Query:
+        params: dict[str, Any] = {
+            "limit": limit,
+            "offset": offset,
+            FILTER_SPEC_ETAG_PARAM: etag.strip().removeprefix("W/").strip().strip('"'),
+        }
         for key, value in filters.items():
             if value is not None:
                 params[key] = str(value).lower() if isinstance(value, bool) else value
@@ -449,6 +472,56 @@ class RegistryClient(_RegistryClientBase):
         )
         return TimeSettingResponse.from_dict(_admin_answer(response))
 
+    async def _lifecycle(self, loop: str, action: str, admin_key: str) -> dict[str, Any]:
+        response = await self._client.post(
+            self._url(f"/admin/lifecycle/{loop}/{action}"), headers=_admin_headers(admin_key)
+        )
+        return dict(_admin_answer(response))
+
+    async def pause_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/pause with the administrator key: hold the
+        loop's timer at its next cycle boundary. A loop the registry does not
+        run is 404, raised as :class:`RegistryClientError`."""
+        return await self._lifecycle(loop, "pause", admin_key)
+
+    async def resume_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/resume with the administrator key."""
+        return await self._lifecycle(loop, "resume", admin_key)
+
+    async def run_loop_cycle(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/run-cycle with the administrator key: one
+        cycle of the loop now, paused or not, and what it did."""
+        return await self._lifecycle(loop, "run-cycle", admin_key)
+
+    async def preview_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/preview with the administrator key: what
+        the loop's next cycle would do now, doing none of it."""
+        return await self._lifecycle(loop, "preview", admin_key)
+
+    async def delete_introduction(self, introduction_id: str, *, admin_key: str) -> IntroductionDeletionResponse:
+        """DELETE /admin/introductions/{introduction_id} with the administrator
+        key: delete one introduction's contacts, leaving its tombstone; a repeat
+        converges."""
+        response = await self._client.delete(
+            self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
+        )
+        return IntroductionDeletionResponse.from_dict(_admin_answer(response))
+
+    async def take_down_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """POST /admin/rfqs/{rfq_id}/takedown with the administrator key: close the
+        RFQ's pending responses, discarding their contacts, and take it down for
+        good; a repeat converges. Answers the administrator's read of it."""
+        response = await self._client.post(
+            self._url(f"/admin/rfqs/{rfq_id}/takedown"), headers=_admin_headers(admin_key)
+        )
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
+    async def get_admin_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """GET /admin/rfqs/{rfq_id} with the administrator key: the RFQ, its
+        create's request record, and its responses' states and consent records."""
+        response = await self._client.get(self._url(f"/admin/rfqs/{rfq_id}"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
     async def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(await self._send("GET", "/api/v1/system/stats"))
 
@@ -502,6 +575,223 @@ class RegistryClient(_RegistryClientBase):
 
     async def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(await self._send("GET", "/filter-spec"))
+
+    async def get_rfq_filter_spec(self) -> RfqDeclarationResponse:
+        """The registry's RFQ declaration; a registry not offering RFQs answers
+        404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
+        return RfqDeclarationResponse.from_dict(await self._send("GET", "/rfqs/filter-spec"))
+
+    async def create_rfq(
+        self,
+        body: Mapping[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Create an RFQ stating ``body``, which the registry keeps as the bytes
+        signed. An exact retry passes the first attempt's ``request_id`` and
+        ``origin``, and is answered with its recorded outcome; a create whose
+        outcome is unknown is found by its request ID in :meth:`list_own_rfqs`."""
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST", "/rfqs", json=dict(body), request_id=request_id, origin=origin, expected=(201,)
+            )
+        )
+
+    async def get_rfq(self, rfq_id: str) -> RfqDetail:
+        """An RFQ's detail; one that is not open is unknown, 404, to all but its owner."""
+        return RfqDetail.from_dict(await self._send("GET", f"/rfqs/{rfq_id}"))
+
+    async def search_rfqs(
+        self,
+        *,
+        etag: str,
+        limit: int = 50,
+        offset: int = 0,
+        **filters: Any,
+    ) -> RfqSearchResponse:
+        """Search open RFQs by the declaration's filters. ``etag`` is the ETag of
+        the RFQ declaration the caller read (:meth:`get_rfq_filter_spec`) and
+        compiled the filters under, always sent as the ``filter_spec_etag``
+        query parameter; the registry answers a stale one with 412."""
+        query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
+        return RfqSearchResponse.from_dict(await self._send("GET", "/rfqs", query=query))
+
+    async def list_own_rfqs(self, *, limit: int = 50, offset: int = 0) -> RfqOwnList:
+        """The caller's own RFQs, in every state, with each create's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqOwnList.from_dict(await self._send("GET", "/rfqs/own", query=query))
+
+    async def move_rfq_deadline(
+        self,
+        rfq_id: str,
+        *,
+        version: int,
+        respond_by: str,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Move an open RFQ's deadline to ``respond_by``, naming the ``version``
+        read; a stale version is refused 409 ``rfq_version_stale``."""
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/deadline",
+                json={"version": version, "respond_by": respond_by},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def close_rfq(
+        self,
+        rfq_id: str,
+        *,
+        replacement: str | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Close an open RFQ, naming as its ``replacement`` another RFQ the caller
+        holds in this registry, if any."""
+        body = {} if replacement is None else {"replacement": replacement}
+        return RfqDetail.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/close",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def respond_to_rfq(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        node_count: int | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Respond to an open RFQ, consenting to share ``contact`` with its owner
+        if it selects the response. ``counterparty`` is the RFQ's buyer reference
+        and ``disclosed`` the retention disclosure and the RFQ's latest deadline
+        the respondent was shown; a changed one is refused 409
+        ``rfq_counterparty_changed`` or ``stale_disclosure``. An exact retry passes
+        the first attempt's ``request_id`` and ``origin``, and is answered with its
+        recorded outcome; a response whose outcome is unknown is found by its
+        request ID in :meth:`list_own_rfq_responses`."""
+        body: dict[str, Any] = {
+            "counterparty": counterparty,
+            "consent": True,
+            "disclosed": dict(disclosed),
+            "contact": dict(contact),
+        }
+        if node_count is not None:
+            body["node_count"] = node_count
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(201,),
+            )
+        )
+
+    async def withdraw_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Withdraw the caller's pending response, named by its respondent's
+        reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/withdraw",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def dismiss_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Dismiss a pending response to the caller's RFQ, named by its
+        respondent's reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/dismiss",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def select_rfq_response(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Select the pending response whose respondent's reference is
+        ``counterparty``, consenting to share ``contact``, which completes its
+        introduction. ``disclosed`` is the retention disclosure the owner was
+        shown. A repeated selection is answered as applied."""
+        return RfqResponseView.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/select",
+                json={
+                    "counterparty": counterparty,
+                    "consent": True,
+                    "disclosed": dict(disclosed),
+                    "contact": dict(contact),
+                },
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    async def list_own_rfq_responses(self, *, limit: int = 50, offset: int = 0) -> RfqResponseOwnList:
+        """The caller's own responses, in every state, with each one's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqResponseOwnList.from_dict(await self._send("GET", "/rfqs/responses/own", query=query))
+
+    async def get_rfq_introduction(self, introduction_id: str) -> RfqIntroduction:
+        """An RFQ introduction, read by one of its pair: the other's contact. An
+        ended one is refused 410 ``introduction_payloads_deleted``, raised as
+        :class:`RegistryClientError`."""
+        return RfqIntroduction.from_dict(await self._send("GET", f"/rfqs/introductions/{introduction_id}"))
+
+    async def end_rfq_introduction(
+        self, introduction_id: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqIntroductionEnded:
+        """End an RFQ introduction for both of its pair, deleting both contacts;
+        a repeat answers when they were deleted."""
+        return RfqIntroductionEnded.from_dict(
+            await self._send(
+                "POST",
+                f"/rfqs/introductions/{introduction_id}/end",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     async def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified
@@ -766,6 +1056,54 @@ class SyncRegistryClient(_RegistryClientBase):
         )
         return TimeSettingResponse.from_dict(_admin_answer(response))
 
+    def _lifecycle(self, loop: str, action: str, admin_key: str) -> dict[str, Any]:
+        response = self._client.post(
+            self._url(f"/admin/lifecycle/{loop}/{action}"), headers=_admin_headers(admin_key)
+        )
+        return dict(_admin_answer(response))
+
+    def pause_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/pause with the administrator key: hold the
+        loop's timer at its next cycle boundary. A loop the registry does not
+        run is 404, raised as :class:`RegistryClientError`."""
+        return self._lifecycle(loop, "pause", admin_key)
+
+    def resume_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/resume with the administrator key."""
+        return self._lifecycle(loop, "resume", admin_key)
+
+    def run_loop_cycle(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/run-cycle with the administrator key: one
+        cycle of the loop now, paused or not, and what it did."""
+        return self._lifecycle(loop, "run-cycle", admin_key)
+
+    def preview_loop(self, loop: str, *, admin_key: str) -> dict[str, Any]:
+        """POST /admin/lifecycle/{loop}/preview with the administrator key: what
+        the loop's next cycle would do now, doing none of it."""
+        return self._lifecycle(loop, "preview", admin_key)
+
+    def delete_introduction(self, introduction_id: str, *, admin_key: str) -> IntroductionDeletionResponse:
+        """DELETE /admin/introductions/{introduction_id} with the administrator
+        key: delete one introduction's contacts, leaving its tombstone; a repeat
+        converges."""
+        response = self._client.delete(
+            self._url(f"/admin/introductions/{introduction_id}"), headers=_admin_headers(admin_key)
+        )
+        return IntroductionDeletionResponse.from_dict(_admin_answer(response))
+
+    def take_down_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """POST /admin/rfqs/{rfq_id}/takedown with the administrator key: close the
+        RFQ's pending responses, discarding their contacts, and take it down for
+        good; a repeat converges. Answers the administrator's read of it."""
+        response = self._client.post(self._url(f"/admin/rfqs/{rfq_id}/takedown"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
+    def get_admin_rfq(self, rfq_id: str, *, admin_key: str) -> RfqAdministratorView:
+        """GET /admin/rfqs/{rfq_id} with the administrator key: the RFQ, its
+        create's request record, and its responses' states and consent records."""
+        response = self._client.get(self._url(f"/admin/rfqs/{rfq_id}"), headers=_admin_headers(admin_key))
+        return RfqAdministratorView.from_dict(_admin_answer(response))
+
     def get_system_stats(self) -> SystemStatsResponse:
         return SystemStatsResponse.from_dict(self._send("GET", "/api/v1/system/stats"))
 
@@ -819,6 +1157,223 @@ class SyncRegistryClient(_RegistryClientBase):
 
     def get_filter_spec(self) -> FilterSpecResponse:
         return FilterSpecResponse.from_dict(self._send("GET", "/filter-spec"))
+
+    def get_rfq_filter_spec(self) -> RfqDeclarationResponse:
+        """The registry's RFQ declaration; a registry not offering RFQs answers
+        404 ``operation_not_served``, raised as :class:`RegistryClientError`."""
+        return RfqDeclarationResponse.from_dict(self._send("GET", "/rfqs/filter-spec"))
+
+    def create_rfq(
+        self,
+        body: Mapping[str, Any],
+        *,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Create an RFQ stating ``body``, which the registry keeps as the bytes
+        signed. An exact retry passes the first attempt's ``request_id`` and
+        ``origin``, and is answered with its recorded outcome; a create whose
+        outcome is unknown is found by its request ID in :meth:`list_own_rfqs`."""
+        return RfqDetail.from_dict(
+            self._send(
+                "POST", "/rfqs", json=dict(body), request_id=request_id, origin=origin, expected=(201,)
+            )
+        )
+
+    def get_rfq(self, rfq_id: str) -> RfqDetail:
+        """An RFQ's detail; one that is not open is unknown, 404, to all but its owner."""
+        return RfqDetail.from_dict(self._send("GET", f"/rfqs/{rfq_id}"))
+
+    def search_rfqs(
+        self,
+        *,
+        etag: str,
+        limit: int = 50,
+        offset: int = 0,
+        **filters: Any,
+    ) -> RfqSearchResponse:
+        """Search open RFQs by the declaration's filters. ``etag`` is the ETag of
+        the RFQ declaration the caller read (:meth:`get_rfq_filter_spec`) and
+        compiled the filters under, always sent as the ``filter_spec_etag``
+        query parameter; the registry answers a stale one with 412."""
+        query = self._rfq_search_query(limit=limit, offset=offset, etag=etag, filters=filters)
+        return RfqSearchResponse.from_dict(self._send("GET", "/rfqs", query=query))
+
+    def list_own_rfqs(self, *, limit: int = 50, offset: int = 0) -> RfqOwnList:
+        """The caller's own RFQs, in every state, with each create's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqOwnList.from_dict(self._send("GET", "/rfqs/own", query=query))
+
+    def move_rfq_deadline(
+        self,
+        rfq_id: str,
+        *,
+        version: int,
+        respond_by: str,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Move an open RFQ's deadline to ``respond_by``, naming the ``version``
+        read; a stale version is refused 409 ``rfq_version_stale``."""
+        return RfqDetail.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/deadline",
+                json={"version": version, "respond_by": respond_by},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def close_rfq(
+        self,
+        rfq_id: str,
+        *,
+        replacement: str | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqDetail:
+        """Close an open RFQ, naming as its ``replacement`` another RFQ the caller
+        holds in this registry, if any."""
+        body = {} if replacement is None else {"replacement": replacement}
+        return RfqDetail.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/close",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def respond_to_rfq(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        node_count: int | None = None,
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Respond to an open RFQ, consenting to share ``contact`` with its owner
+        if it selects the response. ``counterparty`` is the RFQ's buyer reference
+        and ``disclosed`` the retention disclosure and the RFQ's latest deadline
+        the respondent was shown; a changed one is refused 409
+        ``rfq_counterparty_changed`` or ``stale_disclosure``. An exact retry passes
+        the first attempt's ``request_id`` and ``origin``, and is answered with its
+        recorded outcome; a response whose outcome is unknown is found by its
+        request ID in :meth:`list_own_rfq_responses`."""
+        body: dict[str, Any] = {
+            "counterparty": counterparty,
+            "consent": True,
+            "disclosed": dict(disclosed),
+            "contact": dict(contact),
+        }
+        if node_count is not None:
+            body["node_count"] = node_count
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses",
+                json=body,
+                request_id=request_id,
+                origin=origin,
+                expected=(201,),
+            )
+        )
+
+    def withdraw_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Withdraw the caller's pending response, named by its respondent's
+        reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/withdraw",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def dismiss_rfq_response(
+        self, rfq_id: str, reference: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqResponseView:
+        """Dismiss a pending response to the caller's RFQ, named by its
+        respondent's reference; its contact is discarded."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/responses/{reference}/dismiss",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def select_rfq_response(
+        self,
+        rfq_id: str,
+        *,
+        counterparty: str,
+        disclosed: Mapping[str, Any],
+        contact: Mapping[str, str],
+        request_id: str | None = None,
+        origin: int | None = None,
+    ) -> RfqResponseView:
+        """Select the pending response whose respondent's reference is
+        ``counterparty``, consenting to share ``contact``, which completes its
+        introduction. ``disclosed`` is the retention disclosure the owner was
+        shown. A repeated selection is answered as applied."""
+        return RfqResponseView.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/{rfq_id}/select",
+                json={
+                    "counterparty": counterparty,
+                    "consent": True,
+                    "disclosed": dict(disclosed),
+                    "contact": dict(contact),
+                },
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
+
+    def list_own_rfq_responses(self, *, limit: int = 50, offset: int = 0) -> RfqResponseOwnList:
+        """The caller's own responses, in every state, with each one's request ID."""
+        query = _query({"limit": limit, "offset": offset})
+        return RfqResponseOwnList.from_dict(self._send("GET", "/rfqs/responses/own", query=query))
+
+    def get_rfq_introduction(self, introduction_id: str) -> RfqIntroduction:
+        """An RFQ introduction, read by one of its pair: the other's contact. An
+        ended one is refused 410 ``introduction_payloads_deleted``, raised as
+        :class:`RegistryClientError`."""
+        return RfqIntroduction.from_dict(self._send("GET", f"/rfqs/introductions/{introduction_id}"))
+
+    def end_rfq_introduction(
+        self, introduction_id: str, *, request_id: str | None = None, origin: int | None = None
+    ) -> RfqIntroductionEnded:
+        """End an RFQ introduction for both of its pair, deleting both contacts;
+        a repeat answers when they were deleted."""
+        return RfqIntroductionEnded.from_dict(
+            self._send(
+                "POST",
+                f"/rfqs/introductions/{introduction_id}/end",
+                json={},
+                request_id=request_id,
+                origin=origin,
+                expected=(200,),
+            )
+        )
 
     def get_registry_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, read as its public operation and verified

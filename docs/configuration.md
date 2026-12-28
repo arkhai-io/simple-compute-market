@@ -37,10 +37,11 @@ policies = [
   "bisection",
 ]
 
-# Optional directories scanned at startup for custom policies.
-# Each immediate subdirectory is treated as a policy named after the
-# folder; the subdir must contain a policy.py exposing
-# `factory(cfg) -> NegotiationMiddleware`. See "Custom policies" below.
+# VM storefront: optional directories scanned for custom policies.
+# Each immediate subdirectory holding a policy.py, other than one whose
+# name starts with `.` or `_`, is a policy named after the folder; its
+# policy.py exposes a callable named `middleware`. See "Custom policies"
+# below.
 # extra_policy_paths = []
 
 # Legacy back-compat key (synthesized into a default chain when
@@ -173,10 +174,10 @@ without recomputing.
 
 ### Custom policies
 
-Two ways to register:
+A custom middleware is registered under a name in one of three ways.
 
 **1. Decorator (in-process):** any Python module imported by the
-storefront can register a middleware:
+storefront or the buyer can register a middleware:
 
 ```python
 from market_policy import (
@@ -196,12 +197,27 @@ def region_lock(history, context):
 
 Then list `"region_lock"` in `[negotiation] policies`.
 
-**2. File discovery (no Python packaging):** drop a policy folder under
-`$XDG_CONFIG_HOME/arkhai/policies/<policy_name>/policy.py` (or under a
-directory listed in `[negotiation] extra_policy_paths`). The file must
-expose `factory(cfg) -> NegotiationMiddleware`. The storefront
-discovers and registers them at startup; the folder name becomes the
-policy name listed in `[negotiation] policies`.
+**2. Entry point (installed package):** a distribution declares the
+middleware in the `market_policy.negotiation_middlewares` entry-point
+group:
+
+```toml
+[project.entry-points."market_policy.negotiation_middlewares"]
+region_lock = "my_policies.region:region_lock"
+```
+
+`load_negotiation_chain` resolves a name not yet registered from that
+group, so `"region_lock"` is listed in `[negotiation] policies` without
+its module being imported first.
+
+**3. File discovery (VM storefront):** the VM storefront registers a
+policy folder under `$XDG_CONFIG_HOME/arkhai/policies/<policy_name>/policy.py`
+(or under a directory listed in `[negotiation] extra_policy_paths`).
+The file exposes a callable named `middleware`. The storefront scans
+the directories once, before it first resolves its negotiation chain;
+the folder name becomes the policy name listed in `[negotiation]
+policies`. The bare-metal and API-credit storefronts read no
+`extra_policy_paths` key and discover no policy files.
 
 ---
 
@@ -293,9 +309,11 @@ The seller-only guards (`has_matching_inventory_guard`,
 on the buyer's chain — they're no-ops on the buyer side and shouldn't
 be listed.
 
-Custom policies — register via `@register_negotiation_middleware(...)`
-or drop into `[negotiation] extra_policy_paths` exactly as described in
-the seller section.
+A buyer's custom middleware is registered by the decorator or the
+entry-point group, as [Custom policies](#custom-policies) describes. A
+buyer discovers no negotiation policy files: the policy directories a
+buyer scans hold aggregation policies
+([Buyer: aggregation policy](#buyer-aggregation-policy)).
 
 ---
 
@@ -366,7 +384,8 @@ Returning `None` means "no candidate agreed."
 
 ### Custom policies
 
-Same two paths as on the seller side:
+A custom aggregation policy is registered by the decorator or by file
+discovery:
 
 **1. Decorator (in-process):**
 
@@ -391,7 +410,7 @@ exposing `factory(cfg) -> AggregationPolicy`, or list extra
 directories in `[aggregation] extra_policy_paths`. The folder name
 becomes the policy name.
 
-(Note: the seller's policy directory is `policies/` under
+(Note: the VM storefront's policy directory is `policies/` under
 `~/.config/arkhai/`; the buyer's is `aggregation_policies/`. Distinct
 folders because the two policy types are unrelated and a single
 registry would conflict if a folder name overlapped.)

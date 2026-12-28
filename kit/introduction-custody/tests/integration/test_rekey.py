@@ -24,8 +24,10 @@ from market_introduction_custody import (
     check_stored_keys,
     redact,
 )
-from sqlalchemy import Engine, text
+from market_introduction_custody.schema import introductions
+from sqlalchemy import Engine, select, text
 
+from .database import drop_the_one_way_trigger
 from .values import BUYER, CONTEXT, RESPONDENT, SELLER, START
 
 
@@ -162,8 +164,8 @@ async def test_a_contact_that_does_not_decrypt_fails_the_cycle_leaving_earlier_r
     populate(engine, custody, clock)
     with engine.begin() as conn:
         # The trigger already refuses a ciphertext rewritten under its own key;
-        # dropping it stands for a database file edited directly.
-        conn.execute(text("DROP TRIGGER custody_introductions_one_way"))
+        # dropping it stands for a database edited directly.
+        drop_the_one_way_trigger(conn)
         conn.execute(
             text(
                 "UPDATE custody_introductions SET contact_a ="
@@ -177,7 +179,7 @@ async def test_a_contact_that_does_not_decrypt_fails_the_cycle_leaving_earlier_r
     with pytest.raises(ContactUnreadableError, match="slot a of introduction 'second'"):
         await worker.run_cycle()
     with engine.connect() as conn:
-        keys = dict(conn.execute(text("SELECT introduction_id, contact_a FROM custody_introductions")).all())
+        keys = dict(conn.execute(select(introductions.c.introduction_id, introductions.c.contact_a)).all())
     assert {i: rotated.keyset.key_id_of(keys[i]) for i in ["first", "second", "third"]} == {
         "first": new,
         "second": keysets.first_key_id,

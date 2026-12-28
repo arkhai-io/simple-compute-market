@@ -402,6 +402,60 @@ _ADMISSION_KEYS = ("recorded_outcome_retention_seconds", "replay_prune_interval_
 _REFUSED_ADMISSION_VALUES = (0, -1, "a-day", 1.5)
 
 
+_CREDENTIAL_FILE = "/var/run/secrets/arkhai/provisioning-identity/credential"
+_CREDENTIAL_MOUNT = (
+    "- name: provisioning-identity\n"
+    '              mountPath: "/var/run/secrets/arkhai/provisioning-identity"\n'
+    "              readOnly: true\n"
+)
+
+
+def _credential_volume(secret_name: str, key: str) -> str:
+    return (
+        "- name: provisioning-identity\n"
+        "          secret:\n"
+        f'            secretName: "{secret_name}"\n'
+        "            items:\n"
+        f'              - key: "{key}"\n'
+        '                path: "credential"\n'
+    )
+
+
+def test_the_credential_secret_mounts_read_only_and_its_path_is_rendered() -> None:
+    """The marketplace-identity requirement that a deployment mounting the
+    credential from a Secret renders the path from the mount: from the existing
+    `identity.credentialSecret`, the application container mounts its key
+    read-only, the profile's `identity` is the principal and the mounted file,
+    and no container's environment carries the retired variable. The migration
+    reads only the database settings and mounts none."""
+    for values, (secret_name, key) in (
+        ({}, ("arkhai-provisioning-identity", "credential")),
+        ({"identity": {"credentialSecret": {"name": "site-identity", "key": "signer"}}}, ("site-identity", "signer")),
+    ):
+        rendered = _render(values)
+        assert rendered.returncode == 0, rendered.stderr
+        deployment = _deployment(rendered.stdout)
+        (migration,) = _containers(deployment, "initContainers")
+        (application,) = _containers(deployment, "containers")
+        assert _CREDENTIAL_MOUNT in application, values
+        assert "provisioning-identity" not in migration, values
+        assert _credential_volume(secret_name, key) in deployment, values
+        assert "ARKHAI_IDENTITY_CREDENTIAL" not in rendered.stdout, values
+        assert _profile(rendered.stdout)["identity"] == {
+            "scheme": "eip191",
+            "identifier": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "credential_file": _CREDENTIAL_FILE,
+        }
+
+
+def test_a_stated_credential_path_is_refused() -> None:
+    """The chart derives the path from its mount, so a values file stating one
+    beside it is refused before anything renders rather than silently replaced."""
+    rendered = _render({"config": {"identity": {"credential_file": "/etc/other"}}})
+    assert rendered.returncode != 0, "config.identity.credential_file was accepted"
+    assert "/config/identity/credential_file" in rendered.stderr
+
+
 def _profile(manifest: str) -> dict:
     """The ``config-production.yml`` document the chart's ConfigMap renders."""
     body = manifest.split("  config-production.yml: |\n", 1)[1]

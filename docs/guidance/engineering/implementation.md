@@ -5,10 +5,12 @@ tags: [engineering, implementation]
 # Implementation
 
 How production code is written: what it guards against, what it builds rather than
-reuses, how shared behaviour is composed and classes are related, how a service's
-layers divide the work, which operations are safe to repeat, where a process reads
-the time, how a long-running worker is driven by hand, and what an operational
-command does when run with no arguments.
+reuses, how shared behaviour is composed, which reading of shared data is definitive,
+how classes are related, how a service's layers divide the work, which operations are
+safe to repeat, where a process reads the time, and how a long-running worker is
+driven by hand. What an operational
+command does when run with no arguments is
+[Operational commands](operational-commands.md).
 
 ## No speculative guard code
 
@@ -18,8 +20,13 @@ a guard is code no test defends.
 
 ## Prefer an existing library
 
-Use an existing open-source library wherever one meets the requirements, and build
-your own only when none does.
+Use an existing open-source library or tool wherever one meets the requirements, and
+build your own only when none does. Before building something to get a property from
+a tool the system already uses, such as reproducible output, check whether that
+tool's current version provides it. Where a tool the system uses falls short, look
+first for an established solution at that tool's own level, such as one of its
+features, a plugin, or a companion tool of its ecosystem, before building a mechanism
+beside it: a limit one project meets, others have usually met and solved.
 
 ## Generic infrastructure is a standalone component
 
@@ -31,6 +38,16 @@ interface — a specification, a test vector, a pins file — and domain code co
 to it, and may check its own copies against it: the consumer reads the producer, and
 the component never reads domain code or names a domain concept.
 
+The test of such a component is whether another organization could adopt it as an
+open-source library as it stands. What is particular to the system or the
+organization that built it, such as a registry host, a naming scheme or a repository
+layout, is supplied by its consumer as a parameter or configuration, never built in
+as a constant or a default, and its documentation serves a reader who knows nothing
+of that system. It may carry its publisher's name in identifiers of its own, such as
+its package name or the namespace of a format it defines. The test is of the design:
+it does not ask that the component be published, nor that it serve needs no consumer
+has.
+
 ## Composition from one component
 
 Where two parts of a system handle one concern differently and nothing their own
@@ -41,6 +58,26 @@ example, share one retry policy from the library both import; each keeps only wh
 its own source needs, such as its file format. Before adding behaviour to one of two
 parts that handle one concern, check whether the other has it or needs it, so the
 difference is not introduced in the first place.
+
+## One interpreter is definitive
+
+Where several components interpret the same data, one of them is definitive, and the
+definitive answer is never split between them: a single source of truth. Among a
+cache and the databases behind it, one record is definitive; where several parties
+process the same data, one party's definition of it is definitive. Anything else that
+reads the data — a derived copy, an index, a narrowing that picks candidates — is
+derived from the definitive interpreter and never decides an answer on its own, so it
+is never a second definition. A derived reading may then be approximate, and owes only
+the property that keeps the definitive answer whole: a narrowing never omits what the
+definitive interpreter would pass, so it is tested where the full definition lives,
+and can be derived again from it at any time.
+
+A document search, for example, may let its database pick the documents whose indexed
+words could match a query, and then decide each candidate with the one query
+evaluator the service already runs; the index may be coarse, such as words lower-cased
+and stripped of accents, so long as every document the evaluator would match is among
+the candidates. Translating the query language into the database's own predicates
+instead would give the query two meanings to keep in step.
 
 ## Contradictory classes do not subclass one another
 
@@ -193,24 +230,12 @@ and may expose aggregate state counts, claim ages, and failure counts, but not
 credentials or unbounded provider payloads. A test drives such a worker through these
 controls ([Test seams](test-seams.md#pause-the-loop-then-advance-it-explicitly)).
 
-## An operational command changes nothing when run bare
-
-An operational command or build target — one an operator, a job, or a deployment
-runs to change state outside a service's routine startup, such as a backfill, a
-repair, an upgrade step, a deletion, a deployment, or publishing a release's
-artifacts — causes side effects only when an explicit flag or parameter asks for
-them (`--apply`, or for a build target a variable such as `APPLY=1`). Run bare, it
-reports what it would do, or refuses, and changes nothing.
-
-- A command that destroys data reports what it would destroy — how many records,
-  which keys — before any flag makes it act.
-- A command that needs an input to act safely, such as an expected count or a
-  target, refuses without it rather than assume a default. A required parameter
-  naming the target meets the rule, since without it the command refuses.
-
-The invocation is the last guard: a mistyped job, a job definition copied from an
-environment where the work is done, or a runner that drops or replaces the arguments
-then costs a report, not data. A migration a deployment runs on every rollout is
-routine and outside the rule: running it again changes nothing, and its check mode is
-its preview ([Migrations](migrations.md#a-check-mode-previews)). A deployment's
-harmless run is its check ([Deployment](deployment.md#a-deployment-checks-before-it-deploys-through-the-same-command)).
+A subsystem an operator switches off winds down rather than stopping: it stops
+serving and stops whatever needs what the operator may then withdraw, such as a
+secret, and keeps running the cleanup that needs neither, with its controls, so state
+it holds is still removed when its time comes. It never refuses to start over state
+it left behind, which would leave the operator needing a procedure, and functions to
+carry it out, only to wind it down. A service whose messaging feature is switched off,
+for example, stops accepting messages and stops re-encrypting stored ones under a new
+key, and keeps deleting stored messages as their retention ends; switched on again,
+it first deletes whatever fell due while it was off.

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
+import stat
 import tomllib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +39,8 @@ from market_identity import (
     default_credential_registry,
     delete_profile,
     new_profile,
+    principal_holder,
+    principal_text,
     profile_credential_references,
     retire_principal,
     retire_profile,
@@ -173,11 +178,12 @@ class BuyerProfileService:
     ) -> ProfileOperationResult:
         current = self.repository.load()
         self._assert_name_available(current, name)
-        generated = False
+        stored: list[CredentialReference] = []
+        replacing = False
         try:
             if generate:
                 self.providers.generate(credential_reference, scheme=scheme)
-                generated = True
+                stored.append(credential_reference)
             signer = self._resolve_signer(credential_reference, scheme)
             if declared_principal is not None and signer.identity != declared_principal:
                 raise ProfileServiceError(
@@ -189,13 +195,13 @@ class BuyerProfileService:
                 credential_reference=credential_reference,
             )
             candidate = add_profile(current, profile, select=select)
+            replacing = True
             written = self.repository.replace(
                 candidate,
                 expected_revision=current.revision,
             )
         except BaseException:
-            if generated:
-                self._cleanup_generated(credential_reference)
+            self._discard_stored(stored, replacing=replacing)
             raise
         created = written.profile(profile.profile_id)
         return ProfileOperationResult(
@@ -330,14 +336,15 @@ class BuyerProfileService:
             primary.credential_reference,
             value.primary_principal.scheme,
         )
-        generated = False
+        stored: list[CredentialReference] = []
+        replacing = False
         try:
             if generate:
                 self.providers.generate(
                     replacement_reference,
                     scheme=replacement_scheme,
                 )
-                generated = True
+                stored.append(replacement_reference)
             replacement_signer = self._resolve_signer(
                 replacement_reference,
                 replacement_scheme,
@@ -363,13 +370,13 @@ class BuyerProfileService:
                 replacement_credential=replacement_reference,
                 now=now,
             )
+            replacing = True
             written = self.repository.replace(
                 candidate,
                 expected_revision=current.revision,
             )
         except BaseException:
-            if generated:
-                self._cleanup_generated(replacement_reference)
+            self._discard_stored(stored, replacing=replacing)
             raise
         rotated = written.profile(value.profile_id)
         return ProfileOperationResult(
@@ -456,6 +463,23 @@ class BuyerProfileService:
     ) -> ProfileDeletionResult:
         current = self.repository.load()
         value = self._profile(current, profile)
+        if value.account is not None:
+            with self.session_lock(value.profile_id):
+                current = self.repository.load()
+                return self._delete(current, current.profile(value.profile_id),
+                                    confirm_history_release=confirm_history_release,
+                                    delete_credentials=delete_credentials)
+        return self._delete(current, value, confirm_history_release=confirm_history_release,
+                            delete_credentials=delete_credentials)
+
+    def _delete(
+        self,
+        current: ProfileStore,
+        value: BuyerProfile,
+        *,
+        confirm_history_release: bool,
+        delete_credentials: bool,
+    ) -> ProfileDeletionResult:
         blockers = recoverable_run_ids(
             value.profile_id,
             directory=self.run_logs_directory,
@@ -512,6 +536,12 @@ class BuyerProfileService:
         except ProfileStoreError:
             return None
 
+    def profile_holding(self, principal: Identity) -> BuyerProfile | None:
+        """The active profile holding ``principal`` among its non-retired principals,
+        the one profile the store admits holding it, if any."""
+
+        return principal_holder(self.repository.load(), principal)
+
     def bound_profile(
         self, profile: str | uuid.UUID | None
     ) -> tuple[BuyerProfile, AccountBinding]:
@@ -522,6 +552,31 @@ class BuyerProfileService:
         if value.account is None:
             raise ProfileServiceError(f"buyer profile {value.name!r} is not bound to an account")
         return value, value.account
+
+    @contextmanager
+    def session_lock(self, profile_id: uuid.UUID) -> Iterator[None]:
+        """Hold exclusive access to this profile's account session."""
+
+        store = self.repository.path
+        path = store.with_name(f".{profile_id}.session.lock")
+        with ExitStack() as stack:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                directory = path.parent.stat()
+                if directory.st_uid != os.getuid() or directory.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+                    raise ProfileServiceError("the session lock directory must be owner-controlled")
+                descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                # Closing releases the flock. Keeping the file lets later callers
+                # use the same inode as any waiters.
+                stack.callback(os.close, descriptor)
+                current = os.fstat(descriptor)
+                if not stat.S_ISREG(current.st_mode) or current.st_uid != os.getuid():
+                    raise ProfileServiceError("the session lock must be a regular file owned by the buyer")
+                os.fchmod(descriptor, 0o600)
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            except OSError as exc:
+                raise ProfileServiceError("could not acquire the buyer profile's session lock") from exc
+            yield
 
     def load_secret(self, reference: CredentialReference) -> bytes:
         return self.providers.load(reference)
@@ -541,8 +596,9 @@ class BuyerProfileService:
 
         The key and the refresh token are stored at two exclusive references of one
         provider, and the profile is selected only when none is. A failure after
-        either is stored deletes what was stored, so no secret outlives a profile
-        that was never written.
+        either is stored deletes what was stored and the store does not name, so no
+        secret a written profile names is deleted; a secret is left behind only when
+        the store cannot be read to tell.
         """
 
         session = account.session
@@ -558,7 +614,16 @@ class BuyerProfileService:
                     f"account {account.subject} at {account.issuer} is already bound to "
                     f"profile {existing.name!r}"
                 )
+        # Checked against the store this replaces, so a profile another process gave
+        # the key since the caller looked is refused here, before anything is stored.
+        holder = principal_holder(current, principal)
+        if holder is not None:
+            raise ProfileServiceError(
+                f"key {principal_text(principal)} is already held by profile "
+                f"{holder.name!r}"
+            )
         stored: list[CredentialReference] = []
+        replacing = False
         try:
             self.providers.store(key_reference, key_secret)
             stored.append(key_reference)
@@ -578,10 +643,10 @@ class BuyerProfileService:
             candidate = add_profile(
                 current, profile, select=current.selected_profile_id is None
             )
+            replacing = True
             written = self.repository.replace(candidate, expected_revision=current.revision)
         except BaseException:
-            for reference in reversed(stored):
-                self._cleanup_generated(reference)
+            self._discard_stored(reversed(stored), replacing=replacing)
             raise
         created = written.profile(profile_id)
         return ProfileOperationResult(
@@ -612,13 +677,13 @@ class BuyerProfileService:
         primary = value.history_entry(value.primary_principal).credential_reference
         session = _session_reference_beside(primary)
         self.providers.store(session, refresh_token, replace=True)
+        replacing = False
         try:
-            written = self.repository.replace(
-                set_account_session(current, value.profile_id, session),
-                expected_revision=current.revision,
-            )
+            candidate = set_account_session(current, value.profile_id, session)
+            replacing = True
+            written = self.repository.replace(candidate, expected_revision=current.revision)
         except BaseException:
-            self._cleanup_generated(session)
+            self._discard_stored((session,), replacing=replacing)
             raise
         return ProfileOperationResult(
             profile=written.profile(value.profile_id),
@@ -654,7 +719,11 @@ class BuyerProfileService:
             set_account_session(current, value.profile_id, None),
             expected_revision=current.revision,
         )
-        certificate_cache.unlink(missing_ok=True)
+        try:
+            certificate_cache.unlink(missing_ok=True)
+        except NotADirectoryError:
+            # A file occupying a parent directory means no certificate was cached.
+            pass
         self.providers.delete(session)
         return written.profile(value.profile_id)
 
@@ -763,6 +832,28 @@ class BuyerProfileService:
             raise ProfileServiceError(
                 f"credential {reference.fingerprint} cannot construct {scheme.value} signer"
             ) from exc
+
+    def _discard_stored(
+        self, references: Iterable[CredentialReference], *, replacing: bool
+    ) -> None:
+        """Delete, in order, the secrets a failed mutation stored that no store names.
+
+        A replacement can fail after its rename made the new store visible — its
+        ``chmod`` or directory fsync failing — with that store already naming the
+        secrets, so once ``replace`` was called the store is read again and only the
+        references it does not name are deleted. When it cannot be read, nothing is:
+        a leftover secret is harmless, and a profile naming a deleted one is not.
+        """
+
+        pending = tuple(references)
+        if replacing and pending:
+            try:
+                named = set(profile_credential_references(self.repository.load()))
+            except (OSError, ProfileStoreError):
+                return
+            pending = tuple(reference for reference in pending if reference not in named)
+        for reference in pending:
+            self._cleanup_generated(reference)
 
     def _cleanup_generated(self, reference: CredentialReference) -> None:
         try:

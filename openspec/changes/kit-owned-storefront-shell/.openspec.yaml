@@ -1,2 +1,5 @@
 schema: spec-driven
 created: 2026-09-26
+# No delta is written until the design session settles the open questions; the
+# proposal names, by title, the requirements this change modifies.
+skip_specs: true

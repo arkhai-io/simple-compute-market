@@ -64,8 +64,11 @@ def test_the_document_is_closed_to_the_settings_the_storefront_reads() -> None:
 
     assert definition["additionalProperties"] is False
     # The storefront reads its dispute credentials from its secret overlay
-    # alone, so that one setting it reads is refused here.
-    assert _allowed(definition, *(set(BareMetalStorefrontSettings.model_fields) - {"disputecredential"}))
+    # alone, and the CLI alone reads [Administrator], so both are refused here.
+    refused = {"disputecredential", "administrator"}
+    assert _allowed(definition, *(set(BareMetalStorefrontSettings.model_fields) - refused))
+    for name in refused:
+        assert _field(definition, name) is False, name
     for section in ("Identity", "registry", "capacity", "pricing", "negotiation", "Wallet"):
         assert _field(definition, section)["additionalProperties"] is False, section
     peer = _field(_field(definition, "Identity"), "service_peers")["additionalProperties"]

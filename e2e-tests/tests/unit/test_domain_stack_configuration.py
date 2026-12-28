@@ -159,10 +159,17 @@ def test_bare_metal_stack_keeps_role_credentials_and_state_separate():
         "./dev-env/identities/registry-a.eip191:/run/secrets/arkhai/registry-identity/credential:ro"
         in overlay["bare-metal-registry"]["volumes"]
     )
-    assert overlay["bare-metal-provisioning"]["env_file"] == [
-        "./dev-env/identities/provisioning.identity.env"
-    ]
-    assert overlay["bare-metal-storefront"]["env_file"] == ["./dev-env/identities/bob.identity.env"]
+    assert (
+        "./dev-env/identities/provisioning.eip191:"
+        "/var/run/secrets/arkhai/provisioning-identity/credential:ro"
+        in overlay["bare-metal-provisioning"]["volumes"]
+    )
+    assert (
+        "./dev-env/identities/bob.eip191:/var/run/secrets/arkhai/storefront-identity/credential:ro"
+        in overlay["bare-metal-storefront"]["volumes"]
+    )
+    assert "env_file" not in overlay["bare-metal-provisioning"]
+    assert "env_file" not in overlay["bare-metal-storefront"]
     assert (
         "./dev-env/identities/bare-metal.storefront.secrets.toml:/etc/arkhai/storefront.secrets.toml:ro"
         in overlay["bare-metal-storefront"]["volumes"]
@@ -301,12 +308,12 @@ def test_the_api_credit_lane_listing_pays_the_double_seller_account():
     assert clause["mechanism_input"]["payee_account"] == accounts["accounts"]["seller"]["account"]
 
 
-# Each lane's runner profile, the identity file its storefront signs with, and
+# Each lane's runner profile, the credential file its storefront signs with, and
 # what only that lane's payment scenario reads.
 _RUNNER_LANES = {
-    "vms-lane": ("bob.identity.env", set()),
-    "apicredits-lane": ("api-credits.identity.env", set()),
-    "bare-metal-lane": ("bob.identity.env", {"COMPUTE_HOURLY_GROSS", "DISPUTE_WINDOW"}),
+    "vms-lane": ("bob.eip191", set()),
+    "apicredits-lane": ("api-credits.eip191", set()),
+    "bare-metal-lane": ("bob.eip191", {"COMPUTE_HOURLY_GROSS", "DISPUTE_WINDOW"}),
 }
 
 
@@ -332,11 +339,7 @@ def test_a_lane_runner_loads_a_complete_payments_section(lane):
     }
     assert all(payments.get(key) not in (None, "") for key in required), payments
     assert payments["LANE_OWNED"] is True and payments["LIVEMODE"] is False
-    credential = dict(
-        line.split("=", 1)
-        for line in (_REPO_ROOT / "dev-env/identities" / identity).read_text().splitlines()
-        if line and not line.startswith("#")
-    )["ARKHAI_IDENTITY_CREDENTIAL"]
+    credential = (_REPO_ROOT / "dev-env/identities" / identity).read_text().strip()
     assert payments["SELLER_MARKETPLACE_CREDENTIAL"] == credential
 
 

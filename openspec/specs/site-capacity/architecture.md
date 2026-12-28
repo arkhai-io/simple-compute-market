@@ -73,11 +73,11 @@ only `host_id`s, which declarations already carry, and no connection information
 This is the shape the release guard and the host pool-change hooks already have: a
 narrow interface a lower layer defines without naming the upper one. A composition
 can supply it only where hosts share the ledger's database, which holds for every
-host-delivering provider, since all run inside the compute provisioning service. A
-site-side copy, such as an eligibility column a host hook keeps current, was
-rejected: it is a second copy of a host fact that drifts wherever a write path misses
-the hook. So was reading the set before the decision and passing it in, which lets a
-disable commit between the read and the decision. A composition that supplies a host
+host-delivering provider, since all run inside the compute provisioning service. The
+site keeps no copy of its own, such as an eligibility column a host hook would keep current:
+it would be a second copy of a host fact that drifts wherever a write path misses the
+hook. Nor is the set read before the decision and passed in, which would let a disable
+commit between the read and the decision. A composition that supplies a host
 requirement but no report treats every named host as usable; one that supplies no
 requirement, as API credits does, applies no host rule.
 
@@ -117,11 +117,12 @@ host-agnostic, and only a pool stating a number resolves a deadline
 ([resource-pool management, "Ownership boundary"](../resource-pool-management/architecture.md#ownership-boundary)).
 `kit/site` imports and declares neither pool distribution, which its boundary test,
 `kit/site/tests/unit/test_import_boundaries.py`, holds, since the layer and scope rules
-cannot see an edge between two kits of empty scope. Sanctioning the edge by amending
-the kit-area order was rejected: it would retire the rule that authorities build on
-the foundation alone, and leave each new fact half a row read and half an injected
-value. A port method per fact was rejected because it moves the site's admission rules
-into the reader, and a raw row view because it keeps the site interpreting pool tags.
+cannot see an edge between two kits of empty scope. The kit-area order does not
+sanction the edge, since amending it to do so would retire the rule that authorities
+build on the foundation alone, and leave each new fact half a row read and half an
+injected value. Nor does the port have a method per fact, which would move the site's
+admission rules into the reader, or a raw row view, which would keep the site
+interpreting pool tags.
 
 Projected `enabled` follows admission. A storefront mirrors admission's constraints
 from its projections only to avoid committing to what admission will refuse, so
@@ -129,10 +130,10 @@ the projection states what admission enforces: a declaration's projected `enable
 is its own `enabled` and a usable host. Storefronts already close a disabled
 source's listings and reopen them under their original identities when it returns,
 and their inventory guard refuses a listing whose declaration is no longer enabled,
-so no storefront, wire shape, or event changes for it. An additive per-member field
-such as `host_enabled` was rejected, since no consumer needs the distinction and
-every consumer would have to learn it; so was omitting such a declaration from the
-projections, which would hide it from consumers for no gain. The operator's own
+so no storefront, wire shape, or event changes for it. No additive per-member field
+such as `host_enabled` carries the host's part, since no consumer needs the
+distinction and every consumer would have to learn it; nor do the projections omit
+such a declaration, since omitting it would hide it from consumers for no gain. The operator's own
 listing keeps each declaration's stored `enabled`, so an operator sees what they
 declared.
 
@@ -151,8 +152,8 @@ them, is judged to deliver, so wherever it needs a host the host rule applies ra
 than being skipped: its declarations are offered enabled only with a usable host.
 Admission refuses them whatever their host, since such a pool delivers no mode it can
 read, so the offered read can show enabled a declaration that admission refuses.
-Applying the rule in each projection builder instead was rejected: it calls the rule
-from two places and reads hosts in a session apart from the declarations. This makes
+The ledger applies the rule rather than each projection builder, which would call the
+rule from two places and read hosts in a session apart from the declarations. This makes
 the ledger hold projection logic beside its records; a ledger would better be closer
 to a raw data structure, with projection logic kept apart from it, but the ledger
 already mixes the two, and separating them is a change of its own.
@@ -219,7 +220,7 @@ A lease with a deadline and no recorded activation is due at or after the earlie
 
 Where the commit is the later anchor, the site measures the accepted duration from an event that follows the storefront's approval, so in real time its deadline falls after the storefront's whatever either clock reads. Where the lease start is the later anchor, both deadlines run from the same agreed instant read on two clocks, and a site clock ahead by some amount reclaims such a lease up to that amount before the storefront's deadline. The storefront, whose deal depends on the site not reclaiming early, covers that difference: the site's clock and its storefront's are kept within the bound the operator handbook states ([`operator-handbook.md`, "Leases the storefront has not delivered"](../../../docs/operator-handbook.md#leases-the-storefront-has-not-delivered)), and a delivery recorded within that bound of the storefront's deadline, on a lease whose start follows its commit, is the seller's risk. The site applies no leeway of its own ([`adversarial-design.md`, "Where two clocks must agree, the party that depends on it covers the difference"](../../../docs/guidance/engineering/adversarial-design.md#where-two-clocks-must-agree-the-party-that-depends-on-it-covers-the-difference)): leeway at the site would hold every unactivated lease's capacity longer and make its constant one every party must know. The site's deadline is the seller's capacity safeguard, not the buyer's guarantee, which the dispute authority judges from the payment authority's approval record and the storefront's own records.
 
-A reserve may name its placement in `deal_ref.placement_key`, `<negotiation_id>:<placement>`, which the ledger lifts into a unique `placement_key` column and keys replay by, beside `escrow_uid`. With the key it records the request it admitted — resource type, claim attributes (the pool among them), offering mode, dimensions, and the window as asked, its start and duration — and judges a replay against that record rather than the row, because commit and truncation move the row's window after admission and the exact replay of a truncated lease must still find it. An exact replay returns the recorded reservation in whatever state it has reached, held, committed or released, admitting nothing; a changed replay raises the ledger's conflict error, which the reserve route answers 409, and a malformed key is refused 422. The hold's TTL is not compared: a replay returns the hold whose expiry admission fixed. The site is the ledger itself, so a replay at another site finds no key. A keyed reserve whose `escrow_uid` already holds a reservation placed without a key adopts it under the key, so a deal reserved before keys existed is found by its key once released; one held under another key refuses the reserve. A resize lifts no key onto its new row, which would put two rows under one key. Keying the placement's purpose, not only the deal, lets a deal replace a lapsed hold under a different placement while a lost settlement acknowledgement replays its own. A storefront lookup before reserving again was rejected: it reads every reservation at the site, cannot refuse a changed request, and races a dying process's request.
+Every reserve names its placement in `placement_key`, a required top-level field of the request: `<negotiation_id>:<placement>` for a deal's hold and its settlement placement, `<fulfillment_id>:issuance` for a quota grant, `admin:<request_id>` for an administrator's reserve. The key is opaque to the site, which stores it in a unique `placement_key` column and keys replay by it alone. `deal_ref` is bookkeeping the ledger records, and nothing in it recognises a reserve, a `placement_key` inside it included. Under the key the ledger records the request it admitted — resource type, claim attributes (the pool among them), offering mode, dimensions, and the window as asked, its start and duration — and judges a replay against that record rather than the row, because commit and truncation move the row's window after admission and the exact replay of a truncated lease must still find it. An exact replay returns the recorded reservation in whatever state it has reached, held, committed or released, admitting nothing; a changed replay raises the ledger's conflict error, which the reserve route answers 409, and a request with no key, or a blank one, is refused 422. The hold's TTL is not compared: a replay returns the hold whose expiry admission fixed. The site is the ledger itself, so a replay at another site finds no key. A reserve under an unrecorded key whose `escrow_uid` a held reservation carries is refused with the same conflict error: that reservation belongs to another placement, and is neither this one's answer nor one to hold beside. A resize puts no key on its new row, which would put two rows under one key. Keying the placement's purpose, not only the deal, lets a deal replace a lapsed hold under a different placement while a lost settlement acknowledgement replays its own. A storefront's lookup before reserving again does not stand in for the key: it reads every reservation at the site, cannot refuse a changed request, and races a dying process's request.
 
 Every state `ReservationState` defines is one a lifecycle transition writes, and no ledger operation writes a state its caller names: release takes whether it is forced, not a target state. A generic state writer would be the one way a reservation could enter a state its lifecycle forbids, so tests reach a state through the real transitions or seed the row, as `docs/guidance/engineering/integration-tests.md` permits for state no API expresses.
 
@@ -315,7 +316,7 @@ Capacity events are anonymous availability changes. Broadcasting deal context wo
 
 Revisions make missed events detectable. A consumer that sees a gap refreshes a complete snapshot rather than attempting to infer unknown intermediate deltas. Reconciliation reacts to every capacity change, not only changes caused by the local storefront.
 
-A change of a host's state — enabling, disabling, or registering it — changes what the site offers without recording a capacity event or advancing the capacity version, as enabling or disabling a pool does. Projection revisions and digests are computed when a projection is read, so a projection whose contents the change alters advances its revision and digest at its next read, and a storefront sees it at its next projection poll; registering a host no declaration names alters neither projection. Source-publication reconciliation then closes or reopens the listings. Admission refuses at once, so the residual is one poll interval in which a listing is advertised that fails reservation in the ordinary capacity class. A hook having the ledger emit a delta from inside each host write was rejected: a hook on every host write path for a gain of one poll interval.
+A change of a host's state — enabling, disabling, or registering it — changes what the site offers without recording a capacity event or advancing the capacity version, as enabling or disabling a pool does. Projection revisions and digests are computed when a projection is read, so a projection whose contents the change alters advances its revision and digest at its next read, and a storefront sees it at its next projection poll; registering a host no declaration names alters neither projection. Source-publication reconciliation then closes or reopens the listings. Admission refuses at once, so the residual is one poll interval in which a listing is advertised that fails reservation in the ordinary capacity class. The ledger emits no delta from inside each host write: that would need a hook on every host write path for a gain of one poll interval.
 
 ## Routing identity
 

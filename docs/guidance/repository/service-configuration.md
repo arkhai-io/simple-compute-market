@@ -33,9 +33,12 @@ Trust follows the same rule
 a private CA is a configured bundle path the one client that needs it reads,
 such as `[Settlement.arkhai_payments].ca_bundle_path`, or a
 `[[DisputeCredential]]`'s `ca_bundle_path` for that authority's client. The signing
-credential `ARKHAI_IDENTITY_CREDENTIAL` is the one exception to the rule, declared in
+credential is the one exception to the rule, declared in
 [`AGENTS.md`, "Exceptions to shared guidance"](../../../AGENTS.md#exceptions-to-shared-guidance):
-it reaches a service as a variable sourced from a Secret.
+it is never a setting, but a file mounted from a Secret, whose path the service's
+configuration names (a storefront's `[Identity] credential_file`, the provisioning
+service's `identity.credential_file`, a registry's
+`REGISTRY_AUTHORITY_CREDENTIAL_FILE`).
 A buyer's `api_key_env`, in its payments section or a `[[DisputeCredential]]`, is
 not a service's configuration but the buyer's own exact named-variable provider,
 beside its keyring and secret-file providers (see
@@ -64,15 +67,19 @@ Every configuration value of a storefront
 reaches it through its configuration system
 ([`configuration.md`, "The configuration system carries every value"](../engineering/configuration.md#the-configuration-system-carries-every-value)).
 Beside the values that select which configuration loads, a storefront takes
-outside that system only the signing credential `ARKHAI_IDENTITY_CREDENTIAL`,
-which must be kept from the loader. The storefront charts know the port their
-container, probes, and Service share, and the path of the CA bundle whose
-`ca_bundle_path` they derive. A storefront's
-secrets — its wallet key, a registry write token, its payments `api_key`, its
-`[[DisputeCredential]]` entries — are settings in its Secret overlay, never pod
-variables, so a storefront pod's environment holds only `XDG_CONFIG_HOME` and the
-signing credential. A storefront does not refuse to start because a value reached
-it through its environment. Both storefront charts set
+nothing from outside that system: its signing credential is the file its
+`[Identity] credential_file` names, which the loader reads only as a path. The
+storefront charts know the port their
+container, probes, and Service share, and the paths of the CA bundle and the
+credential file they mount, whose `ca_bundle_path` and `credential_file` they
+derive. A storefront's secrets — its wallet key, a registry write token, its
+payments `api_key`, its `[[DisputeCredential]]` entries — are settings in its
+Secret overlay, never pod variables, so a storefront pod's environment holds only
+`XDG_CONFIG_HOME`. A storefront does not refuse to start because a value reached
+it through its environment, but for the retired signing-credential variable
+`ARKHAI_IDENTITY_CREDENTIAL`, which it refuses, naming `credential_file`
+([`configuration.md`, "A setting that belongs to one domain is named for it"](../engineering/configuration.md#a-setting-that-belongs-to-one-domain-is-named-for-it)).
+Both storefront charts set
 `enableServiceLinks: false`
 ([`kubernetes.md`](../engineering/kubernetes.md#service-links-are-off-where-a-loader-reads-a-prefixed-override-layer)),
 since a Service named `storefront…` would land in the storefronts'

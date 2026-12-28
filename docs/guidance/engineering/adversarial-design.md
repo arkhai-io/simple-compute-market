@@ -11,6 +11,11 @@ ruled on, and what a ruling can enforce. The sections build on one another and r
 order: the parties, authority, claim admissibility, clocks, order, deadlines, evidence,
 dispute adjudication, enforcement, and the questions a design answers.
 
+Adversarial design guidance applies where two components could each decide something
+and could answer to different parties, even while one owner runs both. A component
+with no counterparty, such as a tool one team runs against resources it controls, is
+outside it.
+
 The examples share one cast. A *customer* buys from a *shop*. The shop ships from a
 *warehouse*, a separate business. A *payment processor* holds the customer's money, and
 a *dispute authority* they all accepted beforehand rules on a dispute between any of

@@ -7,16 +7,16 @@ database", its storage and binding scenarios; the startup refusals are
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from market_introduction_custody import (
     ContactUnreadableError,
     IntroductionCustody,
     Party,
 )
-from sqlalchemy import Engine, text
+from market_introduction_custody.schema import introductions
+from sqlalchemy import Engine, select, text
 
+from .database import drop_the_one_way_trigger, stored_bytes
 from .values import BUYER, CONTEXT, RESPONDENT, SELLER
 
 
@@ -25,10 +25,10 @@ def without_the_one_way_trigger(engine: Engine, statement: str) -> None:
 
     The trigger already refuses a ciphertext rewritten under its own key; these
     tests show the associated data refuses a moved ciphertext on its own, as it
-    must on a database whose file was edited directly.
+    must on a database edited directly.
     """
     with engine.begin() as conn:
-        conn.execute(text("DROP TRIGGER custody_introductions_one_way"))
+        drop_the_one_way_trigger(conn)
         conn.execute(text(statement))
 
 
@@ -38,12 +38,11 @@ def test_each_contact_is_stored_as_ciphertext_and_the_database_holds_no_contact(
     with engine.begin() as conn:
         custody.reveal(conn, "intro-1", BUYER, SELLER, CONTEXT)
         custody.hold(conn, "held-1", "respondent", RESPONDENT)
-    engine.dispose()
-    database = Path(str(engine.url.database)).read_bytes()
+    database = stored_bytes(engine)
     for value in [*BUYER.contact.values(), *SELLER.contact.values(), *RESPONDENT.values()]:
         assert value.encode() not in database
     with engine.connect() as conn:
-        contact_a, contact_b = conn.execute(text("SELECT contact_a, contact_b FROM custody_introductions")).one()
+        contact_a, contact_b = conn.execute(select(introductions.c.contact_a, introductions.c.contact_b)).one()
     keyset = custody.keyset
     assert keyset.key_id_of(contact_a) == keyset.key_id_of(contact_b) == keyset.primary_key_id
 

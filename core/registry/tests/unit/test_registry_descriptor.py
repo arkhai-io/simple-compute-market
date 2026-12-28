@@ -31,6 +31,8 @@ def test_descriptor_derives_authority_schema_and_public_posture() -> None:
         acquisition_pointer=None,
         account_issuers=(),
         require_write_api_key=False,
+        rfqs_enabled=False,
+        introduction_retention_seconds=2_592_000,
     )
 
     assert descriptor.to_wire() == {
@@ -45,6 +47,7 @@ def test_descriptor_derives_authority_schema_and_public_posture() -> None:
         "schema": {"id": "api_credits", "version": "1"},
         "accountIssuers": [],
         "writeAdmission": {"gated": False},
+        "rfqs": {"offered": False},
     }
 
     recommendation = {
@@ -70,6 +73,8 @@ def test_descriptor_derives_authority_schema_and_public_posture() -> None:
         acquisition_pointer=None,
         account_issuers=(),
         require_write_api_key=False,
+        rfqs_enabled=False,
+        introduction_retention_seconds=2_592_000,
         recommended_dispute_authorities=[recommendation],
     )
     assert recommended.to_wire()["recommendedDisputeAuthorities"] == [recommendation]
@@ -90,6 +95,8 @@ def test_key_gated_descriptor_requires_acquisition_pointer() -> None:
             acquisition_pointer=None,
             account_issuers=(),
             require_write_api_key=False,
+            rfqs_enabled=False,
+            introduction_retention_seconds=2_592_000,
         )
 
 
@@ -108,6 +115,8 @@ def test_public_descriptor_rejects_acquisition_pointer() -> None:
             acquisition_pointer="https://registry.example/access",
             account_issuers=(),
             require_write_api_key=False,
+            rfqs_enabled=False,
+            introduction_retention_seconds=2_592_000,
         )
 
 
@@ -127,7 +136,42 @@ def test_the_issuers_and_the_write_gate_are_stated_apart(trusting: bool, gated: 
         acquisition_pointer=None,
         account_issuers=(development_account_issuer(),) if trusting else (),
         require_write_api_key=gated,
+        rfqs_enabled=False,
+        introduction_retention_seconds=2_592_000,
     )
 
     assert descriptor.to_wire()["accountIssuers"] == (["https://accounts.example.net"] if trusting else [])
     assert descriptor.to_wire()["writeAdmission"] == {"gated": gated}
+
+
+def _built(*, rfqs_enabled: bool, introduction_retention_seconds: int = 2_592_000):
+    return build_registry_descriptor(
+        base_url="https://registry.example",
+        display_name="Registry",
+        operator_identity="Example Operator",
+        authority_name="registry",
+        authority_principal=Ed25519Signer(bytes(range(32))).identity,
+        filter_spec=_filter_spec(),
+        require_read_api_key=False,
+        acquisition_pointer=None,
+        account_issuers=(),
+        require_write_api_key=False,
+        rfqs_enabled=rfqs_enabled,
+        introduction_retention_seconds=introduction_retention_seconds,
+    )
+
+
+def test_a_registry_not_offering_rfqs_states_only_that() -> None:
+    assert _built(rfqs_enabled=False, introduction_retention_seconds=604_800).to_wire()["rfqs"] == {"offered": False}
+
+
+def test_a_registry_offering_rfqs_states_custody_s_disclosure_of_its_retention() -> None:
+    assert _built(rfqs_enabled=True, introduction_retention_seconds=604_800).to_wire()["rfqs"] == {
+        "offered": True,
+        "retention": {"window_seconds": 604_800, "basis": "current_policy", "scope": "introduction_record"},
+    }
+
+
+def test_a_registry_offering_rfqs_states_no_retention_that_is_not_a_positive_window() -> None:
+    with pytest.raises(ValueError, match="positive number of seconds"):
+        _built(rfqs_enabled=True, introduction_retention_seconds=0)

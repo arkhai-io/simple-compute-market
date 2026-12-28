@@ -13,7 +13,7 @@ from market_identity import Ed25519Signer, Eip191Signer
 from compute_provisioning_service import config as config_module
 from compute_provisioning_service.config import InvalidSettingError, RetiredSettingsError, Settings
 from compute_provisioning_service.identity import (
-    IDENTITY_CREDENTIAL_ENV,
+    refuse_retired_signing_variable,
     resolve_identity_context,
 )
 
@@ -22,6 +22,12 @@ def _credential(scheme: str, seed: bytes) -> str:
     if scheme == "ed25519":
         return base64.urlsafe_b64encode(seed).rstrip(b"=").decode()
     return seed.hex()
+
+
+def _credential_file(directory: Path, scheme: str, seed: bytes) -> str:
+    path = directory / "provisioning.credential"
+    path.write_text(_credential(scheme, seed) + "\n", encoding="utf-8")
+    return str(path)
 
 
 def _settings(service, storefront, **overrides):
@@ -43,6 +49,10 @@ def _settings(service, storefront, **overrides):
     return SimpleNamespace(_source=values)
 
 
+_SERVICE = Ed25519Signer(b"\x11" * 32)
+_STOREFRONT = Ed25519Signer(b"\x12" * 32)
+
+
 @pytest.mark.parametrize(
     ("scheme", "service", "storefront", "secret"),
     (
@@ -60,15 +70,16 @@ def _settings(service, storefront, **overrides):
         ),
     ),
 )
-def test_identity_composition_supports_both_schemes_without_chain_settings(
+def test_identity_composition_reads_the_signer_from_its_credential_file(
+    tmp_path,
     scheme,
     service,
     storefront,
     secret,
 ):
+    credential_file = _credential_file(tmp_path, scheme, secret)
     context = resolve_identity_context(
-        _settings(service, storefront),
-        environ={IDENTITY_CREDENTIAL_ENV: _credential(scheme, secret)},
+        _settings(service, storefront, **{"identity.credential_file": credential_file})
     )
 
     assert context.signer.identity == service.identity
@@ -78,62 +89,51 @@ def test_identity_composition_supports_both_schemes_without_chain_settings(
         context.storefront_principal,
     }
     assert context.storefront_site_id == "default"
+    assert _credential(scheme, secret) not in repr(context)
 
 
 @pytest.mark.parametrize(
-    ("settings", "environment", "message"),
+    ("overrides", "message"),
     (
+        ({"identity.identifier": ""}, "identity.scheme and identity.identifier are required"),
+        ({"identity.credential_file": ""}, r"identity\.credential_file is required"),
         (
-            SimpleNamespace(_source={}),
-            {},
-            "identity.scheme and identity.identifier are required",
+            {"storefront_identity.identifier": ""},
+            "storefront_identity.scheme and storefront_identity.identifier are required",
         ),
+        ({"storefront_site_id": ""}, "storefront_site_id is required"),
         (
-            _settings(
-                Ed25519Signer(b"\x11" * 32),
-                Ed25519Signer(b"\x12" * 32),
-            ),
-            {},
-            "ARKHAI_IDENTITY_CREDENTIAL is required",
-        ),
-        (
-            _settings(
-                Ed25519Signer(b"\x11" * 32),
-                Ed25519Signer(b"\x12" * 32),
-                storefront_site_id="",
-            ),
-            {IDENTITY_CREDENTIAL_ENV: _credential("ed25519", b"\x11" * 32)},
-            "storefront_site_id is required",
-        ),
-        (
-            _settings(
-                Ed25519Signer(b"\x11" * 32),
-                Ed25519Signer(b"\x12" * 32),
-            ),
-            {IDENTITY_CREDENTIAL_ENV: _credential("ed25519", b"\x13" * 32)},
-            "does not match",
-        ),
-        (
-            _settings(
-                Ed25519Signer(b"\x11" * 32),
-                Ed25519Signer(b"\x12" * 32),
-                **{
-                    "admin_identity.scheme": "",
-                    "admin_identity.identifier": "",
-                },
-            ),
-            {IDENTITY_CREDENTIAL_ENV: _credential("ed25519", b"\x11" * 32)},
+            {"admin_identity.scheme": "", "admin_identity.identifier": ""},
             "admin_identity.scheme and admin_identity.identifier are required",
         ),
     ),
 )
-def test_missing_or_mismatched_identity_configuration_fails_startup(
-    settings,
-    environment,
+def test_missing_identity_configuration_fails_startup_naming_the_setting(
+    tmp_path,
+    overrides,
     message,
 ):
+    values = {"identity.credential_file": _credential_file(tmp_path, "ed25519", b"\x11" * 32)}
+    values.update(overrides)
+
     with pytest.raises(RuntimeError, match=message):
-        resolve_identity_context(settings, environ=environment)
+        resolve_identity_context(_settings(_SERVICE, _STOREFRONT, **values))
+
+
+def test_a_credential_file_the_kit_refuses_fails_startup_as_a_configuration_error(tmp_path):
+    """The kit names the file and the principal; the service raises it as the
+    ``RuntimeError`` its callers treat as misconfiguration."""
+    credential_file = _credential_file(tmp_path, "ed25519", b"\x14" * 32)
+
+    with pytest.raises(RuntimeError, match="another principal"):
+        resolve_identity_context(
+            _settings(_SERVICE, _STOREFRONT, **{"identity.credential_file": credential_file})
+        )
+
+
+def test_the_retired_credential_variable_is_refused_as_a_retired_setting():
+    with pytest.raises(RetiredSettingsError, match="'credential_file' setting"):
+        refuse_retired_signing_variable({"ARKHAI_IDENTITY_CREDENTIAL": ""})
 
 
 def test_provisioning_bootstrap_uses_resolver_environment_and_file_precedence(

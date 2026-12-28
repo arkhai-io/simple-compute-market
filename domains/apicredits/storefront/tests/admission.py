@@ -5,8 +5,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from core_storefront.identity_config import administrator_trust
 from market_authenticated_requests import AuthenticatedApplication, Unauthenticated, install
-from market_identity import Identity, TrustedIdentitySet
+from market_identity import Identity
 
 import apicredits_storefront.admission as admission
 from apicredits_storefront.admission import ALL_UNAUTHENTICATED_PATHS, storefront_core
@@ -20,10 +21,10 @@ def admitted(app: Any) -> AuthenticatedApplication:
 
 
 def trust_administrators(monkeypatch: Any, *administrators: Identity) -> None:
-    """Make ``administrators`` the storefront's configured administrator set."""
+    """Make ``administrators`` the storefront's configured administrators, each
+    under a subject of its own."""
 
-    monkeypatch.setattr(
-        admission,
-        "administrator_identities",
-        lambda: TrustedIdentitySet(identities=administrators),
+    trust = administrator_trust(
+        {f"administrator-{index}": (principal,) for index, principal in enumerate(administrators)}
     )
+    monkeypatch.setattr(admission, "administrator_identities", lambda: trust)

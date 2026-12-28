@@ -171,7 +171,7 @@ def publish_cmd(
     option. Omit all three to publish configured settlement clauses, such as
     Arkhai payments, without requiring an EVM chain. The running storefront
     creates the listing; the command signs as the storefront's own principal,
-    from the configuration and ``ARKHAI_IDENTITY_CREDENTIAL``.
+    from the configuration and the file its ``[identity] credential_file`` names.
     """
     # Imported only once ``--config`` has run: the storefront's settings
     # resolve when its config module is first imported.

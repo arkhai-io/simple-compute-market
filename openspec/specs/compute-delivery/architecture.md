@@ -24,7 +24,7 @@ homes: the Agreement window, commitment instant, accepted delivery deadline,
 decisions and the single billing intent in end service's intents; reservation,
 dispatch, fulfillment and activation in each domain's own progress row.
 
-Two placements were rejected and stay rejected:
+Neither of two other placements holds the order's facts:
 
 - **A family delivery record** holding the window and identities, with the domain rows
   as projections, would be a third copy beside `servicing_delivery` and the domain
@@ -128,7 +128,7 @@ admit and price a wider window, and is not offered.
 
 ### Commit and hold adoption
 
-A reserve carries `deal_ref.placement_key = "<negotiation_id>:<placement>"`, under
+A reserve carries `placement_key = "<negotiation_id>:<placement>"`, under
 which the site returns the recorded reservation to an exact replay and refuses a
 changed one ([site capacity](../site-capacity/architecture.md#reservation-lifecycle)).
 A reservation placed at settlement or recovery uses `:settlement`; VM's acceptance

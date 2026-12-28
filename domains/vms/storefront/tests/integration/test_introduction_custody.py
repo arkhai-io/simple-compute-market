@@ -21,7 +21,6 @@ value, never used on a public network.
 
 from __future__ import annotations
 
-import base64
 import logging
 import re
 import sqlite3
@@ -58,6 +57,7 @@ from market_storefront.utils import config as storefront_config
 from market_storefront.utils import sqlite_client as sqlite_module
 from market_storefront.utils.migrations import migrate_storefront_database
 from tests._settings_overrides import replaced_setting
+from tests.credential_files import credential_file
 from tests.custody_keysets import Rotation, keyset_text
 from tests.fake_site import TEST_MARKETPLACE_SIGNER
 from tests.introduction_deals import (
@@ -137,6 +137,7 @@ def _configuration(
             },
         },
         "db_path": str(db_path),
+        "identity.credential_file": credential_file(db_path.parent, _SELLER_SEED),
     }
     if keyset is not None:
         configuration["introduction_custody"] = {"keyset": keyset}
@@ -160,15 +161,11 @@ def _app() -> Any:
 
 @pytest.fixture
 async def process(monkeypatch):
-    """A fresh process's loop registry, database client and credential; every
+    """A fresh process's loop registry and database client; every
     timer a startup started is cancelled and awaited before the loop closes."""
     for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
         monkeypatch.delenv(variable, raising=False)
         monkeypatch.delenv(variable.lower(), raising=False)
-    monkeypatch.setenv(
-        "ARKHAI_IDENTITY_CREDENTIAL",
-        base64.urlsafe_b64encode(_SELLER_SEED).rstrip(b"=").decode(),
-    )
     await lifecycle.reset_for_tests()
     yield monkeypatch
     await lifecycle.reset_for_tests()

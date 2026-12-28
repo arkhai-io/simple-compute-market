@@ -18,6 +18,10 @@ Centralizing filter meaning prevents every buyer and storefront from independent
 
 Which registry a listing is published to is an operator curation decision, expressed by forking a filter specification, rather than a property of the listing. A registry deployment serves one filter specification and buyer commands match its declared schema identity, so listing shape is deployment-scoped. The compute family's form factors share one schema identity rather than needing a registry each; separate profiles exist for listings whose shape genuinely differs, such as the sparse option-only profile an introduction market ships (`core/registry/filter-spec.introductions.yaml`).
 
+The same specification is the vocabulary of demand. A registry offering RFQs derives an RFQ declaration from it at startup (`core_registry.rfq_declaration`): its typed capacity fields become an RFQ's `requirements`, its asking-rate object an RFQ's `target_rate`, and its filters are projected into the seller's search direction, so supply and demand evolve together and an operator keeps no second schema in step ([buyer compute RFQs, "The declaration derived from the listing schema"](../buyer-compute-rfqs/architecture.md#the-declaration-derived-from-the-listing-schema)). The registry derives it only with RFQs on, so a listing schema the derivation cannot read never stops a registry that serves no RFQ.
+
+From version 10 the compute specification bounds the one asset a buyer compares across listings, `pricing.asking_rate.asset`, to a code's form, `^[A-Za-z0-9:._-]{1,66}$`: a currency code, a ticker or a `0x` address, never free text, and the asset an RFQ's `target_rate` inherits. The pattern sits beside a `not: {pattern: "\n"}` clause, since the registry's JSON Schema validator applies `pattern` with Python's `re.search`, whose `$` matches before a final newline; the storefronts' copy of the pattern, which they match whole, refuses it too ([storefront publication, "Asking rates"](../storefront-publication/architecture.md#asking-rates)). The other assets a listing carries, each `pricing.rate_structure` entry's and each settlement option's price, are a settlement mechanism's and keep any non-empty string: the Arkhai payments mechanism prices in scaled codes such as `USD/6`, and a shape-priced clause's rate is composed from family rates in that clause's own asset, so what such an asset may be is its mechanism registration's to say, not the listing schema's. A listing retained under an earlier version is still served, and its next publication must fit. Version 10 also adds `sla_min`, a buyer's lower bound beside the exact `sla` filter.
+
 ## Stable publisher and listing subjects
 
 Cryptographic principals are credentials; publishers and listings are durable registry subjects. A valid first publication can establish a publisher without a separate preregistration service or chain lookup, but later replacement and removal resolve the caller's complete canonical principal to that stable publisher. Possession of a listing identifier, an identifier text that matches under another scheme, or a body-level ownership claim is therefore insufficient.
@@ -28,21 +32,23 @@ Storefront-local listing state is not global discovery truth. A storefront decid
 
 ## Query-semantic concurrency
 
-The filter specification has an entity tag because a query has meaning only under the vocabulary against which it was constructed. `If-Match` protects a client from silently submitting an old query after operator configuration changed:
+The filter specification has an entity tag because a query has meaning only under the vocabulary against which it was constructed. The ETag a query carries as the signed query parameter `filter_spec_etag` protects a client from silently submitting an old query after operator configuration changed; an `If-Match` header is refused, since the version 3 request profile does not sign it:
 
 ```text
 read filter specification + ETag
         ↓ construct query under that meaning
-query with If-Match
+query with filter_spec_etag
         ↓
 execute, or reject if meaning changed
 ```
 
-This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the precondition do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes.
+This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the registry's typed client requires that ETag of every RFQ search, so every caller has read the declaration it compiled against.
+
+Two value types carry meanings a string or a number cannot. A `utc_instant` compares parsed UTC instants (`market_core.utc_instants`, the one reading the grammar, the compiler and `Agreement` share): a query bound that does not parse is refused, and a stored value that does not parse is no value, so `on_missing` decides it, as for a malformed decimal. A `region` admits only `in` and matches by containment under the registry's packaged code tables (`core_registry.regions`, a snapshot of CLDR's territory list and containment with its release and licence beside it, so search never depends on an upstream service): two letters claim an ISO 3166-1 alpha-2 country and three digits a UN M49 area, either refused when the snapshot does not know it; a query value matches a document region it equals, contains or is contained by, so `region=DE` finds `DE`, `155`, `150` and `001`; and any other trimmed text of 1 to 64 characters is an opaque token, such as a provider's own region name, matching only itself. Most sellers are independent operators with no standard region codes, so the grammar does not tell a provider's code from a word; matching several known region formats at once is an unowned gap in the [change index](../../changes/README.md). The query compiler checks a region's form (`market_core.region_forms`) and passes the values on as `in` unchanged; it cannot know the table, so only the registry expands containment and refuses an unknown code.
 
 The resource-query compiler therefore reads the active filter specification before parsing field semantics. Aliases, accepted operators, types, and missing-value rules come from that document rather than a VM-specific CLI table. The compiled canonical parameters retain the same ETag and behavior-affecting values enter the signed semantic request body.
 
-This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. A future indexed path must first prove semantic equivalence under its own activation contract.
+This pushdown boundary is semantic, not a promise about physical execution. A declared predicate can be evaluated through the registry's current scan path whether or not metadata mentions indexing. Explanation reports that the registry owns the predicate; it does not claim an index or alternate route. The measured activation contract governs listing filters: a future indexed path for them must first prove semantic equivalence under it. RFQ search is not that path: its filters are narrowed in the database by search values derived from the filter evaluator and decided by the evaluator over each candidate, under buyer compute RFQs' rules ([buyer compute RFQs, "Search in the database"](../buyer-compute-rfqs/architecture.md#search-in-the-database)), so it needs no measured activation, since the volume an RFQ search pays for is set by whoever posts rather than by a workload to measure.
 
 ## Configuration boundary
 
@@ -106,6 +112,26 @@ so the strict descriptor carrier (`market_core.RegistryDescriptor`, with
 issuers are not nested under `writeAdmission`, which would join whom the registry
 authenticates to what it grants, and are bare URLs, since a client needs no more.
 
+The descriptor always states whether the registry offers RFQs, its `offered` value
+fixing which fields follow:
+
+```json
+"rfqs": {"offered": true,
+         "retention": {"window_seconds": 2592000, "basis": "current_policy",
+                       "scope": "introduction_record"}}
+```
+
+With RFQs off it is `{"offered": false}`. `retention` is introduction custody's
+disclosure value, built from the registry's introduction retention, and every
+introduction's reveal carries the same value, so a client learns before it signs a
+write both whether RFQs are served and how long an introduction's contacts are kept;
+the CLI's response and selection previews show it, and the consenting request echoes
+it ([buyer compute RFQs, "Consent bound to what was shown"](../buyer-compute-rfqs/architecture.md#consent-bound-to-what-was-shown)).
+One registry-wide statement serves every RFQ, so no RFQ detail repeats it. The strict
+carrier (`RegistryRfqs`, `RegistryRfqRetention`) requires `rfqs`, so a client of an
+earlier release refuses the descriptor, as `accountIssuers` already made it do; it
+carries custody's `basis` and `scope` as tokens, restating none of custody's terms.
+
 The optional `recommendedDisputeAuthorities` list is operator-authored and
 signed with the rest of the descriptor. A role resolves its local preferences
 before the recommendations of the registry it read them from, and a buyer opts
@@ -160,11 +186,13 @@ reaches its holder, and with a valid key and an account both, the key grants. Th
 refusal of a gated write presenting no grant, `{"code": "admission_required",
 "accepts": [...], "detail": ...}`, names in `accepts` what the route grants on — which
 the descriptor already discloses — so a client can name the remedy, an operator key or
-`market login`. The rule returns `WriteAdmission(granted_by, account)`: what granted
-the write, `open`, `write_key` or `account`, and the authenticated account whatever
+`market login`. The rule returns `WriteAdmission(granted_by, account, key)`: what
+granted the write, `open`, `write_key` or `account`; the authenticated account whatever
 granted it, so a deny of an account can stand in front of it, a key-admitted write
-carrying one included. The registry stores nothing per account, and revoking an
-account at its account service takes effect when its certificate expires. A
+carrying one included; and, on a `write_key` grant alone, the granting key as a
+`WriteKey` of its id and name, never its row, secret or hash. The registry stores
+nothing per account, and revoking an account at its account service takes effect when
+its certificate expires. A
 configured mode for every write, accepted admissions per writer role, a failing key
 falling back to the account, a key and an account together refused, a list of
 admitted principals the account service maintains on the registry, and asking the
@@ -174,13 +202,16 @@ hides an operator's revocation, refusing both refuses every write of an account-
 buyer holding a key, a list copies the service's users into every registry, and a call
 per write makes every write depend on that service.
 
-No production route grants to an account yet, so the rows for a route granting to
-accounts are proven by a route the registry's integration suite mounts, its requests
-signed through the identity kit and sent as raw HTTP, which the typed client, signing
-only the routes it knows, cannot reach; the suite's docstring records those raw calls
-as debt under
-[`integration-tests.md`, "No raw calls: the typed client is the contract"](../../../docs/guidance/engineering/integration-tests.md#no-raw-calls-the-typed-client-is-the-contract),
-closed by the first route a typed client reaches that grants to accounts.
+The RFQ writes are the routes that grant to accounts, so a buyer or seller who signed
+in through `market login` writes without an operator's key: create, the deadline
+move, close, dismiss and select under the role `buyer`, respond and withdraw under
+`seller`, and an introduction's end under either
+([buyer compute RFQs, "Owners and grants"](../buyer-compute-rfqs/architecture.md#owners-and-grants)).
+The rows for a route granting to accounts are proven through the registry's typed
+client on those routes, with its certificate source attached
+([buyer compute RFQs' testing](../buyer-compute-rfqs/testing.md)); the registry keeps
+the request's certificate in an RFQ create's request record and records no grant, so
+`granted_by` is not on the wire.
 
 The write key travels in `Authorization`, which the request signature does not cover,
 a stated limit. Covering it would put a bearer secret among the covered values the
@@ -192,6 +223,265 @@ grant to that account; replacing it needs another valid key; and adding an inval
 brings the refusal the rule gives, no more than dropping the request, which anyone on
 the path can do.
 
+### Attribution in the logs
+
+The rule records its judgement of every signed write on the request's state before it
+returns or raises — admitted with its grant, key and account, or refused with its
+reason — and `WriteAttribution` (`core_registry.api.write_attribution`), a middleware
+the registry adds to its application inside the admission core's wrapper, writes one
+line for it once the route has answered, carrying the status the route answered
+([Registry writes are attributed to their grant in the registry's logs](spec.md#requirement-registry-writes-are-attributed-to-their-grant-in-the-registrys-logs)).
+The line goes to a logger of its own, `core_registry.writes`, which no module's move
+moves and an operator filters on: the tag `[WRITE]` and one JSON object, inside the
+registry's one log format (`%(asctime)s - %(name)s - %(levelname)s - %(message)s`),
+every field present on every line and `null` where it does not apply. JSON keeps each
+value exact whatever an operator-chosen key name holds, as
+[frp grant admission](../frp-grant-admission/spec.md)'s line does. What an operator
+does with the lines is the operator handbook's
+[Attributing a registry write to its key](../../../docs/operator-handbook.md#attributing-a-registry-write-to-its-key).
+
+| Field | Value |
+|---|---|
+| `event` | `admitted` or `refused`: the rule's judgement, not a claim that anything was stored |
+| `reason` | a refusal's reason; otherwise `null` |
+| `operation` | the route's operation, such as `listing.update` |
+| `resource` | the resource the request binds — the listing id, the publisher id, the RFQ id, `<rfq_id>:<reference>` for a response, the introduction id, `<publisher id>:<nonce>` for a rotation's retirement; the body's `listing_id` for `listing.publish`, admitted or refused; the RFQ id `rfq.create` created, whatever its status; `null` for a publication whose body has no non-empty string `listing_id` and an RFQ creation that created no RFQ |
+| `status` | the status the route answered, 500 where it raised |
+| `principal` | the complete signing principal, `<scheme>:<identifier>` |
+| `request_id` | the request id, read with `principal` |
+| `exact_retry` | whether a re-run route serves an exact retry |
+| `granted_by` | `open`, `write_key` or `account` when admitted; `null` when refused |
+| `key` | `{"id", "name"}` of the granting key, or of a revoked or read-scoped key refused; otherwise `null` |
+| `account` | `{"issuer", "subject"}` of the authenticated account, whatever the judgement; otherwise `null` |
+
+`status` says what became of the write. A 2xx took effect, now or before: four routes
+answer a write already applied as applied, with a 2xx that writes nothing, whether or
+not as an exact retry — publisher rotation repeated with its nonce, retirement of a
+retired rotation, selection of a selected response, and the end of an ended
+introduction. Since the signature does not cover the key, such a line names the key
+presented with its request, not necessarily the one whose write applied, and the log
+gives candidates for the applying write's line rather than an answer: a line is
+written once its route has answered, not at its commit, so a request arriving between
+the two can log first, and a process stopped between them, or a log rotated since,
+leaves the applying write no line. A 4xx, or the 503 a rotation answers while the
+registry's authority is unset, is a write refused before anything was written: every
+write route raises its refusals before its commit. A 500 is a route that raised, whose
+outcome is unknown, since a route can raise after its commit — RFQ creation commits
+before it builds its answer — and the operator resolves it from the registry's state
+for the line's request and target. The two routes whose target is not the request's
+binding report it on the request's state (`report_target`) as soon as they have it, so
+a refusal or a failure names it too: publication its body's `listing_id`, when it is a
+non-empty string, before the rule judges it; RFQ creation its RFQ's id once generated,
+before its commit.
+
+Every grant logs, so an open registry's writes and account writes are attributed too,
+to their principal and account. `key` names a granting key on a `write_key` grant
+alone: an open registry ignores a presented key without verifying it. Every refusal
+the rule makes logs with its reason:
+
+| Reason | Status | Key named | Level |
+|---|---|---|---|
+| `unknown_key` | 401 | no | WARNING |
+| `revoked_key` | 401 | by id and name | WARNING |
+| `read_scoped_key` | 403 | by id and name | WARNING |
+| `no_grant` | 403 `admission_required` | no key was sent | INFO |
+
+The rule finds the presented key by its hash in one query that ignores revocation
+(`find_api_key`, `core_registry.api.api_key_auth`), and judges revocation before
+scope, so a revoked read-scoped key is refused as a revoked key. What the caller
+receives is the table above's: the 401 says `"Invalid or revoked API key"` for an
+unknown and a revoked key alike, after the same one query, and only the line names
+the revoked key and whoever still signs with it. A `no_grant` refusal is INFO, as it is
+usually a storefront without its key or a buyer not signed in. Admitted lines are INFO
+too, so they are written only at `LOG_LEVEL` `info`, the default, or below.
+
+A request the rule never judges writes no line: one the admission core refused before
+any route ran, whose refusals judge no key, and an exact retry a recorded route
+answers from its recorded outcome, whose first attempt's line attributes the write. A
+retry so answered presenting a key revoked since its first attempt still receives that
+outcome, its key never judged: a stated limit. An exact retry a re-run route serves is
+judged again and logs its own line, `exact_retry` true. A line names a key by its id
+and name alone, never its secret or hash. Minting and revoking a key, and seeding the
+bootstrap key, log its id and name on `core_registry.api.api_key_auth`
+(`[API_KEY] minted key id=… name=… scope=…`, `[API_KEY] revoked key id=… name=…`,
+`[BOOTSTRAP] seeded api_keys with the env-provided write key id=… name=…`) and not on
+`core_registry.writes`: the administrator routes are authenticated by the one shared
+administrator key, so they have no caller to attribute. A mint under an
+[issuance id](#recovering-a-key-issuance) adds `issuance=…` to its line, and the
+issuance routes log there `[API_KEY] issuance repeated issuance=… key id=…`,
+`[API_KEY] issuance withdrawn issuance=… key id=…` or `key none`, and
+`[API_KEY] issuance refused issuance=… reason=conflict`, `withdrawn` or `busy`. Only
+the revocation that set a key's revocation time logs its line.
+
+The attribution is the operator's own record, kept as long as the deployment keeps the
+registry's logs; the registry stores no record of the key that admitted a write. What
+it stores names who signed: a listing's `publication.request` and each entry of its
+`updates` keep the signed request's principal and request id, and an RFQ its consent
+records, and a line is joined to them on that pair, which the replay store keeps unique
+per principal. Since the key travels outside the signature, a line names the key
+presented with a request the principal provably signed, not evidence a seller cannot
+dispute
+([`adversarial-design.md`, "A party's own log is believed as far as others hold commitments over it"](../../../docs/guidance/engineering/adversarial-design.md#a-partys-own-log-is-believed-as-far-as-others-hold-commitments-over-it)).
+The line is not written at admission, as "admitted" is not "wrote": a key's refused
+attempt on another publisher's listing would read as a write of it, and an RFQ
+creation could not name its RFQ. Nor is it an admission line and an outcome line both,
+two lines per write joined in every query; nor does it come from the admission core's
+signed-outcome hook, which fires for reads too and whose records do not hold the key;
+nor is it written as `key=value` pairs, whose quoting of free text is an encoding of
+its own, or by a whole-line JSON handler, which would put two formats in one
+process's output.
+
+## Recovering a key issuance
+
+The contract of the administrator key routes is the specification's: issuing, listing
+and revoking keys
+(["Administrator keys are issued, listed and revoked behind the administrator key"](spec.md#requirement-administrator-keys-are-issued-listed-and-revoked-behind-the-administrator-key)),
+issuance under an id
+(["A key issuance is recovered by its issuance id without a second key"](spec.md#requirement-a-key-issuance-is-recovered-by-its-issuance-id-without-a-second-key)),
+withdrawal
+(["An issuance id is withdrawn without minting"](spec.md#requirement-an-issuance-id-is-withdrawn-without-minting))
+and the recorded artifacts
+(["The key issuance contract is recorded in versioned artifacts"](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts)).
+This section explains its shape.
+
+A caller can name one issuance with an identifier of its choosing, its **issuance
+id**, and mint under it with `PUT /admin/api-keys/issuances/{issuance_id}`, behind the
+administrator key. A caller whose reply was lost repeats the request while it still
+holds approval to create the key: the repeat is answered from the key the id minted,
+or mints it if the first request never arrived, so the caller never needs a second key
+to find out what happened to the first.
+The manual `POST /admin/api-keys` mints without an id, and nothing it answers can be
+recovered.
+
+Issuance has a path of its own, rather than a field or a header on the manual route,
+because a registry that serves no issuance refuses an unknown path before any handler
+runs. A registry ignores a field or header it does not know, so a caller repeating
+against one would mint a second key whose predecessor it could never name. For the same
+reason the issuance and withdrawal routes never answer 404 themselves: to a
+well-formed issuance id, a 404 means only that the registry serves no issuance.
+
+### Meant for one registry
+
+An issuance id and a key id mean something only inside the registry that recorded
+them, and two registries can hold a key of the same id. A recovery request therefore
+states the authority it is meant for in `Expected-Registry-Authority`, the principal
+that registry's signed descriptor names. The issuance and the withdrawal require it;
+the exact-key revoke accepts it, and without it checks no authority. The
+registry compares it with its own principal, exactly, before any database work, and
+refuses another's `412 authority_mismatch`. The check is at the point of effect
+because a descriptor read and a later write are separate requests, which routing can
+send to different registries.
+
+Two limits follow. A registry that serves no issuance ignores the header, so an
+exact-key revoke misrouted to one that accepts the same administrator key would revoke
+there: no two registries share an administrator key, and that is the revoke's only
+guard against it. And the authority principal comes from the registry's signing
+credential, so replacing the credential changes it: every open issuance's repeat,
+withdrawal and authority-stating revoke is then refused 412 naming the new principal,
+and the registry honours no former one. A caller verifies the new descriptor before it
+binds an issuance to the new principal. The records are unchanged, so where a `201` was
+lost, an authorized withdrawal stating the new principal, sent once the registry is
+confirmed to be the same one with only its credential replaced, names exactly the key the
+issuance minted
+([operator handbook, "Issuing a registry key by its issuance id"](../../../docs/operator-handbook.md#issuing-a-registry-key-by-its-issuance-id)).
+
+### The request
+
+An issuance takes `name` and `scope` alone. `scope` has no default, `name` is 1 to 128
+characters once its surrounding whitespace is stripped, and an unknown field is refused
+422, so a repeat's input hides no default and nothing the registry did not compare.
+
+### The answers
+
+The request that mints is answered `201` with the key's secret. A repeat of an id
+that minted, with the same name and scope, is answered `200` with a receipt whose type
+has no secret field: the key's exact id, its name and scope, its creation time and its
+revocation time. A repeat with another name or scope is refused
+`409 issuance_conflict`, and a `PUT` under an id withdrawn with no key
+`409 issuance_withdrawn`; neither writes anything. A repeat also meets the refusals any
+request does, the authority's `412` and the busy `503` among them. Of the two successful
+statuses, `201` alone means the caller holds the only copy of the secret. A secret
+whose reply was lost is gone, since the registry keeps only its hash; the caller retires
+that key by its exact id and, while its approval holds, issues a replacement under a new
+issuance id.
+
+The `201`, the `200` answers and the `412` carry `registry_authority`, derived from the
+signer the descriptor is built from, so a caller checks that an answer came from its
+registry before it uses a key id in it. No other answer carries it: none returns a
+key. The administrator routes answer unsigned: the signed descriptor is the proof
+a caller binds to, and the field shows a request that reached the wrong registry. No
+route reads an issuance back, since a read finding no key cannot rule out an issuance
+still in flight; a repeat of the `PUT`, or a withdrawal, resolves it.
+
+### The record
+
+`api_key_issuances` holds the issuance id, the id of the key it minted if any, its
+creation time and its withdrawal time: no secret, no hash and no copy of the request.
+A repeat's input is compared with the key row's own name and scope, which no route
+changes, so there is one source of truth for what the id minted. An id stays bound to
+its key, revoked or not, or to its withdrawal, for the life of the registry's records;
+an id that expired would let a late request mint again.
+
+### Serialization
+
+Requests under one issuance id, and revocations of one key, serialize through the
+database's own lock, on an engine of their own over the registry's database. On SQLite
+each transaction opens with `BEGIN IMMEDIATE` on a connection of its own, never the
+application's shared connection, so a second writer waits and then reads the committed
+record. On PostgreSQL a second writer waits on the first's uncommitted issuance row,
+and on its unique violation rolls back only its own transaction and answers from the
+committed record; a second revocation waits on the key row. The engine holds at most
+five connections, with no overflow, so a replica's recovery requests hold no more than
+five beside the application's own pool.
+
+A wait beyond five seconds, for the lock or for a connection, rolls back only its own
+transaction and is answered `503`, `issuance_busy` or `revocation_busy`, with
+`Retry-After`. It is an uncertain outcome, as a lost reply is, resolved by repeating
+the same request; an issuance `PUT` is repeated only while the caller still holds
+approval to create the key, and once that lapses the caller withdraws the id instead.
+A duplicate in flight is otherwise never refused for being in flight,
+which would turn a concurrent lost reply back into an unknown outcome.
+
+### Revocation and withdrawal
+
+`DELETE /admin/api-keys/{key_id}` sets a key's revocation time only while it has none,
+in one conditional write in a transaction of its own, so the time a caller reads back
+is the first one and never changes, and only the revocation that set it logs a line.
+A transaction on a connection another session shares could read that session's
+uncommitted time, answer `204` having written nothing, and leave the key usable once
+the other rolled back.
+
+`DELETE /admin/api-keys/issuances/{issuance_id}` withdraws an id without minting or
+revoking:
+it reports the key the id minted, leaving it as it is, or records the id withdrawn so
+that nothing mints under it. It gives a caller that may no longer create a key, whose
+approval has lapsed, a certain answer without a `PUT`.
+
+### Schema
+
+The table arrives by one revision that needs no backfill: a key with no issuance
+record is one minted manually or at bootstrap. Its downgrade refuses, naming the backup
+to restore, since dropping the table would let a withdrawn id mint again.
+
+### The recorded contract
+
+The registry package carries, under `core_registry/contract_data/`, the contract of the
+three recovery operations — the issuance, the withdrawal and the exact-key revoke — for
+a consumer that calls them over HTTP:
+
+- `api-key-issuance.v1.openapi.json`, their OpenAPI, every answer with its schema;
+- `api-key-issuance.v1.cases.json`, requests with their expected or lost answers, which
+  a consumer replays against its double. Its `vocabulary` states what each step says,
+  which values the replayer supplies and what state a case starts from;
+- `api-key-issuance.served.json`, the versions the package serves.
+
+The registry's tests hold the served application to each served version. What a later
+version must preserve is
+[the specification's](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts):
+a breaking change takes a path of its own, which a registry serving only v1 refuses
+before any handler runs, and v1 stays served while it is supported, so that an issuance
+made through it can still be repeated and withdrawn.
+
 ## Publisher principal rotation
 
 Publisher identity history is separate from publisher and listing records. Rotation proves possession of both the active current principal and the replacement over one canonical intent scoped to the stable publisher and this registry authority. A nonce and intent hash make application idempotent; row locking, uniqueness constraints, and a single-active-overlap rule serialize competing ownership transitions.
@@ -202,7 +492,7 @@ The replacement becomes primary immediately. The old credential is either retire
 
 A registry stores the complete body a publication was admitted with, as one JSON document, and serves it with its own fields overlaid: publisher identity and principals, creation and update times, and the publication and update evidence below. Every term the configured schema admits survives, including properties the schema does not name and explicit nulls, so a domain adds a listing term by declaring it in its filter specification, with no registry code change. Keeping the body whole is less fragile than mirroring the listing schema in database columns, and it is what keeps the registry opaque to domain payloads: the alternative, keeping only a fixed set of carriers, would acknowledge a term and then discard it, and pushes every new commercial term into the capacity description, where it does not belong.
 
-Publication authenticates first, then validates the complete body against the configured listing shape, as the dry run does, so the dry run and publication cannot disagree on whether a listing is valid; a publisher sends a complete schema-valid document, never a patch. A refused publication or republication changes nothing: the listing last stored stays in place and served. Names the registry owns in its responses are refused at publication by that exact list, so a published document cannot spoof registry metadata or seller evidence. A current limit: by default a registry admits publication from any self-generated key (`REGISTRY_REQUIRE_WRITE_API_KEY` defaults to false) and sets no request-body size limit, so nothing but the schema bounds what a retained document holds; write hardening is an unowned gap in the [change index](../../changes/README.md).
+Publication authenticates first, then validates the complete body against the configured listing shape, as the dry run does, so the dry run and publication cannot disagree on whether a listing is valid; a publisher sends a complete schema-valid document, never a patch. A refused publication or republication changes nothing: the listing last stored stays in place and served. Names the registry owns in its responses are refused at publication by that exact list, so a published document cannot spoof registry metadata or seller evidence. A current limit: by default a registry admits publication from any self-generated key (`REGISTRY_REQUIRE_WRITE_API_KEY` defaults to false) and sets no request-body size limit, so nothing but the schema bounds what a retained document holds. Nothing bounds what the registry reads either: the admission core's wrapper buffers every request body whole, through `tools/request-replay`'s `read_body`, before routing, signature checks or schema validation, on every authority, so a stored RFQ is bounded by its schema while the read ahead of admission is not. Write hardening, which owns a request-body limit with more granularity than one limit for every route, is an unowned gap in the [change index](../../changes/README.md).
 
 Republication replaces the document whole. A term the publisher omits disappears, and a null is kept as a null rather than read as a request to keep an old value: a per-field merge would leave a withdrawn term live. Listing and publisher identity and creation time stay stable; status survives a republication that states none, since close and reopen are explicit updates. The update route stays narrow, status and oracle address alone, and refuses any other key by name rather than discarding it.
 
@@ -224,7 +514,7 @@ The read lays this evidence over the seller's published document, whose shape ad
 
 A compute listing's listing-level prices travel together in one top-level `pricing` object: the `asking_rate` that rate filters read, and, for a shape-priced listing, the `rate_structure` of resolved family rates its prices derive from, keyed directly by family. A settlement option's price stays with its option, and the capacity description carries no price. The compute specification declares the object and names no family; the registry stores and serves it like any admitted term and never names or calculates a rate, so a domain's rate vocabulary belongs to its publication codec and schema, never to registry storage.
 
-The specification refuses a price at its earlier locations, `listing_resource.asking_rate` and a top-level `rate_structure`, naming the replacement in the refusal, as it refuses its other retired names: admitted, a rate there would publish, store, and match no rate bound, and its seller would get no signal. Reading both locations was rejected, since it needs a precedence rule and temporary logic in every reader. Registries and storefronts therefore upgrade together: a storefront writing the earlier location is refused by a registry that requires `pricing`, visibly, and a registry that keeps only named carriers drops `pricing` with every other unnamed term. No publisher reads its registry's specification to adapt, which would be a new interface across every domain.
+The specification refuses a price at its earlier locations, `listing_resource.asking_rate` and a top-level `rate_structure`, naming the replacement in the refusal, as it refuses its other retired names: admitted, a rate there would publish, store, and match no rate bound, and its seller would get no signal. No reader reads both locations, since that would need a precedence rule and temporary logic in every reader. Registries and storefronts therefore upgrade together: a storefront writing the earlier location is refused by a registry that requires `pricing`, visibly, and a registry that keeps only named carriers drops `pricing` with every other unnamed term. No publisher reads its registry's specification to adapt, which would be a new interface across every domain.
 
 A buyer pricing a shape the listing does not offer reads `pricing.rate_structure` from the registry listing and can check it against the seller's publication evidence, so the registry is the carrier of the seller's own rates rather than an authority on them. Whether and how a buyer verifies before pricing is decided where the buyer's resize negotiation is built; no buyer reads the evidence today. A rebuilt row has no seller evidence to verify, and a buyer sees a local rate change only once its seller republishes.
 
@@ -234,6 +524,7 @@ A buyer pricing a shape the listing does not offer reads `pricing.rate_structure
 - [Market composition](../market-composition/spec.md)
 - [Storefront publication](../storefront-publication/spec.md)
 - [Buyer orchestration](../buyer-orchestration/spec.md)
+- [Buyer compute RFQs](../buyer-compute-rfqs/spec.md)
 
 ## Buyer fan-in identity
 

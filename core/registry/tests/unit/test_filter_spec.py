@@ -254,8 +254,7 @@ def test_repo_default_spec_loads() -> None:
     spec = load_filter_spec()
     assert spec.version >= 1
     names = {f.name for f in spec.filters}
-    # Sanity: spec must cover the discovery axes the storefront used to
-    # mirror, otherwise we've regressed query reach.
+    # These filter declarations let buyers query all four discovery axes.
     assert {"gpu_model", "region", "ram_gb_min", "token"} <= names
     by_name = {declaration.name: declaration for declaration in spec.filters}
     assert by_name["ram_gb_min"].query_name == "ram_gb"
@@ -275,7 +274,7 @@ def test_the_compute_listing_resource_requires_only_its_region() -> None:
     listing vocabulary, which is unchanged."""
     spec = load_filter_spec()
 
-    assert spec.version == 9
+    assert spec.version == 10
     assert spec.schema_identity is not None
     assert (spec.schema_identity.id, spec.schema_identity.version) == (
         "compute.market",
@@ -382,7 +381,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     # written before the field existed. A raw `model_dump` therefore now
     # carries a `requires` key this test's "legacy payload" must not —
     # dropping it here mirrors what `compute_etag` itself does (see
-    # `_dump_filter`) so this test keeps proving the pre-`requires` etag
+    # `dump_filter`) so this test keeps proving the pre-`requires` etag
     # contract rather than silently re-deriving whatever the dump produces.
     dumped = spec.filters[0].model_dump(exclude_none=False)
     assert dumped.pop("requires") == []
@@ -397,7 +396,7 @@ def test_etag_unchanged_for_specs_without_schema_identity(tmp_path: Path) -> Non
     ).encode("utf-8")
     assert compute_etag(spec) == hashlib.sha256(legacy_payload).hexdigest()
     # Literal pin, independent of both sides' construction, so a future
-    # change to `_dump_filter` and this test's own expected-payload logic
+    # change to `dump_filter` and this test's own expected-payload logic
     # drifting together in the same wrong direction still gets caught.
     assert (
         compute_etag(spec)
@@ -552,3 +551,34 @@ def test_requires_allows_one_directional_supply(tmp_path: Path) -> None:
     spec = load_filter_spec(path)
     assert spec.filters[1].requires == ["asking_rate_asset"]
     assert spec.filters[0].requires == []
+
+
+@pytest.mark.parametrize("op", ["range", "not_in", "exists"])
+def test_a_region_filter_admits_only_in(tmp_path: Path, op: str) -> None:
+    path = _write(
+        tmp_path,
+        f"""
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {{name: region, path: "$.regions[*]", op: {op}, value_type: region, alias_kind: lower_bound, on_missing: fail}}
+        """,
+    )
+    with pytest.raises(ValueError, match="admits only op 'in'"):
+        load_filter_spec(path)
+
+
+def test_the_demand_value_types_load(tmp_path: Path) -> None:
+    path = _write(
+        tmp_path,
+        """
+        version: 1
+        listing_shape:
+          type: object
+        filters:
+          - {name: region, path: "$.regions[*]", op: in, value_type: region, on_missing: fail}
+          - {name: start_from, path: $.start_window.latest, op: range, value_type: utc_instant, alias_kind: lower_bound, on_missing: pass}
+        """,
+    )
+    assert [f.value_type for f in load_filter_spec(path).filters] == ["region", "utc_instant"]

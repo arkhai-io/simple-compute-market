@@ -182,8 +182,8 @@ async def test_invalid_gpu_interconnect_enum_rejected() -> None:
     async with _client() as c:
         resp = await c.post("/api/v1/listings/validate-publish", json=payload)
     body = resp.json()
-    # The interconnect enum is part of the listing_shape — schema-driven
-    # validation catches violations that the old hardcoded path missed.
+    # The interconnect enum is part of the listing_shape, so schema-driven
+    # validation refuses a value outside it.
     assert body["valid"] is False
     assert any("gpu_interconnect" in e for e in body["errors"])
 
