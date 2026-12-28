@@ -1590,7 +1590,7 @@ Delivers the acceptance guard and the resume in the VM storefront, and its start
 stale database (D15, D3; 90 F1, F2, 59 F12; "Acceptance and resume respect current
 permissions"). Touches `domains/vms/storefront`.
 
-- [ ] 6g.1 In `domains/vms/storefront/src/market_storefront/services/publication_permissions.py`,
+- [x] 6g.1 In `domains/vms/storefront/src/market_storefront/services/publication_permissions.py`,
   wire 6e.3's judgement as the negotiation runtime's guard (`negotiation_runtime.py`), in
   `operator` mode only: read the listing as now stored, never the thread's recorded copy;
   match a settlement selection by its option ID and mechanism and an escrow proposal by
@@ -1605,7 +1605,18 @@ permissions"). Touches `domains/vms/storefront`.
   close; a narrowing; a removal and a ruling-out no cycle has applied; a repriced option; a
   changed token and a changed release condition; each order of a concurrent withdrawal;
   every refusal final with no agreement recorded, the thread then exited.
-- [ ] 6g.2 Verify, in the same file, what the guard must leave alone: an escrow entry's
+  Done: the guard is `vm_acceptance_guard` in `services/publication_permissions.py`, passed to
+  the negotiation runtime in `operator` mode. Application integration in
+  `test_publication_permissions.py` covers the three paths of an open thread (a buyer's
+  counter, the seller's accept, the seller's force) and, for a listing to be removed, ruled
+  out or marked, and for a concurrent withdrawal in both orders, an opening the seller would
+  accept. VM's existing round and accepted-terms checks run ahead of the guard, so a change
+  already stored is refused by their reasons, `pinned_option_withdrawn` showing mainly for a
+  ruling-out no cycle has applied; a round that rejects the buyer's counter answers with a
+  signed reply, not a 409. The guard's own comparison is proven by changes committed after
+  those checks read the listing and before the agreement is recorded (withdrawn option,
+  token, release condition, contract).
+- [x] 6g.2 Verify, in the same file, what the guard must leave alone: an escrow entry's
   rate change alone accepted at the seller's countered amount and the pinned rate, and a
   later round priced from the new entry, beside a repriced option refused; a pending
   change, an unknown mechanism, an unread registry and an unreadable declaration refusing
@@ -1613,7 +1624,18 @@ permissions"). Touches `domains/vms/storefront`.
   still refuse on their own grounds and reasons; an accepted rental delivered, serviced and
   ended after its option's withdrawal and its listing's close; and `automatic` mode
   accepting as released.
-- [ ] 6g.3 Have a seller's resume and reopen (`controllers/listings_controller.py`,
+  Done, application integration, same file: rate change alone, pending change, unknown
+  mechanism, unreadable settlement declaration, unreadable capacity declaration (refused by
+  the source check), an accepted rental delivered and ended after its option's withdrawal
+  and its listing's close, and `automatic` mode.
+  Not as planned: no later round priced from a new escrow entry is tested. VM accepts only
+  proposals naming a settlement selection, and an option ID digests the escrow's rate, so
+  publication cannot change an entry's rate without replacing the option; the test restates
+  the stored rate alone and takes the countered amount. An unread registry is shown refusing
+  nothing only within the accepted-rental test, through a stub dispute composition. Payment
+  readiness's and settlement's own refusals are not re-asserted here; their code is unchanged
+  and their existing suites passed.
+- [x] 6g.3 Have a seller's resume and reopen (`controllers/listings_controller.py`,
   `services/publication_service.py`) first apply, under the state lock, the close or
   narrowing 6e.3 finds due, then send only what remains; a listing so closed is refused with
   the conflict a reconciliation close gives (D15). A resume of a withheld listing publishes
@@ -1621,7 +1643,12 @@ permissions"). Touches `domains/vms/storefront`.
   cycle withdrawn, its epoch raised, before anything is sent; a removal refusing the resume;
   a paused listing with an unknown first outcome resumed at its permitted terms, beside one
   with a known acceptance and one explicitly closed; and `automatic` mode as released.
-- [ ] 6g.4 Prove the stale-database startup through VM's real startup, in
+  Done in `controllers/listings_controller.py` and `apply_due_before_resume`;
+  `services/publication_service.py` needed no change. Application integration, same file.
+  Interpretation to confirm at triage: a seller-closed listing that is also marked has no
+  route back in D15 or D3, so a seller's reopen whose judgement closes it lifts the seller
+  close and records reconciliation's close, and a fresh approval can then reopen it.
+- [x] 6g.4 Prove the stale-database startup through VM's real startup, in
   `domains/vms/storefront/tests/integration/test_publication_approval_startup.py`: a
   database at the chain's floor brought to the head before each of the two kit migrations,
   holding a published listing, refuses the application's start naming the missing
@@ -1629,11 +1656,39 @@ permissions"). Touches `domains/vms/storefront`.
   it and changes nothing; the real command migrates it; and the application starts in
   `operator` mode with the listing published under its captured ID and terms and nothing
   awaiting approval (D3, D7; 59 F12). The direct check's tests stay.
-- [ ] 6g.5 Verification point: `make -C domains/vms/storefront test` passes (unit, library
+  Done: `test_publication_approval_startup.py`, application integration through VM's real
+  startup and the real migration command. The old database is seeded with rows copied from
+  ones the current code published. In the real startup the site, registry and chain refuse
+  connections, so "nothing awaiting approval" is weak there; a second cycle in the in-process
+  publication app over the same database shows the listing judged unchanged. These tests
+  pass without this section's change, as expected: they prove the existing migrations.
+- [x] 6g.5 Verification point: `make -C domains/vms/storefront test` passes (unit, library
   integration, application integration through the typed client), and `change-workflow run
   pre-commit` reports no failure.
   End-to-end: every VM lane deal is accepted with no guard, in `automatic` mode; none runs
   operator mode, and none is owed (D14).
+  - Done: `make -C domains/vms/storefront test`: 1212 unit passed, 1 skipped; 974
+    integration passed (application integration and the project's other integration tests).
+    `make -C kit/capacity-publication test`: 340 passed (unit and library integration).
+    `change-workflow run pre-commit --base feat/improve-seller-quickstarts`: the relock,
+    packaging check, every suite and strict OpenSpec validation passed; history wording
+    failed on one test comment, which was reworded, and `make check-repository` then passed
+    all its checks (the suites were not rerun for that comment).
+    Against the section's start (`test-before --at b6a277a90`):
+    `test_publication_permissions.py` 40 failed, 21 passed; the kit's gate test 1 failed
+    (the method it calls is new) and its permissions test 2 failed (behaviour).
+    End-to-end scenarios: confirmed as above; no `Owed by validation:` lines.
+  - Outside the plan: the publication kit's `apply_due` also closes a seller-closed listing
+    it judges to close; `PublicationGate.unwithdrawn` and `reopen(..., admitted=)` let a
+    cycle give up a reopen decided before a resume's withdrawal, and the cycle's report then
+    drops that reopen and records a hold; the composition unit test's fake gained the guard.
+  - Handoff to 6i: judge through `apply_due` before a resume sends, and reuse `unwithdrawn`
+    and `reopen(admitted=)` for the cycle's reopen (6e's open item c).
+  - Open for triage, from the fresh-context check: a seller's reopen passes no `admitted`,
+    so a cycle marking the key between the reopen's two holds of the state lock could be
+    followed by that reopen; the guard refuses a marked listing meanwhile and the next cycle
+    closes it. 6e's open items (a) and (b) and 6f's open findings stay open. The check ran
+    before the last test additions and was not rerun on them.
 
 ## 6h. Bare metal's cycle writes only what was approved, and follows the corrected gate
 

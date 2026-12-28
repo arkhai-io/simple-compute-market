@@ -154,10 +154,12 @@ class PublicationPermissions:
 
         The key's epoch is raised, marked for a close, before ``close`` or
         ``narrow`` writes. Both are local writes, run under the state lock, that
-        take no lock and send nothing; ``close`` is reconciliation's close and
-        runs only for an open listing. Something due on a listing with no durable
-        binding, which has no epoch to raise, raises ``ValueError``, as an
-        unstored listing does.
+        take no lock and send nothing; ``close`` is reconciliation's close. It
+        runs for an open listing, and for one its seller closed, whose reopen
+        is what asks: only reconciliation's close can be lifted again by a
+        current approval, and a cycle never reopens a seller's close. Something
+        due on a listing with no durable binding, which has no epoch to raise,
+        raises ``ValueError``, as an unstored listing does.
         """
         async with self._locks.state(listing_id):
             listing = await self._listings.load_listing(listing_id=listing_id)
@@ -165,8 +167,9 @@ class PublicationPermissions:
             if listing is None:
                 raise ValueError(f"listing {listing_id!r} is not stored")
             is_open = listing.get("status") == "open"
+            closes = is_open or listing.get("closed_by") == "seller"
             if await self._marked(key):
-                if is_open:
+                if closes:
                     await close()
                 return ResumeDue.CLOSED
             refusal, approved = await self._judge(listing)
@@ -176,7 +179,7 @@ class PublicationPermissions:
                 raise ValueError(f"listing {listing_id!r} has no durable binding")
             if refusal is not None:
                 await self._store.raise_epoch(key, close=True)
-                if is_open:
+                if closes:
                     await close()
                 return ResumeDue.CLOSED
             await self._store.raise_epoch(key, close=False)

@@ -173,7 +173,10 @@ async def test_lifespan_publishes_and_clears_exact_contract_without_cross_app_le
         arkhai_payments_stage: object = None,
         rate_servicing: object = None,
         rate_term_projections: object = None,
+        acceptance_guard: object = None,
     ):
+        # The mode is `automatic` unless stated, which supplies no guard.
+        assert acceptance_guard is None
         registration = registry.resolve_registration(binding)
         assert registry is built["registry"]
         assert registration.contract is domain

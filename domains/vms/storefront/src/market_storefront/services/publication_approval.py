@@ -148,14 +148,15 @@ class VmPublicationApproval:
         *,
         composition: Callable[[], Any | None],
         sqlite_client: Any,
-        republish: Callable[[str], Any],
+        republish: Callable[[str], Any] | None,
         held_projection: Callable[[], Mapping[str, list[dict[str, Any]]]],
         hint_resolution: Callable[[], PoolHintResolutionSettings],
         shape_feasible: ShapeFeasibility,
     ) -> None:
         """``republish`` publishes a listing's stored terms to the registries,
         where a registry holds it or it is open and unpaused; it is the
-        storefront's own. ``held_projection``, ``hint_resolution`` and
+        storefront's own, and ``None`` for a hook that only judges and writes
+        locally. ``held_projection``, ``hint_resolution`` and
         ``shape_feasible`` are what one stored listing's settlement choices
         are read with."""
         self._held_projection = held_projection
@@ -350,16 +351,25 @@ class VmPublicationApproval:
     async def write_narrowed(self, listing_id: str, terms: ApprovedTerms) -> Any:
         """Write the approved terms less the ruled-out options, then publish
         them where the listing is open and a registry may be told."""
-        write: NarrowedOptions = terms.payload
+        if self._republish is None:
+            raise RuntimeError("this hook writes narrowed terms only locally")
         async with listing_state(listing_id):
-            await self._db.update_listing(
-                listing_id=listing_id,
-                accepted_escrows=write.accepted_escrows,
-                settlement_options=write.settlement_options,
-                publication_clauses=write.publication_clauses,
-                demands=write.demands,
-            )
+            await self.write_narrowed_locally(listing_id, terms)
         return await self._republish(listing_id)
+
+    async def write_narrowed_locally(
+        self, listing_id: str, terms: ApprovedTerms
+    ) -> None:
+        """The narrowed write alone, for a caller holding the listing's state
+        lock. Nothing is sent."""
+        write: NarrowedOptions = terms.payload
+        await self._db.update_listing(
+            listing_id=listing_id,
+            accepted_escrows=write.accepted_escrows,
+            settlement_options=write.settlement_options,
+            publication_clauses=write.publication_clauses,
+            demands=write.demands,
+        )
 
 
 __all__ = ["VmPublicationApproval"]

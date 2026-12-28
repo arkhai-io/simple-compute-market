@@ -831,14 +831,32 @@ class PublicationGate:
         derivation_key: str,
         *,
         listing_id: str,
-        write: Callable[[], Awaitable[T]],
-    ) -> T:
+        write: Callable[[], Awaitable[Any]],
+    ) -> bool:
         """Run a cycle's local reopen, one no registry is told of included, and
-        clear the key's mark with it, under the listing's state lock."""
+        clear the key's mark with it, under the listing's state lock. Returns
+        whether it ran: it does not where the key was withdrawn after the cycle
+        decided (``unwithdrawn``)."""
         async with self._state_lock(listing_id):
-            written = await write()
+            if not await self.unwithdrawn(derivation_key):
+                return False
+            await write()
             await self.reopened(derivation_key)
-        return written
+        return True
+
+    async def unwithdrawn(self, derivation_key: str) -> bool:
+        """Whether no withdrawal of the key has committed since the cycle read
+        it, apart from the cycle's own.
+
+        A cycle decides a reopen before it takes the listing's state lock, and
+        an acceptance's or a resume's judgement raises the epoch under that
+        lock in between. Asked under the lock, so that such a reopen neither
+        reopens the listing nor clears the mark the other path set.
+        """
+        if not self.gates or self._report.dry_run:
+            return True
+        state = await self._require_store().withdrawal(derivation_key)
+        return state.epoch == self._epoch(derivation_key)
 
     async def reopened(self, derivation_key: str) -> None:
         """Clear the key's ``closed`` mark with the write that reopens its

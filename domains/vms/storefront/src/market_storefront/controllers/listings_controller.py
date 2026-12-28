@@ -43,6 +43,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi_utils.cbv import cbv
 from market_authenticated_requests import Admitted
+from market_capacity_publication import ResumeDue
 from market_identity import ExactRetry, Identity
 from market_storefront_kit import NegotiationControlRouteService
 from pydantic import ValidationError
@@ -77,6 +78,9 @@ from market_storefront.services.publication_service import (
     reopen_order,
     resume_open_order,
 )
+from market_storefront.services.publication_permissions import (
+    apply_due_before_resume,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,21 @@ router = APIRouter(prefix="/api/v1", tags=["listings"])
 admin_router = APIRouter(prefix="/api/v1/admin/listings", tags=["admin-listings"])
 
 _LISTING = path_resource("listing_id")
+
+
+def _closed_by_reconciliation(closed_by: str | None) -> HTTPException:
+    """The conflict a resume of a listing reconciliation closed gives."""
+    return HTTPException(
+        status_code=409,
+        detail={
+            "error": "listing_closed_by_reconciliation",
+            "closed_by": closed_by,
+            "hint": (
+                "Its source does not currently support this listing; it "
+                "reopens when the source does."
+            ),
+        },
+    )
 
 
 def _seller_write(operation: str):  # type: ignore[no-untyped-def]
@@ -231,17 +250,17 @@ class ListingsController:
             # the publication loop reopens it when its source does.
             closed_by = row.get("closed_by")
             if closed_by != "seller":
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "listing_closed_by_reconciliation",
-                        "closed_by": closed_by,
-                        "hint": (
-                            "Its source does not currently support this "
-                            "listing; it reopens when the source does."
-                        ),
-                    },
-                )
+                raise _closed_by_reconciliation(closed_by)
+        # What the storefront would withdraw is applied first, so that nothing
+        # withdrawn is sent, and a listing it closes is refused unresumed.
+        due = await apply_due_before_resume(listing_id, sqlite_client=self._db)
+        if due is ResumeDue.CLOSED:
+            raise _closed_by_reconciliation("reconciliation")
+        if due is ResumeDue.NARROWED:
+            row = await self._db.load_listing(listing_id=listing_id)
+            listing = Listing.model_validate(row)
+
+        if row.get("status") == "closed":
             await self._db.set_listing_paused(listing_id=listing_id, paused=False)
             publish_result = await reopen_order(listing, sqlite_client=self._db)
         else:

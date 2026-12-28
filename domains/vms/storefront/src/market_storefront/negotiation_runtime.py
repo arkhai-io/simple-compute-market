@@ -65,6 +65,7 @@ from market_settlement_runtime.rate_servicing import RateServicing, RateServicin
 from market_settlement_runtime.horizon import RateTermProjections, resolve_horizon
 from market_identity import Identity
 from market_negotiation_runtime import (
+    AcceptanceGuardHook,
     Acceptance,
     AgreementTerms,
     ListingSourceCheckHook,
@@ -1007,6 +1008,7 @@ def build_vm_negotiation_runtime(
     source_confirmation_clock: Callable[[], datetime] | None = None,
     rate_servicing: RateServicing | None = None,
     rate_term_projections: RateTermProjections | None = None,
+    acceptance_guard: AcceptanceGuardHook | None = None,
 ) -> NegotiationRuntime:
     """Compose the shared lifecycle with the exact registered VM contract.
 
@@ -1015,7 +1017,8 @@ def build_vm_negotiation_runtime(
     storefront holds, which the capacity hold's pool tags also come from, and
     confirms a listing only from projections polled within the configured
     source-confirmation window, measured at ``source_confirmation_clock``
-    (the current UTC time unless given).
+    (the current UTC time unless given). ``acceptance_guard`` judges each
+    acceptance as it is recorded; without one, none is judged.
     """
 
     project_billing = project_billing or build_storefront_settlement_registry().project_billing
@@ -1425,6 +1428,7 @@ def build_vm_negotiation_runtime(
         persist_artifacts=_persist_artifacts,
         persist_opening=persist_opening,
         check_listing_source=listing_source_check or check_source,
+        guard_acceptance=acceptance_guard,
     )
     return NegotiationRuntime(
         resolve_opening=resolve_opening,

@@ -573,9 +573,39 @@ async def test_a_local_reopen_clears_the_mark_under_the_state_lock() -> None:
         held.append(locks.held == 1)
         return "written"
 
-    assert await gate.write_reopen(KEY, listing_id="lst_1", write=write) == "written"
+    await gate.read_epochs()
+
+    assert await gate.write_reopen(KEY, listing_id="lst_1", write=write)
     assert held == [True] and locks.held == 0
     assert not store.states[KEY].closed
+
+
+async def test_a_reopen_decided_before_another_paths_withdrawal_is_given_up() -> None:
+    """A resume or acceptance judgement raises the epoch between a cycle's
+    decision and its write: neither the listing nor the mark is touched."""
+    store = MemoryStore()
+    gate, _ = await _gate(store)
+    await store.raise_epoch(KEY, close=True)
+    repository = operator.Repository(operator.listing(status="closed"))
+    registries = operator.Registries(repository)
+    publication = operator.runtime(repository, registries, locks=ListingLocks())
+    written: list[str] = []
+
+    async def write() -> None:
+        written.append("write")
+
+    assert not await gate.write_reopen(KEY, listing_id="lst_1", write=write)
+    result = await publication.reopen(
+        operator.candidate(repository),
+        reopened_by="reconciliation",
+        admitted=partial(gate.unwithdrawn, KEY),
+        written=partial(gate.reopened, KEY),
+    )
+
+    assert written == [] and result["status"] == "withdrawn"
+    assert repository.listings["listing-1"]["status"] == "closed"
+    assert store.states[KEY].closed
+    assert await publication.publication_divergence() == ()
 
 
 async def test_removing_some_choices_awaits_approval_like_any_narrowing() -> None:

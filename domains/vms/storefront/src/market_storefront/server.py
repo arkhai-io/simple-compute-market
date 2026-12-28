@@ -74,6 +74,7 @@ from market_storefront.admission import PUBLIC_PATHS
 from market_storefront.admission import core as admission_core
 from market_storefront.admission import initialize_administrator_identities
 from market_storefront.negotiation_runtime import build_vm_negotiation_runtime
+from market_storefront.services.publication_permissions import vm_acceptance_guard
 from market_storefront.utils.config import (
     AGENT_ID,
     CHAINS,
@@ -449,6 +450,11 @@ def _build_vm_services(
         arkhai_payments_stage=settlement_composition.arkhai_payments_stage,
         rate_servicing=settlement_composition.rate_servicing,
         rate_term_projections=settlement_composition.rate_term_projections,
+        acceptance_guard=vm_acceptance_guard(
+            composition=lambda: settlement_composition,
+            site_projections=site_projections,
+            admissibility_default=admissibility_default,
+        ),
     )
     listing_service = _build_listing_service(
         registry=registry,

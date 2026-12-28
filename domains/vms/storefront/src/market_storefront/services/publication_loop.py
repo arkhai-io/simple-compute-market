@@ -692,7 +692,7 @@ class VmPublicationCycle:
             return await runtime.publish(publication)
         binding = await self._db.load_listing_binding(listing_id=listing_id)
         if withheld:
-            await self._gate.write_reopen(
+            reopened = await self._gate.write_reopen(
                 binding.derivation_key,
                 listing_id=listing_id,
                 write=partial(
@@ -702,12 +702,32 @@ class VmPublicationCycle:
                     reopened_by="reconciliation",
                 ),
             )
+            if not reopened:
+                self._hold_withdrawn(listing_id)
             return {"status": REOPEN_UNCHANGED}
         # A reopened listing's mark clears with the write that reopens it.
-        return await runtime.reopen(
+        result = await runtime.reopen(
             publication,
             reopened_by="reconciliation",
+            admitted=partial(self._gate.unwithdrawn, binding.derivation_key),
             written=partial(self._gate.reopened, binding.derivation_key),
+        )
+        if result.get("status") == "withdrawn":
+            self._hold_withdrawn(listing_id)
+            return {"status": REOPEN_UNCHANGED}
+        return result
+
+    def _hold_withdrawn(self, listing_id: str) -> None:
+        """Report a reopen given up because its key was withdrawn after the
+        cycle decided it, in place of the reopen already reported. The next
+        cycle judges the listing again."""
+        self.report.actions[:] = [
+            item
+            for item in self.report.actions
+            if (item["action"], item.get("listing_id")) != ("reopen", listing_id)
+        ]
+        self.report.record(
+            "hold", listing_id=listing_id, reason="withdrawn_during_cycle"
         )
 
     async def _complete_interrupted_closes(self) -> None:

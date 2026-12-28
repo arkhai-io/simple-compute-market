@@ -81,8 +81,12 @@ from market_storefront.controllers.listings_controller import (
 )
 from market_storefront.controllers.listings_controller import router as listings_router
 from market_storefront.controllers.negotiate_controller import router as negotiate_router
+from market_storefront.controllers.negotiations_controller import (
+    router as negotiations_router,
+)
 from market_storefront.controllers.system_controller import router as system_router
 from market_storefront.services.listing_service import ListingService
+from market_storefront.services.publication_permissions import vm_acceptance_guard
 from market_storefront.services.publication_loop import wake_publication_loop
 from market_storefront.services.system_service import SystemService
 from market_storefront.settlement_composition import (
@@ -850,11 +854,18 @@ async def publication_app(
                         # The composition's stage, as the composition root hands
                         # it; the double composes none.
                         "arkhai_payments_stage": getattr(composition, "arkhai_payments_stage", None),
+                        # As the composition root composes it: none in
+                        # `automatic` mode.
+                        "acceptance_guard": vm_acceptance_guard(
+                            composition=lambda: composition,
+                            site_projections=site_projections,
+                            admissibility_default=container.resolved_admissibility_default,
+                        ),
                         **(negotiation_options or {}),
                     },
                 )
             )
-            routers = (negotiate_router,)
+            routers = (negotiate_router, negotiations_router)
         contact_exchange = None
         if contacts is not None:
             repository = SettlementSQLiteRepository(db.db_path)

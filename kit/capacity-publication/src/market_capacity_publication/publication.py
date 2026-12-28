@@ -323,6 +323,7 @@ class PublicationRuntime(Generic[PayloadT]):
         candidate: PublicationCandidate[PayloadT],
         *,
         reopened_by: str,
+        admitted: Callable[[], Awaitable[bool]] | None = None,
         written: Callable[[], Awaitable[Any]] | None = None,
     ) -> dict[str, Any]:
         """Reopen the exact persisted candidate, then republish it.
@@ -330,8 +331,10 @@ class PublicationRuntime(Generic[PayloadT]):
         ``reopened_by`` names who is reopening, ``seller`` or
         ``reconciliation``. The repository refuses a reconciliation reopen of a
         listing its seller closed with ``SellerClosedListingError``, before any
-        registry is told. ``written`` runs once the local reopen is written, in
-        the same hold of the state lock and before any send.
+        registry is told. ``admitted`` is asked before the local reopen and
+        ``written`` runs once it is written, both in one hold of the state lock
+        and before any send; where ``admitted`` answers ``False`` nothing is
+        written or sent and the status is ``withdrawn``.
         """
         if reopened_by not in _CLOSED_BY_VALUES:
             raise ValueError(
@@ -343,6 +346,8 @@ class PublicationRuntime(Generic[PayloadT]):
                 candidate.listing_id, candidate.binding
             )
             self._hooks.validate_candidate(candidate)
+            if admitted is not None and not await admitted():
+                return {"status": "withdrawn"}
             await self._repository.update_listing(
                 listing_id=candidate.listing_id,
                 status="open",

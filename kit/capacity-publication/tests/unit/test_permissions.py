@@ -35,10 +35,15 @@ BOUND = 4
 class _Listings:
     def __init__(self, status: str = "open") -> None:
         self.status = status
+        self.closed_by: str | None = None
         self.bound = True
 
     async def load_listing(self, *, listing_id):
-        return {"listing_id": listing_id, "status": self.status}
+        return {
+            "listing_id": listing_id,
+            "status": self.status,
+            "closed_by": self.closed_by,
+        }
 
     async def load_listing_binding(self, *, listing_id):
         return SimpleNamespace(derivation_key=KEY) if self.bound else None
@@ -247,3 +252,26 @@ async def test_an_unbound_listing_with_something_due_is_refused() -> None:
     with pytest.raises(ValueError, match="no durable binding"):
         await world.resume()
     assert world.applied == [] and world.store.raises == []
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["due", "already-marked"])
+async def test_a_close_due_on_a_seller_closed_listing_is_reconciliations(
+    marked,
+) -> None:
+    """Its seller's reopen asks: only reconciliation's close can be lifted
+    again by a current approval."""
+    world = _World(_Hook(keep=()), status="closed")
+    world.listings.closed_by = "seller"
+    if marked:
+        world.store.states[KEY] = WithdrawalState(1, True, "then")
+
+    assert await world.resume() is ResumeDue.CLOSED
+    assert world.applied == [("close", True)]
+
+
+async def test_a_reconciliation_closed_listing_is_not_closed_again() -> None:
+    world = _World(_Hook(keep=()), status="closed")
+    world.listings.closed_by = "reconciliation"
+
+    assert await world.resume() is ResumeDue.CLOSED
+    assert world.applied == []
