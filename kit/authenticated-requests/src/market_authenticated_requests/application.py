@@ -2,8 +2,9 @@
 
 The wrapper reads every request's whole body, which the signature's digest
 covers, and hands the application the same bytes. In the middleware form it binds
-the request through the authority's route table and admits it before the
-application runs. In the dependency form a route admits it through its
+the request to the route the application matched, through the authority's route table
+or its specification, and admits it before the application runs. In the dependency
+form a route admits it through its
 :class:`~market_authenticated_requests.dependency.RouteAdmission`, and the wrapper
 finishes what the route admitted. In
 both, a request carrying a request identity that no route of the application
@@ -18,13 +19,14 @@ signed over the request identity its request states.
 Each form verifies a request against the raw query string it arrived with
 (:func:`received_query`), never one the framework decoded and re-encoded.
 
-Both the wrapper and the route inventory read the application's routes through
+The wrapper and the route inventory read the application's routes through
 :func:`served_routes`, which sees through a router the framework includes lazily.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from market_identity import carries_signature_fields, stated_request_binding
@@ -39,7 +41,7 @@ from request_replay.asgi import (
     send_response,
 )
 from starlette.datastructures import Headers
-from starlette.routing import BaseRoute, Match
+from starlette.routing import Match
 
 try:
     # A FastAPI release that includes a router lazily, as one route with no path
@@ -52,11 +54,11 @@ except ImportError:  # pragma: no cover - depends on the installed framework
 
 from market_authenticated_requests.core import Admitted, AdmissionCore, Answer, PublicAdmitted, Verified
 from market_authenticated_requests.routes import (
+    BindRequest,
+    MatchedRequest,
     PublicBinding,
     ResourceUnbound,
     RouteNotServed,
-    RouteTable,
-    Unauthenticated,
 )
 
 logger = logging.getLogger(__name__)
@@ -101,8 +103,12 @@ def received_query(scope: Scope) -> str:
 class AuthenticatedApplication:
     """An application whose authenticated requests the core admits and answers.
 
-    Built by :func:`~market_authenticated_requests.inventory.install`, which
-    checks the route inventory first.
+    Built by :func:`~market_authenticated_requests.inventory.install` or
+    :func:`~market_authenticated_requests.service_routes.install_service`, each of
+    which checks the application's routes first. ``bind`` binds a matched request in
+    the middleware form and is ``None`` in the dependency form. ``unauthenticated``
+    says whether a route, by its method and path template, is served without
+    authentication.
     """
 
     def __init__(
@@ -110,12 +116,12 @@ class AuthenticatedApplication:
         app: Any,
         core: AdmissionCore,
         *,
-        routes: RouteTable | None,
-        unauthenticated: Unauthenticated,
+        bind: BindRequest | None,
+        unauthenticated: Callable[[str, str], bool],
     ) -> None:
         self._app = app
         self._core = core
-        self._routes = routes
+        self._bind = bind
         self._unauthenticated = unauthenticated
 
     @property
@@ -147,32 +153,33 @@ class AuthenticatedApplication:
         method = str(scope["method"])
         headers = Headers(scope=scope)
 
-        not_served = _unserved(self._app_routes(), scope)
-        if not_served is not None:
+        matched = _match(self._app, scope, body)
+        if isinstance(matched, RouteNotServed):
             if stated_request_binding(method=method, headers=headers) is None:
                 await self._app(scope, downstream, send)
                 return
-            await self._send(send, self._refuse_unserved(scope, method, headers, body, not_served))
+            await self._send(send, self._refuse_unserved(scope, method, headers, body, matched))
             return
 
-        marked = self._unauthenticated.marks(_route_path(self._app_routes(), scope))
-        if self._routes is not None and not marked:
-            await self._send(send, await self._middleware_form(scope, downstream, method, headers, body))
+        marked = self._unauthenticated(method, matched.template)
+        if self._bind is not None and not marked:
+            await self._send(send, await self._middleware_form(self._bind, matched, scope, downstream, headers))
             return
         await self._send(send, await self._dependency_form(scope, downstream, method, headers, marked=marked))
 
     async def _middleware_form(
-        self, scope: Scope, receive: Receive, method: str, headers: Headers, body: bytes
+        self, bind: BindRequest, matched: MatchedRequest, scope: Scope, receive: Receive, headers: Headers
     ) -> Answer:
-        assert self._routes is not None
-        query = received_query(scope)
+        method, query, body = matched.method, matched.query, matched.body
         try:
-            binding = self._routes.resolve(method, str(scope["path"]), body)
+            binding = bind(matched)
         except RouteNotServed as not_served:
             return self._refuse_unserved(scope, method, headers, body, not_served)
         except ResourceUnbound as unbound:
             verified = self._core.verify(method, headers, body, query=query)
-            return verified if isinstance(verified, Answer) else self._core.refuse_unbound(verified, unbound)
+            if isinstance(verified, Answer):
+                return verified
+            return self._core.refuse_unbound(verified, unbound, operation=unbound.operation)
         except Exception as error:
             return self._core.fail_unadmitted(method, headers, error)
         if isinstance(binding, PublicBinding):
@@ -265,38 +272,38 @@ class AuthenticatedApplication:
             return self._core.refuse_unserved(verified, not_served)
         return verified
 
-    def _app_routes(self) -> list[BaseRoute]:
-        return served_routes(self._app)
-
     async def _send(self, send: Send, answer: Answer) -> None:
         await self._core.capture(answer)
         await send_response(send, answer.status, answer.headers, answer.body)
 
 
-def _unserved(routes: list[BaseRoute], scope: Scope) -> RouteNotServed | None:
-    """Whether no route serves the request, by the application's own matching.
+def _match(app: Any, scope: Scope, body: bytes) -> MatchedRequest | RouteNotServed:
+    """The request beside the route ``app`` will dispatch it to, by the application's
+    own matching, or that no route serves it.
 
     A path some route serves under other methods is answered 405 naming them.
     """
 
+    # The framework replaces the server's root path with the application's own, where
+    # it has one, as it dispatches; matched without it, a request could be judged by
+    # another route than the one that serves it.
+    if root_path := getattr(app, "root_path", ""):
+        scope = {**scope, "root_path": root_path}
     allowed: set[str] = set()
-    for route in routes:
-        match, _ = route.matches(scope)
+    for route in served_routes(app):
+        match, matched_scope = route.matches(scope)
         if match is Match.FULL:
-            return None
+            return MatchedRequest(
+                method=str(scope["method"]),
+                template=str(getattr(route, "path", scope["path"])),
+                path_params=dict(matched_scope.get("path_params", {})),
+                path=str(scope["path"]),
+                query=received_query(scope),
+                body=body,
+            )
         if match is Match.PARTIAL:
             allowed.update(getattr(route, "methods", None) or ())
     return RouteNotServed(allowed_methods=allowed)
-
-
-def _route_path(routes: list[BaseRoute], scope: Scope) -> str:
-    """The path template of the route serving the request."""
-
-    for route in routes:
-        match, _ = route.matches(scope)
-        if match is Match.FULL:
-            return str(getattr(route, "path", scope["path"]))
-    return str(scope["path"])
 
 
 def _abandon(admitted: object) -> None:

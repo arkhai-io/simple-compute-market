@@ -4,7 +4,10 @@ An authority builds one :class:`AdmissionCore` over its signer, its trust, the
 account issuers it authenticates accounts from (none by default), and a replay
 store bound to its own database (:func:`sqlite_replay_store`, or
 ``market_authenticated_requests.sqlalchemy_support.sqlalchemy_replay_store`` with
-the ``sqlalchemy`` extra), and wraps its application with :func:`install`. In the
+the ``sqlalchemy`` extra). A service whose package ships its specification reads it with
+:func:`load_specification`, names its handlers and conditions to :class:`ServiceRoutes`,
+and wraps its application with :func:`install_service`. Another wraps its application
+with :func:`install`. In the
 middleware form it passes its route table; in the dependency form each route takes
 a :class:`RouteAdmission`, a route serving several operations a
 :class:`ContractAdmission`, and a public operation's route a :class:`PublicAdmission`.
@@ -38,6 +41,7 @@ from market_authenticated_requests.migrations import (
 )
 from market_authenticated_requests.routes import (
     DOCUMENTATION_PATHS,
+    MatchedRequest,
     PublicBinding,
     ResourceUnbound,
     RouteBinding,
@@ -48,7 +52,16 @@ from market_authenticated_requests.routes import (
     fixed_resource,
     path_resource,
 )
+from market_authenticated_requests.service_routes import ServiceRoutes, ServiceRoutesError, install_service
 from market_authenticated_requests.settings import AuthenticatedRequestsSettings
+from market_authenticated_requests.specification import (
+    Access,
+    Operation,
+    Specification,
+    SpecificationError,
+    load_specification,
+    read_specification,
+)
 
 __all__ = [
     "ADMISSION_UNAVAILABLE_DETAIL",
@@ -59,6 +72,7 @@ __all__ = [
     "REPLAY_TABLE_MIGRATION_ID",
     "ROUTE_FAILURE_DETAIL",
     "SQLITE_REPLAY_TABLE_MIGRATION",
+    "Access",
     "Admitted",
     "AdmissionCore",
     "Answer",
@@ -66,6 +80,8 @@ __all__ = [
     "AuthenticatedRequestsSettings",
     "BoundRequest",
     "ContractAdmission",
+    "MatchedRequest",
+    "Operation",
     "PublicAdmission",
     "PublicAdmitted",
     "PublicBinding",
@@ -75,14 +91,21 @@ __all__ = [
     "RouteInventoryError",
     "RouteNotServed",
     "RouteTable",
+    "ServiceRoutes",
+    "ServiceRoutesError",
     "SignedOutcome",
+    "Specification",
+    "SpecificationError",
     "Trust",
     "Unauthenticated",
     "Verified",
     "body_resource",
     "fixed_resource",
     "install",
+    "install_service",
+    "load_specification",
     "path_resource",
+    "read_specification",
     "replay_table_statements",
     "sqlite_replay_store",
     "undeclared_routes",

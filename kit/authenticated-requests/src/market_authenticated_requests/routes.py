@@ -6,8 +6,8 @@ whether its operation has a target. It admits a set of caller roles, and declare
 how an exact retry is resolved, with no default (:class:`market_identity.ExactRetry`).
 A public operation's route binds its operation alone (:class:`PublicBinding`): it
 has no target, admits no role, and reserves nothing. A route that admits through a
-contract table the core consults before the application runs is in the middleware
-form; one that admits inside the application, through its
+contract table, or by the declaration its service's specification gives it, before the
+application runs is in the middleware form; one that admits inside the application, through its
 :class:`~market_authenticated_requests.dependency.RouteAdmission`, or a public
 operation's :class:`~market_authenticated_requests.dependency.PublicAdmission`, is in
 the dependency form.
@@ -16,13 +16,14 @@ the dependency form.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from market_identity import ExactRetry
 
-#: The routes FastAPI adds to serve its OpenAPI document.
+#: Where an application documents its API: the pages FastAPI adds, and the document
+#: they show, which FastAPI or the service's own route answers.
 DOCUMENTATION_PATHS = ("/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc")
 
 
@@ -82,11 +83,38 @@ class RouteNotServed(Exception):
 
 
 class ResourceUnbound(Exception):
-    """The route the request reached derives its resource from a body that holds none."""
+    """The route the request reached derives its resource from values the request lacks.
 
-    def __init__(self, detail: str) -> None:
+    ``operation`` is the route's, where the route binding the request knows it.
+    """
+
+    def __init__(self, detail: str, *, operation: str | None = None) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.operation = operation
+
+
+@dataclass(frozen=True)
+class MatchedRequest:
+    """A request beside the route the application matched it to.
+
+    ``template`` is that route's path template and ``path_params`` the decoded values
+    the match gave its parameters, whatever root path the request arrived under.
+    ``path`` is the path as it arrived, root path included; ``query`` is the raw query
+    suffix, ``?`` and the query as received or empty; ``body`` is the exact body.
+    """
+
+    method: str
+    template: str
+    path_params: Mapping[str, str]
+    path: str
+    query: str
+    body: bytes
+
+
+BindRequest = Callable[[MatchedRequest], RouteBinding | PublicBinding]
+"""How an application admitted before it runs binds a matched request. Raises
+:class:`RouteNotServed` or :class:`ResourceUnbound`."""
 
 
 class RouteTable(Protocol):

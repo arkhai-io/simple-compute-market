@@ -341,7 +341,7 @@ class AdmissionCore:
     def refuse_unbound(
         self, verified: Verified, unbound: ResourceUnbound, *, operation: str | None = None
     ) -> Answer:
-        """A request whose route found no resource in its body: a signed 400, bound
+        """A request whose route could derive no resource from it: a signed 400, bound
         over the route's ``operation`` where it is known."""
 
         binding = verified.request.binding

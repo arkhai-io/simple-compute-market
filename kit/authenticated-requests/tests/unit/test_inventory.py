@@ -139,7 +139,7 @@ def test_a_caller_leaving_before_its_body_is_whole_is_answered_nothing() -> None
     async def application(scope: Any, receive: Any, send: Any) -> None:
         reached.append(scope["path"])
 
-    wrapped = AuthenticatedApplication(application, core(), routes=None, unauthenticated=Unauthenticated.of())
+    wrapped = AuthenticatedApplication(application, core(), bind=None, unauthenticated=lambda method, template: False)
     messages = [{"type": "http.request", "body": b"{", "more_body": True}, {"type": "http.disconnect"}]
 
     async def receive() -> dict[str, Any]:

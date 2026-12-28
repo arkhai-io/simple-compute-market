@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-kit-identity"
-version = "0.9.0"
+version = "0.10.0"
 license = "MIT"
 description = "Canonical marketplace identities and authenticated envelopes"
 requires-python = ">=3.10,<3.14"

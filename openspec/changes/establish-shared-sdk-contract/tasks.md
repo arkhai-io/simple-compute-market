@@ -572,7 +572,7 @@ Files:
   `application.py` and `routes.py`;
 - tests beside those of both kits, and a small synthetic specification for them.
 
-- [ ] 5.1 Derive a signed resource from its template with one function in `kit/identity`
+- [x] 5.1 Derive a signed resource from its template with one function in `kit/identity`
   (D11): the three runtime expressions, `percent_encode`, and the rules for body, path and
   query values and for the finished resource. A refusal names the field. Record the rules
   as `signed_resources.json`, one case for each boundary: a missing member, `null`, `""`, a
@@ -582,7 +582,13 @@ Files:
   and 1,025 characters. The file ships in the package, since other packages' tests and
   another language's client replay it. Verify: unit tests replay every case, and hold the
   function to `quote(value, safe="")` over the characters pool names may hold.
-- [ ] 5.2 Read a specification (D9, D11, D22): `x-scm-service`, with its version, profiles
+  Done: `resource_templates.py` and `signed_resources.json`, read through
+  `market_identity.fixtures.resources`. Unit: every example, percent-encoding against
+  the rule and `quote(value, safe="")` over the printable ASCII characters and three outside
+  it, the words of each refusal, and malformed templates. Beyond the plan's boundaries the examples
+  settle that a body pointer is RFC 6901's, a list's index included, that a query's `+` is a
+  space, and that half a surrogate pair is refused.
+- [x] 5.2 Read a specification (D9, D11, D22): `x-scm-service`, with its version, profiles
   and conditions; each `x-scm-operation`; each operation's security; each path. Refuse,
   naming the operation and the field, a missing, unknown or contradictory declaration, an
   unknown extension version, an undeclared condition, a condition no operation names, a
@@ -590,14 +596,24 @@ Files:
   parameter, and a trailing slash. The reader is ordinary JSON reading, with no generator
   and no OpenAPI library. Verify: a unit test for each refusal, over altered copies of the
   synthetic specification.
-- [ ] 5.3 Build a service's routes from the specification, its `HANDLERS` and its
+  Done: `specification.py`. Unit: one case per refusal, each altering a copy of the
+  synthetic specification, and what is read of each access. The reader also refuses a
+  template reading a path, query or body value the operation does not take, an
+  `operationId` given twice, and a key no security scheme declares. It takes from the
+  specification the status a handler's return is answered with, the lowest success declared.
+- [x] 5.3 Build a service's routes from the specification, its `HANDLERS` and its
   `conditions` (D9, D22). Refuse startup, naming the operation, the condition or both paths,
   for each mismatch the requirement lists. A handler is required whether or not its
   operation's condition holds, and two contributions naming a handler for one operation are
   refused. A literal segment decides before a parameter. An operation whose condition does
   not hold is in neither the routes nor the table. Verify: a unit test for each refusal, and
   for `/listings/search` beside `/listings/{listing_id}` declared in either order.
-- [ ] 5.4 Admit by the route the application matched (D9): one match decides the route and
+  Done: `ServiceRoutes` in `service_routes.py`. Unit: each refusal, conditions, both
+  declaration orders of overlapping paths, and two refusals the requirement does not list:
+  an application route the specification does not declare, and a conditional path whose
+  requests a less literal one would answer while the condition does not hold, which the
+  requirement's own answer to such a request rules out.
+- [x] 5.4 Admit by the route the application matched (D9): one match decides the route and
   its declaration, under a root path too, and unsigned routes are named by method and path.
   Public operations, answers to unserved requests and the 400 naming a body field stay as
   `marketplace-identity` requires. Let a service state that its admission is not installed,
@@ -610,17 +626,66 @@ Files:
     own where the request states no identity;
   - an exact retry, a recorded answer and an account certificate behave as in the per-route
     form.
-- [ ] 5.5 Answer `/openapi.json` with the whole packaged document, adding `servers` from the
+  Done: `install_service`, whose `admission` is an admission core or `None`, stated
+  outright. Library integration over the shelf service of
+  `market_authenticated_requests.fixtures` and a real SQLite replay store, in
+  `tests/integration/test_specified_service.py`: the four listed, with the root path given by
+  the server, by the application behind a gateway that strips it, and behind one that does
+  not. The retries and the certificate run under the server's root path alone, with the
+  tests' own assertions: a recorded retry answers the first bytes with one dispatch, a re-run
+  one runs again, and of the certificate's failed checks the signature's alone is tried. The
+  rest, and a retry whose certificate changed, are the core's, whichever form binds the
+  request, and `test_account_authentication.py` holds them in both older forms.
+  The unsigned `POST` states no identity, so its refusal is the unsigned 400
+  `unsupported_protocol` the core gives such a request. The wrapper now judges whether a
+  route serves a request by the application's own root path where it states one, as the
+  framework dispatches; that reaches services in their old forms too, and
+  `test_admission.py` holds it for the per-route form.
+- [x] 5.5 Answer `/openapi.json` with the whole packaged document, adding `servers` from the
   request's root path alone (D24). The documentation pages stay, outside the operations.
   Verify: library integration tests with and without a root path, under the FastAPI versions
   the services lock, find the prefix named once and nothing else changed.
-- [ ] 5.6 Verification. Unit and library integration:
+  Done: the kit's own route answers `/openapi.json` in place of the framework's. Library
+  integration, with admission and without: with no root path and under one given each of the
+  three ways. The kit's integration suite and its route tests, 378 tests, were run once more
+  under each pair of FastAPI and Starlette the six services lock (0.115.14 with 0.46.2,
+  0.123.5 with 0.50.0, 0.136.3 with 1.3.0, 0.139.2 with 1.3.1) and passed. No target keeps
+  that run: a list of releases would be a copy of the services' locks, and `make test` must
+  run from its own lock offline.
+- [x] 5.6 Verification. Unit and library integration:
   - `make -C kit test-identity` and `make -C kit test-authenticated-requests` pass;
   - the suites of every service still in its old form pass unchanged, through
     `change-workflow run pre-commit establish-shared-sdk-contract`.
 
+  Done: unit and library integration, `make -C kit test-identity` 790 passed and
+  `make -C kit test-authenticated-requests` 467 passed; `change-workflow run pre-commit`
+  passed, with `make test` running every service's suite in its old form. Outside the plan,
+  30 packages took a patch version and moved their exact pins of `kit/identity`, and every
+  lock naming either kit was rewritten.
+
   End-to-end: none exercises the reader until a service uses it, and none is owed. Every
   lane still exercises the forms this section leaves in place.
+
+Handoff:
+
+- A service converts by `ServiceRoutes(load_specification("<package>"), HANDLERS, ...,
+  conditions=...)` and `install_service(app, routes, admission=core)`. Its handlers read the
+  admitted request from `request.state.authenticated_request`, as the middleware form leaves
+  it. A route on the application that the specification does not declare refuses startup.
+- Each converted service's suite should ask for `/openapi.json` with and without a root path:
+  that is what keeps 5.5 true under the framework release the service locks.
+- `mount` turns off the framework's redirect to a path without its trailing slash.
+- An operation whose condition does not hold would leave its path to a less literal template
+  that also matches it, so startup refuses a specification declaring such a pair unless one
+  condition governs both.
+- `kit/identity` is pinned exactly by 25 packages, so its bump moved those pins and, once
+  each, the patch versions of 30 packages. A later section that changes one of them raises
+  that version only where it needs a larger step.
+- The shelf service in `market_authenticated_requests.fixtures` is the test service 7.5
+  reuses. Its specification declares every access, a resource from the path, the query and
+  the body, both retry rules, two conditions, a nullable field, and a key that may be off.
+- Reproducing the root-path defect in today's table form was left to the design's record: a
+  test of it would hold a form that goes in section 10i.
 
 ## 6. Generated classes and clients from the build
 

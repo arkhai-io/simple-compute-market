@@ -71,7 +71,12 @@ def install(
     missing = undeclared_routes(app, routes=routes, unauthenticated=marks)
     if missing:
         raise RouteInventoryError(missing)
-    return AuthenticatedApplication(app, core, routes=routes, unauthenticated=marks)
+    return AuthenticatedApplication(
+        app,
+        core,
+        bind=None if routes is None else lambda request: routes.resolve(request.method, request.path, request.body),
+        unauthenticated=lambda method, template: marks.marks(template),
+    )
 
 
 def _routes(app: Any) -> Iterator[tuple[str, Any]]:

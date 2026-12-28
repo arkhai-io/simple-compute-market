@@ -600,3 +600,20 @@ def test_a_trust_rule_admits_a_principal_no_configured_set_lists(
 
     world.run(scenario)
     assert world.toy.items() == {"a": 4}
+
+
+def test_a_route_admitting_for_itself_is_found_under_the_applications_root_path(
+    tmp_path: Path, caller_signer: Signer
+) -> None:
+    # The framework dispatches by the application's root path, so the wrapper judges
+    # whether a route serves the request by it too.
+    world = make_world(tmp_path, "dependency", caller_signer)
+    world.app.wrapped.root_path = "/x"
+
+    async def scenario(caller: Caller) -> None:
+        response = await caller.send("POST", "/x/items/a/set", operation="item_set", resource="a", body={"value": 1})
+
+        assert response.status_code == 200
+        assert caller.verified(response, method="POST", operation="item_set", resource="a")
+
+    world.run(scenario)
