@@ -4,8 +4,8 @@ The development stacks take their configuration from committed overlays,
 registry and site profiles, and secret overlays, and several of those restate a
 value whose source is another file: a registry's, site's or storefront's pinned
 identity, the key file its stack mounts that signs as it; a storefront's payments key, the payments double's
-fixtures; the lanes' recommended dispute authority and each compute lane
-storefront's credential toward it, the mediation double's fixture; the VM lane
+fixtures; the lanes' recommended dispute authority, its rule system included, and
+each compute lane storefront's credential toward it, the mediation double's fixture; the VM lane
 registries' account issuer, the account double's fixture; a CA bundle path, where its overlay binds
 the lane CA. Each test here fails naming both sides when one drifts. Every value
 involved is a public development value, never for a public network.
@@ -26,9 +26,9 @@ from compose_stacks import REPO_ROOT, mounts, render
 DOUBLE_FIXTURES = REPO_ROOT / "tools/payments-lane-double/fixtures"
 MEDIATION_AUTHORITY = REPO_ROOT / "tools/mediation-lane-double/fixtures/authority.toml"
 ACCOUNT_DOUBLE_FIXTURE = REPO_ROOT / "tools/account-lane-double/fixtures/service.toml"
-# The mediation double's fixture keys a registry recommends: the authority's
-# identity, params and advertisement. The rest are the double's own seeds and
-# tokens.
+# The mediation double's fixture keys a registry recommends as they stand: the
+# authority's identity, params and advertisement. A registry also names one of its
+# rule systems; the rest are the double's own description, seeds and tokens.
 RECOMMENDED_KEYS = ("interface", "origin", "account", "record_key", "params", "advertisement")
 # The keys binding a dispute credential to its authority's identity.
 IDENTITY_KEYS = ("interface", "origin", "account", "record_key")
@@ -163,8 +163,12 @@ def test_the_lane_profile_recommends_the_mediation_double() -> None:
     assert set(recommended) == {"REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES",
                                 "TIME_SOURCE"}
     assert recommended["TIME_SOURCE"] == "injected"
+    # The one rule system the double holds beside its default: a recommendation
+    # naming the default would say no more than one naming none.
+    (named,) = {entry["id"] for entry in authority["rule_systems"]} - {
+        authority["default_rule_system"]}
     assert json.loads(recommended["REGISTRY_DESCRIPTOR_RECOMMENDED_DISPUTE_AUTHORITIES"]) == [
-        {key: authority[key] for key in RECOMMENDED_KEYS}
+        {key: authority[key] for key in RECOMMENDED_KEYS} | {"rule_system": named}
     ]
 
 

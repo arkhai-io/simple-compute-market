@@ -753,12 +753,14 @@ def _fixture(name: str) -> dict:
 
 
 def _recommended_mediation_double() -> dict:
-    """The mediation double's identity, params and advertisement, as a registry
-    recommends it, from its committed fixture."""
+    """The mediation double as a registry recommends it, from its committed fixture:
+    its identity, params and advertisement, and the one rule system it holds beside
+    its default."""
     with MEDIATION_AUTHORITY.open("rb") as handle:
         authority = tomllib.load(handle)
+    (named,) = {entry["id"] for entry in authority["rule_systems"]} - {authority["default_rule_system"]}
     return {key: authority[key] for key in
-            ("interface", "origin", "account", "record_key", "params", "advertisement")}
+            ("interface", "origin", "account", "record_key", "params", "advertisement")} | {"rule_system": named}
 
 
 def _lane_runner_payments() -> dict:

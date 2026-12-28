@@ -12,6 +12,13 @@ origin = "https://mediation-double:8443"
 account = "00000000-0000-4000-8000-0000000000d1"
 params = {}
 
+# Where the authority's public description says to reach it: a name reserved for
+# documentation, which receives no mail.
+contact = "mailto:mediation-double@example.test"
+
+# The rule system a case takes when its Agreement names none.
+default_rule_system = "default"
+
 # The seed the double signs its record with, and the record key it yields, which
 # lanes pin as the authority's record key. The double refuses to start if they
 # disagree.
@@ -31,6 +38,39 @@ control_token = "mediation-lane-double-control-public-development-token"
 [advertisement]
 mechanisms = ["arkhai.payments.v1"]
 minimum_dispute_window_seconds = 0
+
+# The rule systems the authority's description lists. The chains describe and rule
+# nothing: a scenario programs every ruling. The default's chain is empty, which
+# leaves every case to a person.
+[[rule_systems]]
+id = "default"
+accepted_dispute_types = ["delivery_end", "effects"]
+chain = []
+
+# The rule system every lane's registry recommends: the mechanical rules, with
+# revisions, then the adjudicator that rules a contested case for its payer.
+[[rule_systems]]
+id = "mechanical-and-contested"
+accepted_dispute_types = ["delivery_end", "effects"]
+
+[[rule_systems.chain]]
+id = "mechanical"
+
+[rule_systems.chain.rules.delivery_end]
+endorsement = "payee"
+first_claim = "mechanical"
+premature_stop_penalty = "once_per_agreement"
+
+[rule_systems.chain.rules.delivery_end.revisions]
+cause = "payee"
+ended_at = "no_later_than_latest_earlier_claim"
+ruled_after = "earlier_cases_closed_or_applied"
+
+# The adjudicator's public key; the double holds no key of the adjudicator's and
+# signs nothing as it.
+[[rule_systems.chain]]
+id = "contested-payer-end"
+key = "ed25519:rNsOKXQ_DMuGhtChBMuW4Fq-_sFTh2XnWVhp99yMSao"
 
 # The parties who may call the double, by their payments accounts: the payer every
 # lane's buyer acts as, and the payee every lane's storefront acts as.

@@ -353,7 +353,7 @@ class MediationDouble:
                                    if self._cases[ref].transaction == transaction])
 
     def decide(self, case_ref: str, ruling: Ruling) -> CaseView:
-        """Rule an open case as its operator, or continue that ruling's application."""
+        """Rule an open case as ``ruling`` states, or continue that ruling's application."""
 
         check_ruling(ruling)
         with self._lock:
@@ -507,7 +507,7 @@ class MediationDouble:
                         "state": "prepared"} for number, effect in enumerate(ruling.effects, 1))
         case.ruling, case.outcome, case.state = ruling, outcome, "applying"
         case.rule_id = rule.rule_id if rule is not None else None
-        self._record(case, self.authority.account, "ruled", basis=ruling.basis,
+        self._record(case, self.authority.account, "ruled", **_ruler(ruling),
                      outcome=deepcopy(outcome))
         if held:
             self.rules.set_waiting(case.rule_id, case.case_ref, True)
@@ -561,7 +561,7 @@ class MediationDouble:
             # A later ruled entry attests the effects applied, when the ruling's
             # entry left any prepared; the case stays open.
             if prepared:
-                self._record(case, self.authority.account, "ruled", basis=case.ruling.basis,
+                self._record(case, self.authority.account, "ruled", **_ruler(case.ruling),
                              outcome=deepcopy(case.outcome))
             case.state = "open"
         self.rules.set_waiting(case.rule_id, case.case_ref, False)
@@ -862,6 +862,14 @@ def _payload(body: bytes, definition: str) -> dict[str, Any]:
         raise ApiRefusal(400, "invalid_request") from None
     assert isinstance(payload, dict)
     return payload
+
+
+def _ruler(ruling: Ruling) -> dict[str, Any]:
+    """Who ruled, as a ruled entry states it: the basis, and an adjudicator's identity."""
+
+    if ruling.adjudicator is None:
+        return {"basis": ruling.basis}
+    return {"basis": ruling.basis, "adjudicator": deepcopy(ruling.adjudicator)}
 
 
 def _failure(code: str, message: str) -> dict[str, Any]:

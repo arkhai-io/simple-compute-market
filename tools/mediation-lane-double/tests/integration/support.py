@@ -46,6 +46,10 @@ PAYMENTS_SIGNER = Ed25519Signer(bytes([7]) * 32)
 STRANGER = ("00000000-0000-4000-8000-0000000000e1", "mediation-double-suite-stranger-token")
 AGREEMENT = {"listing": "mediation-double-suite", "price": "1000"}
 HOUR = 3_600
+#: The adjudicator of the fixture's rule systems, as a ruling states it.
+ADJUDICATOR = next({"id": link["id"], "key": link["key"]}
+                   for entry in committed_authority()["rule_systems"]
+                   for link in entry["chain"] if "key" in link)
 #: The price of each hour of the suite's rate part, and its end, six hours in.
 RATE_PRICE = "100"
 RATE_END = T0 + 6 * HOUR
@@ -55,6 +59,8 @@ _Result = TypeVar("_Result")
 
 def suite_authority() -> AuthorityFixture:
     document = committed_authority()
+    # The origin the suite's client pins, which the description states too.
+    document["origin"] = ORIGIN
     document["accounts"]["stranger"] = {"account": STRANGER[0], "token": STRANGER[1]}
     return parse_authority(document)
 

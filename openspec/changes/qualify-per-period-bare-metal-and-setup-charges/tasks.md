@@ -1593,12 +1593,20 @@ Touches `tools/mediation-lane-double` (`app.py`, `service.py`, `authority.py`, `
 `fixtures/authority.toml`, `README.md`), `tools/lane-double-controls` (`models.py`),
 `dev-env/registry/config-payments-lane.env` and `helm/local-values.yaml`.
 
-- [ ] 8g.1 Let a programmed ruling state basis `adjudicator` with the adjudicator's id and
+- [x] 8g.1 Let a programmed ruling state basis `adjudicator` with the adjudicator's id and
   key, recorded on the ruled entry; refuse at install one lacking either, and one of another
   basis stating them (D23). Verify, unit: `tools/lane-double-controls/tests/unit/test_models.py`;
   application integration through the typed controls and the mediation client:
   `tools/mediation-lane-double/tests/integration/test_rulings.py` and `test_controls.py`.
-- [ ] 8g.2 State the double's rule systems and default in `fixtures/authority.toml` and serve
+  Done: `Ruling.adjudicator`, the contract's `AdjudicatorIdentity`, stated with basis
+  `adjudicator` and with no other. The double puts it on both ruled entries a ruling can write, the
+  one recording it and the one attesting its effects where the case stays open; the contract's
+  closed entry states the basis alone. The refusal is the model's, so the typed client cannot send
+  such a rule either: `test_controls.py` posts it as raw JSON and finds `422` and nothing
+  installed. Unit, `test_models.py`: every mismatch and malformed identity, 10 cases failing at this section's starting commit.
+  Application integration: a rule's ruling and a decision's, each read back through the mediation
+  client, which verifies every entry.
+- [x] 8g.2 State the double's rule systems and default in `fixtures/authority.toml` and serve
   the public description at its root from its configuration: a default whose chain is empty,
   as the packaged one's is, and a named one whose chain holds the mechanical rules with
   revisions, then `contested-payer-end`, taking `delivery_end` and `effects` (D23). The
@@ -1606,13 +1614,29 @@ Touches `tools/mediation-lane-double` (`app.py`, `service.py`, `authority.py`, `
   and rule nothing. Verify, application integration: the kit's client describing the double,
   the vendored schema admitting it; `check_mediation_access` passing against it for the named
   rule system and failing at `rule_system` for one it does not hold.
-- [ ] 8g.3 Name that rule system in the recommendation every lane's registries and the local
+  Done: the named rule system is `mechanical-and-contested`. The fixture states what an authority
+  chooses — contact, default, rule systems, advertisement — and `authority.py` writes the fields
+  for which the contract admits one value, holding the whole to the published `Description` at
+  start and refusing a default the fixture does not list, which the schema cannot say.
+  `settings.py` needed no change. Application integration, the new
+  `tests/integration/test_description.py`: the kit's client, any caller or none, and the access
+  check's two outcomes; unit, `tests/unit/test_fixtures.py`, the two refusals. The suite's
+  authority takes the suite's loopback origin, since a client refuses a description of another
+  authority than it pins.
+- [x] 8g.3 Name that rule system in the recommendation every lane's registries and the local
   Helm release's registry serve (D23). Verify, static configuration: the recommendation held
   equal to the fixture, the name among its rule systems, by
   `tools/mediation-lane-double/tests/unit/test_lane_profile.py`,
   `scripts/tests/test_committed_stack_values.py` and
   `scripts/tests/test_change_build_and_helm_targets.py`.
-- [ ] 8g.4 Verify the section: `make test-lane-double-controls` and `make
+  Done. Static configuration: `test_committed_stack_values.py` holds the lanes' registry profile
+  equal to the fixture, naming the one rule system it holds beside its default;
+  `test_change_build_and_helm_targets.py` holds the Helm values equal to that profile; and
+  `test_lane_profile.py` holds the named rule system to a chain of the mechanical rules with
+  revisions, then `contested-payer-end`, over both dispute types. Beyond the plan,
+  `helm/tests/test_release_topology.py` already held the rendered release's recommendation to the
+  fixture, and now expects the rule system in it.
+- [x] 8g.4 Verify the section: `make test-lane-double-controls` and `make
   test-mediation-lane-double` (unit and application integration), `make
   test-deployment-packaging`, and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing.
@@ -1621,6 +1645,23 @@ Touches `tools/mediation-lane-double` (`app.py`, `service.py`, `authority.py`, `
   scenarios, `e2e_vm_payment_deal`, `e2e_bare_metal_payment_deal` and
   `e2e_credits_payment_deal`; the Helm release's mediation-check pod reads the double's
   description.
+  Done, within the pre-commit run, whose three hooks each passed: controls 190; mediation double
+  129, unit and application integration; `make test-deployment-packaging`, the scripts' tests
+  1,928 and the chart's 203 with its lint and render assertions. Tests against this section's
+  starting commit fail as they should: `test_models.py` 10, `test_fixtures.py` 2,
+  `test_change_build_and_helm_targets.py` 1. The end-to-end line stands as planned; no lane has
+  run on it here.
+  Fresh-context check: no functional defect and no departure from D23. Taken: the consumers'
+  lower bounds raised to the versions they use, notes and docstrings that claimed more than their
+  tests, wording that called every programmed decision an operator's, and duplicated refusal
+  cases cut. Declined: moving
+  `test_the_local_release_recommends_the_mediation_double_as_every_lane_does` out of the file the
+  plan names.
+  Handoff: `lane-double-controls` and `mediation-lane-double` are 0.4.0. A lane's Agreement names
+  `mechanical-and-contested`; a rule that rules as its second adjudicator states
+  `adjudicator = {id, key}`, read from the double's description at `GET /` rather than copied.
+  A version-bumped internal package needs its wheel built (`make dist-<package>`) before a
+  consumer's suite resolves it.
 
 ## 8h. Who ruled, and the stop's snapshot, in the shared assertions and lane rows
 
