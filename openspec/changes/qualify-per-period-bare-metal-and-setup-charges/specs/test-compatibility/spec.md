@@ -270,3 +270,39 @@ Every lane MUST run a mediation double, recommended by the lane's registries wit
 
 - **WHEN** a lane's buyer takes a hosted option from a storefront relying on its registry's recommendation
 - **THEN** the listing's option and the Agreement name the rule system the lane's registries recommend
+
+### Requirement: A dispute on a running rate deal is qualified in both compute lanes
+
+Each compute lane MUST run, each on its own rate deal under the lane's `[charged, returned]`
+declaration and labelled lane-double evidence, a seller's `delivery_end` filing ruled as
+the dispute authority documents a mechanical ruling — a `stop` with `returned`, whose
+reversal of the earnings since the end follows it, and a penalty, with no reverse of its
+own — and a buyer's filing the storefront contests, ruled with basis `adjudicator` as the
+rule system's `contested-payer-end` adjudicator rules it, with a `stop` with `returned`
+and a reverse. Each MUST show
+the storefront recording the authority's stop as an end classified `ruling` with no
+filing, the payer's returns, the teardown, and, once the case closes, the seller's list
+reading the deal `ended` with no open extension.
+
+#### Scenario: A seller's filing on a rate deal is ruled
+
+- **WHEN** the storefront's administrator ends a running on-demand deal and the double's
+  rule rules the payee's filing with a stop and a penalty
+- **THEN** the storefront records the authority's stop classified `ruling` with no
+  further filing, the payer is returned the unstarted remainder and the reversed and
+  penalised earnings, and after the case closes the seller's list reads the deal `ended`
+
+#### Scenario: A buyer's contested case on a rate deal is ruled
+
+- **WHEN** the buyer files on a rate deal, the storefront contests, and the
+  `contested-payer-end` adjudicator's programmed ruling gives a stop with `returned` and a
+  reverse
+- **THEN** the storefront records the ruled end, the payer is returned what the ruling
+  reverses, and after the case closes the seller's list reads the deal `ended`
+
+#### Scenario: The bare-metal lane rules both
+
+- **WHEN** the bare-metal lane runs the seller's filing and the buyer's contested case on
+  whole-host rate deals
+- **THEN** each shows what the VM lane's shows, through the bare-metal storefront's
+  administrator end, the bare-metal buyer's commands and its teardown

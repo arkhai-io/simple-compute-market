@@ -513,7 +513,7 @@ requires-dist = [
     { name = "isort", marker = "extra == 'dev'", specifier = ">=5.13" },
     { name = "joserfc", specifier = ">=1.7" },
     { name = "jsonschema", specifier = ">=4.21" },
-    { name = "lane-double-controls", specifier = ">=0.3.0" },
+    { name = "lane-double-controls", specifier = ">=0.4.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pytest", specifier = ">=8.0" },

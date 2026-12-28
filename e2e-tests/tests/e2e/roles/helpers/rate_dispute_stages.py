@@ -49,10 +49,11 @@ earnings are held (``RateDispute07``), and a case is filed and ruled:
   (``PenaltyCap10``);
 - **the buyer's contested case** — the buyer files through the mediation kit's
   dispute adapter in the harness (``ContestedCase08``), a servicing step answers
-  the case as respondent, which contests it (``ContestedCase09``), an operator
-  decision rules a ``stop`` returning its period and a ``reverse`` of the held
-  first period, closing the case (``ContestedCase10``), and a servicing step
-  records the ruled end with no filing (``ContestedCase11``).
+  the case as respondent, which contests it (``ContestedCase09``), the
+  ``contested-payer-end`` adjudicator's ruling, programmed, gives a delivery
+  end, a ``stop`` returning its period and a ``reverse`` of the held first
+  period, closing the case (``ContestedCase10``), and a servicing step records
+  the ruled end with no filing (``ContestedCase11``).
 - **a lost filing answer** — a rule drops the mediation double's answer to the
   storefront's filing once the double has committed it, so the
   administrator's end leaves the filing's outcome unknown and the seller's
@@ -60,7 +61,7 @@ earnings are held (``RateDispute07``), and a case is filed and ruled:
   with the rule removed, a servicing step dispatches the filing again and the
   dispute adapter, reading the authority's record, adopts the case the double
   committed for the same claim, sending no filing
-  (``LostAnswer10``). An operator decision then rules the case
+  (``LostAnswer10``). A programmed decision then rules the case
   as the seller's filing is ruled, at the delivery end (``LostAnswer11``), and
   ``SellerFiling11`` follows;
 - **a held ruling's resend** — the seller's filing and its gated ruling as
@@ -170,14 +171,16 @@ and into the first period (``Watchdog01``, ``Watchdog02``). The deal's access
 then stops answering: the watchdog's probes fail twice, a minute apart, and it
 keeps its observation and sends its one payer stop and hint, which the held
 storefront records as the payer's end (``ContestedEvidence08``). The buyer
-files at its first failed probe carrying that observation
-(``ContestedEvidence09``), and a servicing step contests the claim, whose end
-is earlier than the payer's end the storefront recorded and later than its
-record of the deal available (``ContestedEvidence10``); the case's record holds the buyer's
+files at its first failed probe carrying that observation and the payments
+double's signed snapshot of its stop (``ContestedEvidence09``), and a servicing
+step contests the claim, whose end is earlier than the payer's end the
+storefront recorded and later than its record of the deal available
+(``ContestedEvidence10``); the case's record holds the buyer's
 ``buyer_observation`` and the storefront's ``seller_assertion``
-(``ContestedEvidence11``). An operator decision rules a delivery end at the
-first failed probe and a ``reverse`` of the period the stop charged
-(``ContestedEvidence12``), and a servicing step records that earlier end,
+(``ContestedEvidence11``). The ``contested-payer-end`` adjudicator's ruling,
+programmed, gives a delivery end at the first failed probe and a ``reverse`` of
+the period the stop charged (``ContestedEvidence12``), and a servicing step
+records that earlier end,
 classified ``ruling``, with no filing (``ContestedEvidence13``); the canonical
 teardown and ``RateDispute12`` and ``RateDispute13`` follow.
 
@@ -194,15 +197,15 @@ and are a blocked skip anywhere else. Each row is lane-double evidence. The
 inputs a row gives the dispute authority through this repository's own client
 code — the administrator's end and the storefront's filing
 (``end_delivery_as_a_failure``, held to its filing by ``filed_as_payee``), the
-buyer's filing and the evidence it carries (``file_the_buyers_claim``), the
-storefront's contest (``contest_as_respondent``), the site's end the storefront
-has not heard of and the storefront's revision filed for it
-(``terminate_the_lease_unheard``, ``file_the_revision``) — are functions apart
-from the stages, which the live verification modules give a hosted authority
-the same way (``live_stages.py``); so is the buyer's surrender
-through its own command (``surrender_by_the_buyers_end``). These stages are not named
-``Test*``: a module collects each by subclassing it with an empty body, in its
-run order.
+buyer's filing (``file_the_buyers_claim``) and the evidence it carries
+(``observation_and_stop_evidence``), the storefront's contest
+(``contest_as_respondent``), the site's end the storefront has not heard of and
+the storefront's revision filed for it (``terminate_the_lease_unheard``,
+``file_the_revision``) — are functions apart from the stages, which the live
+verification modules give a hosted authority the same way (``live_stages.py``);
+so is the buyer's surrender through its own command
+(``surrender_by_the_buyers_end``). These stages are not named ``Test*``: a
+module collects each by subclassing it with an empty body, in its run order.
 """
 
 from __future__ import annotations
@@ -210,7 +213,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -233,10 +236,15 @@ from tests.e2e.roles.helpers.domain_deal import assert_market_run_succeeded, req
 from tests.e2e.roles.helpers.lane_doubles import LaneDoubleRules
 from tests.e2e.roles.helpers.lane_time import LaneTime
 from tests.e2e.roles.helpers.mediation import (
+    CONTESTED_PAYER_END,
     MediationTarget,
+    adjudicator_of,
+    agreement_rule_system,
     file_as_buyer,
-    market_evidence,
+    kept_evidence,
     read_record,
+    signed_snapshot_json,
+    snapshot_evidence,
 )
 from tests.e2e.roles.helpers.payments import payment_setting
 from tests.e2e.roles.helpers.producer_assertions import (
@@ -267,6 +275,7 @@ from tests.e2e.roles.helpers.recurring_purchase_stages import (
     reach_lane_instant,
     seller_deal,
     transaction_snapshot,
+    verified_snapshot,
 )
 
 log = logging.getLogger(__name__)
@@ -325,6 +334,9 @@ class RateDisputeState(RateServicingState):
     _ruling_installed: bool = False
     #: The evidence item the buyer's watchdog kept when it stopped, as JSON.
     buyer_observation: Optional[dict[str, Any]] = None
+    #: The payments service's signed snapshot of the buyer's stop, as the buyer
+    #: filed it: the signed object as JSON, its proof included.
+    stop_snapshot: Optional[dict[str, Any]] = None
     #: The instant the site terminated the deal's lease, unheard by the
     #: storefront, which a revision claims as the delivery end.
     site_ended_at: Optional[int] = None
@@ -409,21 +421,61 @@ def filed_as_payee(ended: dict[str, Any]) -> tuple[int, str]:
 
 def file_the_buyers_claim(mediation_target: MediationTarget, buyer_evidence: Path,
                           deal_state: RateDisputeState,
-                          items: Sequence[EvidenceItem] = ()) -> str:
+                          items: Sequence[Mapping[str, Any]] = ()) -> str:
     """The buyer files ``delivery_end`` at ``delivery_end_at`` through the
     mediation kit's dispute adapter, as its lifecycle would, carrying
-    ``items``, evidence it kept, as the Agreement's buyer produced them; the
-    authority accepts the filing and holds the one part by an extension. The
-    case it filed."""
-    buyer = deal_state.agreement["buyer"]
+    ``items``, evidence each in its contract envelope; the authority accepts
+    the filing and holds the one part by an extension. The case it filed."""
     outcome = file_as_buyer(mediation_target, negotiation_id=deal_state.negotiation_id,
                             transaction=deal_state.settlement_id,
                             agreement=deal_state.agreement, store=buyer_evidence,
-                            ended_at=deal_state.delivery_end_at,
-                            items=[market_evidence(item, buyer) for item in items])
+                            ended_at=deal_state.delivery_end_at, items=items)
     assert outcome.status == "accepted" and outcome.filing is not None, outcome
     assert [(part.part, part.status) for part in outcome.filing.parts] == [("0", "held")], outcome
     return str(outcome.filing.case_ref)
+
+
+def observation_and_stop_evidence(
+    payments_config: Any, deal_state: RateDisputeState,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """What the buyer files beside its claim over its own watchdog's stop, each
+    in its contract envelope: the observation the watchdog kept, and the
+    payments service's signed snapshot of the transaction, read now as the
+    payer reads it and verified (``verified_snapshot``), which holds that stop.
+    Also that signed snapshot as JSON, which the case's record is held to."""
+    signed = verified_snapshot(payments_config, deal_state)
+    stop_snapshot = signed_snapshot_json(signed)
+    kinds = [entry["event"]["kind"] for entry in stop_snapshot["snapshot"]["events"]]
+    assert "stop" in kinds, stop_snapshot
+    observation = EvidenceItem.model_validate(deal_state.buyer_observation)
+    return [kept_evidence(observation, deal_state.agreement["buyer"]),
+            snapshot_evidence(signed)], stop_snapshot
+
+
+def contested_payer_end_ruling(adjudicator: Mapping[str, str], *, claimed_end: int,
+                               reverse_amount: int, stops: bool) -> Ruling:
+    """The ruling the ``contested-payer-end`` adjudicator gives a payer's
+    contested case, as its dispute authority documents it, for the double to
+    record and apply: a delivery end at the claimed end; with ``stops``, on a
+    part still running, a ``stop`` at that end returning its period; then a
+    ``reverse`` of what the part holds after them, which the scenario states as
+    ``reverse_amount``. A part its payer stopped takes no ``stop``."""
+    stop = {"kind": "stop", "part": 0, "at": claimed_end, "partialPeriod": "returned"}
+    reverse = {"kind": "reverse", "part": 0, "amount": str(reverse_amount)}
+    return Ruling(basis="adjudicator", adjudicator=dict(adjudicator), delivery_end=True,
+                  delivery_end_at=claimed_end, close=True,
+                  effects=[stop, reverse] if stops else [reverse])
+
+
+def _contested_payer_end(mediation_target: MediationTarget,
+                         deal_state: RateDisputeState) -> dict[str, str]:
+    """The adjudicator that rules the deal's contested case: the
+    ``contested-payer-end`` link of the rule system its Agreement names, as the
+    dispute authority describes it."""
+    taken = agreement_rule_system(mediation_target, deal_state.agreement)
+    adjudicator = adjudicator_of(taken, CONTESTED_PAYER_END)
+    assert adjudicator is not None, f"the deal's rule system {taken} holds no such adjudicator"
+    return adjudicator
 
 
 def contest_as_respondent(storefront_admin_client: Any, deal_driver: RecurringPurchaseDriver,
@@ -762,39 +814,40 @@ class ContestedCase09_StorefrontContests:
         log.info("[c09] The storefront contested case %s", deal_state.case_ref)
 
 
-class ContestedCase10_OperatorRules:
-    def test_c10_an_operators_stop_and_reverse_close_the_case(
+class ContestedCase10_AdjudicatorRules:
+    def test_c10_the_adjudicators_stop_and_reverse_close_the_case(
         self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
         deal_state: RateDisputeState,
     ):
-        """An operator decision through the typed control client rules the
-        case: a delivery end, a stop at the claimed end returning its period,
+        """The ``contested-payer-end`` adjudicator's ruling, programmed through
+        the typed control client (``contested_payer_end_ruling``), rules the
+        case: a delivery end and a stop at the claimed end returning its period,
         and a reverse of the held first period, closing the case. The claimed
         end is the lane instant no stage has moved since, so the stop's time has
         not passed and it reverses nothing of its own; the reverse is the
-        operator's. The double applies both at once and lifts the case's
+        ruling's own. The double applies both at once and lifts the case's
         extension. The authority's record and the payments snapshot are read and
         asserted through ``assert_contested_case_ruled``."""
         require_state(deal_state, "case_ref", "delivery_end_at", "agreement", "negotiation_id")
+        ruling = contested_payer_end_ruling(
+            _contested_payer_end(mediation_target, deal_state),
+            claimed_end=deal_state.delivery_end_at, reverse_amount=PERIOD_GROSS, stops=True)
+        # Set once nothing before the ruling is left to fail: the module's cleanup
+        # sends no stop of the buyer's own for a deal already ending.
         deal_state._deal_ending = True
-        case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, Ruling(
-            basis="operator", delivery_end=True, close=True, effects=[
-                {"kind": "stop", "part": 0, "at": deal_state.delivery_end_at,
-                 "partialPeriod": "returned"},
-                {"kind": "reverse", "part": 0, "amount": str(PERIOD_GROSS)},
-            ],
-        ))
+        case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, ruling)
         assert case.state == "closed", case
         record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
         assert_contested_case_ruled(
             record, snapshot, case_ref=deal_state.case_ref, payer=str(deal_state.payer_account),
             payee=str(payment_setting("SELLER_ACCOUNT")), claimed_end=deal_state.delivery_end_at,
             authority=mediation_target.account, period_price=PERIOD_GROSS,
-            period_seconds=PERIOD_SECONDS, ruled_end=deal_state.delivery_end_at,
+            period_seconds=PERIOD_SECONDS, basis="adjudicator",
+            adjudicator=CONTESTED_PAYER_END, ruled_end=deal_state.delivery_end_at,
             reverse_amount=PERIOD_GROSS,
         )
         deal_state._ruling_applied = True
-        log.info("[c10] The operator ruled case %s: stopped, reversed %s, case closed",
+        log.info("[c10] The adjudicator ruled case %s: stopped, reversed %s, case closed",
                  deal_state.case_ref, PERIOD_GROSS)
 
 
@@ -913,7 +966,7 @@ class LostAnswer11_RulingDecided:
         self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
         deal_state: RateDisputeState,
     ):
-        """An operator decision through the typed control client rules the
+        """A decision programmed through the typed control client rules the
         adopted case as the dispute authority documents a mechanical ruling of
         a payee's ``delivery_end``: basis ``payee_filed``, the delivery end at
         the claimed end, a stop there returning its period and the Agreement's
@@ -1473,30 +1526,29 @@ class PaidOut11_BuyerFilesOverThePaidOutPart:
 
 
 # ===========================================================================
-# A case over the payer's own stop, ruled by an operator
+# A case over the payer's own stop
 # ===========================================================================
 
-def _operator_reverses_over_the_payers_stop(
+def _ruled_over_the_payers_stop(
     payments_config: Any, mediation_target: MediationTarget, lane_double_rules: LaneDoubleRules,
-    deal_state: RateDisputeState, *, answers: list[str],
+    deal_state: RateDisputeState, ruling: Ruling, *, answers: list[str],
 ) -> dict[str, Any]:
-    """An operator decision through the typed control client rules the
-    buyer's case: a delivery end at the claimed end and a reverse of one
-    period's price, closing the case. The payer's own stop already ended the
-    part, so the ruling carries no stop. The authority's record and the
-    payments snapshot are asserted through ``assert_payer_stopped_case_ruled``,
-    the answers on the record before the ruling being ``answers``; the
+    """The typed control client decides the buyer's case with ``ruling``: a
+    delivery end at the claimed end and a reverse of one period's price,
+    closing the case. The payer's own stop already ended the part, so the
+    ruling carries no stop. The authority's record and the payments snapshot
+    are asserted through ``assert_payer_stopped_case_ruled``, the ruler being
+    ``ruling``'s and the answers on the record before it ``answers``; the
     snapshot."""
-    case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, Ruling(
-        basis="operator", delivery_end=True, delivery_end_at=deal_state.delivery_end_at,
-        close=True, effects=[{"kind": "reverse", "part": 0, "amount": str(PERIOD_GROSS)}],
-    ))
+    case = lane_double_rules.controls["mediation"].decide(deal_state.case_ref, ruling)
     assert case.state == "closed", case
     record, snapshot = _producer_output(payments_config, mediation_target, deal_state)
     assert_payer_stopped_case_ruled(
         record, snapshot, case_ref=deal_state.case_ref, payer=str(deal_state.payer_account),
         claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
-        answers=answers, ruled_end=deal_state.delivery_end_at, reverse_amount=PERIOD_GROSS,
+        answers=answers, basis=ruling.basis,
+        adjudicator=ruling.adjudicator["id"] if ruling.adjudicator else None,
+        ruled_end=deal_state.delivery_end_at, reverse_amount=PERIOD_GROSS,
     )
     return snapshot
 
@@ -1545,12 +1597,16 @@ class NeverFiles10_OperatorRules:
         rules it, with a
         delivery end at the claimed end and a reverse of the second period,
         which the payer's stop charged past it, closing the case; asserted with
-        no answer on the record (``_operator_reverses_over_the_payers_stop``).
+        no answer on the record (``_ruled_over_the_payers_stop``).
         The part keeps the first period for the seller."""
         require_state(deal_state, "case_ref", "delivery_end_at", "buyer_end", "agreement",
                       "negotiation_id", "payer_account")
-        snapshot = _operator_reverses_over_the_payers_stop(
-            payments_config, mediation_target, lane_double_rules, deal_state, answers=[])
+        snapshot = _ruled_over_the_payers_stop(
+            payments_config, mediation_target, lane_double_rules, deal_state, Ruling(
+                basis="operator", delivery_end=True, close=True,
+                delivery_end_at=deal_state.delivery_end_at,
+                effects=[{"kind": "reverse", "part": 0, "amount": str(PERIOD_GROSS)}]),
+            answers=[])
         part = snapshot["parts"][0]
         assert int(part["held"]) + int(part["released"]) == PERIOD_GROSS, part
         deal_state._ruling_applied = True
@@ -1728,23 +1784,27 @@ class ContestedEvidence08_WatchdogStops:
 
 
 class ContestedEvidence09_BuyerFilesItsObservation:
-    def test_ce09_the_buyers_case_carries_its_watchdogs_observation(
-        self, mediation_target, lane_double_rules: LaneDoubleRules, buyer_evidence: Path,
-        deal_state: RateDisputeState,
+    def test_ce09_the_buyers_case_carries_its_observation_and_its_stops_snapshot(
+        self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
+        buyer_evidence: Path, deal_state: RateDisputeState,
     ):
         """The buyer files ``delivery_end`` at its watchdog's first failed
         probe through the mediation kit's dispute adapter, carrying the
-        observation its watchdog kept. With no rule installed the double
-        accepts the filing, holds the part by an extension and rules nothing."""
+        observation its watchdog kept and the payments double's signed snapshot
+        of the stop it made (``observation_and_stop_evidence``). With no rule
+        installed the double accepts the filing, holds the part by an extension
+        and rules nothing."""
         require_state(deal_state, "buyer_observation", "delivery_end_at", "negotiation_id",
-                      "settlement_id", "agreement")
-        observation = EvidenceItem.model_validate(deal_state.buyer_observation)
+                      "settlement_id", "agreement", "payment_settlement", "payer_account")
+        items, deal_state.stop_snapshot = observation_and_stop_evidence(payments_config,
+                                                                        deal_state)
         case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state,
-                                         items=[observation])
+                                         items=items)
         case = _the_case(lane_double_rules, deal_state.settlement_id)
         assert (case.case_ref, case.state, case.filer) == (case_ref, "open", "payer"), case
         deal_state.case_ref = case.case_ref
-        log.info("[ce09] The buyer filed case %s at %s with its watchdog's observation",
+        log.info("[ce09] The buyer filed case %s at %s with its watchdog's observation and "
+                 "its stop's signed snapshot",
                  case.case_ref, deal_state.delivery_end_at)
 
 
@@ -1770,48 +1830,54 @@ class ContestedEvidence11_BothClassesRecorded:
         """The dispute authority's record of the case, read as the buyer, holds
         both evidence classes (``assert_contested_evidence``): the buyer's
         filing carries its watchdog's observation, a ``buyer_observation``, as
-        the buyer kept it; the storefront's answer carries its contest, a
-        ``seller_assertion`` stating the deal available from the instant it
-        was delivered, before the claimed end. Lane time held one instant from
-        the Agreement's start through the deal's activation, availability and
-        rate start, so that instant is the rate part's start, which the
-        payments snapshot states."""
-        require_state(deal_state, "case_ref", "buyer_observation", "delivery_end_at",
-                      "negotiation_id", "settlement_id", "agreement", "payer_account")
+        the buyer kept it, and the signed snapshot of its stop; the storefront's
+        answer carries its contest, a ``seller_assertion`` stating the deal
+        available from the instant it was delivered, before the claimed end.
+        Lane time held one instant from the Agreement's start through the
+        deal's activation, availability and rate start, so that instant is the
+        rate part's start, which the payments snapshot states."""
+        require_state(deal_state, "case_ref", "buyer_observation", "stop_snapshot",
+                      "delivery_end_at", "negotiation_id", "settlement_id", "agreement",
+                      "payer_account")
         delivered_at = int(_the_part(payments_config, deal_state)["started"])
         record = read_record(mediation_target, negotiation_id=deal_state.negotiation_id,
                              transaction=deal_state.settlement_id, agreement=deal_state.agreement)
         assert_contested_evidence(
             record, case_ref=deal_state.case_ref, payee=str(payment_setting("SELLER_ACCOUNT")),
             buyer=deal_state.agreement["buyer"], seller=deal_state.agreement["seller"],
-            observation=deal_state.buyer_observation, claimed_end=deal_state.delivery_end_at,
-            delivered_at=delivered_at,
+            observation=deal_state.buyer_observation, stop_snapshot=deal_state.stop_snapshot,
+            claimed_end=deal_state.delivery_end_at, delivered_at=delivered_at,
         )
         log.info("[ce11] Case %s holds the buyer's observation and the seller's contest",
                  deal_state.case_ref)
 
 
-class ContestedEvidence12_OperatorRules:
-    def test_ce12_an_operator_rules_the_contested_case_for_the_buyer(
+class ContestedEvidence12_AdjudicatorRules:
+    def test_ce12_the_adjudicator_rules_the_contested_case_for_the_buyer(
         self, payments_config, mediation_target, lane_double_rules: LaneDoubleRules,
         deal_state: RateDisputeState,
     ):
-        """An operator decision rules the case on the buyer's evidence: a
+        """The ``contested-payer-end`` adjudicator's ruling, programmed
+        (``contested_payer_end_ruling``), rules the case for its payer: a
         delivery end at the first failed probe and a reverse of the first
-        period, which the payer's stop charged, closing the case; asserted with
-        the storefront's contest the one answer on the record
-        (``_operator_reverses_over_the_payers_stop``). The part keeps nothing
+        period, which the payer's stop charged and is all the part holds,
+        closing the case; asserted with the storefront's contest the one answer
+        on the record (``_ruled_over_the_payers_stop``). The part keeps nothing
         for the seller."""
         require_state(deal_state, "case_ref", "delivery_end_at", "agreement", "negotiation_id",
                       "payer_account")
         deal_state._deal_ending = True
-        snapshot = _operator_reverses_over_the_payers_stop(
+        snapshot = _ruled_over_the_payers_stop(
             payments_config, mediation_target, lane_double_rules, deal_state,
+            contested_payer_end_ruling(
+                _contested_payer_end(mediation_target, deal_state),
+                claimed_end=deal_state.delivery_end_at, reverse_amount=PERIOD_GROSS,
+                stops=False),
             answers=[str(payment_setting("SELLER_ACCOUNT"))])
         part = snapshot["parts"][0]
         assert int(part["held"]) + int(part["released"]) == 0, part
         deal_state._ruling_applied = True
-        log.info("[ce12] The operator ruled case %s: reversed %s, case closed",
+        log.info("[ce12] The adjudicator ruled case %s: reversed %s, case closed",
                  deal_state.case_ref, snapshot["parts"][0]["reversed"])
 
 

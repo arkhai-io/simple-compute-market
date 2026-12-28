@@ -26,21 +26,21 @@ through it; the forwards the harness gives them are on loopback. The origin, and
 the certificate verified against it, stay the target's own.
 
 No buyer command files a case on a deal still delivering, so where a scenario
-needs one the harness files as the buyer itself (``file_as_buyer``): through the
-mediation kit's dispute adapter over its typed client, as the buyer's lifecycle
-submits a filing, never a hand-built request. A filing may carry evidence the
-buyer kept, each item in the envelope the dispute authority's contract gives
-evidence (``market_evidence``). A scenario reads what the authority recorded the
-same way, as the buyer through that client (``read_record``), each entry
-verified against the record key the Agreement pins, and reads the advertisement
-of the authority the buyer's registry recommends through it too
-(``recommended_authority``, ``describe_authority``).
+needs one the harness files as the buyer itself (``file_as_buyer``): through
+the mediation kit's dispute adapter over its typed client, as the buyer's
+lifecycle submits a filing, never a hand-built request. A filing may carry
+evidence, each item in the envelope the dispute authority's contract gives one:
+what the buyer kept (``kept_evidence``) and the payments service's
+signed snapshot of its transaction (``snapshot_evidence``). A scenario reads
+what the authority recorded the same way, as the buyer through that client
+(``read_record``), each entry verified against the record key the Agreement
+pins, and reads the advertisement of the authority the buyer's registry
+recommends through it too (``recommended_authority``, ``describe_authority``).
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import ssl
 from collections.abc import Callable, Mapping, Sequence
@@ -55,7 +55,10 @@ import pytest
 from market_arkhai_mediation.adapter import MediationAdapter
 from market_arkhai_mediation.client import MediationClient, MediationCredential
 from market_arkhai_mediation.contract import wire
+from market_arkhai_mediation.evidence import MARKET_EVIDENCE, evidence_item
 from market_arkhai_mediation.models import ReadAfter
+from market_arkhai_mediation.rule_systems import RuleSystem, rule_system_taken
+from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_deal_lifecycle.adapters import (
     DeliveryEndIntent, DisputeAdapterTable, DisputeBinding, submit_dispute,
 )
@@ -64,15 +67,19 @@ from market_deal_lifecycle_buyer import FileEvidenceStore
 from market_deal_lifecycle_contracts.models import (
     EvidenceItem, LifecycleCommand, LifecycleOutcome, Rejected,
 )
-from market_identity import canonical_json
+from market_identity import Identity, canonical_json
 from pydantic import SecretStr
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import _toml_quote, proxy_environment
 from tests.e2e.roles.helpers.payments import target_ready
+from tests.e2e.roles.helpers.producer_assertions import SIGNED_SNAPSHOT_EVIDENCE
 
 #: The interface every authority the harness files with serves.
 INTERFACE = "arkhai.mediation.v1"
+#: The adjudicator that rules a contested case for the payer who filed it, as a
+#: rule system's chain names it.
+CONTESTED_PAYER_END = "contested-payer-end"
 _TARGET_KEY = "SERVICE_URL"
 # What a configured target needs, whoever runs it: the identity the buyer's
 # credential binds to and the variable its token is handed over under.
@@ -336,21 +343,57 @@ def describe_authority(
     return asyncio.run(describe())
 
 
-def market_evidence(item: EvidenceItem, producer: Mapping[str, Any]) -> dict[str, Any]:
-    """``item`` as a filing or an append carries it under the dispute
-    authority's contract: its exact canonical bytes, unpadded base64url, their
-    hash, its instant, and ``producer``, the party that kept it, as
-    ``scheme:identifier``. The mediation kit's append packages the seller's
-    evidence the same way (``MediationAdapter.build_append``), and its filing
-    checks each item's hash against its bytes before anything is sent."""
-    body = canonical_json(item)
-    return {
-        "kind": "arkhai.market-evidence.v1",
-        "producer": f"{producer['scheme']}:{producer['identifier']}",
-        "at": item.recorded_at,
-        "sha256": hashlib.sha256(body).hexdigest(),
-        "bytes": base64.urlsafe_b64encode(body).decode().rstrip("="),
-    }
+def agreement_rule_system(
+    target: MediationTarget, agreement: Mapping[str, Any], *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> RuleSystem:
+    """The rule system a case under ``agreement`` takes at the authority it
+    pins, as that authority describes it (``describe_authority``): the one the
+    Agreement names, or the authority's default where it names none or one the
+    authority does not hold."""
+    terms = decode_terms(agreement["settlement"]["lifecycle"])
+    assert terms is not None, "the accepted Agreement names no dispute authority"
+    adjudication = terms.adjudication
+    description = describe_authority(target, adjudication.dispute, transport=transport)
+    return rule_system_taken(description, adjudication.rule_system)
+
+
+def adjudicator_of(rule_system: RuleSystem, adjudicator: str) -> dict[str, str] | None:
+    """The id and key of the ``adjudicator`` link of ``rule_system``'s chain, as
+    a ruling of its states them; None where the chain holds none."""
+    return next(({"id": link["id"], "key": link["key"]} for link in rule_system.chain
+                 if link["id"] == adjudicator), None)
+
+
+def kept_evidence(item: EvidenceItem, party: Mapping[str, Any]) -> dict[str, Any]:
+    """``item``, evidence ``party`` kept, as a filing carries it: its exact
+    canonical bytes, dated when it was recorded."""
+    return evidence_item(MARKET_EVIDENCE, producer=Identity.model_validate(party),
+                         at=item.recorded_at, body=canonical_json(item))
+
+
+def snapshot_evidence(signed: SignedTransactionSnapshot) -> dict[str, Any]:
+    """A payments-signed snapshot as a filing carries it: the canonical JSON of
+    the whole signed object, its proof included, produced by the payments
+    service that signed it, at the instant it observed.
+
+    The object keeps exactly the fields the service sent: the proof is over the
+    snapshot's canonical JSON, so a field added, dropped or retyped is one the
+    dispute authority reads as unsigned.
+    """
+    snapshot = signed.snapshot
+    return evidence_item(
+        SIGNED_SNAPSHOT_EVIDENCE,
+        producer=Identity.model_validate(snapshot.issuer.model_dump(mode="json")),
+        at=snapshot.observedAt, body=canonical_json(signed_snapshot_json(signed)),
+    )
+
+
+def signed_snapshot_json(signed: SignedTransactionSnapshot) -> dict[str, Any]:
+    """The signed object as the payments service sent it: ``snapshot`` and
+    ``proof``, holding the fields it stated and no default."""
+    value: dict[str, Any] = signed.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    return value
 
 
 def file_as_buyer(
@@ -363,15 +406,15 @@ def file_as_buyer(
     adapter's lifecycle outcome.
 
     The claim is the one the buyer's ``market end`` sends: delivery ended now,
-    delivered, caused by the payer. It carries ``items``, evidence the buyer
-    kept, each in its contract envelope (``market_evidence``). The client is
-    bound to the target's identity, so an Agreement pinning another authority
-    fails here before anything is sent, and authenticates with the buyer's
-    token, trusting the target's CA bundle alone. The adapter takes its single-writer check and
-    idempotency keys from a buyer evidence store over ``store``, a directory of
-    the caller's own, as the buyer's lifecycle supplies one. An accepted outcome's
-    filing answer carries the case reference and each part's hold. ``transport``
-    replaces the network, for a test.
+    delivered, caused by the payer. It carries ``items``, evidence each in its
+    contract envelope. The client is bound to the target's identity, so an
+    Agreement pinning another authority fails here before anything is sent, and
+    authenticates with the buyer's token, trusting the target's CA bundle
+    alone. The adapter takes its single-writer check and idempotency keys from
+    a buyer evidence store over ``store``, a directory of the caller's own, as
+    the buyer's lifecycle supplies one. An accepted outcome's filing answer
+    carries the case reference and each part's hold. ``transport`` replaces the
+    network, for a test.
     """
     credential = _buyer_credential(target)
     terms = decode_terms(agreement["settlement"]["lifecycle"])

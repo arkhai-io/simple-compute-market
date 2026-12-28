@@ -116,7 +116,8 @@ stage releases the watchdog, then no earlier than the Agreement's start plus
 two minutes, at most a minute after the first; and the watchdog's payer stop
 lands inside the first period
 (``LiveContestedEvidence08``).
-The buyer files at its first failed probe carrying the observation
+The buyer files at its first failed probe carrying the observation and the
+payments authority's signed snapshot of its stop
 (``LiveContestedEvidence09``), the storefront contests with its record of the
 deal's availability (``LiveContestedEvidence10``), the record is held to both
 evidence classes (``LiveContestedEvidence11``), and the policy's ruling of the
@@ -154,7 +155,7 @@ from market_arkhai_mediation.client import MediationProtocolError
 from market_arkhai_mediation.rule_systems import rule_system_taken
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_deal_lifecycle_buyer import FileEvidenceStore
-from market_deal_lifecycle_contracts.models import EvidenceItem, LifecycleRead
+from market_deal_lifecycle_contracts.models import LifecycleRead
 
 from tests.e2e.roles.helpers import live_verification
 from tests.e2e.roles.helpers.compute_deal import advance_storefront, assert_storefront_loops_held
@@ -205,6 +206,7 @@ from tests.e2e.roles.helpers.rate_dispute_stages import (
     file_the_revision,
     filed_as_payee,
     kept_observation,
+    observation_and_stop_evidence,
     surrender_by_the_buyers_end,
     terminate_the_lease_unheard,
 )
@@ -1382,7 +1384,7 @@ class LiveContestedCase10_PolicyRuling:
             payer=str(deal_state.payer_account), payee=str(payment_setting("SELLER_ACCOUNT")),
             claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
             period_price=terms.period_gross, period_seconds=terms.period_seconds,
-            part=terms.rate_part,
+            basis="operator", part=terms.rate_part,
         )
         deal_state._ruling_applied = True
         log.info("[lc10] The policy ruled case %s: stopped, reversed %s, case closed",
@@ -1611,20 +1613,25 @@ class LiveContestedEvidence08_WatchdogStops:
 
 
 class LiveContestedEvidence09_BuyerFilesItsObservation:
-    def test_lce09_the_buyers_case_carries_its_watchdogs_observation(
-        self, mediation_target, buyer_evidence: Path, deal_state: LiveRateState,
+    def test_lce09_the_buyers_case_carries_its_observation_and_its_stops_snapshot(
+        self, payments_config, mediation_target, buyer_evidence: Path,
+        deal_state: LiveRateState,
     ):
         """The buyer files ``delivery_end`` at its watchdog's first failed
         probe through the mediation kit's dispute adapter, carrying the
-        observation its watchdog kept in the market's evidence envelope, as
-        the lane twin's does; the hosted dispute authority accepts the filing
-        and holds the part (``rate_dispute_stages.file_the_buyers_claim``)."""
+        observation its watchdog kept and the payments authority's signed
+        snapshot of the stop it made, as the lane twin's does
+        (``rate_dispute_stages.observation_and_stop_evidence``); the hosted
+        dispute authority accepts the filing and holds the part
+        (``rate_dispute_stages.file_the_buyers_claim``)."""
         require_state(deal_state, "buyer_observation", "delivery_end_at", "negotiation_id",
-                      "settlement_id", "agreement")
-        observation = EvidenceItem.model_validate(deal_state.buyer_observation)
+                      "settlement_id", "agreement", "payment_settlement", "payer_account")
+        items, deal_state.stop_snapshot = observation_and_stop_evidence(payments_config,
+                                                                        deal_state)
         deal_state.case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state,
-                                                    items=[observation])
-        log.info("[lce09] The buyer filed case %s at %s with its watchdog's observation",
+                                                    items=items)
+        log.info("[lce09] The buyer filed case %s at %s with its watchdog's observation and "
+                 "its stop's signed snapshot",
                  deal_state.case_ref, deal_state.delivery_end_at)
 
 
@@ -1663,9 +1670,9 @@ class LiveContestedEvidence11_BothClassesRecorded:
         polling bound, is held to the lane twin's assertion
         (``producer_assertions.assert_contested_evidence``): the buyer's filing
         carries its watchdog's observation, a ``buyer_observation``, as the
-        buyer kept it; the storefront's answer carries its contest, a
-        ``seller_assertion`` stating the deal available no later than the
-        claimed end.
+        buyer kept it, and the signed snapshot of its stop; the storefront's
+        answer carries its contest, a ``seller_assertion`` stating the deal
+        available no later than the claimed end.
 
         The instant the contest states is the one the storefront's clock gave
         the deal's availability, which no other output states on wall time,
@@ -1677,8 +1684,8 @@ class LiveContestedEvidence11_BothClassesRecorded:
         Agreement's start, before which the storefront delivers nothing, and
         compared as the instant the deal became available."""
         require_state(deal_state, "_case_contested", "case_ref", "buyer_observation",
-                      "delivery_end_at", "negotiation_id", "settlement_id", "agreement",
-                      "agreement_start")
+                      "stop_snapshot", "delivery_end_at", "negotiation_id", "settlement_id",
+                      "agreement", "agreement_start")
         payee = str(payment_setting("SELLER_ACCOUNT"))
         case_ref = str(deal_state.case_ref)
         record = poll_until(
@@ -1701,7 +1708,8 @@ class LiveContestedEvidence11_BothClassesRecorded:
         assert_contested_evidence(
             record, case_ref=case_ref, payee=payee, buyer=deal_state.agreement["buyer"],
             seller=deal_state.agreement["seller"], observation=deal_state.buyer_observation,
-            claimed_end=deal_state.delivery_end_at, delivered_at=available,
+            stop_snapshot=deal_state.stop_snapshot, claimed_end=deal_state.delivery_end_at,
+            delivered_at=available,
         )
         log.info("[lce11] Case %s holds the buyer's observation and the seller's contest, "
                  "available from %s", case_ref, available)
@@ -1739,7 +1747,7 @@ class LiveContestedEvidence12_PolicyRuling:
         assert_payer_stopped_case_ruled(
             record, snapshot, case_ref=str(deal_state.case_ref),
             payer=str(deal_state.payer_account), claimed_end=deal_state.delivery_end_at,
-            authority=mediation_target.account,
+            authority=mediation_target.account, basis="operator",
             answers=[str(payment_setting("SELLER_ACCOUNT"))], part=terms.rate_part,
         )
         deal_state._ruling_applied = True

@@ -2,26 +2,27 @@
 
 The lane's buyer buys a recurring on-demand option through ``market buy
 --watchdog``, run in the harness's process with its probe and every wait it
-makes programmed by the harness (``helpers/in_process_buyer.py``), and the
-deal is delivered at the Agreement's start; the buyer's watchdog probes the
-deal's access from available and into the first period
+makes programmed by the harness (``helpers/in_process_buyer.py``), and the deal
+is delivered at the Agreement's start; the buyer's watchdog probes the deal's
+access from available and into the first period
 (``helpers/rate_watchdog_stages.py``). Then the access stops answering: the
 watchdog's probes fail twice, a minute apart, and it keeps its observation and
 stops the part at the payments double, which charges the first period; the
 storefront, its loops held, records the payer's end on the stop's hint. The
 buyer files ``delivery_end`` at its first failed probe through the mediation
-kit's dispute adapter, carrying its watchdog's observation, and the
-storefront's respondent discovery, its record holding the deal available since
-the start, contests the claim with that record. The case's record holds both
-evidence classes, the buyer's ``buyer_observation`` and the storefront's
-``seller_assertion``. An operator decision rules for the buyer, a delivery end
-at the first failed probe and a reverse of the period the stop charged; the
-storefront records the ruled end with no filing, the deal is torn down, the
-payer gets everything back, and the seller's list shows the deal ended. The
-stages are the recurring purchase's through the rate part's start, the
-watchdog's first two, then ``rate_dispute_stages.py``'s. Blocked off injected
-lane time or the lane's own doubles. Lane-double evidence; mock delivery is
-never evidence of a real guest.
+kit's dispute adapter, carrying its watchdog's observation and the payments
+double's signed snapshot of its stop, and the storefront's respondent
+discovery, its record holding the deal available since the start, contests the
+claim with that record. The case's record holds both evidence classes, the
+buyer's ``buyer_observation`` and the storefront's ``seller_assertion``. The
+``contested-payer-end`` adjudicator's ruling, programmed, goes to the buyer, a
+delivery end at the first failed probe and a reverse of the period the stop
+charged; the storefront records the ruled end with no filing, the deal is torn
+down, the payer gets everything back, and the seller's list shows the deal
+ended. The stages are the recurring purchase's through the rate part's start,
+the watchdog's first two, then ``rate_dispute_stages.py``'s. Blocked off
+injected lane time or the lane's own doubles. Lane-double evidence; mock
+delivery is never evidence of a real guest.
 """
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ from tests.e2e.roles.helpers.rate_dispute_stages import (
     ContestedEvidence09_BuyerFilesItsObservation,
     ContestedEvidence10_StorefrontContests,
     ContestedEvidence11_BothClassesRecorded,
-    ContestedEvidence12_OperatorRules,
+    ContestedEvidence12_AdjudicatorRules,
     ContestedEvidence13_StorefrontRecordsTheRuling,
     RateDispute12_PayerReturned,
     RateDispute13_DealEnded,
@@ -274,7 +275,7 @@ class TestContestedEvidence11_BothClassesRecorded(ContestedEvidence11_BothClasse
     pass
 
 
-class TestContestedEvidence12_OperatorRules(ContestedEvidence12_OperatorRules):
+class TestContestedEvidence12_AdjudicatorRules(ContestedEvidence12_AdjudicatorRules):
     pass
 
 

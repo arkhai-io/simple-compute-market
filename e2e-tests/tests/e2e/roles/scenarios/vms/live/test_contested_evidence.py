@@ -14,8 +14,8 @@ start plus two minutes is reached, at most a minute after the first, and it
 keeps its observation and stops the part at the payments authority, which
 charges the first period; the storefront, its loops held, records the payer's
 end on the stop's hint. The buyer files ``delivery_end`` at its first failed probe through
-the mediation kit's dispute adapter, carrying its watchdog's observation, the
-input its lane twin gave the mediation double, and the storefront's respondent
+the mediation kit's dispute adapter, carrying its watchdog's observation and the payments
+authority's signed snapshot of its stop, the input its lane twin gave the mediation double, and the storefront's respondent
 discovery contests the claim with its record of the deal's availability. The
 hosted authority's signed record of the case is held to the lane twin's
 assertion that it carries both evidence classes, the buyer's

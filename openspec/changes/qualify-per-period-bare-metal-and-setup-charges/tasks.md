@@ -1673,17 +1673,32 @@ against a prepared topology" (`test-compatibility`, modified). Touches, in `e2e-
 and `recurring_purchase_stages.py`, their unit tests, and `README.md`, "Rate-deal disputes".
 Rests on 8f and 8g.
 
-- [ ] 8h.1 Have `assert_contested_case_ruled` and `assert_payer_stopped_case_ruled` take the
+- [x] 8h.1 Have `assert_contested_case_ruled` and `assert_payer_stopped_case_ruled` take the
   expected basis from their caller, with the adjudicator's id where it is `adjudicator`, and
   compare both with the ruled entry (D23). Verify, unit:
   `tests/unit/test_producer_dispute_assertions.py`, each assertion failing on the other
   basis and on another adjudicator's id.
-- [ ] 8h.2 Program the contested case's and the contested evidence's lane rulings as
+  Done. `basis` has no default, so no caller leaves it unsaid; `adjudicator` is compared as
+  absent where the caller names none. The closed entry states the basis alone, as the contract
+  gives it, and is held to that basis. Unit: for each of the two assertions, an operator's ruling,
+  an adjudicator's, another adjudicator's, and one naming an adjudicator the caller did not,
+  each failing where the caller expects otherwise.
+- [x] 8h.2 Program the contested case's and the contested evidence's lane rulings as
   `contested-payer-end`'s, in both compute domains, their effects in D6's order; the rows
   modelling a person's decision, the seller that never files among them, keep `operator`
   (D6, D23). The stages' names and prose say who rules. Verify, unit:
   `tests/unit/test_dispute_coverage.py` and the assertions' cases.
-- [ ] 8h.3 Attach the stop's signed snapshot to the buyer's filing in the contested evidence
+  Done. One function, `contested_payer_end_ruling`, builds both rulings, and the stages take the
+  adjudicator's id and key from the double's description under the Agreement's own rule system, so
+  a deal whose rule system holds no such adjudicator fails there. The seller that never files
+  keeps `operator`; the lost filing answer, `payee_filed`. Correction: `test_dispute_coverage.py`
+  holds dispute-window settings, not rulings; the two rulings' effects and their order are held
+  by a new unit file, `tests/unit/test_rate_dispute_rulings.py`.
+  Outside the plan: the permanent requirement "A dispute on a running rate deal is qualified in
+  both compute lanes" had an operator ruling the contested case, which D23 changes, and no delta
+  covered it; the change's `test-compatibility` delta now modifies it, and 11.9's D23 line names
+  the passage of `docs/development/TESTING.md` that says the same.
+- [x] 8h.3 Attach the stop's signed snapshot to the buyer's filing in the contested evidence
   stages: read as the payments client verified it, its bytes the JCS of the whole signed
   object, its producer the payments service's identity and its time `observedAt`, packaged
   by 8f.1's function, as the watchdog's observation now is; the harness's own
@@ -1692,10 +1707,37 @@ Rests on 8f and 8g.
   `tests/unit/test_mediation_helper.py`, the packaged bytes parsing back to a signed snapshot
   that `verify_snapshot` accepts; `test_producer_dispute_assertions.py`, a missing and an
   altered snapshot failing.
-- [ ] 8h.4 Verify the section: `make test-e2e-unit` (unit) and `change-workflow run pre-commit
+  Done. `verified_snapshot` reads and verifies as the payer does, and the purchase's own mandate
+  stage now uses it too; that read is the lanes' to show. The filed object keeps exactly the
+  fields the service sent. Unit: the bytes a filing sends, taken from its request, parse to a
+  signed object that verifies, over the payments kit's engine and a signature of its fixture's; a
+  missing snapshot, one altered in a part, its instant or its issuer, and bytes failing their hash
+  each fail the assertion. The live contested evidence module files through the same function
+  from this section; its ruling stages still expect `operator`, until 8i.3.
+- [x] 8h.4 Verify the section: `make test-e2e-unit` (unit) and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, the contested case,
   the contested evidence and the seller that never files in each.
+  Done. `make test-e2e-unit`: 1926 passed, 1 skipped, then 8 passed. The three hooks of the
+  pre-commit run each passed, exit 0: the relock, the packaging check with `make test`, and the
+  repository's checks. No lane has run on this commit: the rulings as the lanes make them are
+  validation's to show.
+  `test-before` at 8g's commit: `test_producer_dispute_assertions.py` and
+  `test_rate_dispute_rulings.py` fail as they are collected, importing names only this section
+  adds, which shows less than a failing case would; `test_mediation_helper.py` fails 5 of its 40.
+  End-to-end confirmed as planned, with one row beside it: `test_lost_filing_answer.py` in the
+  VM lane, whose stages state its basis.
+  The fresh-context check found no functional defect on the lanes' normal path. Taken: the
+  permanent requirement no delta covered; an evidence note naming the wrong basis for the lost
+  filing answer; both lane markers' and the README's text of the contested evidence; stale live
+  docstrings; the contested case resolving its adjudicator before it sets the deal's ending; the
+  reason beside the double's version floor; a helper renamed `kept_evidence`; and two notes
+  narrowed to what their tests show. Left to 8i.4: the README's input of the live contested
+  evidence. None was declined. It was not run again after these fixes, which were small.
+  Handoff to 8i: `mediation.py` has `CONTESTED_PAYER_END`, `agreement_rule_system` and
+  `adjudicator_of`; both live ruling stages still pass `basis="operator"`. A stage writes each
+  state field itself: `test_recurring_purchase_stages.py` reads the hand-offs from the stages'
+  source, so a field a helper writes reads as produced by none.
 
 ## 8i. The live modules establish their rule system
 
@@ -1917,7 +1959,8 @@ whatever the outputs, the descriptions that call these rows unqualified:
   - D22: `contracts.md` in `openspec/specs/deal-lifecycle/`, and
     `kit/arkhai-mediation/schema/SOURCE.md`, written by section 8a and confirmed here.
   - D23: `openspec/specs/test-compatibility/architecture.md`, "The in-lane mediation
-    double"; `docs/development/TESTING.md`, "Private Service Dependencies" and "Live
+    double"; `docs/development/TESTING.md`, "The canonical compute deal", which has an
+    operator rule the contested case, "Private Service Dependencies" and "Live
     verification"; `e2e-tests/README.md` and the double's README as sections 8g–8i wrote
     them.
   - D17–D21, D23, their specification text: through this change's deltas to

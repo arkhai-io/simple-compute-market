@@ -435,7 +435,7 @@ through its assertion in `tests/e2e/roles/helpers/producer_assertions.py`.
 | Module | What it proves | Assertion |
 |---|---|---|
 | `test_seller_filing.py` | the storefront's own `delivery_end` as the payee, ruled mechanically as the dispute authority documents: basis `payee_filed`, a `stop` returning its period with its reversal of the earnings since the end, and the premature-stop `penalty` | `assert_payee_filing_ruled` |
-| `test_buyer_contested_case.py` | the buyer's filing (`file_as_buyer`), contested by the storefront, ruled by an operator decision with a `stop` and a `reverse` | `assert_contested_case_ruled` |
+| `test_buyer_contested_case.py` | the buyer's filing (`file_as_buyer`), contested by the storefront, ruled by the `contested-payer-end` adjudicator with a `stop` and a `reverse` | `assert_contested_case_ruled` |
 | `test_lost_filing_answer.py` | the answer to the storefront's filing lost; the seller's list names `filing_unanswered`, and the retried filing adopts the committed case | `assert_payee_filing_ruled` |
 | `test_held_ruling_resend.py` | the seller's filing's ruling with the answer to its stop lost, completed once resent, payments holding one stop | `assert_payee_filing_ruled` |
 | `test_buyer_end_unreachable.py` | the buyer's `market end --end-now-regardless` with payments unavailable, its stop landed on retry and its `delivery_end(cause=payer)` ruled as a payee-signed claim; the reversal past the surrender is the double's, unqualified against the dispute authority | `assert_payer_surrender_ruled` |
@@ -444,9 +444,19 @@ through its assertion in `tests/e2e/roles/helpers/producer_assertions.py`.
 | `test_setup_alone_held.py` | the seller's filing before the rate part has earned a period, the capped penalty taking the setup charge alone; what it takes is the double's, unqualified against the dispute authority | `assert_payee_filing_ruled` |
 | `test_paid_out_case.py` | the buyer's filing over a part already paid out, accepted `not_held`, `paid_out`, and dismissed with nothing held | `assert_paid_out_case_dismissed` |
 | `test_seller_never_files.py` | the buyer's stop and filing while the storefront's loops are held, the unanswered case ruled by an operator decision | `assert_payer_stopped_case_ruled` |
-| `test_contested_evidence.py` | the in-process watchdog's stop and the buyer's filing carrying its observation, contested by the storefront; the record holds `buyer_observation` and `seller_assertion` | `assert_contested_evidence` |
+| `test_contested_evidence.py` | the in-process watchdog's stop and the buyer's filing carrying its observation and the payments-signed snapshot of its stop, contested by the storefront; the record holds `buyer_observation` and `seller_assertion`; ruled by the `contested-payer-end` adjudicator with a `reverse` | `assert_contested_evidence`, `assert_payer_stopped_case_ruled` |
 | `test_earlier_evidence.py` | on a spot deal, the site's earlier end recorded after the seller's filing closed, and the payee's revision ruled as the `payee-revision-after-payee-ruling` trace rules one | `assert_payee_revision_ruled` |
 | `test_site_end_unheard.py` | the site's end unheard before the buyer's surrender, then the payee's revision ruled as the `payee-revision-after-payee-signed-ruling` trace rules one, taking the penalty; the reversal past the surrender is the double's, unqualified against the dispute authority | `assert_payer_surrender_ruled`, `assert_payee_revision_ruled` |
+
+Each ruling is programmed: on basis `payee_filed` or
+`payee_signed` for the authority's mechanical rulings; `adjudicator` for the two
+contested cases, whose rulings state the effects the dispute authority documents
+for its `contested-payer-end` adjudicator, in its order — a delivery end, a `stop`
+at the claimed end where the part still runs, then a `reverse` — under the id and
+key that adjudicator has in the rule system the Agreement names; and `operator`
+where a row models a person's decision, as the unanswered case does.
+`assert_contested_case_ruled` and `assert_payer_stopped_case_ruled` take the basis,
+and the adjudicator's id, from the row; each other assertion holds its own basis.
 
 Where no published trace covers an output — the reversal past the surrender in
 the buyer's end with payments unreachable and in the site's end unheard, and
