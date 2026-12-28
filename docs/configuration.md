@@ -47,6 +47,12 @@ policies = [
 # Legacy back-compat key (synthesized into a default chain when
 # `policies` is absent): "bisection" | "rl".
 # policy_mode = "bisection"
+
+# VM storefront: what the `rl` policy runs. Read at startup whether or not
+# `policies` names it, and any other key here is refused.
+# [negotiation.rl]
+# node_types = 5            # GPU node-type slots the checkpoint was trained with
+# seller_model_path = ""    # absolute path; empty runs the packaged checkpoint
 ```
 
 `policies` may be either an ordered list or a per-escrow-kind table.
@@ -101,7 +107,7 @@ the chain. An unknown name stops the storefront at startup.
 | `max_rounds_guard` | Guard | every | Exits with `max_rounds_reached` once `len(history) >= [negotiation].max_rounds` (default 5). |
 | `bisection` | Decider | every | Bisects between the seller's floor (the primary rate of the option the buyer's opening selects × duration) and the peer's latest offer; accepts within ~1% convergence, counters at midpoint, exits with `price_unreasonable` when the peer's offer is below `floor / 1.5`. No ML dependencies. |
 | `listed_price` | Decider | every | Accepts the peer's proposal when its amount is within the side's bound (≥ the floor in `maximize`, ≤ the ceiling in `minimize`); exits with `price_above_bound` otherwise. Never counters beyond the opening; accepts amountless escrow shapes as proposed. |
-| `rl` | Decider | every | Loads the trained pufferlib checkpoint at `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt` and produces the next move. Requires the `[rl]` extra (torch + pufferlib). Exits with `torch_unavailable` if torch isn't installed; exits with `model_missing` if the checkpoint isn't at the configured path. |
+| `rl` | Decider | every | Loads the trained pufferlib checkpoint `[negotiation.rl].seller_model_path` names, or the packaged one at `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/arkhai_negotiator_seller.pt`, and produces the next move. Requires the `rl` extra (torch). Exits with `torch_unavailable` if torch isn't installed, and with `rl_model_unavailable` if the checkpoint isn't at the configured path or was trained with another `node_types`. |
 | `erc20_bisection`, `native_token_bisection`, `erc1155_bisection` | Decider | every | Escrow-family names for the same scalar-`amount` bisection policy. Useful in `[negotiation.policies]` dispatch tables. |
 | `erc20_rl`, `native_token_rl`, `erc1155_rl` | Decider | every | Escrow-family names for the same scalar-`amount` RL policy. Requires the same torch/checkpoint setup as `rl`. |
 | `accept_exact_listing` | Decider | every | Accepts only when the buyer proposal exactly matches the selected listing escrow entry, listing-level demands, and concrete amount; rejects all mismatches, a listing advertising no release condition on the proposal's chain among them (`exact_listing:release_condition_not_advertised`), and never counters. |

@@ -28,20 +28,24 @@ checkpoints in `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/models/`
 (`arkhai_negotiator_seller.pt` and `arkhai_negotiator_buyer.pt`) into the inline
 `ArkhaiInferencePolicy` in
 `domains/vms/negotiation/src/arkhai_vms_negotiation/rl/arkhai_common.py`, through
-`torch_arkhai_strategy.py` beside it. `ARKHAI_NEGOTIATOR_SELLER_MODEL_PATH` and
-`ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` override the paths. The VM storefront's and VM
-buyer's `rl` extras install `torch` for it.
+`torch_arkhai_strategy.py` beside it. The VM storefront's and VM buyer's `rl` extras
+install `torch` for it.
 
 A checkpoint's observation size depends on how many GPU node types it was trained
-with, so inference must be configured with the same layout. `arkhai_common.py` reads
-it from the environment:
+with, so inference must be given the same count, or the checkpoint does not load. Each
+caller gives the policy its settings: the storefront from `[negotiation.rl]` in
+`storefront.toml`, and the buyer from its environment.
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `ARKHAI_NODE_TYPES` | `5` | Number of GPU node-type slots in the observation |
-| `ARKHAI_GPU_SLOT_MAP` | `H200:0`, `Tesla V100:1`, `RTX 5080:2`, `RTX A5000:3`, `RTX 4090:4` | Comma-separated `GPU_NAME:SLOT` pairs; slots outside `[0, ARKHAI_NODE_TYPES)` are dropped |
-| `ARKHAI_JOB_GPU_NODES` | `10` per slot | Comma-separated job node counts, one per slot; a short list repeats its last value |
-| `ARKHAI_JOB_GPU_<n>_NODES` | `10` | One slot's job node count, read only when `ARKHAI_JOB_GPU_NODES` is unset |
+| Setting | Storefront key | Buyer variable | Default |
+|---------|----------------|----------------|---------|
+| Number of GPU node-type slots in the observation | `node_types` | `ARKHAI_NODE_TYPES` | `5` |
+| Checkpoint path | `seller_model_path` | `ARKHAI_NEGOTIATOR_BUYER_MODEL_PATH` | The committed checkpoint |
+
+The storefront refuses to start on a count that is not an integer of 1 or more, on a
+path that is not absolute, and on any other key in the section. The buyer refuses
+nothing: a count that is not an integer is 5 and one below 1 is 1, and a relative path
+is under the negotiation package's `rl/` directory. On both sides, a path naming no file
+is logged and the negotiation ends with `rl_model_unavailable`.
 
 `.github/workflows/validate-model-release.yml` loads a GitHub release's `.pt` assets and
 runs a forward pass over each, when a `model-v*` tag is pushed or the workflow is

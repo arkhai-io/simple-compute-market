@@ -329,6 +329,35 @@ def test_the_migration_runs_first_from_the_application_image_over_its_database()
         assert '"database_url": "sqlite:////app/data/provisioning.db"' in rendered.stdout
 
 
+def test_the_pod_takes_no_service_link_variables() -> None:
+    """Kubernetes' variables for a Service named `provisioning…` would land in the
+    service's `PROVISIONING_` override layer: a release of that name would hand the
+    service its own Service's `PROVISIONING_PORT`, a URL, as its port."""
+    deployment = _deployment(_render({}).stdout)
+    assert "      enableServiceLinks: false" in deployment.splitlines(), deployment
+
+
+def test_the_pod_environment_only_selects_the_profiles_it_loads() -> None:
+    """Every setting is in a mounted profile, so each container's environment holds
+    the resolver variables alone."""
+    for values in ({}, {"mockMode": True}):
+        rendered = _render(values)
+        assert rendered.returncode == 0, rendered.stderr
+        deployment = _deployment(rendered.stdout)
+        assert "envFrom:" not in deployment
+        containers = [
+            *_containers(deployment, "initContainers"), *_containers(deployment, "containers"),
+        ]
+        assert len(containers) == 2
+        for container in containers:
+            environment = container.split("\n          env:\n", 1)[1].split("\n          volumeMounts:")[0]
+            names = [
+                line.strip().removeprefix("- name: ")
+                for line in environment.splitlines() if line.strip().startswith("- name: ")
+            ]
+            assert names == ["ACTIVE_PROFILES", "CONFIG_DIRECTORY"], container
+
+
 def test_the_retired_playbook_setting_is_refused() -> None:
     """The service refuses ``playbook_path`` at startup; the schema refuses it
     before anything renders, so a stale values file never reaches a pod."""
@@ -526,10 +555,14 @@ if __name__ == "__main__":
     test_the_profile_carries_the_vm_playbook_under_its_domain_name()
     test_the_smoke_hook_selects_the_read_only_and_security_checks()
     test_the_migration_runs_first_from_the_application_image_over_its_database()
+    test_the_pod_takes_no_service_link_variables()
+    test_the_pod_environment_only_selects_the_profiles_it_loads()
     test_the_retired_playbook_setting_is_refused()
     test_mock_provisioning_mounts_no_ssh_key_and_needs_no_secret_name()
     test_real_provisioning_mounts_the_ssh_key_from_its_secret()
     test_real_provisioning_refuses_a_missing_ssh_key_secret_name()
+    test_the_credential_secret_mounts_read_only_and_its_path_is_rendered()
+    test_a_stated_credential_path_is_refused()
     test_the_admission_settings_render_into_the_profile_only_where_stated()
     test_an_admission_setting_that_is_not_a_positive_integer_is_refused_by_the_schema()
     test_the_umbrella_schema_refuses_an_admission_setting_that_is_not_a_positive_integer()

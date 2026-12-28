@@ -9,6 +9,8 @@
 !domains/bare_metal/provisioning/iac/**
 !provisioning/compute/service/pyproject.toml
 !provisioning/compute/service/uv.lock
+!provisioning/compute/service/collections/
+!provisioning/compute/service/collections/*.tar.gz
 !scripts/
 !scripts/uv_project.py
 

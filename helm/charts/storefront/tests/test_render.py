@@ -28,7 +28,6 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import tomllib
 from pathlib import Path
 
 CHART = Path(__file__).resolve().parents[1]
@@ -482,6 +481,16 @@ def test_the_renamed_servicing_interval_is_refused_in_any_spelling() -> None:
         _refused(_render(agent=_with_config(**{key: 30})), key)
     config = _config(_ok(_render(agent=_with_config(settlement_servicing_interval_seconds=30))))
     assert config["settlement_servicing_interval_seconds"] == 30
+
+
+def test_the_renamed_seller_checkpoint_is_refused_in_any_spelling() -> None:
+    """The storefront refuses to start on the checkpoint's old key; the schema
+    refuses it first, and its replacement passes through."""
+    for key in ("seller_model_path", "Seller_Model_Path"):
+        _refused(_render(agent=_with_config(negotiation={key: "/models/seller.pt"})), key)
+    rl = {"seller_model_path": "/models/seller.pt"}
+    config = _config(_ok(_render(agent=_with_config(negotiation={"rl": rl}))))
+    assert config["negotiation"]["rl"] == rl
 
 
 def test_the_removed_registry_switch_is_refused_in_any_spelling() -> None:
@@ -1301,16 +1310,13 @@ else:
 """
 
 
-def _startup_refusal(config: dict, python: str, *, operator_toml: str | None = None) -> str | None:
+def _startup_refusal(config: dict, python: str) -> str | None:
     """What the storefront's own startup refusal reports for one rendered
-    document, or None when it would start. ``operator_toml`` is an operator's own
-    ``storefront.toml``, which the loader merges beneath the rendered document."""
+    document, or None when it would start."""
     with tempfile.TemporaryDirectory() as home:
         directory = Path(home) / "arkhai"
         directory.mkdir()
         (directory / "storefront.json").write_text(json.dumps(config))
-        if operator_toml is not None:
-            (directory / "storefront.toml").write_text(operator_toml)
         loaded = subprocess.run(
             [python, "-c", _REFUSAL_PROBE],
             env={**os.environ, "XDG_CONFIG_HOME": home},
@@ -1568,14 +1574,15 @@ EXAMPLE_AGENT = "seller"
 AUTHORITY_MINIMUM_WINDOW = 14 * 86400
 
 
-def _render_example(*layers: dict) -> subprocess.CompletedProcess[str]:
+def _render_example(*layers: dict | str) -> subprocess.CompletedProcess[str]:
     """Render the storefront chart alone with its production example, which
-    states the globals the chart reads, then each of ``layers`` in order."""
+    states the globals the chart reads, then each of ``layers`` in order: values,
+    or the text of a values file."""
     with tempfile.TemporaryDirectory() as directory:
         command = ["helm", "template", RELEASE, str(CHART), "--values", str(EXAMPLE)]
         for index, layer in enumerate(layers):
             path = Path(directory) / f"layer-{index}.json"
-            path.write_text(json.dumps(layer))
+            path.write_text(layer if isinstance(layer, str) else json.dumps(layer))
             command += ["--values", str(path)]
         return subprocess.run(command, check=False, capture_output=True, text=True)
 
@@ -1626,9 +1633,10 @@ def test_the_production_example_offers_on_demand_and_spot_through_live_payments(
 
 def test_the_production_example_passes_the_storefront_startup_check() -> None:
     """`deployment-state`'s "The production example is rendered": the rendered
-    document loads with the storefront's own loader, and its startup refusal
-    finds nothing, which shows it publishable, not that the storefront starts on
-    it, since the runtime also needs the credential and the overlay's keys."""
+    document loads with the storefront's own loader, its startup refusal finds
+    nothing, and the domain contributions it names are the installed ones, which
+    shows it publishable, not that the storefront starts on it, since the runtime
+    also needs the credential and the overlay's keys."""
     python = os.environ.get("STOREFRONT_PYTHON")
     if not python:
         print("skip: STOREFRONT_PYTHON unset; the storefront startup check did not run")
@@ -1644,6 +1652,7 @@ def test_the_production_example_passes_the_storefront_startup_check() -> None:
         probe = (
             "import json, warnings; warnings.simplefilter('ignore')\n"
             "from market_storefront.utils import config as c\n"
+            "c.storefront_domain_registry()\n"
             "print(json.dumps([c.settings.port, c.settings.get('identity.principal.identifier'),"
             " sorted(c.get_registry_authorities())]))"
         )
@@ -1724,16 +1733,13 @@ print(json.dumps({"options": options, "refusals": refusals}))
 """.replace("MINIMUM_WINDOW", str(AUTHORITY_MINIMUM_WINDOW))
 
 
-def _published(config: dict, python: str, *, operator_toml: str | None = None) -> dict:
+def _published(config: dict, python: str) -> dict:
     """The options and refusals ``_PUBLICATION_PROBE`` reports for one rendered
-    document, read with the storefront's own loader, beneath which it merges
-    ``operator_toml`` as an operator's own ``storefront.toml``."""
+    document, read with the storefront's own loader."""
     with tempfile.TemporaryDirectory() as home:
         directory = Path(home) / "arkhai"
         directory.mkdir()
         (directory / "storefront.json").write_text(json.dumps(config))
-        if operator_toml is not None:
-            (directory / "storefront.toml").write_text(operator_toml)
         loaded = subprocess.run(
             [python, "-c", _PUBLICATION_PROBE],
             env={**os.environ, "XDG_CONFIG_HOME": home},
@@ -1779,56 +1785,46 @@ def test_the_production_example_publishes_both_recurring_options() -> None:
 
 
 #: The seller quickstart, whose "Offering on-demand and spot" shows a seller the
-#: declaration and clauses the production example deploys, as TOML.
+#: declaration and clauses the production example deploys, as values.
 SELLER_QUICKSTART = REPO / "docs" / "seller-quickstart.md"
 QUICKSTART_SECTION = "## Offering on-demand and spot"
 QUICKSTART_PAYEE_PLACEHOLDER = "<YOUR_PAYEE_ACCOUNT>"
 
 
-def _quickstart_rate_servicing_toml(payee_account: str) -> str:
-    """The one TOML block of the quickstart's "Offering on-demand and spot", its
+def _quickstart_rate_servicing_layer(payee_account: str) -> str:
+    """The one YAML block of the quickstart's "Offering on-demand and spot", its
     payee account placeholder given ``payee_account``."""
     text = SELLER_QUICKSTART.read_text()
     section = text.split(f"\n{QUICKSTART_SECTION}\n", 1)[1].split("\n## ", 1)[0]
-    (block,) = re.findall(r"```toml\n(.*?)```", section, flags=re.DOTALL)
+    (block,) = re.findall(r"```yaml\n(.*?)```", section, flags=re.DOTALL)
     assert QUICKSTART_PAYEE_PLACEHOLDER in block, block
     return block.replace(QUICKSTART_PAYEE_PLACEHOLDER, payee_account)
 
 
 def test_the_seller_quickstart_shows_the_production_examples_rate_servicing() -> None:
-    """The TOML the seller quickstart shows for offering on-demand and spot, its
-    payee account given the example's, is the example's declaration and its whole
+    """The values the seller quickstart shows for offering on-demand and spot, its
+    payee account given the example's, are the example's declaration and its whole
     `pricing` — the default horizon and both clauses — so the two cannot drift
-    apart. The storefront's own loader reads it as an operator's
-    `storefront.toml`, beneath the rendered example stripped of those tables: its
-    startup refusal finds nothing, and its publication step publishes an
-    on-demand and a spot option, with nothing refused, under the horizon the
-    TOML states."""
+    apart: layered over the example stripped of both, they render the example's
+    own document. That stripped document declares no rate servicing and publishes
+    no option, so the options the storefront's publication step publishes from the
+    whole are the quickstart's."""
     config = _example_config(_ok(_render_example()))
     payee_account = config["pricing"]["settlements"][0]["mechanism_input"]["payee_account"]
-    operator_toml = _quickstart_rate_servicing_toml(payee_account)
-    shown = tomllib.loads(operator_toml)
+    stripped_of = {"Settlement": {"rate_servicing": None}, "pricing": None}
+    without = {"agents": {EXAMPLE_AGENT: {"config": stripped_of}}}
 
-    assert sorted(shown) == ["Settlement", "pricing"], sorted(shown)
-    assert shown["Settlement"] == {"rate_servicing": config["Settlement"]["rate_servicing"]}, shown
-    assert shown["pricing"] == config["pricing"], shown
+    stripped = _example_config(_ok(_render_example(without)))
+    assert "rate_servicing" not in stripped["Settlement"], stripped["Settlement"]
+    assert "pricing" not in stripped, stripped
+    shown = _quickstart_rate_servicing_layer(payee_account)
+    assert _example_config(_ok(_render_example(without, shown))) == config
 
     python = os.environ.get("STOREFRONT_PYTHON")
     if not python:
-        print("skip: STOREFRONT_PYTHON unset; the quickstart's storefront checks did not run")
+        print("skip: STOREFRONT_PYTHON unset; the quickstart's storefront check did not run")
         return
-    settlement = {key: value for key, value in config["Settlement"].items() if key != "rate_servicing"}
-    rendered = {**{key: value for key, value in config.items() if key != "pricing"}, "Settlement": settlement}
-    refusal = _startup_refusal(rendered, python, operator_toml=operator_toml)
-    assert refusal is None, refusal
-    published = _published(rendered, python, operator_toml=operator_toml)
-    assert published["refusals"] == [], published["refusals"]
-    assert [option["entitlements"] for option in published["options"]] == [
-        ["payer"], ["payee", "payer"],
-    ], published["options"]
-    # Without the TOML, the stripped document declares no rate servicing and
-    # states no clause of its own, so the options above are the TOML's.
-    assert _published(rendered, python)["options"] == []
+    assert _published(stripped, python)["options"] == []
 
 
 def main() -> int:

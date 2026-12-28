@@ -615,8 +615,8 @@ def register(app: typer.Typer) -> None:
         # in buyer.toml, mirroring the seller's [negotiation] knob.
         # `policies` is the explicit ordered list; `policy_mode` is the
         # legacy single-terminal key. The buyer wheel installs without
-        # torch by default — set "bisection" to avoid the RL self-register
-        # path blowing up. When both are unset, negotiate_with_seller
+        # torch by default, and an `rl` policy then exits its first round
+        # with `torch_unavailable`. When both are unset, negotiate_with_seller
         # falls through to its default chain.
         chain = None
         if resume_state is not None:

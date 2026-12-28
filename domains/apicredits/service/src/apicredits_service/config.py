@@ -1,25 +1,19 @@
 """
 The application's configuration: the layered settings, with its secrets resolved.
 
-The settings resolve as ``apicredits_service.settings_source`` describes; a
-mounted storefront TOML is a further fallback for `storefront_admin_key`, below
-every configured source (see below). Everything here resolves at import, so an
-unreadable secret fails while an operator is watching.
+The settings resolve as ``apicredits_service.settings_source`` describes.
+Everything here resolves at import, so an unreadable secret fails while an
+operator is watching.
 
-storefront_admin_key resolution:
-  ``storefront_admin_key_file`` selects one exact role-scoped secret file.
-  Inline and file values are mutually exclusive. The historical mounted
-  storefront-TOML fallback remains for non-Compose deployments that have not
-  selected either explicit source.
+The admin key is ``storefront_admin_key``, stated inline, or the content of the
+file ``storefront_admin_key_file`` names. The two are mutually exclusive, no
+other source is read, and with neither the service holds no admin key.
 """
 
 from __future__ import annotations
 
-import os
 import stat
-import tomllib
 from pathlib import Path
-from typing import List
 
 from dynaconf import Dynaconf
 from market_authenticated_requests import AuthenticatedRequestsSettings
@@ -27,32 +21,6 @@ from market_authenticated_requests import AuthenticatedRequestsSettings
 from apicredits_service.settings_source import load_settings_source
 
 _dynaconf = load_settings_source()
-
-
-def _resolve_storefront_admin_key_from_mount() -> str:
-    """Read `admin_api_key` from a mounted storefront TOML, if present.
-
-    Returns the value or "" if no candidate file exists or the key is
-    missing. Errors (malformed TOML, permission denied) fall back
-    silently so a misconfigured mount can't crash service startup.
-    """
-    candidates: List[Path] = []
-    override = os.environ.get("STOREFRONT_TOML_PATH", "").strip()
-    if override:
-        candidates.append(Path(override))
-    candidates.append(Path("/etc/arkhai/storefront.toml"))
-
-    for path in candidates:
-        if not path.is_file():
-            continue
-        try:
-            data = tomllib.loads(path.read_text())
-        except (OSError, tomllib.TOMLDecodeError):
-            continue
-        key = data.get("admin_api_key")
-        if isinstance(key, str) and key:
-            return key
-    return ""
 
 
 def _read_admin_key_file(file_name: str) -> str:
@@ -77,10 +45,6 @@ if _inline_key and _key_file:
     )
 if _key_file:
     _dynaconf.set("storefront_admin_key", _read_admin_key_file(_key_file))
-elif not _inline_key:
-    _fallback_key = _resolve_storefront_admin_key_from_mount()
-    if _fallback_key:
-        _dynaconf.set("storefront_admin_key", _fallback_key)
 
 
 class Settings:

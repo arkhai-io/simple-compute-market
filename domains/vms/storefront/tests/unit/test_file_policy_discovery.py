@@ -12,6 +12,7 @@ import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from market_policy.negotiation_middleware import (
     NegotiationContext,
     NegotiationDecision,
@@ -89,6 +90,32 @@ def test_load_storefront_chain_builds_dispatch_for_policy_table():
         "accept_unpriced_selection_middleware",
         "escrow_kind_dispatch_middleware",
     ]
+
+
+_RL_NAMES = ("rl", "erc20_rl", "native_token_rl", "erc1155_rl")
+
+
+@pytest.fixture
+def no_rl_policy_registered():
+    """Registering one RL name registers all four, so each case starts from none."""
+    before = dict(_REGISTRY)
+    for name in _RL_NAMES:
+        _REGISTRY.pop(name, None)
+    yield
+    _REGISTRY.clear()
+    _REGISTRY.update(before)
+
+
+@pytest.mark.parametrize("name", _RL_NAMES)
+@pytest.mark.usefixtures("no_rl_policy_registered")
+def test_a_chain_naming_an_rl_policy_registers_it(name):
+    """Registering needs no torch, which only the storefront's `rl` extra
+    installs: a decision reports its absence, not the chain's construction."""
+    chain = storefront_round._load_storefront_chain(
+        negotiation_config=SimpleNamespace(policies=[name], policy_mode=""),
+        extra_policy_paths=[],
+    )
+    assert chain[-1].__name__ == "rl_middleware"
 
 
 def test_xdg_default_path_is_discovered(tmp_path, monkeypatch):

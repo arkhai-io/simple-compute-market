@@ -45,7 +45,6 @@ test
 !README.md
 Makefile
 Dockerfile*
-docker-compose*.yml
 .dockerignore
 
 # IDE & Editor

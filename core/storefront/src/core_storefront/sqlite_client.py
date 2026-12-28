@@ -259,8 +259,11 @@ def write_listing_update(
     closed is refused unless ``reopened_by`` is ``seller``, and a
     reconciliation close of a seller-closed listing keeps the seller's reason,
     so no reconciliation path can turn a seller's close into one it may undo.
-    The closure reason is read and written in the caller's transaction, which
-    should be ``BEGIN IMMEDIATE`` so no other writer interleaves.
+    A close that changes neither the status nor the reason, and supplies no
+    other column, writes nothing, ``updated_at`` included, so a repeated close
+    leaves the listing as the writes since the first one left it. The closure
+    reason is read and written in the caller's transaction, which should be
+    ``BEGIN IMMEDIATE`` so no other writer interleaves.
     """
     if status is not None:
         _require_consistent_closure(status, closed_by)
@@ -274,11 +277,16 @@ def write_listing_update(
                 f"reopened_by must be one of {sorted(LISTING_CLOSED_BY_VALUES)}, "
                 f"not {reopened_by!r}"
             )
-    if status in ("open", "closed") and _stored_closed_by(conn, listing_id) == "seller":
-        if status == "open" and reopened_by != "seller":
-            raise SellerClosedListingError(listing_id)
-        if status == "closed":
-            closed_by = "seller"
+    repeats_close = False
+    if status in ("open", "closed"):
+        stored_closed_by = _stored_closed_by(conn, listing_id)
+        if stored_closed_by == "seller":
+            if status == "open" and reopened_by != "seller":
+                raise SellerClosedListingError(listing_id)
+            if status == "closed":
+                closed_by = "seller"
+        # Only a closed listing has a stored reason.
+        repeats_close = status == "closed" and stored_closed_by == closed_by
 
     updates: list[str] = []
     values: list[Any] = []
@@ -289,11 +297,6 @@ def write_listing_update(
         updates.append(f"{field}=?")
         values.append(_serialize_json(value) if serialize else value)
 
-    add("status", status)
-    if status is not None:
-        updates.append("closed_by=?")
-        values.append(closed_by)
-    add("updated_at", updated_at or store_timestamp())
     add("listing_resource", listing_resource, serialize=True)
     add("fulfillment_resource", fulfillment_resource, serialize=True)
     for name, value in (
@@ -316,6 +319,13 @@ def write_listing_update(
     if rate_structure is not UNSET:
         updates.append("rate_structure=?")
         values.append(None if rate_structure is None else _serialize_json(rate_structure))
+    if repeats_close and not updates:
+        return
+    add("status", status)
+    if status is not None:
+        updates.append("closed_by=?")
+        values.append(closed_by)
+    add("updated_at", updated_at or store_timestamp())
     conn.execute(
         f"UPDATE listings SET {', '.join(updates)} WHERE listing_id=?",
         (*values, listing_id),

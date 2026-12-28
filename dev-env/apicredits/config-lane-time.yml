@@ -1,0 +1,19 @@
+# The API-credit service's profile the API-credit end-to-end lane alone loads,
+# after the stack's: ACTIVE_PROFILES=stack,lane-time
+# (compose.apicredits-lane.yml). No other stack loads it, so the service stays on
+# wall time elsewhere.
+#
+# Every party of a lane runs one injected time, which the lane-time fixture sets
+# through the service's administrator time route.
+time:
+  source: injected
+
+# The operator that fixture signs as, added to the roles config-stack.yml names by
+# Dynaconf's merge of the two tables; its lists are not repeated here, since a
+# repeated entry would be merged in twice. Anvil 9, a well-known development key
+# never for a public network; e2e-tests/config/config-apicredits-lane.yml holds its
+# credential.
+trusted_principals:
+  admin:
+    - scheme: "eip191"
+      identifier: "0xa0ee7a142d267c1f36714e4a8f75612f20a79720"

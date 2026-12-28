@@ -1,5 +1,5 @@
 # Site profile for Bob's provisioning authority, `provisioning`, in the VM lane
-# and the full local stack: compose.vms-local.yml binds it into
+# and a local run: compose.vms-local.yml binds it into
 # CONFIG_DIRECTORY=/app/config beside the packaged config.yml and
 # config-docker.yml, and loads ACTIVE_PROFILES=docker,vms-bob-site,<mode>.
 #
@@ -29,3 +29,10 @@ storefront_site_id: "default"
 admin_identity:
   scheme: "eip191"
   identifier: "0x9965507d1a55bcc2695c58ba16fb37d819b0a4dc"
+
+# The container's database, in the data directory the image creates.
+database_url: "sqlite:////app/data/provisioning.db"
+
+# Bob's storefront, by its Compose service name and port: the service
+# reports its leases' ends and freed capacity there.
+storefront_url: "http://bob-storefront:8001"

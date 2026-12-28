@@ -128,6 +128,5 @@ starts frozen at the wall instant it started, logs that at startup, and mounts
 `POST /admin/time` beside `/admin/api-keys`, behind the same administrator bearer
 key, `REGISTRY_ADMIN_API_KEY`; `GET /admin/status`, behind that key too, reports
 the time section in either mode. Publisher authentication and listing decisions
-read that source. No chart default, production Compose stack or example env file
-sets it; only the lanes' registry profile, `dev-env/registry/config-payments-lane.env`,
+read that source. No chart default or example values file sets it; only the lanes' registry profile, `dev-env/registry/config-payments-lane.env`,
 does ([injected time](../injected-time/architecture.md)).

@@ -56,13 +56,19 @@ _BOOTSTRAP_OPTIONS = DynaconfBootstrapOptions(
 )
 
 
-def _load_bootstrap(environ: Mapping[str, str]) -> DynaconfBootstrapResult:
-    """Build settings from resolver variables owned by this composition root."""
+def _load_bootstrap(
+    *, config_directory: str | None, active_profiles: str
+) -> DynaconfBootstrapResult:
+    """Build settings from the resolver values this composition root reads.
+
+    With no directory the packaged one is read, and an empty profile list layers
+    no profile.
+    """
 
     return load_dynaconf(
         _BOOTSTRAP_OPTIONS,
-        config_directory=environ.get("CONFIG_DIRECTORY"),
-        active_profiles=environ.get("ACTIVE_PROFILES", ""),
+        config_directory=config_directory,
+        active_profiles=active_profiles,
     )
 
 
@@ -87,7 +93,10 @@ class InvalidSettingError(ValueError):
     """The configuration states a value a setting refuses, named by its key."""
 
 
-_bootstrap = _load_bootstrap(os.environ)
+_bootstrap = _load_bootstrap(
+    config_directory=os.environ.get("CONFIG_DIRECTORY"),
+    active_profiles=os.environ.get("ACTIVE_PROFILES", ""),
+)
 _CONFIG_DIR = _bootstrap.config_directory
 _active_profiles = list(_bootstrap.active_profiles)
 _includes = [str(path) for path in _bootstrap.includes]

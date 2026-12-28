@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import base64
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
+import injected_time
 import pytest
+from injected_time import InjectedTime
 
 from market_core import DomainIdentity
 from market_identity import Identity, IdentityScheme
@@ -30,6 +33,10 @@ _SELLER = Identity(
     scheme=IdentityScheme.ED25519,
     identifier=base64.urlsafe_b64encode(bytes([0x11]) * 32).rstrip(b"=").decode(),
 )
+
+
+#: 2026-11-16T09:30:00Z.
+INSTANT = 1794821400
 
 
 def _binding(listing_id: str = "listing-a") -> StorefrontListingBinding:
@@ -87,6 +94,15 @@ async def _persist(
 @pytest.fixture
 def client(tmp_path) -> SQLiteClient:
     return SQLiteClient(core_database(tmp_path / "storefront.db"))
+
+
+def _listing_row(client: SQLiteClient, listing_id: str) -> dict[str, object]:
+    """The listing's row as stored, every column of it."""
+    with sqlite3.connect(client.db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        return dict(
+            conn.execute("SELECT * FROM listings WHERE listing_id = ?", (listing_id,)).fetchone()
+        )
 
 
 async def test_close_requires_a_reason_and_the_listing_reports_it(client):
@@ -157,6 +173,65 @@ async def test_reconciliation_close_keeps_a_seller_close(client):
     )
 
     assert (await client.load_listing(listing_id=listing_id))["closed_by"] == "seller"
+
+
+@pytest.fixture
+def source() -> Iterator[InjectedTime]:
+    before = injected_time.installed()
+    installed = InjectedTime(start=INSTANT)
+    injected_time.install(installed)
+    yield installed
+    injected_time.install(before)
+
+
+@pytest.mark.parametrize(
+    ("first", "repeat"),
+    [
+        ("seller", "seller"),
+        ("reconciliation", "reconciliation"),
+        ("seller", "reconciliation"),
+    ],
+)
+async def test_a_close_that_changes_nothing_leaves_the_row_alone(client, source, first, repeat):
+    listing_id = await _persist(client)
+    await client.update_listing(listing_id=listing_id, status="closed", closed_by=first)
+    await client.set_listing_paused(listing_id=listing_id, paused=True)
+    before = _listing_row(client, listing_id)
+
+    source.set(INSTANT + 60)
+    await client.update_listing(listing_id=listing_id, status="closed", closed_by=repeat)
+    await client.update_listing(
+        listing_id=listing_id, status="closed", closed_by=repeat, updated_at="2026-11-16T10:00:00"
+    )
+
+    assert _listing_row(client, listing_id) == before
+
+
+async def test_a_seller_close_of_a_reconciliation_close_is_recorded(client, source):
+    listing_id = await _persist(client)
+    await client.update_listing(
+        listing_id=listing_id, status="closed", closed_by="reconciliation"
+    )
+
+    source.set(INSTANT + 60)
+    await client.update_listing(listing_id=listing_id, status="closed", closed_by="seller")
+
+    row = _listing_row(client, listing_id)
+    assert (row["closed_by"], row["updated_at"]) == ("seller", "2026-11-16T09:31:00")
+
+
+async def test_a_repeated_close_supplying_another_column_is_written(client, source):
+    listing_id = await _persist(client)
+    await client.update_listing(listing_id=listing_id, status="closed", closed_by="seller")
+
+    source.set(INSTANT + 60)
+    await client.update_listing(
+        listing_id=listing_id, status="closed", closed_by="seller", max_duration_seconds=None
+    )
+
+    row = _listing_row(client, listing_id)
+    assert (row["status"], row["closed_by"]) == ("closed", "seller")
+    assert (row["max_duration_seconds"], row["updated_at"]) == (None, "2026-11-16T09:31:00")
 
 
 async def test_reopener_is_recorded_only_with_a_reopen(client):

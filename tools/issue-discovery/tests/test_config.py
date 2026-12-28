@@ -159,7 +159,7 @@ def test_targeted_repro_profiles_are_minimal_and_explicit() -> None:
         "teardown",
     ]
     assert profiles["fresh-volumes"]["env"] == {
-        "ISSUE_DISCOVERY_COMPOSE_ARGS": "-f docker-compose.yml -f /tmp/scm-no-redis-port.yml"
+        "ISSUE_DISCOVERY_COMPOSE_ARGS": "-f compose.vms.yml -f compose.vms-local.yml -f /tmp/scm-no-redis-port.yml"
     }
     assert profiles["zerotier-build-path"]["phases"] == [
         "source_identity",
