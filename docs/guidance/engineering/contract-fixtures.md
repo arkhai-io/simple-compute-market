@@ -39,3 +39,8 @@ frames and signs a message there is a second framing implementation nothing chec
 against the producer. Each obtains a signed message from the producer's own fixture, which
 uses the same framing function as the producer's verifier and is pinned by the
 producer's published test vectors.
+
+An implementation of the protocol in another language is the exception: it frames and
+signs for itself, since that independence is what it is there to show, and it is held
+to the producer's published test vectors
+([Cross-language conformance](conformance-tests.md)).
