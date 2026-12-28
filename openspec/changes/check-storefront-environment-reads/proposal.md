@@ -52,6 +52,11 @@ services' definitions into conformance.
   development files, and `make deploy-compose` and `make stop-compose` go.
 - Remove the API-credit service's fallback that reads an admin key from the storefront's
   `storefront.toml` at `STOREFRONT_TOML_PATH`.
+- Make the quickstarts' multi-line steps root `Makefile` targets — a seller's and a registry's keys,
+  Secrets and installs, the host check and key minting — with `make test-rl` for the RL policy's
+  tests, and drop the quickstarts' instructions to clone the repository.
+- Install the provisioning image's Ansible collections from archives committed beside it rather than
+  from Galaxy, the public-content guard admitting those archives alone.
 - State the check as a `deployment-state` requirement, naming it as the enforcement of the
   storefront requirement, and bind "A stack's configuration lives in committed files" to the
   lanes' stacks alone.
@@ -87,6 +92,8 @@ in `scripts/`:
 
 - `dev-env/apicredits/`
 - `domains/apicredits/service/tests/unit/test_stack_profiles.py`
+- `openspec/specs/api-credits/configuration.md`
+- `provisioning/compute/service/collections/`
 
 ## Impact
 
@@ -113,6 +120,10 @@ in `scripts/`:
   provisioning service.
 - `apicredits_service/config.py`; the payments preflight's seller blocker text in
   `kit/arkhai-payments`; the VM storefront's values-schema docstring.
+- The script `operator_release.py` in `scripts/` with its tests, and the root `Makefile`'s
+  `seller-*`, `registry-*` and `test-rl` targets.
+- `provisioning/compute/service/Dockerfile` and its ignore file, the archives and their test,
+  `scripts/check_public_content.py` with `scripts/reviewed-binaries.toml`, and `.gitattributes`.
 - Version bumps of the packages whose released behaviour changes: the API-credit service, the
   provisioning service, `arkhai-vms-negotiation` and the VM storefront, and `kit/arkhai-payments`
   for its message.
@@ -130,7 +141,10 @@ Beside it: `docs/guidance/repository/service-configuration.md`,
 `docs/bare-metal-seller-quickstart.md`, `docs/indexer-quickstart.md`,
 `openspec/specs/deployment-state/architecture.md`, `docs/guidance/repository/compose-stacks.md`,
 `docs/development/TESTING.md`, `docs/release-handbook.md`'s "Compatibility to retire", and the
-configuration guidance of `buyer-compute-rfqs` and `introduction-custody`.
+configuration guidance of `buyer-compute-rfqs` and `introduction-custody`; and
+`openspec/specs/api-credits/configuration.md`, `docs/buyer-quickstart.md`,
+`docs/guidance/repository/images.md`, `openspec/specs/market-change-workflow/README.md` and
+`AGENTS.md`'s exceptions.
 
 ### Knowledge to promote
 
@@ -159,8 +173,8 @@ configuration guidance of `buyer-compute-rfqs` and `introduction-custody`.
 - D11: the rule binds the services, not the buyer CLIs — `service-configuration.md`.
 - D12: the API-credit service's stack profiles — `docs/development/DEPLOYMENT_AND_CONFIG.md`,
   "Profile-based configuration".
-- D13: the API-credit service's admin key forms — `apicredits_service/settings.toml`'s comments and
-  `DEPLOYMENT_AND_CONFIG.md`.
+- D13: the API-credit service's admin key forms —
+  `openspec/specs/api-credits/configuration.md` and `apicredits_service/settings.toml`'s comments.
 - D14: the definition tests — `openspec/specs/deployment-state/spec.md` and
   `service-configuration.md`.
 - D15: no permanent destination — the names are the check's own and need no record beyond it.
@@ -168,6 +182,11 @@ configuration guidance of `buyer-compute-rfqs` and `introduction-custody`.
   `domains/vms/training/README.md` and the VM storefront's packaged `settings.toml` comments; the
   old checkpoint key's refusal and its retirement — `docs/release-handbook.md`, "Compatibility to
   retire".
+- D17: an operator's multi-line steps are make targets — the three quickstarts,
+  `VALIDATION_RUNBOOK.md`, and the `Makefile` targets' help.
+- D18: the provisioning image's collections are committed archives, which the guard admits by path
+  and digest — `images.md`, the collections' README, `market-change-workflow`'s README, "Public
+  repository content checks", and `AGENTS.md`, "Exceptions to shared guidance".
 
 ## Dependencies
 

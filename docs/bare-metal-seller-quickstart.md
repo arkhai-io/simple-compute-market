@@ -33,6 +33,8 @@ buyer-side escrow requirements.
 
 The installed `arkhai-bare-metal-buyer` contribution supplies `market bare-metal` discovery, negotiation, contact introduction, and physical lifecycle commands. A running seller deployment is not end-to-end evidence until the public path also observes authenticated access, teardown, and access revocation against a disposable host.
 
+Every `make` command below runs from the root of a checkout of this repository.
+
 ## Build the images
 
 ```bash
@@ -41,7 +43,7 @@ make build-seller
 
 `build-seller` builds `arkhai:bare-metal-storefront` and
 `arkhai:compute-provisioning`, beside the VM storefront's image. The
-[VM seller quickstart](./seller-quickstart.md#1-get-the-code-and-build) says how a
+[VM seller quickstart](./seller-quickstart.md#1-build-the-images) says how a
 cluster gets them. The storefront's image installs the
 `arkhai-bare-metal-storefront` wheel, copies no repository source, and sets no
 application setting: the storefront reads every setting from its mounted
@@ -338,10 +340,27 @@ that mode.
 
 ## Prepare service credentials
 
+Keep your values files, secret files and keys in a directory outside the checkout,
+`~/bare-metal-seller` here, and deploy into a namespace of its own:
+
+```bash
+mkdir -m 700 ~/bare-metal-seller
+kubectl create namespace bare-metal-seller
+kubectl config set-context --current --namespace bare-metal-seller
+```
+
 Generate the storefront's, the provisioning authority's and your administrator's
-keys, and install the machine's SSH key, as the
-[VM seller quickstart](./seller-quickstart.md#identities) does;
-`bare-metal-storefront administrator create-key` is the same command. The
+keys, and the SSH key the provisioning service reaches the machine with, and install
+its public key on the machine:
+
+```bash
+make seller-keys DIR=~/bare-metal-seller
+ssh-copy-id -i ~/bare-metal-seller/keys/id_ed25519 <ssh_user>@<ssh_host>
+```
+
+The [VM seller quickstart](./seller-quickstart.md#identities) says what the first
+writes and prints, and which CLI it needs installed; `bare-metal-storefront` serves as
+well as `market-storefront`. The
 storefront's Secret overlay, `storefront.secrets.toml`, holds, for Alkahest, the
 seller wallet's key, and any other secret setting, such as a registry's write token
 or a delivery sink's credentials:
@@ -354,20 +373,11 @@ private_key = "<seller wallet key>"
 "https://registry.example.com" = "<write token>"
 ```
 
-Create one Secret for each, in the namespace you deploy to:
+With that file in your directory, create the Secrets, the five the
+[VM seller quickstart](./seller-quickstart.md#secrets) lists:
 
 ```bash
-echo '{}' > config-provisioning-secrets.yml
-
-kubectl create secret generic storefront-identity \
-  --from-file=credential=keys/storefront.credential
-kubectl create secret generic storefront-runtime \
-  --from-file=storefront.secrets.toml
-kubectl create secret generic provisioning-identity \
-  --from-file=credential=keys/provisioning.credential
-kubectl create secret generic provisioning-runtime \
-  --from-file=config-provisioning-secrets.yml
-kubectl create secret generic provisioning-ssh --from-file=keys/id_ed25519
+make seller-secrets DIR=~/bare-metal-seller NAMESPACE=bare-metal-seller
 ```
 
 A credential file holds the credential as its scheme encodes it — unpadded
@@ -553,35 +563,30 @@ projections only among the listed trusted sites.
 
 ## Start and inspect
 
-Install the two charts from the checkout, each a release of its own. The names
-matter: `capacity.sites` names the provisioning release's Service, and
-`storefront_url` the storefront's, `<release>-bare-metal-storefront`:
+Install the two charts from the checkout, with both values files in your directory:
 
 ```bash
-CHARTS=<checkout>/helm/charts
-helm install site-provisioning "$CHARTS/provisioning" -f site-values.yaml
-kubectl rollout status deploy/site-provisioning
-
-helm install seller "$CHARTS/bare-metal-storefront" -f storefront-values.yaml
-kubectl rollout status deploy/seller-bare-metal-storefront
+make seller-install SELLER=bare-metal DIR=~/bare-metal-seller NAMESPACE=bare-metal-seller
 ```
+
+It installs the provisioning chart as the release `site-provisioning`, waits for it to
+start, and then does the same with the bare-metal storefront chart as `seller`. The
+names matter: `capacity.sites` names the provisioning release's Service, and
+`storefront_url` the storefront's, `<release>-bare-metal-storefront`.
 
 Smoke-test that the provisioning pod reaches the machine with the mounted key,
 naming its `ssh_host`, `ssh_user` and pin, one of its `host_keys`:
 
 ```bash
-kubectl exec deploy/site-provisioning -- sh -c "
-  echo '<ssh_host> <host key>' > /tmp/known_hosts
-  ansible all -i '<ssh_host>,' -u <ssh_user> \
-    --private-key /home/appuser/.ssh/id_ed25519 \
-    --ssh-common-args='-o UserKnownHostsFile=/tmp/known_hosts' -m ping"
+make seller-check-host SELLER=bare-metal NAMESPACE=bare-metal-seller \
+  HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<host key>"
 ```
 
 The storefront's Service is reachable only inside the cluster. Route your public
 endpoint to `seller-bare-metal-storefront:8000`, at `base_url`; the provisioning
-service needs no public route. After editing a values file, apply it with `helm
-upgrade` and the same arguments; after replacing a Secret, restart what reads it with
-`kubectl rollout restart`.
+service needs no public route. After editing a values file, run `make seller-install`
+again, which upgrades the releases; after replacing a Secret, restart what reads it
+with `kubectl rollout restart`.
 
 Administer the storefront from your own machine, with a `storefront.toml` naming its
 URL, its principal and your administrator key, as the operator handbook's

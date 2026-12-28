@@ -33,11 +33,11 @@ buyer-side escrow requirements.
   running, your ansible user has passwordless sudo and is in the `libvirt`
   group.
 
-## 1. Get the code and build
+Every `make` command below runs from the root of a checkout of this repository.
+
+## 1. Build the images
 
 ```bash
-git clone https://github.com/arkhai-io/simple-compute-market.git
-cd simple-compute-market
 make build-seller
 ```
 
@@ -56,12 +56,18 @@ repository in each chart's values below: `image.repository` for the storefront,
 ## 2. Configure
 
 Each service takes its public settings from its chart's values and its secrets from
-Kubernetes Secrets you create; no secret goes in a values file. Work in a directory outside the checkout, and in a namespace of its own:
+Kubernetes Secrets you create; no secret goes in a values file. Keep your values
+files, secret files and keys in a directory outside the checkout, `~/compute-seller`
+here, which the commands below take as `DIR`, and deploy into a namespace of its own:
 
 ```bash
+mkdir -m 700 ~/compute-seller
 kubectl create namespace compute-seller
 kubectl config set-context --current --namespace compute-seller
 ```
+
+The commands act on your current context, or on the one you give as
+`HELM_CONTEXT=<context>`.
 
 ### Identities
 
@@ -69,24 +75,27 @@ The storefront and the provisioning service each sign as a marketplace principal
 their own, and you administer both with a key of yours. Install the storefront's CLI
 as the operator handbook's
 ["Administering a storefront from an operator's machine"](operator-handbook.md#administering-a-storefront-from-an-operators-machine)
-does, and generate the three. Its command writes an Ed25519 key in the form a
-service's credential file holds, and prints the principal to state in the values
-below; its advice to pin the principal as an administrator's applies to yours alone:
+does, and generate the three:
 
 ```bash
-mkdir -m 700 keys
-for name in storefront provisioning administrator; do
-  market-storefront administrator create-key \
-    --reference "secret_file.v1:$PWD/keys/$name.credential"
-done
+make seller-keys DIR=~/compute-seller
 ```
+
+It writes `storefront.credential`, `provisioning.credential` and
+`administrator.credential` into `~/compute-seller/keys`, which only you can read. The
+storefront's CLI generates each, an Ed25519 key in the form a service's credential
+file holds, and prints the principal to state in the values below; its advice to pin
+the principal as an administrator's applies to yours alone. Beside them it writes
+`id_ed25519` and `id_ed25519.pub`, the SSH key the provisioning service reaches your
+hosts with (section 4). A key that exists is kept.
 
 Each service reads its credential file once at startup and refuses to start when it
 is missing or signs as another principal than its values state.
 
 ### Secrets
 
-The storefront's secret settings are one TOML file, `storefront.secrets.toml`:
+The storefront's secret settings are one TOML file, `storefront.secrets.toml`, in the
+same directory:
 
 ```toml
 [Wallet]
@@ -98,21 +107,25 @@ private_key = "0x<YOUR_SELLER_WALLET_KEY>"   # Alkahest settlement only
 ```
 
 The provisioning service's are one YAML file, `config-provisioning-secrets.yml`,
-which may hold `{}` until you need one, such as the `ssh_decryption_key` that
+which you need only once you have one to state, such as the `ssh_decryption_key` that
 protects a host key registered through its API.
 
 ```bash
-echo '{}' > config-provisioning-secrets.yml
-
-kubectl create secret generic storefront-identity \
-  --from-file=credential=keys/storefront.credential
-kubectl create secret generic storefront-runtime \
-  --from-file=storefront.secrets.toml
-kubectl create secret generic provisioning-identity \
-  --from-file=credential=keys/provisioning.credential
-kubectl create secret generic provisioning-runtime \
-  --from-file=config-provisioning-secrets.yml
+make seller-secrets DIR=~/compute-seller NAMESPACE=compute-seller
 ```
+
+It creates five Secrets, whose names the values below state:
+
+| Secret | Key | From |
+|---|---|---|
+| `storefront-identity` | `credential` | `keys/storefront.credential` |
+| `storefront-runtime` | `storefront.secrets.toml` | `storefront.secrets.toml` |
+| `provisioning-identity` | `credential` | `keys/provisioning.credential` |
+| `provisioning-runtime` | `config-provisioning-secrets.yml` | `config-provisioning-secrets.yml`, or `{}` without one |
+| `provisioning-ssh` | `id_ed25519` | `keys/id_ed25519` |
+
+A Secret that exists is kept. To replace one, `kubectl delete secret <name>` and run
+the command again.
 
 ### The storefront's values
 
@@ -388,15 +401,12 @@ The provisioning service creates VMs by running Ansible against your KVM hosts
 over SSH, so its release needs a Secret holding a key that reaches them and a host
 definitions document declaring them.
 
-1. Generate an SSH keypair the provisioning container will use to reach
-   your KVM hosts, install the pubkey on each host, and put the privkey in a
-   Secret under the key `id_ed25519`, which the chart mounts at
-   `/home/appuser/.ssh/id_ed25519`:
+1. Install the public key section 2 generated on each host. The provisioning
+   container reaches the hosts with its private key, which the chart mounts from
+   the Secret `provisioning-ssh` at `/home/appuser/.ssh/id_ed25519`:
 
    ```bash
-   ssh-keygen -t ed25519 -N "" -f keys/id_ed25519
-   ssh-copy-id -i keys/id_ed25519 <ansible_user>@<ssh_host>
-   kubectl create secret generic provisioning-ssh --from-file=keys/id_ed25519
+   ssh-copy-id -i ~/compute-seller/keys/id_ed25519 <ansible_user>@<ssh_host>
    ```
 
 2. Declare the execution hosts the service registers, in a host definitions
@@ -598,22 +608,20 @@ config:
   storefront_url: http://vm-storefront-seller:8001
 ```
 
-Install the two charts from the checkout, each a release of its own. The names
-matter: the storefront's values name the provisioning release's Service, and
-`storefront_url` the storefront's, `<release>-<agent>`:
+Install the two charts from the checkout, with both values files in your directory:
 
 ```bash
-CHARTS=<checkout>/helm/charts
-helm install vm-provisioning "$CHARTS/provisioning" -f provisioning-values.yaml
-kubectl rollout status deploy/vm-provisioning
-
-helm install vm-storefront "$CHARTS/storefront" -f storefront-values.yaml
-kubectl rollout status deploy/vm-storefront-seller
+make seller-install SELLER=vm DIR=~/compute-seller NAMESPACE=compute-seller
 kubectl logs deploy/vm-storefront-seller
 ```
 
+It installs the provisioning chart as the release `vm-provisioning`, waits for it to
+start, and then does the same with the storefront chart as `vm-storefront`. The names
+matter: the storefront's values name the provisioning release's Service, and
+`storefront_url` the storefront's, `<release>-<agent>`.
+
 Each release keeps its database on a volume that outlives `helm uninstall`. After
-editing a values file, apply it with `helm upgrade` and the same arguments; after
+editing a values file, run the same command again, which upgrades the releases; after
 replacing a Secret, restart what reads it with `kubectl rollout restart`. A
 service that refuses its configuration does not start and names why in its log; the
 operator handbook's
@@ -625,11 +633,8 @@ naming the host's `ssh_host`, `ssh_user` and pin, one of its `host_keys`, from i
 entry:
 
 ```bash
-kubectl exec deploy/vm-provisioning -- sh -c "
-  echo '<ssh_host> <host key>' > /tmp/known_hosts
-  ansible all -i '<ssh_host>,' -u <ssh_user> \
-    --private-key /home/appuser/.ssh/id_ed25519 \
-    --ssh-common-args='-o UserKnownHostsFile=/tmp/known_hosts' -m ping"
+make seller-check-host SELLER=vm NAMESPACE=compute-seller \
+  HOST=<ssh_host> HOST_USER=<ssh_user> HOST_KEY="<host key>"
 ```
 
 `SUCCESS / ping: pong` means a settled deal can create a VM on that host.
@@ -655,7 +660,7 @@ supports them.
 
 You administer it from your own machine, with the administrator key generated
 above. Name the storefront and the key in a configuration directory of their own,
-`operator/arkhai/storefront.toml`, as the handbook's
+`~/compute-seller/operator/arkhai/storefront.toml`, as the handbook's
 ["Administering a storefront from an operator's machine"](operator-handbook.md#administering-a-storefront-from-an-operators-machine)
 describes:
 
@@ -671,14 +676,14 @@ scheme = "ed25519"
 
 [Administrator.credential]
 provider = "secret_file.v1"
-locator  = "/<absolute path>/keys/administrator.credential"
+locator  = "/<absolute path>/compute-seller/keys/administrator.credential"
 ```
 
 To read the storefront's status, see what its next publication cycle would do, or
 run one now rather than wait for the timer:
 
 ```bash
-export XDG_CONFIG_HOME="$PWD/operator"
+export XDG_CONFIG_HOME=~/compute-seller/operator
 market-storefront status
 market-storefront publish --dry-run
 market-storefront publish

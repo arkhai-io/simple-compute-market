@@ -1,9 +1,11 @@
 """Publication checks exercise real Git additions and intermediate commits."""
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -255,6 +257,97 @@ def test_binary_addition_is_not_silently_accepted(repo: Path) -> None:
     assert any('binary' in f for f in checker.scan(repo, staged=True))
 
 
+BLOB = b'\x00' + b'reviewed'
+
+
+def add_binary(repo: Path, content: bytes = BLOB, name: str = 'assets/a file.bin') -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_bytes(content)
+    git(repo, 'add', name)
+
+
+def list_binary(repo: Path, content: bytes = BLOB, name: str = 'assets/a file.bin') -> None:
+    (repo / 'scripts').mkdir(exist_ok=True)
+    stage(repo, f'[[binary]]\npath = "{name}"\n'
+                f'sha256 = "{hashlib.sha256(content).hexdigest()}"\nreason = "Why."\n',
+          checker.REVIEWED)
+
+
+def test_a_binary_passes_only_with_its_path_and_content_listed(repo: Path) -> None:
+    list_binary(repo)
+    add_binary(repo)
+    assert checker.scan(repo, staged=True) == []
+
+    add_binary(repo, BLOB + b'!')
+    assert any('binary' in f for f in checker.scan(repo, staged=True))
+
+    add_binary(repo)
+    add_binary(repo, name='assets/another.bin')
+    assert len(checker.scan(repo, staged=True)) == 1
+
+
+def test_an_entry_in_the_worktree_alone_admits_nothing(repo: Path) -> None:
+    list_binary(repo)
+    git(repo, 'rm', '-q', '--cached', checker.REVIEWED)
+    add_binary(repo)
+    assert any('binary' in f for f in checker.scan(repo, staged=True))
+
+
+def test_a_commit_is_held_to_the_list_it_holds(repo: Path) -> None:
+    """A listed binary passes in every range holding its commit, though a later
+    commit replaces it; one committed before its entry is refused."""
+    base = git(repo, 'rev-parse', 'HEAD')
+    add_binary(repo)
+    list_binary(repo)
+    git(repo, 'commit', '-qm', 'add')
+    replacement = BLOB + b'2'
+    add_binary(repo, replacement)
+    list_binary(repo, replacement)
+    git(repo, 'commit', '-qm', 'replace')
+    assert checker.scan(repo, base=base) == []
+
+    late = git(repo, 'rev-parse', 'HEAD')
+    add_binary(repo, name='late.bin')
+    git(repo, 'commit', '-qm', 'binary')
+    list_binary(repo, name='late.bin')
+    git(repo, 'commit', '-qm', 'entry')
+    assert [f.split(':')[1] for f in checker.scan(repo, base=late)] == ['<binary file>']
+
+
+def test_deleting_a_binary_passes(repo: Path) -> None:
+    list_binary(repo)
+    add_binary(repo)
+    git(repo, 'commit', '-qm', 'add')
+    base = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'rm', '-q', 'assets/a file.bin', checker.REVIEWED)
+    assert checker.scan(repo, staged=True) == []
+    git(repo, 'commit', '-qm', 'remove')
+    assert checker.scan(repo, base=base) == []
+
+
+@pytest.mark.parametrize('listed', [
+    'not toml',
+    'other = 1\n',
+    'binary = "assets/a file.bin"\n',
+    '[[binary]]\npath = "assets/a file.bin"\n',
+    '[[binary]]\npath = "a"\nsha256 = "' + 'g' * 64 + '"\nreason = "Why."\n',
+    '[[binary]]\npath = "a"\nsha256 = "' + '0' * 64 + '"\nreason = " "\n',
+])
+def test_a_malformed_list_refuses(repo: Path, listed: str) -> None:
+    (repo / 'scripts').mkdir()
+    stage(repo, listed, checker.REVIEWED)
+    with pytest.raises(ValueError, match='reviewed-binaries'):
+        checker.scan(repo, staged=True)
+
+
+def test_the_repository_s_list_names_the_files_it_holds() -> None:
+    """Each entry is a committed file with the listed content, so none outlives it."""
+    entries = tomllib.loads((ROOT / checker.REVIEWED).read_text('utf-8'))['binary']
+    assert entries
+    for entry in entries:
+        assert hashlib.sha256((ROOT / entry['path']).read_bytes()).hexdigest() == entry['sha256']
+
+
 def test_suspicious_filename_is_not_echoed(repo: Path, tmp_path: Path) -> None:
     deny = tmp_path.parent / 'private-identifiers.txt'
     deny.write_text('fixture-machine\n')
@@ -299,6 +392,12 @@ def test_added_text_starting_with_plus_signs_is_not_a_file_header(repo: Path) ->
     ("/home/", "fixture-pérson"), ("C:" + chr(92) + "Users" + chr(92), "fixture-person")])
 def test_home_path_variants_are_checked(repo: Path, prefix: str, name: str) -> None:
     stage(repo, prefix + name + "/work")
+    assert checker.scan(repo, staged=True)
+
+
+@pytest.mark.parametrize('separator', ['\r', '\x0c', '\x85', '\u2028'])
+def test_a_separator_inside_a_line_hides_nothing_after_it(repo: Path, separator: str) -> None:
+    stage(repo, 'shown' + separator + personal_path())
     assert checker.scan(repo, staged=True)
 
 

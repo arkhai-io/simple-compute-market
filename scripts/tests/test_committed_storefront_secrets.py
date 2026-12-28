@@ -11,7 +11,10 @@ the end of a variable naming either, in:
 - each storefront chart's ``values.yaml`` and production examples;
 - the umbrella's values files under ``helm/``, and the charts' render fixtures
   under ``helm/fixtures/``;
-- every storefront file the Compose stacks mount or a storefront packages;
+- every storefront file under ``domains/``, a storefront's packaged settings among
+  them;
+- every file a Compose stack mounts into a storefront's configuration directory,
+  whatever its name, read from the rendered stack;
 - ``dev-env/``;
 - every committed ``.example``.
 
@@ -25,13 +28,17 @@ from __future__ import annotations
 import subprocess
 import tomllib
 from collections.abc import Iterable, Iterator, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+from compose_stacks import REPO_ROOT, STACKS, mounts, render
+from test_service_environments import SERVICE_IMAGES, STOREFRONT
+
+#: Where a storefront's container finds its configuration files.
+CONFIGURATION_DIRECTORY = PurePosixPath("/etc/arkhai")
 
 #: The umbrella values' section holding the end-to-end runner's buyer.
 BUYER_SECTION = "e2e-tests"
@@ -69,9 +76,10 @@ def storefront_files() -> list[Path]:
     ]
 
 
-def _read(path: Path) -> Any:
+def _read(path: Path, name: str) -> Any:
+    """``path``'s settings, read in the format ``name``'s suffix gives."""
     text = path.read_text(encoding="utf-8")
-    suffix = Path(path.name.removesuffix(".example")).suffix
+    suffix = Path(name.removesuffix(".example")).suffix
     if suffix == ".toml":
         return tomllib.loads(text)
     if suffix in {".yml", ".yaml"}:
@@ -97,11 +105,13 @@ def _references(value: Any, path: tuple[str, ...] = ()) -> Iterator[str]:
             yield from _references(item, (*path, str(index)))
 
 
-def refusals(files: Iterable[Path], *, root: Path = REPO_ROOT) -> list[str]:
-    """One line per file and key naming a variable for a storefront's secret."""
+def refusals(files: Iterable[Path] | Mapping[Path, str], *, root: Path = REPO_ROOT) -> list[str]:
+    """One line per file and key naming a variable for a storefront's secret, each
+    file read under its own name or the one ``files`` maps it to."""
+    names = files if isinstance(files, Mapping) else {path: path.name for path in files}
     found = []
-    for path in files:
-        document = _read(path)
+    for path, name in names.items():
+        document = _read(path, name)
         if path.parent in (root / "helm", root / "helm/fixtures"):
             document = {key: item for key, item in document.items() if key != BUYER_SECTION}
         for key in _references(document):
@@ -110,6 +120,70 @@ def refusals(files: Iterable[Path], *, root: Path = REPO_ROOT) -> list[str]:
                 "secrets are settings in its secret overlay"
             )
     return found
+
+
+SUFFIX = "names a variable; a storefront's secrets are settings in its secret overlay"
+
+
+def mounted_files(services: Mapping[str, dict]) -> dict[Path, str]:
+    """Every file rendered services mount into a storefront's configuration
+    directory, a mounted directory's own files among them, with the name the
+    storefront finds it under."""
+    found: dict[Path, str] = {}
+    for service in services.values():
+        _, resolver = SERVICE_IMAGES.get(service.get("image", ""), ("", None))
+        if resolver != STOREFRONT:
+            continue
+        for target, source in mounts(service).items():
+            if not PurePosixPath(target).is_relative_to(CONFIGURATION_DIRECTORY):
+                continue
+            path = Path(source)
+            if path.is_dir():
+                found |= {file: file.name for file in path.rglob("*") if file.is_file()}
+            else:
+                found[path] = PurePosixPath(target).name
+    return found
+
+
+@pytest.mark.parametrize("stack", STACKS)
+def test_no_file_a_stack_mounts_into_a_storefront_names_a_variable_for_a_secret(
+    stack: str,
+) -> None:
+    files = mounted_files(render(stack)["services"])
+
+    assert files
+    assert refusals(files) == []
+
+
+@pytest.mark.parametrize("target, source, name", [
+    ("/etc/arkhai/storefront.toml", "site.toml", "site.toml"),
+    ("/etc/arkhai/storefront.toml", "site.conf", "site.conf"),
+    ("/etc/arkhai", ".", "site.toml"),
+])
+def test_a_mounted_file_is_read_whatever_its_name(
+    tmp_path: Path, target: str, source: str, name: str
+) -> None:
+    configuration = tmp_path / name
+    configuration.write_text(
+        '[Settlement.arkhai_payments]\napi_key_env = "EXAMPLE_KEY"\n', encoding="utf-8"
+    )
+    services = {
+        "seller": {
+            "image": "arkhai:storefront",
+            "volumes": [{"target": target, "source": str(tmp_path / source)}],
+        },
+        "buyer": {
+            "image": "arkhai:e2e-tests",
+            "volumes": [{"target": target, "source": str(tmp_path / "buyer.toml")}],
+        },
+    }
+
+    files = mounted_files(services)
+
+    assert list(files) == [configuration]
+    assert refusals(files, root=tmp_path) == [
+        f"{name}: Settlement.arkhai_payments.api_key_env {SUFFIX}"
+    ]
 
 
 def test_each_family_of_storefront_configuration_is_read() -> None:
@@ -137,9 +211,6 @@ def test_each_family_of_storefront_configuration_is_read() -> None:
 
 def test_no_committed_storefront_configuration_names_a_variable_for_a_secret() -> None:
     assert refusals(storefront_files()) == []
-
-
-SUFFIX = "names a variable; a storefront's secrets are settings in its secret overlay"
 
 
 @pytest.mark.parametrize("name, text, key", [

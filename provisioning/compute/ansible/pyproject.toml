@@ -51,8 +51,8 @@ dev = [
 # under src/. make check-environment-reads refuses any other.
 [tool.arkhai.environment-reads."compute_provisioning_ansible/runner.py"]
 kind = "subprocess"
-whole = ["playbook_environment"]
-reason = "Builds the environment ansible-playbook runs in from this process's, with the failure callback added."
+whole = ["playbook_environment", "_ansible_config_file", "_resolve_config_path"]
+reason = "Builds the environment ansible-playbook runs in from this process's, with the failure callback added, expanding the paths Ansible's own configuration names as Ansible does."
 
 [tool.arkhai.environment-reads."compute_provisioning_ansible/host_keys.py"]
 kind = "subprocess"

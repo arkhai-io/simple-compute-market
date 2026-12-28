@@ -77,6 +77,23 @@ def test_an_in_place_update_through_an_imported_name_is_a_use() -> None:
     assert _uses(source) == [(2, None, "<module>")]
 
 
+@pytest.mark.parametrize("source", [
+    "import os\nvalue = os.path.expandvars('$NAME')\n",
+    "import os as _os\nvalue = _os.path.expandvars(path)\n",
+    "import os.path\nvalue = os.path.expandvars(path)\n",
+    "import os.path as paths\nvalue = paths.expandvars(path)\n",
+    "from os import path\nvalue = path.expandvars('$NAME')\n",
+    "from os import path as paths\nvalue = paths.expandvars(name)\n",
+    "from os import *\nvalue = path.expandvars(name)\n",
+    "from os.path import expandvars\nvalue = expandvars(name)\n",
+    "from os.path import expandvars as expand\nvalue = map(expand, names)\n",
+    "from os.path import *\nvalue = expandvars(name)\n",
+    "import posixpath\nvalue = posixpath.expandvars(name)\n",
+])
+def test_an_expansion_reads_the_whole_environment(source: str) -> None:
+    assert _uses(source) == [(2, None, "<module>")]
+
+
 def test_a_use_belongs_to_the_innermost_function_holding_it() -> None:
     source = (
         "import os\n"
@@ -110,6 +127,10 @@ def test_a_read_nested_in_another_reads_argument_is_its_own_read() -> None:
     "from package.os import environ\nvalue = environ['NAME']\n",
     "from .os import environ\nvalue = environ['NAME']\n",
     "import subprocess\nsubprocess.run(['true'])\n",
+    # variables the platform fixes, none the caller names
+    "import os\nvalue = os.path.expanduser(name)\n",
+    "from pathlib import Path\nvalue = Path.home()\n",
+    "from fnmatch import path\nvalue = path.expandvars(name)\n",
 ])
 def test_what_does_not_name_the_process_environment_is_not_a_read(source: str) -> None:
     assert _uses(source) == []
@@ -177,6 +198,18 @@ def test_undeclared_reads_fail_naming_the_file_and_line(tmp_path: Path) -> None:
         f"{PROJECT}/src/package/module.py:3: reads NAME from the process environment",
     ]
     assert all(f"declared in {PROJECT}/pyproject.toml" in failure for failure in failures)
+
+
+def test_an_undeclared_expansion_fails_and_a_declared_one_passes(tmp_path: Path) -> None:
+    source = "import os\ndef resolve(entry):\n    return os.path.expandvars(entry)\n"
+    _project(tmp_path / "undeclared", source)
+    (failure,) = _failures(tmp_path / "undeclared")
+    assert failure.startswith(
+        f"{PROJECT}/src/package/module.py:3: resolve uses the whole process environment")
+
+    _project(tmp_path / "declared", source,
+             _entry("kind = 'subprocess'\nwhole = ['resolve']\nreason = 'Why.'\n"))
+    assert _failures(tmp_path / "declared") == []
 
 
 def test_a_second_whole_read_in_another_function_of_a_declared_file_fails(tmp_path: Path) -> None:

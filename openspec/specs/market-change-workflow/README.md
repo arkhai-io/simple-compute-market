@@ -489,8 +489,13 @@ planning/session paths. `example-user` is the synthetic fixture username;
 example placeholder. These names do not authorize publishing actual operator
 paths. Machine-specific names, addresses and other operational identifiers require
 a private local literal denylist; arbitrary identifiers, and secrets in no format
-the secret scan recognizes, are not automatically recognizable. Binary additions
-are refused because this text scanner cannot inspect them. Review remains required.
+the secret scan recognizes, are not automatically recognizable. A binary file added
+or changed is refused, because this text scanner cannot inspect it, unless
+`scripts/reviewed-binaries.toml` lists its path, the SHA-256 of its content and why it
+is there. Each commit is held to the list it holds itself, so a binary is committed
+with its entry or after it, and any other file, or other bytes at a listed path, is
+refused. An entry is made only on the owner's word, since it stands for the review the
+scan cannot make. Deleting a binary passes. Review remains required.
 Diagnostics report location and rule without echoing matched content.
 
 Enable the repository-owned hooks in each checkout with

@@ -143,8 +143,11 @@ _os`, `from os import environ, getenv`, and their aliases — with names resolve
 imports, as `scripts/check_time_reads.py` resolves them; a local rebinding of an imported name is
 not followed. A use is: `os.environ` subscripted, called through a method, tested with `in`,
 iterated, copied, unpacked, wrapped, or passed or assigned as a value, a parameter defaulting to
-it included; and `os.environb`, `os.getenv`, `os.getenvb`, `os.putenv` and `os.unsetenv`. A use
-naming a literal variable is a named read; every other use is a whole-environment read.
+it included; `os.environb`, `os.getenv`, `os.getenvb`, `os.putenv` and `os.unsetenv`; and
+`os.path.expandvars`, which reads whatever variable its text names. A use naming a literal
+variable is a named read; every other use is a whole-environment read, an expansion among them.
+A library function that reads variables of its own fixed choice, such as `os.path.expanduser` or
+`tempfile.gettempdir`, is not a read: no setting of the service's can reach it that way.
 
 Admitted by name, needing no declaration: `XDG_CONFIG_HOME` in a storefront project, and
 `CONFIG_DIRECTORY` and `ACTIVE_PROFILES` in a profile-loaded service, which are the variables
@@ -159,7 +162,8 @@ empty value mean what they mean today, and the function stays the seam its tests
 values through. The e2e harness's own copy of the seam is outside the scope and unchanged.
 
 The loader's reads were settled in the triage of design review 26 (F2), on the triage's
-recommendation.
+recommendation. `os.path.expandvars` joined the list in the triage of implementation review 36
+(F1), which found the Ansible runner's two expansions of a configured path passing undeclared.
 
 Rejected: counting only calls, which misses `environ=os.environ` and `{**os.environ}`; following a
 mapping into the function it is passed to and proving which names it reads there, which adds
@@ -213,7 +217,10 @@ A static test over committed configuration fails when a committed storefront con
 states `api_key_env` under `[Settlement.arkhai_payments]` or in a `[[DisputeCredential]]` entry:
 the storefront charts' values and production examples, the umbrella's values, the Compose stacks'
 storefront files, `dev-env/`, the lanes' storefront configurations and every `.example`. Buyer
-configuration is outside it, the e2e buyer's `api_key_env` among it. It is of a kind with
+configuration is outside it, the e2e buyer's `api_key_env` among it. Those files are found by
+their paths; beside them the test reads every file a rendered Compose stack mounts into a
+storefront's `/etc/arkhai/`, so one whose name no path pattern foresees is held too (the triage of
+implementation review 36, F3). It is of a kind with
 `scripts/tests/test_committed_time_sources.py`. The seller-role payments preflight's blocker stops
 offering `api_key_env` as a remedy and names only `api_key` in the secret overlay, and the VM
 storefront's values-schema docstring stops saying its chart sets the signing credential as a
@@ -418,6 +425,12 @@ before 1.0.0 that takes the service's minor bump and no compatibility path
 ([`package-versions.md`, "Before 1.0.0"](../../../docs/guidance/repository/package-versions.md#before-100)).
 Nothing refuses the variable: a path the service stopped reading is not refused.
 
+The two forms, their refusals and what the gate does are the API-credit capability's configuration
+reference, `openspec/specs/api-credits/configuration.md`, which holds the admin key alone;
+`DEPLOYMENT_AND_CONFIG.md` links it. Settled in the triage of implementation review 36 (F2), over
+the sentence section 9 had put in `DEPLOYMENT_AND_CONFIG.md`, where `AGENTS.md` admits no one
+capability's keys.
+
 ### D14 — Static configuration tests hold the definitions
 
 Beside the chart render tests as they stand: every Compose service of the services in scope, in
@@ -498,6 +511,55 @@ default would name a path only a source checkout has; ignoring that key; declari
 none of D4's kinds admits, being application settings; keeping the package out of the scan with an
 unowned row (D2); and moving the buyers' reads onto configuration too, which the rule does not ask.
 
+### D17 — An operator's multi-line steps are make targets
+
+The steps of the seller and indexer quickstarts that were blocks of shell are targets of the root
+`Makefile` over one script, `operator_release.py` in `scripts/`:
+
+| Target | Step |
+|---|---|
+| `seller-keys`, `registry-keys` | Generate the signing keys, and a seller's SSH key, in the operator's directory |
+| `seller-secrets`, `registry-secrets` | Create the Secrets the values name from that directory's files |
+| `seller-install`, `registry-install` | Install or upgrade the charts from its values files, awaiting each |
+| `seller-check-host` | Reach a host from the provisioning pod with its mounted key, under the host's pin |
+| `registry-mint-key` | Mint an API key with the administrator key of its settings file |
+
+Each refuses and changes nothing without the parameters naming its target
+([`operational-commands.md`](../../../docs/guidance/engineering/operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),
+and takes them from make's command line alone, since a shell may export `NAME` or `HOST`. The
+cluster's context is the current one unless `HELM_CONTEXT` gives another, as `kubectl` and `helm`
+themselves take it, and each command prints the context and namespace it acts on. A key or
+Secret that exists is kept, so a step that stopped partway is run again; the install is `helm
+upgrade --install`, so an edited values file is applied by the same command. `make test-rl` runs
+the RL policy's tests the validation runbook had as a block. A step of one short command, such as
+`ssh-copy-id`, stays in the document. The rest of the runbook's blocks are an unowned row in the
+change index.
+
+Decided by the owner in the triage of the owner's notes 41 (O2), on the triage's recommendation.
+
+Rejected: the runbook's other blocks in this change, a developer's procedures it does not otherwise
+touch; a shell script per block, which leaves the operator the paths and their quoting; and
+replacing an existing Secret, which a mistyped namespace would turn into another deployment's.
+
+### D18 — The provisioning image installs its Ansible collections from committed archives
+
+The image's four collections are committed as archives under
+`provisioning/compute/service/collections/`, packed from the last released image, and installed
+from there with `--offline`, which checks each against its own manifest. The build had fetched them
+from Galaxy, whose outage failed validation 40's image build and would fail any seller's. The
+public-content guard, which refuses an archive it cannot read, admits exactly the files
+`scripts/reviewed-binaries.toml` lists, each by path and SHA-256, a commit held to the list it
+carries; their projects' test keys are an exception declared in `AGENTS.md`.
+
+Decided by the owner in the triage of the owner's notes 41 (O3), who directed the vendoring and
+accepted the guard's list as the way to admit it. It is outside this change's stated scope and
+recorded here because the change's validation needs it.
+
+Rejected: serving the archives from the owner's production registry, which would name a cloud
+project here and need a credential that neither public CI nor a seller building the image holds;
+unpacking them into the tree, some 3,900 third-party files; admitting any archive under a
+directory, which would admit one nobody read; and waiting for Galaxy.
+
 ## Implementation cadence
 
 One round of one session (D9).
@@ -517,6 +579,9 @@ One round of one session (D9).
   the upgrade] → The key has no effect today; the refusal names its replacement, a one-line edit.
 - [A deployment relying on the API-credit service's storefront-file fallback loses its admin key]
   → No committed stack uses it; the minor bump and the release notes name it.
+
+- [The committed collections do not follow Galaxy's fixes] → `requirements.yml` pins their versions
+  already, and the collections' README says how to change one.
 
 ## Open Questions
 

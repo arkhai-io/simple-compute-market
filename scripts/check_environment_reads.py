@@ -26,16 +26,18 @@ behaviour, the projects in `SCOPE`, and refuses every read of the process enviro
   functions that use the whole environment, `<module>` for a use at module level.
 
 A read is any use of the process environment: `os.environ` and `os.environb`, however
-used, a parameter defaulting to one included, and `os.getenv`, `os.getenvb`,
-`os.putenv` and `os.unsetenv`. A use naming a literal variable is a named read; every
-other use reads the whole environment, and belongs to the innermost `def` whose
-statement holds it, a parameter default to the `def` it sits in. Names are resolved
-from the module's imports of `os`, by any import form and wherever they sit; a local
-rebinding of an imported name is not followed, nor is a name another module imported
-from `os` and this one imports from there. A loader's own override layer is not a read in
-source, and a subprocess started without `env=` reads nothing here. Neither is
-`os.path.expandvars` counted, which substitutes the variables a path given to it
-names.
+used, a parameter defaulting to one included; `os.getenv`, `os.getenvb`, `os.putenv`
+and `os.unsetenv`; and `os.path.expandvars`, which substitutes whatever variables its
+argument names. A use naming a literal variable is a named read; every other use, any
+expansion among them, reads the whole environment, and belongs to the innermost `def`
+whose statement holds it, a parameter default to the `def` it sits in. Names are
+resolved from the module's imports of `os` and `os.path`, by any import form and
+wherever they sit; a local rebinding of an imported name is not followed, nor is a name
+another module imported from `os` and this one imports from there. A loader's own
+override layer is not a read in source, and a subprocess started without `env=` reads
+nothing here. Nor are `os.path.expanduser`, `Path.home` and `tempfile.gettempdir`
+counted: each consults variables fixed by the platform, such as `HOME` and `TMPDIR`,
+so none can read a setting its caller names.
 
 It also refuses a declaration that matches no read, so none outlives the code; an
 unknown kind, a missing reason, or an entry of another shape; and a project in `SCOPE`
@@ -88,6 +90,10 @@ MODULE_LEVEL = "<module>"
 
 _MAPPINGS = {"environ", "environb"}
 _FUNCTIONS = {"getenv", "getenvb", "putenv", "unsetenv"}
+# The members of `os.path` that read variables their argument names.
+_EXPANSIONS = {"expandvars"}
+# The modules `os.path` is, by name.
+_PATH_MODULES = {"os.path", "posixpath", "ntpath"}
 # The mapping's methods whose first argument is the one variable they touch.
 _KEYED_METHODS = {"get", "pop", "setdefault"}
 _ENTRY_KEYS = {"kind", "names", "whole", "reason"}
@@ -113,9 +119,10 @@ class Failure:
         return f"{self.path}:{self.line}: {self.message}"
 
 
-def _bindings(tree: ast.AST) -> tuple[set[str], dict[str, str]]:
-    """The names bound to the `os` module, and those bound to its members."""
+def _bindings(tree: ast.AST) -> tuple[set[str], set[str], dict[str, str]]:
+    """The names bound to the `os` module, to `os.path`, and to their members."""
     modules: set[str] = set()
+    paths: set[str] = set()
     members: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -124,13 +131,24 @@ def _bindings(tree: ast.AST) -> tuple[set[str], dict[str, str]]:
                     modules.add(alias.asname or "os")
                 elif alias.name.startswith("os.") and alias.asname is None:
                     modules.add("os")
+                elif alias.name in _PATH_MODULES:
+                    paths.add(alias.asname or alias.name)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "os":
             for alias in node.names:
                 if alias.name == "*":
                     members.update({name: name for name in _MAPPINGS | _FUNCTIONS})
                 elif alias.name in _MAPPINGS | _FUNCTIONS:
                     members[alias.asname or alias.name] = alias.name
-    return modules, members
+                if alias.name in {"path", "*"}:
+                    paths.add(alias.asname or "path")
+        elif (isinstance(node, ast.ImportFrom) and node.level == 0
+                and node.module in _PATH_MODULES):
+            for alias in node.names:
+                if alias.name == "*":
+                    members.update({name: name for name in _EXPANSIONS})
+                elif alias.name in _EXPANSIONS:
+                    members[alias.asname or alias.name] = alias.name
+    return modules, paths, members
 
 
 def _literal(node: ast.expr | None) -> str | None:
@@ -150,7 +168,7 @@ def _first_argument(call: ast.Call) -> ast.expr | None:
 
 class _Reads(ast.NodeVisitor):
     def __init__(self, tree: ast.AST) -> None:
-        self._modules, self._members = _bindings(tree)
+        self._modules, self._paths, self._members = _bindings(tree)
         self._functions: list[str] = []
         self.found: list[Read] = []
         self.visit(tree)
@@ -163,7 +181,16 @@ class _Reads(ast.NodeVisitor):
                 and node.value.id in self._modules
                 and node.attr in _MAPPINGS | _FUNCTIONS):
             return node.attr
+        if (isinstance(node, ast.Attribute) and node.attr in _EXPANSIONS
+                and self._is_path_module(node.value)):
+            return node.attr
         return None
+
+    def _is_path_module(self, node: ast.expr) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in self._paths
+        return (isinstance(node, ast.Attribute) and node.attr == "path"
+                and isinstance(node.value, ast.Name) and node.value.id in self._modules)
 
     def _is_mapping(self, node: ast.expr) -> bool:
         return self._member(node) in _MAPPINGS

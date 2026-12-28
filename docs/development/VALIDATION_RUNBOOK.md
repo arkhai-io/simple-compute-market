@@ -220,16 +220,12 @@ repository. The supported release is the one CI pins
 the render log records whichever version actually ran.
 
 The RL policy's inference needs `torch`, which the default environments do not
-install, so the standard local validation and CI skip its tests. To run them, install
-the `rl` extra in an environment of its own, in each project:
+install, so the standard local validation and CI skip its tests. To run them, the
+VM storefront's and the VM buyer's, each in an environment of its own that is removed
+afterwards:
 
 ```bash
-cd domains/vms/storefront
-UV_PROJECT_ENVIRONMENT=$(mktemp -d) uv run --extra rl --find-links ../../../.dist \
-  pytest tests/unit/test_rl_middleware.py
-cd ../buyer
-UV_PROJECT_ENVIRONMENT=$(mktemp -d) uv run --extra rl --find-links ../../../.dist \
-  pytest tests/test_buyer_client.py
+make test-rl
 ```
 
 No test exercises training.

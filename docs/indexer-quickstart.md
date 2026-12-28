@@ -16,11 +16,11 @@ convenience: the registry remains a discovery role, while the storefront
 remains the seller's negotiation, settlement, and fulfillment role. See
 [`roles.md`](./roles.md) for the role model.
 
+Every `make` command below runs from the root of a checkout of this repository.
+
 ## 1. Build the image
 
 ```bash
-git clone https://github.com/arkhai-io/simple-compute-market.git
-cd simple-compute-market
 make dist build-registry
 ```
 
@@ -31,10 +31,12 @@ the values below.
 
 ## 2. Configure
 
-Work in a directory outside the checkout, with `kubectl` and `helm` selecting your
-cluster, and a namespace of its own:
+Keep your values file, secret file and key in a directory outside the checkout,
+`~/compute-registry` here, which the commands below take as `DIR`. With `kubectl` and
+`helm` selecting your cluster, deploy into a namespace of its own:
 
 ```bash
+mkdir -m 700 ~/compute-registry
 kubectl create namespace compute-registry
 kubectl config set-context --current --namespace compute-registry
 ```
@@ -42,17 +44,17 @@ kubectl config set-context --current --namespace compute-registry
 The registry signs its responses as a marketplace principal of its own. Generate its
 key with a storefront's CLI, installed as the operator handbook's
 ["Administering a storefront from an operator's machine"](operator-handbook.md#administering-a-storefront-from-an-operators-machine)
-says; it writes the key in the form the registry's credential file holds, and prints
-the principal:
+says:
 
 ```bash
-mkdir -m 700 keys
-market-storefront administrator create-key \
-  --reference "secret_file.v1:$PWD/keys/registry.credential"
+make registry-keys DIR=~/compute-registry
 ```
 
-Its secret settings are a profile file, `config-secret.env`, each value from
-`openssl rand -hex 32`:
+It writes the key to `~/compute-registry/keys/registry.credential`, in the form the
+registry's credential file holds, and prints the principal. A key that exists is kept.
+
+Its secret settings are a profile file in the same directory, `config-secret.env`,
+each value from `openssl rand -hex 32`:
 
 ```
 REGISTRY_ADMIN_API_KEY='<the administrator key>'
@@ -66,11 +68,11 @@ REGISTRY_BOOTSTRAP_API_KEY='<the bootstrap key>'
   it later changes no stored key.
 
 ```bash
-kubectl create secret generic registry-identity \
-  --from-file=credential=keys/registry.credential
-kubectl create secret generic registry-secret-profile \
-  --from-file=config-secret.env
+make registry-secrets DIR=~/compute-registry NAMESPACE=compute-registry
 ```
+
+It creates the Secret `registry-identity` from the key, under `credential`, and
+`registry-secret-profile` from `config-secret.env`, keeping either that exists.
 
 `registry-values.yaml`, for the chart
 [`helm/charts/registry`](../helm/charts/registry/values.yaml):
@@ -118,14 +120,15 @@ keyset in the secret profile; the operator handbook's
 ## 3. Bring it up
 
 ```bash
-helm install registry <checkout>/helm/charts/registry -f registry-values.yaml
-kubectl rollout status deploy/registry
+make registry-install DIR=~/compute-registry NAMESPACE=compute-registry
 ```
+
+It installs the chart as the release `registry` and waits for it to start.
 
 The registry keeps its database on a volume that outlives `helm uninstall`. Its
 Service, `registry`, is reachable only inside the cluster: route your public endpoint
-to `registry:8080`, at `descriptor.baseUrl`. After editing the values, apply them
-with `helm upgrade` and the same arguments.
+to `registry:8080`, at `descriptor.baseUrl`. After editing the values, run the same
+command again, which upgrades the release.
 
 ## 4. Wire sellers and buyers
 
@@ -177,17 +180,16 @@ and remove `descriptor.accessAcquisitionPointer`.
 
 Flow:
 
-- Admin mints/revokes per-user keys: `POST /admin/api-keys` with
-  `Authorization: Bearer <REGISTRY_ADMIN_API_KEY>`. The request body
-  takes `scope` (`read` for buyers, `write` for sellers; defaults to
-  `read`). A write key also satisfies read routes. The answer carries the key, once:
+- Admin mints/revokes per-user keys, of scope `read` for buyers or `write` for
+  sellers. A write key also satisfies read routes. Mint one with the administrator
+  key your `config-secret.env` holds:
 
   ```bash
-  curl -sf -X POST https://registry.example.com/admin/api-keys \
-    -H "Authorization: Bearer <the administrator key>" \
-    -H "Content-Type: application/json" \
-    -d '{"name": "<who holds it>", "scope": "write"}'
+  make registry-mint-key DIR=~/compute-registry URL=https://registry.example.com \
+    NAME="<who holds it>" SCOPE=write
   ```
+
+  It calls `POST /admin/api-keys`, whose answer, printed, carries the key, once.
 - Sellers and buyers send `Authorization: Bearer <api_key>` on every
   request, configured via each side's `[registry.auth]` block. Keys
   must match the URL in `[registry] urls` exactly (scheme, host, port,
