@@ -980,8 +980,8 @@ architecture-report: ## Write the full architecture report, no exception applied
 # .claude/skills and .codex/skills unzip as empty directories, and the snapshot no
 # longer shows which skills each harness loads.
 code-snapshot: ## Zip all git-tracked files for sharing (excludes gitignored artifacts).
-	@mkdir -p .snapshot
-	@OUTFILE="$(CURDIR)/.snapshot/$(GIT_NAME)-$(GIT_SUFFIX).zip"; \
+	@mkdir -p .artifacts
+	@OUTFILE="$(CURDIR)/.artifacts/$(GIT_NAME)-$(GIT_SUFFIX).zip"; \
 	echo "Creating $$OUTFILE ..."; \
 	git ls-files --recurse-submodules | zip -y -@ "$$OUTFILE"; \
 	SIZE=$$(du -sh "$$OUTFILE" | cut -f1); \
@@ -995,8 +995,8 @@ code-snapshot: ## Zip all git-tracked files for sharing (excludes gitignored art
 # to exactly its pre-run state, so the target's own "without changing git
 # state" guarantee still holds once it completes.
 review-diff: ## Write a binary-safe HEAD-relative diff for review without changing git state; not while a round view is open, when the branch points at the round's base rather than its commit
-	@mkdir -p .snapshot
-	@OUTFILE="${CURDIR}/.snapshot/$(GIT_NAME)-${GIT_SUFFIX}.diff"; \
+	@mkdir -p .artifacts
+	@OUTFILE="${CURDIR}/.artifacts/$(GIT_NAME)-${GIT_SUFFIX}.diff"; \
 	echo "Creating $$OUTFILE ..."; \
 	git add -A -N .; \
 	git diff --binary HEAD > "$$OUTFILE"; \
@@ -1004,8 +1004,8 @@ review-diff: ## Write a binary-safe HEAD-relative diff for review without changi
 	echo "Done: $$OUTFILE"
 
 last-diff: ## Write a binary-safe diff for the most recent commit; not while a round view is open, when the branch points at the round's base rather than its commit
-	@mkdir -p .snapshot
-	@OUTFILE="${CURDIR}/.snapshot/$(GIT_NAME)-${GIT_SUFFIX}-last.diff"; \
+	@mkdir -p .artifacts
+	@OUTFILE="${CURDIR}/.artifacts/$(GIT_NAME)-${GIT_SUFFIX}-last.diff"; \
 	echo "Creating $$OUTFILE ..."; \
 	git diff --binary HEAD^ HEAD > "$$OUTFILE"; \
 	echo "Done: $$OUTFILE"
@@ -1106,16 +1106,16 @@ HELM_CONTEXT ?= docker-desktop
 TREE ?=
 COMMIT ?=
 
-validate-local: ## Clear the wheelhouse, check packaging, and run every suite on the worktree as it stands, without changing it, keeping the evidence under .snapshot/evidence/<tree>/local/; not while a round view is open, when the branch points at the round's base rather than its commit ([TREE=<tree>])
+validate-local: ## Clear the wheelhouse, check packaging, and run every suite on the worktree as it stands, without changing it, keeping the evidence under .artifacts/evidence/<tree>/local/; not while a round view is open, when the branch points at the round's base rather than its commit ([TREE=<tree>])
 	@python3 scripts/validate_slice.py local $(if $(strip $(TREE)),--tree "$(TREE)")
 
 WORKFLOW ?=
 CI_AFTER_RUN ?=
 
-validate-ci: ## Validate HEAD on a CI run dispatched by run-ci: wait for the run newer than CI_AFTER_RUN, keep its job logs, and class each failure against the same job in the latest completed dev run of code the branch contains, keeping the evidence under .snapshot/evidence/<commit>/ci-<workflow>/; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file> CI_AFTER_RUN=<id> [COMMIT=<commit>])
+validate-ci: ## Validate HEAD on a CI run dispatched by run-ci: wait for the run newer than CI_AFTER_RUN, keep its job logs, and class each failure against the same job in the latest completed dev run of code the branch contains, keeping the evidence under .artifacts/evidence/<commit>/ci-<workflow>/; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file> CI_AFTER_RUN=<id> [COMMIT=<commit>])
 	@python3 scripts/validate_slice.py ci --workflow "$(WORKFLOW)" $(if $(strip $(CI_AFTER_RUN)),--after-run "$(CI_AFTER_RUN)") $(if $(strip $(COMMIT)),--commit "$(COMMIT)")
 
-validate-helm: ## Validate the worktree's tree on the Helm charts in the change's namespace: preflights, the change's images, render checks, the release upgraded from zero over deleted volumes, the pipeline's scenarios as a pod there, keeping the evidence under .snapshot/evidence/<tree>/helm/; not while a round view is open, when the branch points at the round's base rather than its commit (CHANGE=<change> HELM_CONTEXT=docker-desktop [TREE=<tree>] [HELM_ALL_SCENARIOS=1])
+validate-helm: ## Validate the worktree's tree on the Helm charts in the change's namespace: preflights, the change's images, render checks, the release upgraded from zero over deleted volumes, the pipeline's scenarios as a pod there, keeping the evidence under .artifacts/evidence/<tree>/helm/; not while a round view is open, when the branch points at the round's base rather than its commit (CHANGE=<change> HELM_CONTEXT=docker-desktop [TREE=<tree>] [HELM_ALL_SCENARIOS=1])
 	@python3 scripts/validate_slice.py helm --context "$(HELM_CONTEXT)" $(if $(CHANGE),--change "$(CHANGE)") $(if $(filter 1,$(HELM_ALL_SCENARIOS)),--all-scenarios) $(if $(strip $(TREE)),--tree "$(TREE)")
 
 # It deploys, so it is named as a validation and its script outside `check_*`:
@@ -1132,14 +1132,14 @@ run-e2e: ## Run the E2E GitHub Actions workflow on the current branch, ending wi
 run-ci: ## Dispatch a CI workflow validation may dispatch on the current branch, refusing any other, ending with the newest run of it there before the dispatch; not while a round view is open, when the branch points at the round's base rather than its commit (WORKFLOW=<file>)
 	@python3 scripts/ci_evidence.py dispatch "$(WORKFLOW)"
 
-E2E_LOG_DIR ?= $(CURDIR)/.snapshot/e2e-logs
+E2E_LOG_DIR ?= $(CURDIR)/.artifacts/e2e-logs
 E2E_RUN_ID ?=
 E2E_COMMIT ?=
 E2E_AFTER_RUN ?=
 
 # With COMMIT, the fetch is validation's pipeline evidence for that commit: the run
 # dispatched for it, its logs and summary.json under
-# .snapshot/evidence/<commit>/pipeline/<attempt>/, and no archive.
+# .artifacts/evidence/<commit>/pipeline/<attempt>/, and no archive.
 fetch-e2e-logs: ## Wait for an E2E run, fetch its logs, and zip the resulting directory; with COMMIT, keep them as the pipeline evidence of that commit instead ([COMMIT=<commit>] [E2E_AFTER_RUN=<id>])
 	@$(CURDIR)/scripts/fetch-e2e-logs.py \
 		$(if $(strip $(COMMIT)),--evidence "$(COMMIT)",--output-dir "$(E2E_LOG_DIR)") \

@@ -35,7 +35,7 @@ A clone is a directory `make change-clone` made, `<workspace>.changes/<change>/`
 with its change's branch checked out and its bootstrap succeeded, since the Helm
 part needs the clone's environments; its change is read from where it stands. Each
 run's output is kept as `<change>.log`, with `report.json` beside it, under
-`.snapshot/parallel-validation/<time>/` in the checkout this runs from.
+`.artifacts/parallel-validation/<time>/` in the checkout this runs from.
 
 Contract: openspec/specs/market-change-workflow/spec.md, MCW-fnuh, scenario "Two
 changes are validated at once".
@@ -59,7 +59,7 @@ import change_namespace
 from workflow_command import WorkflowRefused, clone_where
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG_ROOT = Path(".snapshot/parallel-validation")
+LOG_ROOT = Path(".artifacts/parallel-validation")
 DEFAULT_HELM_CONTEXT = "docker-desktop"
 READ_TIMEOUT_SECONDS = 120.0
 # The image name every image the build targets write carries.
