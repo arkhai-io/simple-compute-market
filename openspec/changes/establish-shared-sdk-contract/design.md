@@ -227,6 +227,9 @@ specification says. The storefront clients keep `settle_evm` and `settle_agreeme
 way, two named forms of one operation. About 740 lines of helpers that call no route move
 to the packages that own their subjects.
 
+`credits_client.py`, in the API-credit domain package, calls the API-credit service
+itself. Its route calls move to that service's client.
+
 The API-credit middleware's small Python, TypeScript and Rust clients stay hand-written
 and are tested against the API-credit service's specification.
 
@@ -453,7 +456,8 @@ The signing kit:
   request, since a buyer resolves its seller's principals each time;
 - takes a request ID and origin from its caller, through the generated methods' per-call
   headers, so an exact retry repeats the identity of the request it repeats. The templates
-  accept such headers in Python and TypeScript; this has been read and not yet run;
+  accept such headers in Python and TypeScript. In Python this has been run: a header given
+  to one call reached the transport on that request and on no other;
 - hands the signed request and the verified answer to a capture its caller supplies, which
   buyers keep as evidence;
 - raises one error for a refusal, carrying the status, the verified body and its code. For
@@ -512,11 +516,48 @@ they except.
 
 - The registry's account certificates and its key gates in the route-table form, which
   no authority using them has been in.
-- A caller-chosen request ID and origin through a generated method (D20).
+- A caller-chosen request ID and origin, signed by the transport and resolved by a service
+  as an exact retry (D20). Only the header's way to the transport has been run.
 - Which comparison tool fits (D16).
 
 ## Open Questions
 
+- **What a service does with an operation its configuration switches off.** Planning found
+  that D9 does not say, on 2026-12-28, and stopped for it. Thirty-three operations are served
+  only in some configurations:
+
+  | Operations | Served only when | Required today, when it is off |
+  |---|---|---|
+  | The registry's 14 under `/rfqs` | `REGISTRY_RFQS_ENABLED` is on | A signed 404 `operation_not_served` ([buyer-compute-rfqs](../../specs/buyer-compute-rfqs/spec.md)) |
+  | Each service's setting of its time, 6 in all | Its time source is injected | The route is not mounted ([injected-time](../../specs/injected-time/spec.md#requirement-an-instances-time-is-changed-only-under-injected-time)) |
+  | Provisioning's 13 under `/test` | Its mock profile is active | They are not mounted (`docs/development/TESTING.md`) |
+
+  D10 puts all of them in the specifications. D9 and its requirement, "A service serves
+  exactly the operations its specification declares", refuse to start over an operation with
+  no handler and serve every one declared. A registry with RFQs off could then not start,
+  and a deployment in wall time would serve a route to set its time. The choices:
+
+  - **A. The specification names the condition.** `x-scm-operation` gains an optional
+    `served_when`, one of `rfqs`, `injected-time` and `mock-profile`. The service says which
+    conditions hold. An operation whose condition does not is not registered, and is
+    answered as a path no operation serves, as today. Startup still asks for a handler for
+    every operation and refuses a condition it does not know. The comparison (D16) treats a
+    changed condition as a break. *Recommended*: a client's author must know an operation
+    may be absent, and the specification is the only place they read.
+  - **B. The service's code names what it leaves out**, beside its handlers. The extension
+    gains nothing, and the specification says it in prose alone, which nothing checks.
+  - **C. The operation is always served, and its handler refuses.** This breaks the
+    injected-time requirement, and an unsigned or wrongly signed request to an operation
+    that is off is answered by its admission instead of 404.
+
+  A and B both amend that requirement. `/openapi.json` answers the whole document in either.
+- **Whether `/openapi.json` still names a gateway's path prefix.** The registry and the
+  storefronts add the configured prefix (`root_path`) to the served document as `servers`, so
+  the documentation page's trial requests reach a service behind a gateway. D9 answers the
+  packaged document itself, which holds no deployment's prefix, so those requests would miss
+  the service. Either the answer adds `servers` alone where a prefix is configured, or the
+  page's trial requests stop working there. *Recommended*: add it, and say so in the
+  requirement "Each service has one complete API specification".
 - Where specifications and packages are published, and with which credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.
