@@ -470,6 +470,7 @@ setting is revisited if the four operations come to differ between the storefron
 | Reading a specification, building routes and the route table | `kit/authenticated-requests` |
 | Deriving a signed resource from its template (D11), and its examples | `kit/identity`, which `kit/authenticated-requests` and `kit/signed-http` both use |
 | Signing for Python clients, `signed_client`'s transport and the refusal error | A new kit, `kit/signed-http` |
+| The answer check (D16) | `kit/signed-http`, shipped as test fixtures: it wraps an `httpx` transport, and the services' suites, the clients' and the end-to-end harness all use it |
 | Clients | The packages of D12 |
 
 `kit/identity` is not the place for the transport: everything that signs or verifies would
@@ -513,8 +514,8 @@ rewrite and no added sentence:
   becomes: the service's specification is the contract, classes and clients are generated
   from it, and a service's own code is its handlers and the route services beneath them.
   The diagram beside it is redrawn.
-- `docs/guidance/engineering/generated-code.md` is new, under a new `generated-code` tag:
-  what is generated and what is written, inputs and digests, reuse, hand edits, and where a
+- `generated-code.md`, in `docs/guidance/engineering/`, is new, under a new `generated-code`
+  tag: what is generated and what is written, inputs and digests, reuse, hand edits, and where a
   generator runs.
 - `docs/guidance/engineering/packaging-hatchling.md` admits the one `artifacts` entry (D13).
 - `docs/guidance/repository/production-code.md`, `package-layers.md` and

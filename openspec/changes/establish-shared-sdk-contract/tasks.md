@@ -2,70 +2,74 @@
 
 ## Readiness
 
-Planned 2026-12-27 against `design.md` (D1–D7), as design review 01's triage left it
-(`reviews/01-design.triage.md`). The change lands on `dev`.
+Planned 2026-12-28 against `design.md` (D8–D24), as design review 44's triage left it
+(`reviews/44-design.triage.md`). The change lands on `dev`.
 
-- **Order.** The sections follow D7's three rounds: sections 1–4 define the bundle,
-  the release baseline, the coverage inventory and the generator inputs; sections 5–7
-  exercise the generated server and Python bindings against the existing handlers;
-  sections 8–10 hold the common examples, compatibility with the released baseline,
-  CI and the end-to-end lane.
-- **Production stays unchanged (D4).** No section edits a module under
-  `core/registry/src/` or `core/registry-client/src/`. The generated bindings, the
-  handler adapter, the operation-aware transport and the mixed application are test
-  code of the registry's suite, under `core/registry/tests/contract_bindings/`. Each
-  section's verification confirms `git diff --stat dev -- core/registry/src
-  core/registry-client/src` is empty.
-- **Dependencies.** No change in `Depends on` gates implementation.
-  `contract-driven-authenticated-routing` is coordinated with, not waited on: it owns
-  production routing, full inventory parity, unmatched requests, cutover and rollback
-  (D4).
-- **External inputs.** Section 4 downloads the pinned OpenAPI Generator and Java
-  runtime once, and section 1 builds the released registry from the
-  `marketplace-v0.5.0` tag, which this checkout holds. A session that cannot reach a
-  download stops and names it; no task substitutes an unpinned artifact.
-- **Protected paths.** No task writes a protected path.
-- **The open question** (hosting and release credentials at first public
-  distribution) is prescribed by no task. The bundle stays a local versioned artifact,
-  and nothing is published.
+- **What stands.** Sections 1–4 are round 1 of the earlier design (D1–D7) and stay as
+  they were recorded. "What round 1 left" below says what became of their output. Sections
+  5 to 10i are new, and replace the earlier plan's unchecked sections 5 to 10 whole.
+- **Order.** Sections 5–8 build the shared parts, 9 converts the registry's service and 10
+  its client and callers. Sections 10a–10h convert the other five services one at a time,
+  and 10i deletes what nothing uses any more (D18). A service's sections finish, with its
+  suites passing, before the next service's begin.
+- **Each service follows D14's four steps**: its specification is written from the
+  application as it stands; the two are compared, and its tests run with the answer check,
+  before any route changes; every route switches in one commit; its client is generated, its
+  callers move, and what it replaces is deleted. The comparison's output is recorded in the
+  task's note, since it cannot be repeated once the routes come from the specification.
+- **Two forms meet in the shared packages for a while.** `kit/authenticated-requests` keeps
+  the per-route form, and each route kit its present routers, until the last service using
+  them switches. `core_buyer`'s transport and the old client packages stay until the last
+  caller leaves them. Section 10i removes them all. No service runs in two forms, and no
+  switch chooses between them (D14).
+- **A path a section changes** — provisioning's trailing slashes, the pool-override read —
+  is corrected in the same commit in every old client and script that still sends it (D14).
+- **A citation is kept resolving as it breaks.** A section that deletes or moves a file a
+  permanent document cites corrects that citation in the same section, and nothing else of
+  the document. The rest of the promotion waits for closeout.
+- **A new distribution** joins the repository in the section that creates it: its
+  `Makefile` with `build`, `reinit` and `test`; its `dist-*` target in the release set and
+  in `dist-ci`; its entry in `manifests/release-components.json` and row in
+  `docs/guidance/repository/published-packages.md`; its lock, by `make lock`; its suite in
+  the aggregate target of its directory, so that `make test` and the Tests workflow run it;
+  and its `allowed-dependencies`. One version bump is taken for each package that changes.
+- **Dependencies.** No change in `Depends on` gates implementation. `dev` is merged into
+  this branch between the rounds. A route `dev` added to a service already converted joins
+  that service's specification at the merge.
+- **External inputs.** A machine that builds wheels downloads the pinned OpenAPI Generator
+  and Java runtime once. Section 8 pins a comparison tool. A session that cannot reach a
+  download stops and names it, and substitutes nothing unpinned.
+- **A finding that goes back to the owner.** If no existing tool compares OpenAPI 3.1
+  documents, task 8.1 stops and asks, and no comparison of our own is written first (D16).
+- **Protected paths.** No task writes one.
+- **The open question**, where specifications and packages are published, is prescribed by
+  no task. New packages join the release declaration as every internal package does, and
+  nothing is published.
 
-## Return to design
+## What round 1 left
 
-Round 1's triage (reviews 06 to 09) returns the change to design. The owner widened it
-from four operations to every application's API, about 320, with controllers that serve
-production, and dropped the hand-written templates, the coverage inventory, the
-manifest and the captured baseline. D1, D3 to D6 and sections 1 to 10 rest in part on
-what was dropped, so a corrected plan needs a revised design first. What was settled, and the
-questions left, are in `design.md`, "Settled at round 1's triage" and "Open Questions".
-Sections 5 to 10 are not to be implemented as written.
+Round 1's triage (reviews 06 to 09) returned the change to design, which replaced D1 to D7.
+Of what sections 1 to 4 record as done:
 
-Made at the triage, as work in progress, with no task checked for it:
+- **Already deleted at that triage**: section 1's captured baseline, its capture script and
+  their tests.
+- **Deleted by task 8.5**: the contract bundle, its manifest and its READMEs, the templates,
+  the validator with its Make targets, the coverage inventory, and the committed test
+  bindings.
+- **Kept**: the pinned generator, its installer and the shared download code
+  (`scripts/openapi-generator-pins.toml`, `scripts/install_openapi_generator.py`,
+  `scripts/pinned_artifacts.py`), and the refusal tests, which move onto the generated
+  client (task 10.3).
+- **Kept until the last service has switched**: the route reader, extended into the
+  comparison of D14 (tasks 8.3 and 10i.4).
 
-- The captured baseline, its capture script and their tests are deleted, so section 1's
-  output no longer exists. Just before that, `test_sdk_contract.py` passed all ten
-  captured answers against the discovery schemas, and the four released identities.
-- `test_sdk_contract.py` tests absent against null descriptor fields over a body of its
-  own. No test now holds a successful answer of the registry to the schemas, until the
-  shared answer check of the revised design (F5).
-- The digest was refreshed and the bindings regenerated, since the contract's README
-  changed.
-- `test_discovery_contract_refusals.py` no longer says the typed client sends none of its
-  requests (F4).
-
-Left for the revised plan, since each depends on the design: removing `manifest.json`
-(F1), removing `coverage.json` while keeping the route reader (F3, F2), replacing the
-templates (O2), the shared answer check (F5), moving the refusal tests to the generated
-client (F4), and dropping "sdk" from names (O3). `proposal.md`, which still excludes
-production routing and client migration, and the delta's coverage and captured-release
-scenarios are rewritten once the design settles the scope.
-
-Checks of this work in progress, at `41bd99102` with it staged: `change-workflow run
-pre-commit` passed, its `pre-commit-functional` running `make check-packaging` and `make
-test`. A fresh-context check of the diff found three errors in these records, all
-corrected afterwards: a miscounted route, D1 and section 2 missing above, and the two
-other changes' index rows not naming this one.
+No test has held a successful answer of the registry to a schema since the baseline went.
+The answer check does from section 9 on (D16).
 
 ## 1. The release baseline and the operations' identities
+
+Correction, 2026-12-28: this section's output was deleted at round 1's triage, and no later
+task uses it ("What round 1 left" above).
 
 Delivers the released service's identities and wire answers for the four reads,
 captured from the newest marketplace release. Later sections freeze identities and
@@ -76,7 +80,7 @@ Files:
 
 - in `scripts/`, `capture_discovery_baseline.py`, and in `scripts/tests/` its tests,
   `test_capture_discovery_baseline.py`;
-- `sdk/contracts/discovery/baseline/marketplace-v0.5.0/`: `operations.json`,
+- in the discovery contract's `baseline/marketplace-v0.5.0/`: `operations.json`,
   `exchanges.json` and `README.md`. The directory takes the name of the captured
   release if a newer one is found.
 
@@ -156,6 +160,9 @@ Files:
     `origin/dev`'s merge base.
 
 ## 2. The discovery bundle and its checks
+
+Correction, 2026-12-28: D10 to D17 replace this section's bundle and checks. Task 8.5
+deletes them, and section 9 writes the registry's whole specification.
 
 Delivers the OpenAPI 3.1 bundle, its `x-scm-operation` declarations, its manifest and
 its extension profile, with the check that refuses an incomplete or contradictory
@@ -317,6 +324,9 @@ Files:
 
 ## 3. The coverage inventory
 
+Correction, 2026-12-28: there is no coverage inventory in the reviewed design. Task 8.5
+deletes it, and task 8.3 keeps its route reader.
+
 Delivers the classification of every route the market's applications serve, checked
 against what each mounts in each optional configuration (D6; "Stable bindings and
 explicit coverage", its scenario "A new optional route appears").
@@ -414,6 +424,10 @@ Files:
     that is missing.
 
 ## 4. The pinned generator and reproducible bindings
+
+Correction, 2026-12-28: the pins and the installer stay. Generated code is no longer
+committed and templates are stock (D12, D13), so section 6 replaces the rest and task 8.5
+deletes it.
 
 Delivers a pinned OpenAPI Generator run offline into an empty tree, producing the
 FastAPI and Python bindings deterministically from the bundle alone. This is proven
@@ -539,393 +553,827 @@ Files:
   - `transport.send` is given `read`, and must call it only with a verified answer whose
     `document` it decoded without losing an integer's digits.
 
-## 5. The generated registry application
+## 5. Admission and routes read from a specification
 
-Delivers the generated FastAPI routes serving the four reads in a test application.
-The existing handlers are attached through an adapter, imported and exercised with
-every signed success and refusal, with the read gate on and off:
-- D3, "Attach existing business handlers through an adapter in a test app. Import and
-  exercise the generated app";
-- D4, the four declarations, the evaluation order and the read-key policy enforced
-  once;
-- "Each discovery operation declares its identity and admission once", its scenarios
-  "A listing detail binds its listing", "A read gate is on" and "A client skips its own
-  checks".
+Replanned against the reviewed design. Delivers the reader of a service's specification,
+the routes and the one route table built from it, and the signed resource derived from a
+template: D9, D11, D22 and D24, and D20's first three rows. Implements, in
+`service-api-contracts`, "A specification declares how each operation is admitted", "A
+signed operation states its resource as a template", "A service serves exactly the
+operations its specification declares" and, of "Each service has one complete API
+specification", the served document.
 
 Files:
 
-- `core/registry/tests/contract_bindings/adapter.py` and
-  `core/registry/tests/contract_bindings/app.py`;
-- `core/registry/tests/integration/test_generated_discovery_app.py` and
-  `core/registry/tests/unit/test_generated_discovery_declarations.py`;
-- `core/registry/tests/integration/conftest.py`, for the fixtures the tests share.
+- `kit/identity`: `resource_templates.py` in `kit/identity/src/market_identity/`, and
+  `signed_resources.json` in `kit/identity/src/market_identity/fixtures/`;
+- `kit/authenticated-requests`: `specification.py` and `service_routes.py` in
+  `kit/authenticated-requests/src/market_authenticated_requests/`, with its
+  `application.py` and `routes.py`;
+- tests beside those of both kits, and a small synthetic specification for them.
 
-- [ ] 5.1 Write the adapter (D3, D4). It implements each generated handler interface by
-  calling the existing handler unchanged: `get_registry_descriptor`, `get_filter_spec`,
-  `query_listings` and `get_listing`. Each generated route's admission is the one its
-  declaration builds: `PublicAdmission` for the descriptor, and `RouteAdmission` with
-  its roles, `RERUN` and resource for the other three. The read key is left to the
-  handlers' own `require_read_access`. Verify: `git diff --stat dev -- core/registry/src`
-  is empty.
-- [ ] 5.2 Write `app.py`. It composes the four generated routes into an application
-  installed through the admission core's `install` as `core_registry.main` installs
-  the registry. Verify: an integration test imports the generated server package and
-  builds the application, so an import failure fails the suite.
-- [ ] 5.3 Write the application integration tests through the registry's typed
-  client, `RegistryClient` (D4, "The generated application proves a signed success and
-  each refusal with the gate on and off"). Raw requests come from the registry suite's
-  own signing fixtures. With the read gate off and on:
-  - **The descriptor** is answered unsigned and keyless.
-  - **Filter specification, search and detail**, signed with a read role:
-    - With the gate off, each is answered.
-    - With the gate on, one without a key is refused by the read-key policy, after its
-      signature and role are admitted. One with a read-scoped key, and one with a
-      write-scoped key, are answered.
-  - **Unsigned**, each of the three is refused in either setting.
-  - **Wrong role, audience or resource:** a role outside the read roles is refused
-    before the key is read. A wrong audience, or a resource other than the path's, is
-    refused first.
-  - **Parity:** each refusal's status and body code equal the unchanged registry's
-    answer to the same request.
+- [ ] 5.1 Derive a signed resource from its template with one function in `kit/identity`
+  (D11): the three runtime expressions, `percent_encode`, and the rules for body, path and
+  query values and for the finished resource. A refusal names the field. Record the rules
+  as `signed_resources.json`, one case for each boundary: a missing member, `null`, `""`, a
+  number, a boolean, an array and an object in the body; an empty path or query value; a
+  query name given twice; `/`, `gpu (east)`, `!*'()` and text outside ASCII under
+  percent-encoding; a resource with a space at an end, outside printable ASCII, and of 1,024
+  and 1,025 characters. The file ships in the package, since other packages' tests and
+  another language's client replay it. Verify: unit tests replay every case, and hold the
+  function to `quote(value, safe="")` over the characters pool names may hold.
+- [ ] 5.2 Read a specification (D9, D11, D22): `x-scm-service`, with its version, profiles
+  and conditions; each `x-scm-operation`; each operation's security; each path. Refuse,
+  naming the operation and the field, a missing, unknown or contradictory declaration, an
+  unknown extension version, an undeclared condition, a condition no operation names, a
+  conditional operation with no 404, a path segment that is neither literal nor one
+  parameter, and a trailing slash. The reader is ordinary JSON reading, with no generator
+  and no OpenAPI library. Verify: a unit test for each refusal, over altered copies of the
+  synthetic specification.
+- [ ] 5.3 Build a service's routes from the specification, its `HANDLERS` and its
+  `conditions` (D9, D22). Refuse startup, naming the operation, the condition or both paths,
+  for each mismatch the requirement lists. A handler is required whether or not its
+  operation's condition holds, and two contributions naming a handler for one operation are
+  refused. A literal segment decides before a parameter. An operation whose condition does
+  not hold is in neither the routes nor the table. Verify: a unit test for each refusal, and
+  for `/listings/search` beside `/listings/{listing_id}` declared in either order.
+- [ ] 5.4 Admit by the route the application matched (D9): one match decides the route and
+  its declaration, under a root path too, and unsigned routes are named by method and path.
+  Public operations, answers to unserved requests and the 400 naming a body field stay as
+  `marketplace-identity` requires. Let a service state that its admission is not installed,
+  for D23's one use, with the routes unchanged. A service not yet converted keeps its form.
+  Verify, by library integration tests over a test service of the kit:
+  - a signed request under the root path `/x` is answered as with none, where today's table
+    answers 404 `operation_not_served`;
+  - an unsigned `POST` is refused on a path whose `GET` is open;
+  - an operation whose condition does not hold answers the signed 404, or the framework's
+    own where the request states no identity;
+  - an exact retry, a recorded answer and an account certificate behave as in the per-route
+    form.
+- [ ] 5.5 Answer `/openapi.json` with the whole packaged document, adding `servers` from the
+  request's root path alone (D24). The documentation pages stay, outside the operations.
+  Verify: library integration tests with and without a root path, under the FastAPI versions
+  the services lock, find the prefix named once and nothing else changed.
+- [ ] 5.6 Verification. Unit and library integration:
+  - `make -C kit test-identity` and `make -C kit test-authenticated-requests` pass;
+  - the suites of every service still in its old form pass unchanged, through
+    `change-workflow run pre-commit establish-shared-sdk-contract`.
 
-  Verify: the tests pass on SQLite and on PostgreSQL, as the suite parametrizes its
-  databases.
-- [ ] 5.4 Prove the read key is enforced once (D4, "a generated adapter never enforces
-  it again"). A test counts `require_read_access` calls across each signed read
-  through the generated application, and requires exactly one. A unit test of the
-  generated admission declarations requires:
-  - `listing.get` binds `listing_id` and `listing.list` binds no resource;
-  - each of the three signed reads names `registry.read-key`, and none builds a key
-    check.
+  End-to-end: none exercises the reader until a service uses it, and none is owed. Every
+  lane still exercises the forms this section leaves in place.
 
-  Verify: both tests pass.
-- [ ] 5.5 Verification. Application integration and unit tests:
-  - `make test-registry` passes;
-  - `make test-registry-postgres` passes;
-  - `git diff --stat dev -- core/registry/src core/registry-client/src` is empty;
-  - `change-workflow run pre-commit` passes.
+## 6. Generated classes and clients from the build
 
-  End-to-end: none exercises the generated routes, and none is owed. No deployed
-  registry serves them, since production routing is unchanged (D4). The `registry`
-  marker's scenarios still exercise the unchanged reads.
-
-## 6. The mixed registry application
-
-Delivers the one-admission-path proof. The existing registry router serves with the
-four routes substituted by their generated declarations, with RFQs enabled and
-disabled, and composing it refuses two routes matching one method and path before it
-serves a request:
-- D4 and design review 01's F2;
-- "Each discovery operation declares its identity and admission once", its scenario "A
-  route is declared twice";
-- "Discovery clients share a checked contract", its scenario "The registry migrates
-  one route at a time".
-
-Files:
-
-- `core/registry/tests/contract_bindings/mixed_app.py`;
-- `core/registry/tests/unit/test_mixed_app_composition.py` and
-  `core/registry/tests/integration/test_mixed_discovery_app.py`.
-
-- [ ] 6.1 Write `mixed_app.py` (D4). It composes the existing registry routes, the
-  RFQ router included only when RFQs are enabled, and removes the four discovery
-  routes in favour of the generated ones. Before it returns an application, it refuses
-  any method and path that two routes would both match, naming both routes. It decides
-  the overlap over literal and `{param}` segments. Verify: 6.2's tests.
-- [ ] 6.2 Unit tests of the overlap refusal (D4). They cover:
-  - two identical declarations;
-  - a parameter segment against a literal one at the same position;
-  - the same path under different methods, which does not overlap;
-  - the refusal naming the method and both paths.
-
-  Verify: they pass.
-- [ ] 6.3 Application integration tests of the mixed application, with RFQs enabled
-  and disabled (D4, F2). For each:
-  - the application composes, and the admission core's route inventory accepts it at
-    `install`;
-  - each route carries exactly one admission dependency;
-  - signed successes and refusals agree with the unchanged service: the four reads,
-    and a publication and an RFQ read where RFQs are on;
-  - a composition that adds a generated route without removing the existing one is
-    refused before serving, naming the method and path.
-
-  Verify: the tests pass on both databases.
-- [ ] 6.4 Verification. Unit and application integration tests:
-  - `make test-registry` passes;
-  - `make test-registry-postgres` passes;
-  - production modules are unchanged, as in 5.5;
-  - `change-workflow run pre-commit` passes.
-
-  End-to-end: none exercises the mixed application, and none is owed. It exists only
-  in the registry's suite (D4).
-
-## 7. The generated Python consumer and its transport
-
-Delivers the generated Python operations entering one operation-aware native
-transport. The transport signs the declared operation, sends the exact bytes, and
-verifies the raw answer before any model is built. The consumer is compared with the
-live wire and with `RegistryClient`, and the legacy page adapter's discrepancy is kept
-visible apart:
-- D3 and design review 01's F1;
-- "Discovery clients share a checked contract", its transport sentence and its
-  scenarios "A generated client receives an unverifiable answer" and "A generator
-  silently changes data".
+Replanned against the reviewed design. Delivers generation of a service's classes and of
+its Python client, reuse by digest, the wheels that carry them, the build's refusal of a
+faulty specification, and the TypeScript compile: D8, D10, D12, D13 and D15. Implements
+"A service's classes agree with its specification", "Generated code is built, never
+committed, and reused by digest", "No service image holds a code generator", "Every
+specification yields a TypeScript client that compiles", and the build's refusals in the
+requirements of section 5.
 
 Files:
 
-- `core/registry/tests/contract_bindings/transport.py`;
-- `core/registry/tests/contract_bindings/known_discrepancies.json`;
-- `core/registry/tests/unit/test_discovery_transport.py` and
-  `core/registry/tests/integration/test_generated_discovery_client.py`.
+- in `scripts/`: `api_specifications.py`, `check_api_specifications.py`,
+  `generate_api_code.py` and `check_typescript_clients.py`, with tests in `scripts/tests/`
+  and a synthetic service there to run them on;
+- the root `Makefile`, `scripts/uv_project.py`, `scripts/check_project_layout.py`,
+  `.gitignore`, and the scripts that read every project's `src/`.
 
-- [ ] 7.1 Write the transport (D3). It takes a generated request descriptor and
-  interprets no path:
-  - it signs the declared operation and resource through `kit/identity`'s version 3
-    request signing, framing nothing itself;
-  - it sends exactly the query and body it signed;
-  - it verifies the raw status, headers and body through the identity kit's response
-    verification, against the authority the caller trusts;
-  - only then does it hand the bytes to the generated model conversion.
+- [ ] 6.1 List the services once, in `api_specifications.py`: each specification, its class
+  mapping `api-classes.toml`, the service package and the client package. Every script below
+  and every Make target reads the list. Verify: a unit test holds each entry's paths to the
+  tree, and a specification no entry names fails.
+- [ ] 6.2 Check a specification with `make check-api-specifications` (D9, D11, D22, D24):
+  the document's OpenAPI 3.1 structure by `openapi-spec-validator`; everything 5.2's reader
+  refuses, by calling it; `servers` stated; an `operationId` not in snake case, or two that
+  collide once converted; and a mapping row that names no schema or no importable class.
+  Verify: a unit test for each refusal, naming the operation and the field.
+- [ ] 6.3 Generate a service's classes with a pinned `datamodel-code-generator` into its
+  package's `generated/` folder (D8). A schema in `[classes]` is imported from the path the
+  row names, not generated. Provide the agreement check a service's tests run over its
+  mapping: what a mapped class admits, refuses and serializes, its schema does. Verify: unit
+  tests with one mapped class that agrees, and one given a required field its schema does
+  not name, which fails naming the class and the field.
+- [ ] 6.4 Generate a Python client from the stock templates of the pinned OpenAPI Generator,
+  with its asynchronous and synchronous forms, into the client package's `generated/` folder,
+  with a copy of the specification beside it for the signing transport to read (D12, D20).
+  Method names are the operations' `operationId`. Verify, over the synthetic service: both
+  forms have the same methods and no others; unknown fields and an integer above 2^53
+  survive; and the settings hold no template of this repository.
+- [ ] 6.5 Stamp and reuse (D13): `inputs` computed from the specification, the pinned
+  generators, their settings, the mapping and the generation script; `output` from the files.
+  Where they match, nothing runs. Otherwise the folder is filled whole from the per-user
+  cache or by generating, so that an interrupted or a parallel run leaves no half-written
+  folder. Verify: unit tests with a stand-in generator for each scenario of "Generated code
+  is built, never committed, and reused by digest", and for two builds at once.
+- [ ] 6.6 Run it where wheels and environments are made (D13): `make generate-api-code`,
+  before the wheels in `make dist`, `make dist-release` and `make dist-ci`, before a
+  project's `reinit`, and in validation, a load's snapshot build among them. The generator is
+  installed only when something must be generated. Ignore `generated/` in Git, and let a
+  wheel target carry one `artifacts` entry, for that folder and no other. The checks that
+  read `src/` from the tree — architecture, time reads, environment reads, local imports —
+  answer the same with the folders present and absent. Verify: `scripts/tests/test_check_project_layout.py`
+  admits that one entry and refuses any other; a unit test runs the tree-reading checks both
+  ways; and the synthetic service's wheel holds its generated files and stamp.
+- [ ] 6.7 Compile a TypeScript client of every listed specification under `--strict`, with
+  `make check-typescript-clients`: generated by the same pinned generator into a temporary
+  directory, by a pinned TypeScript, naming the specification that fails (D15). Verify: the
+  synthetic specification compiles, and a unit test with a stand-in compiler's failure names
+  the specification.
+- [ ] 6.8 Hold that no image carries a generator (D9, D13): a test refuses a service whose
+  locked runtime dependencies hold either generator, and a Dockerfile naming one or a Java
+  runtime in any stage. Verify: the test passes over every service's lock and Dockerfile,
+  and fails over a copy with each.
+- [ ] 6.9 Verification. Script tests, unit and external-process:
+  - `make test-release-tooling`, its `TESTS` naming the new files and
+    `scripts/tests/test_install_openapi_generator.py`, passes;
+  - `make check-typescript-clients` and `make check-packaging` pass;
+  - a second `make dist` starts no generator;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
-  The descriptor read is an explicit unsigned public bootstrap, carrying only a
-  request identity. It is verified against the principals its answer names, and the
-  trust decision stays with the caller. Verify: 7.2's tests.
-- [ ] 7.2 Unit tests of the transport (D3, "a response that fails verification reaches
-  no model"). An answer with a modified signature, a request ID it does not bind, or
-  an unexpected authority is refused, and the model conversion is never called. The
-  descriptor request carries no signature, audience, origin or digest. The operation
-  and resource signed are the descriptor's, whatever the path. Verify: they pass.
-- [ ] 7.3 Application integration tests (D3, "Compare the generated consumer with both
-  the live handler wire results and that baseline before convenience mapping"). The
-  generated client runs over the transport and an ASGI transport, against the
-  unchanged registry application and the generated one. Each of the four reads:
-  - returns the answer the live handler served, its body bytes equal;
-  - is compared with `RegistryClient`'s result for the same request before convenience
-    mapping.
+  End-to-end: none exercises generation, and none is owed. Every lane's images are built
+  from the wheels once section 9 puts generated code in one.
 
-  `known_discrepancies.json` classifies each known difference of the existing adapter,
-  among them `ListingListResponse` reading `total` where the registry answers
-  `total_after_filter`. An unclassified difference fails, and so does a classified one
-  that no longer occurs. Verify: the tests pass, and `make test-registry-client`, the
-  unchanged baseline's suite, still passes.
-- [ ] 7.4 Show the models are lossless (D3, "Stock model conversions can silently
-  inject nulls, round integers or discard fields"):
-  - an RFQ-disabled descriptor's model has no retention field, and serializes none;
-  - a listing's registry-specific field survives the model;
-  - an integer beyond 2^53 is kept exactly;
-  - model to wire reproduces the verified body's values, absent fields absent.
+## 7. The signing transport and the answer check
 
-  Verify: these integration tests pass.
-- [ ] 7.5 Verification. Unit and application integration tests:
-  - `make test-registry` passes;
-  - `make test-registry-client` passes;
-  - production modules are unchanged, as in 5.5;
-  - `change-workflow run pre-commit` passes.
-
-  End-to-end: none exercises the generated consumer, and none is owed. No deployed
-  client uses it.
-
-## 8. The common examples
-
-Delivers one data-driven suite of discovery examples in the bundle, each tracing an
-input to the exact request sent and the verified answer, with each result's expected
-provenance. The unchanged registry and the generated consumer both reproduce every
-example:
-- D5, its examples, provenance, input traces and protocol exercises;
-- D1, filters resolved at runtime and publication identity;
-- "Discovery clients share a checked contract", its scenarios "A partial page
-  contains fewer listings than the total", "Two registries publish the same listing",
-  "One authority answers on two endpoints", "A listing search keeps the released
-  meaning of its inputs", "An input that cannot form the request is refused before
-  signing" and "A generator silently changes data".
+Replanned against the reviewed design. Delivers `kit/signed-http`, through which every
+Python client signs, verifies and reports refusals, and the one check that holds an answer
+to its specification: D12, D16's answers, and D20. Implements "Generated clients sign and
+verify through one transport", "A client reports a refusal in one form" and "Answers are
+held to the specification".
 
 Files:
 
-- `sdk/contracts/discovery/examples/`, its files listed in `manifest.json` and
-  described in `sdk/contracts/discovery/README.md`;
-- `core/registry/tests/integration/test_discovery_examples.py`;
-- `core/registry/tests/contract_bindings/transport.py`, for the refusals before
-  signing.
+- `kit/signed-http/`, whose one package is `kit/signed-http/src/market_signed_http/`, with
+  `kit/Makefile`;
+- `docs/development/ARCHITECTURE.toml`, `[kind_allowlists.client]`.
 
-- [ ] 8.1 Define the example form, in the README (D5). Each example has:
-  - its inputs;
-  - the exact request: method, path, raw query and body;
-  - the expected verified answer: status, the body or the values it must hold, and its
-    binding;
-  - for each result, its expected provenance: the registry authority and the source
-    URL it was read from.
+- [ ] 7.1 Create the distribution `arkhai-kit-signed-http`, depending on `kit/identity`, the
+  time component and `httpx`, and add it to the client allowlist (D20). Verify:
+  `make check-architecture` passes, and `make test-release-tooling
+  TESTS=scripts/tests/test_publish_matrix.py` passes.
+- [ ] 7.2 Write the transport, asynchronous and synchronous (D12, D20). It finds the
+  operation in the specification it is given, derives the resource through 5.1's function,
+  refuses before signing what that function refuses, signs, sends what it signed, and
+  verifies status, headers and body before returning them. An `unsigned` operation is sent
+  and accepted unsigned; a `public` one is sent unsigned and its answer verified. Trusted
+  principals are a set, or a function called for each request. A request ID and origin come
+  from per-call headers. The signed request and the verified answer go to the caller's
+  capture. Verify: unit tests replay `signed_resources.json` and
+  `kit/identity/tests/unit/vectors/market_v3.json`, and cover each scenario of the
+  requirement.
+- [ ] 7.3 Raise one refusal error (D20): status, verified body and code, or, for an answer it
+  cannot verify, the status and whether the answer was unauthenticated or its proof failed,
+  with no body, header value or credential. Carry over the cases
+  `core/buyer/tests/unit/test_identity_http.py` holds for `core_buyer`'s transport, whose own
+  copies go with it in 10i. Verify: unit tests, the 502 page and the signed 409 of the
+  requirement among them.
+- [ ] 7.4 Write the answer check (D16) as a wrapper of an `httpx` transport, so that it sits
+  beneath a generated client, an old client and a raw request alike: the status is declared,
+  each required header present, the body valid under its schema. Ship it in the package's
+  `fixtures/`, its schema library behind an extra, since services' suites, the client
+  packages' and `e2e-tests` all use it. A request declared as a rejection test asserts status
+  and code alone. Verify: unit tests, with an undeclared 409 and a page lacking
+  `total_after_filter` each failing by operation and field.
+- [ ] 7.5 Prove the transport against the real admission core, by library integration over
+  the test service of 5.4 with a generated client of its specification (D20, "Not yet
+  proven"): a signed request is admitted; one repeated under its caller's request ID and
+  origin is answered as an exact retry, with one dispatch where it is recorded; a tampered
+  answer builds no class; and a changed trusted principal takes effect on the next request.
+  Verify: the four pass in both client forms.
+- [ ] 7.6 Verification. Unit and library integration:
+  - `make -C kit test-signed-http`, new and in `kit/Makefile`'s `test`, passes;
+  - `make check-packaging` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
-  Signatures are compared as verified outcomes, so randomized signatures pass. No
-  example prescribes a native result shape or a merging of results. Verify: the
-  validator of 2.5 checks every example file against the form, and the manifest's
-  digests cover them.
-- [ ] 8.2 Write the result examples (D5, D1):
-  - ten listings of seventeen, with `count` 10 and `total_after_filter` 17;
-  - an empty page;
-  - a detail for a wrong ID, answered 404;
-  - two independent authorities returning one listing ID, both publications kept,
-    each with its own authority and source URL;
-  - one authority answering on two endpoints: the same authority and each its own
-    source URL, a publisher field named `source` altering neither;
-  - a descriptor with RFQ fields present and absent;
-  - unknown fields kept;
-  - exact large integers.
+  End-to-end: none exercises the transport until section 10, and none is owed here.
+  Owed by validation (ci tests.yml): job `test · test-kits` — `kit/signed-http`'s suite runs and passes among the kits'.
 
-  Verify: 8.5's runner passes over them.
-- [ ] 8.3 Write the input traces (D5):
-  - an omitted status reads open listings, and an empty one removes the restriction;
-  - an empty filter value is sent and ignored;
-  - an unknown filter name, and a `strict.` override of one, are each sent and
-    answered with a verified 400;
-  - explicit pagination is sent unchanged, and omitted pagination takes the
-    registry's defaults;
-  - the ETag, an empty one included, travels as the signed `filter_spec_etag`
-    parameter with no `If-Match` header;
-  - an incomplete publisher pair, a reserved key among the filters, and a detail ID
-    that is not one lossless path segment are each refused before any request is
-    signed or sent;
-  - a search returns every published ID unchanged, one that cannot be fetched
-    separately included.
+## 8. The comparisons, their CI job, and the end of the earlier contract
 
-  The consumer's refusals before signing are the transport's or the consumer's native
-  errors, which stay Python's. Verify: 8.5's runner passes, and a unit test in
-  `core/registry/tests/unit/test_discovery_transport.py` shows each refused input signs
-  and sends nothing.
-- [ ] 8.4 Write the protocol examples (D5, "Exercise Ed25519 and EIP-191, query
-  encoding, modified proofs, wrong role, authority and resource, stale filters and
-  exact retries"):
-  - each signed read under an Ed25519 and an EIP-191 signer;
-  - query encoding;
-  - a modified proof;
-  - a wrong role;
-  - an answer from an unexpected authority, refused by the client;
-  - a wrong resource;
-  - a stale filter specification, answered 412 with `current_etag`;
-  - an exact retry under `RERUN`.
+Replanned against the reviewed design. Delivers the comparison of a specification across
+versions, the comparison of a service's routes with its specification, the CI job running
+the new checks, and the removal of what the earlier design left: D14's second step, D16 and
+D18. Implements "A specification's version says when it breaks".
 
-  Verify: 8.5's runner passes over them.
-- [ ] 8.5 Write the runner (D5, "Compare verified outcomes"). Each example runs against
-  the unchanged registry application, whose answers are the examples' truth. The
-  generated consumer then reproduces each client-side outcome. A disagreement fails,
-  naming the example. Verify: the runner passes. It fails over a copy of the
-  ten-of-seventeen example whose answer omits `total_after_filter`, and over a copy of
-  the descriptor example into which a model injected a null retention field.
-- [ ] 8.6 Verification. Application integration and tooling tests:
-  - `make test-registry` passes;
-  - `make test-registry-postgres` passes;
-  - `make check-sdk-contract` passes, its manifest covering the examples;
+Files:
+
+- in `scripts/`: `compare_api_specifications.py` and `compare_service_routes.py`, the second
+  made from `scripts/sdk_coverage.py`, with their tests in `scripts/tests/`;
+- `.github/workflows/tests.yml`, `.github/workflows/e2e.yml` and the root `Makefile`;
+- deleted: `sdk/`, `scripts/sdk_contract.py`, `scripts/tests/test_sdk_contract.py`,
+  `scripts/tests/test_sdk_coverage.py`, `core/registry/tests/contract_bindings/` and
+  `core/registry/tests/unit/test_discovery_bindings.py`.
+
+- [ ] 8.1 Choose the comparison's tool, before the section's other work (D16). Try existing
+  OpenAPI comparison tools on pairs of OpenAPI 3.1 documents: a required answer field
+  removed, a request field made required, a nullable type written the 3.1 way, an operation
+  removed, a status removed, an added optional field. Record what each reports. Pin the one
+  that judges them rightly, by version and digest. If none handles OpenAPI 3.1, stop here
+  and put the finding to the owner. Verify: the trial's table is in this task's note.
+- [ ] 8.2 Write `make compare-api-specifications CHANGE_BASE=<branch>` (D16): each listed
+  specification against itself on the landing branch and at the newest release tag holding
+  one, read from Git, through 8.1's tool, with code of ours for the two extensions and
+  security alone. Any change of access, signed name, roles, resource, security, retry rule or
+  condition is incompatible, whether it admits more callers or fewer. Before 1.0.0 an
+  incompatible difference needs a minor version. Where no release holds the specification,
+  say so and compare with the branch alone; one new on the branch has nothing to compare
+  with. Verify: unit tests over temporary Git repositories for each scenario of the
+  requirement.
+- [ ] 8.3 Extend the route reader into `make compare-service-routes SERVICE=<name>` (D14,
+  D22). It imports the application in each configuration that changes its routes — the default,
+  injected time, the registry's RFQs, provisioning's mock profile — and compares with the
+  specification every operation's access, signed name, roles, resource and retry rule, and
+  the condition it is served under. Resources are compared by deriving both over probe
+  requests, since today's are functions. It reads today's five kinds of declaration. Verify:
+  unit tests over injected routes, one for each field that differs, and the external-process
+  test over the registry, RFQs on and off, carried over.
+- [ ] 8.4 Add the job `check · api specifications` to the Tests workflow (D15, D16, D18):
+  `make check-api-specifications`, `make compare-api-specifications` against `dev`, with the
+  branch and the tags fetched, and `make check-typescript-clients`. In every workflow that
+  builds wheels, cache the generators and the generated code by their pins and inputs, so
+  that a matrix of jobs does not download them each time. Verify: `make test-release-tooling
+  TESTS=scripts/tests/test_tests_workflow.py` passes, and the job's commands pass locally in
+  its order.
+- [ ] 8.5 Delete the earlier contract, listed above, with its Make targets and its place in
+  the declared tooling dependencies (D18). `core/registry/tests/integration/test_discovery_contract_refusals.py`
+  stays, reading no schema until section 9 gives the registry its specification. No name left
+  behind holds "sdk". Where a completed section above cites a deleted path outside `sdk/`,
+  respell it so that no citation breaks, changing nothing it says was done. Verify: `make
+  test-registry` and `make test-release-tooling` pass, and a search of the tree finds no
+  reference to a deleted path or target.
+- [ ] 8.6 Verification. Script tests, unit and external-process:
   - `make test-deployment-packaging` passes;
-  - `change-workflow run pre-commit` passes.
+  - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
+    `make check-typescript-clients` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
-  End-to-end: none exercises the examples in a deployment. Section 10 adds the
-  running-registry scenario.
+  End-to-end: none exercises the comparisons, and none is owed.
+  Owed by validation (ci tests.yml): job `check · api specifications` — it checks, compares with `dev` and compiles in TypeScript the registry's specification, saying that no release holds one.
+  Owed by validation (ci tests.yml): job `test · test-deployment-packaging` — the tooling's tests pass on a clean runner, the generator installed from its pins.
 
-## 9. Compatibility with the released baseline
+## 9. The registry builds its routes from its specification
 
-Delivers the comparison of the bundle with the release baseline and the landing
-branch's bundle. It fails closed on a missing release baseline, and it refuses an
-unreviewed breaking change even after every binding is regenerated:
-- D5, and its versioning rule from design review 01's F4;
-- D2, identities stable across handler renames;
-- "Stable bindings and explicit coverage", its scenarios "Regeneration masks a break"
-  and "An implementation changes name".
-
-Files:
-
-- `sdk_contract.py compare`, and in `scripts/tests/`,
-  `test_sdk_contract_compatibility.py`;
-- `core/registry/tests/integration/test_discovery_baseline.py`;
-- the root `Makefile`'s `check-sdk-contract`, which takes `CHANGE_BASE`.
-
-- [ ] 9.1 Write `compare` (D5). It holds the candidate bundle against:
-  - the release baseline section 1 captured. Each captured identity is unchanged, and
-    each captured answer satisfies the candidate's schemas;
-  - the landing branch's bundle, read with `git show <base>:sdk/contracts/discovery/…`,
-    once that branch holds one;
-  - the last released bundle, once one is recorded.
-
-  A missing or unreadable release baseline fails. A breaking change fails unless the
-  manifest takes a new contract version and records an explicit migration: a minor
-  bump before 1.0.0 and a major one from 1.0.0. Breaking changes are a removed
-  operation, a changed `operationId`, signed operation or method name, a removed
-  response field or a newly required one, a narrowed type, or a changed parameter
-  meaning. A compatible addition takes a minor bump and a compatible fix a patch. The
-  check never proposes 1.0.0. Verify: 9.2's tests.
-- [ ] 9.2 Tooling unit tests of `compare` (D5, D2):
-  - a candidate that removes `total_after_filter`, with every binding regenerated and
-    no migration, still fails;
-  - the same removal with a minor bump and a recorded migration passes;
-  - an incompatible change in place fails;
-  - a compatible addition under a minor bump passes;
-  - a missing release baseline fails;
-  - a renamed handler leaves every identity and generated method name unchanged.
-    Generation reads no handler (4.5), and the comparison finds no difference.
-
-  Verify: `make test-release-tooling`, its `TESTS` naming
-  `test_sdk_contract_compatibility.py`, passes.
-- [ ] 9.3 Hold the running registry to the baseline (D5, "Treat the running registry
-  as a compatibility check while existing routes remain live"). An application
-  integration test replays each request of section 1's capture against the unchanged
-  registry. It requires each answer to satisfy the bundle's schemas and to agree with
-  the captured verified outcome. Verify: it passes on both databases.
-- [ ] 9.4 Add `compare` to `make check-sdk-contract`, against `CHANGE_BASE`, which
-  defaults to `dev`. Verify: `make check-sdk-contract CHANGE_BASE=dev` passes.
-- [ ] 9.5 Verification. Tooling tests, an application integration test and a
-  compliance check:
-  - `make test-release-tooling`, its `TESTS` naming
-    `test_sdk_contract_compatibility.py`, passes;
-  - `make test-registry` passes;
-  - `make test-registry-postgres` passes;
-  - `make check-sdk-contract` passes;
-  - `change-workflow run pre-commit` passes.
-
-  End-to-end: none exercises the comparison, and none is owed.
-
-## 10. The checks in CI and the running registry
-
-Delivers the contract's checks in the existing Tests workflow, and the running
-registry's discovery answers held to the bundle in the existing end-to-end lanes, with
-no new trigger and no per-commit remote run (D5, "Run common checks once in existing
-test lanes … Keep running-service exercises in existing end-to-end lanes"; D3,
-reproducible bindings).
+Replanned against the reviewed design. Delivers the registry's specification of its 44
+operations and the registry serving from it: D8 to D11, D14, D16's key-issuance contract,
+D17, D22 and D24. Implements the `service-api-contracts` requirements for this service, and
+in `registry-discovery` "The filter specification's ETag is its body's" and "The key issuance
+contract is recorded in versioned artifacts".
 
 Files:
 
-- `.github/workflows/tests.yml`, a `check · sdk contract` job beside `check ·
-  architecture`;
-- in `e2e-tests/tests/e2e/`, `test_discovery_contract.py`;
-- `e2e-tests/pyproject.toml`, if the scenario needs a dependency it lacks.
+- `core/registry/src/core_registry/openapi.json`, with `api-classes.toml` beside it;
+- `core/registry/src/core_registry/`: its `main.py`, `api/`, `key_issuance.py` and
+  `contract_data/`;
+- `core/registry/tests/`, `core/registry/pyproject.toml` and `core/registry/Dockerfile`;
+- the documents citing the deleted contract files, `docs/operator-handbook.md` among them.
 
-- [ ] 10.1 Add the `check · sdk contract` job to `tests.yml` under the workflow's
-  existing triggers (D5, D3). It installs the pinned generator through `make
-  install-openapi-generator`, builds what the coverage enumeration needs, and runs
-  `make check-sdk-contract CHANGE_BASE=dev`: validation, coverage, regenerated bindings
-  and compatibility. The registry's generated-app and consumer suites already run in
-  the matrix's `test-registry` and `test-registry-postgres` jobs, and the tooling tests
-  in `test-deployment-packaging`. Verify: `make test-release-tooling
-  TESTS=scripts/tests/test_tests_workflow.py` passes, and the job's steps run locally
-  in order.
-- [ ] 10.2 Add an end-to-end scenario under the existing `registry` marker (D5). It
-  reads the deployed registry's descriptor, filter specification, a partial page of
-  search results and one listing's detail through the lane's signed registry helpers
-  (`e2e-tests/tests/helpers/registry_helpers.py`). It requires each raw answer to
-  satisfy the bundle's response schemas, read from
-  `sdk/contracts/discovery/openapi.json`, including `total_after_filter` on the page.
-  It imports no generated binding. Verify: `make test-e2e-unit` passes, the scenario's
-  collection under the marker included, and the pipeline runs it.
-- [ ] 10.3 Verification:
-  - `make check-sdk-contract CHANGE_BASE=dev` passes;
-  - `make test-release-tooling TESTS=scripts/tests/test_tests_workflow.py` passes;
-  - `make test-e2e-unit` passes;
-  - `change-workflow run pre-commit` passes.
+- [ ] 9.1 Write the specification from the application as it stands (D10, D11, D14, D17,
+  D22), version `0.1.0`:
+  - the administrator, read and write keys and the account certificate as security schemes,
+    with `{}` where a gate may be off;
+  - conditions `rfqs`, on the 14 operations under `/rfqs`, and `injected-time`;
+  - `operationId` from the method names of today's client;
+  - each operation's rules in its description, its condition and what a page's total counts
+    among them, and the order of the registry's checks in the introduction;
+  - example bodies in `components.examples`;
+  - the issuance, withdrawal and revocation operations as the key-issuance requirement
+    states them, and the filter specification's `ETag` header.
 
-  End-to-end: `registry`, its scenario `test_discovery_contract.py` added, run by each
-  lane that selects the marker.
-  Owed by validation (ci tests.yml): job `check · sdk contract`. It installs the pinned
-  OpenAPI Generator and Java runtime, each verified against its sha256. It regenerates
-  both binding trees into empty directories byte-identical to the committed ones, and
-  passes the bundle's validation, the coverage inventory and the comparison against
-  `dev`.
+  Verify: `make check-api-specifications` passes.
+- [ ] 9.2 Compare it with the running application before any route changes (D14):
+  `make compare-service-routes SERVICE=registry` in the default configuration, with RFQs, and
+  under injected time; then the registry's suites with the answer check beneath their test
+  connection. Every difference is settled in the specification, or, where the application is
+  wrong, named in the note. Verify: the comparison reports none, and `make test-registry` and
+  `make test-registry-postgres` pass with the check in place. Record both.
+- [ ] 9.3 Switch every route in one commit (D9, D14, D22, D24). The registry names its
+  handlers and its conditions, generates its classes with the shared ones mapped
+  (`ListingRecord` first), and runs the agreement check over the mapping. Its account
+  certificates and its key gates are enforced by its code in the route-table form, in the
+  released order (D17). Delete its per-route admission, its routers' route statements, its
+  assembled OpenAPI document and its own `servers` code. Tests give `conditions` when they
+  build the application, in place of mounting routers. Verify, by application integration on
+  SQLite and PostgreSQL:
+  - with the read gate off and on, a signed read with no key, a read key and a write key;
+  - an account certificate a write requires, missing, refused and admitted;
+  - `POST /rfqs` with RFQs off answered the signed 404;
+  - an operation left without a handler refusing startup;
+  - `/openapi.json` under a root path.
+- [ ] 9.4 Fold the key-issuance contract in (D16): delete
+  `api-key-issuance.v1.openapi.json` and `api-key-issuance.served.json`, and replay every
+  cases file the package carries, on both databases, held to the specification; a case naming
+  an undeclared operation fails. Correct the documents that cite the two files. Verify:
+  `core/registry/tests/integration/test_api_key_issuance_contract.py` passes, and a unit test
+  over an altered specification names the missing operation.
+- [ ] 9.5 Show that today's `RegistryClient`, unchanged, works against the converted registry
+  (D14), so that callers may move in the next section. Verify: `make test-registry-client`
+  and the registry's suites pass through it.
+- [ ] 9.6 Verification. Unit and application integration:
+  - `make test-registry`, `make test-registry-postgres` and `make test-registry-client` pass;
+  - `make check-api-specifications` and `make check-typescript-clients` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq` and `e2e_account_login`, and every
+  scenario that publishes or discovers a listing, `e2e_bare_metal_publication` and
+  `e2e_credits_deal` among them.
+  Owed by validation (ci tests.yml): job `test · test-registry-postgres` — the converted registry's suite passes on PostgreSQL with none skipped.
+
+## 10. The registry's client and its callers
+
+Replanned against the reviewed design. Delivers the generated registry client, every caller
+on it, and discovery's recorded examples: D12, D14's fourth step, D16 and D17. Implements
+"Each service has one generated client" for this service and, in `registry-discovery`,
+"Discovery's behaviour is recorded in examples".
+
+Files:
+
+- `core/registry-client/`, whose `client.py`, `models.py` and `auth.py` go and whose
+  `query.py` stays;
+- callers in `core/buyer/src/core_buyer/`, `core/storefront/src/core_storefront/`, the three
+  storefronts, `domains/bare_metal/buyer/` and `kit/capacity-publication/tests/`;
+- `core/registry/src/core_registry/`, its `examples.json`; `core/registry/tests/`; and
+  `e2e-tests/`.
+
+- [ ] 10.1 Generate the client into `core/registry-client`, with `signed_client(...)`, in both
+  forms, keeping the query compiler (D12). It states no route, name, role or resource itself.
+  The certificate source, the descriptor's bootstrap and the other calls that use its methods
+  extend the generated class or move to the package that owns their subject. Verify: unit
+  tests of what is hand-written, and one that the package installs no service, persistence or
+  web-framework package.
+- [ ] 10.2 Move every caller (D12, D14), and delete the hand-written client. A page's total is
+  read from `total_after_filter`. Verify: `make test-core` and the storefronts' and buyers'
+  suites pass, with a buyer test reading 17 for a page of ten.
+- [ ] 10.3 Call the registry through its generated client in its own suites (D16). Delete
+  `core/registry/tests/unit/test_client_parity.py`, which the generation makes empty. A
+  request the client cannot build stays raw, labelled a rejection test. Verify: `make
+  test-registry` and `make test-registry-postgres` pass, the refusals of
+  `core/registry/tests/integration/test_discovery_contract_refusals.py` held to the
+  specification.
+- [ ] 10.4 Write the registry's `examples.json` with every case the requirement lists, each
+  the exact request and the verified answer or refusal (D17), and replay them through the
+  client: against one registry, two of different authorities, and one at two addresses.
+  Verify: the replay passes on both databases, and a changed total or a missing publication
+  in a copy fails it. A publisher scheme alone, and a listing ID that is not one path segment,
+  sign and send nothing.
+- [ ] 10.5 Put the answer check beneath the end-to-end harness's registry calls and move them
+  onto the client (D16). Verify: `make test-e2e-unit` passes.
+- [ ] 10.6 Verification. Unit and application integration:
+  - `make test-registry-client`, `make test-registry`, `make test-registry-postgres`,
+    `make test-core`, `make test-kits`, `make test-domains` and `make test-e2e-unit` pass;
+  - `make check-packaging` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq`, `e2e_account_login`,
+  `e2e_buy`, `e2e_bare_metal_publication` and `e2e_credits_deal`, each reaching the registry
+  through the generated client with the answer check beneath it. None is owed beyond them.
+
+## 10a. The API-credit service, its client, and its mode without an identity
+
+Delivers the API-credit service's 32 operations served from its specification, its generated
+client, the middlewares' clients held to the specification, and the shared-key mode kept
+beside it: D8 to D12, D14, D16, D22 and D23. Implements, in `api-credits`, "The credits
+service without an identity admits by its shared key", "The credits service's site authority
+admits the administrator on every route" and "Credits service time is configured and set by
+its administrator"; and, for this host, the three requirements of `site-capacity`.
+
+Files:
+
+- `domains/apicredits/service/`: `openapi.json`, `api-classes.toml` and `generated/` in
+  `domains/apicredits/service/src/apicredits_service/`, with its `main.py`, `admission.py`,
+  `controllers/` and `middleware/`;
+- `kit/site/src/market_site/`, whose handlers both of its hosts name;
+- `domains/apicredits/service-client/`, with `domains/apicredits/Makefile`;
+- `domains/apicredits/middleware/`, its three ports' tests.
+
+- [ ] 10a.1 Write the specification, version `0.1.0`, with the condition `injected-time` and
+  the site authority's and the pools' schemas mapped to `kit/site`'s and the pool contracts'
+  classes (D10, D11, D17, D22). Its introduction states the shared-key mode in prose, as D23
+  lists. Verify: `make check-api-specifications` passes.
+- [ ] 10a.2 Compare before any route changes, as 9.2 does, with `SERVICE=api-credits-service`,
+  and run the service's suite with the answer check (D14). Verify: the comparison reports no
+  difference. Record it.
+- [ ] 10a.3 Offer `kit/site`'s handlers by operation (D9, D10), its hand-written classes kept
+  and its present router left for the provisioning service until 10c. Verify: `make -C kit
+  test-site` passes.
+- [ ] 10a.4 Switch every route in one commit (D9, D14), with the mapping's agreement check.
+  Delete the service's route contracts and per-route code. A test holds that every signed
+  operation admits `admin`, and that status and time admit it alone. Verify: application
+  integration tests of an unknown path, a known path under another method and an omitted body
+  resource, answered 404, 405 and 400.
+- [ ] 10a.5 Keep the mode without an identity (D23): the same routes and conditions, no
+  admission core, today's key check, and the log line at startup. Verify, by application
+  integration over a service composed with no identity:
+  - the Python middleware's client in its shared-key form verifies and consumes a key, each
+    answer's status and body held to the specification;
+  - without the key, a key verification and `/api/v1/system/version` are refused 401 and
+    `/health` is answered;
+  - with no key configured the gate is open;
+  - a service with an identity refuses the shared key, running no handler.
+- [ ] 10a.6 Hold the three middlewares' clients to the specification, their paths, their
+  bodies and the answers they read (D12). The TypeScript and Rust ones send no signature, so
+  theirs is not checked. Verify: `make -C domains/apicredits test-middleware` passes, and a
+  copy of the specification with a changed path fails each port.
+- [ ] 10a.7 Generate `domains/apicredits/service-client`, both forms, and call the service
+  through it in its own suites, the exact-retry and time tests among them (D12, D16). Delete
+  `domains/apicredits/service/tests/integration/test_credits_route_parity.py` and the
+  route-contract coverage test, which generation makes empty. Verify: `make -C
+  domains/apicredits test-service` passes.
+- [ ] 10a.8 Verification. Unit, library integration and application integration:
+  - `make -C kit test-site`, `make domains-test-apicredits` and `make check-packaging` pass;
+  - `make check-typescript-clients` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `e2e_credits_deal` and `e2e_credits_payment_deal`, whose sample application
+  gates on the service.
+  Owed by validation (ci tests.yml): job `test · domains-test-apicredits` — the TypeScript and Rust middlewares' tests against the specification run and pass on the workflow's toolchains.
+
+## 10b. The API-credit storefront, its client, and the credits buyer
+
+Delivers the API-credit storefront's 27 operations served from its specification, its
+client, the storefront signing every call to its credits service, and the credits buyer
+reaching its storefront only through that client: D8 to D12, D14, D15, D19 and D22.
+Implements, in `api-credits`, "The API-credit storefront signs every request to its credits
+service"; and, for this buyer, "A production buyer reaches a storefront only through its
+client" and "The typed client settles Agreement deals apart from EVM deals".
+
+Files:
+
+- `domains/apicredits/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
+  `domains/apicredits/storefront/src/apicredits_storefront/`, with its controllers,
+  `services/`, `settings.toml`, `retired_settings.py` and `utils/config.py`;
+- `domains/apicredits/storefront-client/`;
+- `domains/apicredits/src/arkhai_apicredits/settlement/credits_client.py`;
+- `core/buyer/src/core_buyer/` and `domains/apicredits/buyer/`;
+- `kit/capacity-publication/` and `kit/storefront/`;
+- `docs/cookbooks/vllm-apicredits-seller.md`.
+
+- [ ] 10b.1 Write the storefront's specification, compare it before any route changes and run
+  its suite with the answer check, as 9.1 and 9.2 do (D10, D11, D14). `chain_name` stays,
+  stated here (D15). Verify: `make compare-service-routes SERVICE=api-credits-storefront`
+  reports no difference. Record it.
+- [ ] 10b.2 Switch every route in one commit (D9, D14, D22). The route kits this storefront
+  shares, in `kit/storefront`, gain handlers by operation, and keep their routers for the two
+  compute storefronts. Verify: application integration tests of an operator's write admitted
+  and refused, a condition unstated refusing startup, and a request under a root path.
+- [ ] 10b.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
+  `settle_evm` over the one settle operation (D12). Move the operator commands and the
+  storefront's own suites onto it. The helpers of `core/storefront-client` that call no
+  route and that these callers use move to the packages owning their subjects. Verify: a unit
+  test holds that an Agreement settle carries the negotiation ID and the principal and no EVM
+  field.
+- [ ] 10b.4 Call the credits service through its client (D12). `credits_client.py` keeps its
+  models and digests and loses its route calls. `credits.admin_key` and
+  `credits.admin_key_file` join the retired settings, ignored where stated. The storefront
+  refuses to start without `credits.expected_authorities`, naming it. Verify: application
+  integration tests of that refusal, of an unsigned answer to an issuance refused as
+  unauthenticated, and of an issuance repeated exactly.
+- [ ] 10b.5 State the capacity calls `kit/capacity-publication` makes as a Protocol (D19), and
+  supply them here from the credits service's client. The compute storefronts supply theirs
+  from the present site client until 10d. Verify: `make -C kit test-capacity-publication`
+  passes, and a unit test in this storefront holds that its client answers every call the
+  Protocol states, with the parameters it states.
+- [ ] 10b.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
+  (D19). The credits buyer supplies them from its storefront's client, with a function
+  returning its seller's principals, a caller's request ID and origin for each repeat, and a
+  capture that keeps today's evidence. The compute buyers supply them over the present
+  transport until 10f and 10h. An opening carries `settlement_selection` beside the proposal,
+  and a policy's rejection sends `exit` with its reason (D15). Verify: unit tests of the loop
+  over a stand-in, a unit test that the credits buyer's calls fit `StorefrontCalls`, and tests
+  of that buyer against its in-process storefront:
+  - a selection with no amount;
+  - a rejected counter ending the negotiation;
+  - a settle repeated under the first request's ID and origin, resolved as an exact retry.
+- [ ] 10b.7 Rewrite the vLLM seller cookbook for a credits service with an identity, naming
+  the capacity site its storefront requires and no shared key (D23). Verify: a test loads
+  the cookbook's storefront configuration and the storefront starts with it.
+- [ ] 10b.8 Move the credits lane's helpers onto both clients with the answer check beneath
+  (D16), and verify. Unit, library integration and application integration:
+  - `make domains-test-apicredits`, `make test-core`, `make test-kits`,
+    `make test-e2e-unit` and `make check-packaging` pass;
+  - `make check-typescript-clients` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `e2e_credits_deal` and `e2e_credits_payment_deal`; `e2e_buy` and
+  `e2e_bare_metal_payment_deal` for the shared loop over the compute buyers' present calls.
+
+## 10c. The provisioning service
+
+Delivers the provisioning service's 110 operations served from one specification, whoever
+contributes their handlers, with its paths in one form: D8 to D11, D14, D16 and D22.
+Implements, in `physical-provisioning`, "Every provisioning route admits the administrator",
+"Host import belongs to the execution implementation that reads its format", "The
+provisioning service answers an unroutable request by what failed to match" and "Domain
+routes are bound through accessors"; and `site-capacity`'s two requirements on a site
+authority's routes, for this host.
+
+Files:
+
+- `provisioning/compute/service/`: `openapi.json`, `api-classes.toml` and `generated/` in
+  `provisioning/compute/service/src/compute_provisioning_service/`, with its `main.py`,
+  `route_table.py`, `admission.py`, `controllers/` and `middleware/`;
+- the contributions: `provisioning/compute/src/compute_provisioning/`,
+  `provisioning/compute/ansible/`, `domains/vms/provisioning/adapter/`,
+  `domains/bare_metal/provisioning/adapter/`, `kit/site/` and `kit/resource-pools/`;
+- every sender of a slash form: the clients and contracts of 10d's list,
+  `e2e-tests/tests/smoke/test_provisioning_smoke.py`,
+  `tools/issue-discovery/config/phases/local.yaml` and
+  `docs/development/VALIDATION_RUNBOOK.md`.
+
+- [ ] 10c.1 Write the specification (D10, D11, D17, D22), with the conditions `injected-time`
+  and one for the mock profile over its 13 operations under `/test`, the 9 slash operations
+  declared without their slash, and the family's, the pools' and the site's schemas mapped to
+  their contracts' classes. Verify: `make check-api-specifications` passes.
+- [ ] 10c.2 Compare it before any route changes, in the default configuration, under injected
+  time and with the mock profile, and run the service's suites with the answer check (D14).
+  The nine paths are the only difference allowed. Verify: the comparison names those and no
+  other. Record it.
+- [ ] 10c.3 Give each contribution's handlers by operation, from factories taking accessors
+  for collaborators not yet composed (D9). Host import stays the Ansible implementation's.
+  Two contributions naming one operation refuse composition. Verify: unit tests in each
+  contributing package, and a handler whose collaborator is not composed answering 503.
+- [ ] 10c.4 Switch every route in one commit (D9, D14), and with it every old client, script
+  and document that sends a slash form. Delete the composed route table, its overlap check
+  and the routers. The service refuses to start over a signed operation that omits `admin`.
+  Tests state the mock condition in place of mounting its router. Verify, by application
+  integration:
+  - `/api/v1/pools/` answered as a path no operation serves, and `/api/v1/pools` answered;
+  - 404, 405 with `Allow`, and 400 naming the field;
+  - each condition true and false, and one unstated refusing startup;
+  - each present client's suite passing against the converted service.
+- [ ] 10c.5 Delete `kit/site`'s router and the parity and declaration tests bound to it, now
+  that both its hosts name handlers (D9, D15). Its tests that need an application build one
+  from a small specification of their own. Verify: `make -C kit test-site` passes, with every
+  ledger, replay and time case kept.
+- [ ] 10c.6 Verification. Unit, library integration and application integration:
+  - `make test-provisioning`, `make test-compute-provisioning`,
+    `make test-compute-provisioning-ansible`, `make test-compute-provisioning-client`,
+    `make test-compute-provisioning-contracts`, `make domains-test-provisioning-adapter`,
+    `make domains-test-bare-metal`, `make test-kits`, `make test-e2e-unit` and
+    `make check-packaging` pass;
+  - `make check-typescript-clients` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `provisioning`, `provisioning_readonly` and `provisioning_security`;
+  `e2e_deal`, `e2e_pool_declared_modes`, `e2e_compute_dynamic_listings` and
+  `e2e_vm_payment_deal`; `e2e_bare_metal_mock_deal` and `e2e_bare_metal_payment_deal`.
+
+## 10d. The provisioning client and the storefront code that calls it
+
+Delivers one generated client over all the provisioning service's operations, and every
+caller of the four clients it replaces: D12, D14, D16 and D19. Implements "Compute-owned
+caller contract", "The pool wire contract and client are thin distributions" and
+"Capacity-definition import has a thin typed client".
+
+Files:
+
+- `provisioning/compute/client/` and `provisioning/compute/contracts/`;
+- `kit/capacity-publication/`, `kit/pool-overrides/`, `kit/resource-pools-contracts/` and
+  `domains/compute/delivery/`;
+- the two compute storefronts' site, capacity and provisioning calls;
+- `domains/vms/provisioning/adapter/`, which reads the VM operator models; and `e2e-tests/`.
+
+- [ ] 10d.1 Generate the client into `provisioning/compute/client`, both forms, offering the
+  family's, the pools', the site's, the VM operator's and the mock rules' operations (D12).
+  The VM operator's request models move to the package that owns VM actions. Verify: a test
+  that its environment holds no service, persistence or web-framework package, and unit
+  tests of what is hand-written.
+- [ ] 10d.2 Move its callers (D12, D19). Both compute storefronts supply
+  `kit/capacity-publication`'s calls from it. `kit/pool-overrides` and
+  `domains/compute/delivery` take the shared refusal error, and reach a client only through
+  the objects they are given. Verify: `make -C kit test-capacity-publication`, `make -C kit
+  test-pool-overrides` and `make domains-test-compute-delivery` pass, a refused and an
+  unauthenticated answer each told apart; and a unit test in each compute storefront holds
+  its client to the Protocol, as 10b.5's does.
+- [ ] 10d.3 Call the service through it in its own suites (D16), and delete the hand-written
+  client, `test_provisioning_client_endpoint_coverage.py`, the client contract test, and the
+  route rows in the contracts packages that nothing reads any more. Verify: `make
+  test-provisioning` passes.
+- [ ] 10d.4 Move the harness's provisioning calls onto it, with the answer check beneath
+  (D16). Verify: `make test-e2e-unit` passes.
+- [ ] 10d.5 Verification. Unit, library integration and application integration:
+  - `make test-compute-provisioning-client`, `make test-compute-provisioning-contracts`,
+    `make test-provisioning`, `make test-kits`, `make test-domains`,
+    `make test-e2e-unit` and `make check-packaging` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: those of 10c, and `e2e_vm_payment_purchase`, `e2e_vm_rate_servicing`,
+  `e2e_bare_metal_publication` and `e2e_bare_metal_rate_servicing`, whose storefronts reserve,
+  deliver and release through this client.
+
+## 10e. The VM storefront and its client
+
+Delivers the VM storefront's operations, 57 with the pool-override read split, served from
+its specification, with its client and its operator's commands on it: D8 to D12, D14, D16,
+D22 and D24. Implements, for this storefront, "One pool override is read by an operation of
+its own", "Storefront clients verify signed authority responses" and "Compute operator
+preemption delegates through the typed lifecycle client".
+
+Files:
+
+- `domains/vms/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
+  `domains/vms/storefront/src/market_storefront/`, with its `server.py`, `container.py`,
+  `admission.py`, `controllers/`, `cli_*.py` and `groups/`;
+- `domains/vms/storefront-client/`, with `domains/Makefile`;
+- `kit/storefront/`, `kit/deal-servicing/`, `kit/contact-exchange/` and
+  `kit/pool-overrides/`, whose route services gain handlers by operation;
+- `e2e-tests/`.
+
+- [ ] 10e.1 Write the specification, with `GET /api/v1/admin/pool-overrides/entry` in place of
+  the read told apart by its query, compare it before any route changes, and run the suites
+  with the answer check, as 9.1 and 9.2 do (D10, D11, D14). That read is the only difference
+  allowed. Verify: `make compare-service-routes SERVICE=vm-storefront` names it and no other.
+  Record it.
+- [ ] 10e.2 Give the shared route kits' handlers by operation, their routers kept for the
+  bare-metal storefront until 10g (D9). Verify: `make -C kit test-storefront`, `make -C kit
+  test-deal-servicing`, `make -C kit test-contact-exchange` and `make -C kit
+  test-pool-overrides` pass.
+- [ ] 10e.3 Switch every route in one commit (D9, D14, D22, D24). Delete the per-route
+  admission and the tests holding routes to declarations. Verify, by application integration:
+  - a publication, a pause and a pool-override write admitted for the administrator and
+    refused to another role;
+  - an override's entry read under its three identifiers, 404 for none, and the list given
+    those identifiers not answered as an entry;
+  - a pool named with a `/` and one with a space;
+  - a signed request and `/openapi.json` under the root path `/storefront`.
+- [ ] 10e.4 Generate `domains/vms/storefront-client`, both forms, `settle_evm` and
+  `settle_agreement` kept, with the lifecycle's commit, hint, end, read and notice (D12). Move
+  this storefront's operator commands and its suites onto it, `deals preempt` keeping its
+  operation key and `at`. Delete its client parity tests. Verify: a unit test that an answer
+  from another authority, a changed body and another request's ID each fail, and the preempt
+  command displaying the authority's status.
+- [ ] 10e.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
+  Verify: `make test-e2e-unit` passes.
+- [ ] 10e.6 Verification. Unit, library integration and application integration:
+  - `make domains-test-storefront`, the new client's target in `domains/Makefile`,
+    `make test-kits`, `make domains-test-bare-metal`, `make test-e2e-unit` and
+    `make check-packaging` pass;
+  - `make check-typescript-clients` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `storefront`, `e2e_deal`, `e2e_listing_shapes`, `e2e_compute_dynamic_listings`,
+  `e2e_vm_payment_deal`, `e2e_vm_rate_servicing`, `e2e_vm_activation_lapse` and
+  `e2e_vm_introduction`.
+
+## 10f. The VM buyer
+
+Delivers the VM buyer reaching its storefront only through the generated client, and the
+shared introduction and lifecycle code stating the calls it makes: D15 and D19. Implements
+"The mechanism owns the buyer's introduction commands" and, for this buyer, "A production
+buyer reaches a storefront only through its client" and "Compute buyers end delivery through
+the canonical lifecycle client".
+
+Files:
+
+- `domains/vms/buyer/src/arkhai_vms_buyer/` and `domains/vms/buyer/tests/`;
+- `kit/contact-exchange/` and `kit/deal-lifecycle-buyer/`.
+
+- [ ] 10f.1 State the introduction calls of `kit/contact-exchange` and the lifecycle calls of
+  `kit/deal-lifecycle-buyer` as Protocols (D19). The mechanism still validates a request by
+  its operation's model before anything is signed. The VM buyer and the VM storefront's
+  commands supply them from the generated client; the bare-metal ones supply them from the
+  present clients until 10g and 10h. Verify: unit tests in both kits, among them 17 contact
+  entries and a malformed obligation reference each refused with nothing sent, and deleted
+  payloads reported with success; and a unit test in the VM buyer holding its client to each
+  Protocol it supplies, `StorefrontCalls` among them once 10f.2 is done.
+- [ ] 10f.2 Move opening, continuing, settling and settle status onto the client (D15, D19),
+  with the seller's principals from a function, a repeat's request ID and origin kept, and
+  the evidence captured as today. Rewrite the tests bound to `core_buyer`'s transport.
+  Verify, against the in-process storefront: an opening with a selection and no amount; a
+  rejected counter sending `exit`; a settle whose answer was lost, resolved as an exact retry.
+- [ ] 10f.3 Move the end, watchdog and introduction commands onto it (D19), their options and
+  results unchanged. Verify: a delivery-only end sends no payment stop; an unreachable
+  storefront reports an accepted stop and an unacknowledged hint apart; a site's report is
+  kept byte for byte; and a run log written before this change resumes.
+- [ ] 10f.4 Verification. Unit, library integration and application integration:
+  - `make domains-test-vms-buyer`, `make domains-test-storefront`, `make test-kits`,
+    `make domains-test-bare-metal`, `make test-core` and `make check-packaging` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `e2e_deal_buyer_cli`, `e2e_buy`, `e2e_vm_payment_purchase`,
+  `e2e_vm_recurring_purchase`, `e2e_vm_rate_watchdog`, `e2e_vm_rate_dispute`,
+  `e2e_vm_dispute_ruled_end` and `e2e_vm_introduction`.
+
+## 10g. The bare-metal storefront and its client
+
+Delivers the bare-metal storefront's operations, 52 with the pool-override read split, as
+10e does the VM's: D8 to D12, D14, D16, D22 and D24. Implements the same requirements for
+this storefront.
+
+Files:
+
+- `domains/bare_metal/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
+  `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/`, with its `api.py`,
+  `server.py`, `admission.py` and command modules, and its `examples/`;
+- `domains/bare_metal/storefront-client/`, with `domains/Makefile`;
+- `kit/pool-overrides/`, `kit/contact-exchange/` and `kit/deal-servicing/examples/`;
+- `e2e-tests/`.
+
+- [ ] 10g.1 Write the specification from this storefront as it answers, whatever the VM's
+  says, compare it before any route changes, and run the suites with the answer check (D10,
+  D14). The pool-override read is the only difference allowed. Verify: `make
+  compare-service-routes SERVICE=bare-metal-storefront` names it and no other. Record it.
+- [ ] 10g.2 Switch every route in one commit (D9, D14, D22, D24), deleting the per-route
+  admission and its declaration tests. Verify: 10e.3's application integration cases, for
+  this storefront.
+- [ ] 10g.3 Generate `domains/bare_metal/storefront-client`, and move this storefront's
+  operator commands, its suites, its examples and those of `kit/deal-servicing` onto it (D12,
+  D16). Delete the hand-written pool-override client and the introduction clients of
+  `kit/contact-exchange` that nothing calls any more. Verify: `deals preempt` and the
+  introduction and pool-override commands pass their command tests, and the examples run.
+- [ ] 10g.4 Move the bare-metal lane's storefront calls onto it, with the answer check beneath
+  (D16). Verify: `make test-e2e-unit` passes.
+- [ ] 10g.5 Verification. Unit, library integration and application integration:
+  - `make domains-test-bare-metal`, `make domains-test-storefront`, `make test-kits`,
+    `make test-e2e-unit` and `make check-packaging` pass;
+  - `make check-typescript-clients` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `e2e_bare_metal_publication`, `e2e_bare_metal_mock_deal`,
+  `e2e_bare_metal_payment_deal`, `e2e_bare_metal_rate_servicing`,
+  `e2e_bare_metal_introduction` and `e2e_bare_metal_unbacked_introduction`.
+
+## 10h. The bare-metal buyer, and provisioning's calls to storefronts
+
+Delivers the last two callers of the old storefront client: the bare-metal buyer, as 10f
+does the VM's, and the provisioning service's four calls (D15, D19). Implements, for this
+buyer, the requirements of 10f, and "The provisioning service's storefront calls fit both
+compute storefronts".
+
+Files:
+
+- `domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/` and
+  `domains/bare_metal/buyer/tests/`;
+- `provisioning/compute/service/src/compute_provisioning_service/services/`, its
+  `deal_event_sink.py`, `lease_end_reports.py` and `system_status.py`, with the service's
+  `app_runtime.py`, `examples/` and tests.
+
+- [ ] 10h.1 Move the bare-metal buyer's openings, settles, ends, watchdog and introductions
+  onto its storefront's client (D15, D19), and rewrite the tests bound to `core_buyer`'s
+  transport. `market bare-metal teardown` stays the deprecated alias its requirement states.
+  Verify: 10f.2's and 10f.3's cases for this buyer, a unit test holding its client to each
+  Protocol it supplies, and the alias printing its notice and the end's progress alone.
+- [ ] 10h.2 Make provisioning's four storefront calls through the VM storefront's client, with
+  no setting naming the storefront's kind (D19). Verify: a test holds each request, and the
+  parts of each answer the service reads, to both compute storefronts' specifications, and
+  fails naming the storefront and the operation over an altered copy of the bare-metal one.
+- [ ] 10h.3 Verify that delivery behaves as it did: the outbox's retries, a report repeated
+  under its identity, and a storefront that is down (D19). Verify: the service's
+  `test_capacity_released_callbacks.py`, `test_lease_end_reports.py` and
+  `test_operator_events_api.py` pass over the new client.
+- [ ] 10h.4 Verification. Unit, library integration and application integration:
+  - `make domains-test-bare-metal`, `make test-provisioning`, `make test-core`,
+    `make test-kits` and `make check-packaging` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: `e2e_bare_metal_recurring_purchase`, `e2e_bare_metal_rate_dispute`,
+  `e2e_bare_metal_rate_watchdog` and `e2e_bare_metal_introduction` for the buyer;
+  `e2e_compute_dynamic_listings`, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`
+  for provisioning's calls to each storefront.
+
+## 10i. What nothing uses any more
+
+Delivers the retirements that end the second round: the old shared clients, `core_buyer`'s
+transport, the per-route admission form and the conversion's own tooling (D9, D12, D15, D18
+and D20). Implements what remains of "Each service has one generated client" and "A
+production buyer reaches a storefront only through its client".
+
+Files:
+
+- deleted: `core/storefront-client/`, `kit/site-client/`, `kit/resource-pools-client/`,
+  `kit/deal-lifecycle-client/` and `domains/vms/provisioning/client/`;
+- `core/buyer/src/core_buyer/negotiation_client.py` and `orchestration.py` beside it;
+- `kit/authenticated-requests/`, `core/storefront/src/core_storefront/` and the route kits;
+- `manifests/release-components.json`, the Makefiles, `docs/development/ARCHITECTURE.toml`,
+  and the documents citing what goes.
+
+- [ ] 10i.1 Delete the five client packages (D12), once a search finds no importer: their
+  release entries, table rows, Make targets, locks' references and the storefront client's
+  override row. Any helper still used is in the package owning its subject, and the shared
+  test fixtures they shipped are with their producers. Correct each document that cites them.
+  Verify: `make check-packaging` and `make test-release-tooling` pass.
+- [ ] 10i.2 Delete `core_buyer`'s transport, its request signing and answer verification, and
+  the tests of 7.3's cases that repeat `kit/signed-http`'s (D15, D20). Verify: `make
+  test-core` passes, and a test in each buyer's package holds that no production module there
+  or in `core_buyer` names a storefront route or signs a storefront request.
+- [ ] 10i.3 Delete the per-route admission form, the unmatched-request fallback, the startup
+  inventory, the path-pattern route table, the routers the route kits still carry and
+  `core/storefront`'s OpenAPI assembly (D9). Verify: `make -C kit test-authenticated-requests`
+  passes, and every service starts.
+- [ ] 10i.4 Delete `compare_service_routes.py`, its target and its tests, since every service's
+  routes now come from its specification and the comparison would be circular (D14, D18).
+  Verify: `make test-release-tooling` passes.
+- [ ] 10i.5 Verification. All levels below system:
+  - `make test` and `make check-packaging` pass;
+  - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
+    `make check-typescript-clients` pass over six specifications;
+  - `make check-architecture-change CHANGE=establish-shared-sdk-contract` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: every default scenario of the three lanes, since each now runs with none of
+  the deleted code installed.
+  Owed by validation (ci tests.yml): job `check · api specifications` — six specifications are checked, compared with `dev`, and compiled in TypeScript.
 
 ## 11. Closeout
 
@@ -935,79 +1383,124 @@ returns the change to implementation.
 
 - [ ] 11.1 **Comment hygiene — confirm.** Run `make check-comment-hygiene`,
   `change-workflow check change-names establish-shared-sdk-contract` and
-  `change-workflow check task-references establish-shared-sdk-contract`. Read the
-  comments, docstrings and READMEs sections 1–10 added for wording that narrates the
-  change or names a review, a decision or a task. They are in the scripts, the
-  templates, the tests and `contract_bindings/`, and in the bundle's README. Text the
-  generator writes is read through the templates that produce it. Anything to rewrite
-  returns the change to implementation.
-- [ ] 11.2 **Import placement — confirm.** Check the imports the change added: the
-  scripts, the tests, the adapter, the transport, and the generated trees through
-  their templates. One that should move returns the change to implementation.
-- [ ] 11.3 **Documentation compliance.** Re-check D1–D7 against the placement rules
-  and the repository's placement table. Confirm the documents 11.9 writes describe the
-  current state, with no wording relative to the change.
-- [ ] 11.4 **Narrative compression.** Shorten the completed tasks' notes to final
-  behaviour, material evidence, deferred work and destinations, moving rationale into
-  `design.md` first.
+  `change-workflow check task-references establish-shared-sdk-contract`. Read what sections
+  5 to 10i added for wording that narrates the conversion or names a review, a decision or a
+  task: the scripts, both kits, the handlers, the client packages, the tests, and the
+  descriptions inside the six specifications. Anything to rewrite returns the change to
+  implementation.
+- [ ] 11.2 **Import placement — confirm.** Check the imports the change added: the scripts,
+  the kits, each service's handler table and its contributions, and the hand-written parts of
+  the clients. One that should move returns the change to implementation.
+- [ ] 11.3 **Documentation compliance.** Re-check D8 to D24 against the workflow's placement
+  rules and `openspec/README.md`, "Documentation placement". Confirm the documents 11.9
+  writes describe the current state, with no wording relative to the change.
+- [ ] 11.4 **Narrative compression.** Shorten the completed tasks' notes, those of sections 1
+  to 4 included, to final behaviour, material evidence, deferred work and destinations. The
+  comparisons D14 asks for keep their results. Rationale moves into `design.md` first.
 - [ ] 11.5 **Roadmap currency.** The change sits under the change index's lesser goal
-  "Package and release readiness" and serves no roadmap goal. Record that
-  `docs/development/ROADMAP.md` is unchanged, and why, in the promotion record.
+  "Package and release readiness" and serves no roadmap goal. Confirm that
+  `docs/development/ROADMAP.md` names no gap this change closes and that 10i corrected its
+  citations of the deleted clients, and record that disposition in the promotion record.
 - [ ] 11.6 **Campaign index currency.** Update the change's row in
-  `openspec/changes/README.md`. Add the work the change leaves unowned to that lesser
-  goal's unowned-work table:
-  - the later coverage stages D6 orders by verified consumer usage, among them the
-    registry's RFQ routes, each public operation `pending` in
-    `sdk/contracts/coverage.json`;
-  - the Python SDK migration shipping the generated bindings behind compatible
-    interfaces, which retires the `ListingListResponse.total` discrepancy that
-    `known_discrepancies.json` classifies;
-  - production routing from the generated declarations, coordinated with
-    `contract-driven-authenticated-routing`, whose row is updated.
-
-  Run `make check-change-index`.
+  `openspec/changes/README.md`, and the rows that say what this change took or left:
+  `buyers-use-the-storefront-client`, `kit-owned-storefront-shell`,
+  `complete-service-identity-lifecycle`, `generate-typescript-clients`,
+  `sign-multi-language-credits-middleware`, `move-settle-out-of-core`,
+  `unify-vm-and-bare-metal-storefronts`, `align-package-paths-with-layers` and
+  `discover-open-ended-compute-listings`. Leave each `Depends on` for archive cleanup. Run
+  `make check-change-index`.
 - [ ] 11.7 **Packaging.** Run `make check-packaging` and resolve every failure, then
-  `make check-architecture-change CHANGE=establish-shared-sdk-contract`. The change
-  owns no architecture row. `make check-agent-skills` is not owed, since the change
-  touches no `.agents/`, `.claude/` or `.codex/` path.
-- [ ] 11.8 **End-to-end pipeline.** Record the pipeline run the latest passing
-  validation gathered, its result, and the `registry` scenarios that exercise the
-  change, `test_discovery_contract.py` among them, from that validation's record.
-- [ ] 11.9 **Promotion.** Write the permanent documents and complete the design
-  promotion record:
-  - **D1** to `openspec/specs/registry-discovery/architecture.md`, a new section
-    "Shared discovery contract" before "Related contracts", its subsection "Contract
-    ownership and versioning". Also to `docs/development/ARCHITECTURE.md`, a new
-    subsection "Shared discovery contract" under "Package and dependency layers",
-    after "Registry self-description", in one paragraph linking the companion;
-  - **D2** to the archive's merge of "Each discovery operation declares its identity
-    and admission once" into `openspec/specs/registry-discovery/spec.md`, and the
-    companion's subsection "Operation identities";
-  - **D3** to the archive's merge of "Discovery clients share a checked contract",
-    and the companion's subsection "Generated bindings and the native transport";
-  - **D4** to the archive's merge of "Each discovery operation declares its identity
-    and admission once", and the companion's subsection "Admission declarations and
-    route migration";
-  - **D5** to the archive's merge of "Discovery clients share a checked contract" and
-    "Stable bindings and explicit coverage". Also to `docs/development/TESTING.md`, a
-    new section "Shared contract checks" after "Four-Level Hierarchy", and to
-    `docs/development/VALIDATION_RUNBOOK.md`, "4. Code-Level Tests", for the
-    `check-sdk-contract`, `generate-sdk-bindings` and `install-openapi-generator`
-    commands;
-  - **D6** to the companion's subsection "Coverage of the public API";
-  - **D7** has no permanent destination.
+  `make check-architecture-change CHANGE=establish-shared-sdk-contract`. The change owns no
+  architecture row. `make check-agent-skills` is not owed, since the change touches no
+  `.agents/`, `.claude/` or `.codex/` path.
+- [ ] 11.8 **End-to-end pipeline.** Record the pipeline run the latest passing validation
+  gathered, its result, and the scenarios sections 9 to 10i name, from that validation's
+  record.
+- [ ] 11.9 **Promotion.** Write the permanent documents and complete the design promotion
+  record. The archive writes every `spec.md`; the rest is written here:
+  - **The capability.** Its companion, `architecture.md` in
+    `openspec/specs/service-api-contracts/`, with these sections: "One specification for each
+    service" (D10, D24: complete, its own, and why it names no address); "The two extensions"
+    (D11, D22: the fields, why a resource is text alone, and why a service declares its own
+    conditions); "From specification to routes" (D9, D23's exception); "Classes" (D8: the
+    mapping and what it lists); "Clients and signing" (D12, D20); "The order in which a
+    request is checked", "Versions and breaks" and "What identifies a publication" (D16,
+    D17). Its row, "Service API contracts", in `openspec/specs/README.md`, "Capabilities",
+    after "Review artifacts".
+  - **D8** to the archive's merge of "A service's classes agree with its specification", and
+    the companion.
+  - **D9** to the merge of "A service serves exactly the operations its specification
+    declares"; and `openspec/specs/marketplace-identity/architecture.md`, "The admission
+    core", which describes one form.
+  - **D10** to the merge of "Each service has one complete API specification";
+    `docs/development/ARCHITECTURE.md`, a new subsection "Service API specifications" under
+    "Package and dependency layers", after "Registry self-description"; and
+    `docs/guidance/repository/production-code.md`, "Route contracts and their HTTP binding".
+  - **D11** to the merge of "A specification declares how each operation is admitted", "A
+    signed operation states its resource as a template" and `storefront-publication`'s "One
+    pool override is read by an operation of its own", with
+    `openspec/specs/storefront-publication/architecture.md`, "Storefront pool overrides".
+  - **D12** to the merge of "Each service has one generated client";
+    `docs/development/ARCHITECTURE.md`, "Family kits" and "Kit areas"; and
+    `openspec/specs/site-capacity/architecture.md`, "Typed site clients".
+  - **D13** to `generated-code.md`, new in `docs/guidance/engineering/`;
+    `docs/guidance/engineering/packaging-hatchling.md`, "The wheel target names the one
+    package"; `docs/guidance/repository/project-layout.md`, "Project layout", and
+    `docs/guidance/repository/packaging-checks.md`, "Checks", which state the `artifacts`
+    entry; and the merge of "Generated code is built, never committed, and reused by digest"
+    and "No service image holds a code generator".
+  - **D14** and **D18** have no permanent destination.
+  - **D15** to the merge of `buyer-orchestration`'s "A production buyer reaches a storefront
+    only through its client", and `openspec/specs/buyer-orchestration/architecture.md`,
+    "Identity-first execution". The rest is in the change index (11.6).
+  - **D16** to the merge of "A specification's version says when it breaks", "Answers are
+    held to the specification" and `registry-discovery`'s key-issuance requirement;
+    `docs/guidance/repository/package-versions.md`, "Versioning policy";
+    `docs/development/TESTING.md`, "2. Integration Tests"; the commands in
+    `docs/development/VALIDATION_RUNBOOK.md`, "4. Code-Level Tests"; and
+    `openspec/specs/registry-discovery/architecture.md`, "The recorded contract".
+  - **D17** to the companion, and the merge of `registry-discovery`'s "Discovery's behaviour
+    is recorded in examples".
+  - **D19** to the merges of `physical-provisioning`'s "The provisioning service's storefront
+    calls fit both compute storefronts" and `contact-exchange-settlement`'s "The mechanism
+    owns the buyer's introduction commands"; `docs/guidance/repository/production-code.md`, a
+    new section "Shared code states the calls it needs"; and
+    `openspec/specs/physical-provisioning/architecture.md`, "Scheme, credential, and package
+    boundaries".
+  - **D20** to the merge of "Generated clients sign and verify through one transport" and "A
+    client reports a refusal in one form"; `docs/guidance/repository/package-layers.md`,
+    "Kind", beside the allowlist section 7 changed; and `docs/development/ARCHITECTURE.md`,
+    "Kit areas", with its diagram, `docs/development/diagrams/kit-areas.drawio`.
+  - **D21** to `docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP
+    binding", with `docs/guidance/engineering/route-contract-pattern.drawio` redrawn and
+    exported by `make diagrams`; the same new `generated-code.md`, with a `generated-code` row
+    in `docs/guidance/engineering/README.md`, "Tags";
+    `docs/guidance/engineering/integration-tests.md`, "No raw calls: the typed client is the
+    contract" and "Sync and async client parity";
+    `docs/guidance/engineering/contract-fixtures.md`; and, beside the repository files named
+    above, `docs/guidance/repository/test-placement.md`, "Contract fixtures", and
+    `docs/guidance/repository/contract-conformance.md`, "Cross-language contract
+    conformance", for the signed resource's shared examples.
+  - **D22** to the merge of the two requirements D9 and D11 name, and the companion.
+  - **D23** to the merges in `api-credits` and of the three exceptions in this capability;
+    and `openspec/specs/api-credits/configuration.md`, "The shared admin key". The cookbook is
+    10b's.
+  - **D24** to the merge of "Each service has one complete API specification", and the
+    companion.
 
-  `registry-discovery` has no `index.md`, so no index entry is written. Confirm the
-  capability index `openspec/specs/README.md` still describes the capability and its
-  companion, and run `make check-spec-index CHANGE=establish-shared-sdk-contract`.
-- [ ] 11.10 **Guidance placement.** Read each guidance section the change added, moved
-  or rewrote, promoted text included, against the layer test. Run `make
-  check-guidance`, or record that the change touched no guidance.
+  Run `make check-spec-index CHANGE=establish-shared-sdk-contract`,
+  `make check-capability-index` and `make check-diagrams`.
+- [ ] 11.10 **Guidance placement.** Read each guidance section the change added, moved or
+  rewrote against the layer test: D21's first three principles with a neutral example in the
+  engineering layer, the fourth in the repository's. Run `make check-guidance`.
 - [ ] 11.11 **Documentation citations.** Run `make check-doc-citations
-  CHANGE=establish-shared-sdk-contract` and resolve every match, then `change-workflow
+  CHANGE=establish-shared-sdk-contract` and `make check-citations
+  CHANGE=establish-shared-sdk-contract`, and resolve every match, then `change-workflow
   openspec validate establish-shared-sdk-contract --strict`.
 - [ ] 11.12 **Archival.** Run `change-workflow openspec archive
-  establish-shared-sdk-contract -y`. It merges the `registry-discovery` delta's three
-  added requirements into `openspec/specs/registry-discovery/spec.md`. Correct any
-  link it reports. Then read the merged `spec.md` against the code shipped, and fix
-  there any text it trails.
+  establish-shared-sdk-contract -y`. It creates `service-api-contracts` and merges the other
+  nine deltas: `api-credits`, `buyer-orchestration`, `contact-exchange-settlement`,
+  `deal-lifecycle`, `physical-provisioning`, `registry-discovery`,
+  `resource-pool-management`, `site-capacity` and `storefront-publication`. Correct any link
+  it reports. Then read each merged `spec.md` against the code shipped, and fix there any
+  text it trails.

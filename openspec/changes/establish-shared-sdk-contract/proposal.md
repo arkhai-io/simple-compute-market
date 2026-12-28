@@ -119,7 +119,7 @@ What this design does not use of it is deleted (D18).
 The paths this change creates, before they exist:
 
 - `openspec/specs/service-api-contracts/`
-- `docs/guidance/engineering/generated-code.md`
+- `generated-code.md`, in `docs/guidance/engineering/`
 - `kit/signed-http/`
 - `domains/vms/storefront-client/`
 - `domains/bare_metal/storefront-client/`
@@ -169,15 +169,15 @@ The paths this change creates, before they exist:
 - D10: `openspec/specs/service-api-contracts/spec.md`, "Each service has one complete API specification"; `docs/development/ARCHITECTURE.md`; `docs/guidance/repository/production-code.md`.
 - D11: `openspec/specs/service-api-contracts/spec.md`, "A specification declares how each operation is admitted" and "A signed operation states its resource as a template"; its companion, for the fields and why a resource is text alone; `openspec/specs/storefront-publication/spec.md`, "One pool override is read by an operation of its own".
 - D12: `openspec/specs/service-api-contracts/spec.md`, "Each service has one generated client"; `docs/development/ARCHITECTURE.md`, its packages.
-- D13: `docs/guidance/engineering/generated-code.md`; `docs/guidance/engineering/packaging-hatchling.md`; `openspec/specs/service-api-contracts/spec.md`, "Generated code is built, never committed, and reused by digest" and "No service image holds a code generator".
+- D13: `generated-code.md`, new in `docs/guidance/engineering/`; `docs/guidance/engineering/packaging-hatchling.md`; `openspec/specs/service-api-contracts/spec.md`, "Generated code is built, never committed, and reused by digest" and "No service image holds a code generator".
 - D14: no permanent destination — how the services are converted ends with the conversion.
 - D15: `openspec/specs/buyer-orchestration/spec.md`, "A production buyer reaches a storefront only through its client", and its companion's "Identity-first execution"; the rest is in the change index.
 - D16: `openspec/specs/service-api-contracts/spec.md`, "A specification's version says when it breaks" and "Answers are held to the specification"; `docs/guidance/repository/package-versions.md`; `docs/development/TESTING.md`; `openspec/specs/registry-discovery/spec.md`, the key-issuance requirement.
-- D17: `openspec/specs/service-api-contracts/architecture.md`; `openspec/specs/registry-discovery/spec.md`, "Discovery's behaviour is recorded in examples".
+- D17: the companion of `openspec/specs/service-api-contracts/`; `openspec/specs/registry-discovery/spec.md`, "Discovery's behaviour is recorded in examples".
 - D18: no permanent destination — implementation cadence is specific to this change.
 - D19: `openspec/specs/physical-provisioning/spec.md`, "The provisioning service's storefront calls fit both compute storefronts"; `openspec/specs/contact-exchange-settlement/spec.md`; `docs/guidance/repository/production-code.md`.
 - D20: `docs/guidance/repository/package-layers.md` and `docs/development/ARCHITECTURE.toml`, the client allowlist; `openspec/specs/service-api-contracts/spec.md`, "Generated clients sign and verify through one transport" and "A client reports a refusal in one form"; `docs/development/ARCHITECTURE.md`, its kit areas.
-- D21: `docs/guidance/engineering/implementation.md` with its diagram, `docs/guidance/engineering/generated-code.md` with its tag, `docs/guidance/engineering/integration-tests.md`, `docs/guidance/engineering/contract-fixtures.md`, `docs/guidance/repository/production-code.md`, `docs/guidance/repository/package-layers.md` and `docs/guidance/repository/package-versions.md`.
+- D21: `docs/guidance/engineering/implementation.md` with its diagram, the same new `generated-code.md` with its tag, `docs/guidance/engineering/integration-tests.md`, `docs/guidance/engineering/contract-fixtures.md`, `docs/guidance/repository/production-code.md`, `docs/guidance/repository/package-layers.md` and `docs/guidance/repository/package-versions.md`.
 - D22: `openspec/specs/service-api-contracts/spec.md`, "A specification declares how each operation is admitted" and "A service serves exactly the operations its specification declares"; its companion, for why a service declares its own conditions.
 - D23: `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; `openspec/specs/service-api-contracts/spec.md`, the exceptions in "A specification declares how each operation is admitted", "A service serves exactly the operations its specification declares" and "Answers are held to the specification"; `openspec/specs/api-credits/configuration.md`, the shared admin key; `docs/cookbooks/vllm-apicredits-seller.md`.
 - D24: `openspec/specs/service-api-contracts/spec.md`, "Each service has one complete API specification"; its companion, for why a specification names no address.
