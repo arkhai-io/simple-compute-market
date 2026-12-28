@@ -52,34 +52,39 @@ Agreement's end inside a period of the late part (``late_start_offset``).
 
 A dispute module runs its lane twin's shared stages the same way, waits on wall
 time until the payments authority holds the part's first period's earnings
-(``LiveDispute07``), or, for the setup modules, until the instant their
-filing is made at, and files as its lane twin does, through the same client
-code (``rate_dispute_stages.py``'s functions, or for the undelivered deal one
+(``LiveDispute07``), or, for the setup modules, until the instant their filing
+is made at, and files as its lane twin does, through the same client code
+(``rate_dispute_stages.py``'s functions, or for the undelivered deal one
 servicing step, as ``rate_servicing_stages.NonDelivery08`` files): the
 storefront's own filing as the payee, or the buyer's filing and the
 storefront's contest. It then polls the hosted dispute authority's signed
 record, read as the buyer through the mediation kit's public client, until the
 case is closed, bounded (``live_verification.await_case_closed``), and asserts
 on the record and the payments snapshot through the lane twin's shared dispute
-assertion. The ruling is the authority's own: a mechanical ruling of the
-payee's filing, which it documents, or, for the contested case, a person's
-decision, which reaches the scenario only through a ruling policy the topology
-applies. No stage calls an operator endpoint, and a topology applying no policy
-leaves the contested case's ruling unproven, naming the requirement; a
-storefront holding no dispute credential, which its refusal of the seller's
-filing or its lifecycle read before the contest or after the undelivered deal's
-servicing step shows, leaves what needs it unproven the same way.
+assertion. The ruling is the authority's own, under the rule system the deal
+names: a mechanical ruling of the payee's filing, which it documents, or, for a
+contested case, its ``contested-payer-end`` adjudicator's. No stage calls an
+operator endpoint; a contested case left unruled leaves its ruling unproven,
+naming the requirement, and one ruled on another basis or by another
+adjudicator fails; a storefront holding no dispute credential, which its
+refusal of the seller's filing or its lifecycle read before the contest or
+after the undelivered deal's servicing step shows, leaves what needs it
+unproven the same way.
+
+Each dispute module declares, as ``RULE_SYSTEM_NEED``, what it needs of the
+rule system its deal names. Before its holds and purchase, its ``rule_system``
+fixture reads the one the buyer's registry recommends for the run's dispute
+authority, and that authority's description through the mediation kit's public
+client: a registry naming none, a name the authority does not hold, a rule
+system without what the module needs, or a description the vendored contract's
+schema refuses is the topology's unmet requirement, a blocked skip naming it
+(``rule_system_unmet``), so the module's observations are unproven. Once the
+deal is bought and before anything is filed, an Agreement naming another rule
+system, or none, fails them (``_require_the_recommended_adjudication``).
 
 The revision module extends the seller's filing on a spot deal, as its lane
-twin, ``e2e_vm_rate_dispute``'s earlier evidence after a filed end, does.
-Before its holds and purchase, its ``mechanical_revisions`` fixture reads the
-advertisement of the dispute authority the buyer's registry recommends through
-the mediation kit's public client: an authority whose default rule system's
-mechanical ``delivery_end`` rules name no ``revisions``, or whose description
-the vendored contract's schema refuses, is the topology's unmet requirement, a
-blocked skip naming it (``revision_requirement_unmet``), so the revision is
-unproven. Once the
-first period's earnings are held, with event delivery and the storefront's
+twin, ``e2e_vm_rate_dispute``'s earlier evidence after a filed end, does. Once
+the first period's earnings are held, with event delivery and the storefront's
 loops held, the site's operator terminates the lease and its report waits
 (``LiveRevision07``); once the payments authority holds the second period's
 earnings (``LiveRevision08``) the storefront files as the payee
@@ -111,19 +116,18 @@ The contested case carrying both parties' evidence runs the buyer in the
 harness's process, its watchdog's probe and waits programmed
 (``in_process_buyer.py``): released from available, its read ``monitored`` on a
 probe made meanwhile (``LiveWatchdog01``), again a minute into the first period
-(``LiveWatchdog02``); then the probe stops answering, twice: first as the
-stage releases the watchdog, then no earlier than the Agreement's start plus
-two minutes, at most a minute after the first; and the watchdog's payer stop
-lands inside the first period
-(``LiveContestedEvidence08``).
-The buyer files at its first failed probe carrying the observation and the
-payments authority's signed snapshot of its stop
-(``LiveContestedEvidence09``), the storefront contests with its record of the
-deal's availability (``LiveContestedEvidence10``), the record is held to both
-evidence classes (``LiveContestedEvidence11``), and the policy's ruling of the
-payer-stopped part, a delivery end and a reverse with no stop, to
-``assert_payer_stopped_case_ruled`` (``LiveContestedEvidence12``), unproven
-naming the policy requirement where none rules it.
+(``LiveWatchdog02``); then the probe stops answering, twice: first as the stage
+releases the watchdog, then no earlier than the Agreement's start plus two
+minutes, at most a minute after the first; and the watchdog's payer stop lands
+inside the first period (``LiveContestedEvidence08``). The buyer files at its
+first failed probe carrying the observation and the payments authority's signed
+snapshot of its stop (``LiveContestedEvidence09``), the storefront contests
+with its record of the deal's availability (``LiveContestedEvidence10``), the
+record is held to both evidence classes (``LiveContestedEvidence11``), and the
+adjudicator's ruling of the payer-stopped part, a delivery end and a reverse
+with no stop, to ``assert_payer_stopped_case_ruled``
+(``LiveContestedEvidence12``), unproven naming the requirement where the case
+is left unruled.
 
 The case over a paid-out part waits after the buyer's stop for the part's
 release, the instant the payments authority's snapshot states, and polls until
@@ -145,15 +149,16 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 import injected_time
 import pytest
 from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from market_arkhai_mediation.client import MediationProtocolError
-from market_arkhai_mediation.rule_systems import rule_system_taken
+from market_arkhai_mediation.rule_systems import RuleSystem, rule_system_taken
 from market_arkhai_payments import ArkhaiPaymentsConfig
+from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_buyer import FileEvidenceStore
 from market_deal_lifecycle_contracts.models import LifecycleRead
 
@@ -168,10 +173,14 @@ from tests.e2e.roles.helpers.live_verification import (
     await_case_closed,
 )
 from tests.e2e.roles.helpers.mediation import (
+    CONTESTED_PAYER_END,
     MediationTarget,
+    RecommendedAuthority,
+    adjudicator_of,
     describe_authority,
     file_as_buyer,
     live_mediation,
+    named_rule_system,
     pinned_authority_difference,
     read_record,
     recommended_authority,
@@ -238,13 +247,12 @@ log = logging.getLogger(__name__)
 
 #: The observations the live dispute modules make: the seller's filing, ruled
 #: as the dispute authority documents a mechanical ruling; and the buyer's
-#: contested case in three, its filing, the storefront's contest of it, and the
-#: ruling a policy the topology applies makes, which a topology applying none
-#: leaves unproven while the other two stand.
+#: contested case in three, its filing, the storefront's contest of it, and its
+#: adjudicator's ruling, which stays unproven alone when none is made.
 SELLERS_FILING = "the seller's filing"
 BUYERS_FILING = "the buyer's filing"
 STOREFRONTS_CONTEST = "the storefront's contest"
-POLICY_RULING = "the policy's ruling"
+ADJUDICATORS_RULING = "the adjudicator's ruling"
 #: The repair reason the storefront's seller lifecycle refuses a filing with
 #: when it holds no dispute credential for the Agreement's authority, and
 #: reports as the deal's authority outcome on every lifecycle read of it.
@@ -254,34 +262,25 @@ CREDENTIAL_REQUIREMENT = (
     "the storefront holds no dispute credential for the Agreement's dispute authority, which "
     "the topology provides (e2e-tests/README.md, \"Live verification\")"
 )
-#: What a topology lacks when no ruling of the buyer's contested case appears.
-RULING_POLICY_REQUIREMENT = (
-    "the topology applied no ruling policy to it: the buyer's contested case needs a policy "
-    "that rules a contested delivery_end with a stop returning its period and a reverse "
-    "(e2e-tests/README.md, \"Live verification\")"
+#: What a topology lacks when no ruling of a contested case appears.
+ADJUDICATION_REQUIREMENT = (
+    f"its adjudicator {CONTESTED_PAYER_END} left it unruled: a buyer's contested case needs that "
+    "adjudicator to rule it once the storefront has answered, as it does in the authority's test "
+    "and mock modes (e2e-tests/README.md, \"Live verification\")"
 )
 #: The observation the revision module makes: the payee's revision of a closed
 #: case, ruled mechanically and netted against it.
 REVISION = "the payee's revision"
-#: What a topology lacks when its dispute authority does not rule a payee's
-#: revision mechanically.
-REVISION_REQUIREMENT = (
-    "the dispute authority does not advertise mechanical revisions: the revision scenario "
-    "needs one whose default rule system's mechanical delivery_end rules name revisions "
-    "(e2e-tests/README.md, \"Live verification\")"
-)
 #: The observations the contested evidence module makes: both parties'
-#: evidence on the case's record, and the ruling a policy the topology applies
-#: makes of a part its payer stopped, which a topology applying none leaves
-#: unproven while the evidence stands.
+#: evidence on the case's record, and its adjudicator's ruling of a part its
+#: payer stopped, which stays unproven alone when none is made.
 CONTESTED_EVIDENCE = "both parties' evidence in a contested case"
-PAYER_STOPPED_RULING = "the policy's ruling on a payer-stopped part"
-#: What a topology lacks when no ruling of a contested case over a part its
-#: payer stopped appears.
-PAYER_STOPPED_POLICY_REQUIREMENT = (
-    "the topology applied no ruling policy to it: a contested case over a part its payer "
-    "stopped needs a policy that rules it with a delivery end and a reverse, and no stop "
-    "(e2e-tests/README.md, \"Live verification\")"
+PAYER_STOPPED_RULING = "the adjudicator's ruling on a payer-stopped part"
+#: What a topology lacks when the rule system the buyer's registry recommends
+#: is none its dispute authority holds.
+RULE_SYSTEM_REQUIREMENT = (
+    "the buyer's registry does not recommend the run's dispute authority with a rule system "
+    "that authority holds (e2e-tests/README.md, \"Live verification\")"
 )
 #: What a topology lacks when a stopped part's release falls past what a run
 #: waits for.
@@ -308,6 +307,9 @@ class LiveRateState(RateDisputeState):
     _live_labelled: bool = False
     #: The payments authority holds the part's first period's earnings.
     _first_period_held: bool = False
+    #: The end of the rate part's first period, the start the payments
+    #: authority recorded plus one period.
+    first_period_end: Optional[int] = None
     #: The storefront contested the buyer's case on the record.
     _case_contested: bool = False
     #: The end of the rate part's second period, the start the payments
@@ -348,20 +350,72 @@ def _advertisement(describe: Callable[[], Mapping[str, Any]],
                       f"{refused.__cause__.message}")
 
 
-def revision_requirement_unmet(describe: Callable[[], Mapping[str, Any]]) -> str | None:
-    """Why the dispute authority's advertisement, which ``describe`` reads,
-    leaves a payee's revision unproven, or None when it advertises
-    mechanical revisions: the mechanical link of its default rule system's
-    chain names ``revisions`` among its ``delivery_end`` rules, as the vendored
-    contract's ``Description`` states them. A
-    description that contract's schema refuses is as much the topology's unmet
-    requirement as one naming no revisions; any other failure of the read is
-    raised (``_advertisement``)."""
-    description, refused = _advertisement(describe, REVISION_REQUIREMENT)
+@dataclass(frozen=True)
+class RuleSystemNeed:
+    """What a module that files needs of the rule system its deal names:
+    ``met`` says whether one meets it, and ``requirement`` what a topology
+    lacks when it does not, as a blocked skip names it."""
+
+    requirement: str
+    met: Callable[[RuleSystem], bool]
+
+
+def _takes_delivery_end(taken: RuleSystem) -> bool:
+    """A claim of a type its rule system does not accept goes to the
+    authority's default, whatever the chain holds."""
+    return "delivery_end" in taken.accepted_dispute_types
+
+
+def _delivery_end_rules(taken: RuleSystem) -> Mapping[str, Any] | None:
+    """The rule system's mechanical rules for a ``delivery_end``, or None where
+    it rules none mechanically."""
+    if not _takes_delivery_end(taken):
+        return None
+    rules: Mapping[str, Any] | None = (taken.mechanical_rules or {}).get("delivery_end")
+    return rules
+
+
+#: The authority dismisses the case before any chain sees it, so the module
+#: needs only that the rule system is held.
+RULE_SYSTEM_HELD = RuleSystemNeed(
+    "the dispute authority does not show that it holds the recommended rule system "
+    "(e2e-tests/README.md, \"Live verification\")",
+    lambda taken: True)
+MECHANICAL_RULES = RuleSystemNeed(
+    "the recommended rule system does not rule a payee's delivery_end mechanically "
+    "(e2e-tests/README.md, \"Live verification\")",
+    lambda taken: _delivery_end_rules(taken) is not None)
+MECHANICAL_REVISIONS = RuleSystemNeed(
+    "the recommended rule system does not rule a payee's revisions mechanically: its "
+    "delivery_end rules name no revisions (e2e-tests/README.md, \"Live verification\")",
+    lambda taken: "revisions" in (_delivery_end_rules(taken) or {}))
+CONTESTED_RULINGS = RuleSystemNeed(
+    f"the recommended rule system has no adjudicator {CONTESTED_PAYER_END} to rule a buyer's "
+    "contested delivery_end (e2e-tests/README.md, \"Live verification\")",
+    lambda taken: _takes_delivery_end(taken)
+    and adjudicator_of(taken, CONTESTED_PAYER_END) is not None)
+
+
+def rule_system_unmet(name: str | None, describe: Callable[[], Mapping[str, Any]],
+                      need: RuleSystemNeed) -> str | None:
+    """Why the rule system ``name``, which the buyer's registry recommends, of
+    the dispute authority ``describe`` reads leaves ``need`` unmet, or None when
+    the authority holds it with what the module needs.
+
+    A registry naming none, a name the authority does not hold, whose cases
+    would take its default, and a description the vendored contract's schema
+    refuses are each the topology's unmet requirement; any other failure of
+    the read is raised (``_advertisement``)."""
+    if name is None:
+        return f"{RULE_SYSTEM_REQUIREMENT}; it names none"
+    description, refused = _advertisement(describe, need.requirement)
     if description is None:
         return refused
-    rules = rule_system_taken(description, None).mechanical_rules or {}
-    return None if "revisions" in rules.get("delivery_end", {}) else REVISION_REQUIREMENT
+    taken = rule_system_taken(description, name)
+    if taken.id != name:
+        held = ", ".join(entry["id"] for entry in description["rule_systems"])
+        return f"{RULE_SYSTEM_REQUIREMENT}; it names {name}, and the authority holds {held}"
+    return None if need.met(taken) else f"{need.requirement}; it is {name}"
 
 
 def filing_window_requirement_unmet(describe: Callable[[], Mapping[str, Any]], *,
@@ -510,14 +564,14 @@ def _poll_snapshot(payments_config: Any, deal_state: LiveRateState, settings: Li
 # The prerequisites, which each domain's live conftest re-exports
 # ===========================================================================
 #
-# A module takes its prerequisites first among its fixtures — ``payments_config``,
-# for a module filing a case ``mediation_target``, for a revision
-# ``mechanical_revisions``, for the paid-out case ``short_filing_window``,
-# ``live_provenance``, ``mock_provisioning``, and the
-# payer its deal pays from, ``funded_buyer`` or, for funds running out,
-# ``funded_rate_payer`` — so a topology that does not meet a requirement is a
-# blocked skip naming it, and a run missing a setting it owes fails naming the
-# setting, before the module's holds and anything it buys.
+# A module takes its prerequisites first among its fixtures —
+# ``payments_config``, for a module filing a case ``mediation_target`` and
+# ``rule_system``, for the paid-out case ``short_filing_window``,
+# ``live_provenance``, ``mock_provisioning``, and the payer its deal pays from,
+# ``funded_buyer`` or, for funds running out, ``funded_rate_payer`` — so a
+# topology that does not meet a requirement is a blocked skip naming it, and a
+# run missing a setting it owes fails naming the setting, before the module's
+# holds and anything it buys.
 
 @pytest.fixture(scope="module")
 def payments_config() -> ArkhaiPaymentsConfig:
@@ -542,37 +596,46 @@ def mediation_target() -> MediationTarget:
     return live_mediation()
 
 
-def _recommended_advertisement(mediation_target: MediationTarget,
-                               registry_client: Any) -> Callable[[], Mapping[str, Any]]:
-    """The read of the advertisement of the dispute authority the buyer's
-    registry recommends with the run's target's identity, read whole from the
-    registry's descriptor, so the mediation kit's client, which needs it
-    whole, reads it (``describe_authority``) as the bought Agreement will pin
-    it. A registry recommending no such authority is the topology's unmet
-    requirement, a blocked skip naming it."""
+def _recommendation(mediation_target: MediationTarget,
+                    registry_client: Any) -> RecommendedAuthority:
+    """The buyer's registry's recommendation of the dispute authority with the
+    run's target's identity, as the bought Agreement will pin it. A registry
+    recommending no such authority is the topology's unmet requirement, a
+    blocked skip naming it."""
     recommendations = registry_client.get_registry_descriptor().recommended_dispute_authorities
-    authority = recommended_authority(mediation_target, recommendations or [])
-    if authority is None:
+    recommended = recommended_authority(mediation_target, recommendations or [])
+    if recommended is None:
         pytest.skip(f"blocked: the buyer's registry recommends no dispute authority with the "
                     f"run's target's identity, {mediation_target.service_url} "
                     f"{mediation_target.account} (e2e-tests/README.md, \"Live verification\")")
-    return lambda: describe_authority(mediation_target, authority)
+    return recommended
+
+
+def recommended_rule_system(
+    mediation_target: MediationTarget, registry_client: Any, need: RuleSystemNeed, *,
+    describe: Callable[[MediationTarget, DisputeAuthority], Mapping[str, Any]] = describe_authority,
+) -> str:
+    """The rule system the buyer's registry recommends for the run's dispute
+    authority, which ``describe`` shows the authority holds with ``need``, or a
+    blocked skip naming what is missing (``rule_system_unmet``)."""
+    recommended = _recommendation(mediation_target, registry_client)
+    unmet = rule_system_unmet(recommended.rule_system,
+                              lambda: describe(mediation_target, recommended.authority), need)
+    if unmet is not None:
+        pytest.skip(f"blocked: {unmet}")
+    assert recommended.rule_system is not None
+    return recommended.rule_system
 
 
 @pytest.fixture(scope="module")
-def mechanical_revisions(mediation_target: MediationTarget, registry_client) -> None:
-    """The revision's dispute authority advertises mechanical revisions, or a
-    blocked skip naming the requirement, before the module's holds and
-    anything it buys.
-
-    The authority is the one the buyer's registry recommends
-    (``_recommended_advertisement``); ``revision_requirement_unmet`` names the
-    requirement where its advertisement names no revisions or the vendored
-    contract's schema refuses it, and raises any other failure of the read."""
-    unmet = revision_requirement_unmet(_recommended_advertisement(mediation_target,
-                                                                  registry_client))
-    if unmet is not None:
-        pytest.skip(f"blocked: {unmet}")
+def rule_system(request, mediation_target: MediationTarget, registry_client) -> str:
+    """The recommended rule system (``recommended_rule_system``), which the
+    module's deal is held to name (``_require_the_recommended_adjudication``).
+    The authority holds it with what the module declares it needs, its
+    ``RULE_SYSTEM_NEED``, or the module is a blocked skip before its holds and
+    anything it buys."""
+    return recommended_rule_system(mediation_target, registry_client,
+                                   request.module.RULE_SYSTEM_NEED)
 
 
 @pytest.fixture(scope="module")
@@ -583,17 +646,17 @@ def short_filing_window(mediation_target: MediationTarget, registry_client,
     anything it buys.
 
     The authority is the one the buyer's registry recommends
-    (``_recommended_advertisement``); ``filing_window_requirement_unmet``
-    names the requirement where its advertised minimum filing window, beside
-    the delivery deadline the domain's option states
-    (``live_delivery_deadline_seconds``, each domain's live conftest's), is
-    longer than the term, or the vendored contract's schema refuses its
-    description. The run's own dispute window
+    (``_recommendation``); ``filing_window_requirement_unmet`` names the
+    requirement where its advertised minimum filing window, beside the delivery
+    deadline the domain's option states (``live_delivery_deadline_seconds``,
+    each domain's live conftest's), is longer than the term, or the vendored
+    contract's schema refuses its description. The run's own dispute window
     (``PAYMENTS.DISPUTE_WINDOW_SECONDS``) is the Agreement's, so one longer
     than the term fails naming both settings
     (``dispute_window_past_the_term``): the authority admits a shorter one."""
+    authority = _recommendation(mediation_target, registry_client).authority
     unmet = filing_window_requirement_unmet(
-        _recommended_advertisement(mediation_target, registry_client),
+        lambda: describe_authority(mediation_target, authority),
         delivery_deadline_seconds=live_delivery_deadline_seconds,
         term_seconds=live_settings.maximum_term_seconds)
     if unmet is not None:
@@ -1161,25 +1224,63 @@ def _ruled_output(payments_config: Any, mediation_target: MediationTarget,
     return record, snapshot
 
 
-def _require_the_runs_authority(mediation_target: MediationTarget,
-                                deal_state: LiveRateState) -> None:
+def assert_adjudicator_ruled_running_part(
+    record: Sequence[Mapping[str, Any]], snapshot: Mapping[str, Any], *, authority: str,
+    payee: str, terms: RateTerms, deal_state: LiveRateState,
+) -> None:
+    """A contested case over a part still running, held to the lane twin's
+    assertion with ``contested-payer-end`` as the one who rules it; its delivery
+    end and reverse amount are the adjudicator's, so not compared."""
+    assert_contested_case_ruled(
+        record, snapshot, case_ref=str(deal_state.case_ref),
+        payer=str(deal_state.payer_account), payee=payee,
+        claimed_end=deal_state.delivery_end_at, authority=authority,
+        period_price=terms.period_gross, period_seconds=terms.period_seconds,
+        basis="adjudicator", adjudicator=CONTESTED_PAYER_END, part=terms.rate_part,
+    )
+
+
+def assert_adjudicator_ruled_stopped_part(
+    record: Sequence[Mapping[str, Any]], snapshot: Mapping[str, Any], *, authority: str,
+    payee: str, terms: RateTerms, deal_state: LiveRateState,
+) -> None:
+    """As ``assert_adjudicator_ruled_running_part``, over a part its payer
+    stopped."""
+    assert_payer_stopped_case_ruled(
+        record, snapshot, case_ref=str(deal_state.case_ref),
+        payer=str(deal_state.payer_account), claimed_end=deal_state.delivery_end_at,
+        authority=authority, basis="adjudicator", adjudicator=CONTESTED_PAYER_END,
+        answers=[payee], part=terms.rate_part,
+    )
+
+
+def _require_the_recommended_adjudication(mediation_target: MediationTarget, rule_system: str,
+                                          deal_state: LiveRateState) -> None:
     """The Agreement pins the run's dispute authority, the one the buyer's
-    registry recommends; an Agreement pinning another is the topology's unmet
-    requirement, a blocked skip naming both, since the harness reads no record
-    of another authority."""
+    registry recommends, and names ``rule_system``, the one that registry
+    recommends of it. An Agreement pinning another authority is the topology's
+    unmet requirement, a blocked skip naming both, since the harness reads no
+    record of another authority. One naming another rule system, or none, fails
+    before anything is filed: its case would be ruled under a rule system the
+    module did not read, the authority's default among them."""
     difference = pinned_authority_difference(mediation_target, deal_state.agreement)
     if difference is not None:
         pytest.skip(f"blocked: {difference}; the buyer's registry recommends the run's "
                     "dispute authority (e2e-tests/README.md, \"Live verification\")")
+    named = named_rule_system(deal_state.agreement)
+    assert named == rule_system, (
+        f"the Agreement names the rule system {named}, not {rule_system}, which the buyer's "
+        "registry recommends")
 
 
 class LiveDispute07_FirstPeriodHeld:
     def test_ld07_the_payments_authority_holds_the_first_periods_earnings(
-        self, payments_config, mediation_target, live_settings: LiveSettings,
+        self, payments_config, mediation_target, rule_system: str, live_settings: LiveSettings,
         deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority
-        (``_require_the_runs_authority``).
+        """The Agreement pins the run's dispute authority and names the rule
+        system the buyer's registry recommends
+        (``_require_the_recommended_adjudication``).
 
         The payments authority earns the part's first period on its own
         schedule, an output of the rate the scenario's purchase started, so
@@ -1192,7 +1293,7 @@ class LiveDispute07_FirstPeriodHeld:
         penalise, as the lane twin's has a minute into the second period."""
         require_state(deal_state, "_live_labelled", "_accepted_money_shown",
                       "_teardown_gate_armed", "payer_account", "settlement_id", "agreement")
-        _require_the_runs_authority(mediation_target, deal_state)
+        _require_the_recommended_adjudication(mediation_target, rule_system, deal_state)
         terms = deal_driver.rate_terms
         snapshot = _the_snapshot(payments_config, deal_state, terms)
         first_period_end = (int(snapshot["parts"][terms.rate_part]["started"])
@@ -1206,6 +1307,7 @@ class LiveDispute07_FirstPeriodHeld:
         )
         part = snapshot["parts"][terms.rate_part]
         assert part.get("stop") is None, part
+        deal_state.first_period_end = first_period_end
         deal_state._first_period_held = True
         deal_state._ready_to_file = True
         log.info("[ld07] Transaction %s after %s: %s periods earned, %s held",
@@ -1307,14 +1409,22 @@ class LiveSellerFiling10_MechanicalRulingRead:
 
 class LiveContestedCase08_BuyerFiles:
     def test_lc08_the_buyers_filing_is_accepted_and_the_part_held(
-        self, mediation_target, buyer_evidence: Path, deal_state: LiveRateState,
+        self, mediation_target, lane_time, live_settings: LiveSettings, buyer_evidence: Path,
+        deal_state: LiveRateState,
     ):
         """The buyer files ``delivery_end`` through the mediation kit's dispute
         adapter, as the lane twin's does, claiming the end now; the hosted
         dispute authority accepts the filing and holds the part
-        (``rate_dispute_stages.file_the_buyers_claim``)."""
-        require_state(deal_state, "_first_period_held", "negotiation_id", "settlement_id",
-                      "agreement")
+        (``rate_dispute_stages.file_the_buyers_claim``).
+
+        The first period has ended on the runner's clock too before the claim
+        is stamped by it, since that clock may trail the payments authority's:
+        a stop at an end claimed inside that period would return it, leaving
+        nothing for the ruling to reverse, which the adjudicator declines."""
+        require_state(deal_state, "_first_period_held", "first_period_end", "negotiation_id",
+                      "settlement_id", "agreement")
+        reach_lane_instant(lane_time, deal_state.first_period_end, fixed_by_agreement=False,
+                           recorded_by_authority=True, bound=live_settings.poll_bound)
         deal_state.delivery_end_at = injected_time.now()
         deal_state.case_ref = file_the_buyers_claim(mediation_target, buyer_evidence, deal_state)
         log.info("[lc08] The buyer filed case %s on Agreement %s, claiming the end at %s",
@@ -1323,7 +1433,7 @@ class LiveContestedCase08_BuyerFiles:
 
 class LiveContestedCase09_StorefrontContests:
     #: The buyer's filing stands without the contest.
-    observations = (STOREFRONTS_CONTEST, POLICY_RULING)
+    observations = (STOREFRONTS_CONTEST, ADJUDICATORS_RULING)
 
     def test_lc09_a_servicing_step_contests_the_case_as_respondent(
         self, storefront_admin_client, deal_driver: RecurringPurchaseDriver,
@@ -1348,46 +1458,42 @@ class LiveContestedCase09_StorefrontContests:
         log.info("[lc09] The storefront contested case %s", deal_state.case_ref)
 
 
-class LiveContestedCase10_PolicyRuling:
-    #: A topology applying no ruling policy leaves this observation alone
-    #: unproven.
-    observations = (POLICY_RULING,)
+class LiveContestedCase10_AdjudicatorRuling:
+    #: A case left unruled leaves this observation alone unproven.
+    observations = (ADJUDICATORS_RULING,)
 
-    def test_lc10_the_policys_ruling_matches_the_lane_twins(
+    def test_lc10_the_adjudicators_ruling_matches_the_lane_twins(
         self, payments_config, mediation_target, live_settings: LiveSettings,
         deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
-        """A contested case is a person's decision, which reaches the scenario
-        only through the ruling policy the topology applies; the scenario
-        calls no operator endpoint. The record is polled until the case is
-        closed: with no ruling of it by the run's polling bound, the stage is a
-        blocked skip naming the policy requirement, so this observation is
-        unproven while the filing and the contest stand. A ruling is held to
-        the lane twin's assertion
+        """The ``contested-payer-end`` adjudicator of the deal's rule system
+        rules the case on its own schedule once the storefront has answered it;
+        the scenario calls no operator endpoint. The record is polled until the
+        case is closed: with no ruling of it by the run's polling bound, the
+        stage is a blocked skip naming ``ADJUDICATION_REQUIREMENT``, so this
+        observation is unproven while the filing and the contest stand. A
+        ruling is held to the lane twin's assertion
         (``producer_assertions.assert_contested_case_ruled``): the filing and
-        its protection, the contest before the ruling, the ruling's effects
-        each applied, the authority's stop returning its period with its
-        reversal of any earnings since the ruled end, payments reversing the
-        reverse effect's amount, the extension lifted, and the case closed;
-        the ruling's delivery end and reverse amount are the policy's, so not
-        compared. No stage runs after it."""
+        its protection, the contest before the ruling, basis ``adjudicator``
+        and that adjudicator, so a ruling of an operator's or another's fails,
+        the ruling's effects each applied, the authority's stop returning its
+        period with its reversal of any earnings since the ruled end, payments
+        reversing the reverse effect's amount, the extension lifted, and the
+        case closed; the ruling's delivery end and reverse amount are the
+        adjudicator's, so not compared. No stage runs after it."""
         require_state(deal_state, "_case_contested", "case_ref", "delivery_end_at", "agreement",
                       "negotiation_id", "settlement_id", "payer_account")
         terms = deal_driver.rate_terms
         record, snapshot = _ruled_output(payments_config, mediation_target, live_settings, terms,
-                                         deal_state, ruling_requirement=RULING_POLICY_REQUIREMENT)
+                                         deal_state, ruling_requirement=ADJUDICATION_REQUIREMENT)
         # A stopped part is the authority's to end; any other is left to the
         # module's cleanup, which ends it by the buyer's own stop.
         deal_state._deal_ending = _stopped(snapshot, terms)
-        assert_contested_case_ruled(
-            record, snapshot, case_ref=str(deal_state.case_ref),
-            payer=str(deal_state.payer_account), payee=str(payment_setting("SELLER_ACCOUNT")),
-            claimed_end=deal_state.delivery_end_at, authority=mediation_target.account,
-            period_price=terms.period_gross, period_seconds=terms.period_seconds,
-            basis="operator", part=terms.rate_part,
-        )
+        assert_adjudicator_ruled_running_part(
+            record, snapshot, authority=mediation_target.account,
+            payee=str(payment_setting("SELLER_ACCOUNT")), terms=terms, deal_state=deal_state)
         deal_state._ruling_applied = True
-        log.info("[lc10] The policy ruled case %s: stopped, reversed %s, case closed",
+        log.info("[lc10] The adjudicator ruled case %s: stopped, reversed %s, case closed",
                  deal_state.case_ref, snapshot["parts"][terms.rate_part]["reversed"])
 
 
@@ -1501,10 +1607,11 @@ def first_probe_too_late(now: int, *, second_at: int, agreement_start: int) -> s
 class LiveContestedEvidence08_WatchdogStops:
     def test_lce08_the_watchdog_observes_lost_access_and_stops_the_part(
         self, purchase_cli, payments_config, storefront_admin_client, mediation_target,
-        lane_time, live_settings: LiveSettings, buyer_evidence_store: FileEvidenceStore,
-        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+        rule_system: str, lane_time, live_settings: LiveSettings,
+        buyer_evidence_store: FileEvidenceStore, deal_driver: RecurringPurchaseDriver,
+        deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority, as ``LiveDispute07``
+        """The Agreement names the recommended adjudication, as ``LiveDispute07``
         checks it. Then the deal's access stops answering the buyer's watchdog,
         as in the lane twin's ``ContestedEvidence08``: one interval released,
         the probe's first failure, at or after the instant ``LiveWatchdog02``
@@ -1539,7 +1646,7 @@ class LiveContestedEvidence08_WatchdogStops:
         require_state(deal_state, "_into_first_period", "_teardown_gate_armed", "payer_account",
                       "settlement_id", "negotiation_id", "agreement", "agreement_start",
                       "agreement_end")
-        _require_the_runs_authority(mediation_target, deal_state)
+        _require_the_recommended_adjudication(mediation_target, rule_system, deal_state)
         assert_storefront_loops_held(storefront_admin_client)
         terms = deal_driver.rate_terms
         started = int(live_rate_part(_the_snapshot(payments_config, deal_state, terms),
@@ -1715,43 +1822,40 @@ class LiveContestedEvidence11_BothClassesRecorded:
                  "available from %s", case_ref, available)
 
 
-class LiveContestedEvidence12_PolicyRuling:
-    #: A topology applying no ruling policy leaves this observation alone
-    #: unproven.
+class LiveContestedEvidence12_AdjudicatorRuling:
+    #: A case left unruled leaves this observation alone unproven.
     observations = (PAYER_STOPPED_RULING,)
 
-    def test_lce12_the_policys_ruling_over_the_payers_stop_matches_the_lane_twins(
+    def test_lce12_the_adjudicators_ruling_over_the_payers_stop_matches_the_lane_twins(
         self, payments_config, mediation_target, live_settings: LiveSettings,
         deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
-        """A contested case is a person's decision, which reaches the scenario
-        only through the ruling policy the topology applies; the scenario
-        calls no operator endpoint. The record is polled until the case is
-        closed: with no ruling of it by the run's polling bound, the stage is a
-        blocked skip naming the policy requirement, so this observation is
-        unproven while the evidence stands. A ruling is held to the lane twin's
-        assertion (``producer_assertions.assert_payer_stopped_case_ruled``):
-        the filing and its protection of the part its payer stopped, the
-        storefront's contest the one answer before the ruling, basis
-        ``operator``, a delivery end and a ``reverse``, every one applied, no
-        stop of the authority's, the part's stop still the payer's, the
-        reverse effect's amount reversed and no other, the extension lifted
-        and the case closed; the ruling's delivery end and reverse amount are
-        the policy's, so not compared. No stage runs after it."""
+        """The ``contested-payer-end`` adjudicator of the deal's rule system
+        rules the case on its own schedule once the storefront has answered it;
+        the scenario calls no operator endpoint. The record is polled until the
+        case is closed: with no ruling of it by the run's polling bound, the
+        stage is a blocked skip naming ``ADJUDICATION_REQUIREMENT``, so this
+        observation is unproven while the evidence stands. A ruling is held to
+        the lane twin's assertion
+        (``producer_assertions.assert_payer_stopped_case_ruled``): the filing
+        and its protection of the part its payer stopped, the storefront's
+        contest the one answer before the ruling, basis ``adjudicator`` and
+        that adjudicator, so a ruling of an operator's or another's fails, a
+        delivery end and a ``reverse``, every one applied, no stop of the
+        authority's, the part's stop still the payer's, the reverse effect's
+        amount reversed and no other, the extension lifted and the case closed;
+        the ruling's delivery end and reverse amount are the adjudicator's, so
+        not compared. No stage runs after it."""
         require_state(deal_state, "_case_contested", "case_ref", "delivery_end_at", "agreement",
                       "negotiation_id", "settlement_id", "payer_account")
         terms = deal_driver.rate_terms
         record, snapshot = _ruled_output(payments_config, mediation_target, live_settings, terms,
-                                         deal_state,
-                                         ruling_requirement=PAYER_STOPPED_POLICY_REQUIREMENT)
-        assert_payer_stopped_case_ruled(
-            record, snapshot, case_ref=str(deal_state.case_ref),
-            payer=str(deal_state.payer_account), claimed_end=deal_state.delivery_end_at,
-            authority=mediation_target.account, basis="operator",
-            answers=[str(payment_setting("SELLER_ACCOUNT"))], part=terms.rate_part,
-        )
+                                         deal_state, ruling_requirement=ADJUDICATION_REQUIREMENT)
+        assert_adjudicator_ruled_stopped_part(
+            record, snapshot, authority=mediation_target.account,
+            payee=str(payment_setting("SELLER_ACCOUNT")), terms=terms, deal_state=deal_state)
         deal_state._ruling_applied = True
-        log.info("[lce12] The policy ruled case %s: reversed %s, case closed",
+        log.info("[lce12] The adjudicator ruled case %s: reversed %s, case closed",
                  deal_state.case_ref, snapshot["parts"][terms.rate_part]["reversed"])
 
 
@@ -2195,13 +2299,13 @@ def live_delivery_deadline(snapshot: Mapping[str, Any], *, start: int, allowance
 class LiveUndelivered05_NothingDeliveredAtTheStart:
     def test_lu05_the_create_gate_holds_delivery_back_at_the_start(
         self, payments_config, provisioning_client, storefront_admin_client, mediation_target,
-        lane_time, live_settings: LiveSettings, deal_driver: RecurringPurchaseDriver,
-        deal_state: LiveRateState,
+        rule_system: str, lane_time, live_settings: LiveSettings,
+        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority, or the module is a
-        blocked skip naming both, as ``LiveDispute07`` checks it. The create job
-        stays at the gate ``Stage07a`` armed, which no stage releases and the
-        module's cleanup opens; the Agreement's start, an instant it fixes, is reached by
+        """The Agreement names the recommended adjudication, as
+        ``LiveDispute07`` checks it. The create job stays at the gate
+        ``Stage07a`` armed, which no stage releases and the module's cleanup
+        opens; the Agreement's start, an instant it fixes, is reached by
         waiting for it and the storefront's delivery re-drive steps once: the
         fulfillment is still dispatching, the site has activated nothing, the
         payments authority records no rate start, and the storefront reads the
@@ -2210,7 +2314,7 @@ class LiveUndelivered05_NothingDeliveredAtTheStart:
         require_state(deal_state, "_live_labelled", "fulfillment_id", "provisioning_gate_armed",
                       "agreement", "agreement_start", "negotiation_id", "payer_account",
                       "settlement_id")
-        _require_the_runs_authority(mediation_target, deal_state)
+        _require_the_recommended_adjudication(mediation_target, rule_system, deal_state)
         reach_lane_instant(lane_time, math.ceil(deal_state.agreement_start.timestamp()),
                            fixed_by_agreement=True, bound=live_settings.reach_bound)
         advance_storefront(storefront_admin_client, DELIVERY_RECOVERY)
@@ -2312,10 +2416,11 @@ class LiveUndelivered09_SetupChargeReturned:
 
 class LiveSetupAlone08_SetupChargeAloneHeld:
     def test_la08_a_minute_into_the_first_period_only_the_setup_charge_is_held(
-        self, payments_config, mediation_target, lane_time, live_settings: LiveSettings,
-        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+        self, payments_config, mediation_target, rule_system: str, lane_time,
+        live_settings: LiveSettings, deal_driver: RecurringPurchaseDriver,
+        deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority, as ``LiveDispute07``
+        """The Agreement names the recommended adjudication, as ``LiveDispute07``
         checks it, and states a premature-stop penalty above the setup charge,
         so a penalty capped at what the parts hold takes the setup charge
         alone; a lower one is the topology's unmet requirement, a blocked skip
@@ -2327,7 +2432,7 @@ class LiveSetupAlone08_SetupChargeAloneHeld:
         period fails naming the period."""
         require_state(deal_state, "_live_labelled", "_accepted_money_shown",
                       "_teardown_gate_armed", "payer_account", "settlement_id", "agreement")
-        _require_the_runs_authority(mediation_target, deal_state)
+        _require_the_recommended_adjudication(mediation_target, rule_system, deal_state)
         terms = deal_driver.rate_terms
         assert terms.setup_amount is not None, "the setup charge alone needs a setup-priced option"
         penalty = premature_stop_penalty(deal_state.agreement)
@@ -2396,10 +2501,11 @@ def _release_at(part: Mapping[str, Any]) -> int:
 
 class LivePaidOut08_PartPaidOut:
     def test_lpo08_the_stopped_part_pays_out_at_its_release(
-        self, payments_config, mediation_target, lane_time, live_settings: LiveSettings,
-        deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
+        self, payments_config, mediation_target, rule_system: str, lane_time,
+        live_settings: LiveSettings, deal_driver: RecurringPurchaseDriver,
+        deal_state: LiveRateState,
     ):
-        """The Agreement pins the run's dispute authority, as ``LiveDispute07``
+        """The Agreement names the recommended adjudication, as ``LiveDispute07``
         checks it. The buyer's stop ended the part, whose hold runs from its
         stop for the Agreement's dispute window: the release instant the
         authority's signed snapshot states is reached by waiting for it, and
@@ -2408,7 +2514,7 @@ class LivePaidOut08_PartPaidOut:
         reads it. The ``short_filing_window`` fixture, which the module takes
         before any stage, held that window inside the run's term."""
         require_state(deal_state, "buyer_end", "payer_account", "settlement_id", "agreement")
-        _require_the_runs_authority(mediation_target, deal_state)
+        _require_the_recommended_adjudication(mediation_target, rule_system, deal_state)
         terms = deal_driver.rate_terms
         part = live_rate_part(_the_snapshot(payments_config, deal_state, terms), terms)
         assert part.get("stop") and part.get("releaseAt") and int(part["released"]) == 0, part

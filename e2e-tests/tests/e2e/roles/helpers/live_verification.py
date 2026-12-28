@@ -340,10 +340,10 @@ def await_case_closed(
     record is polled (``lane_time.poll_until``) and, once ``bound`` has passed
     without the case closed, the stage fails naming the case and the last
     record: an authority that documents the ruling and does not make it
-    differs from the expectation. Where a ruling is a decision a person makes,
-    reaching the scenario only through a policy the topology applies, a
-    record holding no ruling of the case once the bound has passed is the
-    topology's unmet requirement instead: a blocked skip naming
+    differs from the expectation. Where the ruling is an adjudicator's of the
+    topology's, which may leave a case to the authority's operators, a record
+    holding no ruling of the case once the bound has passed is the topology's
+    unmet requirement instead: a blocked skip naming
     ``ruling_requirement``, so the observation is unproven. A ruling made and
     the case still open at the bound fails, as the authority's own, and so
     does any failure of a read itself: only the bound passing is the

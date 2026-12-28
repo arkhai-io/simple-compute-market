@@ -38,10 +38,10 @@ from tests.e2e.roles.helpers.live_stages import (  # noqa: F401
     live_provenance,
     live_rate_terms,
     live_settings,
-    mechanical_revisions,
     mediation_target,
     mock_provisioning,
     payments_config,
+    rule_system,
     short_filing_window,
 )
 from tests.e2e.roles.helpers.live_verification import LiveSettings

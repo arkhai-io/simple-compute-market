@@ -1,11 +1,11 @@
 """Live verification: a contested case carrying both parties' evidence on a VM on-demand rate deal.
 
-Extends ``e2e_vm_rate_dispute``'s contested case carrying both parties' evidence
-in the live verification form: against the run's external payments target in
-test mode and its hosted dispute authority, on wall time, with mock
-provisioning. The run's buyer buys a recurring on-demand option through ``market
-buy --watchdog`` under the run's period and term, run in the harness's process
-with its probe and every wait it makes programmed by the harness
+Extends ``e2e_vm_rate_dispute``'s contested case carrying both parties'
+evidence in the live verification form: against the run's external payments
+target in test mode and its hosted dispute authority, on wall time, with mock
+provisioning. The run's buyer buys a recurring on-demand option through
+``market buy --watchdog`` under the run's period and term, run in the harness's
+process with its probe and every wait it makes programmed by the harness
 (``helpers/in_process_buyer.py``), and the deal is delivered, through the
 recurring purchase's shared stages; the buyer's watchdog probes the deal's
 access from available and a minute into the first period. Then the access stops
@@ -13,27 +13,32 @@ answering: the watchdog's probes fail twice, the second once the Agreement's
 start plus two minutes is reached, at most a minute after the first, and it
 keeps its observation and stops the part at the payments authority, which
 charges the first period; the storefront, its loops held, records the payer's
-end on the stop's hint. The buyer files ``delivery_end`` at its first failed probe through
-the mediation kit's dispute adapter, carrying its watchdog's observation and the payments
-authority's signed snapshot of its stop, the input its lane twin gave the mediation double, and the storefront's respondent
+end on the stop's hint. The buyer files ``delivery_end`` at its first failed
+probe through the mediation kit's dispute adapter, carrying its watchdog's
+observation and the payments authority's signed snapshot of its stop, the input
+its lane twin gave the mediation double, and the storefront's respondent
 discovery contests the claim with its record of the deal's availability. The
 hosted authority's signed record of the case is held to the lane twin's
 assertion that it carries both evidence classes, the buyer's
 ``buyer_observation`` and the storefront's ``seller_assertion``
-(``producer_assertions.assert_contested_evidence``), and the ruling a policy the
-topology applies makes of the part its payer stopped, a delivery end and a
-reverse with no stop, with the payments snapshot, to the lane twin's ruling
-assertion (``producer_assertions.assert_payer_stopped_case_ruled``). No operator
-endpoint is called, and no stage runs after the assertion.
+(``producer_assertions.assert_contested_evidence``), and the ruling the
+``contested-payer-end`` adjudicator of the rule system the deal names makes of
+the part its payer stopped, a delivery end and a reverse with no stop, with the
+payments snapshot, to the lane twin's ruling assertion
+(``producer_assertions.assert_payer_stopped_case_ruled``). No operator endpoint
+is called, and no stage runs after the assertion.
 
 Every stage requires the module's two observations, the evidence and the
-policy's ruling, but the record's stage the evidence alone and the ruling's
-stage the ruling alone, and the module logs each outcome at its end
-(``helpers/qualification.py``): a topology applying no policy leaves the ruling
-unproven, naming the requirement, while the evidence stands; a storefront
-holding no dispute credential leaves both unproven. In no lane: a lane-owned
-payments or mediation target is a blocked skip. Its topology requirements are
-``e2e-tests/README.md``'s "Live verification".
+adjudicator's ruling, but the record's stage the evidence alone and the
+ruling's stage the ruling alone, and the module logs each outcome at its end
+(``helpers/qualification.py``): a case left unruled leaves the ruling unproven,
+naming the requirement, while the evidence stands, and a ruling on another
+basis, or by another adjudicator, fails it; a rule system without that
+adjudicator, a blocked skip at the module's ``rule_system`` fixture before
+anything is bought, or a storefront holding no dispute credential leaves both
+unproven. In no lane: a lane-owned payments or mediation target is a blocked
+skip. Its topology requirements are ``e2e-tests/README.md``'s "Live
+verification".
 """
 
 from __future__ import annotations
@@ -72,13 +77,14 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
 from tests.e2e.roles.helpers.in_process_buyer import InProcessBuyer, in_process_buyer
 from tests.e2e.roles.helpers.live_stages import (
     CONTESTED_EVIDENCE,
+    CONTESTED_RULINGS,
     PAYER_STOPPED_RULING,
     Live00_LabelledLiveEvidence,
     LiveContestedEvidence08_WatchdogStops,
     LiveContestedEvidence09_BuyerFilesItsObservation,
     LiveContestedEvidence10_StorefrontContests,
     LiveContestedEvidence11_BothClassesRecorded,
-    LiveContestedEvidence12_PolicyRuling,
+    LiveContestedEvidence12_AdjudicatorRuling,
     LiveWatchdog01_MonitoredFromAvailable,
     LiveWatchdog02_IntoTheFirstPeriod,
 )
@@ -107,16 +113,19 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
 #: The observations every stage of this module requires, unless it narrows them.
 OBSERVATIONS = (CONTESTED_EVIDENCE, PAYER_STOPPED_RULING)
 
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = CONTESTED_RULINGS
+
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # provenance, mock provisioning and the buyer's balance — so a topology
-    # missing one is a blocked skip naming it before the module's holds or
-    # purchase. Then the holds, taken before, and released after, every other
-    # fixture of the module; the cleanup follows them, so it runs while the
-    # holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the provenance, mock provisioning and the buyer's
+    # balance — so a topology missing one is a blocked skip naming it before
+    # the module's holds or purchase. Then the holds, taken before, and
+    # released after, every other fixture of the module; the cleanup follows
+    # them, so it runs while the holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
-        "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "live_provenance",
+        "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess",
         "release_reserved_resources", "purchase_cleanup",
@@ -303,5 +312,5 @@ class TestLiveContestedEvidence11_BothClassesRecorded(LiveContestedEvidence11_Bo
     pass
 
 
-class TestLiveContestedEvidence12_PolicyRuling(LiveContestedEvidence12_PolicyRuling):
+class TestLiveContestedEvidence12_AdjudicatorRuling(LiveContestedEvidence12_AdjudicatorRuling):
     pass

@@ -290,7 +290,7 @@ def test_the_contested_case_assertion_holds_on_its_output():
     _contested(contested_case_output())
 
 
-def test_a_reverse_amount_a_policy_chose_is_not_compared():
+def test_a_reverse_amount_an_adjudicator_chose_is_not_compared():
     """Where the caller does not fix the reverse amount, any amount payments
     reversed exactly holds; where it does, another fails naming both."""
     output = contested_case_output()
@@ -346,7 +346,7 @@ def test_a_ruling_moved_off_the_claimed_end_fails_naming_only_the_ruled_end(outp
                            f"{DELIVERY_END!r}, got {DELIVERY_END - 30!r}"], message
 
 
-def test_a_ruled_end_a_policy_chose_is_not_compared():
+def test_a_ruled_end_an_adjudicator_chose_is_not_compared():
     """Where the caller does not fix the contested case's ruled end, a ruling
     on another end holds, its stop still related to it."""
     record, snapshot = contested_case_output()
@@ -1110,11 +1110,11 @@ def test_a_ruling_by_another_than_the_caller_expects_fails_naming_both(
     assert f"case {CASE}: {difference}" in str(failure.value)
 
 
-def test_a_ruled_end_and_reverse_amount_a_policy_chose_are_not_compared():
-    """A policy's ruling of the payer-stopped part, its delivery end before
-    the claimed one and its reverse of half a period, holds where the caller
-    fixes neither; where it fixes them, each differing one fails naming both
-    values."""
+def test_a_ruled_end_and_reverse_amount_an_adjudicator_chose_are_not_compared():
+    """An adjudicator's ruling of the payer-stopped part, its delivery end
+    before the claimed one and its reverse of half a period, holds where the
+    caller fixes neither; where it fixes them, each differing one fails naming
+    both values."""
     output = payer_stopped_output(contested=True, reverse_amount=PRICE // 2,
                                   ruled_end=DELIVERY_END - 30)
     _payer_stopped(output, answers=[PAYEE], reverse_amount=None, ruled_end=None)
@@ -1129,7 +1129,7 @@ def test_a_ruled_end_and_reverse_amount_a_policy_chose_are_not_compared():
 def test_a_reverse_effect_with_another_field_fails_whether_or_not_its_amount_is_given(
         reverse_amount):
     """The reverse effect is exact: a field beyond its kind, part and amount
-    fails, with the amount compared or the policy's."""
+    fails, with the amount compared or the adjudicator's."""
     record, snapshot = payer_stopped_output(contested=False)
     for entry in record:
         for effect in entry.get("outcome") or []:
@@ -1139,13 +1139,13 @@ def test_a_reverse_effect_with_another_field_fails_whether_or_not_its_amount_is_
                                                      reverse_amount=reverse_amount),
                        (record, snapshot))
     label = ("the reverse effect" if reverse_amount is not None
-             else "the reverse effect, its amount the policy's")
+             else "the reverse effect, its amount the adjudicator's")
     assert f"case {CASE}: {label}: expected " in message, message
     assert "'note': 'extra'" in message, message
 
 
-def test_a_policys_reverse_payments_did_not_take_whole_fails_naming_the_effects_amount():
-    """With the amount the policy's, the reversals are still held to the
+def test_an_adjudicators_reverse_payments_did_not_take_whole_fails_naming_the_effects_amount():
+    """With the amount the adjudicator's, the reversals are still held to the
     reverse effect's own amount."""
     record, snapshot = payer_stopped_output(contested=False)
     halved = _reversal_altered(snapshot, _effect_id(1), amount=str(PRICE // 2))

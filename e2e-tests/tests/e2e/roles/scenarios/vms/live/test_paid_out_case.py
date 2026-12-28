@@ -26,9 +26,12 @@ holds and anything it buys the module reads the advertisement of the authority
 the buyer's registry recommends: one whose minimum, beside the deadline, a run
 cannot wait out within its term — a production-shaped authority's — is a
 blocked skip naming the short-filing-window requirement at the module's
-``short_filing_window`` fixture, so the observation is unproven, never made. In
-no lane: a lane-owned payments or mediation target is a blocked skip. Its
-topology requirements are ``e2e-tests/README.md``'s "Live verification".
+``short_filing_window`` fixture, so the observation is unproven, never made. So
+is a recommended rule system the authority does not hold, at its
+``rule_system`` fixture; the module needs nothing of that rule system's chain,
+which never sees the case. In no lane: a lane-owned payments or mediation
+target is a blocked skip. Its topology requirements are
+``e2e-tests/README.md``'s "Live verification".
 """
 
 from __future__ import annotations
@@ -60,6 +63,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c_LeaseRecorded,
 )
 from tests.e2e.roles.helpers.live_stages import (
+    RULE_SYSTEM_HELD,
     Live00_LabelledLiveEvidence,
     LiveBuyerStop_PayerStopCharged,
     LivePaidOut08_PartPaidOut,
@@ -87,16 +91,20 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
 #: The observation every stage of this module requires.
 OBSERVATIONS = ("a case over a paid-out part dismissed",)
 
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = RULE_SYSTEM_HELD
+
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # dispute authority's short filing window, the provenance, mock
-    # provisioning and the buyer's balance — so a topology missing one is a
-    # blocked skip naming it before the module's holds or purchase. Then the
-    # holds, taken before, and released after, every other fixture of the
-    # module; the cleanup follows them, so it runs while the holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the dispute authority's short filing window, the
+    # provenance, mock provisioning and the buyer's balance — so a topology
+    # missing one is a blocked skip naming it before the module's holds or
+    # purchase. Then the holds, taken before, and released after, every other
+    # fixture of the module; the cleanup follows them, so it runs while the
+    # holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "short_filing_window", "live_provenance",
-        "mock_provisioning", "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "short_filing_window",
+        "live_provenance", "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess",
         "release_reserved_resources", "purchase_cleanup",

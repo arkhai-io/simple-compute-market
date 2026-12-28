@@ -6,34 +6,36 @@ past the listing's hour, a period past the term, a notice not inside it), and a
 run stating no provenance is a blocked skip naming the setting, the mediation
 authority's revision among them for a scenario filing a case. The dispute
 authority's record is polled until a case is closed, failing at the bound, or,
-where only a topology's ruling policy rules it, skipping naming that
-requirement when nothing ruled it; the buyer's contested case module then leaves
-only its ruling unproven, its filing and contest standing. A storefront's
-lifecycle read naming a missing dispute credential makes the contest a blocked
-skip naming that requirement, leaving the contest and ruling unproven and the
-filing made. A dispute authority whose advertisement names no mechanical
-revisions, or which the vendored contract's schema refuses, leaves the
-revision unproven naming that requirement, never made, while any other
-failure to read it fails; one whose advertised minimum filing window, beside
-the delivery deadline, a run cannot wait out within its term leaves the case
-over a paid-out part unproven the same way. The contested evidence module
-leaves only its ruling unproven where no policy rules the payer-stopped part,
-and both its observations where the storefront holds no credential. A
-recurring option's terms at a run's period are what the lanes' are at theirs,
-and a live purchase in either domain asks for the run's term. A bare-metal
-purchase names a fresh Ed25519 SSH public key; a bare-metal live module whose
-storefront's publication preview refuses its option as undeclared rate
-servicing is a blocked skip naming the requirement; and its cleanup withdraws
-the machine it declared from publication, once provisioning has drained and
-before its pool override is removed. Every value below is a development
-fixture, never used on any network.
+where an adjudicator rules it, skipping naming that requirement when nothing
+ruled it. Each contested module then leaves only its ruling unproven; an
+adjudicator's ruling makes it, and an operator's or another adjudicator's fails
+it. A storefront's lifecycle read naming a missing dispute credential makes the
+contest a blocked skip naming that requirement, leaving the contest and ruling
+unproven and the filing made. A module that files buys only where the authority
+holds the rule system the buyer's registry recommends with what the module
+declares it needs, and otherwise is unproven naming the requirement, while any
+other failure to read the authority's description fails; a deal naming another
+rule system, or none, fails it before anything is filed. An authority whose
+advertised minimum filing window, beside the delivery deadline, a run cannot
+wait out within its term leaves the case over a paid-out part unproven the same
+way. The contested evidence module leaves both its observations unproven where
+the storefront holds no credential. A recurring option's terms at a run's
+period are what the lanes' are at theirs, and a live purchase in either domain
+asks for the run's term. A bare-metal purchase names a fresh Ed25519 SSH public
+key; a bare-metal live module whose storefront's publication preview refuses
+its option as undeclared rate servicing is a blocked skip naming the
+requirement; and its cleanup withdraws the machine it declared from
+publication, once provisioning has drained and before its pool override is
+removed. Every value below is a development fixture, never used on any network.
 """
 
 from __future__ import annotations
 
 import base64
 import dataclasses
+import inspect
 import json
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 from unittest.mock import MagicMock
@@ -44,39 +46,53 @@ from compute_provisioning_client import ComputeProvisioningError, SyncComputePro
 from market_arkhai_mediation.client import MediationError
 from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
-from market_arkhai_mediation.rule_systems import rule_system_taken
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
+from registry_client import SyncRegistryClient
 from storefront_client import StorefrontClientError
 
 from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
+from tests.e2e.roles.helpers.lane_time import LaneTime
 from tests.e2e.roles.helpers.live_stages import (
+    ADJUDICATION_REQUIREMENT,
+    ADJUDICATORS_RULING,
     BUYERS_FILING,
     CONTESTED_EVIDENCE,
+    CONTESTED_RULINGS,
     CREDENTIAL_REQUIREMENT,
     FILING_WINDOW_REQUIREMENT,
     FIRST_PROBE_LEAD_SECONDS,
     LATE_START_LATENCY_SECONDS,
+    MECHANICAL_REVISIONS,
+    MECHANICAL_RULES,
     MISSING_CREDENTIAL_REPAIR,
-    PAYER_STOPPED_POLICY_REQUIREMENT,
     PAYER_STOPPED_RULING,
-    POLICY_RULING,
     REVISION,
-    REVISION_REQUIREMENT,
-    RULING_POLICY_REQUIREMENT,
+    RULE_SYSTEM_HELD,
+    RULE_SYSTEM_REQUIREMENT,
     STOREFRONTS_CONTEST,
+    LiveContestedCase08_BuyerFiles,
     LiveContestedCase09_StorefrontContests,
-    LiveContestedCase10_PolicyRuling,
+    LiveContestedCase10_AdjudicatorRuling,
+    LiveContestedEvidence08_WatchdogStops,
     LiveContestedEvidence10_StorefrontContests,
+    LiveDispute07_FirstPeriodHeld,
+    LivePaidOut08_PartPaidOut,
     LiveRateState,
+    LiveSetupAlone08_SetupChargeAloneHeld,
+    LiveUndelivered05_NothingDeliveredAtTheStart,
+    RuleSystemNeed,
+    assert_adjudicator_ruled_running_part,
+    assert_adjudicator_ruled_stopped_part,
     dispute_window_past_the_term,
     filing_window_requirement_unmet,
     first_probe_too_late,
     late_start_offset,
     live_delivery_deadline,
     live_rate_part,
-    revision_requirement_unmet,
+    recommended_rule_system,
+    rule_system_unmet,
     storefront_credential_missing,
     until_or_other_parts,
 )
@@ -86,7 +102,11 @@ from tests.e2e.roles.helpers.live_verification import (
     live_provenance,
     live_settings,
 )
-from tests.e2e.roles.helpers.mediation import MediationTarget, describe_authority
+from tests.e2e.roles.helpers.mediation import (
+    CONTESTED_PAYER_END,
+    MediationTarget,
+    describe_authority,
+)
 from tests.e2e.roles.helpers.qualification import (
     StageResult,
     declared_stages,
@@ -113,8 +133,22 @@ from tests.e2e.roles.scenarios.vms.live import test_buyer_contested_case as cont
 from tests.e2e.roles.scenarios.vms.live import test_contested_evidence as contested_evidence
 from tests.e2e.roles.scenarios.vms.live import test_earlier_evidence as earlier_evidence
 from tests.e2e.roles.scenarios.vms.live import test_paid_out_case as paid_out_case
+from tests.e2e.roles.scenarios.vms.live import test_seller_filing as seller_filing
+from tests.e2e.roles.scenarios.vms.live import test_setup_alone_held as setup_alone_held
+from tests.e2e.roles.scenarios.vms.live import test_site_end_unheard as site_end_unheard
+from tests.e2e.roles.scenarios.vms.live import test_undelivered as undelivered
 from tests.e2e.roles.scenarios.vms.purchase_driver import VmLiveRatePurchaseDriver
-from tests.unit.payments_engine import PRICE, Engine
+from tests.unit.payments_engine import AUTHORITY, PAYEE, PAYER, PRICE, Engine
+from tests.unit.payments_engine import PERIOD_SECONDS as ENGINE_PERIOD_SECONDS
+from tests.unit.test_producer_dispute_assertions import (
+    ADJUDICATED,
+    ADJUDICATOR,
+    CASE,
+    DELIVERY_END,
+    OPERATED,
+    contested_case_output,
+    payer_stopped_output,
+)
 
 Failed = pytest.fail.Exception
 Skipped = pytest.skip.Exception
@@ -246,13 +280,13 @@ def test_a_case_the_authority_never_closes_fails_at_the_bound_naming_it() -> Non
     assert "case case-1 closed did not appear within 0:00:10" in str(raised)
 
 
-def test_a_case_no_policy_ruled_is_a_blocked_skip_naming_the_requirement() -> None:
+def test_a_contested_case_left_unruled_is_a_blocked_skip_naming_the_requirement() -> None:
     record = [_entry("filed"), _entry("appended"), _entry("ruled", "case-2")]
 
     with pytest.raises(Skipped, match=(
-            "blocked: case case-1 was not ruled within 0:00:10, and the topology applies "
-            "no ruling policy")):
-        _await(_reads(record), ruling_requirement="the topology applies no ruling policy")
+            "blocked: case case-1 was not ruled within 0:00:10, and its adjudicator "
+            "left it unruled")):
+        _await(_reads(record), ruling_requirement="its adjudicator left it unruled")
 
 
 def _raised(read, *, ruling_requirement: str | None = None) -> BaseException:
@@ -266,21 +300,21 @@ def _raised(read, *, ruling_requirement: str | None = None) -> BaseException:
     raise AssertionError("await_case_closed neither failed nor skipped")
 
 
-def test_a_case_ruled_and_still_open_at_the_bound_fails_though_a_policy_rules_it() -> None:
+def test_a_case_ruled_and_still_open_at_the_bound_fails_though_an_adjudicator_rules_it() -> None:
     raised = _raised(_reads([_entry("filed"), _entry("ruled")]),
-                     ruling_requirement="the topology applies no ruling policy")
+                     ruling_requirement="its adjudicator left it unruled")
 
     assert isinstance(raised, AssertionError)
     assert "case case-1 closed did not appear" in str(raised)
 
 
-def test_a_read_failing_before_the_bound_fails_though_a_policy_rules_the_case() -> None:
-    """Only the bound passing is the policy requirement's: a failure of the
+def test_a_read_failing_before_the_bound_fails_though_an_adjudicator_rules_it() -> None:
+    """Only the bound passing is the adjudication requirement's: a failure of the
     read itself, such as a record entry refused, fails the stage."""
     def refused() -> list[dict[str, Any]]:
         raise AssertionError("the accepted Agreement names no dispute authority")
 
-    raised = _raised(refused, ruling_requirement="the topology applies no ruling policy")
+    raised = _raised(refused, ruling_requirement="its adjudicator left it unruled")
 
     assert isinstance(raised, AssertionError)
     assert "names no dispute authority" in str(raised)
@@ -290,43 +324,90 @@ def test_a_read_failing_before_the_bound_fails_though_a_policy_rules_the_case() 
 # The buyer's contested case's observations
 # ---------------------------------------------------------------------------
 
-def _contested_outcomes(outcome_of) -> dict[str, Any]:
-    """The contested case module's observations' outcomes, each stage declared
-    in the module given the outcome and reason ``outcome_of`` names for it."""
-    results = [StageResult(cls.__name__, frozenset(stage_observations(contested_case, cls)),
+def _module_outcomes(module: Any, outcome_of) -> dict[str, Any]:
+    """The observations' outcomes of a live module, each stage it declares
+    given the outcome and reason ``outcome_of`` names for it."""
+    results = [StageResult(cls.__name__, frozenset(stage_observations(module, cls)),
                            *outcome_of(cls.__name__))
-               for cls, _ in declared_stages(contested_case)]
+               for cls, _ in declared_stages(module)]
     return {outcome.observation: outcome
-            for outcome in observation_outcomes(contested_case.OBSERVATIONS, results)}
+            for outcome in observation_outcomes(module.OBSERVATIONS, results)}
 
 
-def test_a_topology_applying_no_ruling_policy_leaves_only_the_ruling_unproven() -> None:
-    """The skip the record poll raises for a contested case no policy ruled,
+def test_a_contested_case_left_unruled_leaves_only_its_ruling_unproven() -> None:
+    """The skip the record poll raises for a contested case nothing ruled,
     as the ruling stage polls it, is the reason the module's ruling is
     unproven by, its filing and contest made."""
     skipped = _raised(_reads([_entry("filed"), _entry("appended")]),
-                      ruling_requirement=RULING_POLICY_REQUIREMENT)
+                      ruling_requirement=ADJUDICATION_REQUIREMENT)
     assert isinstance(skipped, Skipped)
     reason = str(skipped)
 
-    outcomes = _contested_outcomes(lambda stage: (
-        ("skipped", reason) if stage == "TestLiveContestedCase10_PolicyRuling" else ("passed", "")))
+    outcomes = _module_outcomes(contested_case, lambda stage: (
+        ("skipped", reason) if stage == "TestLiveContestedCase10_AdjudicatorRuling"
+        else ("passed", "")))
 
-    assert contested_case.OBSERVATIONS == (BUYERS_FILING, STOREFRONTS_CONTEST, POLICY_RULING)
+    assert contested_case.OBSERVATIONS == (BUYERS_FILING, STOREFRONTS_CONTEST, ADJUDICATORS_RULING)
     assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
-        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "made", POLICY_RULING: "unproven"}
-    assert outcomes[POLICY_RULING].reasons == (reason,)
+        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "made", ADJUDICATORS_RULING: "unproven"}
+    assert outcomes[ADJUDICATORS_RULING].reasons == (reason,)
     assert reason == (f"blocked: case case-1 was not ruled within 0:00:10, and "
-                      f"{RULING_POLICY_REQUIREMENT}")
+                      f"{ADJUDICATION_REQUIREMENT}")
+
+
+#: Each contested module with the stage that reads its ruling, that stage's
+#: comparison, the ruling's observation, and the output of a ruling by a given ruler.
+_RULING_STAGES = {
+    "contested case": (
+        contested_case, "TestLiveContestedCase10_AdjudicatorRuling",
+        assert_adjudicator_ruled_running_part, ADJUDICATORS_RULING, contested_case_output),
+    "contested evidence": (
+        contested_evidence, "TestLiveContestedEvidence12_AdjudicatorRuling",
+        assert_adjudicator_ruled_stopped_part, PAYER_STOPPED_RULING,
+        lambda ruler: payer_stopped_output(contested=True, ruler=ruler)),
+}
+
+
+@pytest.mark.parametrize("contested", _RULING_STAGES)
+@pytest.mark.parametrize(("ruler", "outcome"), [
+    pytest.param(ADJUDICATED, "made", id="the adjudicator"),
+    pytest.param(OPERATED, "failed", id="an operator"),
+    pytest.param({"basis": "adjudicator",
+                  "adjudicator": {**ADJUDICATOR, "id": "another-adjudicator"}}, "failed",
+                 id="another adjudicator"),
+])
+def test_only_the_adjudicators_ruling_makes_the_rulings_observation(
+        contested, ruler, outcome) -> None:
+    """The ruling's effects are the same whoever rules, so only who ruled
+    fails the observation; the module's others stand."""
+    module, ruling_stage, compare, observation, output = _RULING_STAGES[contested]
+    state = LiveRateState(domain_identity="vms.compute")
+    state.case_ref, state.payer_account, state.delivery_end_at = CASE, PAYER, DELIVERY_END
+    terms = RateTerms(ENGINE_PERIOD_SECONDS)
+    assert terms.period_gross == PRICE
+    record, snapshot = output(ruler)
+    ruled = "passed"
+    try:
+        compare(record, snapshot, authority=AUTHORITY, payee=PAYEE, terms=terms, deal_state=state)
+    except AssertionError as failure:
+        assert ("the ruled entry's basis" in str(failure)
+                or "the ruled entry's adjudicator" in str(failure)), failure
+        ruled = "failed"
+
+    outcomes = _module_outcomes(module, lambda stage: (
+        (ruled, "") if stage == ruling_stage else ("passed", "")))
+
+    assert {name: found.outcome for name, found in outcomes.items()} == {
+        **dict.fromkeys(module.OBSERVATIONS, "made"), observation: outcome}
 
 
 def test_a_failed_contest_fails_the_contest_and_the_ruling_and_the_filing_stands() -> None:
-    outcomes = _contested_outcomes(lambda stage: (
+    outcomes = _module_outcomes(contested_case, lambda stage: (
         ("failed", "") if stage == "TestLiveContestedCase09_StorefrontContests"
         else ("passed", "")))
 
     assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
-        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "failed", POLICY_RULING: "failed"}
+        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "failed", ADJUDICATORS_RULING: "failed"}
 
 
 def _lifecycle_read(outcome: dict[str, Any]) -> LifecycleRead:
@@ -379,25 +460,26 @@ def test_a_storefront_without_a_credential_leaves_the_contest_and_ruling_unprove
 
     # The ruling stage then skips at its prerequisite, the contest not made.
     with pytest.raises(Skipped) as unmet:
-        LiveContestedCase10_PolicyRuling().test_lc10_the_policys_ruling_matches_the_lane_twins(
+        LiveContestedCase10_AdjudicatorRuling(
+        ).test_lc10_the_adjudicators_ruling_matches_the_lane_twins(
             payments_config=None, mediation_target=None, live_settings=None, deal_driver=driver,
             deal_state=state)
     prerequisite = str(unmet.value)
     assert "_case_contested" in prerequisite, prerequisite
 
-    outcomes = _contested_outcomes(lambda stage: {
+    outcomes = _module_outcomes(contested_case, lambda stage: {
         "TestLiveContestedCase09_StorefrontContests": ("skipped", reason),
-        "TestLiveContestedCase10_PolicyRuling": ("skipped", prerequisite),
+        "TestLiveContestedCase10_AdjudicatorRuling": ("skipped", prerequisite),
     }.get(stage, ("passed", "")))
 
     assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
-        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "unproven", POLICY_RULING: "unproven"}
+        BUYERS_FILING: "made", STOREFRONTS_CONTEST: "unproven", ADJUDICATORS_RULING: "unproven"}
     assert outcomes[STOREFRONTS_CONTEST].reasons == (reason,)
-    assert outcomes[POLICY_RULING].reasons == (reason, prerequisite)
+    assert outcomes[ADJUDICATORS_RULING].reasons == (reason, prerequisite)
 
 
 # ---------------------------------------------------------------------------
-# The payee's revision's observation
+# The rule system each module that files needs
 # ---------------------------------------------------------------------------
 
 def _served(description: Any, *, status: int = 200):
@@ -420,54 +502,132 @@ def _served(description: Any, *, status: int = 200):
     return lambda: describe_authority(target, authority, transport=httpx.MockTransport(answer))
 
 
-def _advertising(rules: dict[str, Any] | None) -> dict[str, Any]:
-    """The vendored description with ``rules`` as its default rule system's
-    mechanical rules, or, given None, that rule system's chain without its
-    mechanical link."""
+#: The rule system a run's registry recommends, in every description below.
+RECOMMENDED = "live"
+_ADJUDICATOR = {"id": CONTESTED_PAYER_END, "key": "ed25519:" + "A" * 43}
+
+
+def _mechanical_link() -> dict[str, Any]:
+    """The vendored description's mechanical link, whose rules name revisions."""
+    return next(link for entry in vectors()["description"]["rule_systems"]
+                for link in entry["chain"] if link["id"] == "mechanical")
+
+
+def _describing(*chain: dict[str, Any], accepts: Sequence[str] = ("delivery_end", "effects"),
+                ) -> dict[str, Any]:
+    """The vendored description, whose default rule system rules revisions
+    mechanically, listing the recommended rule system beside it."""
     description = vectors()["description"]
-    default = next(entry for entry in description["rule_systems"]
-                   if entry["id"] == description["default_rule_system"])
-    default["chain"] = [] if rules is None else [{"id": "mechanical", "rules": rules}]
+    description["rule_systems"].append(
+        {"id": RECOMMENDED, "accepted_dispute_types": list(accepts), "chain": list(chain)})
     return description
 
 
 def _without_revisions() -> dict[str, Any]:
-    rules = dict(_mechanical_rules()["delivery_end"])
-    del rules["revisions"]
-    return _advertising({"delivery_end": rules})
+    link = _mechanical_link()
+    del link["rules"]["delivery_end"]["revisions"]
+    return link
 
 
-def _mechanical_rules() -> dict[str, Any]:
-    return dict(rule_system_taken(vectors()["description"], None).mechanical_rules or {})
+#: The filing modules with what each declares it needs.
+FILING_MODULES = {
+    seller_filing: MECHANICAL_RULES,
+    undelivered: MECHANICAL_RULES,
+    setup_alone_held: MECHANICAL_RULES,
+    earlier_evidence: MECHANICAL_REVISIONS,
+    site_end_unheard: MECHANICAL_REVISIONS,
+    contested_case: CONTESTED_RULINGS,
+    contested_evidence: CONTESTED_RULINGS,
+    paid_out_case: RULE_SYSTEM_HELD,
+}
 
 
-def test_an_authority_advertising_mechanical_revisions_meets_the_requirement() -> None:
-    """The vendored description's default rule system names the revisions it
-    rules mechanically."""
-    assert revision_requirement_unmet(_served(vectors()["description"])) is None
+def _module_name(module: Any) -> str:
+    return str(module.__name__).rsplit(".", 1)[-1]
 
 
-@pytest.mark.parametrize("description", [
-    pytest.param(_without_revisions(), id="no revisions"),
-    pytest.param(_advertising({}), id="no delivery_end"),
-    pytest.param(_advertising(None), id="no mechanical link"),
+@pytest.mark.parametrize("module", FILING_MODULES, ids=_module_name)
+def test_each_filing_module_declares_what_its_case_needs(module) -> None:
+    assert module.RULE_SYSTEM_NEED is FILING_MODULES[module]
+
+
+_NEEDS = {"held": RULE_SYSTEM_HELD, "mechanical rules": MECHANICAL_RULES,
+          "revisions": MECHANICAL_REVISIONS, "the adjudicator": CONTESTED_RULINGS}
+
+
+@pytest.mark.parametrize("need", _NEEDS.values(), ids=_NEEDS)
+def test_one_rule_system_meets_every_modules_need(need: RuleSystemNeed) -> None:
+    """The one a topology provides: the mechanical rules with revisions, then
+    the adjudicator."""
+    described = _describing(_mechanical_link(), _ADJUDICATOR)
+
+    assert rule_system_unmet(RECOMMENDED, _served(described), need) is None
+
+
+@pytest.mark.parametrize(("need", "description"), [
+    pytest.param(RULE_SYSTEM_HELD, _describing(), id="held, with an empty chain"),
+    pytest.param(MECHANICAL_RULES, _describing(_without_revisions()),
+                 id="mechanical rules, without revisions"),
+    pytest.param(CONTESTED_RULINGS, _describing(_ADJUDICATOR),
+                 id="the adjudicator, without mechanical rules"),
 ])
-def test_an_authority_ruling_no_revisions_is_the_unmet_requirement(description) -> None:
-    assert revision_requirement_unmet(_served(description)) == REVISION_REQUIREMENT
+def test_a_module_needs_nothing_more_of_the_rule_system(need, description) -> None:
+    assert rule_system_unmet(RECOMMENDED, _served(description), need) is None
+
+
+@pytest.mark.parametrize(("need", "description"), [
+    pytest.param(MECHANICAL_RULES, _describing(_ADJUDICATOR), id="no mechanical link"),
+    pytest.param(MECHANICAL_RULES, _describing({"id": "mechanical", "rules": {}}),
+                 id="mechanical rules for no delivery_end"),
+    pytest.param(MECHANICAL_RULES, _describing(_mechanical_link(), accepts=["effects"]),
+                 id="mechanical rules, delivery_end not accepted"),
+    pytest.param(MECHANICAL_REVISIONS, _describing(_ADJUDICATOR),
+                 id="revisions, no mechanical link"),
+    pytest.param(MECHANICAL_REVISIONS, _describing(_without_revisions()), id="no revisions"),
+    pytest.param(CONTESTED_RULINGS, _describing(_mechanical_link()), id="no adjudicator"),
+    pytest.param(CONTESTED_RULINGS, _describing(_ADJUDICATOR, accepts=["effects"]),
+                 id="the adjudicator, delivery_end not accepted"),
+])
+def test_a_rule_system_without_what_the_module_needs_is_the_unmet_requirement(
+        need, description) -> None:
+    """The authority's default rules revisions mechanically in every one, so
+    none is met by the default."""
+    assert rule_system_unmet(RECOMMENDED, _served(description), need) == (
+        f"{need.requirement}; it is {RECOMMENDED}")
+
+
+@pytest.mark.parametrize("need", _NEEDS.values(), ids=_NEEDS)
+def test_a_recommended_rule_system_the_authority_lacks_is_the_unmet_requirement(need) -> None:
+    """The authority's default would take the case, so the requirement names
+    both what the registry recommends and what the authority holds."""
+    description = vectors()["description"]
+
+    assert rule_system_unmet(RECOMMENDED, _served(description), need) == (
+        f"{RULE_SYSTEM_REQUIREMENT}; it names {RECOMMENDED}, and the authority holds "
+        f"{', '.join(entry['id'] for entry in description['rule_systems'])}")
+
+
+def test_a_registry_recommending_no_rule_system_is_the_unmet_requirement_unread() -> None:
+    """There is nothing to look for in the description, so it is not read."""
+    describe = MagicMock()
+
+    assert rule_system_unmet(None, describe, RULE_SYSTEM_HELD) == (
+        f"{RULE_SYSTEM_REQUIREMENT}; it names none")
+    describe.assert_not_called()
 
 
 def test_a_description_the_vendored_contract_refuses_is_the_unmet_requirement() -> None:
     """A description in a shape the vendored schema refuses — the single-string
     advertisement of an authority ruling one mechanical claim per Agreement —
     names the requirement and the schema's refusal."""
-    refused = _advertising(
-        {"delivery_end": "payee_endorsed_delivery_end_once_per_agreement"})
+    refused = _describing({"id": "mechanical", "rules": {
+        "delivery_end": "payee_endorsed_delivery_end_once_per_agreement"}})
 
-    unmet = revision_requirement_unmet(_served(refused))
+    unmet = rule_system_unmet(RECOMMENDED, _served(refused), MECHANICAL_REVISIONS)
 
     assert unmet is not None
-    assert unmet.startswith(f"{REVISION_REQUIREMENT}; the vendored contract refuses its "
-                            "description: "), unmet
+    assert unmet.startswith(f"{MECHANICAL_REVISIONS.requirement}; the vendored contract refuses "
+                            "its description: "), unmet
     assert "payee_endorsed_delivery_end_once_per_agreement" in unmet, unmet
 
 
@@ -482,37 +642,223 @@ def test_a_description_the_vendored_contract_refuses_is_the_unmet_requirement() 
     pytest.param(vectors()["description"], 503, id="an error status"),
 ])
 def test_any_other_failure_of_the_read_is_raised_rather_than_unproven(description, status) -> None:
-    """Only the advertisement is the topology's requirement: a description
-    naming another authority than the pinned one or a default rule system it does
-    not list, a body that is no JSON, or an error answer is the authority's, and fails the stage."""
+    """Only what the authority holds is the topology's requirement: a
+    description naming another authority than the pinned one or a default rule
+    system it does not list, a body that is no JSON, or an error answer is the
+    authority's, and fails the stage."""
     with pytest.raises(MediationError):
-        revision_requirement_unmet(_served(description, status=status))
+        rule_system_unmet(RECOMMENDED, _served(description, status=status), RULE_SYSTEM_HELD)
 
 
-def _revision_outcomes(outcome_of) -> dict[str, Any]:
-    results = [StageResult(cls.__name__, frozenset(stage_observations(earlier_evidence, cls)),
-                           *outcome_of(cls.__name__))
-               for cls, _ in declared_stages(earlier_evidence)]
-    return {outcome.observation: outcome
-            for outcome in observation_outcomes(earlier_evidence.OBSERVATIONS, results)}
+def _recommending(*entries: dict[str, Any]) -> MagicMock:
+    """The buyer's registry, its descriptor recommending ``entries``."""
+    registry = MagicMock(spec=SyncRegistryClient)
+    registry.get_registry_descriptor.return_value = MagicMock(
+        spec=["recommended_dispute_authorities"], recommended_dispute_authorities=list(entries))
+    return registry
 
 
-def test_an_authority_ruling_no_revisions_leaves_the_revision_unproven() -> None:
-    """The module's ``mechanical_revisions`` fixture skips before its holds,
-    so every stage of the module is skipped at setup naming the requirement:
-    the revision is unproven by it, never made."""
-    reason = f"blocked: {revision_requirement_unmet(_served(_without_revisions()))}"
+def _run_target() -> tuple[MediationTarget, dict[str, Any]]:
+    """The run's target, and its authority as a registry recommends it."""
+    peer = MediationContractFake()
+    return MediationTarget(
+        service_url=peer.authority["origin"], account=peer.authority["account"],
+        record_key=peer.authority["record_key"], api_key_env="MEDIATION_BUYER_API_KEY",
+        lane_owned=False, buyer_api_key="fixture-payer"), dict(peer.authority)
 
-    outcomes = _revision_outcomes(lambda stage: ("skipped", reason))
 
-    assert earlier_evidence.OBSERVATIONS == (REVISION,)
-    assert outcomes[REVISION].outcome == "unproven"
-    assert set(outcomes[REVISION].reasons) == {f"blocked: {REVISION_REQUIREMENT}"}
+def test_a_module_takes_the_rule_system_its_buyers_registry_recommends() -> None:
+    """The description read is the recommended authority's own."""
+    target, authority = _run_target()
+    described: list[tuple[MediationTarget, DisputeAuthority]] = []
 
+    def describe(target: MediationTarget, asked: DisputeAuthority) -> dict[str, Any]:
+        described.append((target, asked))
+        return _describing(_mechanical_link(), _ADJUDICATOR)
+
+    taken = recommended_rule_system(
+        target, _recommending({**authority, "rule_system": RECOMMENDED}), CONTESTED_RULINGS,
+        describe=describe)
+
+    assert taken == RECOMMENDED
+    assert described == [(target, DisputeAuthority.model_validate(authority))]
+
+
+@pytest.mark.parametrize(("recommends", "reason"), [
+    pytest.param(lambda authority: [], "blocked: the buyer's registry recommends no dispute "
+                 "authority with the run's target's identity", id="no authority"),
+    pytest.param(lambda authority: [authority],
+                 f"blocked: {RULE_SYSTEM_REQUIREMENT}; it names none", id="no rule system"),
+    pytest.param(lambda authority: [{**authority, "rule_system": RECOMMENDED}],
+                 f"blocked: {CONTESTED_RULINGS.requirement}; it is {RECOMMENDED}",
+                 id="one without the adjudicator"),
+])
+def test_a_module_whose_need_is_unmet_is_a_blocked_skip_naming_it(recommends, reason) -> None:
+    target, authority = _run_target()
+
+    with pytest.raises(Skipped) as skipped:
+        recommended_rule_system(
+            target, _recommending(*recommends(authority)), CONTESTED_RULINGS,
+            describe=lambda target, asked: _describing(_mechanical_link()))
+
+    assert str(skipped.value).startswith(reason), skipped.value
+
+
+@pytest.mark.parametrize("module", FILING_MODULES, ids=_module_name)
+def test_an_unmet_rule_system_leaves_every_observation_of_a_module_unproven(module) -> None:
+    """With every stage skipped at setup by the requirement's reason, as the
+    module's ``rule_system`` fixture skips them, nothing is made or failed."""
+    unmet = rule_system_unmet(RECOMMENDED, _served(vectors()["description"]),
+                              module.RULE_SYSTEM_NEED)
+    reason = f"blocked: {unmet}"
+
+    outcomes = _module_outcomes(module, lambda stage: ("skipped", reason))
+
+    assert {(outcome.outcome, frozenset(outcome.reasons)) for outcome in outcomes.values()} == {
+        ("unproven", frozenset({reason}))}
+
+
+# ---------------------------------------------------------------------------
+# The rule system the bought deal names
+# ---------------------------------------------------------------------------
+
+class _Reached(Exception):
+    """A stage went past its check of the Agreement, to its first use of a
+    collaborator."""
+
+
+class _Collaborator:
+    """Any collaborator of a stage: its first use ends the stage."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise _Reached(name)
+
+
+class _BoughtDeal:
+    """A deal's state on which every earlier stage has passed: each field a
+    stage requires is set, and its Agreement is the one given."""
+
+    def __init__(self, agreement: dict[str, Any]) -> None:
+        self.agreement = agreement
+        self.agreement_start = _Collaborator()
+
+    def __getattr__(self, name: str) -> bool:
+        return True
+
+
+#: Each stage that holds the bought deal to the recommended rule system, with
+#: its test and the modules declaring it.
+CHECKING_STAGES = {
+    LiveDispute07_FirstPeriodHeld: (
+        "test_ld07_the_payments_authority_holds_the_first_periods_earnings",
+        {seller_filing, earlier_evidence, site_end_unheard, contested_case}),
+    LiveContestedEvidence08_WatchdogStops: (
+        "test_lce08_the_watchdog_observes_lost_access_and_stops_the_part", {contested_evidence}),
+    LiveUndelivered05_NothingDeliveredAtTheStart: (
+        "test_lu05_the_create_gate_holds_delivery_back_at_the_start", {undelivered}),
+    LiveSetupAlone08_SetupChargeAloneHeld: (
+        "test_la08_a_minute_into_the_first_period_only_the_setup_charge_is_held",
+        {setup_alone_held}),
+    LivePaidOut08_PartPaidOut: (
+        "test_lpo08_the_stopped_part_pays_out_at_its_release", {paid_out_case}),
+}
+
+
+def test_every_filing_module_checks_its_deals_rule_system_before_it_files() -> None:
+    """Each module declares its one checking stage ahead of every stage that
+    files, contests or reads a ruling."""
+    for module in FILING_MODULES:
+        stages = [cls for cls, _ in declared_stages(module)]
+        (checks,) = [index for index, cls in enumerate(stages)
+                     if set(cls.__mro__) & CHECKING_STAGES.keys()]
+        files = [index for index, cls in enumerate(stages)
+                 if any(word in cls.__name__ for word in ("File", "Surrenders", "Contests", "Rul"))]
+        assert files and checks < min(files), module.__name__
+        (stage,) = set(stages[checks].__mro__) & CHECKING_STAGES.keys()
+        assert module in CHECKING_STAGES[stage][1], module.__name__
+
+
+def _check(stage: type, *, named: str | None, account: str | None = None) -> BaseException:
+    """What ``stage`` raises on a deal whose Agreement names ``named`` as its
+    rule system and pins the run's dispute authority, or, given ``account``, the
+    run's target being another."""
+    peer = MediationContractFake()
+    agreement = json.loads(json.dumps(peer.data["filing"]["request"]["agreement"]))
+    adjudication = agreement["settlement"]["lifecycle"]["adjudication"]
+    adjudication.pop("rule_system", None)
+    if named is not None:
+        adjudication["rule_system"] = named
+    target, _ = _run_target()
+    if account is not None:
+        target = dataclasses.replace(target, account=account)
+    test = getattr(stage(), CHECKING_STAGES[stage][0])
+    arguments: dict[str, Any] = {name: _Collaborator()
+                                 for name in inspect.signature(test).parameters}
+    arguments |= {"mediation_target": target, "rule_system": RECOMMENDED,
+                  "deal_state": _BoughtDeal(agreement)}
+    try:
+        test(**arguments)
+    except (AssertionError, Skipped, _Reached) as raised:
+        return raised
+    raise AssertionError(f"{stage.__name__} ended without using a collaborator")
+
+
+@pytest.mark.parametrize("stage", CHECKING_STAGES)
+def test_a_deal_naming_the_recommended_rule_system_goes_on(stage) -> None:
+    assert isinstance(_check(stage, named=RECOMMENDED), _Reached)
+
+
+@pytest.mark.parametrize("stage", CHECKING_STAGES)
+@pytest.mark.parametrize("named", ["mechanical-only", None], ids=["another", "none"])
+def test_a_deal_naming_another_rule_system_or_none_fails_before_anything_else(
+        stage, named) -> None:
+    """The failure is the check's own, before the stage uses any collaborator,
+    so the module's observations fail rather than stay unproven."""
+    raised = _check(stage, named=named)
+
+    assert isinstance(raised, AssertionError)
+    assert str(raised).startswith(
+        f"the Agreement names the rule system {named}, not {RECOMMENDED}, which the buyer's "
+        "registry recommends"), raised
+
+
+@pytest.mark.parametrize("stage", CHECKING_STAGES)
+def test_a_deal_pinning_another_authority_stays_a_blocked_skip(stage) -> None:
+    raised = _check(stage, named=None, account="44444444-4444-4444-8444-444444444444")
+
+    assert isinstance(raised, Skipped)
+    assert str(raised).startswith("blocked: the Agreement pins the dispute authority "), raised
+
+
+def test_the_buyers_contested_claim_waits_for_the_first_periods_end() -> None:
+    """The runner's clock stamps the claim, so the stage reaches the period's
+    end on it before it files anything: an end claimed inside the first period
+    leaves its adjudicator nothing to reverse."""
+    lane_time = MagicMock(spec=LaneTime)
+    lane_time.reach.side_effect = _Reached
+    settings = live_settings(setting=_reader())
+    state = LiveRateState(domain_identity="vms.compute")
+    state._first_period_held, state.first_period_end = True, DELIVERY_END
+    state.negotiation_id, state.settlement_id, state.agreement = "negotiation-1", "tx-1", {"a": 1}
+
+    with pytest.raises(_Reached):
+        LiveContestedCase08_BuyerFiles().test_lc08_the_buyers_filing_is_accepted_and_the_part_held(
+            mediation_target=_Collaborator(), lane_time=lane_time, live_settings=settings,
+            buyer_evidence=_Collaborator(), deal_state=state)
+
+    lane_time.reach.assert_called_once_with(
+        DELIVERY_END, fixed_by_agreement=False, recorded_by_authority=True,
+        bound=settings.poll_bound)
+    assert state.delivery_end_at is None and state.case_ref is None
+
+
+# ---------------------------------------------------------------------------
+# The payee's revision's observation
+# ---------------------------------------------------------------------------
 
 def test_the_revision_is_made_only_when_every_stage_passed() -> None:
-    made = _revision_outcomes(lambda stage: ("passed", ""))
-    failed = _revision_outcomes(lambda stage: (
+    made = _module_outcomes(earlier_evidence, lambda stage: ("passed", ""))
+    failed = _module_outcomes(earlier_evidence, lambda stage: (
         ("failed", "") if stage == "TestLiveRevision12_RevisionRulingRead" else ("passed", "")))
 
     assert (made[REVISION].outcome, failed[REVISION].outcome) == ("made", "failed")
@@ -605,14 +951,6 @@ def test_a_first_probe_inside_the_lead_fails_naming_the_poll_bound() -> None:
         f"reach it within {120 - FIRST_PROBE_LEAD_SECONDS} seconds of the Agreement's start")
 
 
-def _module_outcomes(module: Any, outcome_of) -> dict[str, Any]:
-    results = [StageResult(cls.__name__, frozenset(stage_observations(module, cls)),
-                           *outcome_of(cls.__name__))
-               for cls, _ in declared_stages(module)]
-    return {outcome.observation: outcome
-            for outcome in observation_outcomes(module.OBSERVATIONS, results)}
-
-
 def test_a_production_shaped_window_leaves_the_paid_out_case_unproven() -> None:
     """Every stage skipped at setup with the requirement's reason, as the
     module's ``short_filing_window`` fixture skips them before its holds,
@@ -630,16 +968,16 @@ def test_a_production_shaped_window_leaves_the_paid_out_case_unproven() -> None:
 # The contested evidence module's observations
 # ---------------------------------------------------------------------------
 
-def test_no_policy_ruling_the_payer_stopped_part_leaves_only_its_ruling_unproven() -> None:
-    """The record poll's skip for a case no policy ruled, as the ruling stage
+def test_a_payer_stopped_part_left_unruled_leaves_only_its_ruling_unproven() -> None:
+    """The record poll's skip for a case nothing ruled, as the ruling stage
     polls it, leaves the ruling unproven by it and the evidence made."""
     skipped = _raised(_reads([_entry("filed"), _entry("appended")]),
-                      ruling_requirement=PAYER_STOPPED_POLICY_REQUIREMENT)
+                      ruling_requirement=ADJUDICATION_REQUIREMENT)
     assert isinstance(skipped, Skipped)
     reason = str(skipped)
 
     outcomes = _module_outcomes(contested_evidence, lambda stage: (
-        ("skipped", reason) if stage == "TestLiveContestedEvidence12_PolicyRuling"
+        ("skipped", reason) if stage == "TestLiveContestedEvidence12_AdjudicatorRuling"
         else ("passed", "")))
 
     assert contested_evidence.OBSERVATIONS == (CONTESTED_EVIDENCE, PAYER_STOPPED_RULING)
@@ -648,7 +986,7 @@ def test_no_policy_ruling_the_payer_stopped_part_leaves_only_its_ruling_unproven
     assert outcomes[PAYER_STOPPED_RULING].reasons == (reason,)
 
 
-def test_a_failed_evidence_record_leaves_the_policys_ruling_to_its_own_stage() -> None:
+def test_a_failed_evidence_record_leaves_the_adjudicators_ruling_to_its_own_stage() -> None:
     outcomes = _module_outcomes(contested_evidence, lambda stage: (
         ("failed", "") if stage == "TestLiveContestedEvidence11_BothClassesRecorded"
         else ("passed", "")))
@@ -678,7 +1016,7 @@ def test_a_storefront_without_a_credential_leaves_both_contested_observations_un
         ("skipped", reason) if stage in (
             "TestLiveContestedEvidence10_StorefrontContests",
             "TestLiveContestedEvidence11_BothClassesRecorded",
-            "TestLiveContestedEvidence12_PolicyRuling") else ("passed", "")))
+            "TestLiveContestedEvidence12_AdjudicatorRuling") else ("passed", "")))
 
     assert {name: outcome.outcome for name, outcome in outcomes.items()} == {
         CONTESTED_EVIDENCE: "unproven", PAYER_STOPPED_RULING: "unproven"}
@@ -694,7 +1032,7 @@ def test_a_live_modules_state_carries_a_rate_dispute_rows_fields() -> None:
 
 
 def test_a_failed_shared_stage_fails_every_observation() -> None:
-    outcomes = _contested_outcomes(lambda stage: (
+    outcomes = _module_outcomes(contested_case, lambda stage: (
         ("failed", "") if stage == "TestRecurring04_MandateApproved" else ("passed", "")))
 
     assert {outcome.outcome for outcome in outcomes.values()} == {"failed"}

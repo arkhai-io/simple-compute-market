@@ -9,13 +9,16 @@ stays at its gate past the delivery deadline, so the site never activates the
 deal and no rate part starts. Once the deadline has passed, one servicing step
 records the seller's non-delivery and files ``delivery_end`` as the payee with
 ``delivered: false`` for the Agreement's start. The authority's mechanical
-ruling is polled until the case is closed and held to the lane twin's
-assertion (``producer_assertions.assert_non_delivery_ruled``): the setup charge
-returned whole, the rate part stopped returning everything it reserved, and the
-payer returned everything it paid. No stage runs after it. Every stage
-requires the module's one observation, whose outcome the module logs at its
-end. In no lane: a lane-owned payments or mediation target is a blocked skip.
-Its topology requirements are ``e2e-tests/README.md``'s "Live verification".
+ruling is polled until the case is closed and held to the lane twin's assertion
+(``producer_assertions.assert_non_delivery_ruled``): the setup charge returned
+whole, the rate part stopped returning everything it reserved, and the payer
+returned everything it paid. No stage runs after it. Every stage requires the
+module's one observation, whose outcome the module logs at its end. A
+recommended rule system that rules no payee's ``delivery_end`` mechanically is
+a blocked skip at the module's ``rule_system`` fixture, before anything is
+bought, and leaves it unproven. In no lane: a lane-owned payments or mediation
+target is a blocked skip. Its topology requirements are
+``e2e-tests/README.md``'s "Live verification".
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c2_ArmTeardownGate,
 )
 from tests.e2e.roles.helpers.live_stages import (
+    MECHANICAL_RULES,
     Live00_LabelledLiveEvidence,
     LiveUndelivered05_NothingDeliveredAtTheStart,
     LiveUndelivered08_StorefrontFilesUndelivered,
@@ -61,16 +65,19 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import VmRateListingCre
 #: The observation every stage of this module requires.
 OBSERVATIONS = ("a never-delivered deal's setup charge returned",)
 
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = MECHANICAL_RULES
+
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # provenance, mock provisioning and the buyer's balance — so a topology
-    # missing one is a blocked skip naming it before the module's holds or
-    # purchase. Then the holds, taken before, and released after, every other
-    # fixture of the module; the cleanup follows them, so it runs while the
-    # holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the provenance, mock provisioning and the buyer's
+    # balance — so a topology missing one is a blocked skip naming it before
+    # the module's holds or purchase. Then the holds, taken before, and
+    # released after, every other fixture of the module; the cleanup follows
+    # them, so it runs while the holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
-        "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "live_provenance",
+        "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess",
         "release_reserved_resources", "purchase_cleanup",

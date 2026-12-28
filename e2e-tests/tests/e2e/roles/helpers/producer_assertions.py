@@ -709,9 +709,9 @@ def assert_contested_case_ruled(
     ``returned``, nothing reserved; the case's extension lifted; the ruling's
     delivery end ``ruled_end`` and the reverse effect's amount
     ``reverse_amount`` where the caller's own ruling fixed them, and each
-    ignored where a policy it does not see chose it. By relation: the extension
-    the filing reports is the one the authority opened and lifted at payments;
-    the ruled entry's effects are the closed entry's; the stop stated at the
+    ignored where an adjudicator chose it. By relation: the extension the
+    filing reports is the one the authority opened and lifted at payments; the
+    ruled entry's effects are the closed entry's; the stop stated at the
     delivery end and effective then, or at its receipt once that passed; the
     stop's reversals summing to the periods earned after the ruling's delivery
     end up to the stop at ``period_price``, none when there were none; the
@@ -1063,14 +1063,14 @@ def assert_payer_stopped_case_ruled(
     stopping event's account the payer's, nothing reserved; no stop of the
     authority's recorded at payments; the case's extension lifted; the ruling's
     delivery end ``ruled_end``. ``ruled_end`` and ``reverse_amount`` are
-    compared where the caller's own ruling fixed them, and each ignored where a
-    policy the caller does not see chose it: the reverse effect is then exact
-    on its other fields. By relation: the extension the filing reports is the
-    one the authority opened and lifted at payments; the ruled entry's effects
-    are the closed entry's; the authority's reversals attributed to the reverse
-    effect summing to its amount; no other reversal; the refund the rest of
-    what was paid. Each reversal is the effect's whose id its payload names.
-    Everything else is ignored (module docstring).
+    compared where the caller's own ruling fixed them, and each ignored where
+    an adjudicator chose it: the reverse effect is then exact on its other
+    fields. By relation: the extension the filing reports is the one the
+    authority opened and lifted at payments; the ruled entry's effects are the
+    closed entry's; the authority's reversals attributed to the reverse effect
+    summing to its amount; no other reversal; the refund the rest of what was
+    paid. Each reversal is the effect's whose id its payload names. Everything
+    else is ignored (module docstring).
     """
     ruling, effects = _ruling_checks(record, case_ref=case_ref, basis=basis,
                                      adjudicator=adjudicator,
@@ -1094,7 +1094,7 @@ def assert_payer_stopped_case_ruled(
     case = f"case {case_ref}"
     if reverse_amount is None:
         reverse_check = Check(
-            f"{case}: the reverse effect, its amount the policy's",
+            f"{case}: the reverse effect, its amount the adjudicator's",
             ({key: value for key, value in reverse.items() if key != "amount"}
              if isinstance(reverse, Mapping) else reverse),
             {"kind": "reverse", "part": part})

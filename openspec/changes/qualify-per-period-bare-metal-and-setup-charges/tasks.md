@@ -1750,7 +1750,7 @@ verified live against a prepared topology" (`test-compatibility`, modified). Tou
 `pyproject.toml`'s marker descriptions and `README.md`, "Live verification". Rests on 8a, 8b
 and 8h.
 
-- [ ] 8i.1 Before its holds and anything it buys, have each module that files read the rule
+- [x] 8i.1 Before its holds and anything it buys, have each module that files read the rule
   system the buyer's registry recommends for the run's authority and the authority's
   description, and skip as blocked, naming what is missing, unless the authority holds that
   rule system with what D23's table gives the module: `test_seller_filing.py`,
@@ -1761,16 +1761,39 @@ and 8h.
   filing window (D23). A registry recommending no rule system is such a requirement unmet.
   It replaces 8a.4's reading of the default. Verify, unit: `test_live_verification.py`, each
   requirement met, unmet, and the recommendation naming a rule system the authority lacks.
-- [ ] 8i.2 Once the deal is bought, have each of those modules assert, beside its authority
+  Done. Each module declares its need as `RULE_SYSTEM_NEED`, and one fixture, `rule_system`,
+  reads the recommendation and the description; it replaces 8a.4's fixture and requirement. A
+  need also asks that the rule system accept `delivery_end`, since a claim of a type it does not
+  accept goes to the authority's default. Unit: over descriptions served to the kit's client, each
+  need met and unmet, none recommended, a name the authority lacks, a description the vendored
+  schema refuses, and any other failure of the read raised; the registry's recommendation read
+  and the skip; each module's declaration held to D23's table; and, in
+  `test_scenario_cleanup_order.py`, the fixture ahead of every hold. The fixture's own reads of
+  a registry and an authority run only on a live topology.
+- [x] 8i.2 Once the deal is bought, have each of those modules assert, beside its authority
   check, that the Agreement names that rule system; a deal naming another or none fails the
   observations that rest on it rather than leaving them unproven (D23). Verify, unit: the
   same file, each case.
-- [ ] 8i.3 Have the two contested modules' ruling stages expect basis `adjudicator` and
+  Done. The check stands in the first live stage each module runs after its purchase's shared
+  stages, but for two: the contested evidence's follows its two watchdog stages, and the paid-out
+  case's the buyer's own stop, neither of which files. Unit: each of the five checking stages,
+  called on a deal naming another rule system or none, fails before it uses any collaborator,
+  and goes on where the deal names the recommended one; and every module declares one ahead of each stage that files, contests or rules.
+- [x] 8i.3 Have the two contested modules' ruling stages expect basis `adjudicator` and
   `contested-payer-end`, name what they wait for as the adjudicator's ruling in their stages,
   logged observations and unproven reasons, and file through 8h.3's stages (D6, D21). A case
   ruled with another basis, or by another adjudicator, fails. Verify, unit: the same file,
   the outcomes with no ruling, an adjudicator's and an operator's.
-- [ ] 8i.4 Rewrite the requirements in `README.md`, "Live verification", per compute domain:
+  Done. Each ruling stage's comparison is a function of its own, so a unit test gives it a
+  ruling by the adjudicator, by an operator and by another adjudicator, the record's entries
+  written by hand and the payments snapshot the payments kit's engine's: made, failed, failed, the module's other observations standing. The two
+  observations are logged as "the adjudicator's ruling" and "the adjudicator's ruling on a
+  payer-stopped part".
+  Outside the plan: the contested case's buyer files only once the first period has ended on the
+  runner's clock too, which stamps its claim. A clock trailing the authority's could have claimed
+  an end inside that period, whose stop would leave nothing to reverse, and the adjudicator
+  declines such a case. Unit: the stage reaches the period's end before it claims or files.
+- [x] 8i.4 Rewrite the requirements in `README.md`, "Live verification", per compute domain:
   the rule system the registry recommends and the authority holds, its chain and accepted
   dispute types, the two rulings of `contested-payer-end` in D6's order and that it exists
   only in the authority's test and mock modes, and the attached snapshot; retire the ruling
@@ -1779,12 +1802,39 @@ and 8h.
   CHANGE=qualify-per-period-bare-metal-and-setup-charges`, and `git grep` finding
   `automatic_rulings` only in archived changes, `docs/attachments/`, this change's own
   documents and `openspec/specs/deal-lifecycle/architecture.md`, which 11.9 rewrites.
-- [ ] 8i.5 Verify the section: `make test-e2e-unit` (unit), each live module collected and
+  Done. `make check-doc-citations` passes. `git grep` finds `automatic_rulings` in one place more,
+  `kit/arkhai-mediation/tests/unit/test_advertisement.py`, whose case is that a description
+  carrying the retired member is refused, and which stays. The bare-metal modules file nothing,
+  and their requirements say they need no rule system.
+- [x] 8i.5 Verify the section: `make test-e2e-unit` (unit), each live module collected and
   skipping as blocked where the run names no live target, and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: none in a lane; `e2e_vm_live_dispute` and `e2e_vm_live_rate_servicing` are the
   coordinator's (section 9), and their lane twins `e2e_vm_rate_dispute` and
   `e2e_vm_rate_servicing` run the shared stages.
+  Done. `make test-e2e-unit`: 1991 passed, 1 skipped, then 8 passed. The three hooks of the
+  pre-commit run each passed, exit 0. With no profile the two markers collect 401 tests and every
+  one skips naming the missing setting, `PROVISIONING.API_URL not configured`, the plain skip of
+  the VM lane's host registration that 3.1 records, so no new prerequisite ran.
+  `test-before` at 8h's commit: `test_live_verification.py` fails as it is collected, importing
+  names only this section adds, which shows less than a failing case would;
+  `test_scenario_cleanup_order.py` fails its order check for the eight filing modules, and
+  `test_mediation_helper.py` its four new or changed cases.
+  End-to-end confirmed as planned: nothing of this section runs in a lane, and no run has yet
+  shown these modules against a live authority.
+  The fresh-context check found no functional defect. Taken: the prerequisite comments of all
+  eight modules, two naming a check that no longer exists; a test of who rules that accepted an
+  unrelated failure; tests of the recommendation's read and skip and of the contested case's wait;
+  the paid-out case's reason where the description is refused; the README's row for that wait; and
+  four overstated notes. Declined: naming the filing stages in the order test otherwise than by the
+  words of their class names, since a stage's name is what the modules declare it by. It was not
+  run again after these fixes, which were small.
+  Handoff to 8j: the two observations' names, above. To section 9: the two contested modules need
+  the authority in its test or mock mode, where the adjudicator exists. To 11.9:
+  `docs/development/TESTING.md`, "Live verification", still says a topology's ruling policy rules
+  the contested case and that an authority advertises mechanical revisions, and lists a ruling
+  policy among a module's requirements; the permanent requirement "Each live verification scenario
+  states its topology requirements" still speaks of a ruling policy, which no module here needs.
 
 ## 8j. The minimum commits recorded
 

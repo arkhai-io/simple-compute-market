@@ -386,6 +386,13 @@ def test_the_rule_system_a_deals_case_takes_is_the_agreements_or_the_default(nam
         adjudicator if taken == "with-adjudicator" else None)
 
 
+@pytest.mark.parametrize("named", ["with-adjudicator", None])
+def test_the_rule_system_an_agreement_names_is_read_as_it_names_it(named) -> None:
+    agreement = _naming(MediationContractFake().data["filing"]["request"]["agreement"], named)
+
+    assert mediation.named_rule_system(agreement) == named
+
+
 def _read(peer: MediationContractFake, *, page_size: int) -> list[dict[str, Any]]:
     request = peer.data["filing"]["request"]
     return mediation.read_record(
@@ -585,18 +592,23 @@ def test_the_pinned_authority_s_description_is_read_as_the_buyer_at_its_root() -
 
 
 
-def test_the_registry_s_recommendation_of_the_run_s_authority_is_found_whole() -> None:
+@pytest.mark.parametrize("rule_system", ["with-adjudicator", None], ids=["named", "none named"])
+def test_the_registry_s_recommendation_of_the_run_s_authority_is_found_whole(rule_system) -> None:
     """The recommendation naming the target's identity, among others, gives
-    the authority with its parameters, as an Agreement pins it."""
+    the authority with its parameters, as an Agreement pins it, and the rule
+    system the recommendation names, if any."""
     peer = MediationContractFake()
     other = {**peer.authority, "account": "00000000-0000-4000-8000-0000000000d9"}
     ours = {**peer.authority, "params": {"queue": "fixture"},
             "advertisement": {"mechanisms": ["arkhai.payments.v1"]}}
+    if rule_system is not None:
+        ours["rule_system"] = rule_system
 
     found = mediation.recommended_authority(_peer_target(peer), [other, ours])
 
-    assert found == DisputeAuthority.model_validate(
-        {**peer.authority, "params": {"queue": "fixture"}})
+    assert found == mediation.RecommendedAuthority(
+        DisputeAuthority.model_validate({**peer.authority, "params": {"queue": "fixture"}}),
+        rule_system)
 
 
 def test_recommendations_naming_another_authority_find_none() -> None:

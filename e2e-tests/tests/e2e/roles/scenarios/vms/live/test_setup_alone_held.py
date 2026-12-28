@@ -1,8 +1,8 @@
 """Live verification: a seller's filing on the setup-priced option, the setup charge alone held.
 
-Extends ``e2e_vm_rate_dispute``'s row of the setup charge alone held in the live
-verification form, against the run's external payments target in test mode and
-a hosted dispute authority, on wall time, with mock provisioning. The run's
+Extends ``e2e_vm_rate_dispute``'s row of the setup charge alone held in the
+live verification form, against the run's external payments target in test mode
+and a hosted dispute authority, on wall time, with mock provisioning. The run's
 buyer buys the topology's setup-priced recurring on-demand option through
 ``market buy``, whose mandate holds the setup charge as a once part before the
 rate part, and the deal is delivered, through the recurring purchase's shared
@@ -10,13 +10,16 @@ stages. A minute into the first period, before the rate part has earned a
 period, only the setup charge is held; the storefront's administrator ends the
 delivery as a failure, and the storefront files ``delivery_end`` as the payee.
 The authority's mechanical ruling is polled until the case is closed and held
-to the lane twin's assertion (``producer_assertions.assert_payee_filing_ruled``):
-its stop returns the period it falls in, so the rate part earns nothing, and the
-Agreement's penalty, capped at what the parts hold, takes the setup charge
-alone. No stage runs after it. Every stage requires the module's one
-observation, whose outcome the module logs at its end. In no lane: a lane-owned
-payments or mediation target is a blocked skip. Its topology requirements are
-``e2e-tests/README.md``'s "Live verification".
+to the lane twin's assertion
+(``producer_assertions.assert_payee_filing_ruled``): its stop returns the
+period it falls in, so the rate part earns nothing, and the Agreement's
+penalty, capped at what the parts hold, takes the setup charge alone. No stage
+runs after it. Every stage requires the module's one observation, whose outcome
+the module logs at its end. A recommended rule system that rules no payee's
+``delivery_end`` mechanically is a blocked skip at the module's ``rule_system``
+fixture, before anything is bought, and leaves it unproven. In no lane: a
+lane-owned payments or mediation target is a blocked skip. Its topology
+requirements are ``e2e-tests/README.md``'s "Live verification".
 """
 from __future__ import annotations
 
@@ -47,6 +50,7 @@ from tests.e2e.roles.helpers.compute_deal_stages import (
     Stage09c_LeaseRecorded,
 )
 from tests.e2e.roles.helpers.live_stages import (
+    MECHANICAL_RULES,
     Live00_LabelledLiveEvidence,
     LiveSellerFiling09_StorefrontFilesAsPayee,
     LiveSetupAlone08_SetupChargeAloneHeld,
@@ -75,16 +79,19 @@ from tests.e2e.roles.scenarios.vms.rate_servicing.stages import (
 #: The observation every stage of this module requires.
 OBSERVATIONS = ("the setup charge alone held",)
 
+#: What the module needs of the rule system its deal names.
+RULE_SYSTEM_NEED = MECHANICAL_RULES
+
 pytestmark = [
-    # The prerequisites first — the payments and mediation targets, the
-    # provenance, mock provisioning and the buyer's balance — so a topology
-    # missing one is a blocked skip naming it before the module's holds or
-    # purchase. Then the holds, taken before, and released after, every other
-    # fixture of the module; the cleanup follows them, so it runs while the
-    # holds stand.
+    # The prerequisites first — the payments and mediation targets, the rule
+    # system the deal names, the provenance, mock provisioning and the buyer's
+    # balance — so a topology missing one is a blocked skip naming it before
+    # the module's holds or purchase. Then the holds, taken before, and
+    # released after, every other fixture of the module; the cleanup follows
+    # them, so it runs while the holds stand.
     pytest.mark.usefixtures(
-        "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
-        "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "live_provenance",
+        "mock_provisioning", "funded_buyer",
         "storefront_loops_held", "fulfillment_convergence_held", "lease_watchdog_held",
         "ensure_storefront_resumed", "reap_buyer_settle_subprocess",
         "release_reserved_resources", "purchase_cleanup",

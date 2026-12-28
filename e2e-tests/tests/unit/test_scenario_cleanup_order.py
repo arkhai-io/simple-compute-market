@@ -59,17 +59,18 @@ QUALIFICATION_GATES = {
     ),
 }
 
-#: The live verification modules of each compute domain, and the
-#: prerequisites each checks before any hold: the payments target, for a module
-#: filing a case the mediation target, for a revision the authority's
-#: mechanical revisions, for the paid-out case its short filing window, the
-#: provenance, mock provisioning and the payer its deal pays from.
+#: The live verification modules of each compute domain, and the prerequisites
+#: each checks before any hold: the payments target, for a module filing a case
+#: the mediation target and the rule system its deal names, for the paid-out
+#: case its short filing window, the provenance, mock provisioning and the
+#: payer its deal pays from.
 LIVE = SCENARIOS / "vms" / "live"
 BARE_METAL_LIVE = SCENARIOS / "bare_metal" / "live"
 LIVE_DIRECTORIES = (LIVE, BARE_METAL_LIVE)
 _LIVE_PREREQUISITES = ("payments_config", "live_provenance", "mock_provisioning")
 _LIVE_DISPUTE_PREREQUISITES = (
-    "payments_config", "mediation_target", "live_provenance", "mock_provisioning",
+    "payments_config", "mediation_target", "rule_system", "live_provenance",
+    "mock_provisioning",
 )
 LIVE_GATES = {
     LIVE / "test_buyer_stop.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
@@ -82,18 +83,12 @@ LIVE_GATES = {
     LIVE / "test_buyer_contested_case.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_undelivered.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_setup_alone_held.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
-    LIVE / "test_earlier_evidence.py": (
-        "payments_config", "mediation_target", "mechanical_revisions", "live_provenance",
-        "mock_provisioning", "funded_buyer",
-    ),
-    LIVE / "test_site_end_unheard.py": (
-        "payments_config", "mediation_target", "mechanical_revisions", "live_provenance",
-        "mock_provisioning", "funded_buyer",
-    ),
+    LIVE / "test_earlier_evidence.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
+    LIVE / "test_site_end_unheard.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_contested_evidence.py": (*_LIVE_DISPUTE_PREREQUISITES, "funded_buyer"),
     LIVE / "test_paid_out_case.py": (
-        "payments_config", "mediation_target", "short_filing_window", "live_provenance",
-        "mock_provisioning", "funded_buyer",
+        "payments_config", "mediation_target", "rule_system", "short_filing_window",
+        "live_provenance", "mock_provisioning", "funded_buyer",
     ),
     BARE_METAL_LIVE / "test_buyer_stop.py": (*_LIVE_PREREQUISITES, "funded_buyer"),
     BARE_METAL_LIVE / "test_preemption.py": (*_LIVE_PREREQUISITES, "funded_buyer"),

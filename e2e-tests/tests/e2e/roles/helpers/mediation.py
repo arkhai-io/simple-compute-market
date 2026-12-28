@@ -305,19 +305,29 @@ def read_record(
     return asyncio.run(read())
 
 
+@dataclass(frozen=True)
+class RecommendedAuthority:
+    """A dispute authority a registry recommends, whole, its parameters
+    included, as an Agreement made from that recommendation pins it, and the
+    rule system of it the recommendation names, if it names one."""
+
+    authority: DisputeAuthority
+    rule_system: str | None
+
+
 def recommended_authority(
     target: MediationTarget, recommendations: Sequence[Mapping[str, Any]],
-) -> DisputeAuthority | None:
-    """The dispute authority a registry's recommendations name with the run's
-    target's identity, whole, its parameters included, as an Agreement made
-    from that recommendation pins it; None when they name none."""
+) -> RecommendedAuthority | None:
+    """The recommendation, among a registry's, of the authority with the run's
+    target's identity; None when none names it."""
     ours = (INTERFACE, target.service_url, target.account, target.record_key)
     for entry in recommendations:
         if (entry.get("interface"), entry.get("origin"), entry.get("account"),
                 entry.get("record_key")) == ours:
-            return DisputeAuthority.model_validate(
+            authority = DisputeAuthority.model_validate(
                 {key: entry.get(key) for key in
                  ("interface", "origin", "account", "record_key", "params")})
+            return RecommendedAuthority(authority, entry.get("rule_system"))
     return None
 
 
@@ -341,6 +351,16 @@ def describe_authority(
             return await client.describe()
 
     return asyncio.run(describe())
+
+
+def named_rule_system(agreement: Mapping[str, Any]) -> str | None:
+    """The rule system of its dispute authority the accepted Agreement names,
+    or None where it names none, so a case under it takes that authority's
+    default."""
+    terms = decode_terms(agreement["settlement"]["lifecycle"])
+    assert terms is not None, "the accepted Agreement names no dispute authority"
+    name: str | None = terms.adjudication.rule_system
+    return name
 
 
 def agreement_rule_system(
