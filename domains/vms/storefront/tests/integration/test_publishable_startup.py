@@ -116,6 +116,14 @@ _CASES = {
             "claims_sweep_interval was renamed settlement_servicing_interval_seconds",
         ],
     ),
+    "the renamed seller checkpoint": (
+        # Replaced at its root, so the retired key is gone again afterwards.
+        {"negotiation": {"seller_model_path": "/models/seller.pt"}},
+        [
+            RETIRED_SETTINGS_HEADING,
+            "negotiation.seller_model_path was renamed negotiation.rl.seller_model_path",
+        ],
+    ),
     "the removed registry switch": (
         {"enable_registry_discovery": False},
         [RETIRED_SETTINGS_HEADING, "enable_registry_discovery was removed"],
@@ -171,6 +179,27 @@ async def test_a_storefront_that_cannot_start_names_why(tmp_path, monkeypatch, c
     assert getattr(app.state, "storefront_container", None) is None
     assert not db_path.exists()
     assert lifecycle.loop_states() == {}
+
+
+async def test_an_unusable_rl_setting_refuses_startup_though_no_policy_names_rl(tmp_path):
+    db_path = tmp_path / "storefront.db"
+    app = server.build_vm_storefront_app(
+        registry=build_vm_storefront_registry(build_vm_storefront_domain())
+    )
+    configuration = {
+        **_PUBLISHABLE,
+        "negotiation": {"policies": ["bisection"], "rl": {"node_types": 0}},
+        "db_path": str(db_path),
+        "identity.credential_file": credential_file(tmp_path, SEED),
+    }
+    with ExitStack() as stack:
+        for key, value in configuration.items():
+            stack.enter_context(replaced_setting(key, value))
+        with pytest.raises(ValueError, match=r"^\[negotiation\.rl\]\.node_types must be"):
+            async with app.router.lifespan_context(app):
+                pass
+
+    assert not db_path.exists()
 
 
 async def test_a_storefront_whose_terms_live_in_its_pools_starts(tmp_path, monkeypatch):

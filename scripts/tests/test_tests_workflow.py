@@ -73,12 +73,13 @@ def test_no_step_installs_the_change_workflow() -> None:
     assert "change-workflow" not in text
 
 
-def test_the_scripts_job_names_each_skipped_test() -> None:
-    """The job running the scripts' suites reports every test that skips, with its
-    reason, so its log shows which test skipped rather than a bare count: a skip no
-    gate turns into a failure is then read, not inferred. `-r` replaces pytest's
-    default summary, so it keeps `fE`, the failures and errors whose lines the CI
-    evidence reads failing tests from."""
+def test_the_scripts_job_names_each_test_file_and_each_skipped_test() -> None:
+    """The job running the scripts' suites names each test file it runs, `-v`
+    cancelling the target's `-q`, so its log shows that a file ran, where a total alone
+    does not. It also reports every test that skips, with its reason, so its log shows
+    which test skipped rather than a bare count: a skip no gate turns into a failure is
+    then read, not inferred. `-r` replaces pytest's default summary, so it keeps `fE`,
+    the failures and errors whose lines the CI evidence reads failing tests from."""
 
     lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
     run = next(i for i, line in enumerate(lines)
@@ -88,5 +89,5 @@ def test_the_scripts_job_names_each_skipped_test() -> None:
 
     assert lines[step].strip() == "- name: make ${{ matrix.target }}"
     assert ("PYTEST_ADDOPTS: ${{ matrix.target == 'test-deployment-packaging' "
-            "&& '-rfEs' || '' }}") in env
+            "&& '-rfEs -v' || '' }}") in env
     assert not any(line.startswith("SANDBOX_REQUIRED:") for line in env)

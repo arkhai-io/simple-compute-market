@@ -632,11 +632,12 @@ harness's own signing clients. Each service's time source is configuration
 Compose lane states `"injected"` for each of its parties in configuration only the
 lanes load: the registries' lane profile (`dev-env/registry/config-payments-lane.env`),
 the provisioning services' (`dev-env/provisioning/config-lane-time.yml`, layered
-through `ACTIVE_PROFILES`), each storefront's lane configuration
-(`storefront.*.lane.toml`, and the bare-metal lane's `storefront.dev.toml`), and
-the environment of the services configured by it — the credits service, the
-sample app and the doubles — in the lanes' own overlays. The full local stack
-stays on wall time, as does the local Helm release.
+through `ACTIVE_PROFILES`), the credits service's
+(`dev-env/apicredits/config-lane-time.yml`, layered the same way), each storefront's
+lane configuration (`storefront.*.lane.toml`, and the bare-metal lane's
+`storefront.dev.toml`), and the environment of the services configured by it — the
+sample app and the doubles — in the lanes' own overlays. A local run
+outside the lanes stays on wall time, as does the local Helm release.
 
 The lane's runner profile (`e2e-tests/config/config-<lane>-lane.yml`, its
 `lane_time` section) names the run's mode and every party, each with what reaches

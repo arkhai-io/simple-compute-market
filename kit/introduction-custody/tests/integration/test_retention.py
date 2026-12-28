@@ -10,6 +10,7 @@ driven only through its gate, cycle, preview, status and drain, never by a timer
 from __future__ import annotations
 
 import asyncio
+import threading
 
 from injected_time import InjectedTime
 from market_introduction_custody import (
@@ -19,7 +20,7 @@ from market_introduction_custody import (
     RetentionPolicy,
     RevealedIntroduction,
 )
-from sqlalchemy import Engine
+from sqlalchemy import Engine, event
 
 from .values import BUYER, CONTEXT, SELLER, START
 
@@ -127,12 +128,16 @@ class TestOperatorControls:
         reveal_at(engine, custody, clock, START, "intro-1")
         sweep = IntroductionRetentionSweep(engine, RetentionPolicy(window_seconds=WINDOW))
         clock.set(START + WINDOW)
+        # Holds the cycle in its database work until the pause has been made: its
+        # worker thread could otherwise finish it before the loop's next turn.
+        paused = threading.Event()
+        event.listen(engine, "begin", lambda conn: paused.wait(timeout=5))
         timer = asyncio.create_task(sweep.timer_cycle())
-        # One turn of the loop takes the timer's cycle past the gate and into its
-        # database work.
+        # One turn of the loop takes the timer's cycle past the gate.
         await asyncio.sleep(0)
         sweep.pause()
         assert sweep.is_paused and not sweep.is_at_gate
+        paused.set()
         assert await asyncio.wait_for(timer, timeout=5) == {"redacted": 1}
         assert sweep.is_at_gate
         sweep.resume()

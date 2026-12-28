@@ -65,16 +65,9 @@ services:
       # run's mode, `mock` selecting the mock runner in place of Ansible and the
       # /test/* controls. Never mock in production.
       - ACTIVE_PROFILES=docker
-      - PROVISIONING_DATABASE_URL=sqlite:////app/data/provisioning.db
-      - REDIS_URL=redis://bare-metal-redis:6379
-      - PROVISIONING_STOREFRONT_URL=http://bare-metal-storefront:8000
-      - PROVISIONING_POOL_DEFINITIONS_PATH=/run/config/resource-pools.yaml
-      # The site's host definitions document, reconciled at startup whenever
-      # it changes, after the pool document whose pools its entries name.
-      - PROVISIONING_HOST_DEFINITIONS_PATH=/run/config/host-definitions.yaml
-    # Both definition documents, at the paths above, and the SSH key the site
-    # reaches its hosts with, at /home/appuser/.ssh/id_ed25519, are the
-    # deployment's, bound by its overlay.
+    # The site's profile, the pool and host definition documents it names, and
+    # the SSH key the site reaches its hosts with, at
+    # /home/appuser/.ssh/id_ed25519, are the deployment's, bound by its overlay.
     volumes:
       - ./provisioning/iac:/opt/domains/bare_metal/provisioning/iac:ro
       - bare-metal-provisioning-data:/app/data

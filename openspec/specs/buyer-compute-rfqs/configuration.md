@@ -31,8 +31,7 @@ key. A release that enables RFQs and whose secret profile carries no keyset rend
 registry refuses to start naming `REGISTRY_INTRODUCTION_CUSTODY_KEYSET`; the release sets
 `config.rfqsEnabled: false` or adds the keyset
 ([`chart-render-tests.md`](../../../docs/guidance/repository/chart-render-tests.md) names the
-render tests). The operator-facing compose files (`compose/registry.yml`,
-`compose/registry.dev.yml`, `core/registry/docker-compose.yml`) keep the service's default.
+render tests).
 
 ## Introduction custody
 

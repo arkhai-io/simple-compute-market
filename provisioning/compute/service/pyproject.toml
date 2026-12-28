@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-compute-provisioning-service"
-version = "0.31.1"
+version = "0.32.1"
 license = "MIT"
 description = "Deployable cross-domain compute provisioning service"
 requires-python = ">=3.12"
@@ -100,8 +100,15 @@ dev = [
     # The storefront-side projection state and the aggregate it reads sites
     # through, which one integration test composes over the real site client
     # against this service.
-    "arkhai-kit-capacity-publication==0.14.1",
+    "arkhai-kit-capacity-publication==0.14.2",
     "arkhai-core-storefront>=0.20.0",
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23",
 ]
+
+# The reads of the process environment that are not settings, each by its file
+# under src/. make check-environment-reads refuses any other.
+[tool.arkhai.environment-reads."compute_provisioning_service/app_runtime.py"]
+kind = "subprocess"
+whole = ["apply_ansible_config"]
+reason = "Sets ANSIBLE_CONFIG and ANSIBLE_ROLES_PATH in the environment that ansible-playbook inherits."

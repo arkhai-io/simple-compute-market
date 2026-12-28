@@ -64,11 +64,9 @@ sha256sum market   # compare with binary/market's SHA-256 in the bill of materia
 chmod +x market && ./market plugins
 ```
 
-Or from the repository, for development:
+Or from the root of a checkout of this repository, for development:
 
 ```bash
-git clone https://github.com/arkhai-io/simple-compute-market.git
-cd simple-compute-market
 make init-buyer
 export PATH="$PWD/domains/vms/buyer/.venv/bin:$PATH"
 market --version

@@ -1,25 +1,26 @@
 # ---------------------------------------------------------------------------
 # Profile: seller
-# Activated when the provisioning service runs as part of `compose/seller.yml`
-# (compose sets ACTIVE_PROFILES=seller). Base defaults — including the
+# For a deployment running the provisioning service beside one VM storefront
+# reached as `seller-storefront`, which loads it with ACTIVE_PROFILES=seller. No
+# deployment this repository commits does: the chart renders its own profile and
+# the end-to-end lanes bind their sites'. Base defaults — including the
 # ansible paths and ansible_cfg/ANSIBLE_CONFIG — come from settings.toml,
 # which is baked into the image; this profile only overrides the values
-# that differ for the seller compose stack.
+# that differ for that deployment.
 #
 # Public service, storefront seller, and distinct admin trust-pin settings are
 # supplied by the deployment. The matching service credential is the file the
-# stack mounts at the path identity.credential_file names below.
+# deployment mounts at the path identity.credential_file names below.
 # ---------------------------------------------------------------------------
 
-# The signing credential, never a setting: the file compose/seller.yml mounts here.
+# The signing credential, never a setting: the file the deployment mounts here.
 identity:
   credential_file: "/var/run/secrets/arkhai/provisioning-identity/credential"
 
-# Service name on the seller compose's default network.
+# The storefront's name on the deployment's network.
 storefront_url: "http://seller-storefront:8001"
 storefront_site_id: "default"
 
-# SQLite under the seller-provisioning-data named volume (defined in
-# compose/seller.yml). The path inside the container is /app/data, the
-# volume preserves the DB across `docker compose down`.
+# SQLite under /app/data, where the deployment mounts the volume that keeps the
+# database across restarts.
 database_url: "sqlite:////app/data/provisioning.db"
