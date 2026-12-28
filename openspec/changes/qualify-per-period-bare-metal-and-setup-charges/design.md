@@ -86,32 +86,64 @@ buyer's stop, funds running out, a spot preemption, the term end and a seller's 
 ruled without a person; the buyer's contested case was filed and contested, and its
 ruling is unproven, since the topology applied no ruling policy. A coordinator's run of
 2026-12-01 (`docs/attachments/converge-ongoing-compute-leases/live-verification.md`)
-made the payee's revision. Each was the evidence of the change that required it.
+made the payee's revision. Each was the evidence of the change that required it. Both
+runs met an authority without rule systems, so its mechanical rulings came from code it
+has since replaced.
 
 **The dispute authority.** SCM files, appends, reads the respondent listing and reads
 records; it calls nothing the authority's public client lacks, and how an operator's
 decision reaches payments is the authority's side to qualify
-(`docs/development/ARCHITECTURE.md`, "Authority boundaries"). The vendored
-`arkhai.mediation.v1` description states, among its constants, how an authority treats
-repeated and concurrent cases, when it dismisses one and how long its record key and
-origin stay valid. Its `automatic_rulings` says which claims it rules without a person:
-`delivery_end` present makes a payee-endorsed first claim mechanical, with optional
-mechanical `revisions`, and absent leaves every `delivery_end` to an operator
-(`kit/arkhai-mediation/src/market_arkhai_mediation/contract_data/mediation.schema.json`:
-`AutomaticRulings`, `DeliveryEndAutomaticRuling`). The description states no time to
+(`docs/development/ARCHITECTURE.md`, "Authority boundaries"). Its description states,
+among its constants, how an authority treats repeated and concurrent cases, when it
+dismisses one and how long its record key and origin stay valid. It states no time to
 rule: its response and inactivity bounds are constant null. For the deals a production
 seller's options name, Arkhai operators rule by hand.
 
-**Released.** The newest release tag is `marketplace-v0.4.0`
-(`docs/guidance/repository/package-versions.md`). Since it, the development branch has
-changed the kits, the domains, the provisioning service and the end-to-end harness,
-and the Ansible adapter itself (`provisioning/compute/ansible`, 20133cb6a, "Report
-provisioning failures to operators through one eventing system"). A released client is
-not owed compatibility with a later storefront (`package-versions.md`).
+**Rule systems.** The authority has republished `arkhai.mediation.v1` in place. A case
+now takes a *rule system*: a named chain of adjudicators, each of which rules the case or
+declines it in order, and the dispute types the chain takes. A case none of them rules
+waits for the authority's operator. The publication differs from the one this repository
+vendors (`kit/arkhai-mediation/src/market_arkhai_mediation/contract_data/mediation.schema.json`)
+in these ways:
+
+- An Agreement may name a rule system, at `settlement.lifecycle.adjudication.rule_system`.
+  The authority refuses no name: a case whose Agreement names none, or names one the
+  authority does not hold, takes its default. A case of a type its rule system does not
+  take transfers to the default too.
+- The description loses `automatic_rulings` and gains `default_rule_system` and
+  `rule_systems`, each entry its id, its accepted dispute types and its chain. The
+  mechanical rules `automatic_rulings` stated are the `rules` of a chain's `mechanical`
+  link, so an authority can hold rule systems that rule a seller's filing without a
+  person beside ones that do not. The packaged default's chain is empty: every case waits
+  for the operator.
+- A signed ruling's basis gains `adjudicator`, beside `payee_filed`, `payee_signed` and
+  `operator`, and an entry with it names the adjudicator's id and key.
+
+Two things the authority documents outside the publication. In test and mock modes alone
+it offers an adjudicator, `contested-payer-end`, which rules a payer's contested
+`delivery_end`; and it reads an evidence item of kind `arkhai.payments.signed-snapshot.v1`,
+a payments-signed snapshot, as a cross-check on what it reads from payments itself.
+
+**Where dispute terms are configured.** A role's `[[Dispute]]` entry names an authority
+and copies its advertisement (`DisputeEntry` in
+`kit/deal-lifecycle/src/market_deal_lifecycle/configuration.py`). A registry recommends
+authorities as the same entries, its descriptor validating them through that model, and a
+storefront offers them by default. The dispute window and the case hold are stated apart
+from it, in each payments publication clause, whose `dispute_window_seconds` is required
+(`ArkhaiPaymentsPublicationInput` in
+`kit/arkhai-payments/src/market_arkhai_payments/settlement_config.py`). A clause persists
+as state: in pool overrides, in listings and in pools' pricing hints. The entry model, the
+adjudication term and the published option all refuse a key they do not know.
+
+**Released.** The newest release tag is `marketplace-v0.5.0`
+(`docs/guidance/repository/package-versions.md`). It carries the Ansible adapter's
+eventing change and registry work this branch does not hold yet. A released client is not
+owed compatibility with a later storefront, and no interface owes it before 1.0.0; state
+owes roll-forward migration (`package-versions.md`).
 
 ## Decisions
 
-### D1 — The change qualifies and documents; it adds no gate, flips no switch and changes no default
+### D1 — The change qualifies, documents and takes up rule systems; it adds no gate and changes no default
 
 This change makes per-period bare metal, and a setup charge, supported seller
 configurations. Supported means what it means for on-demand and spot VM: a shipped
@@ -121,10 +153,18 @@ what the lanes' doubles emit. One requirement's wording changes (D11). The chang
 makes the live observations Goal 8 still lacks (D5), and its closeout gates on them
 (D9).
 
-No code gate is added, no default changes, and nothing is declared in production. A
-seller can declare both configurations on a released storefront; what this change adds
-is the repository saying so, and on what evidence. Withdrawal stays the seller removing
-the table.
+It also takes up the dispute authority's rule systems (D17 to D23), because the evidence
+cannot be made without them: an authority rules a seller's filing or a contested case
+without a person only under a rule system that does, and the deal's Agreement is where the
+parties ask for one. That part changes service code, configuration keys and the published
+option.
+
+No code gate keyed to what an authority has been shown to do is added, no default changes,
+and nothing is declared in production. A seller that states no rule system publishes the
+options it publishes today, and a buyer that states none accepts what it accepts today. A
+seller can declare both configurations on a released storefront; what this change adds is
+the repository saying so, and on what evidence. Withdrawal stays the seller removing the
+table.
 
 Rejected:
 
@@ -134,6 +174,8 @@ Rejected:
 - Moving the bare-metal documents and the setup requirement into sibling changes and
   keeping only a closing qualification. Each piece is small, they wait on one live run,
   and one topology preparation serves them together.
+- Taking up rule systems in a change of its own. The live run needs both parts in one
+  commit, and the separate change's only live evidence would be this change's run.
 - Closing Goal 8 from the roadmap alone. Bare metal and the setup charge would stay
   undocumented and unobserved.
 
@@ -163,9 +205,10 @@ implementation and validation.
 
 What the topology must provide, beyond what each scenario adds: Arkhai payments in test
 mode executing rate parts; a hosted mediation authority serving the vendored
-`arkhai.mediation.v1` contract against that payments target; this repository's
-storefronts, provisioning service and registry on mock provisioning, for both compute
-domains; and a ruling policy standing in for an operator's decision (D6).
+`arkhai.mediation.v1` contract against that payments target, in test mode; this
+repository's storefronts, provisioning service and registry on mock provisioning, for both
+compute domains; and a rule system the authority holds and the deals name, whose chain
+holds the mechanical rules, then the `contested-payer-end` adjudicator (D6, D23).
 
 The live run is a pause inside implementation (D16). Nothing external holds the design.
 
@@ -176,8 +219,8 @@ Rejected:
   repository does not hold, and is the coordinator's.
 - Re-running the VM observations already made as part of this change's evidence, so
   one summary states one revision for everything the goal claims. Those observations
-  were the evidence of the changes that required them; this change requires only the
-  functionality it adds proven.
+  were the evidence of the changes that required them. The two whose authority code has
+  since been replaced are required again (D5); the payment-only ones are not.
 - Complete deals run live, with restart and lost-response recovery exercised against
   the hosted authorities. What a storefront does after an authority's output is its
   lane twin's evidence, and the hosted authorities offer no fault control.
@@ -197,10 +240,10 @@ rate deal through the path they deliver a once-only deal through, so a real host
 nothing particular to a deal paid by the period.
 
 A real-host run verifies the Ansible layer and how each provisioning adapter executes
-it, and is owed again when a change touches either, and not otherwise. The adapter has
-changed since `marketplace-v0.4.0` (20133cb6a), so by that rule a real-host run is owed
-for the release carrying it. That run needs a live deployment, a coordinator's, and is
-`complete-real-provisioning-qualification`'s or the release's, not this change's. That
+it, and is owed again when a change touches either, and not otherwise. The adapter's
+eventing change (20133cb6a) shipped in `marketplace-v0.5.0`, and this change touches
+neither, so it owes no real-host run. A run owed for the adapter needs a live deployment, a
+coordinator's, and is `complete-real-provisioning-qualification`'s or its release's. That
 change states the same rule (its design, D1); whichever of the two lands first writes
 it to `docs/guidance/repository/qualification-evidence.md`, and the other confirms the
 text and adds nothing.
@@ -209,8 +252,8 @@ Rejected:
 
 - One complete bare-metal rate deal on a real host as a completion criterion. It would
   make the goal wait on hardware to show nothing a per-period deal adds.
-- This change owning the real-host run the Ansible change owes. Its observations need
-  no host, and the run belongs with the release that carries the change.
+- This change owning a real-host run the Ansible change owes. Its observations need
+  no host, and the run belongs with the release that carries the adapter's change.
 
 ### D4 — No change gates this one
 
@@ -259,10 +302,24 @@ The rule gives these twins, each sharing its lane row's stages and assertion:
 | Never delivered past the deadline (`test_undelivered.py`), on the setup-priced option | A payee's `delivery_end` with `delivered: false` at the Agreement's start, the setup charge returned whole (`assert_non_delivery_ruled`) |
 | The setup charge alone held (`test_setup_alone_held.py`) | The premature-stop penalty on a delivered deal's filing taking the setup charge (`assert_payee_filing_ruled`) |
 | The site's end before the buyer's case (`test_site_end_unheard.py`) | A payee-signed surrender ruling, then a payee's revision against it with its stop on a part the payer stopped, and the Agreement's first penalty (`assert_payer_surrender_ruled`, `assert_payee_revision_ruled`) |
-| The contested case carrying both parties' evidence (`test_contested_evidence.py`) | Evidence envelopes stored and returned in a case's record, and an operator's ruling `[end_delivery, reverse]` on a part its payer stopped, with its extension (`assert_contested_evidence`, then the ruling's assertion) |
+| The contested case carrying both parties' evidence (`test_contested_evidence.py`) | Evidence envelopes stored and returned in a case's record, and an adjudicator's ruling `[end_delivery, reverse]` on a part its payer stopped, with its extension (`assert_contested_evidence`, then the ruling's assertion) |
 | A case over a paid-out part (`test_paid_out_case.py`) | A filing over a stopped part holding nothing, `not_held` for `paid_out`, dismissed with `nothing_held` (`assert_paid_out_case_dismissed`) |
 
-with D6's ruling and D10's two bare-metal twins beside them. The never-delivered and
+with D6's ruling and D10's two bare-metal twins beside them.
+
+The rule also asks for two observations made before the authority had rule systems, since
+its mechanical rulings now come from a rule system's chain:
+
+| Lane row | What the authority runs that no observation has |
+|---|---|
+| The seller's filing | The mechanical rules ruling a payee's filing under a rule system the Agreement names (`assert_payee_filing_ruled`), which is also what D7 is about |
+| The earlier evidence after a filed end | The same chain ruling the payee's revision, netted against that ruling (`assert_payee_revision_ruled`) |
+
+Both modules exist. The payment-only observations of 2026-11-23 — the buyer's stop, funds
+running out, the preemption and the term end — are not repeated: they file no
+case, so no rule system had a part in them.
+
+The never-delivered and
 setup-alone twins buy a setup-priced option, as their lane twins do, so the topology's VM
 storefront declares `setup = true` and publishes a setup-priced on-demand option beside
 its setup-free ones, and the payer's balance covers its setup charge; the live
@@ -275,10 +332,11 @@ requirements in `e2e-tests/README.md` say so. The rest stay lane-double evidence
   answer;
 - a spot seller's filing: it differs from the on-demand filing made live only in the
   penalty the Agreement states, which is zero;
-- the seller that never files (`test_seller_never_files.py`): at the authority it runs
-  what the contested evidence row runs — the extension of a payer-stopped part, a ruling
-  of `[end_delivery, reverse]` and the reverse from a stopped part; that nobody answered
-  is the topology's policy, not code the authority runs on the money;
+- the seller that never files (`test_seller_never_files.py`): the adjudicator rules only
+  once the payee has added a record, so an unanswered case waits for a person, whom no
+  topology stands in for. On the money, the ruling runs what the contested evidence row
+  runs: the extension of a payer-stopped part, `[end_delivery, reverse]` and the reverse
+  from a stopped part;
 - a payer's stop sent again under its original operation key: the buyer resends only
   after an `Unknown` result
   (`kit/deal-lifecycle-buyer/src/market_deal_lifecycle_buyer/ending.py`), which needs
@@ -304,61 +362,93 @@ Rejected:
   kit code a VM twin already ran at the authority.
 - Only the contested case's ruling and the paid-out case. It leaves the setup charge's
   return unobserved and the double's arithmetic on two rows unqualified indefinitely.
-- A twin of the seller that never files. It needs a third policy behaviour, ruling an
-  unanswered case after a wait no authority's description states, and runs no
-  authority code the contested evidence row does not.
+- A twin of the seller that never files. It needs an adjudicator that rules an unanswered
+  case after a wait no authority's description states, and moves money by no authority
+  code the contested evidence row does not run.
+- Resting the seller's filing and the revision on their earlier evidence. The other
+  mechanical modules share some of the code, but none shows a seller's plain filing ruled
+  under a named rule system.
 - Keeping the same-key replay live. It cannot be produced, and would show nothing.
 
-### D6 — An operator's ruling of a buyer's contested case is an acceptance criterion
+### D6 — A buyer's contested case ruled live by an adjudicator is an acceptance criterion
 
 This change owns the live observation that a buyer's contested `delivery_end` case on a
-rate deal is ruled by an operator: the buyer files, the storefront contests, and the
-ruling is read from the authority's signed record and the payment snapshot. The VM
-module exists (`e2e_vm_live_dispute`'s `test_buyer_contested_case.py`); the ruling has
-never been made live.
+rate deal is ruled against the seller that contests it: the buyer files, the storefront
+contests, and the ruling is read from the authority's signed record and the payment
+snapshot. The VM module exists (`e2e_vm_live_dispute`'s `test_buyer_contested_case.py`);
+the ruling has never been made live.
 
-It is an acceptance criterion of Goal 8, and this change does not close out with it
-unproven (D9). What it waits on is a topology that applies a ruling policy, deciding as
-an operator would once the payee has answered, once. That is a capability the dispute
-authority's side provides: SCM calls no operator interface. The policy has two
-behaviours, which the requirement states:
+The ruling is made by an adjudicator of the deal's rule system, `contested-payer-end`,
+standing in for the person who rules such a case in production. It is an acceptance
+criterion of Goal 8, whose "Done when" is reworded to say so, and this change does not
+close out with it unproven (D9). The adjudicator exists only in the authority's test and
+mock modes. Once the payee has answered it rules in one of two ways, which the requirement
+states:
 
-- on a part still running, basis `operator`, effects in this order: a delivery end, a
-  `stop` of the part returning its period, and a `reverse` of an amount it chooses (the
-  contested case);
-- on a part its payer has already stopped, basis `operator`, effects in this order: a
-  delivery end and a `reverse` of an amount it chooses, with no `stop` (the contested
-  case carrying both parties' evidence, D5).
+- on a part still running, effects in this order: a delivery end, a `stop` of the part
+  returning its period, and a `reverse` (the contested case);
+- on a part its payer has already stopped, effects in this order: a delivery end and a
+  `reverse`, with no `stop` (the contested case carrying both parties' evidence, D5).
 
-Rejected: closing with the ruling recorded unproven, as the VM switch-on did. That was
-right for an earliest form whose required observations were the other five; the goal's
-completion claims a buyer's remedy against a seller that contests, which this
-observation is the only live evidence of.
+It declines when its reverse would be of nothing, and the case then waits for a person. The
+contested case's module already waits until the first period's earnings are held before its
+buyer files, and its claimed end falls after them.
 
-### D7 — Mechanical remedies stay a Goal 8 acceptance criterion, met on the coordinator's evidence
+A live observation counts only with basis `adjudicator` and the adjudicator id
+`contested-payer-end`. A case that reached a person, or fell to the authority's default
+because the name was not held, does not count. Everything SCM does — filing, contesting,
+and servicing what the ruling's effects left at payments — is the same whoever rules.
 
-The full form of Goal 8 includes mechanical remedies: the hosted dispute authority
-ruling a seller's `delivery_end` filing without a person, for the deals a production
-seller's options name. Arkhai operators rule by hand today. A hosted authority on the
-vendored contract has made that ruling on a topology prepared for live verification,
-which shows that SCM's filing is one an authority can rule mechanically; it does not
-show what the authority production options name does.
-
-SCM builds nothing for this criterion. The storefront already files the claim the
-authority may rule without a person, sends no stop or reversal of its own, and services
-whatever the ruling does. The roadmap states the criterion and names the capability as
-what blocks it, and says nothing of how or when the authority provides it.
-
-The criterion sits in this change's row of the roadmap's gap table. It is met when a
-coordinator writes evidence into the change that the authority production options name
-rules a seller's filing without a person; the closeout gates on that evidence and takes
-it in good faith (D2). No module of this repository reads deployed state for it.
+A person's ruling of a contested case stays unobserved live. The roadmap says so: it rests
+on lane rows, whose double answers with basis `operator`, and on the authority's own
+qualification of its operator route (D2).
 
 Rejected:
 
-- A read-only live module reading the production authority's description and holding
-  its `automatic_rulings.delivery_end` to mechanical. Reading deployed state is the
-  coordinator's, not the repository's harness's.
+- Closing with the ruling recorded unproven, as the VM switch-on did. That was right for an
+  earliest form whose required observations were the other five; the goal's completion
+  claims a buyer's remedy against a seller that contests, which this observation is the
+  only live evidence of.
+- A person ruling during the run, alone or beside the adjudicator. They would have to rule
+  within a module's polling bound with exactly the listed effects, and what it adds is
+  evidence about the authority's own operator route.
+- Accepting either basis. The evidence would no longer say who ruled, and a case that
+  reached the wrong judge would pass.
+
+### D7 — Mechanical remedies stay a Goal 8 acceptance criterion, met on the coordinator's evidence
+
+The full form of Goal 8 includes mechanical remedies: a seller's `delivery_end` filing
+ruled without a person, for the deals a production seller's options make. Arkhai operators
+rule by hand today. A hosted authority has made that ruling on a topology prepared for live
+verification, which shows that SCM's filing is one an authority can rule mechanically; it
+does not show what happens to a production deal.
+
+The capability belongs to a rule system, not to an authority as a whole. The criterion is
+that **the rule system production's options take holds the mechanical rules**: the one they
+name, or the authority's default while they name none. Options name none until a release
+carries this change, and every deal made under `marketplace-v0.5.0` takes the default for
+its whole life, so the default is what the evidence shows first.
+
+SCM builds nothing further for this criterion. The storefront already files the claim the
+authority may rule without a person, sends no stop or reversal of its own, and services
+whatever the ruling does; D17 lets its offers name the rule system. The roadmap states the
+criterion and names the capability as what blocks it, and says nothing of how or when the
+authority provides it.
+
+The criterion sits in this change's row of the roadmap's gap table. It is met when a
+coordinator writes evidence into the change that it holds; the closeout gates on that
+evidence and takes it in good faith (D2). No module of this repository reads deployed state
+for it.
+
+Rejected:
+
+- Requiring production's options to name such a rule system. They cannot before a release
+  carries this change, and a change cuts no release.
+- Keeping "the authority production options name rules a seller's filing without a person".
+  One authority can hold rule systems that do and rule systems that do not.
+- A read-only live module reading the production authority's description and holding its
+  rule systems to the mechanical rules. Reading deployed state is the coordinator's, not
+  the repository's harness's.
 - The coordinator's summary asserting by alias that the topology's authority is
   production's. It states an identity, not the capability the criterion names.
 - Dropping mechanical remedies from the goal because one topology has shown one.
@@ -378,9 +468,9 @@ The table is a second statement beside the recurring publication clause, and its
 genuinely varies to the resource pool, is recorded as unowned work under Goal 8 in the
 roadmap. It is not this change's: the requirements of several capabilities rest on it.
 
-Rejected: retiring the table here, which would put a configuration key's retirement
-inside a change that otherwise alters no form; and recording nothing, which would leave
-a seller-wide switch shipped absent unremarked.
+Rejected: retiring the table here, a configuration key's retirement that neither the
+evidence nor rule systems needs; and recording nothing, which would leave a seller-wide
+switch shipped absent unremarked.
 
 ### D9 — What must be observed before the change closes out
 
@@ -395,15 +485,15 @@ authority advertising a short minimum filing window, a topology shaped unlike an
 production authority. With that requirement unmet the observation is unproven, naming
 it; the closeout records it so and the roadmap tables an unowned Goal 8 row: a case over
 paid-out money observed live, when a topology's authority advertises a filing window a
-run can pass. Every other observation needs only what the authorities document, an
-optional capability the 2026-12-01 run showed advertised, the deployment's own
-storefront configuration, or the ruling policy D6 already requires.
+run can pass. Every other observation needs only what the authorities document, the
+deployment's own storefront and registry configuration, or the rule system D2 requires.
 
 A failed observation holds the closeout. Where the lane assertion it shares holds the
 mediation double's own arithmetic — the site's end before the buyer's case, and the
 setup charge alone held — the double's rule and the shared assertion are corrected to
 the authority's output in this change and the lane row runs again, which retires the two
-unowned rows that arithmetic carries in `openspec/changes/README.md`. Any other failure
+unowned rows that arithmetic carries in `openspec/changes/README.md`. A failure in what
+D17 to D23 add is this change's own defect. Any other failure
 is a difference in code this repository computes and returns to the change that owns
 it; where that change is archived, it is a defect found during this change, sized as the
 workflow's guidance, "Defects found during a change", sizes one.
@@ -497,10 +587,10 @@ keeps none.
 
 Rejected:
 
-- Replacing the sentence with a gate refusing a setup-bearing option whose dispute
-  authority advertises no `automatic_rulings.delivery_end`. It contradicts D1, refuses
-  authorities that return setup by an operator's ruling, which the contract admits, and
-  withdraws options released storefronts publish.
+- Replacing the sentence with a gate refusing a setup-bearing option whose rule system
+  holds no mechanical rules. It contradicts D1, refuses authorities that return setup by
+  an operator's ruling, which the contract admits, and withdraws options released
+  storefronts publish.
 - Replacing it with a statement that a setup-bearing option is published where the
   declaration states `setup`. It restates `settlement-configuration`'s requirement in a
   second capability.
@@ -563,6 +653,10 @@ options under a representative dispute authority advertisement, as the VM exampl
 render test checks (`docs/guidance/repository/chart-render-tests.md`). The Alkahest
 example and its test stand unchanged.
 
+Neither this example nor the VM one names a rule system or carries a `[[Dispute]]` entry,
+since no template ships an authority, and each keeps the dispute window in its clauses,
+since it cannot assume its registry recommends one (D18).
+
 `unify-vm-and-bare-metal-storefronts` retires the bare-metal storefront program and with
 it this chart; a payments example shaped as VM's moves into the unified chart with the
 least rework.
@@ -607,7 +701,8 @@ Four places say an advisory expected time to rule is shown where the authority p
 one: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and
 "Current limits"; Goal 8's "Accepted limitations" in `docs/development/ROADMAP.md`; and
 `docs/operator-handbook.md`. No code shows one, and the vendored description has no field
-for it. Each is corrected at promotion to say the authority's description states no time
+for it; nor has the republished one, where an answer time is a term of the authority's own
+settings. Each is corrected at promotion to say the authority's description states no time
 to rule.
 
 Rejected: building the display, which needs a contract field first; and tabling the
@@ -615,24 +710,335 @@ claim, which would leave four documents describing a display that does not exist
 
 ### D16 — Implementation cadence
 
-Two rounds:
+Three rounds, the live run a pause between the second and the third:
 
-1. **The local work, one session.** The bare-metal payments example and its render test
-   (D13); the live stages moved to `helpers/` (D14); the bare-metal setup baseline lane
-   row and its lane declaration's `setup = true` (D10); the new VM twins and the two
-   bare-metal modules (D5, D10), with their requirements per domain in
-   `e2e-tests/README.md`, the ruling policy's two behaviours (D6) and the paid-out
-   case's short filing window (D9); the evidence requirements table filled with this
-   round's commits; and the check of whether the live cleanup's release takes the path
-   that parks a storefront's lease-end destination (Open Questions). Its review runs
-   here, and the change then pauses for the coordinator's run.
-2. **The closing round, once the coordinator's evidence has arrived.** The double and
-   its assertions corrected where a row of D9's kind failed, and the lane rows run
-   again; the outcomes recorded against the table; the roadmap row for the paid-out case
-   where it stayed unproven.
+1. **The local work, one session.** Implemented and reviewed: the bare-metal payments
+   example and its render test (D13); the live stages moved to `helpers/` (D14); the
+   bare-metal setup baseline lane row and its lane declaration's `setup = true` (D10); the
+   VM twins and the two bare-metal modules (D5, D10), with their requirements per domain in
+   `e2e-tests/README.md`.
+2. **Rule systems, two sessions in order, one review over both.** `dev` is merged into the
+   branch before the round starts, outside the workflow's usual order: `dev` holds registry
+   work this round edits beside, and a topology whose databases have run
+   `marketplace-v0.5.0` needs its migrations.
+   1. *The product*: the republished contract taken, with its declared exception (D22); the
+      `[[Dispute]]` keys and the option's term (D17, D18); the registry's recommendation
+      (D18); the buyers' matching and display (D20); `check-mediation` on the three
+      storefronts (D19); the one packaging function and append's producer (D21).
+   2. *The tests*: the double's adjudicator basis, the lanes' recommended rule system, the
+      shared assertions' expected basis, and the live modules' prerequisites, snapshot and
+      requirements (D5, D6, D21, D23); the evidence table's minimum commits.
+
+   The review runs before the live run, which deploys this round's code. The change then
+   pauses for the coordinator's run.
+3. **The closing round, one session, once the coordinator's evidence has arrived.** The
+   double and its assertions corrected where a live output differs from them (D9), and the
+   lane rows run again; the outcomes recorded against the table; the roadmap row for the
+   paid-out case where it stayed unproven.
 
 The documents (D1, D11, D15) and the specification wording are promotion work at
 closeout, once the evidence settles what they may claim.
+
+Rejected:
+
+- Merging `dev` only after the pre-closeout review. The registry edits would be reconciled
+  late, and the live run would deploy code older than the newest release.
+- Round 2 as one session. The product's interfaces settle before the tests that use them.
+
+### D17 — A seller's offers may name a rule system of their dispute authority
+
+An option's adjudication terms gain an optional `rule_system`, the name of a rule system of
+the authority the option names, and the Agreement carries it to the authority with the
+option:
+
+```json
+"adjudication": {
+  "version": 1,
+  "dispute": {"interface": "arkhai.mediation.v1", "origin": "https://mediation.example",
+              "account": "…", "record_key": "…", "params": {}},
+  "dispute_window_seconds": 1296000,
+  "case_hold_max_seconds": null,
+  "rule_system": "mechanical-only"
+}
+```
+
+It sits beside `dispute`, where the authority's contract puts it; the contract closes the
+`dispute` object. An option naming none omits the key, never carrying a null, so its bytes
+and its option id are what they are without the feature. The name is part of the option's
+identity as every adjudication term is, so an accepted deal's rule system never moves with
+later configuration.
+
+SCM names the rule system and does nothing else with it. The storefront still files,
+contests and services by what the authority records, whichever link of the chain ruled.
+
+Rejected:
+
+- Naming none and relying on the authority's default. The live run would then prove the
+  default, a setting of the deployment, rather than what a deal's terms ask for; and a
+  seller could not choose mechanical rulings at an authority whose default waits for a
+  person.
+- A null for "none named". It would change the bytes, and so the option id, of every option
+  a seller publishes today, and the contract admits no null there.
+
+### D18 — A `[[Dispute]]` entry states its rule system, dispute window and case hold; a clause may state its own window
+
+A deal has one dispute authority, so the dispute facts of a seller's offers are stated with
+it. A `[[Dispute]]` entry gains three optional keys beside its identity and its
+advertisement:
+
+```toml
+[[Dispute]]
+interface = "arkhai.mediation.v1"
+origin = "https://mediation.example"
+account = "…"
+record_key = "…"
+params = {}
+rule_system = "mechanical-only"
+dispute_window_seconds = 1296000
+# case_hold_max_seconds omitted: the hold is unbounded
+
+[Dispute.advertisement]
+mechanisms = ["arkhai.payments.v1"]
+minimum_dispute_window_seconds = 1209600
+```
+
+**The window and the case hold are one pair.** A payments clause's `dispute_window_seconds`
+becomes optional. A clause stating a window uses its own pair, its case hold unbounded
+where it states none; a clause stating no window takes both values from its authority's
+entry. A clause stating a case hold and no window is refused, since the two would come from
+different places, and so is an entry, whose case hold would belong to no window. Where neither the clause nor the entry states a window the option is
+refused, naming both places. The checks against the advertised minimums and the delivery
+deadline apply to the resulting pair, wherever it came from.
+
+**The rule system has no clause override.** It is revisited when a seller needs two rule
+systems at one authority.
+
+**The registry's recommendation carries the keys.** It is the same entry, so a registry
+operator states them where it states the authority, and a seller relying on recommendations,
+as a storefront does by default, takes the recommended rule system, and the recommended
+window where its clause states none. A seller that wants another writes its own entry, which
+wins whole over the recommendation, as today.
+
+**Recommendations that differ cancel, and that is reported.** A listing is one set of
+options for every registry the storefront publishes through, so an authority is offered only
+where every registry's resolved entry for it is equal. Two registries recommending one
+authority with any difference therefore leave the seller offering neither, today silently.
+More keys make that likelier, so the storefront warns, naming the authority and the
+registries. A local entry resolves it.
+
+**What was deployed keeps its meaning.** Every payments clause `marketplace-v0.5.0` stored
+states a window, since that release requires one, so each keeps the pair it has and nothing
+migrates. A stored clause written by this release may hold an explicit null for an unstated
+window, which means unstated.
+
+**The upgrade order is documented.** A 0.5.0 registry, storefront or buyer refuses an entry
+with a key it does not know, and a storefront reading such a recommendation fails to start.
+The operator handbook says: upgrade the registry, the storefronts and the buyers, then add
+the keys. No compatibility path is built: before 1.0.0 no interface owes one
+(`docs/guidance/repository/package-versions.md`). A storefront holding deals that name a
+rule system does not go back to 0.5.0, whose terms model refuses the key.
+
+Rejected:
+
+- The rule system in each payments clause, beside the window. It names a rule system of an
+  authority the clause does not name, it is repeated in every clause, and it leaves a deal's
+  dispute facts in two places.
+- One storefront-wide setting. It is another seller-wide switch beside the clauses (D8).
+- The window left in the clause alone. The dispute facts stay split, and moving them later
+  costs a second bump of the registry and its clients.
+- The window on the entry alone, a clause stating one refused. Every stored clause would
+  need migrating and every seller's configuration file editing by hand, and all offers under
+  an authority would share one window, though an offer's window must cover that offer's own
+  delivery deadline.
+
+### D19 — A rule system's name is checked by its form at load, and against the authority by `check-mediation`
+
+The authority refuses no name, so a misspelled one publishes, is accepted and is signed; the
+case it governs then waits for a person, and the Agreement cannot be corrected. Two checks
+stand before that:
+
+- **Form, when configuration loads.** The entry model holds `rule_system` to the contract's
+  pattern, `^[a-z0-9][a-z0-9_-]{0,63}$`, in a storefront's, a buyer's and a registry's
+  configuration alike.
+- **The authority itself, when an operator asks.** `check-mediation --origin <authority>`
+  goes on, once its authenticated read has succeeded, to read the authority's public
+  description and report the rule system the storefront's options under that authority name.
+  A name the authority does not hold fails the check at a step of its own:
+
+  ```json
+  {"check": "mediation", "outcome": "failed", "origin": "https://mediation.example",
+   "step": "rule_system",
+   "detail": "the authority does not hold rule system mechanical-ony; its cases would take default"}
+  ```
+
+  A name it holds, and no name at all, pass, the outcome stating the rule system a case would
+  take — the named one or the default — and whether it holds the mechanical rules. A rule
+  system without them is a seller's legitimate choice, so its absence is reported, not
+  failed.
+
+Where the name comes from a registry's recommendation, the command reads that registry as
+the running storefront does; a registry it cannot read fails the check at a step of its own,
+since the name is then unknown. An authority the storefront holds a credential for and does
+not offer, kept for the deals it still has there, has no name to check: the check passes and
+says so.
+
+The command gains a home in the bare-metal and API-credits storefronts, each a thin command
+over the function in `kit/arkhai-mediation` that the VM storefront's already calls: all three
+take the same `[[Dispute]]` entries. The Helm test stays the VM chart's.
+
+Publication makes no network call to the authority, before or after this, so an authority's
+outage never stops a seller publishing. What the two checks leave is a rule system the
+authority drops while a seller is live, found when the command is run again. A storefront's
+status reading the authority as it runs is revisited if authorities drop rule systems while
+sellers are live.
+
+Rejected:
+
+- The advertisement copy listing the authority's rule systems, with or without their chains,
+  and publication checking against it. The person who writes the name writes the list beside
+  it, so the entry would mostly be checked against itself.
+- Publication reading the live description. It makes publishing depend on the authority
+  being reachable.
+
+### D20 — A buyer that states a rule system holds an option to it; a buyer that states none is shown it
+
+A buyer's `[[Dispute]]` entry is what it accepts. Where the entry an option's authority
+matches, the buyer's own or one it accepts from its registry, states a `rule_system`, the
+option names the same one or is refused; an option naming another, or none, is refused with
+both named, none being the authority's default, which the buyer cannot tell is the one it
+stated. Where the entry states none, any is accepted.
+
+| The option names | The buyer's entry states `mechanical-only` | The buyer's entry states none |
+|---|---|---|
+| `mechanical-only` | accepted | accepted, shown |
+| another | refused | accepted, shown |
+| none | refused | accepted, shown |
+
+The check runs where the authority match runs: when the buyer selects an option, and again
+on the terms it is about to approve. The approval display always carries a "Rule system"
+row, the name or "none named; the authority's default applies".
+
+A buyer ignores its entry's `dispute_window_seconds` and `case_hold_max_seconds`, which are
+what a seller offers, and keeps enforcing the advertised minimums.
+
+A rule system decides who rules, and a chain can hold adjudicators the buyer has never heard
+of; that is what a buyer may insist on. What bounds the risk for one that does not: a seller
+can name only a rule system the buyer's accepted authority chose to run, a case of a type it
+does not take goes to the authority's default, and the mechanical rules rule only what the
+seller endorsed.
+
+A 0.5.0 buyer refuses an option naming a rule system, whose key it does not know. The seller
+quickstart says to name one once the seller's buyers have upgraded.
+
+Rejected:
+
+- Showing it and accepting any. A key in the buyer's entry would do nothing, and an
+  unattended buyer could not refuse.
+- Always matching, silence meaning "none named". Every buyer would edit its configuration
+  before buying from a seller that names one.
+- A default refusal with a waiver. Those cover terms bad for any buyer, and a rule system is
+  not.
+
+### D21 — The harness attaches the buyer's stop snapshot; one function packages every evidence item
+
+When a buyer files over its own stop, the authority asks for the stop's payments-signed
+snapshot as an evidence item of kind `arkhai.payments.signed-snapshot.v1`. The contested
+evidence case attaches it, in the live module and its lane twin, whose buyer filing the
+harness makes. The item's bytes are the JCS of the whole signed object,
+`{"snapshot": …, "proof": …}`, as the payments client verified it, with no field added,
+dropped or retyped; its producer is the payments service's identity and its time the
+snapshot's `observedAt`.
+
+The adjudicator rules from a snapshot the authority takes itself, and reads the attached one
+only as a cross-check whose result appears in the case's proceedings alone. The observation
+therefore claims nothing from the item but that it was filed and is on the record: the
+contested evidence assertion expects the buyer's entry to hold it beside the watchdog's
+observation.
+
+`kit/arkhai-mediation` gains one function packaging an evidence item from its kind, its
+producer, its time and its bytes. The adapter's `build_append` and the harness's buyer
+filing both use it, which retires the harness's second copy of the envelope
+(`market_evidence` in `e2e-tests/tests/e2e/roles/helpers/mediation.py`). `build_append` and
+the protocol that declares it in `kit/deal-lifecycle` take the producer from their caller,
+which corrects a defect: today every item an append carries names the Agreement's seller,
+a buyer's included.
+
+No buyer command files a contested case carrying evidence, or appends any. That stays an
+unowned gap in `openspec/changes/README.md`, open as to whether such a command belongs in
+`market` or with the payments service's own tools; whichever carries it attaches the stop's
+snapshot.
+
+Rejected:
+
+- `market end --end-now-regardless` attaching the snapshot. The seller's receipt normally
+  carries its concurrence, which the mechanical rules rule on; the buyer's lifecycle kit
+  would need an interface to payments and a rule for filing while the stop's outcome is
+  unknown.
+- A buyer command filing a contested case here. It is a product feature with its own design.
+- Leaving the snapshot out, since the ruling is the same without it. The authority asks for
+  it, and attaching it costs little.
+
+### D22 — The republished contract is taken in place, the adjudication terms staying version 1
+
+`kit/arkhai-mediation` vendors the authority's republished `arkhai.mediation.v1` schema and
+vectors, by the digests its `schema/SOURCE.md` records, and its models are regenerated from
+them. The option's `adjudication` stays `"version": 1`, the only value the contract admits.
+
+That is an exception to `docs/guidance/engineering/versioning.md`, "A versioned contract is
+never changed in place", and is declared as one, with its reason, in a guidance file beside
+the `deal-lifecycle` specification: the dispute authority owns the contract and, before
+1.0.0, republishes it in place under recorded digests, so SCM can neither version it nor
+refuse the version its counterpart serves. The declaration lands with the refresh.
+
+A reader of the earlier form refuses the new one and never misreads it: the vendored schemas
+and the terms model are closed.
+
+Rejected:
+
+- Asking the authority for `arkhai.mediation.v2`. It follows the rule, and costs a second
+  publication and a change at every place naming the interface, for parties that all upgrade
+  together. It is the answer once a party outside this release runs against the interface.
+- Version 2 for SCM's adjudication terms alone. The authority reads them and accepts only 1.
+
+### D23 — Every ruling assertion states who ruled, and every live module establishes its rule system before it buys
+
+**Who ruled.** The shared ruling assertions of the two contested cases
+(`assert_contested_case_ruled`, `assert_payer_stopped_case_ruled` in
+`e2e-tests/tests/e2e/roles/helpers/producer_assertions.py`) take the expected basis from
+their caller, with the adjudicator's id where the basis is `adjudicator`. The live contested
+cases and their lane twins expect `adjudicator` and `contested-payer-end`. The rows modelling
+a person's decision, the seller that never files among them, keep `operator`.
+
+**The double.** A programmed ruling with basis `adjudicator` states the adjudicator's id and
+key, and the double records them on the ruled entry, as the contract requires; it refuses a
+ruling whose basis and adjudicator do not agree. It also serves the authority's public
+description at its root, with the rule systems its configuration states: it serves none
+today, and the local Helm release's mediation check runs against it, which D19's step would
+otherwise fail.
+
+**The lanes name a rule system.** Each lane's registries recommend the double's authority
+with a `rule_system`, so every hosted deal a lane makes carries the term through the
+registry, the storefront, the listing, the buyer's check and the Agreement.
+
+**The live modules' prerequisites.** Before its holds and anything it buys, each module that
+files reads the rule system the buyer's registry recommends for the run's authority, and the
+authority's description, and is a blocked skip naming what is missing unless the authority
+holds that rule system with what the module needs:
+
+| Module | Its rule system holds |
+|---|---|
+| the seller's filing; the never-delivered deal; the setup charge alone held | the mechanical rules |
+| the payee's revision; the site's end before the buyer's case | the mechanical rules, with revisions |
+| the buyer's contested case; the contested evidence | the `contested-payer-end` adjudicator |
+| the case over a paid-out part | nothing: the authority dismisses it before any chain sees it |
+
+Once the deal is bought, each asserts that its Agreement names that rule system, so no run
+passes on the authority's default by accident. One rule system whose chain holds the
+mechanical rules, then the adjudicator, and which takes `delivery_end` and `effects`, serves
+every module.
+
+Rejected: changing the live modules alone. Their lane twins would stop matching them, and
+the new term would first run in a live run.
 
 ## Evidence requirements
 
@@ -642,42 +1048,43 @@ is one observation, named as its module logs it at its end
 (`helpers/qualification.py`); a module making several observations has a row for each,
 and each row's outcome is recorded on its own.
 
+Every module's minimum commit is **round 2's last commit**, recorded in the table when that
+round ends: the topology's options name a rule system, which an earlier commit's buyer
+refuses.
+
 | Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) |
 |---|---|---|---|---|
-| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `3a5ce580a` | must be made |
-| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `3a5ce580a` | must be made |
-| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `ab2ad3e3e` | must be made |
-| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `ab2ad3e3e` | must be made |
-| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `8139d6f90` | must be made |
-| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8139d6f90` | must be made |
-| the policy's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8139d6f90` | must be made |
-| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `8139d6f90` | may close unproven, tabled |
-| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `977ac2f20` (D14 reshapes it) | must be made |
-| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `977ac2f20` | must be made |
-| the policy's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `977ac2f20` | must be made, as an operator's ruling of the buyer's contested case (D6) |
-| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `1415501c7` | must be made |
-| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `1415501c7` | must be made |
-| The authority production options name rules a seller's filing without a person (D7) | none: the coordinator's evidence | — | — | must be made |
+| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | round 2's last | must be made |
+| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | round 2's last | must be made |
+| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | round 2's last | must be made, under a named rule system (D5) |
+| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | round 2's last | must be made, under a named rule system (D5) |
+| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | round 2's last | must be made |
+| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | round 2's last | must be made |
+| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | round 2's last | must be made |
+| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | round 2's last | must be made |
+| the policy's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | round 2's last | must be made, by the adjudicator (D6) |
+| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | round 2's last | may close unproven, tabled |
+| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made |
+| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made |
+| the policy's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made, by the adjudicator (D6) |
+| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | round 2's last | must be made |
+| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | round 2's last | must be made |
+| The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made |
 
-The earlier VM observations — the buyer's stop, funds running out, the preemption, the
-term end and the seller's filing of 2026-11-23, and the payee's revision of 2026-12-01 —
-are the evidence of the changes that required them, and Goal 8's record of them.
+The earlier observations not repeated — the buyer's stop, funds running out, the
+preemption and the term end of 2026-11-23 — are the evidence of the change that required
+them, and Goal 8's record of them.
 
 ## Open Questions
 
-- **The lease-end destination after a live module's cleanup.** Both compute storefronts
-  answer a lease-end report for a reservation they do not hold with 404, and the
-  provisioning service then parks that destination until an operator resumes it
-  (`openspec/changes/README.md`, converge's unowned rows). The live cleanup delegates to
-  the lane's cleanup, which releases the module's reserved resources
-  (`e2e-tests/tests/e2e/roles/scenarios/vms/live/conftest.py`). Implementation checks
-  whether that release takes this path; where it does, the README's "What the caller
-  owes between runs" gains resuming the storefront's destination, or the cleanup
-  releases through a route the storefront answers. Revisited in the first round.
+None. Each deferral is stated, with what would revisit it, in the decision it belongs to:
+a rule system per clause (D18), a storefront's status reading the authority as it runs
+(D19), a version 2 of the dispute contract (D22), and `prorated` (D12).
 
-  Closed in the first round: the release does not park it. Both storefronts acknowledge
-  a lease-end report for a reservation outside any of their deals with `200 {"status":
-  "no_deal"}`, never 404 (`domains/vms/storefront/src/market_storefront/controllers/lease_reports.py`,
-  `lease_ended` in `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`),
-  and a reservation a live module's deal committed is the storefront's own, its report
-  recorded. "What the caller owes between runs" gains nothing.
+The first round closed one: the live cleanup's release of a module's reserved resources does
+not park a storefront's lease-end destination. Both storefronts acknowledge a lease-end
+report for a reservation outside any of their deals with `200 {"status": "no_deal"}`, never
+404 (`domains/vms/storefront/src/market_storefront/controllers/lease_reports.py`,
+`lease_ended` in `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`),
+and a reservation a live module's deal committed is the storefront's own, its report
+recorded.
