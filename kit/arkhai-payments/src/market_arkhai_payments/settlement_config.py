@@ -42,7 +42,7 @@ from market_settlement_runtime.rate_publication import DisputeWindowUnstated, Po
 
 from market_arkhai_payments.client import PaymentsClient
 from market_arkhai_payments.mandates import (
-    SUPPORTED_PARTIAL_PERIODS, PaymentsOptionParams, duration_seconds,
+    PaymentsOptionParams, duration_seconds,
 )
 from market_arkhai_payments.models import AccountId, Asset
 from market_arkhai_payments.receipts import ReceiptIdentity
@@ -572,25 +572,6 @@ def arkhai_payments_option_builder(
         "accepted_escrows": [],
         "settlement_options": [option.model_dump(mode="json")],
     }
-
-
-def validate_payment_lifecycle(
-    option: Any, *, authorities: tuple[DisputeEntry, ...],
-    dispute_interfaces: frozenset[str], compute: bool = False,
-) -> LifecycleTerms:
-    """Admit only an exact accepted authority with compatible advertised minima."""
-    terms = LifecycleTerms.model_validate(settlement_option_lifecycle(option))
-    params = _option_params(option)
-    entry = next((item for item in authorities if item.authority == terms.adjudication.dispute), None)
-    validate_terms(encode_terms(terms), TermContext(
-        mechanism=ARKHAI_PAYMENTS_MECHANISM, has_adapter=True,
-        dispute_interfaces=dispute_interfaces, authority=entry.requirements if entry else None,
-        buyer=True, accepted_authorities=tuple(item.authority for item in authorities),
-        compute=compute, has_stoppable_part=params is not None and params.period is not None,
-        supported_partial_periods=SUPPORTED_PARTIAL_PERIODS,
-    ))
-    AccountId.model_validate(terms.adjudication.dispute.account)
-    return terms
 
 
 def arkhai_payments_buyer_compatibility(

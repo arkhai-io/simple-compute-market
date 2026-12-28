@@ -124,12 +124,14 @@ class DisputeWindowBeforeDeadline(ValueError):
 
 @dataclass(frozen=True)
 class AuthorityRequirements:
-    """A neutral projection of the selected authority's advertisement copy."""
+    """What the role's entry for the selected authority requires of terms under it."""
 
     authority: DisputeAuthority
     mechanisms: frozenset[str]
     minimum_dispute_window_seconds: int
     minimum_case_hold_seconds: int | None
+    #: The rule system the entry states, which only a buyer holds an option to.
+    rule_system: str | None = None
 
     def __post_init__(self) -> None:
         for value in (self.minimum_dispute_window_seconds, self.minimum_case_hold_seconds):
@@ -195,6 +197,12 @@ def validate_terms(value: object, context: TermContext) -> LifecycleTerms | None
         raise ValueError(f"{dispute.account} does not advertise {context.mechanism}")
     if context.buyer and dispute not in context.accepted_authorities:
         raise ValueError("unaccepted dispute authority identity or params")
+    if context.buyer and requirement.rule_system not in (None, adjudication.rule_system):
+        named = adjudication.rule_system or "none, so the authority's default applies"
+        raise ValueError(
+            f"this buyer accepts the authority under rule system {requirement.rule_system} alone, "
+            f"and the option names {named}"
+        )
     minimum_window = requirement.minimum_dispute_window_seconds
     if context.compute:
         minimum_window += terms.delivery_deadline_seconds or 0

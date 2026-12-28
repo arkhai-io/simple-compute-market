@@ -1316,7 +1316,7 @@ end terms" (`buyer-orchestration`, modified). Touches `kit/deal-lifecycle` (`ter
 `kit/settlement-runtime` (`buyer_terms.py`), and the VM, bare-metal and API-credits buyers.
 Rests on 8b.
 
-- [ ] 8d.1 Check the rule system where the authority is matched, for a buyer alone: an entry
+- [x] 8d.1 Check the rule system where the authority is matched, for a buyer alone: an entry
   stating one admits only an option naming the same, the refusal naming both and none as the
   authority's default; an entry stating none admits any (D20). The check never runs for a
   seller, whose accepted deal keeps the name its Agreement holds whatever its entry says now
@@ -1324,17 +1324,51 @@ Rests on 8b.
   advertised minimums as before. Verify, unit: D20's table in
   `kit/deal-lifecycle/tests/unit/test_terms.py`, and in `test_selection.py` a refused option
   passed over for an admitted one.
-- [ ] 8d.2 Run it on both occasions in every buyer: when an option is selected and on the
+  Done: `AuthorityRequirements` carries the entry's `rule_system`, and `validate_terms` holds a
+  buyer's option to it after matching the authority, so `AuthoritySelection` refuses with it
+  in every buyer. Unit, `make -C kit/deal-lifecycle test`, 126
+  passed: D20's table with a seller admitted throughout, and in `test_selection.py` the other
+  name and none passed over for the same name, the entry's window and case hold stated and
+  bearing on nothing. `test-before` at 8c's commit fails both files' new tests; in `test_terms.py`
+  for the requirement's missing field, in `test_selection.py` by admitting all three options.
+- [x] 8d.2 Run it on both occasions in every buyer: when an option is selected and on the
   terms about to be approved, for a local entry and for one accepted from a registry (D20).
   Verify, unit: `kit/arkhai-payments/tests/test_buyer_term_context.py`;
   `domains/vms/buyer/tests/test_recurring_option_selection.py`,
   `domains/bare_metal/buyer/tests/test_recurring_options.py`, and the API-credits buyer's
   `tests/test_settlement_composition.py`, each refusing at selection and at approval.
-- [ ] 8d.3 Add the "Rule system" row to the approval display of all three buyers: the name,
+  Done. Selection takes it from 8d.1 in every buyer. At approval only the API-credits buyer
+  matched the authority, in its own code; `PaymentApproval` now does it for all three, given
+  the `registry_url` the listing came from beside the run's terms policy, and the function the
+  API-credits buyer alone called is removed. A resume whose payment the service already holds
+  as approved is not refused, a lost acknowledgement included: `approve` asks the service
+  before it refuses, and approves nothing when the service does not say. D20 did not say so and
+  now does, as the standing "Payment buyers preserve accepted state" requires. A refused VM
+  resume ends its run log `refused` and exits 7.
+  Outside the plan: a `buyer-orchestration` requirement, "Payment approval applies the run's
+  terms policy", forbade ranking the authority again at approval, which D20 and the
+  `deal-lifecycle` delta require; the change's delta now modifies it. And a defect found here:
+  a resumed VM settlement resolved its policy with neither the run's recorded waivers nor its
+  registries' recommendations, so a resumed waived run was refused at approval; it now has both.
+  Unit: `test_buyer_term_context.py`, once and recurring, a local and a recommended entry, and
+  the approved, unapproved and unanswered resume; the bare-metal and API-credits tests the task
+  names, each a local and a recommended entry; the VM one, a local entry. Each refuses the other
+  name and none at selection and at approval. One more runs the API-credits settlement itself
+  under a changed entry, refused and, once approved, replayed. Application integration, `test_watchdog_buy.py`:
+  a VM purchase whose first approval is lost, resumed under its waiver and the recommendation
+  of the listing's registry, a second recommending otherwise: completing when the
+  recommendation is unchanged or the approval had been taken, refused when neither holds.
+- [x] 8d.3 Add the "Rule system" row to the approval display of all three buyers: the name,
   or "none named; the authority's default applies" (D20). Verify, unit:
   `kit/settlement-runtime/tests/unit/test_buyer_terms.py`, both forms, and one case in each
   buyer's suite over the display it prints.
-- [ ] 8d.4 Verify the section: `make -C kit/deal-lifecycle test`, `make -C
+  Done: `rule_system_row` in `buyer_terms.py` words the row once. `lifecycle_disclosure` carries
+  it for the VM and bare-metal buyers; the API-credits buyer adds it to its approval panel and to
+  the header `market credits settle` prints before it approves. An API-credits buy run with
+  `--yes` shows no approval display, as before, so no row. Unit: `test_buyer_terms.py`, both
+  forms; the bare-metal command's printed Agreement; the API-credits panel and header, both
+  forms. The VM command's printed row is in `test_watchdog_buy.py` (application integration).
+- [x] 8d.4 Verify the section: `make -C kit/deal-lifecycle test`, `make -C
   kit/arkhai-payments test` and `make -C kit/settlement-runtime test` (unit), the buyers'
   suites through `make test-domains` (unit), one application-integration case in
   `domains/vms/storefront/tests/integration/test_watchdog_buy.py` or beside it, the buyer
@@ -1342,6 +1376,37 @@ Rests on 8b.
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: the purchases section 8c names, whose buyers take the recommended rule system
   from section 8g on.
+  Done. `pre-commit` passes: `after-functional-change`, `pre-commit-functional` (`make test` in
+  827 s) and `pre-commit`, each by its own closing line. Its suites: deal-lifecycle 126,
+  arkhai-payments 383, settlement-runtime 324, the VM buyer 360 (1 skipped), the bare-metal
+  buyer 90, the API-credits buyer 40, the VM storefront 1198 unit and 784 integration,
+  `test_watchdog_buy.py` among them, the bare-metal storefront 808 and the API-credits
+  storefront 325. A first run failed on a comment worded as history, now corrected, and on three errors of
+  `scripts/tests/test_pack_chart.py`, whose `docker push` to the test's own loopback registry
+  failed; that file passed alone afterwards, unchanged, and in the second run.
+  The application-integration case is in `test_watchdog_buy.py`: the VM buyer buys from the
+  running storefront an option naming its entry's rule system, and refuses one naming another.
+  Run at 8c's commit by `test-before` the file's tests fail in the test's own double, which
+  takes the `registry_url` this section adds, so that shows less than the kit's tests of 8d.1.
+  Two fresh-context checks. The first found eight things, seven fixed: a resume narrowing its
+  policy to one registry crashed a buyer that pins two; the standing requirement against
+  ranking the authority at approval; an approval whose acknowledgement was lost; the
+  API-credits resume; notes that overstated; tests patching imported names; inaccurate
+  comments. The second, over the fixed code, found no bug and six things, all fixed: the
+  API-credits buyer's payments bound, a test through `settle_api_credit_payment`, D20 and 11.9
+  amended, the test's two registries told apart, the remaining patched names, and a refused VM
+  resume ending its log. It was not run again over those last fixes.
+  End-to-end, confirmed: the purchases section 8c names, whose buyers take the recommended rule
+  system from section 8g on.
+  Handoff: this section's "Touches" names `settlement_config.py` and `presets.py`, where
+  approval's match went into `buyer.py`; the first only lost a function. For 11.9, beside its
+  D20 row: `openspec/specs/buyer-orchestration/architecture.md`, whose "Compute terms before
+  approval" also says approval reads the waivers alone;
+  `openspec/specs/deal-lifecycle/architecture.md` and `openspec/specs/api-credits/architecture.md`,
+  which describe the match as identity and params only.
+  `kit/deal-lifecycle-buyer/README.md`, "Authority selection", does not mention the rule
+  system; section 8f, which changes that package, adds it. `settle --from` has no wait-clock
+  seam, so a test of a resume drives `buy --from`.
 
 ## 8e. `check-mediation` checks the rule system, in three storefronts
 
@@ -1690,7 +1755,9 @@ whatever the outputs, the descriptions that call these rows unqualified:
     public description.
   - D20: `docs/buyer-quickstart.md`, "7. On-demand and spot", the match and the display;
     `docs/seller-quickstart.md`, "Offering on-demand and spot", naming a rule system once
-    the seller's buyers have upgraded.
+    the seller's buyers have upgraded; `openspec/specs/buyer-orchestration/architecture.md`,
+    "One policy, one waiver per term", which says approval does not rank the authority, and
+    the replay of a mandate already approved.
   - D21: `openspec/changes/README.md`, the unowned row 11.6 confirms.
   - D22: `contracts.md` in `openspec/specs/deal-lifecycle/`, and
     `kit/arkhai-mediation/schema/SOURCE.md`, written by section 8a and confirmed here.

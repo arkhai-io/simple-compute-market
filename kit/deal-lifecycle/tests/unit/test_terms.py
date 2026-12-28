@@ -155,6 +155,32 @@ def test_authority_compatibility_and_exact_identity():
             validate_terms(terms(), context(buyer=True, accepted_authorities=(accepted,)))
 
 
+@pytest.mark.parametrize("stated,named,accepted", [
+    ("mechanical-only", "mechanical-only", True),
+    ("mechanical-only", "arbiter-first", False),
+    ("mechanical-only", None, False),
+    (None, "mechanical-only", True),
+    (None, "arbiter-first", True),
+    (None, None, True),
+])
+def test_a_buyer_holds_an_option_to_the_rule_system_its_entry_states(stated, named, accepted):
+    data = terms()
+    if named is not None:
+        data["adjudication"]["rule_system"] = named
+    seller = context(authority=replace(context().authority, rule_system=stated))
+    buyer = replace(seller, buyer=True, accepted_authorities=(DisputeAuthority(**AUTHORITY),))
+
+    # A seller's accepted deal keeps the name it was agreed under.
+    assert validate_terms(data, seller) == decode_terms(data)
+    if accepted:
+        assert validate_terms(data, buyer) == decode_terms(data)
+        return
+    with pytest.raises(ValueError) as refused:
+        validate_terms(data, buyer)
+    assert stated in str(refused.value)
+    assert (named or "the authority's default applies") in str(refused.value)
+
+
 def test_once_no_adapter_and_reserved_bond():
     data = terms()
     del data["early_termination"]

@@ -154,7 +154,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-buyer"
-version = "0.11.3"
+version = "0.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -196,7 +196,7 @@ requires-dist = [
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
     { name = "arkhai-kit-arkhai-payments", specifier = "==0.11.0" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.6.4" },
-    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.7.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
     { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },

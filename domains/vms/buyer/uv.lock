@@ -460,7 +460,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.3"
+version = "0.16.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -515,10 +515,10 @@ requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.12.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.1" },
-    { name = "arkhai-kit-arkhai-payments", specifier = ">=0.8.0" },
+    { name = "arkhai-kit-arkhai-payments", specifier = ">=0.11.0" },
     { name = "arkhai-kit-config", specifier = ">=0.5.0" },
     { name = "arkhai-kit-contact-exchange", specifier = "==0.6.4" },
-    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.7.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
     { name = "arkhai-kit-deal-lifecycle-client", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle-contracts", specifier = ">=0.4.0" },

@@ -25,3 +25,26 @@ before approval.
 
 - **WHEN** a buyer is shown an option that names a rule system, and another that names none
 - **THEN** the first display's rule system is the name, and the second's says none is named and the authority's default applies
+
+### Requirement: Payment approval applies the run's terms policy
+Both compute buyers MUST pass the run's terms policy, with its per-term waivers, to payment approval, and a resumed run's policy MUST carry the waivers the run recorded. Approval of a rate mandate MUST refuse each term a default buyer refuses that the run did not waive, naming it, and MUST NOT refuse a term the run waived. With no policy supplied, approval MUST refuse every term a default buyer refuses.
+
+Every payment buyer's approval MUST hold the accepted dispute terms to the authorities the buyer accepts for the listing's registry, as selection does, and MUST refuse terms they do not admit. It MUST NOT refuse for them a mandate the payments service already holds this buyer's approval of; when the service does not say whether it does, the buyer MUST approve nothing.
+
+#### Scenario: A run waives a charged term end
+- **GIVEN** an accepted rate option whose term end charges its started period and whose payee stop returns
+- **WHEN** a buyer whose run waived the charged term end approves its mandate
+- **THEN** approval admits it
+
+#### Scenario: A run waives a different term
+- **GIVEN** an accepted rate option whose payee stop and term end both charge their started period
+- **WHEN** a buyer whose run waived only the charged term end approves its mandate
+- **THEN** approval refuses it, naming the charged payee stop
+
+#### Scenario: The entry changes before an accepted deal is approved
+- **WHEN** a run is resumed whose payment was never approved, and the buyer's entry for the option's authority now states another `rule_system`
+- **THEN** approval refuses it, naming both rule systems, and nothing is paid
+
+#### Scenario: The entry changes after an approval whose acknowledgement was lost
+- **WHEN** a run is resumed whose payment the service holds as approved, and the buyer's entry now states another `rule_system`
+- **THEN** the buyer reuses the same mandate and transaction and the purchase completes

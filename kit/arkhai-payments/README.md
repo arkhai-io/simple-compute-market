@@ -426,7 +426,11 @@ The rate `authorize` decides on a verified snapshot whose `observedAt` lags the
 storefront's clock by at most `[Settlement.arkhai_payments]
 snapshot_freshness_seconds` (default 5); every stop, end and funding bound is
 still checked at the storefront's clock. `PaymentApproval(terms_policy=...)`
-refuses at approval the default-buyer refusals the run's policy did not waive.
+refuses at approval the default-buyer refusals the run's policy did not waive, and,
+given the `registry_url` the listing came from, an Agreement whose dispute terms
+that registry's accepted authorities do not admit, the rule system an entry states
+among them. It never refuses for its authority a mandate the service already holds
+as approved, so a purchase whose acknowledgement was lost still resumes.
 
 For a rate mandate the adapter also takes an injectable clock and the freshness
 window. It exports immutable `PaymentOperation` descriptors through `describe`

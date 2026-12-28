@@ -47,11 +47,13 @@ def payer_selection(selected):
     )
 
 
-def payment_buyer(policy) -> PaymentApproval:
+def payment_buyer(policy, *, registry_url: str | None = None) -> PaymentApproval:
     """The run's approval, honouring the terms its settlement policy waived.
 
     The policy's option preference is the run's terms policy; a policy without
-    one approves only what a default buyer accepts.
+    one approves only what a default buyer accepts. ``registry_url``, the registry
+    the deal's listing came from, has approval hold the Agreement to the dispute
+    authorities the policy accepts there.
     """
     section = load_user_config().get("vms", {})
     preference = getattr(policy, "option_preference", None)
@@ -61,6 +63,7 @@ def payment_buyer(policy) -> PaymentApproval:
         ),
         AccountId.model_validate(section.get("payer_account")).root,
         terms_policy=preference if isinstance(preference, BuyerTermsPolicy) else None,
+        registry_url=registry_url,
     )
 
 
@@ -187,7 +190,9 @@ def make_payment_settle_hook(
                 return BuyResult(status="exited", reason="user_declined")
         try:
             final = settle_payment(
-                buyer=payment_buyer(policy),
+                buyer=payment_buyer(
+                    policy, registry_url=str(match.get("source_registry_url") or ""),
+                ),
                 agreement_bytes=outcome.agreement_bytes,
                 settlement_data=outcome.settlement_data or {},
                 seller_url=seller_url,

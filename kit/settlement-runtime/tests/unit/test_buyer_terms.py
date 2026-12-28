@@ -219,6 +219,18 @@ def test_the_disclosure_names_waivers_an_option_does_not_need():
     ]
 
 
+def test_the_disclosure_always_says_which_rule_system_a_case_takes():
+    unnamed = _option(early=ON_DEMAND)
+    lifecycle = deepcopy(unnamed.lifecycle)
+    lifecycle["adjudication"]["rule_system"] = "mechanical-only"
+    named = unnamed.model_copy(update={"lifecycle": lifecycle})
+
+    assert _rows(named, frozenset())["Rule system"] == ["mechanical-only"]
+    assert _rows(unnamed, frozenset())["Rule system"] == [
+        "none named; the authority's default applies"
+    ]
+
+
 def test_a_run_without_waivers_discloses_none():
     assert "Waivers in force" not in _rows(REFUSED["no_penalty"], frozenset())
     assert "Waivers in force" not in _rows(_option(adapter=False), frozenset(), adapter=False)

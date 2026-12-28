@@ -76,6 +76,7 @@ class DisputeEntry(DisputeAuthority):
             frozenset(self.advertisement.mechanisms),
             self.advertisement.minimum_dispute_window_seconds,
             self.advertisement.minimum_case_hold_seconds,
+            self.rule_system,
         )
 
 

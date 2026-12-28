@@ -105,7 +105,8 @@ evidence rests on.
 - `registry-discovery`: "A registry may recommend dispute authorities", for the keys a
   recommendation carries.
 - `buyer-orchestration`: "Buyers approve explicit compute price and end terms", for the
-  rule system shown before approval.
+  rule system shown before approval; and "Payment approval applies the run's terms policy",
+  for the authority match approval repeats.
 - `test-compatibility`: "Rate deals and dispute filings are verified live against a
   prepared topology", for the new twins, the bare-metal scenarios, the rule system and its
   adjudicator, the paid-out case's requirement, stages shared across domains and the

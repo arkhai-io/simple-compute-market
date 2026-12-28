@@ -917,7 +917,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.3"
+version = "0.16.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -947,7 +947,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.3-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]

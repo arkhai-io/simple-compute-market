@@ -936,7 +936,10 @@ stated. Where the entry states none, any is accepted.
 | none | refused | accepted, shown |
 
 The check runs where the authority match runs: when the buyer selects an option, and again
-on the terms it is about to approve. The approval display always carries a "Rule system"
+on the terms it is about to approve. A mandate the payments service already holds as
+approved is not about to be approved: a resumed purchase replays it whatever the entry says
+now, as an accepted payment deal is resumed, and where the service does not say whether it
+holds one the buyer approves nothing. The approval display always carries a "Rule system"
 row, the name or "none named; the authority's default applies".
 
 A buyer ignores its entry's `dispute_window_seconds` and `case_hold_max_seconds`, which are
