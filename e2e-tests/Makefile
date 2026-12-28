@@ -243,7 +243,7 @@ E2E_REQUIRE_PROVISIONING_MODE = $(if $(filter mock real,$(PROVISIONING_MODE)),,$
 # scripts/release_images.py, reading the declaration, checks that each release
 # image the lane's Compose files run is present before anything is torn down or
 # built, and once the stack is up records the manifest digest each runs in
-# .snapshot/e2e-release-images-<lane>.json. Unset, a lane builds every image.
+# .artifacts/e2e-release-images-<lane>.json. Unset, a lane builds every image.
 RELEASE_IMAGES ?=
 E2E_REQUIRE_RELEASE_IMAGES = $(if $(filter-out 1,$(RELEASE_IMAGES)),$(error RELEASE_IMAGES must be 1 or unset, not '$(RELEASE_IMAGES)'))
 RELEASE_IMAGES_SCRIPT := python3 scripts/release_images.py

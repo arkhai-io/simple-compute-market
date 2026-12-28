@@ -19,7 +19,7 @@ that dispatched a run asks for `workflow_dispatch`.
 
 `--evidence <commit>` makes the fetch validation's `pipeline` evidence of that
 commit, which a run dispatched for it describes: the run of the commit is waited
-for and its logs kept under `.snapshot/evidence/<commit>/pipeline/<attempt>/`, with
+for and its logs kept under `.artifacts/evidence/<commit>/pipeline/<attempt>/`, with
 a `summary.json` naming the run, its conclusion, the logs kept, and whether it
 passed, written whatever happened, so a fetch that found no run leaves an attempt
 saying why. An attempt is named by the UTC time it started, of fixed width, as
@@ -44,9 +44,9 @@ from typing import IO, Any, Callable, Sequence
 
 
 DEFAULT_WORKFLOW = "e2e.yml"
-DEFAULT_OUTPUT_DIR = Path(".snapshot/e2e-logs")
+DEFAULT_OUTPUT_DIR = Path(".artifacts/e2e-logs")
 # Where validation's evidence is kept, under the commit it describes; Git ignores it.
-EVIDENCE_ROOT = Path(".snapshot/evidence")
+EVIDENCE_ROOT = Path(".artifacts/evidence")
 EVIDENCE_KIND = "pipeline"
 ATTEMPT_FORMAT = "%Y%m%dT%H%M%S.%fZ"
 RUN_LIST_LIMIT = 100
