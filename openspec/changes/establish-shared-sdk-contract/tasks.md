@@ -705,34 +705,76 @@ Files:
 - the root `Makefile`, `scripts/uv_project.py`, `scripts/check_project_layout.py`,
   `.gitignore`, and the scripts that read every project's `src/`.
 
-- [ ] 6.1 List the services once, in `api_specifications.py`: each specification, its class
+- [x] 6.1 List the services once, in `api_specifications.py`: each specification, its class
   mapping `api-classes.toml`, the service package and the client package. Every script below
   and every Make target reads the list. Verify: a unit test holds each entry's paths to the
   tree, and a specification no entry names fails.
-- [ ] 6.2 Check a specification with `make check-api-specifications` (D9, D11, D22, D24):
+  Done: the list starts empty, and section 9 adds the registry. A fixture's specification
+  and a client's copy of one are not looked for. Unit:
+  `scripts/tests/test_api_specifications.py`.
+- [x] 6.2 Check a specification with `make check-api-specifications` (D9, D11, D22, D24):
   the document's OpenAPI 3.1 structure by `openapi-spec-validator`; everything 5.2's reader
   refuses, by calling it; `servers` stated; an `operationId` not in snake case, or two that
   collide once converted; and a mapping row that names no schema or no importable class.
   Verify: a unit test for each refusal, naming the operation and the field.
-- [ ] 6.3 Generate a service's classes with a pinned `datamodel-code-generator` into its
+  Done: the class a mapping row names is looked for in the source of this repository's
+  projects, by parsing it, so the check imports no service; the service's own suite imports
+  it, through 6.3's agreement check. Refused beside what the task lists: an `operationId` that is a
+  Python keyword, and one that would take the name of another operation's other forms, such
+  as `list_items_sync`. The names collide in camel case, the only form in which they can.
+  Because the generated classes import a mapped class and no module the architecture check
+  reads does, `scripts/architecture.py` counts each mapping row as an import of the class's
+  package, which `test_architecture.py` shows undeclared.
+  Unit, over a specification the test edits: `scripts/tests/test_check_api_specifications.py`,
+  one of whose tests runs the check over the real list, so `make test` holds it.
+- [x] 6.3 Generate a service's classes with a pinned `datamodel-code-generator` into its
   package's `generated/` folder (D8). A schema in `[classes]` is imported from the path the
   row names, not generated. Provide the agreement check a service's tests run over its
   mapping: what a mapped class admits, refuses and serializes, its schema does. Verify: unit
   tests with one mapped class that agrees, and one given a required field its schema does
   not name, which fails naming the class and the field.
-- [ ] 6.4 Generate a Python client from the stock templates of the pinned OpenAPI Generator,
+  Done: datamodel-code-generator 0.118.0, locked with everything beneath it in the virtual
+  project `scripts/class-generator`. Generated classes convert nothing and read a
+  format as an annotation, so a number sent as text, or an integer sent for a `date-time`, is
+  refused as its schema refuses it, and a time is given back as it was written. The agreement check is
+  `market_authenticated_requests.fixtures.class_agreement.disagreements("<package>", *classes)`,
+  given the classes the suite imported and naming any the mapping has beside them, in the
+  kit every service already depends on and beside the reader, since a service's suite cannot
+  import `scripts/`; its schema library is behind the extra `class-agreement`. Its instances are
+  written here: a library that makes instances of a schema makes none just outside it, nor any
+  at the class's own bounds. It tries both
+  sides on instances made from the schema and varied one value at a time, not on every
+  instance. Unit: `kit/authenticated-requests/tests/unit/test_class_agreement.py`, eleven
+  differences, each naming the class and nine the field too, two only the schema's message
+  about it, and one class that agrees. External-process:
+  the mapped schema is imported and the rest generated, in
+  `scripts/tests/test_generate_api_code.py`.
+- [x] 6.4 Generate a Python client from the stock templates of the pinned OpenAPI Generator,
   with its asynchronous and synchronous forms, into the client package's `generated/` folder,
   with a copy of the specification beside it for the signing transport to read (D12, D20).
   Method names are the operations' `operationId`. Verify, over the synthetic service: both
   forms have the same methods and no others; unknown fields and an integer above 2^53
   survive; and the settings hold no template of this repository.
-- [ ] 6.5 Stamp and reuse (D13): `inputs` computed from the specification, the pinned
+  Done: one class, `DefaultApi`, whatever tags the operations carry, since the generator is
+  handed a copy without them. External-process, the generated client imported and called over
+  an `httpx` mock transport: `scripts/tests/test_generate_api_code.py`. The methods compared
+  are each operation's plain form and its `_sync` form; the generator also writes
+  `_with_http_info` and `_without_preload_content` forms of both.
+- [x] 6.5 Stamp and reuse (D13): `inputs` computed from the specification, the pinned
   generators, their settings, the mapping and the generation script; `output` from the files.
   Where they match, nothing runs. Otherwise the folder is filled whole from the per-user
   cache or by generating, so that an interrupted or a parallel run leaves no half-written
   folder. Verify: unit tests with a stand-in generator for each scenario of "Generated code
   is built, never committed, and reused by digest", and for two builds at once.
-- [ ] 6.6 Run it where wheels and environments are made (D13): `make generate-api-code`,
+  Done: the cache is `~/.cache/simple-compute-market/generated-api-code`, or beneath
+  `XDG_CACHE_HOME`, under one lock the system releases when its holder dies. A folder is
+  written beside its place and renamed into it, so a run stopped between the two renames
+  leaves no folder, which the next run fills. Unit, with a stand-in generator: nothing
+  changed, a specification edited, five edits by hand, another checkout, an altered cache,
+  a mapping edited, a generator that fails, and two builds at once, as threads of one process,
+  the second having found the folder stale while the first held the lock. A killed process is
+  not tested.
+- [x] 6.6 Run it where wheels and environments are made (D13): `make generate-api-code`,
   before the wheels in `make dist`, `make dist-release` and `make dist-ci`, before a
   project's `reinit`, and in validation, a load's snapshot build among them. The generator is
   installed only when something must be generated. Ignore `generated/` in Git, and let a
@@ -741,24 +783,90 @@ Files:
   answer the same with the folders present and absent. Verify: `scripts/tests/test_check_project_layout.py`
   admits that one entry and refuses any other; a unit test runs the tree-reading checks both
   ways; and the synthetic service's wheel holds its generated files and stamp.
-- [ ] 6.7 Compile a TypeScript client of every listed specification under `--strict`, with
+  Done: every root target that builds a wheel names `generate-api-code` itself, so the order
+  holds under `-j`, and a load's `make dist` in its snapshot has it with no change of its own;
+  a test reads it of every target make itself finds building a wheel, and no load was run.
+  `uv_project.py reinit` runs it for its project alone. Four checks walk the tree and now
+  leave the folder out: architecture, time reads, environment reads and comment hygiene. The
+  local-import check reads the change's diff, which holds no ignored file. `check-project-layout` also refuses a listed package without
+  the entry, whose wheel would silently lack its code. Unit and external-process:
+  `test_check_project_layout.py`, `test_generated_code_is_not_read.py`,
+  `test_generated_code_precedes_wheels.py`, `test_uv_project.py`, and the wheels of the
+  synthetic service and its client in `test_generate_api_code.py`.
+- [x] 6.7 Compile a TypeScript client of every listed specification under `--strict`, with
   `make check-typescript-clients`: generated by the same pinned generator into a temporary
   directory, by a pinned TypeScript, naming the specification that fails (D15). Verify: the
   synthetic specification compiles, and a unit test with a stand-in compiler's failure names
   the specification.
-- [ ] 6.8 Hold that no image carries a generator (D9, D13): a test refuses a service whose
+  Done: TypeScript 5.9.3, one archive pinned by sha256 in `scripts/typescript-pins.toml`; Node
+  is the machine's own. External-process: the synthetic specification compiles, and with the
+  compiler's DOM library taken away the check names it. Unit: a stand-in compiler's failure
+  names it, and the compiler's archive, a stand-in, is fetched once and verified on every run.
+- [x] 6.8 Hold that no image carries a generator (D9, D13): a test refuses a service whose
   locked runtime dependencies hold either generator, and a Dockerfile naming one or a Java
   runtime in any stage. Verify: the test passes over every service's lock and Dockerfile,
   and fails over a copy with each.
-- [ ] 6.9 Verification. Script tests, unit and external-process:
+  Done: `scripts/tests/test_images_hold_no_generator.py`, over every project's lock and every
+  tracked Dockerfile. It follows runtime dependencies and extras: `kit/arkhai-payments` and
+  `kit/arkhai-mediation` hold datamodel-code-generator among their development tools, for
+  their committed models. A dependency group is followed where the project's Dockerfile
+  installs it, by name as the buyer binary's does or by leaving `--no-dev` out; the tests put
+  a generator beneath a runtime dependency and in a group, and in no extra.
+- [x] 6.9 Verification. Script tests, unit and external-process:
   - `make test-release-tooling`, its `TESTS` naming the new files and
     `scripts/tests/test_install_openapi_generator.py`, passes;
   - `make check-typescript-clients` and `make check-packaging` pass;
   - a second `make dist` starts no generator;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done: `make test-release-tooling`, whole, 2124 passed; `make -C kit
+  test-authenticated-requests` 481 passed; `make check-typescript-clients`,
+  `make check-api-specifications` and `make check-packaging` pass, and so does the pre-commit
+  run, with every suite. The list is empty, so
+  those checks and the second `make dist` say nothing yet of a real service: what shows them
+  is `test_a_second_run_starts_neither_generator` and the other tests over the synthetic one,
+  which run both pinned generators and the pinned compiler.
+
   End-to-end: none exercises generation, and none is owed. Every lane's images are built
   from the wheels once section 9 puts generated code in one.
+
+Handoff:
+
+- A service is added by one `Service(name, package, client)` in `scripts/api_specifications.py`,
+  the `artifacts` entry in its and its client's `pyproject.toml`, and its `openapi.json`. Its
+  classes are then `<package>.generated.models`, and its client
+  `<client>.generated.DefaultApi`.
+- Outside the plan: `uv run --with <distribution>` keeps the environment it first made for a
+  version, so `make test-release-tooling` could run against an earlier build of
+  `kit/identity`. `uv_project.py wheels` names each wheel's file, which uv does read again.
+- Generated classes are strict. A hand-written class that converts, such as one with a plain
+  `int` field, disagrees with its schema; section 9 meets this first, on `ListingRecord`.
+- A schema of which no instance can be made by its types alone, one with a pattern, needs an
+  `examples` entry for the agreement check.
+- A client's wheel changes when its service's specification does, though no tracked file of
+  the client's moved. Nothing asks for the client's version then but
+  `make check-release-versions`, at a load.
+- The generated client imports `httpx`, `pydantic`, `python-dateutil` and
+  `typing-extensions`, which the client package must declare. The architecture check does not
+  read the generated folder, so it does not ask for them.
+- A model made by `from_dict` sends a nullable member it was not given as `null`.
+- The tests that run a pinned generator or Node skip where the machine has not got it, except
+  under `API_GENERATORS_REQUIRED=1`, which `tests.yml` sets in the job
+  `test · test-deployment-packaging`, where the scripts' tests run.
+- A suite's own test of its package's import boundary also walks `src/`: `kit/site`'s and the
+  provisioning service's do. One over a package given a `generated/` folder reads it too.
+- Task 11.9's promotion also has to correct what these say of the build:
+  `docs/guidance/engineering/packaging-python.md` ("Nothing remaps the package"),
+  `docs/guidance/repository/project-environments.md` and
+  `openspec/specs/deployment-state/architecture.md` (what `reinit` does),
+  `docs/guidance/repository/packaging-checks.md` (what a build fetches, and what the time and
+  environment checks read), `docs/guidance/repository/package-layers.md`, "Layers" (what the
+  architecture check reads), `openspec/specs/market-change-workflow/README.md`, "The closing
+  checks" (that comment hygiene exempts nothing), and
+  `docs/guidance/repository/static-configuration-tests.md` (the variables CI requires tools
+  with).
+- A hand-written class with a `datetime` field disagrees with a schema of `format: date-time`,
+  which admits any text. State the pattern, or let the class hold the text.
 
 ## 7. The signing transport and the answer check
 
@@ -1512,8 +1620,9 @@ returns the change to implementation.
     `docs/guidance/engineering/packaging-hatchling.md`, "The wheel target names the one
     package"; `docs/guidance/repository/project-layout.md`, "Project layout", and
     `docs/guidance/repository/packaging-checks.md`, "Checks", which state the `artifacts`
-    entry; and the merge of "Generated code is built, never committed, and reused by digest"
-    and "No service image holds a code generator".
+    entry; the documents section 6's handoff lists; and the merge of "Generated code is
+    built, never committed, and reused by digest" and "No service image holds a code
+    generator".
   - **D14** and **D18** have no permanent destination.
   - **D15** to the merge of `buyer-orchestration`'s "A production buyer reaches a storefront
     only through its client", and `openspec/specs/buyer-orchestration/architecture.md`,

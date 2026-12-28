@@ -5,6 +5,10 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
+from api_specifications import Service
+
 _SPEC = importlib.util.spec_from_file_location(
     "check_project_layout", Path(__file__).resolve().parents[1] / "check_project_layout.py"
 )
@@ -34,6 +38,32 @@ def test_a_conforming_project_passes(tmp_path):
     _project(tmp_path, "kit/a", CONFORMING)
 
     assert checker.problems(tmp_path) == []
+
+
+def test_the_generated_folder_is_the_one_artifact_a_wheel_may_name(tmp_path):
+    _project(tmp_path, "kit/a", CONFORMING + 'artifacts = ["src/pkg/generated/"]\n')
+
+    assert checker.problems(tmp_path) == []
+
+
+@pytest.mark.parametrize("artifacts", [
+    '["src/pkg/data/"]', '["src/pkg/generated/", "src/pkg/data/"]', '["src/other/generated/"]', '["generated/"]', '[]',
+])
+def test_any_other_artifact_is_refused(tmp_path, artifacts):
+    _project(tmp_path, "a", CONFORMING + f"artifacts = {artifacts}\n")
+
+    assert checker.problems(tmp_path) == [
+        'a: the wheel target must be exactly packages = ["src/<package>"] (also sets artifacts)'
+    ]
+
+
+def test_a_listed_package_whose_wheel_leaves_out_its_generated_code_is_refused(tmp_path):
+    _project(tmp_path, "service", CONFORMING + 'artifacts = ["src/pkg/generated/"]\n')
+    _project(tmp_path, "client", CONFORMING)
+
+    assert checker.problems(tmp_path, [Service("s", "service/src/pkg", "client/src/pkg")]) == [
+        'client: its wheel leaves out its generated code; set artifacts = ["src/pkg/generated/"]'
+    ]
 
 
 def test_a_directory_mapped_package_is_refused(tmp_path):

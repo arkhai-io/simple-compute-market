@@ -1,0 +1,12 @@
+# The generator of a service's request and response classes, which
+# `scripts/generate_api_code.py` runs. A virtual project, so it builds no wheel: its
+# lock fixes every version that shapes the classes, the two formatters among them, and
+# is part of what decides whether they are generated again.
+[project]
+name = "arkhai-class-generator"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["datamodel-code-generator==0.118.0"]
+
+[tool.uv]
+package = false

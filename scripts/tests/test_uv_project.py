@@ -272,3 +272,53 @@ def test_a_derivation_failure_runs_nothing(tmp_path, breakage):
     assert uv_project.main([command, "--project", str(project)], root=root, run=run,
                            uv_problem=_uv_ok) == 2
     assert run.calls == []
+
+
+def test_reinit_makes_the_projects_generated_code_current_before_it_syncs(tmp_path):
+    root = _repository(tmp_path)
+    project = _project(root, sources={"arkhai-core": WHEELHOUSE})
+    order = []
+
+    def generate(named):
+        order.append(("generate", named))
+        return 0
+
+    def run(command, cwd):
+        order.append((command[1], cwd))
+        return 0
+
+    assert uv_project.main(["reinit", "--project", str(project)], root=root, run=run, uv_problem=_uv_ok,
+                           generate=generate) == 0
+    assert order == [("generate", project), ("sync", project)]
+
+
+def test_reinit_syncs_nothing_when_its_code_cannot_be_generated(tmp_path):
+    root, run = _repository(tmp_path), _Recorder()
+    project = _project(root, sources={"arkhai-core": WHEELHOUSE})
+
+    assert uv_project.main(["reinit", "--project", str(project)], root=root, run=run, uv_problem=_uv_ok,
+                           generate=lambda named: 1) == 1
+    assert run.calls == []
+
+
+def test_wheels_names_the_file_of_every_internal_wheel_and_the_projects_own(tmp_path, capsys):
+    root = _repository(tmp_path)
+    _project(root, "core", name="arkhai-core", version="1.2.0")
+    project = _project(root, sources={"arkhai-core": WHEELHOUSE, "httpx": {"registry": "https://pypi.org/simple"}})
+    for wheel in ("arkhai_core-1.1.0", "arkhai_core-1.2.0", "arkhai_consumer-0.2.0"):
+        (root / ".dist" / f"{wheel}-py3-none-any.whl").touch()
+
+    assert uv_project.main(["wheels", "--project", str(project)], root=root) == 0
+
+    assert capsys.readouterr().out.split() == [
+        "--with", str(root / ".dist/arkhai_consumer-0.2.0-py3-none-any.whl"),
+        "--with", str(root / ".dist/arkhai_core-1.2.0-py3-none-any.whl"),
+    ]
+
+
+def test_wheels_refuses_one_that_is_not_built(tmp_path, capsys):
+    root = _repository(tmp_path)
+    project = _project(root)
+
+    assert uv_project.main(["wheels", "--project", str(project)], root=root) == 2
+    assert "holds no wheel of arkhai-consumer 0.2.0; run make dist" in capsys.readouterr().err

@@ -266,3 +266,8 @@ openspec/changes/archive/guidance-reviews.jsonl
 
 # macOS Finder metadata.
 .DS_Store
+
+# The classes and clients the build generates from the services' specifications, and a
+# folder of them being replaced (scripts/generate_api_code.py).
+generated/
+.generated-*/

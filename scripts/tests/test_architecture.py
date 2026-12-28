@@ -808,3 +808,14 @@ def test_configuration_fails_on_a_mechanism_row_without_its_kits_list(tmp_path):
     keys = _configuration(tree)
     assert ("configuration", "mechanism", "single") in keys
     assert ("configuration", "mechanism", "empty") in keys
+
+
+def test_a_class_a_mapping_names_is_an_import_of_its_package(tmp_path):
+    tree = _tree(tmp_path)
+    tree.project("kit/served", "kit-served", modules={
+        "api-classes.toml": '[classes]\nListing = "kit_base.a.Listing"\nOwn = "kit_served.b.Own"\n'})
+
+    (finding,) = tree.findings(rules=("undeclared_import",))
+
+    assert finding.key == ("undeclared_import", "kit-served", "kit-base")
+    assert finding.sites[0].file == "kit/served/src/kit_served/api-classes.toml"

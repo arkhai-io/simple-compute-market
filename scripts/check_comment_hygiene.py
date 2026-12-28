@@ -39,6 +39,8 @@ import re
 import sys
 from pathlib import Path
 
+from api_specifications import GENERATED_FOLDER
+
 ROOT = Path(__file__).resolve().parents[1]
 
 HISTORY_PATTERN = re.compile(
@@ -46,7 +48,7 @@ HISTORY_PATTERN = re.compile(
     r"|\btasks\.md\b|\bdesign\.md\b|\bproposal\.md\b")
 HISTORY_SUFFIXES = (".py", ".yml", ".yaml")
 HISTORY_EXCLUDED_DIRS = frozenset(
-    {"openspec", ".git", "__pycache__", ".venv", ".dist", "node_modules", "build"})
+    {"openspec", ".git", "__pycache__", ".venv", ".dist", "node_modules", "build", GENERATED_FOLDER})
 
 # Read change documents by name, as the change workflow's own checks do.
 HISTORY_EXEMPT_FILES = frozenset({"scripts/check_citations.py"})

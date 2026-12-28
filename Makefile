@@ -40,6 +40,7 @@ DIST_DIR := ${CURDIR}/.dist
 
 .PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
+.PHONY: generate-api-code check-api-specifications check-typescript-clients dist-specification-reader
 .PHONY: test-release-tooling check-sdk-contract check-sdk-coverage refresh-sdk-contract install-openapi-generator generate-sdk-bindings check-sdk-bindings test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
@@ -81,6 +82,19 @@ dist-release-set:dist-injected-time dist-keyset-aead dist-request-replay dist-ev
 # its image in the API-credit lane; and the account double, whose application the
 # buyer CLI's login tests run in process.
 dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app
+
+# A wheel may hold code generated from a specification, so none is built before that code
+# is current, whichever target builds it and under -j too.
+dist-domains dist-apicredits-sample-app dist-storefront-client dist-policy \
+dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning \
+dist-compute-provisioning-ansible dist-compute-provisioning-service dist-registry-client \
+dist-arkhai-core-registry dist-identity dist-core dist-arkhai-core-buyer \
+dist-arkhai-core-storefront dist-kits dist-ci-kits dist-alkahest dist-config dist-injected-time \
+dist-keyset-aead dist-request-replay dist-eventing dist-lane-double-controls \
+dist-account-lane-double dist-specification-reader: generate-api-code
+
+generate-api-code: ## Make each service's classes and client current with its specification: generated, or taken from the user's cache, only where an input or a file changed
+	python3 scripts/generate_api_code.py
 
 dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
 
@@ -234,9 +248,21 @@ pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_P
 # The library the contract's check validates its OpenAPI 3.1 document with.
 OPENAPI_VALIDATOR := 'openapi-spec-validator>=0.9,<0.10'
 
-test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
+# The wheels the services' own reader of a specification comes in, for a check or a test
+# that calls it, and each one's file, for uv.
+dist-specification-reader: dist-identity dist-injected-time dist-request-replay
+	$(MAKE) -C kit dist-authenticated-requests DIST_DIR=$(DIST_DIR)
+SPECIFICATION_READER = $$(python3 scripts/uv_project.py wheels --project kit/authenticated-requests)
+
+check-api-specifications: dist-specification-reader ## Refuse a service's specification that is no OpenAPI 3.1, that its service would refuse at startup, or that no client can be made from, naming the operation and the field
+	uv run --no-project --with $(OPENAPI_VALIDATOR) $(SPECIFICATION_READER) python3 scripts/check_api_specifications.py
+
+check-typescript-clients: ## Refuse a service's specification whose generated TypeScript client does not compile under --strict; needs node
+	python3 scripts/check_typescript_clients.py
+
+test-release-tooling: dist-specification-reader ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
 	uv run --no-project --with pytest --with $(OPENAPI_VALIDATOR) --with jsonschema --with 'eth-account>=0.13,<0.14' \
-		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
+		$(SPECIFICATION_READER) --with pyyaml \
 		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 
 check-sdk-contract: ## Refuse a client contract in sdk/contracts that is incomplete or contradicts itself, naming the operation and the field, or whose coverage inventory or committed bindings check-sdk-coverage or check-sdk-bindings refuses

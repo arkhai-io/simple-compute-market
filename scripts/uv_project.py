@@ -7,8 +7,9 @@ otherwise. `--reinstall-package` replaces the installed code;
 dependencies the lock records. This script derives the internal packages from
 the project's `uv.lock` when it runs, so no caller lists them:
 
-- `reinit` syncs the project environment, upgrading and reinstalling every
-  internal package. It may rewrite the lock; that rewrite is what to commit.
+- `reinit` makes the project's generated code current, then syncs its
+  environment, upgrading and reinstalling every internal package. It may rewrite
+  the lock; that rewrite is what to commit.
 - `image -- <uv sync options>` syncs an image environment from the committed
   lock with `--locked`, reinstalling every internal package so a persistent
   uv cache cannot supply a previous build of a same-version wheel.
@@ -19,6 +20,9 @@ the project's `uv.lock` when it runs, so no caller lists them:
   repository distribution the lock names, so one that has drifted to a
   package index returns to the wheelhouse. A project named with no lock yet
   is locked for the first time.
+- `wheels` prints `uv run`'s `--with` options for the project's own wheel and
+  every internal wheel its lock names, each by its file: uv keeps an environment
+  it made for a version, so a rebuilt wheel it was given by name is not seen.
 
 An internal package is one the lock resolves from the repository wheelhouse.
 A lock that resolves anything from another local path is an error. Any
@@ -40,10 +44,11 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,6 +59,8 @@ _SKIPPED_DIRS = {".venv", "node_modules", "openspec", ".git"}
 Runner = Callable[[Sequence[str], Path], int]
 # Why the installed uv may not write a lock, or None when it may.
 UvProblem = Callable[[], str | None]
+# Makes a project's generated code current; returns an exit status.
+Generate = Callable[[Path], int]
 _REWRITES_LOCK = ("lock", "reinit")
 
 
@@ -62,6 +69,13 @@ def _installed_uv_problem() -> str | None:
     # run `image` and `install-wheel`, which never reach this function.
     from check_uv_version import problem
     return problem()
+
+
+def _generate_api_code(project: Path) -> int:
+    # Imported here, not at module level: an image build copies this script without it,
+    # and it imports this module.
+    from generate_api_code import main as generate_api_code
+    return generate_api_code(["--project", str(project)])
 
 
 class DerivationError(Exception):
@@ -119,14 +133,19 @@ def declared_python(root: Path) -> str:
     return version
 
 
+def projects(root: Path) -> Iterator[Path]:
+    """Every directory of the repository holding a pyproject."""
+    for pyproject in sorted(root.rglob("pyproject.toml")):
+        if not _SKIPPED_DIRS & set(pyproject.relative_to(root).parts):
+            yield pyproject.parent
+
+
 def repository_versions(root: Path) -> dict[str, str]:
     """The declared version of every distribution a repository project declares."""
     versions = {}
-    for pyproject in sorted(root.rglob("pyproject.toml")):
-        if _SKIPPED_DIRS & set(pyproject.relative_to(root).parts):
-            continue
+    for project in projects(root):
         try:
-            name, version = declared_distribution(pyproject.parent)
+            name, version = declared_distribution(project)
         except DerivationError:
             continue
         versions[normalise(name)] = version
@@ -195,6 +214,22 @@ def lock_command(project: Path, root: Path, repository: set[str]) -> list[str]:
     ]
 
 
+def wheel_options(project: Path, root: Path) -> list[str]:
+    """`--with` and the file of each internal wheel the project's lock installs, its own too."""
+    wheelhouse = root / WHEELHOUSE_NAME
+    internal = {*wheelhouse_packages(project, wheelhouse), normalise(declared_distribution(project)[0])}
+    versions = repository_versions(root)
+    options = []
+    for name in sorted(internal):
+        if name not in versions:
+            raise DerivationError(f"{project / 'uv.lock'} names {name}, which no project here declares")
+        built = sorted(wheelhouse.glob(f"{name.replace('-', '_')}-{versions[name]}-*.whl"))
+        if not built:
+            raise DerivationError(f"{wheelhouse} holds no wheel of {name} {versions[name]}; run make dist")
+        options += ["--with", str(built[0])]
+    return options
+
+
 def locked_projects(root: Path) -> list[Path]:
     """Every project directory holding both a pyproject and a lock."""
     projects = []
@@ -222,6 +257,7 @@ def _parser() -> argparse.ArgumentParser:
     for name, help_text in (
         ("reinit", "sync the project environment, refreshing internal packages"),
         ("install-wheel", "install the project's own wheel from the wheelhouse"),
+        ("wheels", "print uv run's options for the wheels the project's lock installs"),
     ):
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--project", type=Path, default=Path.cwd())
@@ -236,16 +272,20 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT,
-         run: Runner = _run, uv_problem: UvProblem = _installed_uv_problem) -> int:
+         run: Runner = _run, uv_problem: UvProblem = _installed_uv_problem,
+         generate: Generate = _generate_api_code) -> int:
     args = _parser().parse_args(argv)
     if args.command in _REWRITES_LOCK and (found := uv_problem()):
         print(f"uv_project: {args.command} refused: {found}", file=sys.stderr)
         return 2
     try:
         if args.command == "lock":
-            projects = [p.resolve() for p in args.projects] or locked_projects(root)
+            named = [p.resolve() for p in args.projects] or locked_projects(root)
             repository = set(repository_versions(root))
-            planned = [(project, lock_command(project, root, repository)) for project in projects]
+            planned = [(project, lock_command(project, root, repository)) for project in named]
+        elif args.command == "wheels":
+            print(shlex.join(wheel_options(args.project.resolve(), root)))
+            return 0
         else:
             project = args.project.resolve()
             if args.command == "reinit":
@@ -260,6 +300,8 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT,
         print(f"uv_project: {exc}", file=sys.stderr)
         return 2
 
+    if args.command == "reinit" and (status := generate(project)):
+        return status
     failed = [project for project, command in planned if run(command, project) != 0]
     for project in failed:
         print(f"uv_project: {args.command} failed in {project}", file=sys.stderr)

@@ -6,7 +6,11 @@ installs it editable. This check rejects:
 
 - a distribution whose wheel target is anything but
   `packages = ["src/<package>"]` naming a package that exists, or that
-  remaps, includes, or excludes files through other build settings;
+  remaps, includes, or excludes files through other build settings. One more
+  entry may stand beside it, `artifacts = ["src/<package>/generated/"]`: Git
+  ignores the code the build generates, and hatchling leaves out what Git ignores;
+- a project of a service or client that `api_specifications.py` lists without that
+  entry, whose wheel would lack its generated code;
 - a `[tool.uv]` `find-links` declaration or `cache-keys` list;
 - a `[tool.uv.sources]` entry that names a path;
 - `UV_NO_EDITABLE`, `--no-editable`, or `no_editable` in a Makefile, shell
@@ -26,7 +30,10 @@ from __future__ import annotations
 import re
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
+
+from api_specifications import GENERATED_FOLDER, SERVICES, Service
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIPPED_DIRS = {".venv", "node_modules", "openspec", ".git"}
@@ -66,6 +73,8 @@ def pyproject_problems(pyproject: Path, root: Path) -> list[str]:
     target = build.get("targets", {}).get("wheel", {})
     extra = sorted(k for k in build if k != "targets") + sorted(k for k in target if k != "packages")
     packages = target.get("packages", [])
+    if packages and target.get("artifacts") == [f"{packages[0]}/{GENERATED_FOLDER}/"]:
+        extra.remove("artifacts")
     if extra or not (len(packages) == 1 and _PACKAGE.fullmatch(packages[0])):
         problems.append(
             f"{where}: the wheel target must be exactly packages = [\"src/<package>\"]"
@@ -104,11 +113,23 @@ def editable_problems(root: Path) -> list[str]:
     return problems
 
 
-def problems(root: Path = ROOT) -> list[str]:
+def left_out_problems(root: Path, services: Sequence[Service]) -> list[str]:
+    problems = []
+    for package in sorted({package for service in services for package in (service.package, service.client)}):
+        project, _, inside = package.partition("/src/")
+        entry = f"src/{inside.partition('/')[0]}/{GENERATED_FOLDER}/"
+        declared = tomllib.loads((root / project / "pyproject.toml").read_text("utf-8"))
+        target = declared.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
+        if entry not in target.get("artifacts", []):
+            problems.append(f"{project}: its wheel leaves out its generated code; set artifacts = [\"{entry}\"]")
+    return problems
+
+
+def problems(root: Path = ROOT, services: Sequence[Service] = SERVICES) -> list[str]:
     found = []
     for pyproject in _files(root, "pyproject.toml"):
         found += pyproject_problems(pyproject, root)
-    return found + editable_problems(root)
+    return found + left_out_problems(root, services) + editable_problems(root)
 
 
 def main() -> int:
