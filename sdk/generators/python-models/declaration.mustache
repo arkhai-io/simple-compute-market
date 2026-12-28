@@ -1,0 +1,11 @@
+OperationDeclaration(
+    signed_operation="{{{signed_operation}}}",
+    access="{{{access}}}",
+    request_profile="{{{request_profile}}}",
+    response_profile="{{{response_profile}}}",
+    audience={{#audience}}"{{{audience}}}"{{/audience}}{{^audience}}None{{/audience}},
+    roles=({{#roles}}"{{{.}}}", {{/roles}}),
+    resource={{#resource}}"{{{parameter}}}"{{/resource}}{{^resource}}None{{/resource}},
+    credential_policy={{#credential_policy}}"{{{credential_policy}}}"{{/credential_policy}}{{^credential_policy}}None{{/credential_policy}},
+    exact_retry={{#exact_retry}}"{{{exact_retry}}}"{{/exact_retry}}{{^exact_retry}}None{{/exact_retry}},
+)

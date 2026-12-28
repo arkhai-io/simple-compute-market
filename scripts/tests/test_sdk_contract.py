@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 from jsonschema import Draft202012Validator
 
+import install_openapi_generator
 import sdk_contract
 
 DESCRIPTOR = "get_registry_descriptor__well_known_arkhai_registry_descriptor_json_get"
@@ -348,3 +349,146 @@ def test_a_refused_bundle_fails_the_command_naming_the_operation(
     output = capsys.readouterr()
     assert output.out == ""
     assert output.err == f"ERROR: {DETAIL}: x-scm-operation is missing\n"
+
+
+class _Generator:
+    """Stands in for the pinned generator: it records each run's command and the files
+    it was given, and writes one file into the tree the configuration names."""
+
+    def __init__(self, *contents: str) -> None:
+        self.contents = list(contents)
+        self.commands: list[list[str]] = []
+        self.given: list[dict[str, bytes]] = []
+
+    def __call__(self, command: Sequence[str], directory: Path) -> str:
+        self.commands.append(list(command))
+        self.given.append({path.name: path.read_bytes() for path in directory.rglob("*") if path.is_file()})
+        options = dict(zip(command, command[1:]))
+        package = json.loads(Path(options["--config"]).read_text("utf-8"))["packageName"]
+        tree = Path(options["--output"]) / package.replace(".", "/")
+        tree.mkdir(parents=True)
+        (tree / "binding.py").write_text(self.contents.pop(0) if self.contents else "generated", encoding="utf-8")
+        return ""
+
+
+TOOLS = install_openapi_generator.Installed(java=Path("/tools/java"), jar=Path("/tools/generator.jar"))
+
+
+def _project(directory: Path) -> Path:
+    for binding in sdk_contract.BINDINGS:
+        (directory / binding.tree).mkdir(parents=True)
+        (directory / binding.tree / "earlier.py").write_text("earlier", encoding="utf-8")
+    return directory
+
+
+def _files(project: Path) -> dict[str, str]:
+    return {path.relative_to(project).as_posix(): path.read_text("utf-8")
+            for path in project.rglob("*") if path.is_file()}
+
+
+def test_generation_replaces_every_committed_tree(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+
+    sdk_contract.generate(sdk_contract.BUNDLE, project=project, tools=TOOLS, run=_Generator())
+
+    assert _files(project) == {f"{binding.tree}/binding.py": "generated" for binding in sdk_contract.BINDINGS}
+    sdk_contract.check_bindings(sdk_contract.BUNDLE, project=project, tools=TOOLS, run=_Generator())
+
+
+def test_a_refused_bundle_generates_nothing(copy: _Copy, tmp_path: Path) -> None:
+    project = _project(tmp_path / "project")
+    before, run = _files(project), _Generator()
+    copy.alter("openapi.json", _drop(DETAIL, "roles"))
+
+    with pytest.raises(sdk_contract.ContractError, match="roles is missing"):
+        sdk_contract.generate(copy.directory, project=project, tools=TOOLS, run=run)
+
+    assert (run.commands, _files(project)) == ([], before)
+
+
+def test_two_generations_that_differ_replace_nothing(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    before = _files(project)
+
+    with pytest.raises(sdk_contract.ContractError, match="two generations differ: binding.py differs"):
+        sdk_contract.generate(sdk_contract.BUNDLE, project=project, tools=TOOLS,
+                              run=_Generator("same", "same", "one", "another"))
+
+    assert _files(project) == before
+
+
+def test_a_generator_that_writes_no_tree_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(sdk_contract.ContractError, match="the generator wrote no tests/contract_bindings"):
+        sdk_contract.generate(sdk_contract.BUNDLE, project=tmp_path, tools=TOOLS, run=lambda command, directory: "")
+
+
+def test_bindings_the_bundle_does_not_generate_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(sdk_contract.ContractError) as refusal:
+        sdk_contract.check_bindings(sdk_contract.BUNDLE, project=_project(tmp_path), tools=TOOLS, run=_Generator())
+
+    assert str(refusal.value).splitlines() == [
+        "discovery_client: binding.py is missing", "discovery_client: earlier.py is not generated",
+        "discovery_server: binding.py is missing", "discovery_server: earlier.py is not generated",
+        "run `make generate-sdk-bindings` and commit the result"]
+
+
+def test_a_comparison_names_an_added_a_removed_and_a_changed_file(tmp_path: Path) -> None:
+    for name, files in {"expected": {"same": "1", "changed": "1", "removed": "1"},
+                        "actual": {"same": "1", "changed": "2", "added": "1", "__pycache__/same.pyc": "1"}}.items():
+        for path, content in files.items():
+            (tmp_path / name / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name / path).write_text(content, encoding="utf-8")
+
+    assert sdk_contract.compare_trees(tmp_path / "expected", tmp_path / "actual") == [
+        "added is not generated", "changed differs", "removed is missing"]
+
+
+def test_the_generator_is_given_the_bundle_the_templates_and_the_configuration_alone(tmp_path: Path) -> None:
+    run = _Generator()
+
+    sdk_contract.generate(sdk_contract.BUNDLE, project=tmp_path, tools=TOOLS, run=run)
+
+    inputs = [[sdk_contract.BUNDLE / "openapi.json", *binding.inputs()]
+              for binding in sdk_contract.BINDINGS for _ in range(2)]
+    assert [set(given) for given in run.given] == [{path.name for path in paths} for paths in inputs]
+    for given, paths in zip(run.given, inputs):
+        assert given == {path.name: path.read_bytes() for path in paths}
+        assert not [path for path in paths if path.is_relative_to(sdk_contract.ROOT / "core" / "registry" / "src")]
+    for command in run.commands:
+        work = Path(command[command.index("--input-spec") + 1]).parent
+        values = [part.split("=", 1)[-1] for part in command]
+        paths = [Path(value) for value in values if value.startswith("/") and not value.startswith("/tools/")]
+        assert paths and all(path.is_relative_to(work) for path in paths)
+
+
+def test_the_generator_is_told_the_method_names_and_the_contract_s_provenance(tmp_path: Path) -> None:
+    run = _Generator()
+
+    bundle = sdk_contract.generate(sdk_contract.BUNDLE, project=tmp_path, tools=TOOLS, run=run)
+
+    for command in run.commands:
+        options = dict(zip(command, command[1:]))
+        assert f"{DETAIL}=get_listing" in options["--operation-id-name-mappings"].split(",")
+        assert options["--additional-properties"] == (
+            f"contractVersion={bundle.manifest['version']},contractDigest={bundle.manifest['digest']}")
+
+
+def test_the_generator_runs_without_the_caller_s_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JAVA_TOOL_OPTIONS", "-Dother=1")
+
+    printed = sdk_contract._run(["/bin/sh", "-c", 'echo "[$JAVA_TOOL_OPTIONS] $HOME"'], tmp_path)
+
+    assert printed == f"[] {tmp_path}\n"
+
+
+def test_a_generator_that_fails_is_refused_with_what_it_printed(tmp_path: Path) -> None:
+    with pytest.raises(sdk_contract.ContractError, match="exit 3:\nno such template"):
+        sdk_contract._run(["/bin/sh", "-c", "echo no such template; exit 3"], tmp_path)
+
+
+def test_a_missing_generator_is_reported(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    assert sdk_contract.main(["check-bindings"]) == 1
+    assert "run `make install-openapi-generator`" in capsys.readouterr().err

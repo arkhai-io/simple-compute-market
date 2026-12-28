@@ -403,7 +403,7 @@ Files:
 - the root `Makefile`'s `install-openapi-generator`, `generate-sdk-bindings` and
   `check-sdk-bindings` targets.
 
-- [ ] 4.1 Pin OpenAPI Generator 7.29.0's CLI artifact and a Java runtime it supports
+- [x] 4.1 Pin OpenAPI Generator 7.29.0's CLI artifact and a Java runtime it supports
   in `openapi-generator-pins.toml` (D3). Each artifact has a URL and a sha256
   taken from a download, never from a published checksums file, as
   `scripts/gitleaks-pins.toml` pins gitleaks. `install_openapi_generator.py`
@@ -411,7 +411,15 @@ Files:
   cache, and does nothing when a verified install is present. Verify: unit tests
   refuse an artifact whose digest differs and install nothing, and they skip a
   verified install.
-- [ ] 4.2 Write the local templates and configurations (D3).
+
+  Done: the generator's jar, and a Temurin 21.0.13.1+2 runtime for Linux and macOS on x64
+  and arm64, each with a sha256 computed from a download of it. The plan's Java runtime is
+  one artifact per platform. The install records a digest of the unpacked runtime and is
+  verified against it on each use, so an altered install is refused. `platform_name` and the
+  verified download moved out of `install_gitleaks.py` into `scripts/pinned_artifacts.py`,
+  which both installers use. `install` was run
+  against the real artifacts on Linux x64 alone.
+- [x] 4.2 Write the local templates and configurations (D3).
   - **Client.** Each generated operation builds a request descriptor: its
     `operationId`, the signed operation and resource its `x-scm-operation` declares,
     the method, the path, and the exact query and body. It hands the descriptor to a
@@ -426,7 +434,20 @@ Files:
     generated from.
 
   Verify: 4.3's generation succeeds, and the trees hold these files.
-- [ ] 4.3 Write `sdk_contract.py generate` (D3, D1).
+
+  Done. Two directories the plan does not name: `sdk/generators/python-models/`, the
+  templates both bindings share, and its `README.md`. The client's transport interface and
+  the descriptor's type are in the generated `requests.py`, and each operation's handler
+  interface in `discovery_api_base.py`. `create_router` takes the admission dependency's
+  maker and each handler, so section 5's adapter supplies both. The models do not check a
+  field's `pattern`, a list's uniqueness, or a rule relating one field to another, which the
+  README says.
+
+  Outside the plan's files: `core/registry/tests/unit/test_discovery_bindings.py` exercises
+  the four generated operations and routes over a stand-in transport and handlers, and
+  three of the client's models directly; the server's models come of the same templates. It
+  verifies no signature and calls no registry handler, which are sections 5 and 7.
+- [x] 4.3 Write `sdk_contract.py generate` (D3, D1).
   1. It validates the bundle first, and a refusal writes no file.
   2. It runs the pinned generator with the local templates into an empty temporary
      tree, from the installed artifacts and the bundle alone, with no network fetch.
@@ -438,15 +459,27 @@ Files:
   - unit tests: a refused bundle leaves the committed trees untouched, and a tree
     comparison names an added, a removed and a changed file;
   - `make check-sdk-bindings` passes after `make generate-sdk-bindings`.
-- [ ] 4.4 Generate and commit both trees. Declare in `core/registry`'s dev group each
+
+  Done: `generate` copies its inputs into a temporary directory and names only those to the
+  generator, which gets no environment of the caller's. The unit tests stand in for the
+  generator; `make check-sdk-bindings` runs the real one. Run once by hand in a network
+  namespace with no network, it passed.
+- [x] 4.4 Generate and commit both trees. Declare in `core/registry`'s dev group each
   distribution they import that the group lacks, and lock it. Verify: `make lock`
   leaves the tree clean after the commit, and `cd core/registry && uv run python -c`
   imports both generated packages.
-- [ ] 4.5 Show that generation reads no handler (D2, "A Python handler rename cannot
+
+  Done: both trees are generated and committed. They import `pydantic` and `fastapi` alone,
+  which the registry already declares, so its dev group and lock are unchanged.
+- [x] 4.5 Show that generation reads no handler (D2, "A Python handler rename cannot
   change either identifier or the signed bytes"): the generator's inputs are the
   bundle, the templates and the configurations alone. Verify: a unit test lists the
   inputs `generate` passes the generator, and none lies under `core/registry/src/`.
-- [ ] 4.6 Add `check-sdk-bindings` to `check-sdk-contract`. Verification. Tooling tests
+
+  Done: the unit test compares every file present in the generator's directory with the
+  bundle's document, the templates and the configuration, and requires every path in the
+  command to be in that directory, but for the installed tools.
+- [x] 4.6 Add `check-sdk-bindings` to `check-sdk-contract`. Verification. Tooling tests
   and a compliance check that runs the real generator:
   - `make test-release-tooling`, its `TESTS` naming
     `test_install_openapi_generator.py` and `test_sdk_contract.py`, passes;
@@ -454,6 +487,21 @@ Files:
   - `change-workflow run pre-commit` passes.
 
   End-to-end: none exercises generation, and none is owed.
+
+  Done: `test_install_openapi_generator.py` (15 unit tests), `test_sdk_contract.py` (82),
+  `test_discovery_bindings.py` (17), `make check-sdk-contract`, `make lock` leaving the tree
+  clean, and `change-workflow run pre-commit` pass. End-to-end: none, confirmed. Owed by
+  validation: nothing.
+
+  Handoff:
+  - `make check-sdk-contract` now needs `make install-openapi-generator`, which downloads
+    about 80 MB once, and the wheels of `make dist`; section 10's CI job must run both.
+  - An edit of the contract needs `make refresh-sdk-contract` and then
+    `make generate-sdk-bindings`; a tree records the digest, so any edit changes both.
+  - `OperationDeclaration.exact_retry` is the contract's word, `rerun`; the adapter maps it
+    to the admission core's `ExactRetry`.
+  - `transport.send` is given `read`, and must call it only with a verified answer whose
+    `document` it decoded without losing an integer's digits.
 
 ## 5. The generated registry application
 

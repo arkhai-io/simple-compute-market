@@ -40,7 +40,7 @@ DIST_DIR := ${CURDIR}/.dist
 
 .PHONY: helm-values-schema review-wheelhouse review-wheelhouse-scope build build-dev build-seller build-apicredits-service build-apicredits-storefront build-apicredits-sample-app test test-core test-compute-provisioning-contracts test-compute-provisioning-client test-compute-provisioning test-compute-provisioning-ansible test-provisioning test-provisioning-iac test-registry test-kits dist dist-release dist-ci dist-ci-kits dist-storefront-client dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-service dist-compute-provisioning-ansible dist-compute-provisioning-service dist-kits dist-registry-client dist-registry dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-alkahest dist-config dist-clean init init-prerequisites init-submodules init-zero-tier init-buyer init-storefront init-bare-metal-storefront init-arkhai-core-registry check-packaging check-release-components check-workflow-credentials check-market-binary check-release-versions check-release-record check-release-bom chart-content-digest check-uv-setup check-locks check-uv-version check-python-version check-build-requirements check-project-layout lock
 .PHONY: check-architecture check-architecture-layers check-architecture-scope check-architecture-dependencies check-architecture-kinds check-architecture-change architecture-report
-.PHONY: test-release-tooling check-sdk-contract check-sdk-coverage refresh-sdk-contract test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
+.PHONY: test-release-tooling check-sdk-contract check-sdk-coverage refresh-sdk-contract install-openapi-generator generate-sdk-bindings check-sdk-bindings test-deployment-packaging test-registry-client test-registry-postgres test-e2e-unit
 .PHONY: test-frp-grant-admission test-frp-grant-admission-frp test-frp-grant-admission-floor build-frp-grant-admission
 .PHONY: test-injected-time dist-injected-time
 .PHONY: test-build-inventory
@@ -238,9 +238,10 @@ test-release-tooling: dist-identity ## Run the scripts' tests, among them the re
 		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
 		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 
-check-sdk-contract: ## Refuse a client contract in sdk/contracts that is incomplete or contradicts itself, naming the operation and the field, or whose coverage inventory check-sdk-coverage refuses
+check-sdk-contract: ## Refuse a client contract in sdk/contracts that is incomplete or contradicts itself, naming the operation and the field, or whose coverage inventory or committed bindings check-sdk-coverage or check-sdk-bindings refuses
 	uv run --no-project --with $(OPENAPI_VALIDATOR) python3 scripts/sdk_contract.py validate
 	$(MAKE) check-sdk-coverage
+	$(MAKE) check-sdk-bindings
 
 check-sdk-coverage: ## Refuse sdk/contracts/coverage.json where it disagrees with the routes the applications mount or with the contract; needs the wheels `make dist` builds
 	python3 scripts/sdk_coverage.py check
@@ -248,6 +249,15 @@ check-sdk-coverage: ## Refuse sdk/contracts/coverage.json where it disagrees wit
 
 refresh-sdk-contract: ## Rewrite the file digests in sdk/contracts/discovery/manifest.json after an edit of the contract, and check it
 	uv run --no-project --with $(OPENAPI_VALIDATOR) python3 scripts/sdk_contract.py refresh-manifest
+
+install-openapi-generator: ## Install the OpenAPI Generator and Java runtime scripts/openapi-generator-pins.toml pins under the user's cache, verified against their sha256s; does nothing when they are installed
+	python3 scripts/install_openapi_generator.py
+
+generate-sdk-bindings: ## Generate the discovery contract's Python bindings into core/registry/tests/contract_bindings; needs install-openapi-generator
+	uv run --no-project --with $(OPENAPI_VALIDATOR) python3 scripts/sdk_contract.py generate
+
+check-sdk-bindings: ## Fail, naming each file, where the committed bindings are not what the discovery contract generates; needs install-openapi-generator
+	uv run --no-project --with $(OPENAPI_VALIDATOR) python3 scripts/sdk_contract.py check-bindings
 
 test-deployment-packaging: test-release-tooling ## Run release tooling plus Helm schema/render contracts.
 	$(MAKE) -C helm test-render

@@ -1,0 +1,19 @@
+{
+  "generatorName": "python-fastapi",
+  "packageName": "tests.contract_bindings.discovery_server",
+  "additionalProperties": {"sourceFolder": ""},
+  "openapiGeneratorIgnoreList": ["**/impl/**"],
+  "files": {
+    "contract.mustache": {"folder": "tests/contract_bindings/discovery_server", "destinationFilename": "contract.py"},
+    "schemas.mustache": {"folder": "tests/contract_bindings/discovery_server", "destinationFilename": "schemas.py"}
+  },
+  "globalProperties": {
+    "apis": "",
+    "models": "",
+    "supportingFiles": "__init__.py,contract.py,schemas.py",
+    "apiDocs": "false",
+    "apiTests": "false",
+    "modelDocs": "false",
+    "modelTests": "false"
+  }
+}

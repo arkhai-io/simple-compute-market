@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the discovery contract in `sdk/contracts/discovery/`.
+"""Check the discovery contract in `sdk/contracts/discovery/`, and generate its bindings.
 
 `validate` refuses a bundle whose OpenAPI document, `x-scm-operation` declarations or
 manifest are incomplete or contradict each other, naming the operation and the field.
@@ -8,7 +8,14 @@ values this version of the extension profile knows.
 
 `refresh-manifest` rewrites the manifest's file digests after an edit of the bundle.
 
-Usage: `make check-sdk-contract`, `make refresh-sdk-contract`.
+`generate` writes the Python client and FastAPI bindings from the bundle and the
+templates and configurations in `sdk/generators/`, with the generator
+`install_openapi_generator.py` installed. It fetches nothing, and hands the generator
+copies of its inputs in a temporary directory, so no other file can shape a binding.
+`check-bindings` generates them again and compares them with the committed trees.
+
+Usage: `make check-sdk-contract`, `make refresh-sdk-contract`,
+`make generate-sdk-bindings`, `make check-sdk-bindings`.
 """
 
 from __future__ import annotations
@@ -18,7 +25,10 @@ import hashlib
 import json
 import keyword
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -26,6 +36,8 @@ from pathlib import Path
 from typing import Any
 
 from openapi_spec_validator import OpenAPIV31SpecValidator
+
+import install_openapi_generator as generator
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "sdk" / "contracts" / "discovery"
@@ -48,11 +60,44 @@ FIELDS = ("version", "signed_operation", "access", "request_profile", "response_
 PUBLIC_VALUES: Mapping[str, Any] = {
     "audience": None, "roles": [], "resource": None, "credential_policy": None, "exact_retry": None}
 
+GENERATORS = ROOT / "sdk" / "generators"
+#: The templates every Python binding shares: its models and its declarations.
+SHARED_TEMPLATES = "python-models"
+CONFIGURATION_FILE = "config.json"
+#: The project whose tests use the bindings; each binding's configuration names its
+#: package from there.
+BINDINGS_PROJECT = ROOT / "core" / "registry"
+
 METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
 
 
 class ContractError(Exception):
     """The bundle could not be read, or is refused; one problem per line."""
+
+
+@dataclass(frozen=True)
+class Binding:
+    """One generated tree: its language, its directory in `sdk/generators/`, and its
+    path in the project that uses it."""
+
+    language: str
+    source: str
+    tree: str
+
+    def inputs(self) -> list[Path]:
+        """The configuration and the templates, the generator's inputs beside the bundle."""
+
+        return sorted(path for name in (SHARED_TEMPLATES, self.source)
+                      for path in (GENERATORS / name).iterdir())
+
+
+BINDINGS = (
+    Binding("python", "python-client", "tests/contract_bindings/discovery_client"),
+    Binding("python", "python-fastapi", "tests/contract_bindings/discovery_server"),
+)
+
+# Runs a command in a directory and returns what it printed; it raises when it fails.
+Run = Callable[[Sequence[str], Path], str]
 
 
 @dataclass(frozen=True)
@@ -351,21 +396,117 @@ def refresh_manifest(directory: Path) -> None:
     (directory / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _run(command: Sequence[str], directory: Path) -> str:
+    # The generator gets no environment but these, so no user's Java options reach it.
+    done = subprocess.run(command, cwd=directory, env={"LC_ALL": "C.UTF-8", "HOME": str(directory)},
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if done.returncode != 0:
+        raise ContractError(f"the generator failed with exit {done.returncode}:\n{done.stdout}")
+    return done.stdout
+
+
+def _generate_tree(bundle: Bundle, binding: Binding, target: Path, tools: generator.Installed, run: Run) -> None:
+    """Generate one binding into `target`, which does not exist yet."""
+
+    with tempfile.TemporaryDirectory(prefix="sdk-bindings-") as name:
+        work = Path(name)
+        templates, output = work / "templates", work / "output"
+        templates.mkdir()
+        shutil.copyfile(bundle.directory / DOCUMENT_FILE, work / DOCUMENT_FILE)
+        for path in binding.inputs():
+            # The configuration is not a template, and stays out of their directory.
+            shutil.copyfile(path, (work if path.name == CONFIGURATION_FILE else templates) / path.name)
+        names = {identifier: METHOD_NAMES[binding.language](method)
+                 for identifier, method in bundle.manifest["methods"][binding.language].items()}
+        printed = run([
+            str(tools.java), f"-Duser.home={work}", "-Dfile.encoding=UTF-8", "-jar", str(tools.jar), "generate",
+            "--input-spec", str(work / DOCUMENT_FILE),
+            "--config", str(work / CONFIGURATION_FILE),
+            "--template-dir", str(templates),
+            "--output", str(output),
+            "--operation-id-name-mappings", ",".join(f"{key}={value}" for key, value in names.items()),
+            "--additional-properties",
+            f"contractVersion={bundle.manifest['version']},contractDigest={bundle.manifest['digest']}",
+        ], work)
+        if not (output / binding.tree).is_dir():
+            raise ContractError(f"the generator wrote no {binding.tree}:\n{printed}")
+        shutil.copytree(output / binding.tree, target)
+
+
+def compare_trees(expected: Path, actual: Path) -> list[str]:
+    """How `actual` differs from `expected`, one line for each file."""
+
+    def files(directory: Path) -> dict[str, bytes]:
+        return {path.relative_to(directory).as_posix(): path.read_bytes()
+                for path in directory.rglob("*") if path.is_file() and "__pycache__" not in path.parts}
+
+    wanted, found = files(expected), files(actual)
+    return [f"{path} is missing" if path not in found else
+            f"{path} is not generated" if path not in wanted else f"{path} differs"
+            for path in sorted(set(wanted) | set(found)) if wanted.get(path) != found.get(path)]
+
+
+def _generate_all(bundle: Bundle, target: Path, tools: generator.Installed, run: Run) -> None:
+    """Generate every binding under `target` twice, refusing two that differ."""
+
+    for binding in BINDINGS:
+        first, second = target / binding.tree, target / "again" / binding.tree
+        _generate_tree(bundle, binding, first, tools, run)
+        _generate_tree(bundle, binding, second, tools, run)
+        if differences := compare_trees(first, second):
+            raise ContractError("\n".join(f"{binding.tree}: two generations differ: {line}" for line in differences))
+
+
+def generate(directory: Path, *, project: Path = BINDINGS_PROJECT, tools: generator.Installed | None = None,
+             run: Run = _run) -> Bundle:
+    """Replace the committed bindings, once the bundle is valid and all are generated."""
+
+    bundle = validate(directory)
+    tools = tools or generator.installed()
+    with tempfile.TemporaryDirectory(prefix="sdk-bindings-") as name:
+        _generate_all(bundle, Path(name), tools, run)
+        for binding in BINDINGS:
+            shutil.rmtree(project / binding.tree, ignore_errors=True)
+            shutil.copytree(Path(name) / binding.tree, project / binding.tree)
+    return bundle
+
+
+def check_bindings(directory: Path, *, project: Path = BINDINGS_PROJECT, tools: generator.Installed | None = None,
+                   run: Run = _run) -> Bundle:
+    """Refuse committed bindings that are not what the bundle generates."""
+
+    bundle = validate(directory)
+    tools = tools or generator.installed()
+    with tempfile.TemporaryDirectory(prefix="sdk-bindings-") as name:
+        _generate_all(bundle, Path(name), tools, run)
+        differences = [f"{(project / binding.tree).name}: {line}" for binding in BINDINGS
+                       for line in compare_trees(Path(name) / binding.tree, project / binding.tree)]
+    if differences:
+        raise ContractError("\n".join([*differences, "run `make generate-sdk-bindings` and commit the result"]))
+    return bundle
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("validate", "refresh-manifest"))
+    parser.add_argument("command", choices=("validate", "refresh-manifest", "generate", "check-bindings"))
     parser.add_argument("--bundle", type=Path, default=BUNDLE, help="the bundle's directory (default: %(default)s)")
     args = parser.parse_args(argv)
     try:
         if args.command == "refresh-manifest":
             refresh_manifest(args.bundle)
-        bundle = validate(args.bundle)
-    except ContractError as exc:
+        command = {"generate": generate, "check-bindings": check_bindings}.get(args.command, validate)
+        bundle = command(args.bundle)
+    except (ContractError, generator.InstallError) as exc:
         for line in str(exc).splitlines():
             print(f"ERROR: {line}", file=sys.stderr)
         return 1
-    print(f"OK: the discovery contract {bundle.manifest['version']} holds {len(bundle.operations())} "
-          "declared operations and matches its manifest.")
+    if args.command == "generate":
+        print(f"OK: generated {len(BINDINGS)} bindings from the discovery contract {bundle.manifest['version']}.")
+    elif args.command == "check-bindings":
+        print(f"OK: the committed bindings are what the discovery contract {bundle.manifest['version']} generates.")
+    else:
+        print(f"OK: the discovery contract {bundle.manifest['version']} holds {len(bundle.operations())} "
+              "declared operations and matches its manifest.")
     return 0
 
 

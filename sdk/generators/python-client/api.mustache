@@ -1,0 +1,76 @@
+{{>partial_header}}
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Optional
+
+from {{packageName}} import models
+from {{packageName}}.contract import OperationDeclaration
+from {{packageName}}.requests import OperationRequest, Result, Transport, encode_query, fill_path, reader
+
+{{#operations}}
+{{#operation}}
+{{#vendorExtensions.x-scm-operation}}
+_{{operationId}}_declaration = {{>declaration}}
+{{/vendorExtensions.x-scm-operation}}
+{{/operation}}
+
+
+class {{classname}}:
+    """The contract's operations, each one request handed to the transport."""
+
+    def __init__(self, transport: Transport) -> None:
+        self._transport = transport
+{{#operation}}
+
+    async def {{operationId}}(
+        self,
+{{#pathParams}}
+        {{paramName}}: str,
+{{/pathParams}}
+{{#hasQueryParams}}
+        *,
+{{#queryParams}}
+        {{paramName}}: Optional[{{#isMap}}Mapping[str, str]{{/isMap}}{{^isMap}}{{{dataType}}}{{/isMap}}] = None,
+{{/queryParams}}
+{{/hasQueryParams}}
+    ) -> Result[models.{{{returnType}}}]:
+        """{{{summary}}}{{#notes}}
+
+        {{{.}}}{{/notes}}"""
+
+        path_values: dict[str, str] = {{=<% %>=}}{<%={{ }}=%>{{#pathParams}}"{{{baseName}}}": {{paramName}}{{^-last}}, {{/-last}}{{/pathParams}}{{=<% %>=}}}<%={{ }}=%>
+        declaration = _{{operationId}}_declaration
+        request = OperationRequest(
+            operation_id="{{{operationIdOriginal}}}",
+            declaration=declaration,
+            resource=path_values[declaration.resource] if declaration.resource else None,
+            method="{{httpMethod}}",
+            path=fill_path("{{{path}}}", path_values),
+{{#hasQueryParams}}
+            query=encode_query(
+                [
+{{#queryParams}}
+{{^isMap}}
+                    ("{{{baseName}}}", {{paramName}}),
+{{/isMap}}
+{{/queryParams}}
+                ],
+{{#queryParams}}
+{{#isMap}}
+                {{paramName}},
+{{/isMap}}
+{{/queryParams}}
+            ),
+{{/hasQueryParams}}
+        )
+        refusals = {
+{{#responses}}
+{{^is2xx}}
+            {{code}}: models.{{{dataType}}},
+{{/is2xx}}
+{{/responses}}
+        }
+        return await self._transport.send(request, reader(request, models.{{{returnType}}}, refusals))
+{{/operation}}
+{{/operations}}

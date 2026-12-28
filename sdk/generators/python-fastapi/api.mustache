@@ -1,0 +1,96 @@
+{{>partial_header}}
+from collections.abc import Callable
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+
+from {{packageName}} import schemas
+from {{apiPackage}}.{{classFilename}}_{{baseSuffix}} import (
+{{#operations}}
+{{#operation}}
+    {{operationIdCamelCase}}Handler,
+{{/operation}}
+{{/operations}}
+)
+from {{packageName}}.contract import OperationDeclaration
+
+{{#operations}}
+{{#operation}}
+{{#vendorExtensions.x-scm-operation}}
+_{{operationId}}_declaration = {{>declaration}}
+{{/vendorExtensions.x-scm-operation}}
+{{/operation}}
+#: Each route's declaration, by its method and path.
+DECLARATIONS: Dict[tuple[str, str], OperationDeclaration] = {
+{{#operation}}
+    ("{{httpMethod}}", "{{{path}}}"): _{{operationId}}_declaration,
+{{/operation}}
+}
+
+
+def create_router(
+    admission: Callable[[OperationDeclaration], Callable[..., Any]],
+    *,
+{{#operation}}
+    {{operationId}}: {{operationIdCamelCase}}Handler,
+{{/operation}}
+) -> APIRouter:
+    """The contract's routes, each answered by its handler.
+
+    `admission` gives, for a route's declaration, the dependency that admits its
+    requests. The routes admit nothing themselves, and enforce no credential policy.
+    """
+
+    router = APIRouter()
+{{#operation}}
+
+    @router.{{#lambda.lowercase}}{{httpMethod}}{{/lambda.lowercase}}(
+        "{{{path}}}",
+        operation_id="{{{operationIdOriginal}}}",
+        summary="{{{summary}}}",
+        tags=[{{#tags}}"{{name}}"{{^-last}}, {{/-last}}{{/tags}}],
+        response_model=None,
+        responses={
+{{#responses}}
+            {{code}}: {"model": schemas.{{{dataType}}}},
+{{/responses}}
+        },
+    )
+    async def {{operationId}}_route(
+        request: Request,
+        admitted: Any = Depends(admission(_{{operationId}}_declaration)),
+{{#pathParams}}
+        {{paramName}}: str = Path(alias="{{{baseName}}}"),
+{{/pathParams}}
+{{#queryParams}}
+{{^isMap}}
+        {{paramName}}: {{#defaultValue}}{{{dataType}}}{{/defaultValue}}{{^defaultValue}}Optional[{{{dataType}}}]{{/defaultValue}} = Query({{#defaultValue}}{{{.}}}{{/defaultValue}}{{^defaultValue}}None{{/defaultValue}}, alias="{{{baseName}}}"{{#minimum}}, ge={{.}}{{/minimum}}{{#maximum}}, le={{.}}{{/maximum}}),
+{{/isMap}}
+{{/queryParams}}
+    ) -> Any:
+{{#queryParams}}
+{{#isMap}}
+        named = (
+{{#queryParams}}
+{{^isMap}}
+            "{{{baseName}}}",
+{{/isMap}}
+{{/queryParams}}
+        )
+        {{paramName}} = {name: value for name, value in request.query_params.items() if name not in named}
+{{/isMap}}
+{{/queryParams}}
+        return await {{operationId}}(
+            request,
+            admitted,
+{{#pathParams}}
+            {{paramName}}={{paramName}},
+{{/pathParams}}
+{{#queryParams}}
+            {{paramName}}={{paramName}},
+{{/queryParams}}
+        )
+{{/operation}}
+
+    return router
+{{/operations}}

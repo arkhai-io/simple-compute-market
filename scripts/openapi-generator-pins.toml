@@ -1,0 +1,36 @@
+# The OpenAPI Generator release that generates the client contract's bindings, the Java
+# runtime it runs on, and where each comes from. `make install-openapi-generator`
+# (scripts/install_openapi_generator.py) verifies a download against its sha256 here
+# before unpacking or running anything.
+#
+# Every sha256 here was computed from a download of that artifact, never copied from a
+# checksums file published beside it. A platform is added as another
+# [java.archives.<os>_<arch>] table; `java` is the runtime's program in the archive.
+
+[generator]
+version = "7.29.0"
+url = "https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/7.29.0/openapi-generator-cli-7.29.0.jar"
+sha256 = "e4eec5f1bb97f11f625822089f2cfe03fe3d8ac7e1fd7af23921bc39cc502139"
+
+[java]
+version = "21.0.13.1+2"
+
+[java.archives.linux_x64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"
+java = "jdk-21.0.13.1+2-jre/bin/java"
+
+[java.archives.linux_arm64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_linux_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "52bc58323d9266538a6361a3cf8365fc1186dd9510d7f33f623681c4aabb7e72"
+java = "jdk-21.0.13.1+2-jre/bin/java"
+
+[java.archives.darwin_x64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_mac_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "10cee6ba4cd83fd4613a3f0bb3ef9dddd68c68d5f3ccfcc7e456707c9e1eafe0"
+java = "jdk-21.0.13.1+2-jre/Contents/Home/bin/java"
+
+[java.archives.darwin_arm64]
+url = "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.13.1_2.tar.gz"
+sha256 = "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"
+java = "jdk-21.0.13.1+2-jre/Contents/Home/bin/java"
