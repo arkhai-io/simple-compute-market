@@ -2,12 +2,17 @@
 
 ### Requirement: The credits service without an identity admits by its shared key
 
-The API-credits service MUST admit requests through the admission core when it has a site signing credential and at least one trusted principal. Without either, it MUST build the same routes from its specification, install no admission core, and gate them by its shared admin key: with a key configured, a request without that key in `X-Admin-Key` MUST be refused `401`, `/health` and the pages documenting the API excepted; with none configured, the gate is open. The service MUST log at startup that it runs in this mode. Its specification MUST describe the signed mode alone and say so.
+The API-credits service MUST admit requests through the admission core when it has a site signing credential and at least one trusted principal. Without either, it MUST build the same routes from its specification, install no admission core, and gate them by its shared admin key: with a key configured, a request without that key in `X-Admin-Key` MUST be refused `401`, `/health` and the pages documenting the API excepted; with none configured, the gate is open. The service MUST log at startup that it runs in this mode. The declarations of its specification MUST describe the signed mode alone, and the specification's introduction MUST state this one: when it applies, the header it takes, what is open with a key configured and with none, and that its answers are unsigned. An answer to a request this mode admits MUST have a status and a body its operation declares.
 
 #### Scenario: A middleware that does not sign calls a service with no identity
 
 - **WHEN** a credits service holding a shared key and no signing credential receives a key verification carrying that key in `X-Admin-Key`
-- **THEN** it answers it, unsigned
+- **THEN** it answers it, unsigned, with a status and a body the operation's specification declares
+
+#### Scenario: A request without the key reaches a service with no identity
+
+- **WHEN** a credits service holding a shared key and no signing credential receives, without `X-Admin-Key`, a key verification, a request for `/api/v1/system/version` and one for `/health`
+- **THEN** the first two are refused `401`, and `/health` is answered
 
 #### Scenario: The shared key is sent to a service with an identity
 

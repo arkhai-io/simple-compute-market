@@ -602,8 +602,16 @@ It stays, as the one exception to D9's admission:
 - the service builds the same routes from the same specification in both modes, conditions
   (D22) included. Without an identity it installs no admission core and keeps today's key
   check;
-- the specification describes the signed mode, and its introduction says so;
-- `complete-service-identity-lifecycle` removes the mode, and the exception with it, after
+- the specification's declarations describe the signed mode, and its introduction states the
+  other in prose: when it applies, the header it takes, what is open with a key set and with
+  none, and that its answers are unsigned. Two operations declared open to anyone,
+  `/api/v1/system/health` and `/api/v1/system/version`, take the key in this mode, as they
+  do today;
+- a test sends requests from the Python middleware's client, in its shared-key form, to a
+  service composed without an identity, and holds the answers to the specification's statuses
+  and bodies. No generated client can make such a request, since each one signs, and no test
+  sends one through the key check today;
+- `complete-service-identity-lifecycle` removes the mode, and these exceptions with it, after
   `sign-multi-language-credits-middleware`.
 
 A storefront cannot sell from a service in this mode that holds its quota, which is the
@@ -624,6 +632,11 @@ Rejected:
 - **Stating the shared key as an alternative on each signed operation.** `signed` would no
   longer mean signed, and generated clients would have to accept unsigned answers, for a mode
   that is to be removed.
+- **Declaring the mode once, in `x-scm-service`.** A program could then discover it, but no
+  client would use it: generated clients always sign, and the middlewares' own clients know
+  the header. The shared reader and the version comparison would carry a field for one service,
+  due to be deleted with the mode. This is revisited if a new client is to be written for the
+  mode before it goes.
 
 ### D24 — `/openapi.json` names a gateway's prefix, and a packaged specification names no address
 

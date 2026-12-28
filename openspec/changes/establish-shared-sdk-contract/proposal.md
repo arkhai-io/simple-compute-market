@@ -29,8 +29,9 @@ sometimes a third time by a buyer, in Python each time.
 - **One generated client per service replaces seven hand-written packages** (D12), signing
   through one small shared kit (D20).
 - **The API-credit service keeps its mode without an identity**, the one exception to a
-  single admission form, until its TypeScript and Rust middlewares sign (D23). The storefront
-  that calls it always signs.
+  single admission form, until its TypeScript and Rust middlewares sign (D23). Its
+  specification declares the signed mode and states the other in its introduction. The
+  storefront that calls it always signs.
 - **Production buyers use those clients**, and `core_buyer`'s own transport goes (D15).
 - **Generated code comes from the build**, is never committed, and is reused until an input
   changes; no image holds a generator (D13).
@@ -178,5 +179,5 @@ The paths this change creates, before they exist:
 - D20: `docs/guidance/repository/package-layers.md` and `docs/development/ARCHITECTURE.toml`, the client allowlist; `openspec/specs/service-api-contracts/spec.md`, "Generated clients sign and verify through one transport" and "A client reports a refusal in one form"; `docs/development/ARCHITECTURE.md`, its kit areas.
 - D21: `docs/guidance/engineering/implementation.md` with its diagram, `docs/guidance/engineering/generated-code.md` with its tag, `docs/guidance/engineering/integration-tests.md`, `docs/guidance/engineering/contract-fixtures.md`, `docs/guidance/repository/production-code.md`, `docs/guidance/repository/package-layers.md` and `docs/guidance/repository/package-versions.md`.
 - D22: `openspec/specs/service-api-contracts/spec.md`, "A specification declares how each operation is admitted" and "A service serves exactly the operations its specification declares"; its companion, for why a service declares its own conditions.
-- D23: `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; `openspec/specs/api-credits/configuration.md`, the shared admin key; `docs/cookbooks/vllm-apicredits-seller.md`.
+- D23: `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; `openspec/specs/service-api-contracts/spec.md`, the exceptions in "A specification declares how each operation is admitted", "A service serves exactly the operations its specification declares" and "Answers are held to the specification"; `openspec/specs/api-credits/configuration.md`, the shared admin key; `docs/cookbooks/vllm-apicredits-seller.md`.
 - D24: `openspec/specs/service-api-contracts/spec.md`, "Each service has one complete API specification"; its companion, for why a specification names no address.
