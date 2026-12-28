@@ -164,8 +164,9 @@ gives obtaining one).
   Deployment's image, environment, and configuration mounts but no data volume,
   probes, or ZeroTier device, rendered only with payments and an account. The
   VM storefront chart's render test asserts the same of the mediation-check test
-  pod, which runs `market-storefront check-mediation --origin` with the CA mount
-  and the Secret overlay present and renders only when `tests.mediationOrigin`
+  pod, which runs `market-storefront check-mediation --origin` with the CA mount,
+  the Secret overlay, the identity credential and the pinned registries its
+  configuration names present, and renders only when `tests.mediationOrigin`
   names an origin; in the local release Bob's names the mediation double's.
   `helm/charts/payments-lane-double/tests/test_render.py` and
   `helm/charts/mediation-lane-double/tests/test_render.py` assert each double is

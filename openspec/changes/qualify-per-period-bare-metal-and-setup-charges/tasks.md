@@ -1418,7 +1418,7 @@ configuration from its own container" (`deployment-state`, modified). Touches
 `helm/charts/storefront/templates/tests/mediation-check-test.yaml`, whose pod runs the
 command unchanged. Rests on 8a's reader and 8b's entry.
 
-- [ ] 8e.1 Extend the kit's one check: after the authenticated read, read the public
+- [x] 8e.1 Extend the kit's one check: after the authenticated read, read the public
   description and compare it with the rule system the storefront's options under the
   authority name, failing at `rule_system` with the name and the default its cases would
   take, or passing with the rule system a case takes and whether it holds the mechanical
@@ -1427,12 +1427,34 @@ command unchanged. Rests on 8a's reader and 8b's entry.
   be read, which fails at `registry`; `kit/arkhai-mediation` imports no storefront kit.
   Verify, unit: `tests/unit/test_access_check.py`, each scenario of the requirement and that
   no outcome carries the token; library integration: `tests/integration/test_access_check_tls.py`.
-- [ ] 8e.2 Give `kit/storefront` the caller's side once, for the three storefronts: the entry
+  Done: `check_mediation_access` takes the caller's `offered_entry`, awaited once the
+  authenticated read has succeeded, and reads the public description only where it answers an
+  entry. `RegistriesUnread`, which it raises for a registry it could not read, is in
+  `kit/deal-lifecycle`'s `configuration.py`, which both kits already rest on, beyond the files
+  this section names. The description is held to the entry's authority, `params` included,
+  which a credential does not state. The kit's `MediationContractFake` now serves the published
+  description at its root. A description of another authority than the entry names fails at
+  `configuration`, which D19 and the requirement did not say and now do. Unit and library
+  integration, `make -C kit/arkhai-mediation test`, 186 passed: `test_access_check.py`, a name
+  held with and without mechanical rules, none, one not held, not offered, an unread registry,
+  an unreadable configuration, a description of another authority, one outside the contract
+  and one refused, and no token in an outcome of each step; `test_access_check_tls.py`, both
+  reads verified under the credential's CA bundle against a real TLS listener.
+- [x] 8e.2 Give `kit/storefront` the caller's side once, for the three storefronts: the entry
   `RegistryDisputePolicy` resolves for an authority as the running storefront resolves it,
   no registry read where a local entry settles it, a registry unread where one it needs
   failed, and not offered where none names the authority or registries differ over it (D18,
   D19). Verify, unit: `kit/storefront/tests/unit/test_dispute_configuration.py`.
-- [ ] 8e.3 Wire the command in the VM, bare-metal and API-credits storefronts, each a thin
+  Done: `offered_entry(config, authority, client_factory)` in `dispute_configuration.py`, over a
+  policy of its own that `refresh` resolves as at startup. A registry that was read and does not
+  recommend the authority, or two that recommend it differently, settle it as not offered
+  whatever an unread one would say, since a shared listing offers only what every registry
+  recommends alike; the unread one is reported only where it decides. A registry recommending
+  an entry the storefront cannot read, for any authority, is reported as unread too, since it
+  refuses the storefront's startup; the requirement gains that scenario. A local entry settles
+  the check without reading it, so the check passes where the server would still refuse to
+  start. Unit, `make -C kit/storefront test`, 169 passed.
+- [x] 8e.3 Wire the command in the VM, bare-metal and API-credits storefronts, each a thin
   command reading its registries through the client factory its publication uses, its help
   naming the new steps and what it contacts (D19). Verify, unit, through each command
   module's factories: `domains/vms/storefront/tests/unit/cli/test_check_mediation.py` and
@@ -1440,12 +1462,51 @@ command unchanged. Rests on 8a's reader and 8b's entry.
   `domains/apicredits/storefront/tests/unit/test_cli_check_mediation.py`, a success, each
   new step's failure and exit code; static configuration: the VM chart's render test, the
   check pod carrying the identity credential and registry settings the registry read needs.
-- [ ] 8e.4 Verify the section: `make -C kit/arkhai-mediation test`, `make -C kit/storefront
+  Done: each `cli.py` gives the kit's function its credentials, its entry through `offered_entry`,
+  and its registries through the client publication builds, signed with the storefront's own
+  credential; the VM and API-credits `publication_service.py` give that client a function
+  taking the signer. The API-credits command reads no registry where `enable_registry_discovery`
+  is off, as its server does. Unit: the VM file, the API-credits twin and the
+  bare-metal twin, each a success, `rule_system` and exit codes, the bare-metal one over the
+  real configuration files, and showing that a check whose own entry settles the authority
+  loads no database or runtime module. Library integration, beyond the plan,
+  `tests/integration/test_check_mediation_registry.py` in each: the real registry client, built
+  from the configuration, against a port that refuses it, failing at `registry`, and one with
+  no pin, failing at `configuration`. No test here reads a registry that answers. Static
+  configuration, `helm/scripts/test-render.sh`: the check pod carries the identity credential
+  its configuration names and every registry with its pin. Beyond the plan's files:
+  `docs/guidance/repository/chart-render-tests.md` says so.
+- [x] 8e.4 Verify the section: `make -C kit/arkhai-mediation test`, `make -C kit/storefront
   test`, the storefronts' suites through `make test-domains`, `make
   test-deployment-packaging`, and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: no pipeline scenario runs the command. The local Helm release's
   mediation-check pod does, against the double, which serves a description from section 8g.
+  Done: `change-workflow run pre-commit` passes, its three hooks each by its own closing line, over
+  every suite (`make test`, 803.0 s). Unit and library integration: the mediation kit 186 passed,
+  `kit/storefront` 169, `kit/deal-lifecycle` 126. The VM storefront's unit suite 1202 passed and
+  1 skipped, its integration suite 786; the bare-metal storefront's 817; the API-credits
+  storefront's 335. `make test-deployment-packaging` ran in it. A first run failed. The table of internal dependencies in
+  `docs/guidance/repository/published-packages.md` lacked the API-credits storefront's new
+  `arkhai-kit-deal-lifecycle`, and is corrected. Three set-up errors in
+  `scripts/tests/test_pack_chart.py`, whose `docker push` to its own loopback registry failed, did
+  not recur when `make test-release-tooling` ran alone, nor in the second full run; section 8d
+  met the same, and their cause is not known.
+  At this section's starting commit the VM command's test file fails as it is collected, the
+  kit's fake having no description there, which shows less than a failing assertion.
+  Fresh-context check: nine findings, all taken. A registry's malformed recommendation was blamed
+  on the storefront's own configuration, and is now a `registry` failure naming the registry; a
+  description of another authority failed at `transport`, and now at `configuration`; three
+  evidence claims were narrowed; the cases opening a real socket moved to integration; a false
+  comment, the API-credits twin's repetition and the 11.9 row for `docs/development/TESTING.md`
+  were corrected. It was not run again over those fixes.
+  End-to-end, confirmed: no pipeline scenario runs the command. The local Helm release's
+  mediation-check pod does, against the double, which serves no description until section 8g, so
+  between this section and that one the check cannot read one and the pod fails.
+  Handoff: `check_mediation_access(credentials, offered_entry, origin)` takes the entry second,
+  and section 8g's double must answer `GET /` without a token. A test replacing a client class in
+  the module that builds it needs that module to import the package, not the class, which is why
+  the two publication services read `multi_registry_client.MultiRegistryClient`.
 
 ## 8f. One packaging of an evidence item
 
@@ -1747,7 +1808,10 @@ whatever the outputs, the descriptions that call these rows unqualified:
     placeholder values; `docs/operator-handbook.md`, a new subsection of "Upgrading a
     deployment", the upgrade order and that a storefront holding deals that name a rule
     system does not go back.
-  - D19: `docs/operator-handbook.md`, "Payments access", its `check-mediation` passage: the
+  - D19: `docs/development/TESTING.md`, the local release's mediation-check pod, which it
+    says asserts nothing about the read's answer; `openspec/specs/deployment-state/architecture.md`,
+    which says the same of the check and gives it to the VM storefront alone;
+    `docs/operator-handbook.md`, "Payments access", its `check-mediation` passage: the
     three storefronts' commands, the new steps, that nothing runs the check for the
     operator, and the order of copying a name and then checking it; the same order beside
     each seller quickstart's entry; `openspec/specs/registry-discovery/configuration.md`,

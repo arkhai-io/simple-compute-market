@@ -120,23 +120,35 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
 - Supply `capture=...` on the client to persist exact response bytes in the role's
   evidence store. The record projection also retains a canonical signed entry;
   that projection is not a substitute for exact transport-byte capture.
-- `access_check.check_mediation_access(credentials, origin)` proves a role's
-  access to one authority from its own process, since a role builds its client
-  only when a deal first needs it. From the role's `[[DisputeCredential]]` entries
-  it takes the `arkhai.mediation.v1` one naming the origin, resolves its token,
-  builds the client with its `ca_bundle_path`, and makes one authenticated
-  respondent read, asserting nothing about the answer. Its outcome is `ok`, or the
-  first failing step: `configuration` (no such credential naming the origin, or
+- `access_check.check_mediation_access(credentials, offered_entry, origin)` proves
+  a storefront's access to one authority from its own process, since a storefront
+  builds its client only when a deal first needs it, and reports the rule system a
+  case under its options takes there. From the storefront's `[[DisputeCredential]]`
+  entries it takes the `arkhai.mediation.v1` one naming the origin, resolves its
+  token, builds the client with its `ca_bundle_path`, and makes one authenticated
+  respondent read, asserting nothing about the answer. It then awaits
+  `offered_entry`, which the caller supplies, for the `DisputeEntry` the
+  storefront's options under that authority take, and reads the public description,
+  which must name the entry's authority. An `ok` outcome states the `rule_system` a
+  case takes, the entry's or, where it names none, the authority's default, and
+  `mechanical_rules`, whether its chain holds them; where `offered_entry` answers
+  `None` the options do not name the authority, and the outcome says so. Otherwise
+  it is the first failing step: `configuration` (no such credential naming the origin, or
   more than one, which the origin alone cannot choose between; an account or
   record key the contract refuses; plain HTTP outside loopback; a `ca_bundle_path`
-  that cannot be loaded), `credential` (the variable `api_key_env` names is unset,
+  that cannot be loaded; an entry whose authority is not the one the description
+  names, `params` included), `credential` (the variable `api_key_env` names is unset,
   empty or not a single-line token), `transport` (unreachable, untrusted, an answer
   outside the contract, or, with no `ca_bundle_path`, a process `SSL_CERT_FILE`
-  that cannot be loaded), or `refused` with the authority's code. Every detail is
-  fixed text and public configuration, never a credential.
-  `check_configured_mediation_access` takes a reader of the role's credentials
-  and reports one that raises `ValueError` as the `configuration` step. A
-  malformed origin raises `ValueError` from either.
+  that cannot be loaded), `refused` with the authority's code, `registry`
+  (`offered_entry` raised `RegistriesUnread`, a recommendation it could not read
+  deciding the entry), or `rule_system` (the authority does not hold the entry's, and its
+  cases would take the default). Every detail is
+  fixed text, public configuration and the authority's description, never a
+  credential.
+  `check_configured_mediation_access` takes a reader of the storefront's credentials
+  in their place. A reader or an `offered_entry` that raises `ValueError` is the
+  `configuration` step. A malformed origin raises `ValueError` from either function.
 - The installed `contract` APIs expose exact schema/vector bytes, publication
   status and hashes. `models` exposes generated transport models. `claims` signs
   and verifies the published frame under both marketplace identity schemes;

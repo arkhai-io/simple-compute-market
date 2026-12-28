@@ -33,6 +33,10 @@ class MediationProtocolError(MediationError):
     pass
 
 
+class MediationAuthorityError(MediationProtocolError):
+    """The authority describes itself as another than the one the client pins."""
+
+
 class MediationAPIError(MediationError):
     def __init__(self, status: int, code: str):
         self.status = status
@@ -126,7 +130,7 @@ class MediationClient:
         """
         description = await self._document("Description", "GET", "/")
         if DisputeAuthority.model_validate(description["dispute"]) != self.authority:
-            raise MediationProtocolError("description names another authority")
+            raise MediationAuthorityError("description names another authority")
         if description["default_rule_system"] not in {
                 entry["id"] for entry in description["rule_systems"]}:
             raise MediationProtocolError("description lists no rule system its default names")

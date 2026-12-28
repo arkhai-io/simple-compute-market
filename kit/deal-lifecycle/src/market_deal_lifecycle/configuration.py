@@ -200,6 +200,15 @@ def dispute_config(document: Mapping, *, role: Literal["buyer", "seller"]) -> Di
     })
 
 
+class RegistriesUnread(Exception):
+    """Registries whose recommendations decide the entry a role takes for an authority
+    and could not be read, unreachable or malformed, so the role does not know it."""
+
+    def __init__(self, urls: Iterable[str]) -> None:
+        self.urls = tuple(urls)
+        super().__init__(f"recommendations could not be read from {', '.join(self.urls)}")
+
+
 def authorities_by_registry(
     config: DisputeConfig,
     recommendations: Mapping[str, Iterable[DisputeEntry | Mapping]],

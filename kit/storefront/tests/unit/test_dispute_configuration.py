@@ -15,16 +15,23 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from market_deal_lifecycle.configuration import NO_DISPUTE_AUTHORITIES, dispute_config
+from market_deal_lifecycle.configuration import (
+    NO_DISPUTE_AUTHORITIES,
+    DisputeEntry,
+    RegistriesUnread,
+    dispute_config,
+)
 
 from market_storefront_kit.dispute_configuration import (
     DISPUTE_AUTHORITIES_UNREAD,
     RegistryDisputePolicy,
     UnreadRegistry,
+    offered_entry,
 )
 
 _A = "https://registry-a.example"
 _B = "https://registry-b.example"
+_C = "https://registry-c.example"
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
@@ -315,3 +322,95 @@ async def test_recommendations_that_do_not_differ_are_not_reported_as_differing(
     assert [entry.account for entry in policy.for_publication()] == offered
     assert [registry.url for registry in policy.unread_registries()] == sorted(failing)
     assert _differences(caplog) == []
+
+
+async def _offered(registries: _Registries, document: dict | None = None) -> DisputeEntry | None:
+    """The entry offered for ``account`` under ``document``'s preferences."""
+    wanted = DisputeEntry.model_validate(_authority("account")).authority
+    return await offered_entry(
+        dispute_config(document or {}, role="seller"), wanted, registries.factory,
+    )
+
+
+@pytest.mark.parametrize(("document", "rule_system"), [
+    ({"Dispute": [_authority("account", rule_system="local")]}, "local"),
+    ({"Dispute": [_authority("account")]}, None),
+], ids=["naming-one", "naming-none"])
+@pytest.mark.asyncio
+async def test_a_local_entry_is_the_one_offered_and_no_registry_is_read(document, rule_system):
+    registries = _Registries({_A: "account"}, facts={_A: {"rule_system": "recommended"}})
+
+    offered = await _offered(registries, document)
+
+    assert offered is not None and offered.rule_system == rule_system
+    assert registries.built == 0
+
+
+@pytest.mark.parametrize("document", [
+    {"Dispute": [_authority("account", not_offered=True)]},
+    {"use_registry_dispute_authorities": False},
+], ids=["vetoed", "recommendations-unused"])
+@pytest.mark.asyncio
+async def test_an_authority_configuration_alone_leaves_out_is_not_offered(document):
+    registries = _Registries({_A: "account"})
+
+    assert await _offered(registries, document) is None
+    assert registries.built == 0
+
+
+@pytest.mark.asyncio
+async def test_the_entry_every_registry_recommends_alike_is_offered():
+    facts = {url: {"rule_system": "mechanical-only"} for url in (_A, _B)}
+
+    offered = await _offered(_Registries({_A: "account", _B: "account"}, facts=facts))
+
+    assert offered is not None and offered.rule_system == "mechanical-only"
+
+
+@pytest.mark.parametrize(("accounts", "facts", "failing"), [
+    ({_A: "other"}, {}, set()),
+    ({_A: "account", _B: "other"}, {}, set()),
+    ({_A: "account", _B: "account"}, {_A: {"rule_system": "mechanical-only"}}, set()),
+    ({_A: "other", _B: "account"}, {}, {_B}),
+    ({_A: "account", _B: "account", _C: "account"}, {_A: {"rule_system": "mechanical-only"}}, {_C}),
+    ({}, {}, set()),
+], ids=["recommended-by-none", "by-one-of-two", "differently", "not-by-the-one-read",
+        "differently-by-those-read", "no-registry"])
+@pytest.mark.asyncio
+async def test_an_authority_not_every_registry_recommends_alike_is_not_offered(accounts, facts, failing):
+    """What the registries that were read say may settle that alone, so one that
+    could not be read is then not needed."""
+    assert await _offered(_Registries(accounts, facts=facts, failing=failing)) is None
+
+
+@pytest.mark.parametrize("failing", [{_B}, {_A, _B}], ids=["the-other-recommends-it", "neither-read"])
+@pytest.mark.asyncio
+async def test_an_unread_registry_that_decides_the_entry_is_reported(failing):
+    registries = _Registries({_A: "account", _B: "account"}, failing=failing)
+
+    with pytest.raises(RegistriesUnread) as unread:
+        await _offered(registries)
+
+    assert unread.value.urls == tuple(sorted(failing))
+
+
+@pytest.mark.parametrize("facts", [
+    {"unknown_key": 1}, {"rule_system": "Mechanical Only"},
+], ids=["unknown-key", "malformed-name"])
+@pytest.mark.asyncio
+async def test_a_recommendation_the_storefront_cannot_read_is_its_registrys(facts):
+    """A malformed recommendation, here for another authority, names the registry
+    stating it, not the storefront's own configuration."""
+    registries = _Registries({_A: "account", _B: "other"}, facts={_B: facts})
+
+    with pytest.raises(RegistriesUnread) as unread:
+        await _offered(registries)
+
+    assert unread.value.urls == (_B,)
+
+
+@pytest.mark.asyncio
+async def test_a_storefront_publishing_to_no_registry_offers_only_its_own_entries():
+    wanted = DisputeEntry.model_validate(_authority("account")).authority
+
+    assert await offered_entry(dispute_config({}, role="seller"), wanted, None) is None

@@ -882,7 +882,8 @@ and only the first always runs:
   A name it holds, and no name at all, pass, the outcome stating the rule system a case would
   take — the named one or the default — and whether it holds the mechanical rules. A rule
   system without them is a seller's legitimate choice, so its absence is reported, not
-  failed.
+  failed. A description of another authority than the entry names, its `params` included,
+  fails at `configuration`: the options then name an authority that is not there.
 
 Where the name comes from a registry's recommendation, the command reads that registry as
 the running storefront does; a registry it cannot read fails the check at a step of its own,
