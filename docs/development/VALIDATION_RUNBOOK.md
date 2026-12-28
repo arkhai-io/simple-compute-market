@@ -1384,6 +1384,9 @@ ANSIBLE_ROLES_PATH="$PWD/ansible/roles" ansible-playbook \
   --extra-vars @<owner-readable-relay-vars.yml>
 ```
 
+Give the address, port and admission token the relay was registered with: a
+grant passes those, and this check compares each host only with what you give it.
+
 It prints `ready` or the reason for each host and fails for any host not ready.
 It refuses a run that leaves out any host of the group, so do not narrow it with
 `--limit`; to check some hosts alone, give them their own group.

@@ -284,7 +284,8 @@ the old relay is forgotten).
 
 **An installed frps keeps its bind port.** The window is proven for the record at
 the port the run names, so preparation refuses a `frp_server_port` other than the
-installed `bindPort`, or an installed frps whose port cannot be read, before
+installed `bindPort`, or, where an frps configuration or unit is installed, a
+port that cannot be read, before
 anything of the relay changes (48 O1; rejected there, proving both ports drained).
 
 **The window does not cover a VM host's reboot.** It governs the restarts

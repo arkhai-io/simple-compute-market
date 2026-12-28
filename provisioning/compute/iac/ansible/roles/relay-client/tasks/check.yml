@@ -11,13 +11,24 @@
 #
 # client_config.py runs from the role's own copy, so a host prepared by an
 # earlier release, whose installed copy may lack the check, is read as it is.
-- name: Require the relay address and admission token
-  ansible.builtin.assert:
-    that:
-      - frp_server_addr is defined and frp_server_addr | length > 0
-      - frp_auth_token is defined and frp_auth_token | length > 0
-      - frp_admin_port | int > 0 and frp_admin_port | int < 1024
+# The assertion reads the token, so it is no_log; its refusal is a fixed message.
+- name: Require the relay inputs the check needs
   no_log: true
+  block:
+    - name: Require the relay address and admission token
+      ansible.builtin.assert:
+        that:
+          - frp_server_addr is defined and frp_server_addr | length > 0
+          - frp_auth_token is defined and frp_auth_token | length > 0
+          - frp_admin_port | int > 0 and frp_admin_port | int < 1024
+  rescue:
+    - name: Refuse a check missing a relay input
+      no_log: false
+      ansible.builtin.fail:
+        msg: >-
+          The check needs a non-empty frp_server_addr and frp_auth_token for this
+          host, and an frp_admin_port from 1 to 1023. This run did not change the
+          buyer client.
 
 # A preparation that stopped between a write and its checks may have left the
 # process running something other than what the files say, so the files alone

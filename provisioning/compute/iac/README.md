@@ -93,8 +93,9 @@ unit inside a window, a client's window is proven for every relay the record and
 the baseline name, and the per-lease check refuses the host.
 
 An installed frps keeps its bind port: relay preparation refuses a
-`frp_server_port` that differs from the installed `bindPort`, or an installed
-frps whose port it cannot read, before changing anything. With the window,
+`frp_server_port` that differs from the installed `bindPort`, or, where an frps
+configuration or unit is installed, a port it cannot read, before changing
+anything. With the window,
 preparation also takes:
 
 | Input | What it names |
@@ -128,7 +129,9 @@ every host of the inventory group `relay_client_check_group` names, changes
 nothing, prints `ready` or the reason for each host, and fails for any host not
 ready. It checks the whole group or nothing: an unset, empty or unmatched group
 fails, and so does a `--limit` that leaves out any host of the group. Each
-host needs `frp_server_addr`, `frp_server_port` and `frp_auth_token`.
+host needs `frp_server_addr`, `frp_server_port` and `frp_auth_token`. Give the
+address, port and admission token the relay was registered with: a grant passes
+those, and this check compares each host only with what you give it.
 
 Preparation proves that the binary matches its pin, that the client stays running
 and that its admin API answers; with frpc's default `loginFailExit`, a client that

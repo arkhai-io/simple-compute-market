@@ -43,6 +43,25 @@ def test_roles_have_named_parseable_tasks():
                 assert isinstance(task, dict) and task.get("name"), path
 
 
+def test_the_parse_only_playbook_reaches_every_family_task_file():
+    """A syntax check follows static imports only, so each task file is imported
+    by the parse-only playbook or statically by a file that is."""
+    playbook = yaml.safe_load((ROOT / "ansible/playbooks/relay-task-files.yaml").read_text())
+    pending = [(role["name"], role.get("tasks_from", "main")) for role in
+               (task.get("ansible.builtin.import_role") for task in playbook[0]["tasks"]) if role]
+    reached = set()
+    while pending:
+        role, name = pending.pop()
+        if (role, name) in reached:
+            continue
+        reached.add((role, name))
+        pending += [(role, task["ansible.builtin.import_tasks"].removesuffix(".yml"))
+                    for task in flatten(tasks(role, name)) if "ansible.builtin.import_tasks" in task]
+    every = {(role, path.stem) for role in ("frp-binary", "relay-client", "relay-proxy", "relay-server")
+             for path in (ROLES / role / "tasks").glob("*.yml")}
+    assert every - reached == set()
+
+
 def test_the_role_pins_and_the_admission_plugin_pins_agree():
     pins = yaml.safe_load((ROLES / "frp-binary/files/frp-pins.yml").read_text())
     tool = ROOT.parents[2] / "tools/frp-grant-admission"
@@ -235,7 +254,8 @@ def test_a_proxy_is_added_only_after_the_read_only_client_check():
         if "ansible.builtin.include_tasks" in task:
             assert task["ansible.builtin.include_tasks"] == "stability.yml"
     stability = list(flatten(tasks("relay-client", "stability")))
-    assert [list(task)[1] for task in stability] == ["ansible.builtin.command", "ansible.builtin.assert"]
+    assert [list(task)[1] for task in stability] == [
+        "ansible.builtin.command", "ansible.builtin.assert", "ansible.builtin.assert"]
     assert "unit_stability.py" in str(stability[0]["ansible.builtin.command"]["argv"])
     script = (ROLES / "relay-client/files/unit_stability.py").read_text()
     assert '["systemctl", "show", unit, "--property="' in script

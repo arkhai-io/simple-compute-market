@@ -109,7 +109,7 @@ A relayed delivery's port MUST be leased on the relay its capacity declaration's
 
 ### Requirement: A per-lease run only checks the buyer-facing client
 
-A grant or VM create MUST check the host's buyer-facing client before writing its proxy block, and MUST NOT install, replace, rewrite the baseline of, enable, start or restart the client. The check MUST require the selected platform and any operator override to pass preflight, the installed binary to match its pin, the baseline to equal the run's relay inputs, the service unit to equal its rendered template, and the client to be stable. Any difference MUST fail the run before the proxy block is written, naming what differs and the host preparation that resolves it. A host with no client prepared MUST be refused in the same way: a grant never prepares a host. A read-only check playbook MUST run the same check against every relay-backed host in an inventory and change nothing, and MUST fail, checking none, a run that leaves out any host of the group it is given or a group that is empty.
+A grant or VM create MUST check the host's buyer-facing client before writing its proxy block, and MUST NOT install, replace, rewrite the baseline of, enable, start or restart the client. The check MUST require the selected platform and any operator override to pass preflight, the installed binary to match its pin, the baseline to equal the run's relay inputs, the relay address taken trimmed and lowercased as the service records it, the service unit to equal its rendered template, and the client to be stable. Any difference MUST fail the run before the proxy block is written, naming what differs and the host preparation that resolves it. A host with no client prepared MUST be refused in the same way: a grant never prepares a host. A read-only check playbook MUST run the same check against every relay-backed host in an inventory and change nothing, and MUST fail, checking none, a run that leaves out any host of the group it is given or a group that is empty.
 
 #### Scenario: A grant reaches a host never prepared
 
@@ -138,7 +138,7 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 #### Scenario: The window names another host
 
 - **WHEN** host preparation names a window other than the id the inventory gives the host
-- **THEN** it refuses, no read is made, and nothing on the host changes
+- **THEN** it refuses, no read is made, and nothing of the buyer-facing client changes
 
 #### Scenario: A drained relay at another address
 
@@ -153,7 +153,7 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 #### Scenario: The host is still enabled
 
 - **WHEN** host preparation names a window for a host the provisioning service reads as enabled
-- **THEN** it refuses naming the host, and nothing on the host changes
+- **THEN** it refuses naming the host, and nothing of the buyer-facing client changes
 
 #### Scenario: A lease on the relay records no host
 
@@ -163,12 +163,12 @@ Before any restart-causing action — a binary replaced, a client baseline or a 
 #### Scenario: The run names a relay the client does not dial
 
 - **WHEN** host preparation changes a client's baseline from relay R1 to relay R2, the host is disabled, R2 holds no lease, and an active lease on R1 names the host
-- **THEN** preparation refuses naming the lease on R1, and nothing on the host changes
+- **THEN** preparation refuses naming the lease on R1, and nothing of the buyer-facing client changes
 
 #### Scenario: The installed baseline maps to no relay
 
 - **WHEN** the installed baseline's relay address and port match no relay the provisioning service records
-- **THEN** preparation refuses naming the address, and nothing on the host changes
+- **THEN** preparation refuses naming the address, and nothing of the buyer-facing client changes
 
 #### Scenario: The window closes during the effect
 
@@ -226,7 +226,7 @@ Before the first write that owes a restart of the buyer-facing client or frps, h
 
 ### Requirement: An installed frps keeps its bind port
 
-Relay preparation MUST refuse, before changing anything of the relay, the admission program included, a bind port other than the one the installed frps configuration names, and an installed frps whose bind port it cannot read.
+Relay preparation MUST refuse, before changing anything of the relay, the admission program included, a bind port other than the one the installed frps configuration names, and, where an frps configuration or unit is installed, a bind port it cannot read. A binary or a pending restart with neither names no bind port and MUST NOT be refused on it.
 
 #### Scenario: A run names another bind port
 
@@ -235,7 +235,7 @@ Relay preparation MUST refuse, before changing anything of the relay, the admiss
 
 ### Requirement: A relay service is reported running only after a bounded systemd read
 
-Host preparation, relay preparation and the per-lease check MUST report the buyer-facing client or frps running only when systemd reports the unit active and running, up for at least the configured threshold, with its invocation and restart count unchanged across a bounded interval, the whole read ending within its bound, and, for the client, its authenticated admin status answering, and, for frps, its bind port accepting a connection on loopback. The read MUST NOT change a healthy running unit. A failure MUST name systemd's state, restart count, result and exit status and where the unit's logs are, MUST NOT include log contents or any credential, MUST leave the unit's state and logs as they were, and MUST NOT touch another tenant's proxy.
+Host preparation, relay preparation and the per-lease check MUST report the buyer-facing client or frps running only when systemd reports the unit active and running, up for at least the configured threshold, with its invocation and restart count unchanged across a bounded interval, the whole read ending within its bound, and, for the client, its authenticated admin status answering, and, for frps, its bind port accepting a connection on loopback. The read MUST NOT change a healthy running unit. A failure MUST name systemd's state, restart count, result and exit status, where systemd reported them, and where the unit's logs are, MUST NOT include log contents or any credential, MUST leave the unit's state and logs as they were, and MUST NOT touch another tenant's proxy.
 
 #### Scenario: The binary cannot be executed
 

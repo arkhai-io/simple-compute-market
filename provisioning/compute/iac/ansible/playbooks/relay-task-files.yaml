@@ -27,6 +27,15 @@
         name: relay-client
         tasks_from: maintenance_read
     - ansible.builtin.import_role:
+        name: relay-client
+        tasks_from: host_window
+    - ansible.builtin.import_role:
+        name: relay-client
+        tasks_from: before_effect
+    - ansible.builtin.import_role:
+        name: relay-server
+        tasks_from: before_effect
+    - ansible.builtin.import_role:
         name: relay-server
     - ansible.builtin.import_role:
         name: relay-proxy

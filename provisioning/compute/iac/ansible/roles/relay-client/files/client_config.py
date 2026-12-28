@@ -26,6 +26,9 @@ def split(original):
 
 def fields(values, password):
     """Every top-level field the baseline holds, in the order prepare writes them."""
+    # The service records a relay address trimmed and lowercased, and a grant
+    # passes that spelling.
+    values = {**values, "serverAddr": values["serverAddr"].strip().lower()}
     return {
         **values,
         "auth.method": "token",
@@ -114,6 +117,14 @@ def pending_path(path):
     return path.with_name(path.name + PENDING_SUFFIX)
 
 
+def unique_keys(pairs):
+    """A JSON object's pairs as a dict, refusing a repeated key."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Client pending-restart record is invalid")
+    return result
+
+
 def pending_endpoints(path):
     """The relays the client may still dial while a restart of it is pending.
 
@@ -124,9 +135,10 @@ def pending_endpoints(path):
     record = pending_path(path)
     if not record.exists():
         return []
-    value = json.loads(record.read_text())
+    value = json.loads(record.read_text(), object_pairs_hook=unique_keys)
     if not (isinstance(value, dict) and set(value) == {"version", "endpoints"}
-            and value["version"] == 1 and isinstance(value["endpoints"], list)):
+            and type(value["version"]) is int and value["version"] == 1
+            and isinstance(value["endpoints"], list)):
         raise ValueError("Client pending-restart record is invalid")
     for entry in value["endpoints"]:
         if not (isinstance(entry, dict) and set(entry) == {"serverAddr", "serverPort"}

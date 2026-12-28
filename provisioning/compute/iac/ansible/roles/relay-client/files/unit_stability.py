@@ -96,7 +96,17 @@ def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep, cl
         return read(unit, timeout=left / SECOND)
 
     _, first = bounded_read()
-    now, last = bounded_read()
+
+    def later_read():
+        # A failure after the first read still reports what systemd answered.
+        try:
+            return bounded_read()
+        except SystemExit as failure:
+            seen = " ".join(f"{key}={first[key]}" for key in
+                            ("ActiveState", "SubState", "NRestarts", "Result", "ExecMainStatus"))
+            raise type(failure)(f"{failure}; at the first read: {seen}")
+
+    now, last = later_read()
     while True:
         up = up_for(now, last)
         remaining = deadline - clock()
@@ -108,7 +118,7 @@ def verdict(unit, stable_seconds, bound_seconds, read=read, sleep=time.sleep, cl
         if left <= 0:
             break
         try:
-            now, last = bounded_read()
+            now, last = later_read()
         except Unanswered:
             if left >= SECOND:
                 raise

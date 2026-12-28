@@ -2307,7 +2307,8 @@ release's checkout, run
 [`relay-client-check.yaml`](../provisioning/compute/iac/README.md#checking-hosts-without-changing-them)
 against every relay-backed host, once per relay where you run more than one; it
 changes nothing. It refuses a run that leaves out any host of the group you name,
-a `--limit` included.
+a `--limit` included. Give it the address, port and admission token each relay was
+registered with: it compares hosts only with what you give it.
 
 > **Warning, before you prepare any host.** VM host preparation reboots the host.
 > Do not run it until you have verified, independently, that no guest, live

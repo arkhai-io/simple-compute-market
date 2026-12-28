@@ -139,6 +139,44 @@ def test_a_read_cut_off_by_the_deadline_keeps_the_last_verdict(answered):
             unit.verdict(stable=15, bound=bound)
 
 
+FIRST_READ = "at the first read: ActiveState=active SubState=running NRestarts=2 Result=success ExecMainStatus=0"
+
+
+def test_a_second_read_that_does_not_answer_reports_the_first():
+    unit = Unit(lambda clock, reads: running())
+    answering = unit.read
+
+    def read(name, timeout):
+        if unit.reads:
+            raise unit_stability.Unanswered("did not answer")
+        return answering(name, timeout)
+
+    unit.read = read
+    with pytest.raises(unit_stability.Unanswered, match=FIRST_READ):
+        unit.verdict()
+
+
+def test_a_read_that_fails_while_waiting_reports_the_first():
+    unit = Unit(lambda clock, reads: running(entered=BOOTED))
+    answering = unit.read
+
+    def read(name, timeout):
+        if unit.reads >= 2:
+            raise SystemExit("systemctl show frpc-buyers failed")
+        return answering(name, timeout)
+
+    unit.read = read
+    with pytest.raises(SystemExit, match="failed; " + FIRST_READ):
+        unit.verdict()
+
+
+def test_a_deadline_passed_before_the_second_read_reports_the_first():
+    unit = Unit(lambda clock, reads: running())
+    unit.read_takes = 3 * SECOND
+    with pytest.raises(SystemExit, match=FIRST_READ):
+        unit.verdict(bound=2)
+
+
 def test_no_read_starts_after_the_deadline():
     unit = Unit(lambda clock, reads: running(entered=clock))
     unit.read_takes = 3 * SECOND

@@ -22,6 +22,16 @@
   register: frp_unit_state
   changed_when: false
   check_mode: false
+  failed_when: false
+
+- name: Require systemd to have answered for {{ frp_unit_name }}
+  ansible.builtin.assert:
+    that:
+      - frp_unit_state.rc == 0
+    fail_msg: >-
+      {{ frp_unit_name }} could not be read: {{ frp_unit_state.stderr }}.
+      See journalctl -u {{ frp_unit_name }} and {{ frp_unit_log }} on the host.
+      {{ frp_unit_outcome | default('') }}
 
 # Exit status 203 is systemd's EXEC: the unit's binary could not be executed,
 # as an AMD64 binary on an ARM64 host cannot.

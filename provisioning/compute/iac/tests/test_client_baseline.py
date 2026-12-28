@@ -140,6 +140,18 @@ def test_the_check_agrees_with_what_prepare_would_rewrite(tmp_path):
         assert client_config.check(config, values()) == []
 
 
+def test_the_supplied_relay_address_is_taken_as_the_service_records_it(tmp_path):
+    config = tmp_path / "frpc-buyers.toml"
+    typed = {**values(), "serverAddr": " Relay.Example.Invalid "}
+    client_config.prepare(config, typed)
+    assert tomllib.loads(config.read_text())["serverAddr"] == "relay.example.invalid"
+    assert client_config.check(config, values()) == []
+    assert client_config.check(config, typed) == []
+    # A file holding another spelling differs from what a grant passes.
+    config.write_text(config.read_text().replace("relay.example.invalid", "Relay.Example.Invalid"))
+    assert client_config.check(config, typed) == ["serverAddr"]
+
+
 def test_the_check_of_a_host_with_no_baseline_writes_nothing(tmp_path):
     config = tmp_path / "frpc-buyers.toml"
     assert run("check", config, values()).stdout == "absent\n"
@@ -210,6 +222,10 @@ def test_a_pending_restart_keeps_every_endpoint_recorded_and_holds_no_secret(tmp
     "", "{}", '{"version": 2, "endpoints": []}', '{"version": 1, "endpoints": {}}',
     '{"version": 1, "endpoints": [{"serverAddr": "", "serverPort": 7000}]}',
     '{"version": 1, "endpoints": [{"serverAddr": "relay.example.invalid", "serverPort": "7000"}]}',
+    '{"version": true, "endpoints": []}', '{"version": 1.0, "endpoints": []}',
+    '{"version": 1, "endpoints": [{"serverAddr": "relay.example.invalid", "serverPort": 7000}], "endpoints": []}',
+    '{"version": 1, "endpoints": [{"serverAddr": "a.example.invalid", "serverAddr": "b.example.invalid", '
+    '"serverPort": 7000}]}',
 ])
 def test_a_damaged_pending_record_is_refused(tmp_path, text):
     config = tmp_path / "frpc-buyers.toml"

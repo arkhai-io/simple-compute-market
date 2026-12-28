@@ -165,6 +165,17 @@ class TestRelayPreparation(RelayServerTest):
         self.assertNotIn("public-fixture-rotated-token", run.stdout + run.stderr)
         self.assertEqual([call for call in self.relay.calls()[calls:] if not call.startswith("show ")], [])
 
+    def test_a_pending_first_preparation_is_not_refused_for_a_bind_port(self):
+        """A binary and a pending record with neither a configuration nor a unit
+        name no bind port: the maintenance window refuses, not the port check."""
+        self.frps().parent.mkdir(parents=True)
+        self.frps().write_bytes(binary("linux_amd64", "frps"))
+        (self.relay.root / "etc/frp/frps.toml.restart-pending").write_text('{"version": 1}\n')
+        before = self.relay.snapshot()
+        run = self.prepare()
+        self.assert_refused_changing_nothing(run, before, GATE, "a restart is pending", WINDOW)
+        self.assertNotIn("without a configuration", run.stdout)
+
     def test_an_installed_frps_keeps_its_bind_port(self):
         self.listener.listen()
         self.assert_ok(self.prepare())

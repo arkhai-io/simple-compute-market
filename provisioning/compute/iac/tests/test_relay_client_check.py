@@ -128,7 +128,7 @@ def shown(unit, count):
                "NRestarts": str(unit.get("nrestarts", 0)),
                "ActiveEnterTimestampMonotonic": str(unit.get("entered", 0)),
                "Result": "success", "ExecMainStatus": "0"}}
-    if mode == "healthy":
+    if mode in ("healthy", "lost"):
         return running
     if mode == "exec-fails":
         return {{**running, "ActiveState": "activating", "SubState": "auto-restart",
@@ -152,7 +152,11 @@ if verb == "show":
     unit = units.get(name, {{}})
     properties = [a.split("=", 1)[1].split(",") for a in args[2:] if a.startswith("--property=")]
     if properties:
-        fields = shown(unit, reads())
+        count = reads()
+        # A unit in "lost" mode answers one read, and systemd then does not.
+        if unit.get("mode") == "lost" and count:
+            sys.exit("Failed to connect to bus")
+        fields = shown(unit, count)
         for field in properties[0]:
             print(f"{{field}}={{fields.get(field, '')}}")
     else:
@@ -639,7 +643,7 @@ class TestTheBuyerClient(RelayRoleTest):
         self.assertIn('"msg": "prepared: ready"', output)
         self.assertIn('"msg": "empty: The buyer-facing client is not prepared on this host: '
                       'a grant never prepares a host.', output)
-        self.assertIn("empty is not ready for a grant: run host preparation for it before "
+        self.assertIn("empty is not ready for a grant: resolve the reason reported for it before "
                       "upgrading the provisioning service.", output)
         # The unit's comparison is a template in check mode, which counts a unit
         # it would write as a change, though nothing is written.
@@ -664,6 +668,63 @@ class TestTheBuyerClient(RelayRoleTest):
             self.assertEqual(host.snapshot(), before[name], name)
             self.assertEqual(host.mutations(), [], name)
         self.assertEqual(self.releases.requests, [])
+
+    def test_a_unit_systemd_stops_answering_for_is_reported_with_its_first_read_and_logs(self):
+        host = self.host()
+        host.prepared_as_released(mode="lost")
+        before = host.snapshot()
+        run = self.run_play(self.grant())
+        self.assert_failed_changing_nothing(
+            run, host, before,
+            "frpc-buyers could not be read: systemctl show frpc-buyers failed: Failed to connect to bus; "
+            "at the first read: ActiveState=active SubState=running NRestarts=2 Result=success ExecMainStatus=0.",
+            "See journalctl -u frpc-buyers and /var/log/frp/frpc-buyers.log on the host.")
+
+    def test_a_host_holding_another_spelling_of_the_relay_address_is_not_ready(self):
+        host = self.host()
+        host.prepared_as_released()
+        typed = "Relay.Example.Invalid"
+        overrides = {"target": {"frp_server_addr": typed}}
+        self.assert_ok(self.run_play(None, playbook=CHECK_PLAYBOOK, overrides=overrides,
+                                     extra=("-e", "relay_client_check_group=all")))
+        host.config.write_text(host.config.read_text().replace(RELAY, typed))
+        before = host.snapshot()
+        run = self.run_play(None, playbook=CHECK_PLAYBOOK, overrides=overrides,
+                            extra=("-e", "relay_client_check_group=all"))
+        self.assert_failed_changing_nothing(run, host, before, "its baseline differs in serverAddr;")
+        run = self.run_play(self.entry(), overrides=overrides)
+        self.assert_failed_changing_nothing(run, host, before, WOULD_RESTART, "its baseline differs in serverAddr")
+
+    def test_the_check_names_the_relay_inputs_it_needs_and_never_the_token(self):
+        host = self.host()
+        host.prepared_as_released()
+        before = host.snapshot()
+        for missing in ("frp_server_addr", "frp_auth_token"):
+            for verbosity in ((), ("-vvv",)):
+                with self.subTest(missing=missing, verbosity=verbosity):
+                    run = self.run_play(None, playbook=CHECK_PLAYBOOK, overrides={"target": {missing: ""}},
+                                        extra=("-e", "relay_client_check_group=all", *verbosity))
+                    self.assert_failed_changing_nothing(
+                        run, host, before, "The check needs a non-empty frp_server_addr and frp_auth_token")
+
+    def test_the_check_playbook_fails_when_no_host_can_be_checked(self):
+        check = ("-e", "relay_client_check_group=all")
+
+        def refused(limit):
+            run = self.run_play(None, playbook=CHECK_PLAYBOOK,
+                                extra=(*check, *(("--limit", limit) if limit else ())))
+            self.assertNotEqual(run.returncode, 0, run.stdout[-4000:] + run.stderr[-2000:])
+            self.assertNotIn(": ready", run.stdout)
+            return " ".join((run.stdout + run.stderr).split())
+
+        for limit in (None, "all:!localhost", "nomatch"):
+            with self.subTest(inventory="empty", limit=limit):
+                text = refused(limit)
+                if limit != "nomatch":
+                    self.assertIn("The inventory holds no host, so no host was checked", text)
+        self.host("prepared").prepared_as_released()
+        with self.subTest(inventory="populated", limit="localhost"):
+            refused("localhost")
 
     def test_the_check_playbook_requires_every_host_of_its_group(self):
         self.host("prepared").prepared_as_released()

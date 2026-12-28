@@ -1237,6 +1237,52 @@ Implementation round 2 triage (48 O1-O5, 50 F1-F3):
 
 End-to-end: none exercises these fixes. No live step was run.
 
+Implementation triage of the round's second fix commit (66 F1, F2; 53 O1–O6),
+fixes to sections 2, 3, 6 and 7:
+
+- 66 F1: the supplied relay address is trimmed and lowercased where the baseline
+  is written and compared; the operator documents say to give the registered
+  values.
+- 66 F2: the check refuses a missing relay input with a fixed message, the
+  assertion still `no_log`; the playbook's refusal no longer says to prepare.
+- 53 O1: the delta limits the unreadable-bind-port refusal to an installed
+  configuration or unit, as do the family README and design; a test pins a
+  pending first preparation. No behaviour change.
+- 53 O2: the client's pending-restart record refuses a repeated key and a
+  non-integer version.
+- 53 O3: the check playbook fails on an inventory holding no host. Its accepting
+  condition, every new native case passing, is met.
+- 53 O4: a later systemd read that fails reports the first read's fields, and any
+  read failure names the unit's logs.
+- 53 O5: the delta's four client refusals claim only the buyer client unchanged.
+- 53 O6: the parse-only playbook imports the three task files, with a static
+  coverage test.
+- Evidence. Unit and static configuration: `make test-provisioning-iac`, 75
+  passed, 87 skipped (no local Ansible). Library integration (real
+  `ansible-playbook` in the built provisioning image, no network):
+  `make build-provisioning` then `make test-provisioning-iac-native`, 87 family
+  tests run, 0 failed, 0 skipped, the VM gate passing.
+- Against ec2dd721, the new tests over the old sources in a disposable copy: the
+  unit and static files, 9 failed and 42 passed; the selected native cases
+  failed, the empty inventory under a `--limit` exiting 0 among them. The pending
+  first preparation passed, as a pin of unchanged behaviour should.
+- Fresh-context compliance check: found a later read inside the stability wait
+  still dropping the first read's fields, and the bind-port wording in the family
+  README and design; both fixed, with a unit case added after the before-run, and
+  the suites rerun. It doubted the `--limit localhost` case, which the native gate
+  passes.
+- Rerun before committing, in a standalone clone, the code unchanged: `make
+  test-provisioning-iac`, 75 passed, 87 skipped; `make build-provisioning` then
+  `make test-provisioning-iac-native`, the VM gate 93 passed and the family gate
+  87 run, 0 failed, 0 skipped. `change-workflow run pre-commit`:
+  `pre-commit at ec2dd7210766877c7c57ea0e128b200d191be070: passed, exit 0`, its
+  full local validation (`check-packaging` and `test`) passing.
+- Attempts that failed first, on the environment: the image build without a built
+  wheelhouse and then without a usable builder; a pre-commit run that inherited
+  another checkout's `PWD`, so 18 Compose rendering tests read its paths, and had
+  no `bunx` on `PATH` for the OpenSpec validation. The passing run corrected both,
+  over the same tree.
+
 ## 9. L1 — client startup on ARM64 and AMD64 (live, DEV)
 
 Records the live client evidence of D6's L1 (D3, D4, D6). Operator-run on approved

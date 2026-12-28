@@ -9,7 +9,11 @@
 # A play whose host pattern matches no host is skipped and the run exits 0, which
 # would report an upgrade as ready though no host was checked.
 - name: Refuse a host selection that matches no host
-  hosts: localhost
+  # An empty inventory under a --limit leaves every play with no host, so no
+  # task could refuse it. Templating this field fails the run first.
+  hosts: >-
+    {{ 'localhost' if groups['all'] | length > 0 else
+       undef(hint='The inventory holds no host, so no host was checked and none is ready for an upgrade.') }}
   connection: local
   gather_facts: false
   tasks:
@@ -76,6 +80,6 @@
     - name: Fail a host a grant would refuse
       ansible.builtin.fail:
         msg: >-
-          {{ inventory_hostname }} is not ready for a grant: run host preparation
-          for it before upgrading the provisioning service.
+          {{ inventory_hostname }} is not ready for a grant: resolve the reason
+          reported for it before upgrading the provisioning service.
       when: relay_client_check_verdict != 'ready'
