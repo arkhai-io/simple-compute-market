@@ -92,8 +92,8 @@ since a Service named `storefront…` or `provisioning…` would land in the
 
 Checks of the source and of the committed definitions together hold the storefronts,
 the provisioning service and the API-credit service to the rules above
-([`deployment-state`](../../../openspec/specs/deployment-state/spec.md), "A service's
-environment reads are checked in its source and definitions"):
+([`deployment-state`, "A service's environment reads are checked in its source and
+definitions"](../../../openspec/specs/deployment-state/spec.md#requirement-a-services-environment-reads-are-checked-in-its-source-and-definitions)):
 
 - `make check-environment-reads` scans the source of each service's composition root
   and of the packages holding that service's own behaviour, the VM negotiation

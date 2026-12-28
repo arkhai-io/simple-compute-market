@@ -7,7 +7,7 @@ asked for its open question about such a check to be settled; the owner gave the
 of its own. That change, archived 2026-10-19, states the rule this one checks:
 `deployment-state`'s "A storefront's configuration reaches it through its configuration system",
 the storefront form of
-[`configuration.md`, "The configuration system carries every value"](../../../docs/guidance/engineering/configuration.md#the-configuration-system-carries-every-value).
+[`configuration.md`, "The configuration system carries every value"](../../../../docs/guidance/engineering/configuration.md#the-configuration-system-carries-every-value).
 Conformance is a property of the source and the deployment definitions, judged there, never a
 runtime refusal.
 
@@ -230,6 +230,9 @@ variable.
 reads itself, while an operator's last-resort override is the loader's own prefixed variable, such
 as `STOREFRONT_SETTLEMENT__ARKHAI_PAYMENTS__API_KEY`, which stays available.
 
+A buyer runs the same payments preflight, so its blocker names each role its own form: `api_key`
+in the overlay for a seller, `api_key_env` for a buyer. The access check's message names both.
+
 Decided by the owner over a recommendation of a seller-role readiness blocker in the payments and
 dispute kits, after the `attach_agreement` precedent: the rule is held by repository compliance
 tests, never by a live check in a service.
@@ -267,7 +270,7 @@ base image sets is not the Dockerfile's, and builder stages' `UV_*` settings are
 | Provisioning service | `ACTIVE_PROFILES="docker"` | stays: a resolver variable |
 
 The Ansible paths follow
-[`configuration.md`, "Application settings stay out of the environment"](../../../docs/guidance/engineering/configuration.md#application-settings-stay-out-of-the-environment):
+[`configuration.md`, "Application settings stay out of the environment"](../../../../docs/guidance/engineering/configuration.md#application-settings-stay-out-of-the-environment):
 a variable a subprocess reads itself is a setting the service writes into its environment once.
 The roles path's default sits in the packaged defaults rather than the image's `docker` profile
 because the chart replaces that profile with `production,provisioning-secrets`, which states no
@@ -286,6 +289,23 @@ baked value is that default, so the variable is removed rather than made a setti
 implementation confirms it in the built image, `ansible-config dump` showing the same
 `COLLECTIONS_PATHS` without the variable; were it to differ, the variable becomes a setting as
 `ansible_roles_path` is, which this decision already gives as the alternative.
+
+The built image confirmed it. `ansible-config dump --only-changed` lists no setting, and the dump
+gives `COLLECTIONS_PATHS(default) = ['/home/appuser/.ansible/collections',
+'/usr/share/ansible/collections']`, where `ansible-galaxy collection list` finds the four
+collections. After the service's startup step the roles path is
+`DEFAULT_ROLES_PATH(env: ANSIBLE_ROLES_PATH)`, the four shared roles' directory.
+
+The two variables differ in what they do to an `ansible.cfg` an operator names in `ansible_cfg`.
+The baked collections variable won over such a file, which Ansible's default does not: a file
+stating `home` or `collections_path` now decides that path, and the operator handbook says what it
+must keep. The roles path the service writes still wins over the file's `roles_path`, as the image's
+did, and does so outside the image too, so a service run natively from a checkout states its own;
+an empty `ansible_roles_path` exports nothing.
+
+The lanes run provisioning mocked, so no playbook runs there and they are no evidence for the roles
+path. The native Ansible gate is: it runs inside the image, and its pass over the shared
+configuration runs under what the service's startup exports.
 
 Revised in the triage of design review 13 (F2), on the triage's recommendation, over the paths in
 `config-docker.yml`, which the chart's profiles never load. The triage of design review 26 (F5)
@@ -369,6 +389,17 @@ retained files' comments, and every citation of the removed files in `DEPLOYMENT
 configuration lives in committed files" binds the lanes' stacks alone. The registry's exemption (D2)
 concerns its loader and is unchanged: its Compose stacks are deleted, not converted.
 
+The provisioning service's packaged `config-seller.yml` was loaded by the deleted seller stack
+alone. It stays, its comments saying what deployment it fits, and whether to retire it is an
+unowned row of the change index. The root `build-seller-for-host` target goes: it matched the
+image's user to the owner of a key that stack bind-mounted. `test_lane_compose.py` renders the two
+files as the local run, holding it to no lane profile, lane file, double or injected time.
+
+Trying the quickstarts found two defects in what they deploy. The provisioning chart left service
+links on, so a release named `provisioning` crashed on its own Service's `PROVISIONING_PORT`, which
+its loader read as a setting; and the storefront chart's production example named no
+`storefront_domains`, without which the storefront refuses to start.
+
 Decided by the owner in the triage of design review 13 (F5). The design had taken A′, an operator
 profile in a gitignored copy of a committed example a make target copies, holding well-known
 development principals; the review found it contradicted "A stack's configuration lives in
@@ -398,6 +429,10 @@ claiming policy discovery needs it. `ACTIVE_PROFILES` is the expected environmen
 profile-loaded service. The buyer CLIs are outside the rule. The API-credit storefront keeps
 loading as the VM and bare-metal storefronts do.
 
+The lanes' provisioning services took their database, storefront URL and definition documents'
+paths from `PROVISIONING_*` variables too, and a `REDIS_URL` nothing reads. The settings are in
+their site profiles under `dev-env/provisioning/`, and `REDIS_URL` is gone.
+
 Decided by the owner over a recommendation to hold only the definitions that already comply and
 record the rest as unowned work.
 
@@ -412,6 +447,13 @@ repeating the base lists, as `dev-env/provisioning/config-lane-time.yml` keeps t
 service's injected time lane-only. `test_committed_time_sources.py` keeps holding injected time to
 the lanes.
 
+`compose.apicredits-local.yml` mounts the profiles, not `domains/apicredits/compose.yml`: they name
+the development principals, and a base file binds no deployment's profile. The service skips a
+profile file that is absent and, with no credential configured, answers unauthenticated, so the
+base file alone would have started an open service. Its command therefore looks for the profile
+first and refuses naming it, which keeps the requirement's "A base stack runs without its overlay"
+true.
+
 Rejected: keeping the principals in the environment because committed lists merge, which a
 profile stating only the added role avoids.
 
@@ -422,7 +464,7 @@ profile stating only the added role avoids.
 `storefront_admin_key` and `storefront_admin_key_file` are the service's only forms. No committed
 stack uses the fallback. A deployment relying on it holds no fallback admin key after the upgrade;
 before 1.0.0 that takes the service's minor bump and no compatibility path
-([`package-versions.md`, "Before 1.0.0"](../../../docs/guidance/repository/package-versions.md#before-100)).
+([`package-versions.md`, "Before 1.0.0"](../../../../docs/guidance/repository/package-versions.md#before-100)).
 Nothing refuses the variable: a path the service stopped reading is not refused.
 
 The two forms, their refusals and what the gate does are the API-credit capability's configuration
@@ -440,6 +482,10 @@ profile-loaded service, folding in the bare-metal and lane assertions, `test_lan
 `PYTHONPATH` exception removed; every image of those services sets only what D7 admits; and D5's
 test holds committed storefront configuration. The registry's services and image are outside all
 three.
+
+The Compose test names every image a stack runs, as held or as outside, and holds every Compose
+file Git lists outside `docs/attachments/` to being in a stack it renders, so a new service or file
+is not silently unheld.
 
 Revised in the triage of design review 13 (F3), on the triage's recommendation: the design had
 admitted the lanes' `PYTHONPATH`, which its goal, its requirement and `configuration.md` refuse
@@ -498,6 +544,12 @@ resolves against the RL package's directory. So a buyer's behaviour does not cha
 and the VM storefront take their minor bumps; a storefront whose operator set the variables loses
 them, as no committed stack or chart does.
 
+As built, importing the strategy's module registers nothing and needs no `torch`. A loaded model is
+cached by checkpoint path and observation size, since the storefront registers the policy at each
+round and the checkpoint is to be read once; a failed load is not remembered, so a checkpoint put
+in place later is found without a restart. No default environment installs `torch`, so no gate runs
+the policy's inference tests: `make test-rl` does, and what needs no `torch` is held outside them.
+
 Decided by the owner in the triage of design review 13 (F1), on the triage's recommendation.
 Revised in the triage of design review 26, on the triage's recommendation: the settings narrowed to
 those inference uses (F4), over a slot map and job node counts that changed nothing; and what each
@@ -525,7 +577,7 @@ The steps of the seller and indexer quickstarts that were blocks of shell are ta
 | `registry-mint-key` | Mint an API key with the administrator key of its settings file |
 
 Each refuses and changes nothing without the parameters naming its target
-([`operational-commands.md`](../../../docs/guidance/engineering/operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),
+([`operational-commands.md`](../../../../docs/guidance/engineering/operational-commands.md#an-operational-command-changes-nothing-when-run-bare)),
 and takes them from make's command line alone, since a shell may export `NAME` or `HOST`. The
 cluster's context is the current one unless `HELM_CONTEXT` gives another, as `kubectl` and `helm`
 themselves take it, and each command prints the context and namespace it acts on. A key or
@@ -537,6 +589,9 @@ change index.
 
 `seller-check-host` checks the endpoint it is given, not the host's registered entry: its success
 shows that the pod logs in under that pin, and the quickstart claims no more.
+
+Each check opens an SSH connection of its own. Ansible reuses an open one, so a check under a wrong
+pin answered `pong` when one under the right pin had run in the minute before.
 
 Decided by the owner in the triage of the owner's notes 41 (O2), on the triage's recommendation.
 `HOST_PORT` joined in the triage of implementation review 52 (F2), on the triage's recommendation:
@@ -559,6 +614,11 @@ public-content guard, which refuses an archive it cannot read, admits exactly th
 `scripts/reviewed-binaries.toml` lists, each by path and SHA-256, a commit held to the list it
 carries; their projects' test keys are an exception declared in `AGENTS.md`.
 
+The packed collections are those of the released 0.5.0 image, byte-identical to 0.4.0's, and pass
+`ansible-galaxy collection verify --offline`. The guard splits a patch at newlines alone: it had
+split at every character Python calls a line end, which left text after a carriage return or a
+Unicode separator unread.
+
 Decided by the owner in the triage of the owner's notes 41 (O3), who directed the vendoring and
 accepted the guard's list as the way to admit it. It is outside this change's stated scope and
 recorded here because the change's validation needs it.
@@ -567,6 +627,27 @@ Rejected: serving the archives from the owner's production registry, which would
 project here and need a credential that neither public CI nor a seller building the image holds;
 unpacking them into the tree, some 3,900 third-party files; admitting any archive under a
 directory, which would admit one nobody read; and waiting for Galaxy.
+
+### Defects fixed outside the stated scope
+
+Each was found while implementing or validating this change, small, and fixed in it.
+
+- **A repeated close leaves the listing's row alone.** Validation 58 failed in
+  `test_a_close_retried_after_a_later_write_changes_nothing`: a close stamped `updated_at` in whole
+  seconds even on a listing already closed, so an exact retry changed the row whenever it fell in a
+  later second. `write_listing_update` in `core/storefront` writes nothing for a close that changes
+  neither status nor reason and supplies no other column; a seller's close of a listing
+  reconciliation closed is still written. A retried close still sends the close to its registries,
+  which is how a registry that missed the first receives it.
+- **`market_storefront/__init__.py`** put a checkout's root on `sys.path` for `domains.*` imports no
+  packaged code makes; the function is removed.
+- **Tests.** `test_make_check_citations.py` failed wherever its caller named a change;
+  `kit/introduction-custody`'s pause test raced its worker thread; `test_open_counter_with_no_peer`
+  and the issue-discovery duplicate search's `--state` assertion stated outcomes the code does not
+  have.
+
+`test_pack_chart.py`'s `docker push`, which failed in three full runs and passed on every rerun, is
+not diagnosed; it is an unowned row of the change index.
 
 ## Implementation cadence
 
@@ -594,3 +675,29 @@ One round of one session (D9).
 ## Open Questions
 
 None.
+
+## Design promotion record
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — The check holds source; static configuration tests hold the definitions | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), "A service's environment reads are checked in its source and definitions"; [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked) |
+| D2 — The check covers every service composition root but the registry | the same requirement; [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked); the scope list in `scripts/check_environment_reads.py` |
+| D3 — What counts as a read | the docstring of `scripts/check_environment_reads.py`; [`packaging-checks.md`, "Checks"](../../../../docs/guidance/repository/packaging-checks.md#checks) |
+| D4 — An allowed read is declared in its package, by file, with a closed kind | the same requirement; [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked); the table's keys, [`packaging-checks.md`, "Checks"](../../../../docs/guidance/repository/packaging-checks.md#checks) |
+| D5 — A storefront's secret named by a variable is held by a static test | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), ["A storefront's secrets reach it through its secret overlay"](../../../specs/deployment-state/spec.md#requirement-a-storefronts-secrets-reach-it-through-its-secret-overlay); [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked) |
+| D6 — The check runs from `check-packaging` and in its own CI job | [`packaging-checks.md`, "Checks"](../../../../docs/guidance/repository/packaging-checks.md#checks); the `check-environment-reads` target's comment in the `Makefile` |
+| D7 — An image sets only its resolver variables | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), "A service's environment reads are checked in its source and definitions"; [`service-configuration.md`, "Application settings stay out of the environment"](../../../../docs/guidance/repository/service-configuration.md#application-settings-stay-out-of-the-environment); the roles path, [`physical-provisioning`'s companion](../../../specs/physical-provisioning/architecture.md); an operator's own file, [operator handbook, "Ansible configuration"](../../../../docs/operator-handbook.md#ansible-configuration) |
+| D8 — The rule's check is a requirement of `deployment-state` | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), "A service's environment reads are checked in its source and definitions", ["A storefront's configuration reaches it through its configuration system"](../../../specs/deployment-state/spec.md#requirement-a-storefronts-configuration-reaches-it-through-its-configuration-system), and the requirements of D5 and D10 |
+| D9 — Implementation cadence | none: this change's plan |
+| D10 — The operator Compose stacks are retired; operators deploy through the charts | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), ["A stack's configuration lives in committed files"](../../../specs/deployment-state/spec.md#requirement-a-stacks-configuration-lives-in-committed-files), and its companion's ["Independently operated topology"](../../../specs/deployment-state/architecture.md#independently-operated-topology); [`compose-stacks.md`, "A stack's configuration lives in committed files"](../../../../docs/guidance/repository/compose-stacks.md#a-stacks-configuration-lives-in-committed-files); [`DEPLOYMENT_AND_CONFIG.md`, "Per-domain stack composition"](../../../../docs/development/DEPLOYMENT_AND_CONFIG.md#per-domain-stack-composition); [`VALIDATION_RUNBOOK.md`, "8. Bring Up Local Stack"](../../../../docs/development/VALIDATION_RUNBOOK.md#8-bring-up-local-stack); [the operator handbook](../../../../docs/operator-handbook.md); the [seller](../../../../docs/seller-quickstart.md), [bare-metal seller](../../../../docs/bare-metal-seller-quickstart.md) and [indexer](../../../../docs/indexer-quickstart.md) quickstarts |
+| D11 — The services' definitions conform in this change | [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked), that the buyer CLIs are outside the checks; [`compose-stacks.md`, "A stack's configuration lives in committed files"](../../../../docs/guidance/repository/compose-stacks.md#a-stacks-configuration-lives-in-committed-files) |
+| D12 — The API-credit service's stacks configure it through profiles | [`DEPLOYMENT_AND_CONFIG.md`, "Profile-based configuration"](../../../../docs/development/DEPLOYMENT_AND_CONFIG.md#profile-based-configuration) |
+| D13 — The API-credit service stops reading the storefront's file | [`api-credits`' configuration, "The shared admin key"](../../../specs/api-credits/configuration.md#the-shared-admin-key); the comments of `domains/apicredits/service/src/apicredits_service/settings.toml` |
+| D14 — Static configuration tests hold the definitions | [`deployment-state`'s specification](../../../specs/deployment-state/spec.md), "A service's environment reads are checked in its source and definitions"; [`service-configuration.md`, "A service's environment reads are checked"](../../../../docs/guidance/repository/service-configuration.md#a-services-environment-reads-are-checked) |
+| D15 — Names | none: the names are the check's own |
+| D16 — The RL policy's settings reach it from its caller's configuration | [`domains/vms/training/README.md`](../../../../domains/vms/training/README.md); the VM storefront's packaged `settings.toml` comments; [`docs/configuration.md`](../../../../docs/configuration.md); the old key's refusal, [release handbook, "Compatibility to retire"](../../../../docs/release-handbook.md#compatibility-to-retire); running the tests, [`VALIDATION_RUNBOOK.md`, "5. Optional Environment-Dependent Local Tests"](../../../../docs/development/VALIDATION_RUNBOOK.md#5-optional-environment-dependent-local-tests) |
+| D17 — An operator's multi-line steps are make targets | the three quickstarts of D10; the runbook's section of D16; the `Makefile` targets' help |
+| D18 — The provisioning image installs its Ansible collections from committed archives | [`images.md`, "Images"](../../../../docs/guidance/repository/images.md#images); [the collections' README](../../../../provisioning/compute/service/collections/README.md); [`market-change-workflow`, "Public repository content checks"](../../../specs/market-change-workflow/README.md#public-repository-content-checks); [`AGENTS.md`, "Exceptions to shared guidance"](../../../../AGENTS.md#exceptions-to-shared-guidance) |
+| Defects fixed outside the stated scope | none: each is held by its test |
+| Roadmap currency | none: no goal or gap row of [`docs/development/ROADMAP.md`](../../../../docs/development/ROADMAP.md) names environment reads, the operator Compose stacks or this change |
+| Campaign index currency | the change's row of `openspec/changes/README.md`, under "Independent active changes", set to `in closeout`; no campaign or graph line, and no other row depends on the change. The unowned rows stay unowned: the registry's loader, the deployment targets, which no longer name `deploy-compose`, the packaged `seller` profile, the runbook's shell blocks, the admin key's missing requirement and `test_pack_chart.py` |
