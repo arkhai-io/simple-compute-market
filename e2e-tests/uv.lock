@@ -487,7 +487,7 @@ requires-dist = [
     { name = "arkhai-core-storefront-client", specifier = ">=0.30.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.11.0" },
-    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.3.0" },
+    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.5.0" },
     { name = "arkhai-kit-arkhai-payments", specifier = ">=0.9.0" },
     { name = "arkhai-kit-config" },
     { name = "arkhai-kit-contact-exchange", specifier = ">=0.6.0" },
@@ -582,7 +582,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -594,7 +594,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]

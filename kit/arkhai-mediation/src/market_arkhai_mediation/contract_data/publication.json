@@ -4,11 +4,11 @@
   "files": {
     "mediation.schema.json": {
       "source": "schema/mediation.schema.json",
-      "sha256": "dc0c561744d63a48b88b0b0d74d3fd32a3136573af6f4c4f005e67735351503c"
+      "sha256": "13a8fdb2341543d1c26c31cfbf204fe779d38ed082170c516c2aecba8b4e287c"
     },
     "mediation.vectors.json": {
       "source": "test-vectors/mediation.json",
-      "sha256": "6e0d534006ea6635846b02dbd0f2bef2b6b48f46a974bb9dd0bd09db6b198d38"
+      "sha256": "3ac836e682b5610d9e29dcb7b388483ff96a66f6a6bc68712debed219bea8260"
     }
   },
   "capabilities": [

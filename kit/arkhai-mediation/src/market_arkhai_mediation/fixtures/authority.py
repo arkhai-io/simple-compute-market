@@ -152,14 +152,18 @@ class MediationContractFake:
             self.decide(case["case_ref"], [])
         return {"status": "accepted", "record": signed}
 
-    def decide(self, case_ref: str, outcome: list[dict]) -> None:
-        """Inject an operator's answer, never calculate it from a claim."""
+    def decide(self, case_ref: str, outcome: list[dict], *, adjudicator: dict | None = None) -> None:
+        """Inject an operator's answer, or that of the ``adjudicator`` whose id and
+        key are given, never calculate it from a claim."""
+        ruler = {"basis": "operator"} if adjudicator is None else {
+            "basis": "adjudicator", "adjudicator": adjudicator,
+        }
         self._record(
-            case_ref, self.authority["account"], "ruled", basis="operator", outcome=outcome,
+            case_ref, self.authority["account"], "ruled", **ruler, outcome=outcome,
         )
         self._record(
             case_ref, self.authority["account"], "closed",
-            reason="ruled", basis="operator", outcome=outcome,
+            reason="ruled", basis=ruler["basis"], outcome=outcome,
         )
         self.cases[case_ref]["state"] = "closed"
 

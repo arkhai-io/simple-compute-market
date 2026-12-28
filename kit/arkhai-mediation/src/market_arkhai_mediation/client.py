@@ -121,11 +121,15 @@ class MediationClient:
         It is returned as the published ``Description`` validates it: an
         advertisement stays schema data, read by whoever relies on one of its
         values, not a model this kit interprets. A description naming another
-        authority than the pinned one is refused.
+        authority than the pinned one is refused, and so is one whose default rule
+        system is not among those it lists, which the schema cannot state.
         """
         description = await self._document("Description", "GET", "/")
         if DisputeAuthority.model_validate(description["dispute"]) != self.authority:
             raise MediationProtocolError("description names another authority")
+        if description["default_rule_system"] not in {
+                entry["id"] for entry in description["rule_systems"]}:
+            raise MediationProtocolError("description lists no rule system its default names")
         return description
 
     async def file(self, filing: Filing, *, idempotency_key: str) -> FilingAnswer:

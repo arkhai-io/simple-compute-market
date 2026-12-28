@@ -44,6 +44,7 @@ from compute_provisioning_client import ComputeProvisioningError, SyncComputePro
 from market_arkhai_mediation.client import MediationError
 from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
+from market_arkhai_mediation.rule_systems import rule_system_taken
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from storefront_client import StorefrontClientError
@@ -419,20 +420,37 @@ def _served(description: Any, *, status: int = 200):
     return lambda: describe_authority(target, authority, transport=httpx.MockTransport(answer))
 
 
-def _without_revisions() -> dict[str, Any]:
+def _advertising(rules: dict[str, Any] | None) -> dict[str, Any]:
+    """The vendored description with ``rules`` as its default rule system's
+    mechanical rules, or, given None, that rule system's chain without its
+    mechanical link."""
     description = vectors()["description"]
-    del description["automatic_rulings"]["delivery_end"]["revisions"]
+    default = next(entry for entry in description["rule_systems"]
+                   if entry["id"] == description["default_rule_system"])
+    default["chain"] = [] if rules is None else [{"id": "mechanical", "rules": rules}]
     return description
 
 
+def _without_revisions() -> dict[str, Any]:
+    rules = dict(_mechanical_rules()["delivery_end"])
+    del rules["revisions"]
+    return _advertising({"delivery_end": rules})
+
+
+def _mechanical_rules() -> dict[str, Any]:
+    return dict(rule_system_taken(vectors()["description"], None).mechanical_rules or {})
+
+
 def test_an_authority_advertising_mechanical_revisions_meets_the_requirement() -> None:
-    """The vendored description names the revisions it rules mechanically."""
+    """The vendored description's default rule system names the revisions it
+    rules mechanically."""
     assert revision_requirement_unmet(_served(vectors()["description"])) is None
 
 
 @pytest.mark.parametrize("description", [
     pytest.param(_without_revisions(), id="no revisions"),
-    pytest.param({**vectors()["description"], "automatic_rulings": {}}, id="no delivery_end"),
+    pytest.param(_advertising({}), id="no delivery_end"),
+    pytest.param(_advertising(None), id="no mechanical link"),
 ])
 def test_an_authority_ruling_no_revisions_is_the_unmet_requirement(description) -> None:
     assert revision_requirement_unmet(_served(description)) == REVISION_REQUIREMENT
@@ -442,8 +460,8 @@ def test_a_description_the_vendored_contract_refuses_is_the_unmet_requirement() 
     """A description in a shape the vendored schema refuses — the single-string
     advertisement of an authority ruling one mechanical claim per Agreement —
     names the requirement and the schema's refusal."""
-    refused = vectors()["description"]
-    refused["automatic_rulings"]["delivery_end"] = "payee_endorsed_delivery_end_once_per_agreement"
+    refused = _advertising(
+        {"delivery_end": "payee_endorsed_delivery_end_once_per_agreement"})
 
     unmet = revision_requirement_unmet(_served(refused))
 
@@ -458,13 +476,15 @@ def test_a_description_the_vendored_contract_refuses_is_the_unmet_requirement() 
                   "dispute": {**vectors()["description"]["dispute"],
                               "account": "44444444-4444-4444-8444-444444444444"}}, 200,
                  id="another authority"),
+    pytest.param({**vectors()["description"], "default_rule_system": "unlisted"}, 200,
+                 id="an unlisted default rule system"),
     pytest.param("not a description", 200, id="no JSON"),
     pytest.param(vectors()["description"], 503, id="an error status"),
 ])
 def test_any_other_failure_of_the_read_is_raised_rather_than_unproven(description, status) -> None:
     """Only the advertisement is the topology's requirement: a description
-    naming another authority than the pinned one, a body that is no JSON, or
-    an error answer is the authority's, and fails the stage."""
+    naming another authority than the pinned one or a default rule system it does
+    not list, a body that is no JSON, or an error answer is the authority's, and fails the stage."""
     with pytest.raises(MediationError):
         revision_requirement_unmet(_served(description, status=status))
 

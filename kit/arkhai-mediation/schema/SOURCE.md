@@ -13,6 +13,6 @@
   schema data, not payment-specific logic in this kit.
 - After refreshing the resources and publication digests, run `make generate-models`,
   then `make test` and the repository packaging gate.
-- Publication does not qualify a hosted deployment or enable setup-bearing presets.
+- Publication does not qualify a hosted deployment.
 - Vector signing seeds and the webhook key derived from 32 bytes of `0x09` are public
   deterministic development fixtures; never deploy them on a public network.

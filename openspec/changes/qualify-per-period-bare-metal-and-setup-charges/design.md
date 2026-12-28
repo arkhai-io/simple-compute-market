@@ -1019,8 +1019,10 @@ the `deal-lifecycle` specification: the dispute authority owns the contract and,
 1.0.0, republishes it in place under recorded digests, so SCM can neither version it nor
 refuse the version its counterpart serves. The declaration lands with the refresh.
 
-A reader of the earlier form refuses the new one and never misreads it: the vendored schemas
-and the terms model are closed.
+A reader of the earlier form refuses the new description, the new record forms and terms
+naming a rule system, and never misreads them: those schemas and the terms model are closed.
+The Agreement a filing carries is open in the contract, so an authority on the earlier
+publication accepts one naming a rule system without reading the name.
 
 Rejected:
 

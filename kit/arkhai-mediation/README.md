@@ -80,12 +80,20 @@ env -u ALL_PROXY -u all_proxy NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,12
   since the caller's operation store records only that it was sent. Under a store
   marketplace 0.4.0's adapter wrote, whose one writer names no claim, a changed
   claim is pending until any delivery-end is on the record. `MediationClient.describe()` reads the authority's public
-  description at its root, validated as the published `Description`. Its
-  `automatic_rulings.delivery_end` says which delivery-end claims the authority
-  rules without a person: the first payee-endorsed claim, and, where `revisions`
-  is present, a payee's revision ending no later than the latest earlier claim,
-  ruled once every earlier case has closed or applied its effects; with
-  `revisions` absent every later claim goes to an operator.
+  description at its root, validated as the published `Description`. It lists the
+  authority's `rule_systems`, each a chain of links in order of precedence with the
+  dispute types it takes, and its `default_rule_system`.
+  `rule_systems.rule_system_taken(description, name)` gives the one a case takes
+  under an Agreement naming `name`, or none: the authority refuses no name, so one
+  it does not hold gives the default. A case of a dispute type outside the result's
+  `accepted_dispute_types` takes the default too, which the caller compares. The result's `mechanical_rules` are the
+  `mechanical` link's `rules`, or `None` where the chain has no such link. Their
+  `delivery_end` says which delivery-end claims the authority rules by itself: the
+  first payee-endorsed claim, and, where `revisions` is present, a payee's revision
+  ending no later than the latest earlier claim, ruled once every earlier case has
+  closed or applied its effects. A claim they do not rule goes on along the chain,
+  to an adjudicator where one follows, and otherwise to an operator. A ruled record
+  entry states its `basis`, and with basis `adjudicator` the adjudicator's id and key.
   The authority has no record for an Agreement until its first filing, and
   answers a read of the first record page `404 invalid_request`. `read`, which
   the delivery-end filing also reads through, takes that answer as an accepted,

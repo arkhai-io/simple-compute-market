@@ -665,9 +665,9 @@ above:
   does.
 - **Mechanical revisions, for the payee's revision and the site's end before the
   buyer's case.** The authority's public description, read through the mediation
-  kit's client, advertises the mechanical ruling of a payee's revision in
-  `automatic_rulings.delivery_end.revisions`, as the vendored contract states it:
-  a later `delivery_end` is ruled without a person only as a revision of the
+  kit's client, advertises the mechanical ruling of a payee's revision in the
+  `delivery_end.revisions` of its default rule system's mechanical rules, as the
+  vendored contract states it: they rule a later `delivery_end` only as a revision of the
   latest earlier `delivery_end` case — payee-endorsed, with cause `payee`, ending
   no later than that case's claim — once every case filed before it has closed or
   applied all its effects, its effects netted against what the Agreement's

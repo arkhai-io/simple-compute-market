@@ -34,6 +34,7 @@ import httpx
 import pytest
 from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_arkhai_mediation.records import RecordVerificationError
+from market_arkhai_mediation.rule_systems import rule_system_taken
 from market_deal_lifecycle.configuration import AuthorityIdentity, dispute_config
 from market_deal_lifecycle.terms import DisputeAuthority
 from market_deal_lifecycle_contracts.models import EvidenceItem
@@ -498,7 +499,8 @@ def test_the_pinned_authority_s_description_is_read_as_the_buyer_at_its_root() -
     description = _describe(peer, peer.data["description"], requests)
 
     assert description == peer.data["description"]
-    assert "revisions" in description["automatic_rulings"]["delivery_end"]
+    rules = rule_system_taken(description, None).mechanical_rules
+    assert rules is not None and "revisions" in rules["delivery_end"]
     assert [(request.method, request.url.path) for request in requests] == [("GET", "/")]
     assert requests[0].headers["authorization"] == "Bearer fixture-payer"
 

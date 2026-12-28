@@ -1042,14 +1042,25 @@ tests), a new `contracts.md` in `openspec/specs/deal-lifecycle/`, and the two re
 description field in `e2e-tests` (`tests/e2e/roles/helpers/live_stages.py` and its unit
 tests).
 
-- [ ] 8a.1 Vendor the republished schema and vectors, the owner or the orchestrator supplying
+- [x] 8a.1 Vendor the republished schema and vectors, the owner or the orchestrator supplying
   the two files, at the digests D22 gives; record those digests in `publication.json`, and
   regenerate `models.py` with `make -C kit/arkhai-mediation generate-models` (D22). The
   files are the authority's published bytes, unedited: without them, or where a digest
   differs, the section stops, and no schema is written by hand. `schema/SOURCE.md` loses its
   line on setup-bearing presets, which D11 retires. Verify: `make -C kit/arkhai-mediation
   check-contract check-generated`; every vector passes through the kit's models and client.
-- [ ] 8a.2 Move the kit's own code, fixtures, tests and README off `automatic_rulings`: the
+  Done: both files supplied and vendored unedited, at D22's digests before and after the
+  copy; `publication.json` records them and `models.py` is regenerated. `make -C
+  kit/arkhai-mediation check-contract check-generated` passes. The republication adds
+  `invalid_delivery_end_claims` to the vectors, which `tests/unit/test_invalid_claims.py`
+  (unit) takes through the kit's model and `verify_claim`: every one is refused by its form
+  or its proof. One was not at first, an EIP-191 proof whose last byte is outside 0, 1, 27
+  and 28, so `verify_claim` now holds that rule. The market's shared verifier in
+  `kit/identity` is laxer for every envelope: some 25 packages pin that kit exactly, so its
+  own fix is a row of deferred work in `openspec/changes/README.md`. Differs from the
+  plan: no test of the kit reads the vectors' `mappings` or `webhook`, as before this
+  section, so those two are vendored and not passed through anything.
+- [x] 8a.2 Move the kit's own code, fixtures, tests and README off `automatic_rulings`: the
   description is read through `default_rule_system` and `rule_systems`, a `mechanical`
   link's `rules` holding what the field stated, and a ruled entry of basis `adjudicator`
   reads with its adjudicator's id and key (D22, D17). Add the one reader the later sections
@@ -1057,25 +1068,64 @@ tests).
   links. Verify, library integration: `tests/integration/test_describe.py`,
   `test_ruling_traces.py` and `test_case_read.py`, a ruled entry by an adjudicator among
   them; unit: `tests/unit/test_advertisement.py`, a name held, a name not held and no name.
-- [ ] 8a.3 Write `contracts.md` in `openspec/specs/deal-lifecycle/`: a guidance file, with `tags`
+  Done: `rule_systems.py`'s `rule_system_taken(description, name)` is the one reader, giving
+  a `RuleSystem` (`id`, `accepted_dispute_types`, `chain`, and `mechanical_rules`, None
+  where the chain has no mechanical link). `describe()` also refuses a description whose
+  default is not among the rule systems it lists, which the schema cannot state. The kit's
+  fake authority's `decide` takes an `adjudicator`. Library integration: `test_describe.py`;
+  `test_case_read.py`, a ruling by an adjudicator read with its id and key and projected as
+  an operator's is; `test_ruling_traces.py`, unedited, its traces' form being unchanged.
+  Unit: `test_advertisement.py`, a name held, one not held, and none. `arkhai-kit-arkhai-mediation`
+  0.4.0 → 0.5.0. No published vector carries an adjudicator's ruled entry, so its case rests
+  on the kit's fake, whose every entry is held to the published schema.
+- [x] 8a.3 Write `contracts.md` in `openspec/specs/deal-lifecycle/`: a guidance file, with `tags`
   frontmatter from the declared vocabularies and an exceptions table whose one row overrides
   [`versioning.md`, "A versioned contract is never changed in place"](../../../docs/guidance/engineering/versioning.md)
   for `arkhai.mediation.v1`, with D22's reason and what ends it, a version 2 once a party
   outside this release runs against the interface. It describes the current state and names
   no change. Verify: `make check-guidance`, and `make check-doc-citations
   CHANGE=qualify-per-period-bare-metal-and-setup-charges`.
-- [ ] 8a.4 Keep the harness reading the new description: `revision_requirement_unmet` in
+  Done: `openspec/specs/deal-lifecycle/contracts.md`, tagged `repository` and `versioning`,
+  its one row overriding the rule for `arkhai.mediation.v1`. `make check-guidance` and `make
+  check-doc-citations CHANGE=qualify-per-period-bare-metal-and-setup-charges` pass.
+- [x] 8a.4 Keep the harness reading the new description: `revision_requirement_unmet` in
   `live_stages.py`, and the description in `tests/unit/test_live_verification.py` and
   `test_mediation_helper.py`, take the mechanical rules' `revisions` from the authority's
   default rule system through 8a.2's reader (D22). Section 8i moves it to the rule system
   the buyer's registry recommends. Verify, unit: revisions held, a chain without them, and a
   description the contract refuses.
-- [ ] 8a.5 Verify the section: `make -C kit/arkhai-mediation test` (unit and library
+  Done: `revision_requirement_unmet` reads the default rule system's mechanical rules through
+  the reader, and `e2e-tests/README.md`'s "Live verification" says so. Unit:
+  `test_live_verification.py`, revisions held; mechanical rules without them, without a
+  `delivery_end`, and a chain with no mechanical link, each the unmet requirement; and a
+  description the contract refuses; `test_mediation_helper.py`, the description read whole.
+  `e2e-tests` requires `arkhai-kit-arkhai-mediation>=0.5.0` for the reader; its own version
+  was already moved.
+- [x] 8a.5 Verify the section: `make -C kit/arkhai-mediation test` (unit and library
   integration), `make test-mediation-lane-double` and `make test-lane-double-controls`,
   whose models are the kit's, `make test-e2e-unit` (unit), and `change-workflow run
   pre-commit qualify-per-period-bare-metal-and-setup-charges` passing.
   End-to-end: `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`, `e2e_vm_payment_deal`
   and the `e2e_vm_dispute_*` scenarios file and read under the contract.
+  Done: `make -C kit/arkhai-mediation test` (unit and library integration), 173 passed;
+  `make test-mediation-lane-double`, 117; `make test-lane-double-controls`, 180; `make
+  test-e2e-unit`, its unit suite 1905 passed and 1 skipped, one description case more since;
+  `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges` passed,
+  every suite among it. Before the section (`change-workflow run test-before … --at
+  ffd3f5953`) `test_invalid_claims.py` and `test_describe.py` fail as they are collected, on
+  vectors and a reader only the section adds, so they show both missing and no behaviour.
+  End-to-end scenarios confirmed: `e2e_vm_rate_dispute`, `e2e_bare_metal_rate_dispute`,
+  `e2e_vm_payment_deal` and the `e2e_vm_dispute_*` scenarios, which file and read through the
+  kit against the mediation double.
+  Fresh-context check: a statement in `contracts.md`, repeated from D22, that every form of
+  the contract is closed was wrong, the Agreement a filing carries being open, and both now
+  say so; the comments in `claims.py`, the live stages' docstring, both READMEs and 8a.1's
+  note were corrected, and a case added for a description whose default it does not list.
+  Declined: moving the EIP-191 rule into `kit/identity` here, for the reason in 8a.1.
+  Handoff: `openspec/specs/deal-lifecycle/architecture.md` still names `automatic_rulings`
+  (R4) and three signed bases, which 11.9 rewrites. `tools/lane-double-controls` holds a
+  programmed ruling's basis to the contract, so it now admits `adjudicator`, while the
+  mediation double can build no such entry until 8g.
 
 ## 8b. The rule system term and the dispute entry's keys
 
@@ -1531,7 +1581,7 @@ whatever the outputs, the descriptions that call these rows unqualified:
   - D11: `openspec/specs/deal-lifecycle/spec.md`, through this change's delta.
   - D17: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities": what a
     rule system is and what SCM does with its name, the text on `automatic_rulings` and R4
-    restated.
+    restated, and `adjudicator` named among a ruling's signed bases.
   - D18: `openspec/specs/settlement-configuration/configuration.md`, "Dispute authority
     preferences", the three keys, the pair and recommendations that differ;
     `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor

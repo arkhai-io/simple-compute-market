@@ -74,8 +74,8 @@ The revision module extends the seller's filing on a spot deal, as its lane
 twin, ``e2e_vm_rate_dispute``'s earlier evidence after a filed end, does.
 Before its holds and purchase, its ``mechanical_revisions`` fixture reads the
 advertisement of the dispute authority the buyer's registry recommends through
-the mediation kit's public client: an authority whose
-``automatic_rulings.delivery_end`` names no ``revisions``, or whose description
+the mediation kit's public client: an authority whose default rule system's
+mechanical ``delivery_end`` rules name no ``revisions``, or whose description
 the vendored contract's schema refuses, is the topology's unmet requirement, a
 blocked skip naming it (``revision_requirement_unmet``), so the revision is
 unproven. Once the
@@ -151,6 +151,7 @@ import pytest
 from compute_provisioning_contracts import LeaseEndedEvent, SignedLeaseEndedReport
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 from market_arkhai_mediation.client import MediationProtocolError
+from market_arkhai_mediation.rule_systems import rule_system_taken
 from market_arkhai_payments import ArkhaiPaymentsConfig
 from market_deal_lifecycle_buyer import FileEvidenceStore
 from market_deal_lifecycle_contracts.models import EvidenceItem, LifecycleRead
@@ -264,7 +265,7 @@ REVISION = "the payee's revision"
 #: revision mechanically.
 REVISION_REQUIREMENT = (
     "the dispute authority does not advertise mechanical revisions: the revision scenario "
-    "needs one whose description's automatic_rulings.delivery_end names its revisions "
+    "needs one whose default rule system's mechanical delivery_end rules name revisions "
     "(e2e-tests/README.md, \"Live verification\")"
 )
 #: The observations the contested evidence module makes: both parties'
@@ -334,7 +335,8 @@ def _advertisement(describe: Callable[[], Mapping[str, Any]],
     schema refuses, which the client raises as its protocol error from the
     schema's own. Any other failure of the read is the authority's, and
     raised: a body that is no JSON, a description naming another authority
-    than the one asked, an error answer, or none."""
+    than the one asked or a default rule system it does not list, an error
+    answer, or none."""
     try:
         return describe(), None
     except MediationProtocolError as refused:
@@ -347,16 +349,17 @@ def _advertisement(describe: Callable[[], Mapping[str, Any]],
 def revision_requirement_unmet(describe: Callable[[], Mapping[str, Any]]) -> str | None:
     """Why the dispute authority's advertisement, which ``describe`` reads,
     leaves a payee's revision unproven, or None when it advertises
-    mechanical revisions: its ``automatic_rulings.delivery_end`` names its
-    ``revisions``, as the vendored contract's ``Description`` states them. A
+    mechanical revisions: the mechanical link of its default rule system's
+    chain names ``revisions`` among its ``delivery_end`` rules, as the vendored
+    contract's ``Description`` states them. A
     description that contract's schema refuses is as much the topology's unmet
     requirement as one naming no revisions; any other failure of the read is
     raised (``_advertisement``)."""
     description, refused = _advertisement(describe, REVISION_REQUIREMENT)
     if description is None:
         return refused
-    delivery_end = description["automatic_rulings"].get("delivery_end") or {}
-    return None if "revisions" in delivery_end else REVISION_REQUIREMENT
+    rules = rule_system_taken(description, None).mechanical_rules or {}
+    return None if "revisions" in rules.get("delivery_end", {}) else REVISION_REQUIREMENT
 
 
 def filing_window_requirement_unmet(describe: Callable[[], Mapping[str, Any]], *,
