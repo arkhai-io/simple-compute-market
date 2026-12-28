@@ -1078,32 +1078,35 @@ the new term would first run in a live run.
 ## Evidence requirements
 
 Each observation, the module that makes it, and the minimum commit holding the module
-in the form it needs (D2): this change's commit giving the module its final form. A row
-is one observation, named as its module logs it at its end
+in the form it needs (D2), with the shared stages it runs and the product code it
+exercises. A row is one observation, named as its module logs it at its end
 (`helpers/qualification.py`); a module making several observations has a row for each,
 and each row's outcome is recorded on its own.
 
-Every module's minimum commit is **round 2's last commit**, recorded in the table when that
-round ends: the topology's options name a rule system, which an earlier commit's buyer
-refuses.
+Every module's minimum commit is `13568c555`, the first that holds every module, the shared
+stages they run and the product code they exercise in the form the table needs: from it the
+filing modules hold the authority and their deal to the rule system the buyer's registry
+recommends, and expect the adjudicator's rulings. The topology's options name a rule system,
+which a buyer from before this change refuses. A later commit changing a module, a stage or that
+product code moves every row, and that commit or the next records it.
 
 | Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) |
 |---|---|---|---|---|
-| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | round 2's last | must be made |
-| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | round 2's last | must be made |
-| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | round 2's last | must be made, under a named rule system (D5) |
-| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | round 2's last | must be made, under a named rule system (D5) |
-| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | round 2's last | must be made |
-| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | round 2's last | must be made |
-| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | round 2's last | must be made |
-| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | round 2's last | must be made |
-| the policy's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | round 2's last | must be made, by the adjudicator (D6) |
-| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | round 2's last | may close unproven, tabled |
-| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made |
-| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made |
-| the policy's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | round 2's last | must be made, by the adjudicator (D6) |
-| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | round 2's last | must be made |
-| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | round 2's last | must be made |
+| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `13568c555` | must be made |
+| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `13568c555` | must be made |
+| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | `13568c555` | must be made, under a named rule system (D5) |
+| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `13568c555` | must be made, under a named rule system (D5) |
+| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `13568c555` | must be made |
+| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `13568c555` | must be made |
+| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `13568c555` | must be made |
+| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `13568c555` | must be made |
+| the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `13568c555` | must be made, by the adjudicator (D6) |
+| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `13568c555` | may close unproven, tabled |
+| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `13568c555` | must be made |
+| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `13568c555` | must be made |
+| the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `13568c555` | must be made, by the adjudicator (D6) |
+| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `13568c555` | must be made |
+| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `13568c555` | must be made |
 | The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made |
 
 The earlier observations not repeated — the buyer's stop, funds running out, the

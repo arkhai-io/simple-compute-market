@@ -691,6 +691,8 @@ conftest), `live_stages.py` in `e2e-tests/tests/e2e/roles/helpers/`,
   evidence; the policy's ruling on a payer-stopped part) and `test_buyer_contested_case.py`
   three (the buyer's filing, the storefront's contest, the operator's ruling of D6), each
   with its module's minimum commit unchanged; 9.2 records an outcome for every row.
+  Correction: both modules' rulings are the adjudicator's, and their rows are named so (8i.3,
+  8j.1).
 
 ## 7. The bare-metal live twins
 
@@ -1841,16 +1843,30 @@ and 8h.
 Records the commit the coordinator runs from. Implements D2's minimum commits, superseding
 8.1's. Touches `design.md`, "Evidence requirements".
 
-- [ ] 8j.1 Give every row of the evidence requirements table but D7's the commit of section
+- [x] 8j.1 Give every row of the evidence requirements table but D7's the commit of section
   8i, the first that holds every module, the shared stages they run and the product code they
   exercise in the form the table needs, and correct a row's observation name where 8i changed
   what its module logs (D2). A later commit changing any of those, a triage fix among them,
   moves every row, and that commit or the next records it. Verify: the commit is an ancestor
   of `HEAD` and holds each module's path, and `git diff <commit> HEAD` touches no product or
   harness code.
-- [ ] 8j.2 Verify the section: `change-workflow run pre-commit
+  Done. Fifteen rows take `13568c555`, section 8i's commit, and the two contested rulings are
+  named as their modules log them, "the adjudicator's ruling" and "the adjudicator's ruling on a
+  payer-stopped part"; the paragraph above the table names the commit and why. Checked: the commit is an
+  ancestor of `HEAD` and holds each of the twelve modules; this section changes this change's own
+  documents alone; and each module's declared observations are its rows' names.
+- [x] 8j.2 Verify the section: `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end: none; the section
   records the requirements the coordinator's run reads.
+  Done. The run's changed paths are all inert, so it ran `pre-commit` alone: passed, exit 0.
+  End-to-end confirmed: none.
+  The fresh-context check found the commit, the modules and the rows right. Taken: the reason the
+  design gave for the commit, true only of a buyer from before this change; its definition of a
+  minimum commit, which spoke of the module alone; a note claiming more of the paragraph than it
+  says; and a correction beside 6's note naming the rows by their old names.
+  Handoff to section 9: the coordinator runs from `13568c555` or later. A commit after it that
+  changes a live module, a shared stage or the product code they exercise, a triage fix among
+  them, moves every row.
 
 ## 9. The coordinator's live evidence
 
