@@ -446,7 +446,7 @@ through its assertion in `tests/e2e/roles/helpers/producer_assertions.py`.
 | `test_seller_never_files.py` | the buyer's stop and filing while the storefront's loops are held, the unanswered case ruled by an operator decision | `assert_payer_stopped_case_ruled` |
 | `test_contested_evidence.py` | the in-process watchdog's stop and the buyer's filing carrying its observation and the payments-signed snapshot of its stop, contested by the storefront; the record holds `buyer_observation` and `seller_assertion`; ruled by the `contested-payer-end` adjudicator with a `reverse` | `assert_contested_evidence`, `assert_payer_stopped_case_ruled` |
 | `test_earlier_evidence.py` | on a spot deal, the site's earlier end recorded after the seller's filing closed, and the payee's revision ruled as the `payee-revision-after-payee-ruling` trace rules one | `assert_payee_revision_ruled` |
-| `test_site_end_unheard.py` | the site's end unheard before the buyer's surrender, then the payee's revision ruled as the `payee-revision-after-payee-signed-ruling` trace rules one, taking the penalty; the reversal past the surrender is the double's, unqualified against the dispute authority | `assert_payer_surrender_ruled`, `assert_payee_revision_ruled` |
+| `test_site_end_unheard.py` | the site's end unheard before the buyer's surrender, then the payee's revision ruled as the `payee-revision-after-payee-signed-ruling` trace rules one, taking the penalty; the reversal past the site's end is the double's rule, as the VM row's live twin ("Live verification") qualifies it against the dispute authority | `assert_payer_surrender_ruled`, `assert_payee_revision_ruled` |
 
 Each ruling is programmed: on basis `payee_filed` or
 `payee_signed` for the authority's mechanical rulings; `adjudicator` for the two
@@ -459,13 +459,15 @@ where a row models a person's decision, as the unanswered case does.
 and the adjudicator's id, from the row; each other assertion holds its own basis.
 
 Where no published trace covers an output, that output is the double's own rule
-over the payments engine. What the penalty takes from a setup part is qualified
-against the dispute authority by the live verification of the setup charge alone
-held, though no live run sees one penalty take two parts; the reversal past the surrender, in the buyer's end with payments
-unreachable and in the site's end unheard, is unqualified against it. Lane time
-only moves forward, so the modules after the paid-out case start where it left
-it. Each module removes any rules it installed through `lane_double_rules`. Off
-a Compose lane's injected lane time and doubles the modules are a blocked skip.
+over the payments engine. Two are qualified against the dispute authority by a
+live verification: what the penalty takes from a setup part, by the setup charge
+alone held, though no live run sees one penalty take two parts; and the
+revision's reversal past the site's end, by the site's end unheard. The reversal
+past the surrender, in the buyer's end with payments unreachable, is unqualified
+against it. Lane time only moves forward, so the modules after the paid-out case
+start where it left it. Each module removes any rules it installed through
+`lane_double_rules`. Off a Compose lane's injected lane time and doubles the
+modules are a blocked skip.
 
 `e2e_bare_metal_rate_dispute` runs six of those rows in the bare-metal lane,
 modules under `tests/e2e/roles/scenarios/bare_metal/rate_dispute/` named as
@@ -480,7 +482,7 @@ provisioning service's administrator API for the site's end. The bare-metal
 storefront carries out at once the payer's end it records on a stop's hint,
 where the VM storefront leaves it to its next servicing step, so the stages read
 the teardown after a servicing step in both lanes (`begin_teardown`). Their
-outputs, the double's unqualified ones among them, are their VM twins'.
+outputs, and what qualifies those no trace covers, are their VM twins'.
 
 ### Live verification
 

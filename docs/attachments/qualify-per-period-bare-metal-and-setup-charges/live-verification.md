@@ -9,23 +9,26 @@ requirements"). Raw logs and records stay in the deployment's own storage.
 | | |
 |---|---|
 | Run | 2026-12-29 |
-| Source revision | `b9ec3c642c43c34b078a94994c249c21a0ea3fb0`, for the storefronts, the buyers and the modules |
+| Source revision | `b9ec3c642c43c34b078a94994c249c21a0ea3fb0` in runs A, B and C, `fab70fa3fcf5540880f27446de382b76785a72c9` in run D, for the storefronts and the modules |
 | Payments and dispute authorities | hosted, in test mode |
 | Provisioning mode | `mock`, in both compute domains |
 | Rule system | the authority's default, `live-verification`: the mechanical rules with revisions, then the `contested-payer-end` adjudicator, answering within 120 s, at most 20 versions |
 | Advertised minimum filing window | 60 s |
 | Run settings | period 252 s, payee notice 120 s, maximum term 1008 s, poll bound 120 s, dispute window 420 s |
-| Starting balances | the rate payer USD 0.21, the buyer USD 10.00 |
+| Starting balances | in runs A, B and C, the rate payer USD 0.21, the buyer USD 10.00; in run D, exactly the run's need |
 
 Every storefront check passed against the topology's payments and dispute authorities. The
-modules ran through `make -C e2e-tests test-module` from a clean checkout of the source
-revision.
+modules ran through `make -C e2e-tests test-module`, in runs A, B and C from a clean checkout of
+the source revision, and in run D from the build of it already loaded.
 
 ## Runs
 
 - Run A: the three markers, on a fresh stack and ledger.
 - Run B: the bare-metal and VM dispute markers, on a new ledger and run A's stack.
 - Run C: the VM dispute marker, on a fresh stack and a new ledger.
+- Run D: two modules of the VM dispute marker, `test_site_end_unheard.py` and
+  `test_contested_evidence.py`, on a fresh stack and a new ledger: 63 passed, none failed or
+  skipped.
 
 | Marker | Run A | Run B | Run C |
 |---|---|---|---|
@@ -43,9 +46,9 @@ revision.
 | the payee's revision | made (A, C) |
 | a never-delivered deal's setup charge returned | made (A); failed in C before its deal was bought, finding 4 |
 | the setup charge alone held | made (C); failed in A before its deal was bought, finding 4 |
-| the surrender ruling and the payee's revision after the site's unheard end | failed (A, C) before either ruling was read, finding 1 |
-| both parties' evidence in a contested case | failed: in A finding 3, in C finding 2 |
-| the adjudicator's ruling on a payer-stopped part | made (C), basis `adjudicator`, by `contested-payer-end`; failed in A before the filing, finding 3 |
+| the surrender ruling and the payee's revision after the site's unheard end | made (D); failed in A and C before either ruling was read, finding 1 |
+| both parties' evidence in a contested case | made (D); failed in A, finding 3, and in C, finding 2 |
+| the adjudicator's ruling on a payer-stopped part | made (C, D), basis `adjudicator`, by `contested-payer-end`; failed in A before the filing, finding 3 |
 | a case over a paid-out part dismissed | made (A, C) |
 | the buyer's filing | made (A, C) |
 | the storefront's contest | made (C); failed in A, finding 3 |
@@ -53,9 +56,19 @@ revision.
 | the bare-metal buyer's stop on a setup-priced option | made (B) |
 | the bare-metal spot preemption | made (B) |
 
-The report states no basis for the two rulings beside "made". The basis and the adjudicator
-above are what the modules' shared assertion requires of a ruling before the observation is
-made.
+The report of runs A, B and C states no basis for the two rulings beside "made": the basis and
+the adjudicator above are what the modules' shared assertion requires of a ruling before the
+observation is made. The report of run D states both for the payer-stopped part.
+
+Run D's amounts, in millionths of a US dollar, a period costing 70 000:
+
+| Ruling | Basis | Reversed | Held after |
+|---|---|---|---|
+| the buyer's surrender | `payee_signed` | 0 | not reported |
+| the payee's revision, for the site's end 63 s before the payer's stop | `payee_filed` | 140 000 | 0 |
+| the contested case on the payer-stopped part | `adjudicator` | 70 000 | not reported |
+
+The revision's 140 000 is the total over its two effects, which the report does not divide.
 
 Run A also repeated the rate servicing marker's other four observations, each made: the
 buyer's stop, funds running out, the spot preemption and the term end.

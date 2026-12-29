@@ -288,7 +288,7 @@ The paths this change creates:
   now.
 - D9: `docs/development/ROADMAP.md`, Goal 8's unowned work, for the paid-out case where it
   closes unproven; `openspec/changes/README.md`, the two unowned rows on the double's
-  arithmetic, removed where the live outputs retire them.
+  arithmetic, removed or cut to what the live outputs leave.
 - D10: `e2e-tests/README.md`, "Live verification", and `docs/development/TESTING.md`, for
   the bare-metal scenarios; `docs/development/ROADMAP.md`, Goal 8, for the "Done when"'s
   bare-metal claim.

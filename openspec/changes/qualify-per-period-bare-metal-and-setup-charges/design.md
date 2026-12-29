@@ -432,8 +432,8 @@ with basis `payee_filed`. Goal 8's "Done when" says so in place of its condition
 deals a production seller's options name.
 
 The capability belongs to a rule system, not to an authority as a whole. SCM's part is a
-filing an authority can rule mechanically and the servicing of whatever the ruling does, and
-the test-mode rulings show both. SCM builds nothing further for the criterion: the storefront
+filing an authority can rule mechanically, which the test-mode rulings show, and the servicing
+of whatever the ruling does, which the lane rows show and no live module runs. SCM builds nothing further for the criterion: the storefront
 already files the claim the authority may rule without a person and sends no stop or reversal
 of its own, and D17 lets its offers name the rule system.
 
@@ -494,8 +494,9 @@ deployment's own storefront and registry configuration, or the rule system D2 re
 A failed observation holds the closeout. Where the lane assertion it shares holds the
 mediation double's own arithmetic — the site's end before the buyer's case, and the
 setup charge alone held — the double's rule and the shared assertion are corrected to
-the authority's output in this change and the lane row runs again, which retires the two
-unowned rows that arithmetic carries in `openspec/changes/README.md`. A failure in what
+the authority's output in this change and the lane row runs again, which retires what the live outputs cover of the two
+unowned rows that arithmetic carries in `openspec/changes/README.md`; the reversal past a buyer's
+surrender, which no live twin reaches (D5), stays there. A failure in what
 D17 to D24 add is this change's own defect. Any other failure
 is a difference in code this repository computes and returns to the change that owns
 it; where that change is archived, it is a defect found during this change, sized as the
@@ -1142,7 +1143,7 @@ item on a filed entry. The topology's options name a rule system,
 which a buyer from before this change refuses. A later commit changing a module, a stage or that
 product code moves every row, and that commit or the next records it.
 
-| Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) | Outcome, run of `b9ec3c642` |
+| Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) | Outcome |
 |---|---|---|---|---|---|
 | the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `4ef03c3ae` | must be made | made |
 | the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `4ef03c3ae` | must be made | made |
@@ -1150,8 +1151,8 @@ product code moves every row, and that commit or the next records it.
 | the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `4ef03c3ae` | must be made, under a named rule system (D5) | made |
 | a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `4ef03c3ae` | must be made | made |
 | the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `4ef03c3ae` | must be made | made |
-| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `4ef03c3ae` | must be made | failed: the stage's expected end (9.2) |
-| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `4ef03c3ae` | must be made | failed: the authority's own mapping item, which the double and the shared assertion lacked (9.2) |
+| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `4ef03c3ae` | must be made | made, at `fab70fa3f` |
+| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `4ef03c3ae` | must be made | made, at `fab70fa3f` |
 | the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `4ef03c3ae` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
 | a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `4ef03c3ae` | may close unproven, tabled | made |
 | the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `4ef03c3ae` | must be made | made |
@@ -1162,10 +1163,10 @@ product code moves every row, and that commit or the next records it.
 
 The outcomes are those of the coordinator's runs of 2026-12-29, in
 [`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
-an observation failed in one run and made in another is made. They ran the commit the column
-names, before the minimum commit above; by the owner's decision the rows made there stand, so
-the minimum commit binds only the two that failed. A ruling's basis and
-adjudicator are those its module's shared assertion requires; the report does not state them.
+an observation failed in one run and made in another is made. A row naming no commit was made
+at `b9ec3c642`, before the minimum commit above, and stands by the owner's decision; the two
+that failed there were made at `fab70fa3f`, after it. A ruling's basis and adjudicator are those
+its module's shared assertion requires.
 
 The earlier observations not repeated — the buyer's stop, funds running out, the
 preemption and the term end of 2026-11-23 — are the evidence of the change that required

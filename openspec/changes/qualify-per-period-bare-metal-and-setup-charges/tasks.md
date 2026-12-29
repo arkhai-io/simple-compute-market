@@ -1963,7 +1963,7 @@ coordinator writes, and the design's evidence requirements table.
   both. The next run's outcomes are added to the same file.
   Correction: evidence on production's rule system is no longer required (D7, the owner's
   decision after that run); the file keeps the coordinator's report of it as finding 6.
-- [ ] 9.2 Record each observation's outcome against the evidence requirements table, and
+- [x] 9.2 Record each observation's outcome against the evidence requirements table, and
   apply D9: every row but the paid-out case's made; the paid-out case made or unproven
   naming its requirement; a contested ruling made only with basis `adjudicator` by
   `contested-payer-end` (D6); a failure on the site's end before the buyer's case or the
@@ -1971,9 +1971,10 @@ coordinator writes, and the design's evidence requirements table.
   change's own defect, fixed here with the lowest-level test that shows it; any other
   failure goes to triage, returning to the change that owns the code (D9). Verify: the table names an
   outcome for every row, one row for each observation a module logs.
-  Open: the table names every row's outcome, and D9 is not met. Two rows that must be made
-  failed; the notes below say what each waits for. Fixed here, each a
-  difference between the live run and what this change's stages, assertion or double expected:
+  Done: every row is made, the paid-out case's among them. Two that must be made failed at
+  `b9ec3c642` and were made at `fab70fa3f`, in the run the coordinator reported next (workflow
+  log, seq 121), after the fixes below, each a difference between the live run and what this
+  change's stages, assertion or double expected:
   - **lse09.** The storefront records the earliest end (`deal-lifecycle`, "End service keeps the
     earliest final request"), and the buyer sends its stop before its surrender, so on wall time the
     payments authority's stop is usually the earlier. The stage expected the surrender, which holds
@@ -1999,7 +2000,7 @@ coordinator writes, and the design's evidence requirements table.
     No test holds the relaxed check.
   These four are differences in this change's own live modules, or in the evidence assertion D21
   reshaped, and small, so they are fixed here rather than sent to section 10 or triage; 10 keeps
-  the reversal's arithmetic, which no run has reached.
+  the reversal's arithmetic.
   Outside the plan, small and understood, so fixed here rather than left to triage:
   - **Finding 4.** `httpx` keeps an idle connection five seconds and the storefronts' `uvicorn`
     closes one after five, both by default, so a request sent about then fails unanswered. Read
@@ -2010,11 +2011,11 @@ coordinator writes, and the design's evidence requirements table.
     controls and the credits service are as they were. No test holds it.
   - **Finding 5.** `e2e-tests/README.md` requires a storefront holding no open listing of an
     earlier run. The modules' cleanup still closes none.
-- [ ] 9.3 Verify the section: `make check-public-content` on the staged summary and
+- [x] 9.3 Verify the section: `make check-public-content` on the staged summary and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
   passing. End-to-end: the modules of the evidence requirements table, run by the
   coordinator; no pipeline lane runs them.
-  Open with 9.2: the coordinator's next run is its end-to-end. What this section holds passes:
+  Done. End-to-end: the coordinator's runs, every row made. The section's own checks pass:
   `make check-public-content` with the summary staged, and `pre-commit` in full, every suite
   included. Among them `make test-mediation-lane-double` (unit and library integration: the
   filed entry's mapping item, its terms against the contract's vectors, a malformed term) and
@@ -2024,11 +2025,8 @@ coordinator writes, and the design's evidence requirements table.
 
 Handoff of section 9:
 
-- Waiting on the coordinator: another run, from this section's commit or later, on a
-  storefront with no open listing of an earlier run. It owes the surrender ruling with the
-  revision, and both parties' evidence. 10.1 needs the first.
-- The owner decided the rows made at `b9ec3c642` stand, so that run needs only
-  `scenarios/vms/live/test_site_end_unheard.py` and `scenarios/vms/live/test_contested_evidence.py`.
+- The owner decided the rows made at `b9ec3c642` stand, so the last run made only the two that
+  had failed there.
 - The owner decided that no evidence from production is required: D7 is met by the two mechanical
   rulings the table already observes, both made, and its production row is gone from the table.
 - End-to-end, corrected: beside the coordinator's modules, the double's mapping item and the two
@@ -2049,16 +2047,22 @@ only where a live output differs, `tools/mediation-lane-double`, the shared asse
 whatever the outputs, the descriptions that call these rows unqualified:
 `e2e-tests/pyproject.toml` and `e2e-tests/README.md`, "Rate-deal disputes".
 
-- [ ] 10.1 For the site's end before the buyer's case: where the live revision's reversal
+- [x] 10.1 For the site's end before the buyer's case: where the live revision's reversal
   of the period the payer's stop charged beyond the site's end differs from the lane
   double's, correct the double's stop rule over the payments engine and
   `assert_payee_revision_ruled`'s expectation to the authority's output, with unit tests
   of each, and run the lane rows in both compute lanes; where it matches, record that.
   Either way, state the reversal as qualified against the dispute authority in the
   marker descriptions and the README (D9).
-  Open: no live run has read the revision's ruling. Runs A and C failed at `lse09`, before either
-  ruling was read, on the expected end section 9 corrected, so there is no output to compare,
-  and every description of it still says unqualified.
+  Matches, so neither the double nor the assertion changed and no lane row ran again here. The live
+  revision, for a site's end 63 s before the payer's stop, reversed 140000 USD/6 and left 0 held,
+  at 70000 a period. By the double's rule the stop charged two periods and one ending at the site's
+  end keeps one, so the stop effect reverses 70000; the penalty, the first on the Agreement, then
+  takes the 70000 still held. The report gives the total; `assert_payee_revision_ruled`, the lane
+  row's own assertion, held each effect's share. The site's-end rows' descriptions now say
+  qualified, in both lanes, bare metal's by the VM row's live twin; `TESTING.md` waits for 11.9.
+  The surrender's ruling in the same run reversed 0, the payer's stop falling in the surrender's
+  period, so the buyer's-end rows (`test_buyer_end_unreachable.py`) keep "unqualified".
 - [x] 10.2 For the setup charge alone held: the same for the penalty's rule taking a
   delivered deal's setup charge, the double's penalty rule and the assertion, and for
   `test_penalty_above_holdings.py`, which the same rule rules (D9).
@@ -2077,32 +2081,27 @@ whatever the outputs, the descriptions that call these rows unqualified:
   requires these rows described as unqualified, and no delta amended it. The delta now does: the
   descriptions say whether a live verification has qualified the effect, naming it, which 10.1's
   rows meet as they stand.
-- [ ] 10.3 Verify the section: the double's tests (`make test-mediation-lane-double`,
+- [x] 10.3 Verify the section: the double's tests (`make test-mediation-lane-double`,
   unit and library integration) and `make test-e2e-unit` (unit) where code
   changed, and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, which validation's pipeline
   run must show passing.
-  Open with 10.1. What this section holds passes: `pre-commit` in full, whose `make test`
+  Done: `pre-commit` in full, whose `make test`
   ran `make test-mediation-lane-double` (unit and library integration) and `make test-e2e-unit`
   (unit, 2014 passed and one skipped, and 8 library integration), and the strict validation of the
-  amended delta. The kept clients run only in the lanes, and the real-host one only there.
+  amended delta. No test holds the kept clients' transport: they run in the lanes, the bare-metal
+  live modules and, one, the real-host scenario.
 
 Handoff of section 10:
 
-- 10.1 waits on the same run section 9 does: the site-end module, from `4ef03c3ae` or later, which
-  the evidence table now names. When it is made, the site's-end rows' descriptions lose
-  "unqualified": the README, `pyproject.toml`'s two dispute markers, `TESTING.md`, the docstrings
-  of `test_site_end_unheard.py` in both lanes and of the revision's stage in
-  `rate_dispute_stages.py`. The buyer's-end rows (`test_buyer_end_unreachable.py`) reverse past a
-  surrender instead. That module's first ruling shows such a reversal only where the payer's stop
-  falls in a later period than the surrender, which on wall time it usually does not, so say of
-  those rows only what the run showed.
-- 11.6 may retire the index's row on the setup penalty, and the revision's only after 10.1.
+- 11.6 retires the index's row on the setup penalty whole, and of the row on the reversal only
+  the payee's revision: its other half, the reversal past a buyer's surrender, no live run has shown.
 - Outside the plan: three kept clients section 9 missed now drop an idle connection as the others
   do — Alice's provisioning client, the bare-metal purchase's registry client and the reapply
-  scenario's bare-metal provisioning client. No live module or stage changed, so the table's
-  minimum commit stays `4ef03c3ae`.
+  scenario's bare-metal provisioning client. The bare-metal live modules use the second,
+  whose transport alone changed: no module, stage or product code did, so the table's minimum
+  commit stays `4ef03c3ae`, and the owner's decision on the rows made before it covers theirs.
 
 ## 11. Closeout
 
@@ -2134,8 +2133,9 @@ Handoff of section 10:
   for a case over paid-out money observed live where it closed unproven (D9). Name the
   update in the design promotion record.
 - [ ] 11.6 Campaign index currency: update this change's row in `openspec/changes/README.md`;
-  remove the two rows under converge's unowned work on the double's revision reversal
-  and setup penalty that section 10 retired (D9); confirm the row on a buyer's command
+  under converge's unowned work, remove the row on the double's setup penalty, which section 10
+  retired, and cut the row on its reversal to the buyer's surrender case, the payee's revision
+  being qualified (D9); confirm the row on a buyer's command
   filing a contested case states only the gap that remains, the append's producer and the
   harness's second envelope being done (D21); run `make check-change-index`. Name
   the update in the design promotion record.
@@ -2165,7 +2165,7 @@ Handoff of section 10:
     and the coordinator's evidence.
   - D5, D9: `openspec/specs/test-compatibility/architecture.md`, "Payment evidence
     ownership", which observations are live and which stay lane rows; and the passage on effects
-    no published trace rules, which calls the setup penalty unqualified and is restated as section
+    no published trace rules, which calls the setup penalty and the revision's reversal unqualified and is restated as section
     10 leaves it, with `docs/development/ROADMAP.md`, Goal 8, and `docs/development/TESTING.md`,
     "The canonical compute deal", which say the same.
   - D6, D10, D13, D14: through this change's deltas to `test-compatibility` and

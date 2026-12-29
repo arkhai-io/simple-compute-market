@@ -139,8 +139,8 @@ and ``RateDispute12``, the seller's list reads the deal ``ended`` with both
 cases closed (``Revision16``). The producer's traces
 rule a revision after a stop the authority made; after the buyer's case the
 part was stopped by the payer first, which no trace covers, so that row's
-reversal is the double's stop rule over the payments engine, unqualified
-against the dispute authority.
+reversal is the double's stop rule over the payments engine, qualified against
+the dispute authority by the live verification of the site's unheard end.
 
 The administrator's end and the buyer's surrender are carried out at the site
 as the storefront records them, in both lanes; the payer's end it records on a
