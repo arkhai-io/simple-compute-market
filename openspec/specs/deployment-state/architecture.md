@@ -188,17 +188,27 @@ the entry resolved rather than reading the environment itself. Because readiness
 never contacts the payments service, each storefront CLI's `check-payments` reads
 the seller's own balance from the storefront's container, proving its CA mount,
 key and service URL together; the storefront charts render it as a Helm test.
-For the same reason — the VM storefront builds its mediation client only at a
-payment deal's first dispute servicing — its `check-mediation --origin` makes one
+For the same reason — a storefront builds its mediation client only at a
+payment deal's first dispute servicing — each storefront CLI's `check-mediation
+--origin`, a thin command over one function in the mediation kit, makes one
 authenticated respondent read at a named dispute authority with the credential
 the storefront would use, its `ca_bundle_path` included, from its own container,
-asserting nothing about the answer; the VM storefront chart renders it as a Helm
-test where an agent names the authority to check. A dispute credential names its
+asserting nothing about the listing. It then resolves the entry the storefront's
+options under that authority take, reading a registry whose recommendation decides it
+as the running storefront does, and reads the authority's public description: a
+description of another authority than the entry names, or one without the rule system
+the entry states, fails the check, since the authority itself refuses no name; and it
+reports the rule system a case would take and whether that holds the mechanical rules,
+without which a rule system is a seller's legitimate choice. The VM storefront chart
+renders the check as a Helm test where an agent names the authority. Nothing enforces
+it, and publication reads no authority, so an authority's outage never stops a seller
+publishing. A dispute credential names its
 own CA bundle, trusted by that authority's mediation client alone. The local
 release copies Bob's credential from his Compose overlay into a runtime Secret
 the chart never renders, so the out-of-band step that writes the Secret rewrites
 the copy's `ca_bundle_path` to the chart's CA file, and the Helm test proves the
-rewrite, the Service name, the certificate's name and the token together. The
+rewrite, the Service name, the certificate's name, the token and the recommended rule
+system together. The
 payments and mediation lane doubles run only where the local release's values
 enable their subcharts; release values never do.
 Signed registry descriptors may recommend authorities; buyers explicitly opt in,

@@ -1175,7 +1175,7 @@ run what it changes, and that commit or the next records it.
 | the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `8cf1ea0e0` | must be made | made |
 
 The outcomes are those of the coordinator's runs of 2026-12-29, in
-[`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
+[`live-verification.md`](../../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
 an observation failed in one run and made in another is made. A row naming no commit was made
 at `b9ec3c642`, which differs from `8cf1ea0e0` in this change's documents alone. The three
 naming `fab70fa3f` were made there, the payer-stopped part's ruling at `b9ec3c642` too. So every
@@ -1200,3 +1200,118 @@ report for a reservation outside any of their deals with `200 {"status": "no_dea
 `lease_ended` in `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/api.py`),
 and a reservation a live module's deal committed is the storefront's own, its report
 recorded.
+
+## What implementation found
+
+What the sections learned beyond the decisions above, with why each was settled as it was.
+The task notes give each one's final behaviour and evidence.
+
+**Defects outside the plan, fixed here because each was understood and small.**
+
+- *An escrow opening could never be retried exactly* (7.5). The storefront client's
+  `negotiate_new` defaults the opening's expiry to its clock's now plus an hour, so two calls
+  a second apart send different content under one `request_id`, which the storefront's
+  exact-retry check refuses. A VM storefront test relied on both calls falling in one second
+  and failed intermittently under load. The client refuses an opening that names a
+  `request_id` and states no expiry, before sending anything.
+- *A refused option named no cause* (5.5). The VM storefront refused a listing whose
+  setup-priced option its declaration does not admit without saying why, so a live topology
+  missing `setup = true` failed a stage where it should have left the observation unproven.
+  The refusal names the publication diagnostics it recorded.
+- *A refresh drifted internal packages to a package index* (8.2). `scripts/uv_project.py`
+  named each internal package to `--upgrade-package` bare, so once a marketplace release was
+  published its higher versions won over the wheelhouse's. Each is held to its declared version.
+- *A chart's examples shipped in its package* (1.4). No deployment reads them from there, and
+  each edit of one moved chart versions, so `helm/.helmignore` leaves them out.
+- *A resumed VM settlement lost its run's policy* (8d.2). It resolved the policy with neither
+  the run's waivers nor its registries' recommendations, so a resumed waived run was refused at
+  approval. It resolves both.
+- *The kit's EIP-191 proof check admitted more than the contract does* (8a.1): the republished
+  vectors hold a proof whose last byte is outside 0, 1, 27 and 28. The mediation kit's
+  `verify_claim` holds that rule. The market's shared verifier in `kit/identity` is laxer for
+  every envelope, and some 25 packages pin that kit exactly, so its own fix is an unowned row in
+  [the change index](../../README.md).
+- *Kept connections raced their server's idle close* (9.2, 10.3). `httpx` keeps an idle
+  connection five seconds and `uvicorn` closes one after five, so a request sent about then goes
+  unanswered. The harness's kept clients drop an idle connection after two, which settles every
+  route rather than retrying one. It is read from the two defaults, not reproduced.
+- *A test drew a port Docker could not publish* (8j.2). Windows reserves ranges of ports under
+  WSL. `scripts/tests/test_pack_chart.py` draws another, and carries Docker's message when a
+  command fails. Its remaining failure is WSL's credential program, an unowned row.
+
+**Where a live run differs from its lane twin**, each seen or reasoned on wall time and each a
+difference in this change's own stages, assertions or double, so corrected here (D9):
+
+- The recorded end after a surrender is the earlier of the surrender and the payer's stop. The
+  buyer sends its stop first, so live the stop usually wins; in a lane the two share one instant.
+- The adjudicator may rule before the storefront's read that follows its contest, so the stages
+  expect the end that same read's record gives.
+- The authority's filed entry holds an `arkhai.mediation.mapping.v1` item of its own, as every
+  filed entry of the contract's ruling traces does. The double adds one, mapping the Agreement's
+  terms and comparing no part with them, and the shared assertion requires exactly one.
+- The delivery deadline counts from the receipt's `approvedAt` where that is later than the
+  Agreement's start, since on wall time the buyer approves after it accepts.
+- A late start is made by holding the fulfillment's convergence, which every live module holds,
+  not the mock create gate, and is bounded so the term still ends inside a period.
+- Instants two parties' clocks recorded are never ordered against each other (D24).
+
+**The live double's arithmetic matched.** The revision after the site's end reversed what the
+double's stop rule and penalty give, and the setup charge alone held gave its penalty up, so the
+double's effects changed nowhere (section 10). Two things stay unobserved live: a reversal past a
+buyer's surrender, and one penalty taking two parts.
+
+**Interface choices settled in implementation.**
+
+- `DisputeWindowUnstated` is a type of its own, in `kit/settlement-runtime` beside the refusal's
+  code, because a plain `ValueError` on the once path refuses the whole candidate where D18
+  refuses the option alone.
+- `check-mediation` counts a registry as unread only where it decides the answer: a registry read
+  that does not recommend the authority, or two that differ, settle it as not offered. A registry
+  whose recommendation the storefront cannot read is unread too, since it refuses startup.
+- An append's producer is keyword-only and has no default, so no caller leaves it unsaid. The
+  buyer kit took a patch version for refusing a deal that names no buyer: that corrects a defect,
+  and the incompatible interface is `DisputeAdapter`'s, whose package took a minor one.
+- The ruling assertions' `basis` has no default, for the same reason.
+
+## Design promotion record
+
+`openspec/specs/` below is written from the repository's root, and a `spec.md` is written by the
+archive from this change's deltas.
+
+| Accepted decision | Permanent location |
+|---|---|
+| D1 — the change adds no gate and changes no default; what a seller may offer in both domains | `docs/bare-metal-seller-quickstart.md`, "Offering on-demand and spot"; `docs/buyer-quickstart.md`, "7. On-demand and spot"; `docs/operator-handbook.md`, "Serving rate deals"; `openspec/specs/settlement-configuration/configuration.md`, "Settlement consumer configuration and cutover" |
+| D2 — live evidence is declared by the change and supplied by a coordinator | `docs/guidance/repository/qualification-evidence.md`, "A change that gates on live evidence"; `docs/development/TESTING.md`, "Live verification" |
+| D3 — when a real-host run is owed | `docs/guidance/repository/qualification-evidence.md`, "When a real-host run is owed" |
+| D4 — no change gates this one | `docs/development/ROADMAP.md`, Goal 8; `openspec/changes/README.md`, this change's row |
+| D5 — which rows get a live twin | `openspec/specs/test-compatibility/architecture.md`, "Payment evidence ownership"; `openspec/specs/test-compatibility/spec.md`, "Rate deals and dispute filings are verified live against a prepared topology" |
+| D6 — a contested case ruled live by an adjudicator | the same requirement; `docs/development/ROADMAP.md`, Goal 8 and its "Accepted limitations" |
+| D7 — mechanical remedies met by live rulings in test mode | `docs/development/ROADMAP.md`, Goal 8; `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and "Current limits"; `docs/operator-handbook.md`, "Naming a rule system" |
+| D8 — the servicing declaration gains no role | `docs/development/ROADMAP.md`, Goal 8, "Accepted limitations" |
+| D9 — what is observed and what stays a lane row | `openspec/specs/test-compatibility/architecture.md`, "Payment evidence ownership" and "The in-lane mediation double"; `openspec/specs/test-compatibility/spec.md`, "The remaining rate rows are qualified on lane time"; `docs/development/TESTING.md`, "The canonical compute deal"; `openspec/changes/README.md`, the setup-penalty row removed and the reversal row cut to the buyer's surrender |
+| D10 — bare metal's two live twins | `openspec/specs/test-compatibility/spec.md`, as D5's; `e2e-tests/README.md`, "Live verification" |
+| D11 — a setup-priced offer is supported | `openspec/specs/deal-lifecycle/spec.md`, "Setup returns by delivered for either cause"; the seller quickstarts and settlement configuration as D1's |
+| D12 — `prorated` is a non-goal | None: a scope decision, with no statement about the system |
+| D13 — the bare-metal chart's payments example | `openspec/specs/deployment-state/spec.md`, "The bare-metal storefront chart ships a payments example offering on-demand and spot"; `docs/guidance/repository/chart-render-tests.md`, "Where they live and how they run" |
+| D14 — live stages shared, requirements per domain | `openspec/specs/test-compatibility/spec.md`, as D5's; `e2e-tests/README.md`, "Live verification" |
+| D15 — no time to rule is claimed | `openspec/specs/deal-lifecycle/architecture.md`, "External authorities"; `docs/operator-handbook.md`, "What each dispute outcome shows"; `docs/development/ROADMAP.md`, Goal 8, "Accepted limitations" |
+| D16 — implementation cadence | None: how this change was worked |
+| D17 — a seller's offers may name a rule system | `openspec/specs/deal-lifecycle/spec.md`, "An option may name its authority's rule system"; `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" |
+| D18 — the `[[Dispute]]` entry's three keys and a clause's own window | `openspec/specs/settlement-configuration/spec.md`, "An option's dispute window comes from its clause or its authority's entry", "Registries whose recommendations for one authority differ are reported" and "Dispute authorities are configured as preferences"; `openspec/specs/registry-discovery/spec.md`, "A registry may recommend dispute authorities"; `openspec/specs/storefront-publication/spec.md`, "A compute option's delivery deadline is its clause's, capped at its pool's", and its companion, "One per-clause step for both compute domains"; the two capabilities' `configuration.md`; both seller quickstarts; `docs/operator-handbook.md`, "Naming a rule system" |
+| D19 — a name is checked by form at load and against the authority by `check-mediation` | `openspec/specs/deployment-state/spec.md`, "A storefront checks its mediation configuration from its own container", and its companion, "Arkhai payment consumers"; `docs/operator-handbook.md`, "Payments access"; `docs/development/TESTING.md`; `openspec/specs/registry-discovery/configuration.md`, "Registry descriptor configuration" |
+| D20 — the buyer's match and display | `openspec/specs/deal-lifecycle/spec.md`, "A buyer accepts an authority only on an exact identity match"; `openspec/specs/buyer-orchestration/spec.md`, "Buyers approve explicit compute price and end terms" and "Payment approval applies the run's terms policy", and its companion, "Compute terms before approval"; `docs/buyer-quickstart.md`, "7. On-demand and spot"; `docs/seller-quickstart.md`, "Offering on-demand and spot" |
+| D21 — one packaging of an evidence item, naming its producer | `openspec/specs/deal-lifecycle/spec.md`, "An evidence item names the party that produced it", and its companion, "Buyer surrender and cases"; the gap left, a buyer's command filing a contested case, in `openspec/changes/README.md` |
+| D22 — the republished contract taken in place | `openspec/specs/deal-lifecycle/spec.md`, "Mechanical claims require payee agreement and guards"; `openspec/specs/deal-lifecycle/contracts.md`; `kit/arkhai-mediation/schema/SOURCE.md` |
+| D23 — every ruling assertion states who ruled; live modules establish their rule system | `openspec/specs/test-compatibility/spec.md`, "Lanes run a mediation double that answers from programmed rules" and "A dispute on a running rate deal is qualified in both compute lanes", and its companion, "The in-lane mediation double"; `docs/development/TESTING.md`, "The canonical compute deal", "Private Service Dependencies" and "Live verification" |
+| D24 — a claimed end is judged on the authority's clock and resent | `openspec/specs/deal-lifecycle/spec.md`, "Delivery end is one claim for either party" and "Filing identities and revised requests are safe across callers", and its companion, "Buyer surrender and cases"; `docs/operator-handbook.md`, "What each dispute outcome shows"; `docs/buyer-quickstart.md`, "7. On-demand and spot"; `openspec/specs/test-compatibility/architecture.md`, "The in-lane mediation double" |
+| Roadmap currency | `docs/development/ROADMAP.md`, Goal 8: this change's gap row removed, the current state, "Done when" and accepted limitations restated |
+| Campaign index currency | `openspec/changes/README.md`: this change's row and Goal 8's introduction, and the unowned rows D9 names |
+
+Four statements no delta carries were behind the code this change ships, or named what the
+documents do not define, and are corrected in the permanent specifications: `deal-lifecycle`'s
+list of an option's `adjudication` terms gains `rule_system`; its scenario "A repeated
+mechanical end" says a changed claim is filed as a new case under its own key, as "Filing
+identities and revised requests are safe across callers" does; and `test-compatibility`'s "Each
+live verification scenario states its topology requirements" asks for the rule system and
+adjudicator a ruling needs, not a ruling policy, while the live revision is compared with its
+own lane twin.
