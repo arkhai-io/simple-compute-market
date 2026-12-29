@@ -1,4 +1,4 @@
-"""How a handler answers with the classes of the registry's specification."""
+"""How a handler answers with the classes generated from its service's specification."""
 
 from __future__ import annotations
 

@@ -31,8 +31,8 @@ import yaml
 from fastapi import Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from market_authenticated_requests import answer
 
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.config import Settings
 from core_registry.config import settings as process_settings

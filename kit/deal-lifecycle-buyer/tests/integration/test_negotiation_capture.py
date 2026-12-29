@@ -7,6 +7,7 @@ import json
 from threading import Thread
 from types import SimpleNamespace
 
+from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.negotiation_client import negotiate_with_seller
 from market_core.schemas import Agreement
 import injected_time
@@ -61,11 +62,12 @@ def test_acceptance_is_durable_before_payment(tmp_path, monkeypatch):
         assert record.items[1].kind == "signed_request"
     try:
         outcome = negotiate_with_seller(
-            seller_url=f"http://127.0.0.1:{server.server_port}", principal=buyer.identity, signer=buyer,
+            seller_url=f"http://127.0.0.1:{server.server_port}", principal=buyer.identity,
+            storefront_calls=direct_storefront_calls(buyer, capture=store.capture),
             listing_id="listing-1", resolve_seller_principals=lambda: TrustedIdentitySet(identities=(seller.identity,)),
             initial_price=4200, max_price=4200, unit_count=1, provision_terms=terms, escrow_proposal={},
             encode_escrow_proposal=lambda _: {"fields": {"amount": 4200}}, chain=[],
-            capture=store.capture, validate_acceptance=before_payment,
+            validate_acceptance=before_payment,
         )
         assert outcome.status == "agreed"
         store.remember_commitment("neg-1", "first")

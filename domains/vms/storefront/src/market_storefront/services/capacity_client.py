@@ -51,6 +51,7 @@ from market_capacity_publication import (
     CapacityRuntime,
     CapacitySite,
     PublicationBinding,
+    SiteCapacityCalls,
     SiteProjectionState,
     publication_binding,
 )
@@ -237,13 +238,17 @@ _capacity_runtime_state: dict[str, Any] = {
 }
 
 
+def _site_client(site: CapacitySite, signer: Any) -> SiteCapacityClient:
+    return SiteCapacityClient(site.url, signer=signer, expected_authorities=site.expected_authorities)
+
+
 def build_capacity_runtime_for(
     sqlite_client_factory: SQLiteClientFactory,
     *,
     signer: Any,
     site_projections: SiteProjectionsProvider | None = None,
     service_peer_trust: ServicePeerTrust | None = None,
-    site_client_factory: Callable[[CapacitySite, Any], Any] | None = None,
+    site_client_factory: Callable[[CapacitySite, Any], SiteCapacityCalls] = _site_client,
 ) -> CapacityRuntime:
     """Compose the kit runtime from explicit repository and signer collaborators.
 
@@ -251,9 +256,8 @@ def build_capacity_runtime_for(
     state its capacity reconciliation reads, and ``service_peer_trust`` the
     trust each site's responses are verified against, that site's own service
     peer's active principals; a caller that is not the root passes neither and
-    leaves the root's bindings in place. ``site_client_factory`` replaces how a
-    configured site's client is built, as the kit runtime's constructor allows,
-    and is part of what the cached runtime is keyed by.
+    leaves the root's bindings in place. ``site_client_factory`` builds each
+    configured site's client, and is part of what the cached runtime is keyed by.
     """
 
     if signer is None:
@@ -301,11 +305,7 @@ def build_capacity_runtime_for(
             signer=signer,
             placement=placement,
             reconcile=_capacity_reconciler(sqlite_client_factory, site_projections=late),
-            **(
-                {}
-                if site_client_factory is None
-                else {"site_client_factory": site_client_factory}
-            ),
+            site_client_factory=site_client_factory,
         )
     if site_projections is not None:
         _capacity_runtime_state["site_projections"].provider = site_projections

@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-core-buyer"
-version = "0.11.3"
+version = "0.12.0"
 license = "MIT"
 description = "Core buyer role shell and orchestration contracts"
 requires-python = ">=3.12"
@@ -25,6 +25,8 @@ dependencies = [
   "arkhai-kit-settlement-runtime==0.9.4",
   # Canonical principals, signer injection, and v2 request/response proofs.
   "arkhai-kit-identity==0.10.0",
+  # The refusal a storefront's client raises.
+  "arkhai-kit-signed-http>=0.1.0",
   # Signed registry discovery with pinned authority responses.
   "arkhai-core-registry-client==0.17.0",
   # The error the registry's generated classes raise for a value they would not send.

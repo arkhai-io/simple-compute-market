@@ -47,8 +47,8 @@ dependencies = [
     "arkhai-kit-contact-exchange>=0.6.0",
     "arkhai-kit-config",
     "arkhai-core-registry-client>=0.17.0",
-    # The registry clients' transport, and beneath it the check that holds each
-    # of the registry's answers to its API specification.
+    # The transport of the generated clients, and beneath it the check that holds
+    # each answer to its service's API specification.
     "arkhai-kit-signed-http[answer-check]>=0.1.0",
     "arkhai-kit-alkahest>=0.11.0",
     "arkhai-kit-site-client>=0.14.0",
@@ -110,9 +110,11 @@ dependencies = [
     # The harness's own time source, injected in an injected run so its signing
     # clients and stages read lane time, and the buyer's lane-time file writer.
     "arkhai-injected-time>=0.1.0",
-    # The credits service's typed client, through which lane time sets that
-    # service's time.
-    "arkhai-apicredits-domain>=0.11.0",
+    # The credits service's and the credits storefront's typed clients, through
+    # which lane time sets each one's time and the credits scenarios step the
+    # storefront's loops and refund as its seller.
+    "arkhai-apicredits-service-client>=0.1.0",
+    "arkhai-apicredits-storefront-client>=0.1.0",
 ]
 
 [tool.uv]

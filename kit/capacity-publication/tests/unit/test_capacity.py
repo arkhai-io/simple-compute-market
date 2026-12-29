@@ -128,6 +128,7 @@ def test_incomplete_or_ambiguous_composition_is_rejected():
             signer=object(),
             placement=fill_first,
             reconcile=AsyncMock(),
+            site_client_factory=AsyncMock(),
         )
     with pytest.raises(CapacityConfigurationError, match="duplicate"):
         CapacityRuntime(
@@ -138,6 +139,7 @@ def test_incomplete_or_ambiguous_composition_is_rejected():
             signer=object(),
             placement=fill_first,
             reconcile=AsyncMock(),
+            site_client_factory=AsyncMock(),
         )
 
 

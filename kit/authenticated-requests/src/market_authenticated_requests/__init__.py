@@ -16,6 +16,7 @@ Its migration chain composes the replay table's migration, and its lifespan
 :class:`AuthenticatedRequestsSettings` as ``authenticated_requests``.
 """
 
+from market_authenticated_requests.answers import answer
 from market_authenticated_requests.application import AuthenticatedApplication
 from market_authenticated_requests.core import (
     ADMISSION_UNAVAILABLE_DETAIL,
@@ -104,6 +105,7 @@ __all__ = [
     "Trust",
     "Unauthenticated",
     "Verified",
+    "answer",
     "body_resource",
     "fixed_resource",
     "handlers_named",

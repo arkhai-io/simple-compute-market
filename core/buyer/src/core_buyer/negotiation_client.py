@@ -2,9 +2,9 @@
 
 The buyer doesn't run a storefront or any HTTP server. They pick a
 seller, open a negotiation via HTTP, loop round-by-round until the
-thread ends, and return the outcome. Every request is authenticated by the
-buyer's injected marketplace signer so the seller can authorize the complete
-principal without requiring a chain wallet.
+thread ends, and return the outcome. The market's buyer supplies the calls to
+its storefront (``storefront_calls``), each signed by the buyer's marketplace
+principal, so the seller can authorize it without requiring a chain wallet.
 
 Public API:
     negotiate_with_seller(...) -> NegotiationOutcome
@@ -67,6 +67,8 @@ from market_identity import (
     verify_market_response,
 )
 from market_identity.wire import CONTENT_DIGEST, SIGNATURE, SIGNATURE_INPUT
+
+from .storefront_calls import StorefrontCallsFactory
 
 
 DEFAULT_MAX_ROUNDS = 10
@@ -813,6 +815,14 @@ def _authenticated_json(
     return payload
 
 
+def _stated_proposal(proposal: Mapping[str, Any]) -> dict[str, Any]:
+    """A proposal as a request states it: the settlement selection, which the policy chain
+    keeps inside its proposal, is a member of its own beside it."""
+    stated = dict(proposal)
+    selection = stated.pop("settlement_selection", None)
+    return {"proposal": stated} if selection is None else {"proposal": stated, "settlement_selection": selection}
+
+
 @dataclass(frozen=True)
 class NegotiationAmountCodec:
     """Domain conversion and verification of authenticated pricing replies.
@@ -855,7 +865,7 @@ def negotiate_with_seller(
     *,
     seller_url: str,
     principal: Identity,
-    signer: Signer,
+    storefront_calls: StorefrontCallsFactory,
     listing_id: str,
     resolve_seller_principals: Callable[[], TrustedIdentitySet],
     initial_price: float,
@@ -876,9 +886,12 @@ def negotiate_with_seller(
     validate_advertised_plan: Callable[[SettlementPlan], None] | None = None,
     validate_acceptance: Callable[[NegotiationOutcome], None] | None = None,
     amount_codec: NegotiationAmountCodec | None = None,
-    capture: EnvelopeCapture | None = None,
 ) -> NegotiationOutcome:
     """Run a synchronous negotiation with one seller, round-by-round.
+
+    `storefront_calls` gives the calls to the seller's storefront, signed by
+    `principal`. `resolve_seller_principals` returns the principals the seller
+    answers with now, and is called once for each request.
 
     `initial_price` is what the buyer opens with (can be lower than max
     to haggle). `max_price` is the buyer's absolute ceiling — any seller
@@ -953,9 +966,16 @@ def negotiate_with_seller(
             on_round(round_idx, body, reply)
         return outcome
 
-    seller_url = seller_url.rstrip("/")
-    if signer.identity != principal:
-        raise ValueError("buyer signer identity does not match negotiation principal")
+    trusted_seller_principals: TrustedIdentitySet
+
+    def _trusted() -> TrustedIdentitySet:
+        """The principals this request's answer is accepted from, kept to hold the
+        seller its answer names to."""
+        nonlocal trusted_seller_principals
+        trusted_seller_principals = resolve_seller_principals()
+        return trusted_seller_principals
+
+    calls = storefront_calls(seller_url.rstrip("/"), _trusted)
     transcript: list[NegotiationRound] = []
     # Captured from the seller's round-0 response and threaded forward.
     # The seller commits to these at /negotiate/new (they're persisted on
@@ -1215,20 +1235,9 @@ def negotiate_with_seller(
             "listing_id": listing_id,
             "buyer_principal": principal.model_dump(mode="json"),
             "provision_terms": _dump_payload(provision_terms, mode="json"),
-            "proposal": pinned_proposal,
+            **_stated_proposal(pinned_proposal),
         }
-        trusted_seller_principals = resolve_seller_principals()
-        reply = _authenticated_json(
-            f"{seller_url}/api/v1/negotiate/new",
-            new_body,
-            signer=signer,
-            principal=principal,
-            method="POST",
-            operation="negotiate_new",
-            resource=listing_id,
-            expected_response_principals=trusted_seller_principals,
-            capture=capture,
-        )
+        reply = calls.negotiate_new(new_body, request_id=uuid.uuid4().hex)
 
         if amount_codec is not None and amount_codec.validate_reply is not None:
             amount_codec.validate_reply(reply)
@@ -1401,20 +1410,14 @@ def negotiate_with_seller(
             # Release it with a protocol-level exit before erroring, so
             # the seller isn't left holding state until a watchdog.
             try:
-                _authenticated_json(
-                    f"{seller_url}/api/v1/negotiate/{neg_id}",
+                calls.negotiate_continue(
+                    neg_id,
                     {
                         "action": "exit",
                         "reason": "buyer_chain_no_decision",
                         "buyer_principal": principal.model_dump(mode="json"),
                     },
-                    signer=signer,
-                    principal=principal,
-                    method="POST",
-                    operation="negotiate_continue",
-                    resource=neg_id,
-                    expected_response_principals=resolve_seller_principals(),
-                    capture=capture,
+                    request_id=uuid.uuid4().hex,
                 )
             except Exception as notify_exc:
                 logger.warning(
@@ -1423,8 +1426,10 @@ def negotiate_with_seller(
                 )
             raise
 
+        # A buyer's policy rejects a counter by leaving the negotiation, which
+        # is the one refusal a storefront admits from its buyer.
         body: dict[str, Any] = {
-            "action": next_move.action,
+            "action": "exit" if next_move.action == "reject" else next_move.action,
             "buyer_principal": principal.model_dump(mode="json"),
         }
         if next_move.action in ("counter", "accept"):
@@ -1432,22 +1437,11 @@ def negotiate_with_seller(
                 raise RuntimeError(
                     f"chain returned {next_move.action!r} without a proposal"
                 )
-            body["proposal"] = _wire_proposal(next_move.proposal)
+            body.update(_stated_proposal(_wire_proposal(next_move.proposal)))
         elif next_move.action in ("exit", "reject"):
-            body["reason"] = next_move.reason or "buyer_exit"
+            body["reason"] = next_move.reason or f"buyer_{next_move.action}"
 
-        trusted_seller_principals = resolve_seller_principals()
-        reply = _authenticated_json(
-            f"{seller_url}/api/v1/negotiate/{neg_id}",
-            body,
-            signer=signer,
-            principal=principal,
-            method="POST",
-            operation="negotiate_continue",
-            resource=neg_id,
-            expected_response_principals=trusted_seller_principals,
-            capture=capture,
-        )
+        reply = calls.negotiate_continue(neg_id, body, request_id=uuid.uuid4().hex)
 
         if amount_codec is not None and amount_codec.validate_reply is not None:
             amount_codec.validate_reply(reply)

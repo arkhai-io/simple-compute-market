@@ -42,7 +42,6 @@ instant, or an authority's recorded one, as a wall run does
 
 from __future__ import annotations
 
-import asyncio
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -53,16 +52,18 @@ from typing import Any, Literal, Protocol, TypeVar
 import httpx
 import injected_time
 import pytest
-from arkhai_apicredits.settlement.credits_client import CreditsServiceClient
+from apicredits_service_client.generated.models import TimeSet as CreditsServiceTimeSet
+from apicredits_storefront_client.generated.models import TimeSet as CreditsStorefrontTimeSet
 from compute_provisioning_client.client import SyncComputeProvisioningClient
 from injected_time import InjectedTime, TimeFile, check_instant
 from lane_double_controls import ControlClient
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from registry_client import RegistryClient
-from registry_client.generated.models import TimeSet
+from registry_client.generated.models import TimeSet as RegistryTimeSet
 from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
+from tests.helpers.apicredits import checked_credits_service_client, checked_credits_storefront_client
 from tests.helpers.registry import checked_registry_client
 
 Mode = Literal["injected", "wall"]
@@ -73,7 +74,8 @@ T = TypeVar("T")
 #: double's due state never runs ahead of the service that acts on it, then the
 #: doubles and the sample app, then the chain, then the buyer's file.
 SET_ORDER: tuple[str, ...] = (
-    "storefront", "provisioning", "registry", "credits", "control", "chain", "buyer",
+    "storefront", "credits-storefront", "provisioning", "registry", "credits", "control",
+    "chain", "buyer",
 )
 #: Kinds whose status names no time source: the chain reports its latest
 #: block's stamp, and the buyer's file holds only an instant.
@@ -465,6 +467,15 @@ def _storefront(entry: Mapping[str, Any]) -> TimeParty:
                        lambda: client.get_system_status().time)
 
 
+def _credits_storefront(entry: Mapping[str, Any]) -> TimeParty:
+    client = checked_credits_storefront_client(
+        _required(entry, "url"), signer=_signer(entry, "admin"), role="admin",
+        trusted=_pinned(entry, "publisher"))
+    return ClientParty(entry["name"], "credits-storefront",
+                       lambda now: client.set_time_sync(CreditsStorefrontTimeSet(now=now)),
+                       lambda: client.get_system_status_sync().time)
+
+
 def _provisioning(entry: Mapping[str, Any]) -> TimeParty:
     client = SyncComputeProvisioningClient(_required(entry, "url"), _signer(entry, "admin"),
                                            "admin", _pinned(entry, "authority"))
@@ -491,17 +502,17 @@ def _registry_admin(entry: Mapping[str, Any]) -> RegistryAdmin:
 def _registry(entry: Mapping[str, Any]) -> TimeParty:
     client = _registry_admin(entry).client
     return ClientParty(entry["name"], "registry",
-                       lambda now: client.set_time_sync(TimeSet(now=now)),
+                       lambda now: client.set_time_sync(RegistryTimeSet(now=now)),
                        lambda: client.get_admin_status_sync().time)
 
 
 def _credits(entry: Mapping[str, Any]) -> TimeParty:
-    client = CreditsServiceClient(_required(entry, "url"), signer=_signer(entry, "admin"),
-                                  expected_authorities=_pinned(entry, "authority"),
-                                  caller_role="admin")
+    client = checked_credits_service_client(
+        _required(entry, "url"), signer=_signer(entry, "admin"), role="admin",
+        trusted=_pinned(entry, "authority"))
     return ClientParty(entry["name"], "credits",
-                       lambda now: asyncio.run(client.set_time(now)),
-                       lambda: asyncio.run(client.get_system_status()).get("time"))
+                       lambda now: client.set_time_sync(CreditsServiceTimeSet(now=now)),
+                       lambda: client.get_system_status_sync().time)
 
 
 def _control(entry: Mapping[str, Any]) -> TimeParty:
@@ -532,8 +543,9 @@ def _buyer(entry: Mapping[str, Any]) -> TimeParty:
 
 
 _BUILDERS: dict[str, Callable[[Mapping[str, Any]], TimeParty]] = {
-    "storefront": _storefront, "provisioning": _provisioning, "registry": _registry,
-    "credits": _credits, "control": _control, "chain": _chain, "buyer": _buyer,
+    "storefront": _storefront, "credits-storefront": _credits_storefront,
+    "provisioning": _provisioning, "registry": _registry, "credits": _credits,
+    "control": _control, "chain": _chain, "buyer": _buyer,
 }
 
 

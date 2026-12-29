@@ -93,10 +93,10 @@ root_path = ""
 [credits]
 # The credits service this storefront sells for. It also hosts the quota
 # ledger in the default deployment, but capacity trust is configured
-# independently below. Its admin_key is a mechanism credential only.
+# independently below. Every request to it is signed as this storefront. Its
+# answers are accepted from the principals of a [credits.expected_authorities]
+# table, an identities array of 1-2, without which the storefront does not start.
 service_url       = "http://localhost:8082"
-admin_key         = ""
-admin_key_file    = ""
 
 [capacity]
 # Configure one stable table per site under [capacity.sites.<site_id>] with:

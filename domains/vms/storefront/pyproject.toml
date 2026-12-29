@@ -31,7 +31,7 @@ dependencies = [
     "arkhai-kit-policy>=0.6.0",
     "arkhai-kit-settlement-runtime>=0.9.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.13.3",
+    "arkhai-kit-storefront==0.14.0",
     "arkhai-kit-negotiation-runtime==0.6.5",
     "arkhai-kit-contact-exchange==0.6.4",
     "arkhai-kit-contact-exchange-storefront==0.1.0",
@@ -89,7 +89,7 @@ dev = [
     # The production VM buyer, its introduction client and its acceptance-bound
     # pricing checks, which the introduction and buyer-selection integration
     # tests drive over loopback.
-    "arkhai-vms-buyer>=0.14.0",
+    "arkhai-vms-buyer>=0.16.0",
     # The buyer core those tests compose with: its settlement selection and its
     # profile root, under which the VM buyer keeps its evidence.
     "arkhai-core-buyer>=0.9.0",

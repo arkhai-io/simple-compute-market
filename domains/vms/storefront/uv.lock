@@ -316,7 +316,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.3"
+version = "0.12.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -327,6 +327,7 @@ dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "authlib" },
     { name = "httpx" },
     { name = "pydantic" },
@@ -334,7 +335,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.3-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.12.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -531,7 +532,6 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core-storefront" },
     { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "arkhai-kit-site-client" },
 ]
 wheels = [
     { path = "arkhai_kit_capacity_publication-0.15.0-py3-none-any.whl" },
@@ -890,7 +890,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.13.3"
+version = "0.14.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -902,10 +902,11 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-negotiation-runtime" },
+    { name = "fastapi" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_storefront-0.13.3-py3-none-any.whl" },
+    { path = "arkhai_kit_storefront-0.14.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -935,7 +936,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-buyer"
-version = "0.15.3"
+version = "0.16.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "alkahest-py" },
@@ -965,7 +966,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_vms_buyer-0.15.3-py3-none-any.whl" },
+    { path = "arkhai_vms_buyer-0.16.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1151,7 +1152,7 @@ requires-dist = [
     { name = "arkhai-kit-settlement-runtime", specifier = ">=0.9.0" },
     { name = "arkhai-kit-site", specifier = ">=0.15.0" },
     { name = "arkhai-kit-site-client", specifier = ">=0.14.0" },
-    { name = "arkhai-kit-storefront", specifier = "==0.13.3" },
+    { name = "arkhai-kit-storefront", specifier = "==0.14.0" },
     { name = "arkhai-vms", specifier = ">=0.9.0" },
     { name = "arkhai-vms-listings", extras = ["overrides"], specifier = ">=0.11.0" },
     { name = "arkhai-vms-negotiation", specifier = ">=0.8.0" },
@@ -1187,7 +1188,7 @@ dev = [
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.11.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },
-    { name = "arkhai-vms-buyer", specifier = ">=0.14.0" },
+    { name = "arkhai-vms-buyer", specifier = ">=0.16.0" },
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "nest-asyncio", specifier = ">=1.6.0,<2.0.0" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },

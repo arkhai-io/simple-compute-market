@@ -66,10 +66,6 @@ def test_seller_settlement_data_survives_buyer_acceptance(monkeypatch) -> None:
             action="counter", proposal={"fields": {"amount": 4200}}
         ),
     )
-    monkeypatch.setattr(
-        "core_buyer.negotiation_client._authenticated_json",
-        lambda *_args, **_kwargs: reply,
-    )
     accepted = []
     observed = []
 
@@ -80,7 +76,9 @@ def test_seller_settlement_data_survives_buyer_acceptance(monkeypatch) -> None:
     outcome = negotiate_with_seller(
         seller_url="http://seller",
         principal=buyer.identity,
-        signer=buyer,
+        storefront_calls=lambda _url, trusted: SimpleNamespace(
+            negotiate_new=lambda _body, *, request_id: trusted() and reply
+        ),
         listing_id="listing-1",
         resolve_seller_principals=lambda: TrustedIdentitySet(
             identities=(seller.identity,)

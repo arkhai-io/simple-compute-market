@@ -8,17 +8,15 @@ specification. A raw request here is one to be refused, or a probe's.
 from __future__ import annotations
 
 import importlib
-import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import httpx
 import injected_time
 import pytest
 from apicredits_middleware.client import ConsumeResult, TokensClient, VerifyResult
-from arkhai_apicredits.settlement import CreditsServiceClient
-from arkhai_apicredits.settlement.credits_client import CreditIssuanceRequest, CreditIssuanceResult
 from market_signed_http.fixtures.answer_check import rejection_test
 
 from .composition import BASE_URL, Service, compose, credit_request, forget_modules, served
@@ -50,16 +48,20 @@ def _tokens_client(http: httpx.AsyncClient, key: str = ADMIN_KEY) -> TokensClien
     return TokensClient(service_url=BASE_URL, admin_key=key, http=http)
 
 
-async def _issued_key(main: ModuleType, key: str = ADMIN_KEY) -> CreditIssuanceResult:
-    """A key of five credits, issued by the storefront's client in its shared-key form,
-    its quota declared beneath the service: every client that declares one signs."""
+def _issued_key() -> dict[str, Any]:
+    """A key of five credits, its quota declared and its issuance made beneath the service:
+    every client that sells credits signs."""
 
-    importlib.import_module("apicredits_service.container").resolved_capacity_ledger_service.register_resource(
+    container = importlib.import_module("apicredits_service.container")
+    container.resolved_capacity_ledger_service.register_resource(
         resource_id="svc-quota", pool_id="default", resource_type="api.credits", capacity={"units": 100}
     )
-    storefront = CreditsServiceClient(BASE_URL, key, transport=served(main.app))
-    return await storefront.submit_credit_issuance(
-        CreditIssuanceRequest.model_validate_json(json.dumps(credit_request("neg-shared-key", 5)))
+    request = credit_request("neg-shared-key", 5)
+    return container.resolved_keys_service.issue(
+        **{name: request[name] for name in ("fulfillment_id", "negotiation_id", "service", "resource_id", "quantity", "request_digest")},
+        owner_scheme=request["owner"]["scheme"],
+        owner_id=request["owner"]["identifier"],
+        key_mode="new",
     )
 
 
@@ -74,12 +76,12 @@ async def test_the_gated_application_verifies_and_consumes_with_the_shared_key(
             answers.append(answer)
 
         http.event_hooks = {"response": [keep]}
-        issued = await _issued_key(main)
+        issued = _issued_key()
         client = _tokens_client(http)
 
-        verified = await client.verify(key_id=issued.key_id, secret=issued.secret)
-        consumed = await client.consume(key_id=issued.key_id, amount=2)
-        exhausted = await client.consume(key_id=issued.key_id, amount=4)
+        verified = await client.verify(key_id=issued["key_id"], secret=issued["secret"])
+        consumed = await client.consume(key_id=issued["key_id"], amount=2)
+        exhausted = await client.consume(key_id=issued["key_id"], amount=4)
 
     assert verified == VerifyResult(True, "active", 5)
     assert consumed == ConsumeResult(ok=True, balance=3, consumed=2)
@@ -106,9 +108,9 @@ async def test_a_request_without_the_key_is_refused_and_liveness_answered(
 async def test_with_no_key_configured_the_gate_is_open(shared_key_service: Callable[..., ModuleType]) -> None:
     main = shared_key_service(key="")
     async with _raw(main, key=None) as http:
-        issued = await _issued_key(main, key="")
+        issued = _issued_key()
 
-        verified = await _tokens_client(http, key="").verify(key_id=issued.key_id, secret=issued.secret)
+        verified = await _tokens_client(http, key="").verify(key_id=issued["key_id"], secret=issued["secret"])
 
     assert verified == VerifyResult(True, "active", 5)
 

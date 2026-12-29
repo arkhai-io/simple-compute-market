@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
+from market_authenticated_requests import answer
 
-from core_registry.api.answers import answer
 from core_registry.generated.models import RegistryDescriptor
 
 

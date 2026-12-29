@@ -9,16 +9,14 @@ composes three closed-function stages in order:
     3. settle           — invoke the declared Agreement mechanism stage
 
 Nothing here runs a server or handles inbound HTTP. The buyer is a
-client that drives the deal end to end. Seller HTTP calls use the buyer's
-injected marketplace signer. Schema plugins adapt their hooks
+client that drives the deal end to end, through the storefront calls its
+market supplies (``StorefrontCalls``). Schema plugins adapt their hooks
 (`build_escrow_proposal`, `derive_prices`, `create_escrow`, the unit
 count, the provisioning payload) into the top-level `negotiate` /
 `settle` surface through the factories here.
 """
 
 from __future__ import annotations
-
-from market_identity import EnvelopeCapture
 
 import asyncio
 import time
@@ -31,7 +29,7 @@ import injected_time
 from market_core import SettlementStageTable
 
 from market_core.schemas import SettlementOption, SettlementPlan, SettlementSelection
-from market_identity import Identity, Signer, TrustedIdentitySet
+from market_identity import EnvelopeCapture, Identity, Signer, TrustedIdentitySet
 from market_policy.scalar_policies import selected_settlement_artifact
 
 from core_buyer.orchestrator import (
@@ -52,6 +50,12 @@ from .negotiation_client import (
     NegotiationOutcome,
     _authenticated_json,
     negotiate_with_seller,
+)
+from .storefront_calls import (
+    STOREFRONT_FAILURES,
+    StorefrontCalls,
+    StorefrontCallsFactory,
+    failure_text,
 )
 
 DEFAULT_SETTLEMENT_POLL_INTERVAL = 5.0
@@ -199,87 +203,43 @@ def make_publisher_trust_resolver(
 
 
 # ---------------------------------------------------------------------------
-# Settlement: signed POST + polling GET
+# Settlement: one submission, then status polling
 # ---------------------------------------------------------------------------
 
 
-def _never_retry(_exc: RuntimeError) -> bool:
+def _never_retry(_exc: Exception) -> bool:
     return False
 
 
 def submit_settlement_request(
     *,
-    seller_url: str,
+    calls: StorefrontCalls,
     escrow_uid: str,
     payload: dict[str, Any],
     principal: Identity,
-    signer: Signer,
-    timeout: float = DEFAULT_HTTP_TIMEOUT,
     max_attempts: int = 1,
     retry_backoff: float = 3.0,
     sleep: Callable[[float], None] = time.sleep,
-    retryable: Callable[[RuntimeError], bool] = _never_retry,
-    resolve_seller_principals: Callable[[], TrustedIdentitySet],
+    retryable: Callable[[Exception], bool] = _never_retry,
 ) -> dict[str, Any]:
-    """Submit one domain-built settlement payload with marketplace authentication."""
+    """Submit one domain-built settlement payload as ``principal``, which signs ``calls``."""
     if "buyer_principal" in payload:
         raise ValueError("settlement payload must not override buyer_principal")
-    url = seller_url.rstrip("/") + f"/api/v1/settle/{escrow_uid}"
     body = {
         **payload,
         "buyer_principal": principal.model_dump(mode="json"),
     }
-    # Every attempt is one exact retry of the first: the same request ID and
-    # origin, re-signed, which the storefront resolves as the route declares.
+    # Every attempt is one exact retry of the first, which the storefront
+    # resolves as the route declares.
     request_id = uuid.uuid4().hex
-    origin = injected_time.now()
-    last_exc: RuntimeError | None = None
-    for attempt in range(1, max_attempts + 1):
+    for _attempt in range(1, max_attempts):
         try:
-            return _signed_json(
-                url,
-                body,
-                signer=signer,
-                principal=principal,
-                method="POST",
-                operation="settle_escrow",
-                resource=escrow_uid,
-                timeout=timeout,
-                request_id=request_id,
-                origin=origin,
-                resolve_response_principals=resolve_seller_principals,
-            )
-        except RuntimeError as exc:
-            last_exc = exc
-            if not retryable(exc) or attempt == max_attempts:
+            return calls.settle_escrow(escrow_uid, body, request_id=request_id)
+        except STOREFRONT_FAILURES as exc:
+            if not retryable(exc):
                 raise
             sleep(retry_backoff)
-    assert last_exc is not None
-    raise last_exc
-
-
-def poll_settlement_status(
-    *,
-    seller_url: str,
-    escrow_uid: str,
-    principal: Identity,
-    signer: Signer,
-    timeout: float = DEFAULT_HTTP_TIMEOUT,
-    resolve_seller_principals: Callable[[], TrustedIdentitySet],
-) -> dict[str, Any]:
-    """Read an EVM settlement status through marketplace request authentication."""
-
-    return _signed_json(
-        seller_url.rstrip("/") + f"/api/v1/settle/{escrow_uid}/status",
-        body=None,
-        signer=signer,
-        principal=principal,
-        method="GET",
-        operation="settle_status",
-        resource=escrow_uid,
-        timeout=timeout,
-        resolve_response_principals=resolve_seller_principals,
-    )
+    return calls.settle_escrow(escrow_uid, body, request_id=request_id)
 
 
 def _signed_json(
@@ -354,16 +314,13 @@ def signed_storefront_json(
 
 def wait_for_settlement(
     *,
-    seller_url: str,
+    calls: StorefrontCalls,
     escrow_uid: str,
-    principal: Identity,
-    signer: Signer,
     poll_interval: float = DEFAULT_SETTLEMENT_POLL_INTERVAL,
     total_timeout: float = DEFAULT_SETTLEMENT_TIMEOUT,
     on_poll: Callable[[int, dict], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
-    resolve_seller_principals: Callable[[], TrustedIdentitySet],
 ) -> dict[str, Any]:
     """Poll settlement, observing public status and returning private delivery.
 
@@ -375,13 +332,7 @@ def wait_for_settlement(
     attempts = 0
     while True:
         attempts += 1
-        status_body = poll_settlement_status(
-            seller_url=seller_url,
-            escrow_uid=escrow_uid,
-            principal=principal,
-            signer=signer,
-            resolve_seller_principals=resolve_seller_principals,
-        )
+        status_body = calls.settle_status(escrow_uid)
         if on_poll:
             # Authenticated delivery may contain credentials or future private
             # fields; progress observers persist public status only.
@@ -425,6 +376,7 @@ class AgreedTerms:
 def make_negotiate_hook(
     *,
     config: BuyConfig,
+    storefront_calls: StorefrontCallsFactory,
     constraints: BuyConstraints,
     provision: Any,
     unit_count: float | Callable[[dict[str, Any], Any], float],
@@ -440,7 +392,6 @@ def make_negotiate_hook(
     advertised_plan_validator: AdvertisedPlanValidatorFn | None = None,
     accepted_listing_record: AcceptedListingRecordFn | None = None,
     amount_codec_factory: Callable[[Any, Any], NegotiationAmountCodec | None] | None = None,
-    capture: EnvelopeCapture | None = None,
     acceptance_validator: AcceptanceValidatorFn | None = None,
 ) -> NegotiateFn:
     """Build the schema-instantiated negotiate hook.
@@ -462,6 +413,7 @@ def make_negotiate_hook(
         return _negotiate_matches(
             matches=matches,
             config=config,
+            storefront_calls=storefront_calls,
             constraints=constraints,
             provision=provision,
             unit_count=unit_count,
@@ -477,7 +429,6 @@ def make_negotiate_hook(
             advertised_plan_validator=advertised_plan_validator,
             accepted_listing_record=accepted_listing_record,
             amount_codec_factory=amount_codec_factory,
-            capture=capture,
             on_event=on_event,
             acceptance_validator=acceptance_validator,
         )
@@ -489,6 +440,7 @@ def _negotiate_matches(
     *,
     matches: list[dict[str, Any]],
     config: BuyConfig,
+    storefront_calls: StorefrontCallsFactory,
     constraints: BuyConstraints,
     provision: Any,
     unit_count: float | Callable[[dict[str, Any], Any], float],
@@ -505,7 +457,6 @@ def _negotiate_matches(
     advertised_plan_validator: AdvertisedPlanValidatorFn | None = None,
     accepted_listing_record: AcceptedListingRecordFn | None = None,
     amount_codec_factory: Callable[[Any, Any], NegotiationAmountCodec | None] | None = None,
-    capture: EnvelopeCapture | None = None,
     acceptance_validator: AcceptanceValidatorFn | None = None,
 ) -> NegotiationResult:
     attempts: list[dict[str, Any]] = []
@@ -693,14 +644,14 @@ def _negotiate_matches(
             if match_validator is not None:
                 match_validator(accepted)
 
-        # negotiate_with_seller is sync (blocking urllib); to_thread lets
-        # policies run multiple negotiations in parallel via asyncio.gather.
+        # negotiate_with_seller is sync; to_thread lets policies run
+        # multiple negotiations in parallel via asyncio.gather.
         try:
             outcome = await asyncio.to_thread(
                 negotiate_with_seller,
                 seller_url=seller_url,
                 principal=config.principal,
-                signer=config.signer,
+                storefront_calls=storefront_calls,
                 listing_id=listing_id,
                 initial_price=initial_price,
                 max_price=max_price,
@@ -729,26 +680,23 @@ def _negotiate_matches(
                     else None
                 ),
                 resolve_seller_principals=resolve_seller_principals,
-                capture=capture,
             )
-        except RuntimeError as exc:
-            _emit_neg("negotiation_failed", error=f"http_error: {exc}")
+        except STOREFRONT_FAILURES as exc:
+            _emit_neg("negotiation_failed", error=f"http_error: {failure_text(exc)}")
             attempts.append(
                 {
                     "seller_url": seller_url,
                     "listing_id": listing_id,
-                    "error": f"negotiation_http_error: {exc}",
+                    "error": f"negotiation_http_error: {failure_text(exc)}",
                 }
             )
             # Reraise so policies that don't catch see the actual error —
             # surface state, don't paper over network failures.
             raise
         except Exception as exc:
-            # The handler above narrows to RuntimeError, which is what the
-            # transport raises. Anything else left no record of how this
-            # negotiation ended: the run-log held an opening and nothing
-            # after it, so the reason had to be reconstructed from an
-            # absence. Named here, then reraised unchanged.
+            # The handler above names what a storefront call fails with. Any
+            # other failure is recorded here too, so the run-log says how
+            # every negotiation ended, then reraised unchanged.
             _emit_neg(
                 "negotiation_failed",
                 error=f"{type(exc).__name__}: {exc}",
@@ -830,10 +778,10 @@ def _negotiate_matches(
 
     try:
         selected = asyncio.run(_run_policy())
-    except RuntimeError as exc:
+    except STOREFRONT_FAILURES as exc:
         return NegotiationResult(
             attempts=attempts,
-            reason=f"policy_error: {exc}",
+            reason=f"policy_error: {failure_text(exc)}",
         )
 
     if selected is None:
@@ -884,6 +832,7 @@ def make_settle_hook(
 def make_escrow_settle_hook(
     *,
     config: BuyConfig,
+    storefront_calls: StorefrontCallsFactory,
     unit_count: float,
     build_escrow_terms: BuildEscrowTermsFn,
     check_escrows_fund_plan: CheckEscrowsFundPlanFn,
@@ -892,7 +841,7 @@ def make_escrow_settle_hook(
     build_settlement_payload: BuildSettlementPayloadFn,
     confirm_settlement: Callable[[AgreedTerms, dict[str, Any]], bool] | None,
     settlement_submit_max_attempts: int,
-    settlement_submit_retryable: Callable[[RuntimeError], bool],
+    settlement_submit_retryable: Callable[[Exception], bool],
     settlement_poll_interval: float,
     settlement_total_timeout: float,
     sleep: Callable[[float], None],
@@ -919,6 +868,7 @@ def make_escrow_settle_hook(
             match=negotiation.match,
             outcome=negotiation.outcome,
             config=config,
+            storefront_calls=storefront_calls,
             unit_count=unit_count,
             duration_seconds=duration_seconds,
             build_escrow_terms=build_escrow_terms,
@@ -945,11 +895,12 @@ def _settle_one(
     match: dict[str, Any],
     outcome: NegotiationOutcome,
     config: BuyConfig,
+    storefront_calls: StorefrontCallsFactory,
     unit_count: float,
     duration_seconds: int,
     build_settlement_payload: BuildSettlementPayloadFn,
     settlement_submit_max_attempts: int,
-    settlement_submit_retryable: Callable[[RuntimeError], bool],
+    settlement_submit_retryable: Callable[[Exception], bool],
     build_escrow_terms: BuildEscrowTermsFn,
     check_escrows_fund_plan: CheckEscrowsFundPlanFn,
     create_escrow: CreateEscrowFn,
@@ -1153,24 +1104,21 @@ def _settle_one(
         outcome.negotiation_id or "",
         accepted_proposal,
     )
+    calls = storefront_calls(seller_url, resolve_seller_principals)
     submit_settlement_request(
-        seller_url=seller_url,
+        calls=calls,
         escrow_uid=escrow_uid,
         payload=payload,
         principal=config.principal,
         max_attempts=settlement_submit_max_attempts,
         retryable=settlement_submit_retryable,
-        signer=config.signer,
-        resolve_seller_principals=resolve_seller_principals,
     )
     on_event("settlement_submitted", {"escrow_uid": escrow_uid})
 
     try:
         final = wait_for_settlement(
-            seller_url=seller_url,
+            calls=calls,
             escrow_uid=escrow_uid,
-            principal=config.principal,
-            signer=config.signer,
             poll_interval=settlement_poll_interval,
             total_timeout=settlement_total_timeout,
             on_poll=lambda i, body: on_event(
@@ -1178,7 +1126,6 @@ def _settle_one(
             ),
             sleep=sleep,
             monotonic=monotonic,
-            resolve_seller_principals=resolve_seller_principals,
         )
     except TimeoutError as exc:
         return BuyResult(

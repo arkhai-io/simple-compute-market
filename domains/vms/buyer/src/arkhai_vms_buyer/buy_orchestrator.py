@@ -6,8 +6,6 @@ owns accepted-artifact validation, resource resolution and settlement effects.
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture
-
 from typing import Any, Callable, Optional
 
 from arkhai_vms import VmProvisionTerms
@@ -25,13 +23,12 @@ from core_buyer import (  # noqa: F401 — re-exports for existing callers
     query_registry_for_matches_multi,
     run_buy,
 )
+from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.orchestration import (  # noqa: F401 — re-exports
     DEFAULT_SETTLEMENT_POLL_INTERVAL,
     DEFAULT_SETTLEMENT_TIMEOUT,
     BuildEscrowProposalFn,
     RevalidateSettlementFn,
-    _signed_json,
-    poll_settlement_status,
     submit_settlement_request,
     wait_for_settlement,
 )
@@ -44,6 +41,7 @@ from core_buyer.orchestration import (
 from core_buyer.policy_surface import extract_seller_min_price  # noqa: F401
 from market_alkahest.schemas import EscrowProposal
 from market_deal_lifecycle_buyer import WaitClock
+from market_identity import EnvelopeCapture
 from market_settlement_runtime.rate_publication import DefaultRefusal
 
 from .arkhai_payments import AgreedTerms  # noqa: F401 — public VM summary
@@ -85,6 +83,7 @@ def make_legacy_negotiate_hook(
 
     return _core_make_negotiate_hook(
         config=config,
+        storefront_calls=direct_storefront_calls(config.signer, capture=capture),
         constraints=constraints,
         provision=provision,
         unit_count=lambda listing, proposal: priced_unit_count(listing, proposal, provision.duration_seconds),
@@ -102,7 +101,6 @@ def make_legacy_negotiate_hook(
         advertised_plan_validator=advertised_plan_validator,
         accepted_listing_record=accepted_listing_record,
         amount_codec_factory=codec_for,
-        capture=capture,
     )
 
 

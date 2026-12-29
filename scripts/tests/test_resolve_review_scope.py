@@ -91,6 +91,7 @@ def test_identity_change_expands_to_every_runtime_and_deployment_consumer() -> N
         "domains/apicredits/buyer",
         "domains/apicredits/service",
         "domains/apicredits/service-client",
+        "domains/apicredits/storefront-client",
         "domains/apicredits/storefront",
         "domains/bare_metal",
         "domains/bare_metal/storefront",

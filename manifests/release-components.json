@@ -316,6 +316,16 @@
       "dist": "arkhai-apicredits-domain"
     },
     {
+      "key": "apicredits-storefront-client",
+      "path": "domains/apicredits/storefront-client",
+      "dist": "arkhai-apicredits-storefront-client"
+    },
+    {
+      "key": "apicredits-service-client",
+      "path": "domains/apicredits/service-client",
+      "dist": "arkhai-apicredits-service-client"
+    },
+    {
       "key": "apicredits-buyer",
       "path": "domains/apicredits/buyer",
       "dist": "arkhai-apicredits-buyer"
@@ -329,11 +339,6 @@
       "key": "apicredits-storefront",
       "path": "domains/apicredits/storefront",
       "dist": "arkhai-apicredits-storefront"
-    },
-    {
-      "key": "apicredits-service-client",
-      "path": "domains/apicredits/service-client",
-      "dist": "arkhai-apicredits-service-client"
     },
     {
       "key": "apicredits-service",

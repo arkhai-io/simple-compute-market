@@ -19,9 +19,9 @@ from fastapi.responses import JSONResponse
 from market_core import format_utc_instant
 from market_identity import principal_text
 from sqlalchemy.orm import Session
+from market_authenticated_requests import answer
 
 from core_registry.api.admission import bound_signer
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_admin_api_key
 from core_registry.api.key_issuance_model import ApiKeyIssuanceRequest
 from core_registry.db.database import get_issuance_db

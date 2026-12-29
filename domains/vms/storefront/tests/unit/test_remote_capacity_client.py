@@ -13,6 +13,7 @@ by that service's own integration tests).
 from __future__ import annotations
 
 import functools
+import inspect
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -23,10 +24,12 @@ from market_site import dict_resource_satisfies_claim
 from market_capacity_publication import (
     CapacityProjection,
     CapacityReconcileContext,
+    SiteCapacityCalls,
     capacity_availability,
     remote_site_clients,
 )
 from dynaconf import Dynaconf
+from market_site_client import SiteCapacityClient
 
 from market_storefront.services import capacity_client as cc
 from tests.fake_site import (
@@ -621,3 +624,18 @@ class TestReconcileListingsUsesHeldProjection:
 
         assert received["site_pool_projection"] == {"default": pool_rows}
         assert received["site_capacity_buckets"] == {"default": bucket_rows}
+
+
+def test_the_site_client_answers_every_call_the_kit_makes_of_a_site() -> None:
+    stated = {
+        name: inspect.signature(member).parameters
+        for name, member in inspect.getmembers(SiteCapacityCalls, inspect.isfunction)
+        if not name.startswith("_")
+    }
+
+    assert stated
+    for name, parameters in stated.items():
+        supplied = inspect.signature(getattr(SiteCapacityClient, name)).parameters
+        for parameter in parameters.values():
+            assert (supplied[parameter.name].kind, supplied[parameter.name].default) == (
+                parameter.kind, parameter.default), f"{name}({parameter.name})"

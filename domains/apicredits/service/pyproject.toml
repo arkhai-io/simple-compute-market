@@ -39,8 +39,8 @@ dev = [
     "pytest-asyncio>=0.23.8,<1.0.0",
     "httpx>=0.28.1",
     # Test-only, and deliberately in this direction: the suites reach the service
-    # through its generated client, and through the clients its callers write
-    # themselves, since a signer hand-rolled in a test cannot see the two sides
+    # through its generated client, and through the client the middleware writes
+    # itself, since a signer hand-rolled in a test cannot see the two sides
     # disagreeing. None is a runtime dependency.
     "arkhai-apicredits-service-client>=0.1.0",
     "arkhai-apicredits-middleware[signed]>=0.2.0",

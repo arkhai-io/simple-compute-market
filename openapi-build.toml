@@ -30,6 +30,17 @@ mapping = "domains/apicredits/service/src/apicredits_service/api-classes.toml"
 [services.python-client]
 folder = "domains/apicredits/service-client/src/apicredits_service_client/generated"
 
+[[services]]
+name = "api-credits-storefront"
+specification = "domains/apicredits/storefront/src/apicredits_storefront/openapi.json"
+
+[services.python-classes]
+folder  = "domains/apicredits/storefront/src/apicredits_storefront/generated"
+mapping = "domains/apicredits/storefront/src/apicredits_storefront/api-classes.toml"
+
+[services.python-client]
+folder = "domains/apicredits/storefront-client/src/apicredits_storefront_client/generated"
+
 # The client of the fixture service the signing kit's own tests call.
 [[test-clients]]
 name = "shelf"

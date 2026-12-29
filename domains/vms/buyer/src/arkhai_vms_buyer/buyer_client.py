@@ -13,8 +13,6 @@ Importing this module also installs the RL middleware registrar so
 
 from __future__ import annotations
 
-from market_identity import EnvelopeCapture
-
 import dataclasses
 import os
 from dataclasses import dataclass
@@ -22,6 +20,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.negotiation_client import (  # noqa: F401 — re-exports
     DEFAULT_MAX_ROUNDS,
     DEFAULT_TIMEOUT_SECONDS,
@@ -37,7 +36,7 @@ from core_buyer.negotiation_client import (
 from market_alkahest.schemas import EscrowProposal
 from market_core.schemas import SettlementPlan, SettlementSelection
 from market_policy.negotiation_middleware import NegotiationMiddleware
-from market_identity import Identity, Signer, TrustedIdentitySet
+from market_identity import EnvelopeCapture, Identity, Signer, TrustedIdentitySet
 from market_settlement_runtime.rate_publication import DefaultRefusal
 
 from arkhai_vms import VmProvisionTerms, normalize_vm_provision_terms
@@ -220,7 +219,7 @@ def negotiate_with_seller(
     core_outcome = _core_negotiate_with_seller(
         seller_url=seller_url,
         principal=principal,
-        signer=signer,
+        storefront_calls=direct_storefront_calls(signer, capture=capture),
         listing_id=listing_id,
         initial_price=initial_price,
         max_price=max_price,
@@ -242,7 +241,6 @@ def negotiate_with_seller(
         validate_acceptance=validate_acceptance,
         amount_codec=codec,
         resolve_seller_principals=resolve_seller_principals,
-        capture=capture,
     )
     values = {
         field.name: getattr(core_outcome, field.name)

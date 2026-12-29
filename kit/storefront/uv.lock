@@ -390,7 +390,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-storefront"
-version = "0.13.3"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
@@ -402,12 +402,12 @@ dependencies = [
     { name = "arkhai-kit-deal-lifecycle" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-negotiation-runtime" },
+    { name = "fastapi" },
     { name = "pydantic" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "fastapi" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -419,16 +419,16 @@ requires-dist = [
     { name = "arkhai-core-storefront", specifier = ">=0.20.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.7.0" },
-    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.1.0" },
+    { name = "arkhai-kit-authenticated-requests", specifier = ">=0.3.0" },
     { name = "arkhai-kit-deal-lifecycle", specifier = ">=0.1.0" },
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
     { name = "arkhai-kit-negotiation-runtime", specifier = ">=0.5.0" },
+    { name = "fastapi", specifier = "~=0.115.8" },
     { name = "pydantic", specifier = ">=2.7" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "fastapi", specifier = "~=0.115.8" },
     { name = "pytest", specifier = ">=8.3.4,<9.0.0" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
 ]

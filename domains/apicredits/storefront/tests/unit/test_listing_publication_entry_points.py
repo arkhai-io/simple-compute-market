@@ -2,33 +2,26 @@
 service with what was asked, and the CLI's listing commands are clients of the
 running storefront.
 
-The CLI's storefront client is replaced at ``_open_storefront``, the one place
-the commands reach the storefront through, so these tests show the request the
-listing client builds and the signer each command opens with, not the signed
-transport itself; constructing the storefront's services or its database fails
+The commands' client sends through ``cli._transport``, which these tests give a
+storefront that answers in memory; constructing the storefront's services or its database fails
 the test. Every key is a deterministic development value, never for a public
 network.
 """
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import httpx
-from market_identity import Ed25519Signer
-from storefront_client import StorefrontClientError
-from storefront_client.models import ListingListResponse
+import injected_time
+from market_identity import Ed25519Signer, RequestBinding
+from market_identity.fixtures.messages import build_signed_response
 from typer.testing import CliRunner
 
 from apicredits_storefront import cli, server
-from apicredits_storefront.controllers.listings_controller import (
-    ListingsController,
-    PublishFromQuotaRequest,
-)
-from apicredits_storefront.listing_publication import (
-    PUBLISH_FROM_QUOTA_OPERATION,
-    PUBLISH_FROM_QUOTA_PATH,
-)
+from apicredits_storefront.controllers.listings_controller import publish_from_quota
+from apicredits_storefront.generated.models import ListingPublication
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils import sqlite_client as sqlite_module
 from tests._settings_overrides import replaced_setting
@@ -47,48 +40,46 @@ class _ListingService:
 
 async def test_the_publish_route_passes_the_submitted_settlement_clauses():
     service = _ListingService()
-    controller = ListingsController.__new__(ListingsController)
-    controller._listing_svc = service
     clauses = [{"mechanism": "arkhai.payments.v1", "asset": "usd"}]
 
-    await controller.publish_from_quota(
-        PublishFromQuotaRequest(
-            resource_id="svc-quota", service_name="Acme", settlement_clauses=clauses
-        )
+    await publish_from_quota(
+        ListingPublication(resource_id="svc-quota", service_name="Acme", settlement_clauses=clauses),
+        service,
     )
 
     assert service.calls[0]["settlement_clauses"] == clauses
 
 
 class _Storefront:
-    """The running storefront, as the typed client reaches it."""
+    """The running storefront, as the commands' client reaches it: it signs each answer
+    whose request is signed."""
 
-    def __init__(self, *, refuse: Exception | None = None) -> None:
-        self.opened: list[tuple[str, object]] = []
-        self.requests: list[tuple[tuple, dict]] = []
-        self.refuse = refuse
+    def __init__(self, *, status: int = 200, body: object = None, unreachable: bool = False) -> None:
+        self.status = status
+        self.body = body or {"status": "created", "listing_id": "L-1"}
+        self.unreachable = unreachable
+        self.requests: list[httpx.Request] = []
 
-    def open(self, url, signer):
-        self.opened.append((url, signer))
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return None
-
-    def authenticated_request(self, *args, **kwargs):
-        if self.refuse is not None:
-            raise self.refuse
-        self.requests.append((args, kwargs))
-        return {"status": "created", "listing_id": "L-1"}
-
-    def list_listings(self, *, status=None, limit=50, offset=0):
-        if self.refuse is not None:
-            raise self.refuse
-        self.requests.append(((), {"status": status, "limit": limit, "offset": offset}))
-        return ListingListResponse(listings=[], count=0, limit=limit, offset=offset)
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if self.unreachable:
+            raise httpx.ConnectError("connection refused")
+        self.requests.append(request)
+        body = json.dumps(self.body).encode()
+        if "Market-Operation" not in request.headers:
+            return httpx.Response(self.status, content=body, headers={"Content-Type": "application/json"})
+        signed = build_signed_response(
+            signer=SELLER,
+            request=RequestBinding(
+                method=request.method,
+                operation=request.headers["Market-Operation"],
+                resource=request.headers.get("Market-Resource"),
+                request_id=request.headers["Market-Request-ID"],
+            ),
+            status=self.status,
+            body=body,
+            created=injected_time.now(),
+        )
+        return httpx.Response(signed.status, headers=signed.headers, content=signed.body)
 
 
 def _never_composed(*_args, **_kwargs):
@@ -100,7 +91,7 @@ def _never_opened(*_args, **_kwargs):
 
 
 def _cli(monkeypatch, storefront: _Storefront):
-    monkeypatch.setattr(cli, "_open_storefront", storefront.open)
+    monkeypatch.setattr(cli, "_transport", lambda: httpx.MockTransport(storefront))
     monkeypatch.setattr(storefront_config, "resolve_identity_signer", lambda: SELLER)
     monkeypatch.setattr(
         storefront_config,
@@ -129,31 +120,31 @@ def test_the_publish_command_creates_through_the_running_storefront(monkeypatch)
     )
 
     assert result.exit_code == 0, result.output
-    assert storefront.opened == [("http://seller.test", SELLER)]
-    ((args, kwargs),) = storefront.requests
-    assert args == ("POST", PUBLISH_FROM_QUOTA_PATH)
-    assert kwargs["role"] == "seller"
-    assert kwargs["operation"] == PUBLISH_FROM_QUOTA_OPERATION
-    assert kwargs["body"]["resource_id"] == "svc-quota"
+    (request,) = storefront.requests
+    assert str(request.url) == "http://seller.test/api/v1/listings/publish-from-quota"
+    assert (request.headers["Market-Role"], request.headers["Market-Operation"]) == ("seller", "create_listing")
+    assert json.loads(request.content)["resource_id"] == "svc-quota"
     assert '"listing_id": "L-1"' in result.output
 
 
 def test_the_listings_command_reads_the_running_storefront_without_a_credential(
     monkeypatch,
 ):
-    storefront = _Storefront()
+    storefront = _Storefront(body={"listings": [], "count": 0, "limit": 5, "offset": 0})
 
     result = _cli(monkeypatch, storefront).invoke(
         cli.app, ["listings", "--status", "open", "-a", "http://seller.test"]
     )
 
     assert result.exit_code == 0, result.output
-    assert storefront.opened == [("http://seller.test", None)]
-    assert storefront.requests == [((), {"status": "open", "limit": 50, "offset": 0})]
+    (request,) = storefront.requests
+    assert request.url.path == "/api/v1/listings"
+    assert dict(request.url.params) == {"status": "open", "limit": "50"}
+    assert "Signature" not in request.headers
 
 
 def test_a_command_no_storefront_answers_fails_naming_where_it_was_sent(monkeypatch):
-    storefront = _Storefront(refuse=httpx.ConnectError("connection refused"))
+    storefront = _Storefront(unreachable=True)
 
     result = _cli(monkeypatch, storefront).invoke(
         cli.app,
@@ -166,9 +157,7 @@ def test_a_command_no_storefront_answers_fails_naming_where_it_was_sent(monkeypa
 
 def test_a_refused_create_fails_with_the_storefronts_reason(monkeypatch):
     storefront = _Storefront(
-        refuse=StorefrontClientError(
-            "settlement mechanism alkahest.v1 cannot be reached yet", status_code=503
-        )
+        status=503, body={"detail": "settlement mechanism alkahest.v1 cannot be reached yet"}
     )
 
     result = _cli(monkeypatch, storefront).invoke(

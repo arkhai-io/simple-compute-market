@@ -40,7 +40,7 @@ PARTIES = {
                    ("bare-metal-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("anvil", "chain"), ("buyer-file", "buyer")],
-    "apicredits": [("credits-storefront", "storefront"), ("credits-service", "credits"),
+    "apicredits": [("credits-storefront", "credits-storefront"), ("credits-service", "credits"),
                    ("api-credits-registry", "registry"), ("compute-registry", "registry"),
                    ("payments-double", "control"), ("mediation-double", "control"),
                    ("sample-app", "control"), ("anvil", "chain"), ("buyer-file", "buyer")],

@@ -38,7 +38,7 @@ production buyer makes:
 | `POST /api/v1/negotiate/{id}` | by hand, the same loop | the same |
 | `POST /api/v1/settle/{escrow_uid}`, the Alkahest settle | by hand: `submit_settlement_request` (`core/buyer/src/core_buyer/orchestration.py`) | core's settle stage; the VM buyer (`settlement_stages.py`); the API-credit buyer (`settle_cli.py`) |
 | `POST /api/v1/settle/{negotiation_id}`, the Agreement settle | by hand, the same function | the API-credit buyer alone (`payments.py`) |
-| `GET /api/v1/settle/{ref}/status` | by hand: `poll_settlement_status` and the poll loop `wait_for_settlement` (`orchestration.py`) | core; the VM buyer (`settlement_stages.py`, `arkhai_payments.py`); the API-credit buyer (`payments.py`, `settle_cli.py`) |
+| `GET /api/v1/settle/{ref}/status` | by hand: the poll loop `wait_for_settlement` (`orchestration.py`) | core; the VM buyer (`settlement_stages.py`, `arkhai_payments.py`); the API-credit buyer (`payments.py`, `settle_cli.py`) |
 | `POST /api/v1/deals/{deal_ref}/heartbeat`, which the VM storefront alone serves | by hand: `send_heartbeat` over core's private `_signed_json` (`domains/vms/buyer/src/arkhai_vms_buyer/service_cli.py`) | the `market service` loop |
 | `GET /api/v1/fulfillments/{negotiation_id}/status`, `/access`, `/result`, which bare metal alone serves | by hand: `BareMetalFulfillmentTransport` over `core_buyer.signed_storefront_json`, with a request-ID memory of its own (`domains/bare_metal/buyer/src/arkhai_bare_metal_buyer/fulfillment.py`) | the `result` and `access` commands and the watchdog probe (`cli.py`) |
 | The lifecycle routes: `commit`, `hint`, `end_delivery`, read | typed: `LifecycleClient` (`kit/deal-lifecycle-client`) | the VM and bare-metal buyers |
@@ -205,8 +205,8 @@ Every storefront request a production buyer sends is built, signed, sent and ver
 by a typed client: the storefront client's methods for negotiation, both settle forms
 and settle status, and a typed client over its `authenticated_request` for a route a
 domain contributes. `core_buyer`'s own transport goes: `_authenticated_json`,
-`AuthenticatedHTTPError`, `_signed_json`, `signed_storefront_json`,
-`submit_settlement_request` and `poll_settlement_status`, with the re-exports in the
+`AuthenticatedHTTPError`, `_signed_json`, `signed_storefront_json` and
+`submit_settlement_request`, with the re-exports in the
 VM buyer's `buy_orchestrator.py`. What stays in `core_buyer` is what is the buyer's
 and not a transport's: the negotiation loop and its policy chain, the settlement
 wait's poll loop, the stages and the run log.

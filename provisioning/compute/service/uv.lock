@@ -552,7 +552,6 @@ source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core-storefront" },
     { name = "arkhai-kit-resource-pools-contracts" },
-    { name = "arkhai-kit-site-client" },
 ]
 wheels = [
     { path = "arkhai_kit_capacity_publication-0.15.0-py3-none-any.whl" },

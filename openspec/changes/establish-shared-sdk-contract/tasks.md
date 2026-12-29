@@ -2228,34 +2228,87 @@ Files:
 - `kit/capacity-publication/` and `kit/storefront/`;
 - `docs/cookbooks/vllm-apicredits-seller.md`.
 
-- [ ] 10e.1 Write the storefront's specification, compare it before any route changes and run
+- [x] 10e.1 Write the storefront's specification, compare it before any route changes and run
   its suite with the answer check, as 9.1 and 9.2 do (D10, D11, D14). `chain_name` stays,
   stated here (D15). Verify: `make compare-service-routes SERVICE=api-credits-storefront`
   reports no difference. Record it.
-- [ ] 10e.2 Switch every route in one commit (D9, D14, D22). Require pydantic 2.14, and read the
+  Done, before any route changed. `make check-api-specifications` passed over three
+  specifications, and `make compare-service-routes SERVICE=api-credits-storefront` answered "OK:
+  api-credits-storefront's specification says what its application serves, in every
+  configuration." The suite as found, with the answer check beneath its in-process clients: 321
+  passed and 2 failed of 323. Both failures are one parametrized test of
+  `test_trading_pause_api.py`, whose own stand-in for the time operation answered without
+  `source`. Tests that reach a loopback server were not held by the check.
+- [x] 10e.2 Switch every route in one commit (D9, D14, D22). Require pydantic 2.14, and read the
   handlers for members a caller may leave out (D27). The route kits this storefront
   shares, in `kit/storefront`, gain handlers by operation, and keep their routers for the two
   compute storefronts. Verify: application integration tests of an operator's write admitted
   and refused, a condition unstated refusing startup, a request under a root path, and one
   leaving out each optional member a handler reads.
-- [ ] 10e.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
+  Done. The controllers hold plain handlers named by operation; `routes.py` states them and the
+  condition `injected-time`; `admission.py` keeps whom each role trusts and loses the declared
+  table. `kit/storefront` (0.14.0) gains `handlers.py`, the trading pause, the lifecycle
+  operations and the time setting by operation, and `StorefrontOperations`, the form of a
+  composition whose routes come from its specification. Its routers stay for the two compute
+  storefronts.
+  - Application integration, `test_served_operations.py`: an operator's write admitted and
+    another principal's refused 403; a pause and a resume beneath a gateway's prefix; an opening, a
+    buyer's round, an administrator's round and a publication leaving out the optional members
+    their handlers read.
+  - Unit: `kit/storefront`'s `test_handlers.py`, the trading pause, a storefront with no loops yet
+    answering 503, an unknown loop 404 and a stream of events 400; `test_class_agreement.py`, every
+    mapped class; `test_operation_declarations.py`, the roles and the retry of every signed
+    operation, which are unsigned, and the routes refusing to be built with a condition unstated
+    or an operation with no handler. The startup builds the routes so; the plan had these two as
+    application integration.
+  - `make compare-service-routes` finds no difference still.
+- [x] 10e.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
   `settle_evm` over the one settle operation (D12). Move the operator commands and the
   storefront's own suites onto it. The helpers of `core/storefront-client` that call no
   route and that these callers use move to the packages owning their subjects. Verify: a unit
   test holds that an Agreement settle carries the negotiation ID and the principal and no EVM
   field.
-- [ ] 10e.4 Call the credits service through its client (D12). `credits_client.py` keeps its
+  Done. The client is a method for each operation with `settle_agreement` and `settle_evm`, and
+  `unsigned_client` for the public reads. `make -C domains/apicredits test-storefront-client`
+  passes, 12 tests, unit over an in-memory transport, the Agreement settle's body among them, and
+  its types check. The operator commands and the storefront's suites call it, with the answer
+  check beneath each client that calls the application in process; the operator commands' tests
+  reach a loopback server or a stand-in transport, with none.
+  No helper moved: `core/storefront-client`'s helpers that call no route are private to its own
+  methods, or fixtures that other storefronts' tests alone use. Nothing under
+  `domains/apicredits` imports that package now.
+- [x] 10e.4 Call the credits service through its client (D12). `credits_client.py` keeps its
   models and digests and loses its route calls. `credits.admin_key` and
   `credits.admin_key_file` join the retired settings, ignored where stated. The storefront
   refuses to start without `credits.expected_authorities`, naming it. Verify: application
   integration tests of that refusal, of an unsigned answer to an issuance refused as
   unauthenticated, and of an issuance repeated exactly.
-- [ ] 10e.5 State the capacity calls `kit/capacity-publication` makes as a Protocol (D19), and
+  Done. `credits_client.py` keeps the issuance's models and digests, and `CreditIssuer`, the
+  Protocol the fulfillment adapter calls; the storefront's `services/credits_service_client.py`
+  implements it over the generated client. Application integration: `test_credits_issuance.py`,
+  an issuance answered unsigned refused as unauthenticated, and one whose answer was lost sent
+  again unchanged by the buyer's next settle and granted once; the startup refusal without
+  `credits.expected_authorities` is with the storefront's other startup refusals. Its
+  credits service is a stand-in in memory, which verifies each request and signs each answer. The
+  second issuance is one by its fulfillment ID and digest, not an exact retry of the first
+  request: each call signs with an ID of its own, as before. The real service is held to the same
+  client in its own suites (10d.7); no test runs the two applications together below the lane.
+  Unit: `test_credits_service_client.py`. The two retired settings need no code: a
+  setting the storefront does not read is ignored, and `retired_settings.py` says why.
+- [x] 10e.5 State the capacity calls `kit/capacity-publication` makes as a Protocol (D19), and
   supply them here from the credits service's client. The compute storefronts supply theirs
   from the present site client until 10g. Verify: `make -C kit test-capacity-publication`
   passes, and a unit test in this storefront holds that its client answers every call the
   Protocol states, with the parameters it states.
-- [ ] 10e.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
+  Done. `SiteCapacityCalls` in `site_calls.py`, and `CapacityRuntime` requires the factory that
+  supplies them; `kit/capacity-publication` (0.15.0) no longer depends on `kit/site-client`.
+  `services/quota_site.py` implements it over the credits service's client; the VM
+  storefront supplies `kit/site-client`'s, and bare metal composes no `CapacityRuntime`. `make -C
+  kit test-capacity-publication` passes. Unit,
+  `test_quota_site.py`: this storefront's client answers every stated call with its stated
+  parameters; and in the VM storefront, `test_remote_capacity_client.py`, the same of
+  `kit/site-client`'s.
+- [x] 10e.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
   (D19). The credits buyer supplies them from its storefront's client, with a function
   returning its seller's principals, a caller's request ID and origin for each repeat, and a
   capture that keeps today's evidence. The compute buyers supply them over the present
@@ -2266,10 +2319,32 @@ Files:
   - a selection with no amount;
   - a rejected counter ending the negotiation;
   - a settle repeated under the first request's ID and origin, resolved as an exact retry.
-- [ ] 10e.7 Rewrite the vLLM seller cookbook for a credits service with an identity, naming
+  Done. `core_buyer` (0.12.0) states `StorefrontCalls` in `storefront_calls.py`, and
+  `direct_calls.py` supplies it over the present transport for the VM and bare-metal buyers.
+  `poll_settlement_status` is gone, with no caller left. The credits buyer (0.11.0) builds a
+  client for each call.
+  - Unit: `core/buyer`'s `test_storefront_calls.py`, the loop over a stand-in, the selection
+    beside the proposal, and a rejection sent as `exit` with its reason, `buyer_reject` where
+    the policy gives none; and the credits buyer's `test_storefront_calls.py`, its calls fitting
+    the Protocol by name and parameter.
+  - Library integration: `test_direct_calls.py`, the present transport against a loopback
+    server, a repeat carrying the first request's origin.
+  - Application integration, `domains/apicredits/storefront`'s `test_buyer_storefront_calls.py`,
+    the buyer's calls against the storefront in one process: an accepted counter, a rejected one
+    ending the thread as `failure`, and a settle whose answer was lost repeated under its first
+    ID and origin with one issuance made. A selection with no amount is admitted by the
+    specification and refused 409 `missing_amount`: this storefront prices every option per
+    credit, so none completes without an amount.
+  - The credits commands stored no signed evidence and pass no capture; the calls accept one,
+    which those tests exercise. The compute buyers' captures are unchanged.
+- [x] 10e.7 Rewrite the vLLM seller cookbook for a credits service with an identity, naming
   the capacity site its storefront requires and no shared key (D23). Verify: a test loads
   the cookbook's storefront configuration and the storefront starts with it.
-- [ ] 10e.8 Move the credits lane's helpers onto both clients with the answer check beneath
+  Done. `test_seller_cookbook.py`, application integration: the cookbook's storefront
+  configuration, read from the document, starts a storefront. A second test holds that the
+  cookbook states no shared key. Its credits-service profile, compose fragments and gateway
+  settings were checked against the code by reading, and no test loads them.
+- [x] 10e.8 Move the credits lane's helpers onto both clients with the answer check beneath
   (D16), and verify. Unit, library integration and application integration:
   - `make domains-test-apicredits`, `make test-core`, `make test-kits`,
     `make test-e2e-unit` and `make check-packaging` pass;
@@ -2278,6 +2353,81 @@ Files:
 
   End-to-end: `e2e_credits_deal` and `e2e_credits_payment_deal`; `e2e_buy` and
   `e2e_bare_metal_payment_deal` for the shared loop over the compute buyers' present calls.
+  Done. `e2e-tests/tests/helpers/apicredits.py` builds each of the two clients with the answer
+  check beneath it. The lane's administrator, the seller's refund and lane time's two credits
+  parties use them; the storefront is a lane-time party of its own kind, `credits-storefront`.
+  Library integration, `test_apicredits_clients.py`, against a loopback server and no stack: a
+  health answer outside either specification fails the call, and a party of each kind, built
+  from a profile's entry, is set and read. The lane's two modules collect; neither has run.
+  `change-workflow run pre-commit establish-shared-sdk-contract` passes, `make check-packaging` and
+  `make test`, with each of the listed suites, within it; `make check-typescript-clients` passes
+  over three specifications. Unit and integration together: the credits storefront 357, its
+  client 12, the credits buyer 44, the domain package 35, the service 148; `core/buyer` 368;
+  `core/storefront` 313; `kit/storefront` 157, `kit/capacity-publication` 141,
+  `kit/signed-http` 297, `kit/authenticated-requests` 514; the VM buyer 359, 1 skipped, and
+  storefront 1183 unit, 1 skipped, and 774 integration; the bare-metal buyer 90 and storefront
+  807. The end-to-end harness: 1780 unit, 1 skipped, and 16 integration. Only these notes were
+  edited after that run.
+
+  End-to-end, confirmed by reading: `e2e_credits_deal` and `e2e_credits_payment_deal` cover the
+  storefront, its client, its calls to its credits service and the credits buyer; `e2e_buy` and
+  `e2e_bare_metal_payment_deal` the shared loop over the compute buyers' present calls. The answer
+  check is beneath the harness's own calls alone: the buyers and storefronts are deployed
+  processes. None is owed by a push.
+
+What a caller of the storefront can see change:
+
+- A path with a slash more is answered 404 where it was redirected.
+- An opening carries `settlement_selection` beside the proposal, and a policy's rejection sends
+  `exit` with its reason, from every buyer.
+- `/openapi.json` answers the specification itself.
+- The storefront does not start without `credits.expected_authorities`.
+
+Outside the plan:
+
+- `issuance_evidence_controller.py` is deleted: nothing mounted, called or tested its router.
+- `answer`, which two services held, is `kit/authenticated-requests`' (`answers.py`); what the
+  three generated clients shared is `kit/signed-http`'s (`clients.py`). 10d's handoff asked both.
+- `core_storefront`'s failure ranking reads a refusal's `status` as it reads `status_code`.
+- `hold-the-api-credit-lane-timers`, `compose-one-alkahest-fulfillment-step` and
+  `buyers-use-the-storefront-client` named what this section deleted; they say what is there now.
+
+A fresh-context check of the diff found one defect, a line in `scripts/resolve-review-scope.py`
+that gave the service client's review the wrong package. Fixed with it: three claims in these notes
+that overstated their tests; the missing test that `kit/site-client`'s client fits the kit's
+Protocol; a skew behind and the verification of a refusal's signature, which two converted tests had
+lost; two comments; two integration tests that were unit tests; and a patched module global.
+Declined:
+
+- Splitting the new client's tests by level: its two siblings are flat, and 10d declined the same.
+- A seam in place of the patched `fetch_listing_dict` in `core/buyer`'s loop tests: three tests
+  there patch it, and the hook takes no such dependency.
+- Signing through `kit/identity`'s message fixtures where a test signs by hand: those build one
+  fixed request, and these state an operation, a body or an instant of their own.
+
+`change-workflow run test-before` at the section's first commit: `core/buyer`'s
+`test_storefront_calls.py` fails there for the changed signatures alone, and
+`test_operation_declarations.py`, `test_seller_cookbook.py` and `test_lane_time_profiles.py` as they
+are collected, for modules only this section adds. None shows more than that.
+
+Handoff:
+
+- 10g: the calls `SiteProjectionState` in `kit/capacity-publication` makes for its projection are
+  not stated as a Protocol: D19's table does not name them.
+- 10h, 10j: a compute storefront composes with `StorefrontOperations` in place of
+  `StorefrontRouteHooks`, and names its handlers from `market_storefront_kit.handlers`. Its
+  routers in the kit go with the second of the two.
+- 10i, 10k: `direct_calls.py`, with `signed_storefront_json`, goes with the last compute buyer.
+- Closeout: `core/buyer`'s resume reads a run log that holds a selection inside its proposal, a
+  compatibility read that needs its row in the release handbook's "Compatibility to retire".
+- A stand-in for `StorefrontCalls` must call `trusted()`, as the Protocol says: the loop reads the
+  principals it resolved.
+- A test project whose target does not refresh its environment runs a stale internal wheel after
+  its version moves; run `make reinit` in it.
+- `hold-the-api-credit-lane-timers`: the shared hold and step helpers (`compute_deal.py`) call the
+  canonical client's methods, whose `_sync` forms this lane's client has.
+- 10h, 10j: lane time's `storefront` kind builds the canonical client; each converted storefront
+  takes a kind or a client of its own there.
 
 ## 10f. The provisioning service
 

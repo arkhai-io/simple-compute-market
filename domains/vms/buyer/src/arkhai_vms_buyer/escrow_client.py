@@ -60,7 +60,7 @@ def make_alkahest_settlement_payload_fn(
     return _build
 
 
-def looks_like_propagation_lag(exc: RuntimeError) -> bool:
+def looks_like_propagation_lag(exc: Exception) -> bool:
     """Classify transient EVM read failures after escrow creation."""
     message = str(exc)
     if "HTTP 400" not in message:

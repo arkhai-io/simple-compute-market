@@ -6,8 +6,8 @@ from fastapi import Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
+from market_authenticated_requests import answer
 
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.db.database import get_db
 from core_registry.db.models import Listing, OrderStatusEnum, Publisher

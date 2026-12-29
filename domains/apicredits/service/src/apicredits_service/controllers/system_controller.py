@@ -8,8 +8,8 @@ import injected_time
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from injected_time import TimeRouteError, TimeRouteService
+from market_authenticated_requests import answer
 
-from apicredits_service.controllers.answers import answer
 from apicredits_service.generated.models import Health, SystemStatus, TimeSource, Version
 
 _DISTRIBUTION = "arkhai-apicredits-service"

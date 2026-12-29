@@ -22,6 +22,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.request import Request
 
@@ -905,26 +906,24 @@ def test_payment_dispatch_and_run_recovery_ignore_stray_escrow(tmp_path, monkeyp
     assert approvals == [(raw, data)] * 2
 
 
-def _settle_kwargs():
+def _settle_kwargs(settle_escrow):
     return dict(
-        seller_url=_SELLER_URL,
+        calls=SimpleNamespace(settle_escrow=settle_escrow),
         escrow_uid="0x" + "ff" * 32,
         payload={
             "negotiation_id": "neg-1",
             "buyer_evm_address": _BUYER_ADDR,
         },
         principal=BUYER_SIGNER.identity,
-        signer=BUYER_SIGNER,
         retryable=looks_like_propagation_lag,
-        resolve_seller_principals=seller_principals,
     )
 
 
-def test_submit_settlement_retries_on_propagation_lag(monkeypatch):
+def test_submit_settlement_retries_on_propagation_lag():
     """A 400 with the seller's chain-read-failed detail should retry."""
     calls = {"n": 0}
 
-    def fake_signed_json(*args, **kwargs):
+    def settle(*args, **kwargs):
         calls["n"] += 1
         if calls["n"] < 3:
             raise RuntimeError(
@@ -935,9 +934,8 @@ def test_submit_settlement_retries_on_propagation_lag(monkeypatch):
         return {"escrow_uid": "0x" + "ff" * 32, "status": "provisioning"}
 
     sleeps: list[float] = []
-    monkeypatch.setattr("core_buyer.orchestration._signed_json", fake_signed_json)
     out = submit_settlement_request(
-        **_settle_kwargs(),
+        **_settle_kwargs(settle),
         sleep=sleeps.append,
         retry_backoff=0.0,
         max_attempts=6,
@@ -948,28 +946,27 @@ def test_submit_settlement_retries_on_propagation_lag(monkeypatch):
     assert sleeps == [0.0, 0.0]
 
 
-def test_submit_settlement_does_not_retry_other_400s(monkeypatch):
+def test_submit_settlement_does_not_retry_other_400s():
     """A 400 that's not the propagation-lag pattern bubbles up immediately."""
     calls = {"n": 0}
 
-    def fake_signed_json(*args, **kwargs):
+    def settle(*args, **kwargs):
         calls["n"] += 1
         raise RuntimeError(
             "POST .../settle/0xff... -> HTTP 400: "
             '{"detail":"agreed_amount mismatch: 1000000 vs 2000000"}'
         )
 
-    monkeypatch.setattr("core_buyer.orchestration._signed_json", fake_signed_json)
     with pytest.raises(RuntimeError, match="agreed_amount mismatch"):
-        submit_settlement_request(**_settle_kwargs(), sleep=lambda _s: None)
+        submit_settlement_request(**_settle_kwargs(settle), sleep=lambda _s: None)
     assert calls["n"] == 1
 
 
-def test_submit_settlement_gives_up_after_max_attempts(monkeypatch):
+def test_submit_settlement_gives_up_after_max_attempts():
     """Persistent propagation-lag errors eventually raise."""
     calls = {"n": 0}
 
-    def fake_signed_json(*args, **kwargs):
+    def settle(*args, **kwargs):
         calls["n"] += 1
         raise RuntimeError(
             "POST .../settle/0xff... -> HTTP 400: "
@@ -977,10 +974,9 @@ def test_submit_settlement_gives_up_after_max_attempts(monkeypatch):
             'ABI decoding failed: buffer overrun while deserializing"}'
         )
 
-    monkeypatch.setattr("core_buyer.orchestration._signed_json", fake_signed_json)
     with pytest.raises(RuntimeError, match="buffer overrun"):
         submit_settlement_request(
-            **_settle_kwargs(),
+            **_settle_kwargs(settle),
             sleep=lambda _s: None,
             max_attempts=4,
             retry_backoff=0.0,

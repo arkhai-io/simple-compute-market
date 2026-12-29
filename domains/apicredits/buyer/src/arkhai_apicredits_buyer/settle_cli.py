@@ -24,6 +24,7 @@ from core_buyer.orchestration import (
 )
 from core_buyer.orchestrator import BuyConfig
 from core_buyer.run_log import read_run
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_alkahest.proposals import derive_accepted_escrow_terms
 from market_alkahest.settlement_config import alkahest_billing_basis
 from market_identity import Signer
@@ -39,6 +40,7 @@ from .escrow_client import (
 )
 from .payments import configured_payer_account, settle_api_credit_payment
 from .settlement_composition import buyer_stage, resolve_buyer_settlement_policy
+from .storefront_calls import CreditsStorefrontCalls
 
 
 def chain_address_book(chain_name: str) -> str | None:
@@ -222,10 +224,11 @@ def run_settle_from_log(
                 on_event=lambda event, body: log.event(event, **body),
             )
         except Exception as exc:
-            log.event("settlement_failed", error=str(exc))
-            log.end("error", error=str(exc))
+            error = failure_text(exc)
+            log.event("settlement_failed", error=error)
+            log.end("error", error=error)
             typer.secho(
-                f"Payment settlement failed: {exc}", err=True, fg=typer.colors.RED
+                f"Payment settlement failed: {error}", err=True, fg=typer.colors.RED
             )
             raise typer.Exit(5) from exc
         credentials = final.get("tenant_credentials")
@@ -377,9 +380,12 @@ def run_settle_from_log(
                 "escrow_created", escrow_uid=resolved_uid, chain_name=chain.chain_name
             )
             console.print(f"[green]escrow created[/green]  {resolved_uid}")
+        calls = CreditsStorefrontCalls(
+            deal.seller_url, signer=signer, trusted=resolve_seller_principals
+        )
         try:
             submit_body = submit_settlement_request(
-                seller_url=deal.seller_url,
+                calls=calls,
                 escrow_uid=resolved_uid,
                 payload={
                     "negotiation_id": deal.negotiation_id,
@@ -387,15 +393,14 @@ def run_settle_from_log(
                     "chain_name": chain.chain_name,
                 },
                 principal=deal.buyer_principal,
-                signer=signer,
                 max_attempts=6,
                 retryable=looks_like_propagation_lag,
-                resolve_seller_principals=resolve_seller_principals,
             )
-        except RuntimeError as exc:
-            log.event("settle_submit_failed", error=str(exc))
-            log.end("error", error=f"settle_submit: {exc}")
-            typer.secho(f"/settle submit failed: {exc}", err=True, fg=typer.colors.RED)
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            log.event("settle_submit_failed", error=error)
+            log.end("error", error=f"settle_submit: {error}")
+            typer.secho(f"/settle submit failed: {error}", err=True, fg=typer.colors.RED)
             raise typer.Exit(5) from exc
         log.event("settle_submitted", body=submit_body)
         console.print(f"[dim]submitted[/dim]  initial body={submit_body}")
@@ -405,14 +410,11 @@ def run_settle_from_log(
 
         try:
             final = wait_for_settlement(
-                seller_url=deal.seller_url,
+                calls=calls,
                 escrow_uid=resolved_uid,
-                principal=deal.buyer_principal,
-                signer=signer,
                 poll_interval=poll_interval,
                 total_timeout=settlement_timeout,
                 on_poll=_on_poll,
-                resolve_seller_principals=resolve_seller_principals,
             )
         except TimeoutError as exc:
             log.event("settle_terminal", status="timeout", error=str(exc))

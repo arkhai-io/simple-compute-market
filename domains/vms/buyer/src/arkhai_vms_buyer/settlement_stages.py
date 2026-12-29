@@ -12,6 +12,7 @@ import typer
 from arkhai_vms import normalize_vm_provision_terms
 from core_buyer import BuyConfig
 from core_buyer.deal_helpers import exact_agreed_amount
+from core_buyer.direct_calls import DirectStorefrontCalls, direct_storefront_calls
 from core_buyer.negotiation_client import display_to_base_units
 from core_buyer.orchestration import (
     AgreedTerms as CoreAgreedTerms,
@@ -231,6 +232,7 @@ class AlkahestBuyerStage:
                 ), match)
         hook = make_escrow_settle_hook(
             config=context.config,
+            storefront_calls=direct_storefront_calls(context.config.signer),
             unit_count=float(context.provision.duration_seconds) / 3600.0,
             duration_seconds=context.provision.duration_seconds,
             build_escrow_terms=build_terms,
@@ -602,19 +604,20 @@ def _resume_alkahest(context: BuyerResumeContext) -> dict:
         evidence_store().remember_commitment(deal.negotiation_id, resolved_uid)
         log.event("escrow_created", escrow_uid=resolved_uid)
         console.print(f"[green]escrow created[/green]  {resolved_uid}")
+    calls = DirectStorefrontCalls(
+        deal.seller_url, signer=signer, trusted=resolve_seller_principals
+    )
     try:
         submit_body = submit_settlement_request(
-            seller_url=deal.seller_url,
+            calls=calls,
             escrow_uid=resolved_uid,
             payload={
                 "negotiation_id": deal.negotiation_id,
                 "buyer_evm_address": chain.buyer_address,
             },
             principal=deal.buyer_principal,
-            signer=signer,
             max_attempts=6,
             retryable=looks_like_propagation_lag,
-            resolve_seller_principals=resolve_seller_principals,
         )
     except RuntimeError as exc:
         log.event("settle_submit_failed", error=str(exc))
@@ -629,11 +632,8 @@ def _resume_alkahest(context: BuyerResumeContext) -> dict:
 
     try:
         final = wait_for_settlement(
-            seller_url=deal.seller_url,
+            calls=calls,
             escrow_uid=resolved_uid,
-            principal=deal.buyer_principal,
-            signer=signer,
-            resolve_seller_principals=resolve_seller_principals,
             poll_interval=poll_interval,
             total_timeout=settlement_timeout,
             on_poll=_on_poll,

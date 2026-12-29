@@ -6,6 +6,10 @@ choose, or with a setting the storefront no longer honours, would change its
 behaviour silently, where a refusal says what to change. No values schema is
 generated from this storefront's settings, so the refusal at startup is where a
 retired key is caught.
+
+`credits.admin_key` and `credits.admin_key_file`, a key shared with the credits
+service, are ignored where stated: every request to that service is signed, so
+neither changes what the storefront does.
 """
 
 from __future__ import annotations

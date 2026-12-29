@@ -6,7 +6,7 @@ export SOURCE_DATE_EPOCH := $(or $(shell cat ../.source-date-epoch 2>/dev/null),
 
 .PHONY: test dist dist-release dist-compute dist-compute-delivery dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settlement dist-bare-metal dist-bare-metal-buyer \
 	dist-bare-metal-storefront dist-storefront dist-provisioning-operator-client dist-provisioning-adapters \
-	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront \
+	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront dist-apicredits-storefront-client \
 	dist-apicredits-middleware dist-apicredits-sample-app dist-apicredits-buyer \
 	dist-buyer test-provisioning-iac test-provisioning-adapter test-storefront \
 	test-bare-metal test-compute test-compute-delivery test-vms-domain test-vms-buyer test-apicredits test-apicredits-middleware
@@ -18,7 +18,7 @@ DIST_DIR ?= $(abspath ../.dist)
 # sample app, the demo API the end-to-end harness drives, which no operator installs.
 dist-release: dist-compute dist-compute-delivery dist-vms dist-vms-listings dist-vms-negotiation dist-vms-settlement dist-bare-metal dist-bare-metal-buyer dist-bare-metal-storefront \
 	dist-storefront dist-provisioning-operator-client dist-provisioning-adapters \
-	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront \
+	dist-apicredits-domain dist-apicredits-service dist-apicredits-service-client dist-apicredits-storefront dist-apicredits-storefront-client \
 	dist-apicredits-middleware dist-apicredits-buyer \
 	dist-buyer ## Build every domains-scoped wheel the release set carries
 
@@ -136,6 +136,12 @@ dist-apicredits-storefront: dist-apicredits-domain ## Build arkhai-apicredits-st
 	cd apicredits/storefront && uv build --wheel --out-dir $(DIST_DIR)
 	@ls $(DIST_DIR)/arkhai_apicredits_storefront-*-none-any.whl > /dev/null 2>&1 || \
 		(echo "ERROR: arkhai-apicredits-storefront produced a platform-specific wheel -- must build inside Docker" && exit 1)
+
+dist-apicredits-storefront-client: ## Build arkhai-apicredits-storefront-client wheel into .dist/
+	-mkdir -p $(DIST_DIR)
+	cd apicredits/storefront-client && $(MAKE) build DIST_DIR=$(DIST_DIR)
+	@ls $(DIST_DIR)/arkhai_apicredits_storefront_client-*-none-any.whl > /dev/null 2>&1 || \
+		(echo "ERROR: arkhai-apicredits-storefront-client produced a platform-specific wheel -- must build inside Docker" && exit 1)
 
 dist-apicredits-middleware: ## Build arkhai-apicredits-middleware wheel into .dist/
 	-mkdir -p $(DIST_DIR)

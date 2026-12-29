@@ -29,6 +29,7 @@ from core_buyer import (
     resolve_fresh_buyer_identity,
     resolve_recovery_buyer_identity,
 )
+from core_buyer.direct_calls import direct_storefront_calls
 from core_buyer.negotiation_client import negotiate_with_seller
 from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from market_contact_exchange import MECHANISM as CONTACT_MECHANISM
@@ -728,8 +729,9 @@ def buy_bare_metal(
         outcome = negotiate_with_seller(
             seller_url=seller_url,
             principal=identity.principal,
-            signer=identity.signer,
-            capture=evidence_store().capture,
+            storefront_calls=direct_storefront_calls(
+                identity.signer, capture=evidence_store().capture
+            ),
             listing_id=listing_id,
             resolve_seller_principals=lambda: seller_principals,
             # The quote is one total or one period; neither scales by lease hours.
@@ -894,8 +896,9 @@ def request_introduction(
     outcome = negotiate_with_seller(
         seller_url=seller_url,
         principal=identity.principal,
-        signer=identity.signer,
-        capture=evidence_store().capture,
+        storefront_calls=direct_storefront_calls(
+            identity.signer, capture=evidence_store().capture
+        ),
         listing_id=listing_id,
         resolve_seller_principals=lambda: publisher_principals,
         initial_price=0.0,

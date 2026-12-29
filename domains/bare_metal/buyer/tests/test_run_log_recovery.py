@@ -156,7 +156,7 @@ class _Seller:
 
     def _accept(self, body: dict[str, Any]) -> dict[str, Any]:
         proposal = body["proposal"]
-        selection = proposal["settlement_selection"]
+        selection = body["settlement_selection"]
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         agreement = Agreement(
             negotiation_id=_NEGOTIATION_ID,

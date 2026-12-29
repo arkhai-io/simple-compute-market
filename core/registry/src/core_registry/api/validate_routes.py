@@ -15,8 +15,8 @@ from fastapi.responses import JSONResponse
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from pydantic import MISSING
+from market_authenticated_requests import answer
 
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
 from core_registry.generated.models import ListingCandidate, ListingValidation

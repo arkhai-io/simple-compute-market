@@ -2,10 +2,10 @@
 
 The real app and lifespan compose the storefront from configuration, as
 ``test_alkahest_release_conditions`` does, and every request goes through the
-canonical storefront client, as the compute storefronts' are. The process's
+storefront's client. The process's
 source is installed before the application is built, as the composition root
-installs it: an injected source mounts the time-setting route, a wall source
-mounts none. The client and the storefront share this process's source, so a
+installs it: an injected source serves the time-setting route, a wall source
+serves none. The client and the storefront share this process's source, so a
 setting moves both, and a response signed at the instant set verifies.
 """
 
@@ -21,14 +21,14 @@ from contextlib import asynccontextmanager
 import httpx
 import injected_time
 import pytest
+from apicredits_storefront_client import RefusalError
 from injected_time import InjectedTime, WallTime
-from market_identity import Ed25519Signer, TrustedIdentitySet
-from storefront_client import StorefrontClient
-from storefront_client.client import StorefrontClientError
+from market_identity import Ed25519Signer
 
 import apicredits_storefront.server as server
 from apicredits_storefront.utils import config as storefront_config
 from apicredits_storefront.utils.migrations import migrate_storefront_database
+from tests.admission import client_of, send_refused, served
 from tests.integration.test_alkahest_release_conditions import (
     ADMIN_SIGNER,
     SELLER_SIGNER,
@@ -45,7 +45,7 @@ class _Recording(httpx.AsyncBaseTransport):
     """The app's transport, keeping each signed response's ``created`` instant."""
 
     def __init__(self, app) -> None:
-        self._inner = httpx.ASGITransport(app=app)
+        self._inner = served(app)
         self.timestamps: list[int] = []
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -73,12 +73,8 @@ async def _started(*, source, settlement=None):
     transport = _Recording(app)
     with _replaced(settlement=settlement or _settlement()):
         async with app.router.lifespan_context(app):
-            async with StorefrontClient(
-                "http://seller",
-                signer=ADMIN_SIGNER,
-                caller_role="admin",
-                expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-                transport=transport,
+            async with client_of(
+                app, ADMIN_SIGNER, "admin", publisher=SELLER_SIGNER.identity, transport=transport
             ) as admin:
                 yield admin, transport
 
@@ -88,42 +84,40 @@ async def test_an_injected_storefront_is_set_through_its_route_and_reports_it(
 ):
     async with _started(source=InjectedTime(start=T)) as (admin, transport):
         before = await admin.get_system_status()
-        answer = await admin.set_time(T + 900)
+        answer = await admin.set_time({"now": T + 900})
         signed_at = transport.timestamps[-1]
         after = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as backward:
-            await admin.set_time(T)
-        with pytest.raises(StorefrontClientError) as invalid:
-            await admin.set_time(True)  # type: ignore[arg-type]
+        with pytest.raises(RefusalError) as backward:
+            await admin.set_time({"now": T})
+        await send_refused(
+            transport, "POST", "/api/v1/admin/time", signer=ADMIN_SIGNER, role="admin", operation="admin_time",
+            resource=None, audience=SELLER_SIGNER.identity, body={"now": True}, status=422,
+            code="invalid_time",
+        )
         held = await admin.get_system_status()
 
-    assert before.time == {"source": "injected", "now": T}
+    assert before.time.to_dict() == {"source": "injected", "now": T}
     assert (answer.source, answer.now) == ("injected", T + 900)
     assert signed_at == T + 900
-    assert after.time == {"source": "injected", "now": T + 900}
+    assert after.time.to_dict() == {"source": "injected", "now": T + 900}
     assert transport.timestamps[-1] == T + 900
-    assert backward.value.status_code == 409
-    assert invalid.value.status_code == 422
-    assert held.time == {"source": "injected", "now": T + 900}
+    assert backward.value.status == 409
+    assert held.time.to_dict() == {"source": "injected", "now": T + 900}
 
 
 async def test_the_time_route_refuses_a_principal_it_does_not_trust(
     storefront, installed_source
 ):
     async with _started(source=InjectedTime(start=T)) as (admin, transport):
-        async with StorefrontClient(
-            "http://seller",
-            signer=Ed25519Signer(b"\x5e" * 32),
-            caller_role="admin",
-            expected_publishers=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
-            transport=transport,
+        async with client_of(
+            None, Ed25519Signer(b"\x5e" * 32), "admin", publisher=SELLER_SIGNER.identity, transport=transport
         ) as stranger:
-            with pytest.raises(StorefrontClientError) as refused:
-                await stranger.set_time(T + 900)
+            with pytest.raises(RefusalError) as refused:
+                await stranger.set_time({"now": T + 900})
         status = await admin.get_system_status()
 
-    assert refused.value.status_code == 403
-    assert status.time == {"source": "injected", "now": T}
+    assert refused.value.status == 403
+    assert status.time.to_dict() == {"source": "injected", "now": T}
 
 
 async def test_a_wall_time_storefront_serves_no_time_route_and_reports_wall(
@@ -131,11 +125,11 @@ async def test_a_wall_time_storefront_serves_no_time_route_and_reports_wall(
 ):
     async with _started(source=WallTime()) as (admin, _):
         status = await admin.get_system_status()
-        with pytest.raises(StorefrontClientError) as missing:
-            await admin.set_time(T)
+        with pytest.raises(RefusalError) as missing:
+            await admin.set_time({"now": T})
 
-    assert status.time == {"source": "wall"}
-    assert missing.value.status_code == 404
+    assert status.time.to_dict() == {"source": "wall"}
+    assert missing.value.status == 404
 
 
 async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_payments(
@@ -153,7 +147,7 @@ async def test_an_injected_storefront_announces_its_time_and_warns_beside_live_p
             status = await admin.get_system_status()
 
     messages = [(record.levelno, record.getMessage()) for record in caplog.records]
-    assert status.time == {"source": "injected", "now": T}
+    assert status.time.to_dict() == {"source": "injected", "now": T}
     assert any(
         level == logging.INFO and "[Time] source" in text and str(T) in text
         for level, text in messages

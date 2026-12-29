@@ -21,8 +21,8 @@ from fastapi.responses import JSONResponse
 from injected_time import TimeRouteError, TimeRouteService
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from market_authenticated_requests import answer
 
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import mint_api_key, require_admin_api_key
 from core_registry.api.key_issuance_routes import AUTHORITY_HEADER, key_issuance, refusal
 from core_registry.custody import LoopNotFound, RegistryCustody

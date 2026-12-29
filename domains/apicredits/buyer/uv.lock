@@ -138,11 +138,12 @@ wheels = [
 
 [[package]]
 name = "arkhai-apicredits-buyer"
-version = "0.10.2"
+version = "0.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "alkahest-py" },
     { name = "arkhai-apicredits-domain" },
+    { name = "arkhai-apicredits-storefront-client" },
     { name = "arkhai-core" },
     { name = "arkhai-core-buyer" },
     { name = "arkhai-injected-time" },
@@ -154,7 +155,9 @@ dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "eth-account" },
+    { name = "httpx" },
     { name = "rich" },
     { name = "typer" },
 ]
@@ -173,8 +176,9 @@ dev = [
 requires-dist = [
     { name = "alkahest-py", specifier = "==1.1.2" },
     { name = "arkhai-apicredits-domain", specifier = ">=0.11.0" },
+    { name = "arkhai-apicredits-storefront-client", specifier = ">=0.1.0" },
     { name = "arkhai-core", specifier = ">=0.8.0" },
-    { name = "arkhai-core-buyer", specifier = ">=0.9.0" },
+    { name = "arkhai-core-buyer", specifier = ">=0.12.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-alkahest", specifier = ">=0.12.0" },
     { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.1.0" },
@@ -184,7 +188,9 @@ requires-dist = [
     { name = "arkhai-kit-identity", specifier = "==0.10.0" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http", specifier = ">=0.1.0" },
     { name = "eth-account", specifier = ">=0.13.0" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.0.0" },
     { name = "rich", specifier = ">=13.7.0" },
     { name = "typer", specifier = ">=0.12.0" },
@@ -196,21 +202,36 @@ dev = [{ name = "pytest", specifier = ">=8.0.0" }]
 
 [[package]]
 name = "arkhai-apicredits-domain"
-version = "0.11.3"
+version = "0.12.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
-    { name = "arkhai-injected-time" },
     { name = "arkhai-kit-alkahest" },
     { name = "arkhai-kit-arkhai-payments" },
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
-    { name = "httpx" },
+    { name = "arkhai-kit-signed-http" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_apicredits_domain-0.11.3-py3-none-any.whl" },
+    { path = "arkhai_apicredits_domain-0.12.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-apicredits-storefront-client"
+version = "0.1.0"
+source = { registry = "../../../.dist" }
+dependencies = [
+    { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "python-dateutil" },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { path = "arkhai_apicredits_storefront_client-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -226,7 +247,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-buyer"
-version = "0.11.3"
+version = "0.12.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -237,6 +258,7 @@ dependencies = [
     { name = "arkhai-kit-identity" },
     { name = "arkhai-kit-policy" },
     { name = "arkhai-kit-settlement-runtime" },
+    { name = "arkhai-kit-signed-http" },
     { name = "authlib" },
     { name = "httpx" },
     { name = "pydantic" },
@@ -244,7 +266,7 @@ dependencies = [
     { name = "typer" },
 ]
 wheels = [
-    { path = "arkhai_core_buyer-0.11.3-py3-none-any.whl" },
+    { path = "arkhai_core_buyer-0.12.0-py3-none-any.whl" },
 ]
 
 [[package]]

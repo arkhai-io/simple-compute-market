@@ -37,6 +37,14 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             REPO / "domains" / "bare_metal" / "storefront",
             "arkhai_bare_metal_storefront-*.whl",
         ),
+        "storefront_client": (
+            APICREDITS / "storefront-client",
+            "arkhai_apicredits_storefront_client-*.whl",
+        ),
+        "service_client": (
+            APICREDITS / "service-client",
+            "arkhai_apicredits_service_client-*.whl",
+        ),
         "service": (
             APICREDITS / "service",
             "arkhai_apicredits_service-*.whl",

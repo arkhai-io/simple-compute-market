@@ -10,7 +10,6 @@ from typing import Any
 from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from market_core.schemas import settlement_option_schema
-from arkhai_apicredits.settlement import CreditsServiceClient
 from core_storefront.stage_log import stage_event
 from market_alkahest import (
     ALKAHEST_CONFIG_KEY,
@@ -45,7 +44,7 @@ from apicredits_storefront.services.issuance_evidence import (
     ApiCreditsIssuanceEvidenceService,
     IssuanceEvidenceRepository,
 )
-from apicredits_storefront.services.credits_service_client import get_credits_service_client
+from apicredits_storefront.services.credits_service_client import CreditsService
 from apicredits_storefront.services.payment_settlement_service import (
     ApiCreditPaymentSettlementService,
 )
@@ -90,7 +89,7 @@ class ApiCreditsSettlementComposition:
     configuration_registry: SettlementConfigurationRegistry
     # Carries the seller wallet's key, so it is never part of the repr.
     mechanism_resources: Mapping[str, Any] = field(repr=False)
-    credits_client: CreditsServiceClient
+    credits_client: CreditsService
     evidence_service: ApiCreditsIssuanceEvidenceService
     private_results: ApiCreditPrivateResultRepository
     failure_policy: Any
@@ -326,6 +325,7 @@ def record_servicing_event(event: str, fields: dict[str, Any]) -> None:
 
 def build_api_credit_settlement_composition(
     *,
+    credits_client: CreditsService,
     domain: MarketDomainContract,
     sqlite_client: Any,
     alkahest_clients: Mapping[str, Any],
@@ -383,9 +383,6 @@ def build_api_credit_settlement_composition(
                 mechanism_clients[registration.mechanism_id] = client
 
     runtime = SettlementRuntime(repository, mechanism_clients)
-    # The process-wide client carries the storefront's signed authority
-    # configuration; every issuance and rollback goes through it.
-    credits_client = get_credits_service_client()
     evidence_service = ApiCreditsIssuanceEvidenceService(
         IssuanceEvidenceRepository(sqlite_client.db_path),
         signer=marketplace_signer,

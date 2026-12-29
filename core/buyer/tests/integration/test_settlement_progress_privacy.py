@@ -13,6 +13,7 @@ from market_identity import (
     Ed25519Signer, TrustedIdentitySet, sign_market_response, verify_market_request,
 )
 
+from core_buyer.direct_calls import DirectStorefrontCalls
 from core_buyer.orchestration import wait_for_settlement
 from core_buyer.run_log import RunLog, read_run, runs_dir
 
@@ -66,9 +67,10 @@ def signed_seller(answer):
 
 def _wait(url, **kwargs):
     return wait_for_settlement(
-        seller_url=url, escrow_uid="fixture-settlement", principal=BUYER.identity,
-        signer=BUYER,
-        resolve_seller_principals=lambda: TrustedIdentitySet(identities=(SELLER.identity,)),
+        calls=DirectStorefrontCalls(
+            url, signer=BUYER, trusted=lambda: TrustedIdentitySet(identities=(SELLER.identity,)),
+        ),
+        escrow_uid="fixture-settlement",
         **kwargs,
     )
 

@@ -18,10 +18,10 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from apicredits_storefront_client import RefusalError
 from core_storefront import multi_registry_client
 from market_core import RegistryDescriptor
 from market_identity import Ed25519Signer
-from storefront_client.client import StorefrontClientError
 
 from tests.integration.credit_negotiation import PAYEE_ACCOUNT, payment_authority
 from tests.integration.test_alkahest_release_conditions import (  # noqa: F401
@@ -147,7 +147,7 @@ async def test_a_storefront_that_started_before_its_registry_offers_payments_onc
         },
     ):
         async with _started(_payments_settlement()) as (listings, public, admin):
-            with pytest.raises(StorefrontClientError) as refused:
+            with pytest.raises(RefusalError) as refused:
                 await listings.publish_from_quota(_request())
             status = await admin.get_system_status()
 
@@ -157,13 +157,13 @@ async def test_a_storefront_that_started_before_its_registry_offers_payments_onc
             listing = await public.get_listing(created.listing_id)
 
     # Unread, the payments clause composes no option, so the create is refused.
-    assert refused.value.status_code == 400
-    (payments,) = [item for item in status.settlement if item["mechanism"] == _PAYMENTS]
-    assert payments["ready"] is True and payments["blockers"] == []
+    assert refused.value.status == 400
+    (payments,) = [item for item in status.settlement if item.mechanism == _PAYMENTS]
+    assert payments.ready is True and payments.blockers == []
     assert [entry["registry"] for entry in
-            payments["public_details"]["dispute_authorities_unread"]] == urls
+            payments.public_details["dispute_authorities_unread"]] == urls
     assert created.status == "created"
-    (option,) = listing.extra["settlement_options"]
+    (option,) = listing.settlement_options
     assert option["settlement"]["schema"] == _PAYMENTS
     assert option["lifecycle"]["adjudication"]["dispute"]["account"] == (
         payment_authority()["account"]

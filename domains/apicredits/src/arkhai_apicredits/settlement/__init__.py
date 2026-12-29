@@ -3,9 +3,8 @@
 from arkhai_apicredits.settlement.credits_client import (
     CreditIssuanceRequest,
     CreditIssuanceResult,
+    CreditIssuer,
     CreditKeyTarget,
-    CreditsServiceClient,
-    CreditsServiceError,
     credit_issuance_request_digest,
     derive_credit_fulfillment_id,
 )
@@ -36,9 +35,8 @@ __all__ = [
     "ApiCreditsIssuanceEvidenceBodyV1",
     "CreditIssuanceRequest",
     "CreditIssuanceResult",
+    "CreditIssuer",
     "CreditKeyTarget",
-    "CreditsServiceClient",
-    "CreditsServiceError",
     "ExpectedApiCreditsIssuanceEvidenceV1",
     "IssuanceEvidenceError",
     "PortableApiCreditsFulfillmentRefV1",

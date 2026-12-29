@@ -47,14 +47,8 @@ def _identities(section: dict | None) -> list[dict]:
 
 
 def test_the_credits_client_has_an_authority_pinned(settings):
-    """Without this the client silently stays on the shared secret.
-
-    `credits_expected_authorities()` returns None when the key is absent,
-    which leaves signing off. That is the right behaviour for a
-    mid-flip deployment and the wrong one for this file, which configures
-    the compose stack the e2e runs against -- where the service's own
-    signing credential is selected and every route requires a signature.
-    """
+    """Without it the storefront refuses to start, and this file configures the
+    compose stack the end-to-end lanes run against."""
     pinned = _identities(settings.get("credits", {}).get("expected_authorities"))
     assert pinned, (
         "[credits.expected_authorities].identities is unset, so the "

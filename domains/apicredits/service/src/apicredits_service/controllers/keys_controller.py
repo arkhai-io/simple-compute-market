@@ -9,9 +9,9 @@ import logging
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import MISSING
+from market_authenticated_requests import answer
 
 import apicredits_service.container as _container_module
-from apicredits_service.controllers.answers import answer
 from apicredits_service.generated.models import (
     AdjustRequest,
     ConsumeBatchRequest,

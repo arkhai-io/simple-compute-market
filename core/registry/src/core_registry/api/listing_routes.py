@@ -13,14 +13,13 @@ from typing import Any, Optional
 
 from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
-from market_authenticated_requests import Admitted
+from market_authenticated_requests import Admitted, answer
 from market_identity import Identity
 from pydantic import MISSING
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import admitted_request, require_write_access
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.filter_eval import FilterParamError, build_criteria, evaluate_all
 from core_registry.api.filter_spec import FILTER_SPEC_ETAG_PARAM, compute_etag, get_loaded_spec

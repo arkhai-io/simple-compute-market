@@ -14,6 +14,7 @@ from core_buyer.orchestration import (
     wait_for_settlement,
 )
 from core_buyer.orchestrator import BuyConfig, BuyResult, NegotiationResult
+from core_buyer.storefront_calls import failure_text
 from market_arkhai_payments import (
     ARKHAI_PAYMENTS_CONFIG_KEY,
     ARKHAI_PAYMENTS_MECHANISM,
@@ -31,6 +32,7 @@ from arkhai_apicredits.settlement import (
 )
 
 from .disputes import buyer_dispute_authorities
+from .storefront_calls import CreditsStorefrontCalls
 
 
 def configured_payer_account() -> str:
@@ -196,25 +198,24 @@ def settle_api_credit_payment(
         listing=dict(listing),
         on_update=on_event,
     )
+    calls = CreditsStorefrontCalls(
+        seller_url, signer=buyer.signer, trusted=resolve_seller_principals
+    )
     response = submit_settlement_request(
-        seller_url=seller_url,
+        calls=calls,
         escrow_uid=negotiation_id,
         payload={
             "negotiation_id": negotiation_id,
         },
         principal=buyer.principal,
-        signer=buyer.signer,
-        resolve_seller_principals=resolve_seller_principals,
     )
     on_event(
         "settlement_submitted",
         {"settlement_ref": expected_transaction, "body": response},
     )
     final = wait_for_settlement(
-        seller_url=seller_url,
+        calls=calls,
         escrow_uid=negotiation_id,
-        principal=buyer.principal,
-        signer=buyer.signer,
         poll_interval=poll_interval,
         total_timeout=total_timeout,
         on_poll=lambda attempt, body: on_event(
@@ -225,7 +226,6 @@ def settle_api_credit_payment(
                 "body": body,
             },
         ),
-        resolve_seller_principals=resolve_seller_principals,
     )
     return expected_transaction, final
 
@@ -288,7 +288,7 @@ def settle_api_credit_negotiation(
             attempts=negotiation.attempts,
         )
     except Exception as exc:
-        on_event("settlement_failed", {"error": str(exc)})
+        on_event("settlement_failed", {"error": failure_text(exc)})
         return BuyResult(
             status="failed",
             negotiation_id=outcome.negotiation_id,
@@ -296,7 +296,7 @@ def settle_api_credit_negotiation(
             or match.get("seller")
             or match.get("seller_url"),
             agreed_amount=outcome.agreed_amount,
-            reason=str(exc),
+            reason=failure_text(exc),
             rounds=outcome.rounds,
             attempts=negotiation.attempts,
         )

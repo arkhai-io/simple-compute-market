@@ -740,7 +740,8 @@ class AlkahestSellerStage:
         except Exception as exc:
             rollback = await composition.credits_client.rollback_issuance(
                 settlement_ref=evidence.settlement_ref,
-                issuance={"key_id": issuance.key_id, "quantity": issuance.quantity},
+                key_id=issuance.key_id,
+                quantity=issuance.quantity,
                 key_mode=issuance.key_mode,
             )
             stage_event("settlement", "failed_after_issuance", settlement_ref=evidence.settlement_ref,

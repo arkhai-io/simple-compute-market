@@ -19,7 +19,7 @@ from typing import Optional
 import injected_time
 from fastapi import Body, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
-from market_authenticated_requests import Admitted
+from market_authenticated_requests import Admitted, answer
 from market_identity import Identity, RotationRequest, canonical_rotation_bytes, verify_rotation
 from pydantic import ValidationError
 from sqlalchemy import desc, text
@@ -27,7 +27,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core_registry.api.admission import admitted_request, require_write_access
-from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.utils import (
     find_identity_binding,

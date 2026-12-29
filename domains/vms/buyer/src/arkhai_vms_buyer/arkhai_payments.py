@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from core_buyer import BuyResult
+from core_buyer.direct_calls import DirectStorefrontCalls
 from core_buyer.orchestration import make_publisher_trust_resolver, wait_for_settlement
 from market_arkhai_payments import ArkhaiPaymentsConfig, PaymentApproval
 from market_arkhai_payments.models import AccountId
@@ -135,11 +136,10 @@ def settle_payment(
     submitted = {"status": "committed", "negotiation_id": negotiation_id, "settlement_ref": transaction}
     on_event("settlement_submitted", {"escrow_uid": negotiation_id, "body": submitted})
     return wait_for_settlement(
-        seller_url=seller_url,
+        calls=DirectStorefrontCalls(
+            seller_url, signer=signer, trusted=resolve_seller_principals
+        ),
         escrow_uid=negotiation_id,
-        principal=principal,
-        signer=signer,
-        resolve_seller_principals=resolve_seller_principals,
         total_timeout=max(0, deadline - clock.monotonic()),
         poll_interval=interval,
         on_poll=lambda attempt, body: on_event(

@@ -2,34 +2,33 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
-from functools import cache, partial
-from importlib import resources
+from functools import partial
 from typing import Any
 
 import httpx
 from market_core import RegistryDescriptor
 from market_identity import EnvelopeCapture, Signer, TrustedIdentitySet
-from market_signed_http import NetworkTransport, SigningTransport, require_path_segments
+from market_signed_http import (
+    DEFAULT_TIMEOUT_SECONDS,
+    CheckedRequests,
+    ClosingClient,
+    NetworkTransport,
+    SigningTransport,
+    packaged_specification,
+)
 
 from registry_client.certificates import CertificateSource, ExplainedAdmission, carried_from
 from registry_client.generated import ApiClient, Configuration, DefaultApi
 from registry_client.generated.sync_helper import run_sync
 
-DEFAULT_TIMEOUT_SECONDS = 30.0
-
 _PUBLISHER = ("publisher_scheme", "publisher_identifier")
 
 
-@cache
 def specification() -> Mapping[str, Any]:
     """The API specification this client was generated from, read only."""
 
-    document: dict[str, Any] = json.loads(
-        resources.files("registry_client.generated").joinpath("openapi.json").read_text("utf-8")
-    )
-    return document
+    return packaged_specification("registry_client.generated")
 
 
 class _Keys(Configuration):
@@ -51,34 +50,21 @@ class _Keys(Configuration):
         return settings
 
 
-class _Requests(ApiClient):
-    """Builds each request, refusing one no registry could receive as it was meant, and
-    sends it under ``timeout`` where the call gives none of its own."""
-
-    def __init__(self, configuration: Configuration, *, timeout: float) -> None:
-        super().__init__(configuration)
-        self._timeout = timeout
+class _Requests(CheckedRequests, ApiClient):
+    """Refuses, too, a publisher named by half of its principal."""
 
     def param_serialize(self, *args: Any, **request: Any) -> Any:
-        require_path_segments(request.get("path_params") or {})
         named = {name for name, _ in request.get("query_params") or ()}
         if len(named.intersection(_PUBLISHER)) == 1:
             raise ValueError(f"a publisher is named by both {' and '.join(_PUBLISHER)}")
         return super().param_serialize(*args, **request)
 
-    async def call_api(self, *args: Any, **request: Any) -> Any:
-        if request.get("_request_timeout") is None:
-            request["_request_timeout"] = self._timeout
-        return await super().call_api(*args, **request)
 
-
-class RegistryClient(DefaultApi):
+class RegistryClient(ClosingClient, DefaultApi):
     """The registry's client: a method for each of its operations, and a ``_sync`` form of
-    each for a caller that is not asynchronous.
+    each for a caller that is not asynchronous."""
 
-    ``async with``, or ``with`` for a caller of the ``_sync`` forms, closes its
-    connections. A ``_sync`` form blocks its caller's event loop, if it has one.
-    """
+    _run_sync = staticmethod(run_sync)
 
     async def read_descriptor(self) -> RegistryDescriptor:
         """The registry's descriptor, held to every rule of the market's own class."""
@@ -90,21 +76,6 @@ class RegistryClient(DefaultApi):
         """:meth:`read_descriptor` for a caller that is not asynchronous."""
 
         return run_sync(self.read_descriptor())
-
-    async def close(self) -> None:
-        await self.api_client.close()
-
-    async def __aenter__(self) -> RegistryClient:
-        return self
-
-    async def __aexit__(self, *_: object) -> None:
-        await self.close()
-
-    def __enter__(self) -> RegistryClient:
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        run_sync(self.close())
 
 
 def signed_client(
@@ -158,7 +129,8 @@ def connected(
     specification and the registry's address."""
 
     address = base_url.rstrip("/")
-    requests = _Requests(_Keys(address, api_key=api_key, admin_key=admin_key), timeout=timeout)
+    requests = _Requests(_Keys(address, api_key=api_key, admin_key=admin_key))
+    requests.timeout = timeout
     requests.rest_client.pool_manager = httpx.AsyncClient(
         transport=ExplainedAdmission(signing(document=specification(), base_url=address))
     )

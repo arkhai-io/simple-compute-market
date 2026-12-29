@@ -25,6 +25,7 @@ from core_buyer.deal_helpers import load_negotiation_resume_point, settlement_ac
 from core_buyer.orchestration import make_publisher_trust_resolver
 from core_buyer.orchestrator import BuyConfig, fetch_listing_dict
 from core_buyer.policy_surface import configured_buyer_policy
+from core_buyer.storefront_calls import STOREFRONT_FAILURES, failure_text
 from market_identity import TrustedIdentitySet
 from market_core.schemas import SettlementSelection
 from core_buyer.run_log import RunLog
@@ -37,6 +38,7 @@ from arkhai_apicredits.negotiation import (
 
 from .cli_helpers import resolve_prices_from_matches
 from .settlement_composition import BUYER_STAGES, resolve_buyer_settlement_policy
+from .storefront_calls import credits_storefront_calls
 from .common import (
     APICREDITS_SCHEMA_ID,
     make_run_publisher_principals_refresh,
@@ -560,7 +562,7 @@ def register(credits_app: typer.Typer) -> None:
             outcome = negotiate_with_seller(
                 seller_url=seller_url,
                 principal=principal,
-                signer=signer,
+                storefront_calls=credits_storefront_calls(signer),
                 listing_id=listing_id,
                 initial_price=(initial_price or 0) * resume_units,
                 max_price=max_price * resume_units,
@@ -575,9 +577,10 @@ def register(credits_app: typer.Typer) -> None:
                 policy_params=negotiation_policy_params,
                 resolve_seller_principals=resolve_seller_principals,
             )
-        except RuntimeError as exc:
-            run_log.end("error", error=str(exc))
-            typer.secho(f"Negotiation failed: {exc}", err=True, fg=typer.colors.RED)
+        except STOREFRONT_FAILURES as exc:
+            error = failure_text(exc)
+            run_log.end("error", error=error)
+            typer.secho(f"Negotiation failed: {error}", err=True, fg=typer.colors.RED)
             raise typer.Exit(3)
 
         run_log.end(

@@ -10,7 +10,6 @@ import pytest
 from injected_time import InjectedTime
 
 from core_buyer.negotiation_client import AuthenticatedHTTPError, _authenticated_json
-from core_buyer.orchestration import submit_settlement_request
 from market_identity import (
     Ed25519Signer,
     RequestBinding,
@@ -412,37 +411,6 @@ def test_untrusted_http_errors_are_rejected(
             origin=_NOW,
             expected_response_principals=_trust(seller),
         )
-
-
-def test_settlement_retry_reuses_the_exact_authenticated_request(monkeypatch) -> None:
-    buyer = Ed25519Signer(b"\x09" * 32)
-    seller = Ed25519Signer(b"\x0a" * 32)
-    calls: list[dict] = []
-
-    def signed_json(*args, **kwargs):
-        calls.append({**kwargs, "body": args[1]})
-        if len(calls) < 3:
-            raise RuntimeError("POST -> HTTP 400: Failed to read escrow")
-        return {"status": "provisioning"}
-
-    monkeypatch.setattr("core_buyer.orchestration._signed_json", signed_json)
-    result = submit_settlement_request(
-        seller_url="http://seller",
-        escrow_uid="escrow-1",
-        payload={"negotiation_id": "neg-1", "mechanism_input": {"value": "opaque"}},
-        principal=buyer.identity,
-        signer=buyer,
-        max_attempts=3,
-        retryable=lambda _exc: True,
-        sleep=lambda _seconds: None,
-        resolve_seller_principals=lambda: _trust(seller),
-    )
-
-    assert result == {"status": "provisioning"}
-    assert len({call["request_id"] for call in calls}) == 1
-    assert len({call["origin"] for call in calls}) == 1
-    assert all(call["principal"] == buyer.identity for call in calls)
-    assert all(call["body"]["mechanism_input"] == {"value": "opaque"} for call in calls)
 
 
 def test_a_refused_response_names_its_status_without_quoting_it(monkeypatch) -> None:

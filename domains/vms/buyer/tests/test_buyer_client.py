@@ -405,7 +405,7 @@ def test_round_0_example_selection_is_pinned_and_returned(mock_urlopen):
         validate_acceptance=None,  # This synthetic option exercises core's selection pin, not an escrow codec.
     )
 
-    assert seen_body["proposal"]["settlement_selection"] == selection.model_dump()
+    assert seen_body["settlement_selection"] == selection.model_dump()
     assert outcome.settlement_selection == selection
     assert outcome.settlement_plan is not None
     assert outcome.settlement_plan.obligations[0].mechanism == "alkahest.v1"

@@ -254,6 +254,7 @@ def _agreement(mechanism: str) -> Agreement:
 def _escrow_settle_hook(*, build, check, create):
     return make_escrow_settle_hook(
         config=_config(),
+        storefront_calls=lambda _url, _trusted: pytest.fail("the seller must not be contacted"),
         unit_count=1.0,
         duration_seconds=3600,
         build_escrow_terms=build,
