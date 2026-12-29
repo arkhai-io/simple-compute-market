@@ -135,12 +135,27 @@ A service MUST build its routes from its specification when it starts, giving ea
 
 ### Requirement: A service's classes agree with its specification
 
-The classes a handler takes and returns MUST be generated from the service's specification, or be hand-written classes the service's class mapping names for a schema. For each mapped class, a test MUST show that the class and the schema admit the same instances and refuse the same ones, and that what the class serializes satisfies the schema.
+The classes a handler takes and returns MUST be generated from the service's specification, or be hand-written classes the service's class mapping names for a schema. For each mapped class, a test MUST show that the class and the schema admit the same instances and refuse the same ones, and that what the class serializes satisfies the schema. A generated class MUST keep its schema's closed and null rules, as [openapi-build](../openapi-build/spec.md) requires, and a handler MUST treat a member the caller left out as left out, and never as a value sent.
 
 #### Scenario: A mapped class gains a required field
 
 - **WHEN** a hand-written class mapped to a schema is given a required field the schema does not name
 - **THEN** the service's tests fail, naming the class and the field
+
+#### Scenario: A caller leaves out an optional member
+
+- **WHEN** a request to update a listing holds a new `oracle_address` and no `status`, which its schema lets a caller leave out
+- **THEN** the listing's oracle address changes and its status does not
+
+#### Scenario: A caller sends null for a member that may not be null
+
+- **WHEN** the same request holds `"status": null`, and the schema does not admit null
+- **THEN** the service refuses the request, naming `status`, and the listing is unchanged
+
+#### Scenario: A caller sends a field a closed schema does not name
+
+- **WHEN** a request's body holds a field its closed schema does not name
+- **THEN** the service refuses the request, naming the field
 
 ### Requirement: A specification's version says when it breaks
 
@@ -229,7 +244,7 @@ Every generated Python client MUST raise the same error type for a refusal, carr
 
 ### Requirement: Generated code is built, never committed, and reused by digest
 
-Generated classes and clients MUST NOT be committed. Each generated folder MUST carry the digest of everything that determines it — the specification, the generator's pinned version and settings, the class mapping and the generation script — and the digest of its own files. The build, environment setup and validation MUST compare them before anything uses the code: they reuse a folder whose digests match, and otherwise replace it from a cache under the same digest or by generating it. The wheel MUST carry the generated files.
+Generated classes and clients MUST NOT be committed. Each generated folder MUST carry the digest of everything that determines it — the specification, the generator's pinned version and settings, the class mapping and the build tool's own files that generate — and the digest of its own files. The build, environment setup and validation MUST compare them before anything uses the code: they reuse a folder whose digests match, and otherwise replace it from a cache under the same digest or by generating it. The wheel MUST carry the generated files.
 
 #### Scenario: Nothing changed
 
@@ -248,12 +263,17 @@ Generated classes and clients MUST NOT be committed. Each generated folder MUST 
 
 ### Requirement: No service image holds a code generator
 
-A service MUST run from the wheels the build produced, which hold its specification and its generated classes. Its image MUST NOT hold a code generator or a runtime only a generator needs, and a service MUST NOT generate code.
+A service MUST run from the wheels the build produced, which hold its specification and its generated classes. Its image MUST NOT hold a code generator or a runtime only a generator needs, and a service MUST NOT generate code. No service, client package or kit may depend on the [build tool](../openapi-build/spec.md), its tests included: each uses the files the tool writes.
 
 #### Scenario: An image is built
 
 - **WHEN** a service's image is built from the wheels
 - **THEN** it holds neither the generators nor a Java runtime, and the service starts without either
+
+#### Scenario: A service's tests declare the build tool
+
+- **WHEN** a service's, a client package's or a kit's project declares `arkhai-openapi-build` in any dependency group, or a module of it imports `openapi_build`
+- **THEN** a repository check fails, naming the project
 
 ### Requirement: Every specification yields a TypeScript client that compiles
 

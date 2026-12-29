@@ -19,7 +19,9 @@ verifying answers, proof against running services, and a package to install.
 - **Tests against running services**: a TypeScript client reads the registry, and opens and
   settles a deal at a storefront.
 - **Packages**, one for each client worth shipping and one for the transport, built from the
-  same wheels' specifications.
+  same wheels' specifications. The build tool `establish-shared-sdk-contract` makes writes the
+  clients, as a new output table in its settings; today it generates a TypeScript client only
+  to compile it.
 
 Four things found while the generator was tried are this change's to solve:
 

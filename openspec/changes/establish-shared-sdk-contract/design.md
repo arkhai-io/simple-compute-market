@@ -32,11 +32,17 @@ Two things vary with a service's configuration. Thirty-three operations are serv
 configurations alone (D22), and the API-credit service without an identity checks a shared
 key, or admits anyone where none is set (D23).
 
-Round 1 built an earlier design for the registry's four discovery reads: a contract
-bundle under `sdk/`, generated test bindings and a coverage inventory. Its triage widened
-the change, and the owner settled D8 to D24. They replace D1 to D7 whole, which the
-reviews and the ledger still cite by number and Git history holds. What round 1 built and
-this design does not use is deleted (D18).
+An earlier design, D1 to D7, covered the registry's four discovery reads: a contract bundle
+under `sdk/`, generated test bindings and a coverage inventory. The triage of what it built
+widened the change, and D8 to D24 replace it whole. The reviews and the ledger still cite
+D1 to D7 by number, and Git history holds them. What was built of it and this design does not
+use is deleted.
+
+The registry has since been converted under D8 to D24, as round 1 (D18). The triage of its
+review returned the change to design for two things, which D25 to D32 settle: the build's
+half, some 1,400 lines under `scripts/` that name little of this marketplace, becomes a tool
+other repositories can use; and generated classes keep two rules of a schema that the
+generator loses.
 
 ## Decisions
 
@@ -54,7 +60,9 @@ ListingRecord = "market_core.publications.ListingRecord"
 ```
 
 The mapping is the list of what is still written by hand. A service converts with many
-rows, and a row goes when its class has no behaviour a schema cannot state.
+rows, and a row goes when its class has no behaviour a schema cannot state. A generated
+class refuses an unknown field where its schema is closed, and tells a member left out from
+one that is null (D27).
 
 Rejected: generating every class at once, since some carry validation shared with code
 that reads no HTTP; and keeping every class by hand, which leaves the specification a
@@ -111,9 +119,9 @@ were not written.
 
 Rejected:
 
-- **Generating the controllers with the stock server templates.** In round 1 the generated
-  application could not be imported with two of the registry's patterns, gave handlers no
-  request, and lost unknown fields.
+- **Generating the controllers with the stock server templates.** Under the earlier design the
+  generated application could not be imported with two of the registry's patterns, gave
+  handlers no request, and lost unknown fields.
 - **Generating a route file at build time.** It keeps routing off the specification at
   runtime, but needs a generator of our own, and the image would hold the same facts
   twice.
@@ -198,8 +206,8 @@ Each operation states its own admission:
 - **The audience is not declared.** A core has one signer, so a service's audience is
   always its own principals.
 - **`operationId` is the public method name**, in snake case, taking the names today's
-  clients use. This revises round 1's triage, which put a method name in the extension
-  beside an `operationId` FastAPI had made from a handler's name.
+  clients use. The triage of the earlier design had put a method name in the
+  extension beside an `operationId` FastAPI had made from a handler's name.
 - **One method and path is one operation.** The single pool-override read shares
   `GET /api/v1/admin/pool-overrides` with the list today, told apart by its query. It
   becomes `GET /api/v1/admin/pool-overrides/entry?site_id=…&pool_id=…&offering_mode=…`.
@@ -274,8 +282,8 @@ Generated folders are ignored by Git. Each holds a stamp, packaged with it:
 ```
 
 - **`inputs`** covers the specification, the pinned generator's version, its settings, the
-  class mapping and the generation script. It is computed from those files, never written
-  by hand.
+  class mapping and the build tool's own files that generate (D25). It is computed from those
+  files, never written by hand.
 - When `inputs` matches, nothing runs. Otherwise the folder is filled from a per-user
   cache keyed by that digest, or generated.
 - **`output`** covers the generated files, so a hand edit is detected and replaced.
@@ -307,7 +315,8 @@ For each service:
    in every configuration that changes them. Run the service's tests with the answer check
    (D16). Both come before any route
    changes; afterwards the comparison would be circular.
-3. Switch every route in one commit.
+3. Switch every route in one commit. The service then requires pydantic 2.14, and each handler
+   that reads a member a caller may leave out is checked (D27).
 4. Generate its client, move its callers, and delete what it replaces.
 
 There is no runtime switch. Rolling back is deploying the previous version, which is safe
@@ -337,7 +346,8 @@ which doubles what every test must cover.
   keeps the removal of the API-credit service's shared-key mode and the Python middleware's,
   and with them deletes D9's exception (D23).
 - **`generate-typescript-clients` follows this change.** It owns the TypeScript signing
-  transport, its tests against running services, and shipping the packages. Here, CI
+  transport, its tests against running services, and shipping the packages. The clients it
+  ships are one more output table of the build tool's settings (D25). Here, CI
   generates and compiles a TypeScript client from every specification, so a specification
   that language cannot use is refused as it is written.
 
@@ -360,13 +370,12 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
   name; admitting more callers is a break as admitting fewer
   is. `marketplace-v0.5.0`, the newest release tag, holds no specification, so there is
   none to compare with until the next release.
-- **The comparison's tool is chosen in the first round.** An existing OpenAPI comparison
-  tool is tried first. Code is written here for the two extensions, which no tool knows, and
-  for what the tool chosen is silent on or judges otherwise than this repository does. Where
-  the tool judges a value whole in a body and only in part where a specification states it, as
-  it does a parameter's list and an answer's header, the two documents are restated for the
-  tool rather than the comparison written here. If none handles OpenAPI 3.1, the finding
-  returns to the owner before a comparison of our own is written.
+- **oasdiff compares, and little is written here.** The build tool (D25) runs it and judges
+  the rest of what is plain OpenAPI, where oasdiff is silent or judges otherwise than this
+  repository does. Where oasdiff judges a value whole in a body and only in part where a
+  specification states it, as it does a parameter's list and an answer's header, the two
+  documents are restated for it rather than the comparison written again. This repository's
+  rules module compares the two extensions, which no such tool knows.
 - **Answers.** One check holds a whole answer to its specification: a declared status, each
   required header, and the body. It sits in the test connection, beneath the generated
   client and beneath a raw request alike, and the end-to-end scenarios use it. A request
@@ -381,7 +390,7 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
   path and a cases file of its own beside the earlier one. The separate document and the
   list are in no release, and no consumer outside the repository is known.
 
-Rejected: captured release answers, which round 1 kept and its triage deleted; and a
+Rejected: captured release answers, which the earlier design kept and its triage deleted; and a
 second key-issuance document, or a list of its versions, held equal by a test.
 
 ### D17 — Rules and examples live in the specification
@@ -402,38 +411,36 @@ request ID; the key; the operation's own inputs.
 
 Rejected: a README beside each specification, which repeats it and can disagree with it.
 
-### D18 — Implementation cadence: two rounds
+### D18 — Implementation cadence: three rounds
 
-**Round 1 proves the shared parts on one service, the registry**: the extensions and their
-reader, generation with its stamp and cache, the signing kit, the answer check, the
-compatibility comparison and the TypeScript compile; then the registry's specification,
-its switch, its client and its callers. It deletes round 1 of the earlier design: `sdk/`,
-its script in `scripts/`, `sdk_contract.py`, the hand-written templates, the coverage
-inventory and the committed test bindings. The route reader in that inventory's script,
-`sdk_coverage.py`, is kept and extended for D14's comparison.
+**Round 1 proved the shared parts on one service, the registry**, and is built and reviewed:
+the extensions and their reader, generation with its stamp and cache, the signing kit, the
+answer check, the compatibility comparison and the TypeScript compile; then the registry's
+specification, its switch, its client and its callers. It deleted what the earlier design
+had built, but for the route reader in its coverage script, which D14's comparison uses.
 
 The registry is the service because it has nearly every kind of access: signed, public,
 administrator, read and write keys, and account certificates. It also has operations under
-two conditions (D22), RFQs and injected time. A gap in the extensions is met there. The
-single route match (D9) and the gateway's prefix (D24) are shared parts, so this round has
-them too.
+two conditions (D22), RFQs and injected time.
 
-**Round 2 converts the other five services together**, in an order that lets each stand on
+**Round 2 is the build tool, in one session** (D25 to D32), in the two steps D28 gives: the
+code moves into `tools/openapi-build` with the registry's generated output unchanged; then the
+generator keeps the closed and null rules, and the registry moves to pydantic 2.14 and loses
+eight hand-written classes.
+
+**Round 3 converts the other five services**, in an order that lets each stand on
 what is done: the API-credit service, with its mode without an identity (D23), and
 storefront, with the credits buyer and the shared buyer loop's calls; provisioning, its
 client and the storefront code that calls it; the VM storefront and its buyer; the
 bare-metal storefront, its buyer and provisioning's calls to storefronts. It ends by
-deleting the old shared clients and `core_buyer`'s transport.
-
-The sessions, in terms of the work: three in round 1, the shared parts, the registry's
-service and the registry's client with its callers; in round 2, one or two for each service
-with its client and callers, and one for the retirements. A service finishes, with its
-suites passing, before the next begins, so round 2 can be stopped between services. Each
+deleting the old shared clients and `core_buyer`'s transport. It takes one or two sessions for
+each service with its client and callers, and one for the retirements. A service finishes, with
+its suites passing, before the next begins, so the round can be stopped between services. Each
 check runs in CI from the session that adds it.
 
-Rejected: one round, which would build five services on shared parts nobody had reviewed;
-and a round for each service or pair, whose reviews cost more than they would catch once
-the pattern is proven.
+Rejected: one round for the shared parts and every service, which would build five services on
+parts nobody had reviewed; the tool reviewed with those services (D28); and a round for each
+service or pair, whose reviews cost more than they would catch once the pattern is proven.
 
 ### D19 — Shared code states the calls it needs, and each application supplies them
 
@@ -474,6 +481,10 @@ setting is revisited if the four operations come to differ between the storefron
 |---|---|
 | A specification, its class mapping and its `examples.json` | Its service's Python package |
 | Reading a specification, building routes and the route table | `kit/authenticated-requests` |
+| Checking, generating, comparing and compiling from a specification (D25) | `tools/openapi-build`, run by the build alone |
+| Which services it builds, and with which outputs | `openapi-build.toml`, at the repository's root |
+| This repository's own rules of a specification, and its comparison of the extensions (D25) | `kit/authenticated-requests`, as the module the settings name |
+| The helper holding a mapped class to its schema (D8, D26) | `kit/authenticated-requests`, shipped as test fixtures |
 | Deriving a signed resource from its template (D11), and its examples | `kit/identity`, which `kit/authenticated-requests` and `kit/signed-http` both use |
 | Signing for Python clients, `signed_client`'s transport and the refusal error | A new kit, `kit/signed-http` |
 | The answer check (D16) | `kit/signed-http`, shipped as test fixtures: it wraps an `httpx` transport, and the services' suites, the clients' and the end-to-end harness all use it |
@@ -503,13 +514,15 @@ The signing kit:
 
 ### D21 — The guidance is rewritten around specifications and generated code
 
-The owner settled four principles, each with the layer that holds it:
+The owner settled six principles, each with the layer that holds it:
 
 | Principle | Layer |
 |---|---|
 | A service's API specification is its only API contract: everything else about the API is generated from it or tested against it | engineering |
 | Generated code comes from the build, is never committed, and is reused until one of its inputs changes | engineering |
 | A code generator runs in the build and never ships in an image | engineering |
+| A service uses what a generator writes and depends on no generator or build tool, its tests included | engineering |
+| A build may assume its machine has Python | repository |
 | Each service owns its whole specification: copies of a shared route may differ, and the end-to-end tests prove the services work together | repository |
 
 The first changes how the guidance structures contracts and model classes, so it is a
@@ -521,8 +534,9 @@ rewrite and no added sentence:
   from it, and a service's own code is its handlers and the route services beneath them.
   The diagram beside it is redrawn.
 - `generated-code.md`, in `docs/guidance/engineering/`, is new, under a new `generated-code`
-  tag: what is generated and what is written, inputs and digests, reuse, hand edits, and where a
-  generator runs.
+  tag: what is generated and what is written, inputs and digests, reuse, hand edits, where a
+  generator runs, and that no service depends on one.
+- `docs/guidance/repository/python-version.md` says the build may assume Python.
 - `docs/guidance/engineering/packaging-hatchling.md` admits the one `artifacts` entry (D13).
 - `docs/guidance/repository/production-code.md`, `package-layers.md` and
   `package-versions.md` follow: where each piece lives here, what a client package may
@@ -674,68 +688,274 @@ either.
 
 Rejected: answering the packaged document unchanged.
 
+### D25 — One settings file at a repository's root tells the tool what to build
+
+The build's half of this design — checking a specification, generating classes and clients,
+comparing versions and compiling the TypeScript client — is a standalone component,
+`tools/openapi-build`, which names nothing of this marketplace. A repository supplies its
+particulars in `openapi-build.toml`. This repository's, in round 2:
+
+```toml
+[compare]
+branch = "dev"
+release-tags = "marketplace-v{version}"
+
+[rules]
+module = "market_authenticated_requests.specification_rules"
+
+[[services]]
+name = "registry"
+specification = "core/registry/src/core_registry/openapi.json"
+
+[services.python-classes]
+folder  = "core/registry/src/core_registry/generated"
+mapping = "core/registry/src/core_registry/api-classes.toml"
+
+[services.python-client]
+folder = "core/registry-client/src/registry_client/generated"
+
+[[test-clients]]
+name = "shelf"
+specification = "kit/authenticated-requests/src/market_authenticated_requests/fixtures/openapi.json"
+
+[test-clients.python-client]
+folder = "kit/signed-http/tests/shelf_client/generated"
+```
+
+A repository whose one service is written in TypeScript states less:
+
+```toml
+[compare]
+branch = "main"
+release-tags = "v{version}"
+
+[[services]]
+name = "orders"
+specification = "services/orders/openapi.json"
+```
+
+- **A service names its specification, then its outputs by language.** Each output is a table,
+  and another kind of output is another table. An older tool refuses one it does not know, as
+  it does any unknown key, naming it.
+- **`[[test-clients]]` are generated and nothing else.** A fixture's specification is neither
+  checked nor compared.
+- **A consumer's own rules are a module it names.** It has two functions: `problems(document)`,
+  what is wrong with one specification, and `differences(old, new)`, what differs
+  incompatibly between two. Each gives a list of sentences, which the tool reports beside its
+  own. The module is optional, and generation never loads it.
+- **A generated package's import path is read from the tree**: from the output folder up
+  through each parent that is a Python package. No folder name, such as `src`, is assumed.
+- **The landing branch is looked for locally and on every remote the checkout has**, and the
+  newest common commit is the one compared with.
+- **One reader of the file serves everyone.** This repository's checks that skip generated
+  folders read it through the tool's, which needs the standard library alone.
+
+What each side judges:
+
+| The tool | This repository's rules module |
+|---|---|
+| OpenAPI validity, method names and their collisions | The two extensions (D11, D22), through the services' own reader |
+| A mapping that names no schema | A specification that states `servers` (D24) |
+| Breaking changes of paths, methods, keys, parameters and bodies | Changes of profile, access, signed name, roles, resource, retry and condition |
+
+The module sits in `kit/authenticated-requests`, beside the reader it uses. The kit imports
+nothing of the tool.
+
+Rejected: a list of services in the tool, which would couple it to one repository; command-line
+arguments for each service, which every caller would repeat; and a Python configuration object,
+which would make each consumer write a program.
+
+### D26 — A service uses what the tool writes, and depends on the tool nowhere
+
+No service, client package or kit imports the tool or installs it, in its tests either. What
+they share with it is files: the specification it reads and the folders it writes. A service
+may be written in another language, and its container is assumed to hold nothing of the build.
+A repository check refuses a project of any of them that declares or imports the tool.
+
+So the helper that holds a hand-written class to its schema (D8) stays in
+`kit/authenticated-requests`, and the answer check in `kit/signed-http` (D20): both are for
+services and clients written in Python.
+
+Rejected:
+
+- **Moving that helper into the tool**, which every Python service's tests would then install.
+- **Writing the agreement cases as data for each service to replay in its own language.** A
+  trial did it from the schema alone. It found every class of the kit's deliberately wrong
+  ones, and missed two length limits a class had and its schema did not state, which the
+  helper finds. It is an open question, below, until an adopting repository shows what would
+  be useful.
+
+### D27 — A generated class keeps its schema's closed and null rules, and reads an omitted member as `MISSING`
+
+The generator loses two rules a schema states: a closed one's refusal of an unknown field, and
+the difference between a member left out and one that is null. The tool restores both:
+
+- it marks each open schema open on its own copy of the specification, in place of
+  `--extra-fields allow`, so a schema stating `additionalProperties: false` stays closed;
+- it runs the generator with `--use-missing-sentinel`, written for pydantic 2.14, where
+  the sentinel is stable.
+
+For a member that may be left out and may not be null:
+
+| Body | Without the sentinel | With it |
+|---|---|---|
+| `{}` | `None`, written back as `null` | `MISSING`, written back as nothing |
+| `{"status": null}` | admitted | refused |
+
+```python
+if body.status is not MISSING:
+    listing.status = body.status
+```
+
+- **All six services require pydantic 2.14 or later.** Copies of the four that lock an earlier
+  one relocked to 2.14.4 without conflict. The generated clients do not use the sentinel, so a
+  buyer needs nothing new.
+- **`MISSING` is true in a condition, and has no length.** Each handler reading a member that may
+  be left out is checked as its service converts, with a test that leaves the member out. In
+  the registry two needed an edit.
+- **Eight of the registry's twelve hand-written classes go**: `ListingCandidate`,
+  `ListingUpdate`, `RfqDeadlineMove`, `RfqClose`, `RfqAction`, `RfqRetentionShown`,
+  `RfqResponseDisclosed` and `RfqSelectionDisclosed`. In a trial each generated class agreed
+  with its schema. With the eight deleted, the registry's SQLite integration tests gave the same
+  result as before.
+- The tool always writes this form. A setting to turn it off waits for a consumer that needs it.
+
+Rejected:
+
+- **Marking open schemas alone**, with no change of pydantic. It restores the first rule, and six
+  of the eight classes agree. `--strict-nullable` does not restore the second: a request with
+  a member that may be left out and not null would need a hand-written class in every service,
+  and one forgotten would admit a null with nothing reporting it.
+- **A check that lists such schemas with no hand-written class**, which keeps all eight and
+  adds more with each service.
+- **The sentinel in requests alone.** Requests and answers share nested schemas, so the tool
+  would write two sets of classes.
+- **pydantic 2.12**, where the sentinel is experimental and imported from another place.
+
+This is revisited if a Python service in an adopting repository cannot move to pydantic 2.14.
+
+### D28 — The tool has a round and a review of its own, before the other five services
+
+The tool, this repository's move onto it and the registry's update are built and reviewed
+before any of the five services starts (D18). Its settings, its commands and the classes it
+writes are new, and what is wrong with them is found while one service uses them.
+
+It is built in two steps. The first moves the code and changes no output: the registry's
+generated classes and client are byte for byte what they were, stamps aside. The second is
+D27's, so any difference in the output after it is D27's.
+
+Rejected: the tool as the first section of the last round, reviewed beside 276 operations and
+three buyers; and the tool as a change of its own. The code it is made from exists on this
+branch alone, and that change would have to land while this one waited.
+
+### D29 — The tool is `openapi-build`, one command with five subcommands
+
+Its distribution is `arkhai-openapi-build` and its import `openapi_build`.
+
+| Command | Does |
+|---|---|
+| `openapi-build check` | Refuses a specification that is invalid, or that no client can be made from |
+| `openapi-build generate [--within <folder>]` | Makes the generated folders current |
+| `openapi-build compare [--base <branch>]` | Refuses an incompatible difference without the version it takes |
+| `openapi-build compile-typescript` | Refuses a specification whose TypeScript client does not compile |
+| `openapi-build install` | Fetches and verifies the generator and its Java runtime |
+
+Each reads `openapi-build.toml` in the working directory, or the file `--settings` names. They
+are an interface other repositories run
+([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#a-repository-offers-its-consumers-commands-not-internals)):
+on success one line beginning `OK:` on standard output, and everything else on standard error.
+
+An `operationId` is in snake case, and the tool refuses any other: its check that two
+operations do not give a client one method rests on that. The README states it, and it is an
+open question for an adopter used to another case.
+
+Rejected: a program for each check, as `scripts/` has now, which gives a consumer five
+interfaces to follow.
+
+### D30 — The tool pins the programs it runs, and its version moves with them
+
+The component ships, as package data, the pins of OpenAPI Generator, its Java runtime,
+oasdiff and TypeScript, each by digest, and the locked project of
+`datamodel-code-generator`. It ships the settings it gives them too. Moving a pin is a new
+version of the tool. Node, and `uv` for Python classes, are the machine's.
+
+Rejected: pins in each consumer's settings. The settings passed and the restatements made for
+each program hold for the version they were tried with, and most combinations would be
+untried.
+
+### D31 — It runs here from this checkout's source, and elsewhere from a vendored wheel
+
+- **`generate` and `install` need Python's standard library alone** and run from source under
+  plain `python3`, as `drawio-svg` does, so nothing is built before the wheels that need
+  generated code. A structure test holds them to it. With every folder current, generation
+  needs no network.
+- **`check` and `compare` run in the tool's own locked environment**, with the rules module's
+  wheel and its dependencies added from `.dist`. `make compare-api-specifications` therefore
+  builds those wheels first.
+- **It is no release component**, and no target builds it into `.dist`, as with
+  `build-inventory`.
+- **Another repository vendors its wheel by one target with a pin**
+  ([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)).
+- **Generation comes before an image is built** and is never a step of a Dockerfile.
+
+Rejected: publishing it to a package index now, which fixes its interface before anyone else has
+used it.
+
+### D32 — What leaves `scripts/`, and what stays
+
+| Moves into the tool | Stays |
+|---|---|
+| The generator's script, the installer, the comparison, the TypeScript compile and the general checks, with their pins and tests | The Make targets, by the names they have, running the tool |
+| The class generator's locked project | The list of services, as `openapi-build.toml` |
+| | The check that no specification is missing from that list |
+| | The check that a mapped class exists, which reads this repository's project layout |
+| | The routes' comparison of D14, until the last service is converted |
+
+- The tool keeps what it downloads and generates in `~/.cache/openapi-build`, each entry named
+  by its content, so repositories share it safely. The CI cache action keeps that folder.
+- `make test-openapi-build` joins `make test` and the CI matrix. The tool's tests use a
+  service of their own that names nothing of this marketplace.
+- `scripts/install_gitleaks.py` takes the verified download from the tool's source, as the
+  release checks take `build-inventory`'s reader, so there is one of it.
+- `docs/guidance/repository/package-layers.md` says no internal package is loaded by name.
+  The tool loads the rules module so, and the rule names that one case.
+
+Rejected: a second copy of the verified download in `scripts/`, which would keep the secret
+scan apart from the tool at the cost of maintaining both.
+
 ## Risks
 
 - **An edit to a specification changes who a service admits.** D16's comparison names every
   admission change against `dev` and the last release, so a loosened one cannot pass as a
   documentation edit.
-- **The second round is large**: 276 operations and three buyers before a review.
-  Its services are converted one at a time behind the pattern round 1 proves, and each one's
-  admission comparison is made before its routes move.
+- **The last round is large**: 276 operations and three buyers before a review. Its services
+  are converted one at a time behind the pattern the registry proves, and each one's admission
+  comparison is made before its routes move.
+- **A handler tests an omitted member for truth.** `MISSING` is true, so the code for a member
+  that was sent runs when it was not. Each converted service's handlers are read for it, and its
+  tests leave out each such member a handler reads (D27).
 - **Changes in flight edit the same files.** `dev` is merged into this branch between the
   rounds. A route another change adds meanwhile is added to its service's specification at
   the merge, and the service refuses to start until it is.
 
-## Not yet proven, and met in the first round
+## Not yet proven
 
-- The registry's account certificates and its key gates in the route-table form, which
-  no authority using them has been in.
-- A caller-chosen request ID and origin, signed by the transport and resolved by a service
-  as an exact retry (D20). Only the header's way to the transport has been run.
-- Which comparison tool fits (D16).
-- Binding a request by the route the application matched (D9), under a prefix.
+Met in round 2:
 
-## Decided at the triage of round 1's review, to be designed
+- The registry on PostgreSQL with the sentinel's classes. Its unit tests and its SQLite
+  integration tests have been run so.
+- The tool's own environment with the rules module added from `.dist`. A stub of the tool has been
+  run so.
 
-On 2026-12-29 the owner decided two things that change the shared parts before round 2
-begins. What each leaves to settle is in "Open Questions".
-
-- **The build's half of this design becomes a generic tool.** It is a wheel under `tools/`,
-  agnostic of this marketplace, which this repository then uses. The list of services is
-  supplied to it and is never coupled to it. It covers what `scripts/` holds today: checking a
-  specification, generating classes and clients with their stamp and cache, comparing
-  versions, and compiling the TypeScript client.
-- **The generator keeps two rules it loses today.** The registry maps twelve hand-written
-  classes, most of them because the generated class admits an unknown field where the schema
-  is closed, or a null where a member may be left out. As part of the tool, the generator
-  runs with `--use-missing-sentinel`, and marks each open schema open in its own copy of the
-  specification in place of `--extra-fields allow`. In a trial eight of the twelve then agreed
-  with their schemas and can go: `ListingCandidate`, `ListingUpdate`, `RfqDeadlineMove`,
-  `RfqClose`, `RfqAction`, `RfqRetentionShown`, `RfqResponseDisclosed` and
-  `RfqSelectionDisclosed`.
+Met in round 3, as each service converts: the handlers of the other five services with
+`MISSING`, which only the registry's have been tried with.
 
 ## Open Questions
 
-- The generic tool:
-  - its name, its commands and the form in which a consumer gives it the services, the release
-    tags and branch to compare with, the cache's folder, and the pins of the tools it runs;
-  - how this repository's own rules reach it. A component under `tools/` depends on no internal
-    package, and today's checks import `kit/authenticated-requests`' reader and judge the two
-    `x-scm-*` extensions, so the tool needs a seam through which a consumer adds its checks and
-    its comparison of extension fields;
-  - what of `scripts/`, its tests, its Make targets and `.github/actions/api-code-cache` moves,
-    and what stays;
-  - how its own wheel is built and installed before anything is generated, since generation
-    precedes the wheels;
-  - which section it is, round 2's place after it (D18), and where D13, D16, D20 and the delta
-    name what moves.
-- The classes the generator then writes:
-  - a member left out reads as pydantic's `MISSING` and not as `None`, so each handler
-    reading one is checked;
-  - the sentinel needs pydantic 2.12, where it is experimental, and the API-credit storefront
-    locks 2.11.7;
-  - if either rules it out, a check instead lists each closed or non-nullable request schema
-    that no hand-written class is mapped to.
+- Whether the tool writes the cases that hold a class to its schema as data, which a service in
+  any language replays (D26). Triggered when the shape of the adopting repository is known.
+- Whether the tool admits an `operationId` in another case than snake case (D29), and which
+  TypeScript code it writes for a service written in that language. The same trigger.
 - Where specifications and packages are published, and with which credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.
