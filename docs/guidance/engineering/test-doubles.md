@@ -17,9 +17,12 @@ it is, it is none of the forms below. For one that is not, three forms are permi
 and which to use is the team's choice:
 
 - a **sandbox**: the provider's own test environment;
-- a **double**: a stand-in the repository builds, reached as the provider is;
+- a **double**: a stand-in service the repository builds, usually run on its own, and
+  reached as the provider is;
 - an **internal mock**: a stand-in inside the calling service, in place of its driver
   for the dependency.
+
+What stands in for a program is [Standing in for a program](#standing-in-for-a-program).
 
 A double can always be built; a sandbox that qualifies saves building one. They do not
 prove the same thing, and what a form leaves unproven is named:
@@ -68,6 +71,28 @@ as a test control the configuration rules admit
 Its answers are programmed through the service's test controls and default to what the
 producer emits. A stage shared with a run on the real driver touches no control only
 the mock has.
+
+## Standing in for a program
+
+An external program the code starts, such as a command-line tool, is not a service,
+and a double does not stand in for it. Where it is not run for real, two forms are
+permitted: an internal mock in place of the wrapper that starts it
+([Implementation](implementation.md#an-external-program-or-service-is-reached-through-one-component)),
+or a **stub program**, an executable the tests supply that is started in the
+program's place and gives fixed answers.
+
+Where the code under test runs in the test's own process, prefer the internal mock. A
+stub program starts again for every call, and a suite pays that cost each time.
+
+The wrapper is then proven by tests of its own that do start a process, one for each
+way it starts the program: the arguments it passes, the streams it reads, and what it
+does with a failing exit status and at its time limit. They run the real program
+where it can do its work in the test's environment, and otherwise a stub program,
+which proves the launch and not the program's behaviour.
+
+A test whose subject is processes themselves, such as a signal's delivery or two
+processes contending for a lock, starts real ones. So may a test whose question is
+how the program itself behaves with the code.
 
 ## A double mirrors its producer
 
