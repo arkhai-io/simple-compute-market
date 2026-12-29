@@ -33,3 +33,18 @@ has, never a hand-written `uv run … pytest` naming its own dependencies, which
 tests against an environment no other run of the suite has. A repository check runs
 through its Make target — `make check-comment-hygiene`, `make check-guidance` —
 never its script directly, and a helper a session starts is told so in its prompt.
+
+## Suites run in several processes
+
+A suite that finishes sooner divided is run in several processes by its Make target, as
+[`testing-python.md`, "Running a suite in several processes"](../engineering/testing-python.md#running-a-suite-in-several-processes)
+gives the form. `TEST_PROCESSES` sets how many, 4 by default, on the command line or
+in the environment and for every suite a target reaches; `TEST_PROCESSES=0` runs each
+suite in one process, for debugging. `make test-kits` runs that many kits' suites side
+by side instead, since each is small. A suite that gains nothing from it, such as a
+package's quick unit tests, stays in one process, and the end-to-end lanes run
+serially, since their scenarios share one stack.
+
+The scripts' tests that share a Docker fixture carry one `xdist_group` mark, and
+`make test-release-tooling` passes `--dist loadgroup`, which keeps a group in one
+process, so a run starts the fixture's containers once.

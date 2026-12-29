@@ -15,6 +15,8 @@ IMAGE_SUFFIX ?=
 # Dockerfile passes --find-links /dist on the uv sync CLI instead;
 # this variable is for local development only.
 DIST_DIR ?= ../../../.dist
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
 # The image records the wheelhouse's digest, its build's cache key, which a
 # missing declared wheel refuses.
 WHEELHOUSE_DIGEST_COMMAND = python3 ../../../scripts/wheelhouse_digest.py
@@ -53,12 +55,12 @@ build-no-cache: ## Full Docker cache bust — use when .dist/ changes are not pi
 test: reinit test-unit test-integration ## Run all tests
 
 test-unit: ## Run unit tests
-	uv run --find-links $(DIST_DIR) pytest tests/unit/ -v
+	uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests/unit/ -v
 
 test-integration: ## Run integration tests (no real infrastructure required — event queue seam)
 	ENABLE_EVENT_QUEUE=true \
 	AGENT_WALLET_ADDRESS="" \
-	uv run --find-links $(DIST_DIR) pytest tests/integration/ -v
+	uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -v
 
 deploy: deploy-storefront
 

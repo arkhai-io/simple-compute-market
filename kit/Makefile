@@ -2,7 +2,18 @@
 
 DIST_DIR ?= ../.dist
 
-test: dist test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations test-authenticated-requests
+KIT_TESTS := test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer test-arkhai-mediation test-deal-lifecycle test-deal-lifecycle-contracts test-alkahest test-capability-shape test-capability-pricing test-capability-admissibility test-capacity-publication test-pool-overrides test-config test-contact-exchange test-contact-exchange-storefront test-introduction-custody test-introduction-custody-contracts test-delivery test-delivery-apprise test-identity test-policy test-site test-site-client test-resource-pools-contracts test-resource-pools test-resource-pools-client test-fulfillment test-settlement-runtime test-negotiation-runtime test-storefront test-arkhai-payments test-schema-migrations test-authenticated-requests
+
+# How many kits' suites run side by side; 0 runs them one at a time.
+TEST_PROCESSES ?= 4
+
+# Each kit's suite is a make of its own, its output printed whole when it ends. `make
+# -j` would reach into each kit's Makefile and run its `reinit` beside the tests that
+# need it. A failing suite fails the target after the others have run.
+test: dist
+	@printf '%s\n' $(KIT_TESTS) | xargs -P $(or $(filter-out 0,$(TEST_PROCESSES)),1) -I{} sh -c \
+		'output=$$($(MAKE) --no-print-directory {} 2>&1); status=$$?; printf "%s\n" "$$output"; \
+		[ $$status -eq 0 ] || echo "FAILED KIT SUITE: {}"; exit $$status'
 
 .PHONY: test-deal-servicing test-deal-lifecycle-client test-deal-lifecycle-buyer dist-deal-lifecycle-buyer
 

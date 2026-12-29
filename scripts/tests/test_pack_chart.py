@@ -290,6 +290,11 @@ def _stand_in_build(image: str, **changed: str) -> PackingBuild:
                            **changed})
 
 
+# The stand-in's tests share one process, so a parallel run starts its registry and
+# builds its image once rather than once in each process.
+STAND_IN_PROCESS = pytest.mark.xdist_group("pack-chart-stand-in")
+
+
 def _chart(tmp_path: Path) -> Path:
     chart = tmp_path / "chart"
     (chart / "templates").mkdir(parents=True)
@@ -300,6 +305,7 @@ def _chart(tmp_path: Path) -> Path:
     return chart
 
 
+@STAND_IN_PROCESS
 def test_the_stand_in_packs_through_the_mount_as_the_caller(stand_in: str, tmp_path: Path) -> None:
     package = pack(_stand_in_build(stand_in), image=stand_in, chart_dir=_chart(tmp_path),
                    out_dir=tmp_path / "out")
@@ -311,6 +317,7 @@ def test_the_stand_in_packs_through_the_mount_as_the_caller(stand_in: str, tmp_p
     assert "stand-in-chart/templates/configmap.yaml" in chart.members
 
 
+@STAND_IN_PROCESS
 def test_the_stand_in_packs_a_dirty_build_under_its_version(stand_in: str, tmp_path: Path) -> None:
     package = pack(_stand_in_build(stand_in), image=stand_in, chart_dir=_chart(tmp_path),
                    out_dir=tmp_path / "out", version="0.1.0-dirty.g97f39de5e")
@@ -320,6 +327,7 @@ def test_the_stand_in_packs_a_dirty_build_under_its_version(stand_in: str, tmp_p
     assert chart.version == "0.1.0-dirty.g97f39de5e"
 
 
+@STAND_IN_PROCESS
 def test_the_stand_in_is_refused_against_a_build_it_does_not_report(
         stand_in: str, tmp_path: Path) -> None:
     build = _stand_in_build(stand_in, commit="7dd2eb882911afb029c0145f6c01d257f40f8511")

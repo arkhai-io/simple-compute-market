@@ -9,6 +9,8 @@ export SOURCE_DATE_EPOCH := $(or $(shell cat ../../../.source-date-epoch 2>/dev/
 .DEFAULT_GOAL := help
 
 DIST_DIR ?= ../../../.dist
+# How many processes a parallel suite runs in; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -23,7 +25,7 @@ migrate: ## Apply the storefront's database migrations; serve refuses a database
 	uv run --find-links $(DIST_DIR) bare-metal-storefront-migrate
 
 test: reinit ## Run the storefront package tests
-	uv run --find-links $(DIST_DIR) pytest tests -q
+	uv run --find-links $(DIST_DIR) pytest -n $(TEST_PROCESSES) --dist worksteal tests -q
 
 build: ## Build the wheel into the shared .dist directory
 	uv build --wheel --out-dir $(DIST_DIR)
