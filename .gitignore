@@ -29,6 +29,9 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+# The load's build copies its wheels, binary, chart and record here
+# (scripts/load.py); a file here must never make the tree uncommitted.
+.dist/
 downloads/
 eggs/
 .eggs/
