@@ -51,8 +51,10 @@ existing deals serviced.
   converge as released (D7, D9).
 - **Acceptance and resume respect current permissions.** In operator mode no
   negotiation, one already open included, is accepted on a closed listing or withdrawn
-  terms, and a resume sends none; accepted rentals continue. Automatic mode is unchanged
-  (D15).
+  terms, and a resume sends none; accepted rentals continue. Automatic mode is unchanged.
+  In either mode, as released, a listing's new rate prices new negotiations and never
+  reprices an open one, a deliberately named amount is agreed as named, and VM refuses a
+  thread whose selected option was repriced (D15).
 - **Approved listings keep serving.** While changed terms await approval, a listing
   keeps its approved terms and reopens at them on availability. A settlement option
   the storefront's configuration or a mechanism's readiness rules out is withdrawn
@@ -263,9 +265,9 @@ retirements.
 - D11: the `awaiting_approval` entries, to
   `openspec/specs/storefront-publication/spec.md` and the companion's "Autonomous
   publication".
-- D15: what acceptance and resume recheck, to
-  `openspec/specs/storefront-publication/spec.md` and the companion's "Publication
-  approval"; the runtime's guard to `openspec/specs/market-composition/spec.md` and its
+- D15: what acceptance and resume recheck, and what prices a negotiation open across a
+  rate change, to `openspec/specs/storefront-publication/spec.md` and the companion's
+  "Publication approval"; the runtime's guard to `openspec/specs/market-composition/spec.md` and its
   architecture's "Negotiation runtime composition".
 - D12: "publication approval" named in the storefront-publication companion's new
   section; no shared-vocabulary row, since the term is one capability's.

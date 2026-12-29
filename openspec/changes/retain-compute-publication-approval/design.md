@@ -187,6 +187,12 @@ by the coordinator (workflow log seq 209–225):
   storefront's current permissions (D15) and that a wrong-shaped `pricing` container
   proves no removal (D4).
 
+The second implementation round's sections 6a–6j returned the change to design for one
+statement, that a later round is priced from the current escrow entry, which neither
+storefront does. The owner keeps the price basis the storefronts have, and confirmed the
+return, relayed by the coordinator (workflow log seq 270–273). D15's "The price of an open
+negotiation" and D14's proof of it state that basis; no behaviour changes.
+
 ### D1 — Publication approval is a storefront setting, automatic by default
 
 Each VM and bare-metal storefront reads `[capacity].publication_approval`, `automatic`
@@ -1204,8 +1210,12 @@ It proves what `90-design` settled too, in both domains:
   or registry call (90 F1);
 - on each of the four acceptance paths, a repriced option refused; a changed token or
   release condition refused; and an escrow entry's rate change alone accepting at the
-  countered amount and pinned rate, with a later round priced from the new entry; each
-  refusal final, and an existing check's refusal reason unchanged (90 F2);
+  countered amount and pinned rate; each refusal final, and an existing check's refusal
+  reason unchanged (90 F2);
+- after a listing's settlement rate changes, a later round of an open negotiation priced on
+  the basis it opened on, a new negotiation priced at the newly approved rate, and an
+  amount above that basis agreed as named, whether the buyer counters with it and the
+  seller takes it or an administrator force-accepts it (D15);
 - a stop after the mark and before the close, completed by the next cycle, and the mark
   cleared by each reopen, a local reopen of a withheld listing included (90 F3).
 
@@ -1263,18 +1273,45 @@ acceptance hold at the site is placed after the lock is released. It refuses whe
   accepted escrow on its chain at its contract, with that entry's literal fields, the
   token included, and a release condition the listing authorizes on that chain.
 
-An accepted escrow entry has no identity, and a thread keeps the buyer's proposal, not
-the entry it was priced from. So a change to an entry's rate alone refuses nothing
-here: a buyer's accept takes the counter the seller already made, at the rate the
-proposal pinned, as released, and a later round is priced from the current entry. No
-agreement exists before acceptance, so no recorded obligation changes, and every other
-price check applies as before.
+An accepted escrow entry has no identity for a proposal to name, so the match compares
+what the proposal itself carries, which is not the entry's rate. So a change to an
+entry's rate alone refuses nothing here: a buyer's accept takes the counter the seller
+already made, at the rate the proposal pinned, as released. No agreement exists before
+acceptance, so no recorded obligation changes, and every other price check applies as
+before.
 
 Both matches are made against the listing as it is stored when the acceptance is recorded,
 never the copy a thread keeps of the listing it opened on, which bare metal's continuations
 negotiate from. Planning chose `kit/policy` as the home of one public form of the
 escrow-shape comparison, which the round's own guard calls too, so neither storefront
 judges a proposal by a comparison of its own.
+
+**The price of an open negotiation.** The guard sets no price, and publishing a new rate
+reprices no open negotiation. In both modes, as released:
+- *An open negotiation keeps the price basis it opened on.* Bare metal prices every later
+  round from the listing record its opening recorded; a thread with none, opened before
+  the storefront kept them, continues from the current record. VM prices from the option
+  the thread selected, whose ID digests its rate, so the option either still carries the
+  opening's rate or is no longer offered.
+- *VM refuses a thread whose selected option is no longer offered*, a repriced one
+  included, and the buyer negotiates again. A shape-priced VM listing whose published rate
+  structure changed is refused by its own check, `rate_structure_changed_reopen`. A
+  bare-metal thread carried across a change is over an escrow entry and names no option,
+  so this arises there only for a selection repriced before its opening records.
+- *A new negotiation is priced at the listing's current rates*, which in `operator` mode
+  are the approved ones.
+- *A deliberate counter keeps its amount.* The amount agreed is the one the seller takes
+  from a buyer's counter, the one the buyer accepts from the seller's, or the one an
+  administrator force-accepts, whatever the listing's rate has become. A counter below
+  what the seller's policy takes is countered or refused as before.
+
+These are the rates of a listing's escrow entries and settlement options. Its `asking_rate`
+prices no negotiation (`storefront-publication`'s companion, "Asking rates").
+
+One VM thread is priced from the current entry at each round: one opened with an escrow
+proposal and no settlement selection. It can reach no agreement, since every acceptance of
+it, force-accept included, is refused `settlement_mechanism_required`. It stays as
+released, because no agreed price can come of it.
 
 Every refusal of the guard is final: it refuses only on something the storefront read,
 and a hold refuses nothing. The guard runs after the acceptance's existing checks,
@@ -1303,10 +1340,12 @@ next cycle; applying it in `automatic` mode, which changes released behaviour ou
 this change; judging stored options and the mark alone, leaving a removal to the next
 cycle, which keeps a removed choice buyable (90 F1); having each cycle record what it
 would close, which misses a change made since (90 F1); matching an escrow by chain and
-contract alone, which admits a changed token or release condition (90 F2); and keeping a
+contract alone, which admits a changed token or release condition (90 F2); keeping a
 copy of the priced entry on each thread, so a rate change ends an open escrow thread,
 which adds a column and a migration in core storefront for no recorded obligation
-(90 F2).
+(90 F2); and pricing an open negotiation's later rounds from the current entry, which
+would change what a buyer already negotiating is offered because the seller republished,
+where a seller who wants another price can name it in the negotiation.
 
 ## Settled at the implementation triage
 
@@ -1351,7 +1390,7 @@ The triage's own additions are D15 and D4's container rule. No finding was waive
 | Finding | Settled as | Carried by |
 |---|---|---|
 | 90 F1 | A domain operation proving removal for one stored listing from held state | D15, D6 |
-| 90 F2 | A selection matched by option ID, an escrow by the round's shape check; every guard refusal final | D15 |
+| 90 F2 | A selection matched by option ID, an escrow by the round's shape check; every guard refusal final; an open negotiation keeps its price basis | D15 |
 | 90 F3 | The delta states that a cycle completes an interrupted close and a reopen clears the mark | delta; the plan supersedes task 2.4's kept mark |
 
 No finding was waived.

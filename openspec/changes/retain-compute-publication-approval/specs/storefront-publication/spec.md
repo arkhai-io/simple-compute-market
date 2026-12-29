@@ -1319,6 +1319,15 @@ A seller's resume or reopen MUST first apply any close or withdrawal that judgem
 due, raising the key's withdrawal epoch as a cycle would, and MUST send no withdrawn
 term; a listing so closed MUST be refused as one reconciliation closed.
 
+In either mode, a change to the rates of a listing's accepted escrows or settlement
+options MUST NOT reprice a negotiation that is open on it and can still be accepted: a
+later round MUST be priced on the basis the negotiation opened on, or refused where the
+option it selected is no longer offered. A bare-metal negotiation with no recorded opening
+listing continues from the current one. A negotiation opened after the change MUST be
+priced at the listing's current rates. An amount a party names in a counter that the other
+accepts, or that an administrator force-accepts, MUST be the amount agreed, whatever the
+listing's rate has become.
+
 In `automatic` mode, and for API credits, acceptance and resume MUST behave as without
 publication approval.
 
@@ -1341,6 +1350,22 @@ publication approval.
 
 - **WHEN** an approved change alters only the rate of the accepted escrow a negotiation pinned, and the buyer accepts the seller's counter
 - **THEN** this check does not refuse it, and the agreement records the countered amount
+
+#### Scenario: A buyer counters again after a rate change
+
+- **GIVEN** an open negotiation whose selected option, where it selected one, the listing still offers
+- **WHEN** the rate of the listing's accepted escrow changes and the buyer sends another counter below the seller's price
+- **THEN** the seller's next counter is priced on the rate the negotiation opened on, not the new one
+
+#### Scenario: A negotiation opens after a rate change
+
+- **WHEN** an operator approves a changed settlement rate and a buyer opens a new negotiation on the listing
+- **THEN** the seller prices it at the newly approved rate
+
+#### Scenario: A named amount is accepted after a rate change
+
+- **WHEN** a listing's rate has changed since a negotiation opened, its selected option, where it selected one, is still offered, and the seller accepts an amount the buyer's counter names or an administrator force-accepts one
+- **THEN** the agreement records the named amount
 
 #### Scenario: An escrow's token or release condition changes during a negotiation
 
