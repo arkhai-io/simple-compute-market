@@ -1916,6 +1916,9 @@ Records the commit the coordinator runs from. Implements D2's minimum commits, s
   Handoff to section 9: the coordinator runs from `13568c555` or later. A commit after it that
   changes a live module, a shared stage or the product code they exercise, a triage fix among
   them, moves every row.
+  Superseded by the triage of review 67: its fix commit, `8cf1ea0e0`, changes the live stages and
+  the mediation kit, so all fifteen rows take it, and the coordinator runs from it or later, its
+  storefronts and buyers built from it too.
   Triage of validation 69, its observation A1, after the section: `scripts/tests/test_pack_chart.py`
   drew a free port that Docker may refuse to publish, Windows reserving ranges of them under
   WSL, and dropped Docker's message. It draws another port, five times at most, when Docker says
