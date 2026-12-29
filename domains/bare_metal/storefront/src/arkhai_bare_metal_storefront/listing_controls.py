@@ -43,6 +43,7 @@ def _publication(runtime: BareMetalStorefrontRuntime) -> PublicationRuntime[dict
         registry_urls=registries.urls,
         storefront_url=runtime.storefront_url,
         publisher=runtime.marketplace_signer.identity,
+        operator_sends=runtime.operator_listing_locks,
     )
 
 

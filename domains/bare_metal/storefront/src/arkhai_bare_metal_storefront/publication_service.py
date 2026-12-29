@@ -22,6 +22,7 @@ from core_storefront.multi_registry_client import (
 )
 from market_capacity_publication import (
     CapacityBindingError,
+    ListingLocks,
     PublicationBinding,
     PublicationCandidate,
     PublicationRuntime,
@@ -121,10 +122,14 @@ def build_publication_runtime(
     registry_urls: Sequence[str],
     storefront_url: str,
     publisher: Identity,
+    operator_sends: ListingLocks | None = None,
 ) -> PublicationRuntime[dict[str, Any]]:
     """Compose the bare-metal hooks with the injected registry transport.
 
     ``publisher`` is the principal the storefront signs its publications with.
+    ``operator_sends`` is the storefront's listing locks in ``operator``
+    approval mode, under which each listing's sends take turns. A bare-metal
+    listing is never withheld from the registries.
     """
     return PublicationRuntime(
         repository=sqlite_client,
@@ -135,6 +140,7 @@ def build_publication_runtime(
         listing_request_factory=ListingRequest,
         update_listing_request_factory=UpdateListingRequest,
         storefront_url=storefront_url,
+        operator_sends=operator_sends,
     )
 
 

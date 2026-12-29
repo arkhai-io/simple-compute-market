@@ -43,6 +43,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import replace
 from functools import partial
 from typing import Any, TypeVar
@@ -59,18 +60,12 @@ from arkhai_bare_metal import (
     UNCHANGED,
     BareMetalListing,
     BareMetalSiteClassification,
-    classify_bare_metal_resources,
+    approval_resource,
     compare_bare_metal_listing,
     listing_terms,
-    trusted_bare_metal_projection,
 )
-from arkhai_compute import COMPUTE_CAPABILITY_SCHEMA, GPU_MODEL_ATTRIBUTE
 from core_storefront.domain_registry import StorefrontDomainRegistry
-from market_resource_pools_contracts import (
-    CapacityBounds,
-    ListingTerms,
-    resolve_listing_terms,
-)
+from market_resource_pools_contracts import CapacityBounds
 from core_storefront.publication_composition import (
     build_storefront_publication_selection,
 )
@@ -87,6 +82,7 @@ from market_capacity_publication import (
     ApprovalKeys,
     BoundListing,
     GateAction,
+    ListingLocks,
     PublicationApprovalMode,
     PublicationCycleDriver,
     PublicationCycleReport,
@@ -108,6 +104,11 @@ from market_resource_pools_contracts.backing import capacity_backing
 
 from .listing_binding import bare_metal_listing_binding
 from .publication_approval import BareMetalPublicationApproval, stored_listing_resource
+from .publication_terms import (
+    ConfiguredTerms,
+    policy_tags,
+    read_site,
+)
 from .publication_service import (
     BareMetalPublicationHooks,
     RegistryClientFactory,
@@ -118,7 +119,7 @@ from .pool_overrides import (
     BareMetalPoolOverride,
     read_bare_metal_pool_overrides,
 )
-from .site_reading import SitePoolReading, read_site_pools
+from .site_reading import SitePoolReading
 from .sqlite_client import SQLiteClient
 
 logger = logging.getLogger(__name__)
@@ -126,14 +127,6 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 PayloadBuilder = Callable[[dict[str, Any]], Awaitable[PublicationPayload]]
-
-#: The compute family whose model keys a listing's per-model terms -- the
-#: family of the machine's GPU model, as the compute vocabulary defines it.
-MODEL_FAMILY = next(
-    field.family
-    for field in COMPUTE_CAPABILITY_SCHEMA.fields
-    if field.flat_name == GPU_MODEL_ATTRIBUTE
-)
 
 # Why reconciliation closes a listing, as the report names it.
 CLOSE_SOURCE_GONE = "source_gone"
@@ -230,7 +223,9 @@ class BareMetalPublicationCycle:
     term of sale applied, only once the storefront's approval record holds an
     approval of its exact terms, judged with ``settlement_composition``; the
     record's rows older than ``approval_retention_seconds`` past their
-    withdrawal are pruned when a cycle that is not a preview ends.
+    withdrawal are pruned when a cycle that is not a preview ends. That mode
+    needs ``locks``, the storefront's own listing locks, under which its
+    sends take turns and each local write of status or terms is made.
     """
 
     def __init__(
@@ -254,6 +249,7 @@ class BareMetalPublicationCycle:
         approval_mode: PublicationApprovalMode = PublicationApprovalMode.AUTOMATIC,
         approval_retention_seconds: int | None = None,
         settlement_composition: Callable[[], Any | None] = lambda: None,
+        locks: ListingLocks | None = None,
     ) -> None:
         self._db = sqlite_client
         # A configured bound that is absent or not positive bounds nothing: a
@@ -263,10 +259,22 @@ class BareMetalPublicationCycle:
             available_until_utc=default_available_until_utc,
         )
         self._registry = registry
-        self._default_publication_clauses = tuple(default_publication_clauses) if default_publication_clauses is not None else None
-        self._publication_clauses_by_model = {
-            model: tuple(clauses) for model, clauses in (publication_clauses_by_model or {}).items()
-        }
+        self._configured_terms = ConfiguredTerms(
+            default_clauses=(
+                tuple(default_publication_clauses)
+                if default_publication_clauses is not None
+                else None
+            ),
+            clauses_by_model={
+                model: tuple(clauses)
+                for model, clauses in (publication_clauses_by_model or {}).items()
+            },
+            default_bounds=self._default_bounds,
+        )
+        operator = approval_mode is PublicationApprovalMode.OPERATOR
+        if operator and locks is None:
+            raise ValueError("operator mode needs the storefront's listing locks")
+        self._locks = locks if operator else None
         self._site_projections = site_projections
         self._site_ids = tuple(site_ids)
         self._enter_stage = enter_stage
@@ -280,6 +288,7 @@ class BareMetalPublicationCycle:
             registry_urls=registry_urls,
             storefront_url=storefront_url,
             publisher=seller_principal,
+            operator_sends=self._locks,
         )
         self._hooks = BareMetalPublicationHooks(sqlite_client, publisher=seller_principal)
         self.report = PublicationCycleReport()
@@ -305,11 +314,15 @@ class BareMetalPublicationCycle:
             ),
             report=self.report,
             retention_seconds=approval_retention_seconds,
+            locks=self._locks,
         )
         self._approval = BareMetalPublicationApproval(
             composition=settlement_composition,
             sqlite_client=sqlite_client,
             republish=self._publish_stored,
+            listing_state=self._listing_state,
+            site_view=lambda site_id: site_projections.view(site_id, RESOURCE_POOL),
+            configured=self._configured_terms,
         )
         # The derivation keys the gate let through to a new listing's
         # persistence, so no listing is created that the gate did not decide.
@@ -332,6 +345,11 @@ class BareMetalPublicationCycle:
 
     def _await(self, awaitable: Awaitable[T]) -> T:
         return self._driver.call(awaitable)
+
+    def _listing_state(self, listing_id: str) -> AbstractAsyncContextManager[None]:
+        """The listing's state lock around one local write, in ``operator``
+        mode; ``automatic`` mode takes none."""
+        return nullcontext() if self._locks is None else self._locks.state(listing_id)
 
     # -- run -------------------------------------------------------------
 
@@ -383,6 +401,7 @@ class BareMetalPublicationCycle:
         """Derive every configured site's candidates and act on each."""
         self._enter_stage("compose")
         await self._gate.read_epochs()
+        await self._complete_interrupted_closes()
         # Read once, before any site, so every site in a cycle sees one view.
         self._overrides = await asyncio.to_thread(
             read_bare_metal_pool_overrides,
@@ -425,6 +444,35 @@ class BareMetalPublicationCycle:
                 "bare-metal candidate %s failed: %s", _source_of(candidate), reason
             )
 
+    async def _complete_interrupted_closes(self) -> None:
+        """Close each open listing whose key is marked ``closed``, whatever its
+        source now states: a stop fell between the mark and the close. An
+        unchanged listing, or one whose pool or machine is held, reaches the
+        gate on no other path."""
+        if not self._gate.gates:
+            return
+        bindings = await self._db.list_open_bare_metal_listing_bindings(
+            site_ids=self._site_ids
+        )
+        for binding in bindings:
+            decision = await self._gate.closing(
+                binding.derivation_key, listing_id=binding.listing_id
+            )
+            if decision is None:
+                continue
+            if not self._dry_run:
+                result = await self._reconciliation_close([binding.listing_id])
+                if binding.listing_id not in result["closed"]:
+                    self.report.record(
+                        "fail",
+                        listing_id=binding.listing_id,
+                        reason="local_close_failed",
+                    )
+                    continue
+            self.report.record(
+                "close", listing_id=binding.listing_id, reason=decision.reason
+            )
+
     def _classify_site(self, site_id: str, view: ProjectionCacheView[Any]) -> None:
         """Accept and classify one site's held generation, or hold the site.
 
@@ -439,63 +487,16 @@ class BareMetalPublicationCycle:
                 **({"error": view.last_error} if view.last_error else {}),
             )
             return
-        response = {
-            "revision": view.identity.revision,
-            "digest": view.identity.digest,
-            "resource_pools": list(view.value),
-        }
-        pools = response["resource_pools"]
-        site_overrides = {
-            pool_id: override
-            for (override_site, pool_id), override in self._overrides.items()
-            if override_site == site_id
-        }
         try:
-            # The pools are read first: which backing each view's delivery
-            # terms answer to depends on the whole generation's declarations.
-            reading = read_site_pools(
-                pools,
-                override_asking_rates={
-                    pool_id: override.asking_rates
-                    for pool_id, override in site_overrides.items()
-                    if not override.problems and override.asking_rates is not None
-                },
-                override_bounds={
-                    pool_id: CapacityBounds(
-                        max_duration_seconds=override.max_duration_seconds,
-                        available_until_utc=override.available_until_utc,
-                    )
-                    for pool_id, override in site_overrides.items()
-                    if not override.problems and not override.term_conflicts
-                },
-                default_bounds=self._default_bounds,
-                minimum_durations={
-                    pool_id: override.min_duration_seconds
-                    for pool_id, override in site_overrides.items()
-                    if override.min_duration_seconds is not None
-                },
-                override_problems={
-                    pool_id: override.problems or override.term_conflicts
-                    for pool_id, override in site_overrides.items()
-                    if override.problems or override.term_conflicts
-                },
-            )
-            generation = trusted_bare_metal_projection(
-                site_id=site_id, projection=response, backings=reading.backings
-            )
+            site = read_site(site_id, view, self._overrides, self._default_bounds)
         except ValueError as exc:
             self.report.record(
                 "hold", site_id=site_id, reason="site_projection_refused", error=str(exc)
             )
             return
+        pools, reading, generation = site.pools, site.reading, site.generation
+        site_overrides, classification = site.overrides, site.classification
         held_pools = self._report_pools(site_id, reading, site_overrides)
-        classification = classify_bare_metal_resources(
-            generation,
-            pool_admission=reading.admission,
-            pool_backings=reading.backings,
-            pool_regions=reading.regions,
-            pool_asking_rates=reading.published_asking_rates(),
-        )
         self._classifications[site_id] = classification
         for item in classification.resources:
             # A machine held, alone or with its pool, yields no candidate, but
@@ -553,27 +554,21 @@ class BareMetalPublicationCycle:
                     reason="publication_capabilities_ignored",
                 )
         self._report_unpublished_rates(site_id, reading, classification)
-        policy_tags = {
-            str(pool.get("pool_id", "")): (pool.get("pool_metadata") or {}).get("policy_tags") or {}
-            for pool in pools
+        tags_by_pool = {
+            str(pool.get("pool_id", "")): policy_tags(pool) for pool in pools
         }
         for candidate in classification.candidates:
             if candidate["pool_id"] in held_pools:
                 continue
             override = site_overrides.get(candidate["pool_id"])
-            clauses = resolve_listing_terms(
-                policy_tags.get(candidate["pool_id"], {}),
-                model_family=MODEL_FAMILY,
-                model=candidate["listing"].gpu_model,
-                storefront_override=ListingTerms(
-                    settlements=override.clauses if override is not None else None
-                ),
-                config_defaults_by_model={
-                    model: ListingTerms(settlements=configured)
-                    for model, configured in self._publication_clauses_by_model.items()
-                },
-                flat_default=ListingTerms(settlements=self._default_publication_clauses),
-            ).settlements
+            tags = tags_by_pool.get(candidate["pool_id"], {})
+            gpu_model = candidate["listing"].gpu_model
+            clauses = self._configured_terms.resolve(
+                tags, gpu_model=gpu_model, override=override
+            )
+            candidate["settlement_choices"] = self._configured_terms.choices(
+                tags, gpu_model=gpu_model, override=override
+            )
             if clauses is not None:
                 candidate["resolved_clauses"] = clauses
             if override is not None:
@@ -1041,16 +1036,24 @@ class BareMetalPublicationCycle:
             # published and any other status as a failed candidate.
             return {"status": REOPEN_UNCHANGED}
 
-        await self._db.update_listing(
-            listing_id=listing_id,
-            listing_resource=fresh_resource,
-            accepted_escrows=accepted_escrows,
-            settlement_options=settlement_options,
-            publication_clauses=publication_clauses,
-            demands=demands,
-            max_duration_seconds=max_duration_seconds,
-            available_until_utc=candidate.get("available_until_utc"),
+        # The stored identity with the fresh terms of sale: a field the listing
+        # never published is not added by a rate change, so what is written is
+        # the shape a publication approval binds.
+        written = approval_resource(
+            stored_resource=stored_listing_resource(stored),
+            fresh_resource=fresh_resource,
         )
+        async with self._listing_state(listing_id):
+            await self._db.update_listing(
+                listing_id=listing_id,
+                listing_resource=written,
+                accepted_escrows=accepted_escrows,
+                settlement_options=settlement_options,
+                publication_clauses=publication_clauses,
+                demands=demands,
+                max_duration_seconds=max_duration_seconds,
+                available_until_utc=candidate.get("available_until_utc"),
+            )
         result = await self._publish_stored(listing_id)
         if result.get("status") == REOPEN_UNCHANGED:
             return result

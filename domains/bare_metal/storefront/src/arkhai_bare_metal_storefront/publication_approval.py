@@ -7,15 +7,18 @@ candidate and of a stored listing's approved terms, built from the fields bare
 metal's own listing comparison names (`arkhai_bare_metal.terms_fields`); each
 approved option classified against the storefront's settlement composition;
 whether a registry whose recommended dispute authorities the options carry is
-unread; and the write of a listing's approved terms narrowed to the options the
+unread; what the sources of a listing's settlement clauses state of its
+choices; and the write of a listing's approved terms narrowed to the options the
 storefront still admits. See openspec/specs/storefront-publication/spec.md, "An
 approved listing keeps its approved terms while a change awaits approval".
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any
 
 from arkhai_bare_metal import approval_resource, listing_terms, terms_fields
@@ -26,7 +29,12 @@ from market_capacity_publication import (
     SETTLEMENT_MECHANISM_UNKNOWN,
     ApprovedTerms,
     CandidateTerms,
+    SettlementChoices,
     TermsDocument,
+)
+from core_storefront.site_projections import ProjectionCacheView
+from market_resource_pools_contracts import (
+    SettlementChoices as SourceChoices,
 )
 from market_core.schemas import settlement_option_schema
 from market_settlement_runtime import MechanismReadiness, parse_settlement_publication_clause
@@ -36,6 +44,16 @@ from market_settlement_runtime.option_narrowing import (
     unknown_mechanisms,
     unread_authority_detail,
 )
+
+from .pool_overrides import read_bare_metal_pool_overrides
+from .publication_terms import ConfiguredTerms, stored_listing_choices
+
+#: What the source's answer means to the gate.
+_CHOICES = {
+    SourceChoices.ABSENT: SettlementChoices.REMOVED,
+    SourceChoices.STATED: SettlementChoices.STATED,
+    SourceChoices.UNREADABLE: SettlementChoices.UNREADABLE,
+}
 
 
 def stored_listing_resource(listing: Mapping[str, Any]) -> dict[str, Any]:
@@ -54,6 +72,9 @@ class BareMetalPublicationApproval:
 
     ``composition`` supplies the settlement composition: each mechanism's
     readiness, the rate servicing declaration, and the dispute policy.
+    ``site_view`` supplies each site's held resource-pool generation and
+    ``configured`` the storefront's configured tiers, which one stored listing's
+    settlement choices are read with.
     """
 
     def __init__(
@@ -61,10 +82,19 @@ class BareMetalPublicationApproval:
         *,
         composition: Callable[[], Any | None],
         sqlite_client: Any,
-        republish: Callable[[str], Awaitable[Any]],
+        republish: Callable[[str], Awaitable[Any]] | None,
+        listing_state: Callable[[str], AbstractAsyncContextManager[None]],
+        site_view: Callable[[str], ProjectionCacheView[Any]],
+        configured: ConfiguredTerms,
     ) -> None:
         """``republish`` publishes a listing's stored terms to the registries,
-        reopening it where it is closed; it is the storefront's own."""
+        reopening it where it is closed; it is the storefront's own, and
+        ``None`` for a hook that only judges and writes locally.
+        ``listing_state`` holds a listing's state lock around its narrowed
+        write."""
+        self._listing_state = listing_state
+        self._site_view = site_view
+        self._configured = configured
         self._composition_provider = composition
         self._db = sqlite_client
         self._republish = republish
@@ -178,11 +208,57 @@ class BareMetalPublicationApproval:
             payload=narrowed_options,
         )
 
+    # -- the seller's settlement choices ------------------------------------
+
+    async def candidate_choices(
+        self, candidate: Mapping[str, Any], refusal: Exception
+    ) -> SettlementChoices:
+        """What the tiers a refused candidate was derived from state. A
+        candidate carrying no answer proves nothing."""
+        read = candidate.get("settlement_choices")
+        return SettlementChoices.STATED if read is None else _CHOICES[read]
+
+    async def listing_choices(
+        self, listing: Mapping[str, Any]
+    ) -> SettlementChoices:
+        """The same answer for one stored listing, from its binding's site, pool
+        and machine as held: no site, registry or availability is read."""
+        binding = await self._db.load_listing_binding(listing_id=listing["listing_id"])
+        if binding is None or binding.pool_id is None:
+            return SettlementChoices.UNREADABLE
+        overrides = await asyncio.to_thread(
+            read_bare_metal_pool_overrides,
+            self._db.db_path,
+            configured_max_duration_seconds=None,
+        )
+        return _CHOICES[
+            stored_listing_choices(
+                site_id=binding.site_id,
+                pool_id=binding.pool_id,
+                physical_resource_id=binding.physical_resource_id,
+                gpu_model=stored_listing_resource(listing).get("gpu_model"),
+                view=self._site_view(binding.site_id),
+                overrides=overrides,
+                configured=self._configured,
+            )
+        ]
+
     # -- the narrowed write ------------------------------------------------
 
     async def write_narrowed(self, listing_id: str, terms: ApprovedTerms) -> Any:
         """Write the approved terms less the ruled-out options, then publish
         them, reopening a listing reconciliation had closed."""
+        if self._republish is None:
+            raise RuntimeError("this hook writes narrowed terms only locally")
+        async with self._listing_state(listing_id):
+            await self.write_narrowed_locally(listing_id, terms)
+        return await self._republish(listing_id)
+
+    async def write_narrowed_locally(
+        self, listing_id: str, terms: ApprovedTerms
+    ) -> None:
+        """The narrowed write alone, for a caller holding the listing's state
+        lock. Nothing is sent."""
         write: NarrowedOptions = terms.payload
         await self._db.update_listing(
             listing_id=listing_id,
@@ -191,7 +267,6 @@ class BareMetalPublicationApproval:
             publication_clauses=write.publication_clauses,
             demands=write.demands,
         )
-        return await self._republish(listing_id)
 
 
 __all__ = ["BareMetalPublicationApproval", "stored_listing_resource"]

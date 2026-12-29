@@ -33,6 +33,7 @@ from market_alkahest import (
 )
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM, payments_livemode
 from market_capacity_publication import (
+    ListingLocks,
     RESOURCE_POOL,
     PublicationApprovalMode,
     SiteDerivationLog,
@@ -233,6 +234,10 @@ class BareMetalStorefrontRuntime:
     #: How long a superseded approval, which authorizes nothing, is kept; None,
     #: without limit.
     publication_approval_retention_seconds: int | None = None
+    #: The one instance of each listing's send turns and state locks, shared by
+    #: every publication runtime this process builds. ``automatic`` approval mode
+    #: takes neither (``operator_listing_locks``).
+    listing_locks: ListingLocks = field(default_factory=ListingLocks, repr=False)
     #: How old a site's last successful poll may be for the opening recheck to
     #: confirm a listing against it.
     source_confirmation_seconds: float = field(
@@ -317,6 +322,13 @@ class BareMetalStorefrontRuntime:
     settlement_runtime: SettlementRuntime = field(init=False, repr=False)
     contact_exchange: ContactExchangeComposition = field(init=False, repr=False)
     lifecycle: BareMetalLifecycle = field(init=False, repr=False, compare=False)
+
+    @property
+    def operator_listing_locks(self) -> ListingLocks | None:
+        """The listing locks in ``operator`` approval mode, else ``None``."""
+        if self.publication_approval_mode is not PublicationApprovalMode.OPERATOR:
+            return None
+        return self.listing_locks
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "loops", self.loop_controller_factory())

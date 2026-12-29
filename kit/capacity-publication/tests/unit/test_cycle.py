@@ -731,6 +731,9 @@ class _ApprovalHook:
     async def write_narrowed(self, listing_id, terms):
         self.written.append((listing_id, terms.narrowed.document["settlement_options"]))
 
+    async def candidate_choices(self, candidate, refusal):
+        return SettlementChoices.STATED
+
 
 def _gated(report, hook, store, mode=PublicationApprovalMode.OPERATOR, listings=_OPEN):
     closed: list[list[str]] = []
@@ -995,17 +998,10 @@ def test_unreadable_clauses_hold_the_listing_at_its_approved_terms():
     assert store.raises == [] and hook.written == []
 
 
-@pytest.mark.parametrize(
-    "choices", [SettlementChoices.STATED, None], ids=["stated", "unanswered"]
-)
-def test_clauses_that_publish_nothing_hold_while_an_option_is_admitted(choices):
+def test_clauses_that_publish_nothing_hold_while_an_option_is_admitted():
     report = PublicationCycleReport()
     store = MemoryStore()
-    hook = (
-        _ApprovalHook(("escrow", "payments"))
-        if choices is None
-        else _AnsweringHook(choices)
-    )
+    hook = _AnsweringHook(SettlementChoices.STATED)
     refusals, _ = _gated(report, hook, store)
 
     refusals.refuse(_CANDIDATE, _RULED_OUT)

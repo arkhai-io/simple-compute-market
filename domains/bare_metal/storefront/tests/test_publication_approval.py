@@ -12,29 +12,47 @@ be used on a public network.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
+from contextlib import nullcontext
+from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import injected_time
 import pytest
+from arkhai_bare_metal.fixtures.publication_view import DEFAULT_GPU_MODEL
 from market_capacity_publication import (
+    RESOURCE_POOL,
+    ListingLocks,
     PublicationApprovalMode,
+    SettlementChoices,
     SQLitePublicationApprovalStore,
 )
 from market_identity import create_signer
 
+from arkhai_bare_metal_storefront.listing_controls import (
+    close_listing_as_seller,
+    resume_listing,
+)
 from arkhai_bare_metal_storefront.pool_overrides import compile_publication_clauses
+from arkhai_bare_metal_storefront.publication_approval import (
+    BareMetalPublicationApproval,
+)
 from arkhai_bare_metal_storefront.publication_composition import (
     publication_payload_builder,
 )
+from arkhai_bare_metal_storefront.publication_terms import ConfiguredTerms
 from test_publication_cycle import (
     CONFIGURED_CLAUSES,
     CONFIGURED_CLAUSES_RAW,
     CONTACT_CLAUSE,
     CONTACT_ELSEWHERE,
     NO_ORACLE,
+    REGISTRY_URL,
+    RecordingRegistries,
     Site,
     Storefront,
     Terms,
@@ -47,6 +65,7 @@ from test_publication_cycle import (
     alkahest_publication,
     anvil_alkahest,
     closes,
+    forget_fields,
     db,  # noqa: F401 - the migrated storefront database fixture
     member,
     pool,
@@ -94,6 +113,8 @@ def _publishing(storefront: Storefront, composition: Any, clauses: Any) -> None:
     """Configure the storefront's settlement composition and publication
     clauses, as a restart with them would."""
     storefront.composition = composition
+    # The cycle reads the same configured clauses the payload builder does.
+    storefront.default_clauses = clauses
     storefront.terms = publication_payload_builder(
         _settling_runtime(
             storefront.db, SIGNER, composition, clauses, sites=("site-a", "site-b")
@@ -638,3 +659,358 @@ async def test_the_cycle_prunes_by_the_latest_withdrawals_age(
 
     assert [epoch for _, _, epoch in _approval_rows(storefront)] == ([0, 1] if kept else [1])
     assert _epochs(storefront) == [(1, 0)]
+
+
+# -- what a seller's sources state, and what a cycle does with it -------------
+
+#: A pool's own stated clauses, which the storefront configures none beneath.
+HINT = [CONFIGURED_CLAUSES_RAW[0]]
+
+
+def _hinted(pricing: Any = None) -> dict[str, Any]:
+    tags = {} if pricing is None else {"pricing": pricing}
+    return pool("pool-1", member("r1", "pool-1"), policy_tags=tags)
+
+
+async def _published_from_hint(storefront: Storefront, hint: Any = None) -> str:
+    """Publish a listing whose only clauses its pool's hint states."""
+    _publishing(storefront, anvil_alkahest(SIGNER), ())
+    storefront.sites["site-a"].serve(
+        _hinted({"settlements": hint if hint is not None else HINT})
+    )
+    return await _approved_listing(storefront)
+
+
+def _hook(storefront: Storefront) -> BareMetalPublicationApproval:
+    """The hook as the storefront would build it to judge one stored listing."""
+    return BareMetalPublicationApproval(
+        composition=lambda: storefront.composition,
+        sqlite_client=storefront.db,
+        republish=None,
+        listing_state=lambda _listing_id: nullcontext(),
+        site_view=lambda site: storefront.projections.view(site, RESOURCE_POOL),
+        configured=ConfiguredTerms(default_clauses=storefront.default_clauses),
+    )
+
+
+async def _stored_choices(storefront: Storefront, listing_id: str) -> SettlementChoices:
+    calls = storefront.sites["site-a"].calls
+    listing = await storefront.db.load_listing(listing_id=listing_id)
+    answer = await _hook(storefront).listing_choices(listing)
+    assert storefront.sites["site-a"].calls == calls
+    return answer
+
+
+REMOVED_SOURCES = {
+    "emptied": {"settlements": []},
+    "deleted": None,
+}
+
+UNREADABLE_SOURCES = {
+    "pricing": "not-a-mapping",
+    "family": {"gpu": "not-a-mapping"},
+    "model": {"gpu": {DEFAULT_GPU_MODEL: "not-a-mapping"}},
+    "pool-clauses": {"settlements": "not-a-list"},
+    "model-clauses": {"gpu": {DEFAULT_GPU_MODEL: {"settlements": "not-a-list"}}},
+}
+
+
+@pytest.mark.parametrize("unknown", [False, True], ids=["ready", "unknown-mechanism"])
+@pytest.mark.parametrize("source", list(REMOVED_SOURCES))
+async def test_a_removal_closes_without_approval(storefront, source, unknown):
+    listing_id = await _published_from_hint(storefront)
+    assert await _stored_choices(storefront, listing_id) is SettlementChoices.STATED
+    if unknown:
+        _publishing(
+            storefront, anvil_alkahest(SIGNER, chain_probe=unprobed_chain()), ()
+        )
+    storefront.sites["site-a"].serve(_hinted(REMOVED_SOURCES[source]))
+
+    report = await storefront.run()
+
+    assert await _stored_choices(storefront, listing_id) is SettlementChoices.REMOVED
+    assert closes(report) == {listing_id: "no_settlement_option"}
+    assert _row(storefront, listing_id)["status"] == "closed"
+    assert _epochs(storefront) == [(1, 1)]
+
+
+async def test_a_listing_closed_for_a_removal_returns_only_on_a_new_approval(storefront):
+    listing_id = await _published_from_hint(storefront)
+    storefront.sites["site-a"].serve(_hinted({"settlements": []}))
+    await storefront.run()
+    storefront.sites["site-a"].serve(_hinted({"settlements": HINT}))
+
+    returned = await storefront.run()
+    (entry,) = _awaiting(returned)
+    assert _row(storefront, listing_id)["status"] == "closed"
+    assert entry["epoch"] == 1
+
+    await _approve(storefront, entry)
+    await storefront.run()
+
+    assert _row(storefront, listing_id)["status"] == "open"
+    assert _epochs(storefront) == [(1, 0)]
+
+
+@pytest.mark.parametrize("source", list(UNREADABLE_SOURCES))
+async def test_a_source_nobody_can_read_closes_nothing(storefront, source):
+    listing_id = await _published_from_hint(storefront)
+    storefront.sites["site-a"].serve(_hinted(UNREADABLE_SOURCES[source]))
+
+    report = await storefront.run()
+
+    assert await _stored_choices(storefront, listing_id) is SettlementChoices.UNREADABLE
+    assert [item["reason"] for item in actions(report, "hold")] == [
+        "settlement_clauses_unreadable"
+    ]
+    assert closes(report) == {}
+    assert _row(storefront, listing_id)["status"] == "open"
+    assert _epochs(storefront) == []
+
+
+async def test_an_override_nobody_can_read_closes_nothing(storefront):
+    listing_id = await _published_from_hint(storefront)
+    with sqlite3.connect(storefront.db.db_path) as conn:
+        conn.execute(
+            "INSERT INTO pool_overrides (site_id, pool_id, offering_mode, terms) "
+            "VALUES ('site-a', 'pool-1', 'bare_metal', '{not json')"
+        )
+
+    report = await storefront.run()
+
+    assert await _stored_choices(storefront, listing_id) is SettlementChoices.UNREADABLE
+    assert [item["reason"] for item in actions(report, "hold")] == [
+        "pool_override_unreadable"
+    ]
+    assert closes(report) == {}
+    assert _row(storefront, listing_id)["status"] == "open"
+
+
+async def test_a_stored_listing_whose_site_is_not_held_proves_nothing(storefront):
+    listing_id = await _published_from_hint(storefront)
+    restarted = Storefront(storefront.db, storefront.sites)
+    _publishing(restarted, anvil_alkahest(SIGNER), ())
+
+    listing = await storefront.db.load_listing(listing_id=listing_id)
+    answer = await _hook(restarted).listing_choices(listing)
+    report = await restarted.run(poll=False)
+
+    assert answer is SettlementChoices.UNREADABLE
+    assert [item["reason"] for item in actions(report, "hold")] == [
+        "site_projection_unknown"
+    ]
+    assert closes(report) == {}
+    assert _row(storefront, listing_id)["status"] == "open"
+
+
+async def test_a_clause_that_cannot_be_compiled_leaves_the_listing(storefront):
+    listing_id = await _published_from_hint(storefront)
+    storefront.sites["site-a"].serve(
+        _hinted({"settlements": [{"mechanism": "alkahest.v1"}]})
+    )
+
+    report = await storefront.run()
+
+    assert [item["reason"] for item in actions(report, "refuse")] == [
+        "payload_unbuildable"
+    ]
+    assert closes(report) == {}
+    assert _row(storefront, listing_id)["status"] == "open"
+
+
+async def test_clauses_naming_only_a_disabled_mechanism_hold_the_listing(storefront):
+    listing_id = await _published_from_hint(storefront)
+    storefront.sites["site-a"].serve(_hinted({"settlements": [CONTACT_CLAUSE]}))
+
+    report = await storefront.run()
+
+    assert [item["reason"] for item in actions(report, "hold")] == [
+        "no_settlement_option"
+    ]
+    assert closes(report) == {}
+    assert _row(storefront, listing_id)["status"] == "open"
+
+
+async def test_a_partial_removal_waits_for_approval(storefront):
+    _publishing(
+        storefront, _alkahest_and_contact(SIGNER, contact=CONTACT_HERE), ()
+    )
+    storefront.sites["site-a"].serve(
+        _hinted({"settlements": [*HINT, CONTACT_CLAUSE]})
+    )
+    listing_id = await _approved_listing(storefront)
+    storefront.sites["site-a"].serve(_hinted({"settlements": HINT}))
+
+    report = await storefront.run()
+
+    assert len(_awaiting(report)) == 1
+    assert _mechanisms(storefront, listing_id) == [
+        "alkahest.v1", "contact-exchange.v1",
+    ]
+
+
+async def test_a_marked_open_listing_closes_at_the_next_cycle(storefront):
+    listing_id = await _approved_listing(storefront)
+    key = _approval_rows(storefront)[0][0]
+    # A stop between the mark and the close leaves this, with nothing changed.
+    await _store(storefront).raise_epoch(key, close=True)
+
+    preview = await storefront.run(dry_run=True)
+    assert closes(preview) == {listing_id: "no_settlement_option"}
+    assert _row(storefront, listing_id)["status"] == "open"
+
+    report = await storefront.run()
+
+    assert closes(report) == {listing_id: "no_settlement_option"}
+    assert _row(storefront, listing_id)["status"] == "closed"
+
+
+# -- one listing's sends take turns --------------------------------------------
+
+
+class _SignallingLocks(ListingLocks):
+    """The storefront's locks, saying when a second send turn is asked for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.turns = 0
+        self.second_turn = asyncio.Event()
+
+    def send_turn(self, listing_id: str):
+        self.turns += 1
+        if self.turns == 2:
+            self.second_turn.set()
+        return super().send_turn(listing_id)
+
+
+class _HeldRegistries(RecordingRegistries):
+    """Holds the next publication until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hold = False
+        self.holding = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def publish_listing_per_registry(self, *, payloads):
+        if self.hold:
+            self.hold = False
+            self.holding.set()
+            await asyncio.wait_for(self.release.wait(), timeout=10)
+        return await super().publish_listing_per_registry(payloads=payloads)
+
+
+async def _held_refresh(storefront: Storefront) -> tuple[str, Any, asyncio.Task]:
+    """A listing whose approved rate change a cycle is publishing, held."""
+    listing_id = await _approved_listing(storefront)
+    _publishing(storefront, anvil_alkahest(SIGNER), _clauses("2"))
+    (entry,) = _awaiting(await storefront.run())
+    await _approve(storefront, entry)
+    storefront.locks = _SignallingLocks()
+    registries = storefront.registries = _HeldRegistries()
+    registries.hold = True
+    cycle = asyncio.create_task(storefront.run())
+    await asyncio.wait_for(registries.holding.wait(), timeout=10)
+    runtime = replace(
+        _settling_runtime(
+            storefront.db, SIGNER, storefront.composition, _clauses("2"),
+            sites=("site-a",),
+        ),
+        publication_approval_mode=PublicationApprovalMode.OPERATOR,
+        listing_locks=storefront.locks,
+        registry_configuration=SimpleNamespace(
+            urls=(REGISTRY_URL,), client_factory=lambda _signer: registries
+        ),
+    )
+    return listing_id, runtime, cycle
+
+
+async def test_a_resume_waits_for_the_cycles_send_and_sends_the_stored_terms(
+    storefront,
+):
+    listing_id, runtime, cycle = await _held_refresh(storefront)
+    registries = storefront.registries
+
+    resume = asyncio.create_task(resume_listing(runtime, listing_id))
+    await asyncio.wait_for(storefront.locks.second_turn.wait(), timeout=10)
+    assert registries.sent == []
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(cycle, resume), timeout=10)
+
+    sends = [body for operation, _, _, body in registries.sent if operation == "publish"]
+    assert len(sends) == 2
+    assert sends[1]["settlement_options"] == _row(storefront, listing_id)[
+        "settlement_options"
+    ]
+
+
+async def test_a_sellers_close_commits_while_a_send_is_held(storefront):
+    listing_id, runtime, cycle = await _held_refresh(storefront)
+    registries = storefront.registries
+
+    close = asyncio.create_task(close_listing_as_seller(runtime, listing_id))
+    await asyncio.wait_for(storefront.locks.second_turn.wait(), timeout=10)
+    assert _row(storefront, listing_id)["status"] == "closed"
+    assert registries.sent == []
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(cycle, close), timeout=10)
+
+    assert [operation for operation, _ in registries.operations()][-1] == "closed"
+
+
+async def test_a_removal_closes_while_a_send_is_held(storefront):
+    listing_id, _runtime, cycle = await _held_refresh(storefront)
+    registries = storefront.registries
+    # A removal reaches no send turn before it has closed locally, so a second
+    # cycle over the emptied source is what commits it beside the held one.
+    storefront.sites["site-a"].serve(
+        _hinted({"settlements": []})
+    )
+    removal = asyncio.create_task(storefront.run())
+    await asyncio.wait_for(storefront.locks.second_turn.wait(), timeout=10)
+    assert _row(storefront, listing_id)["status"] == "closed"
+
+    registries.release.set()
+    await asyncio.wait_for(asyncio.gather(cycle, removal), timeout=10)
+
+    assert [operation for operation, _ in registries.operations()][-1] == "closed"
+
+
+async def test_a_paused_listing_is_refreshed_and_published_as_before(storefront):
+    listing_id = await _approved_listing(storefront)
+    await storefront.db.set_listing_paused(listing_id=listing_id, paused=True)
+    _publishing(storefront, anvil_alkahest(SIGNER), _clauses("2"))
+    (entry,) = _awaiting(await storefront.run())
+    await _approve(storefront, entry)
+
+    report = await storefront.run()
+
+    assert [item["listing_id"] for item in actions(report, "refresh")] == [listing_id]
+    assert ("publish", listing_id) in storefront.registries.operations()
+
+
+async def test_an_approved_rate_change_adds_no_identity_field(storefront):
+    storefront.sites["site-a"].serve(_priced(_rate("12.50")))
+    storefront.registries.urls = [REGISTRY_URL, "https://second.example"]
+    listing_id = await _approved_listing(storefront)
+    forget_fields(storefront.db, listing_id, "host_id", "capacity_backing")
+    storefront.sites["site-a"].serve(_priced(_rate("9.00")))
+    (entry,) = _awaiting(await storefront.run())
+    await _approve(storefront, entry)
+
+    await storefront.run()
+
+    stored = _row(storefront, listing_id)["listing_resource"]
+    assert stored["asking_rate"]["amount"] == "9.00"
+    assert "host_id" not in stored and stored["capacity_backing"] == "backed"
+    bodies = {
+        url: body
+        for operation, url, _, body in storefront.registries.sent
+        if operation == "publish"
+    }
+    assert set(bodies) == {REGISTRY_URL, "https://second.example"}
+    for body in bodies.values():
+        assert "host_id" not in body["listing_resource"]
+        assert body["listing_resource"]["capacity_backing"] == "backed"

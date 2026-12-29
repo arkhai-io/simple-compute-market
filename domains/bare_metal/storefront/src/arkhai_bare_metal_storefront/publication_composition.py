@@ -141,6 +141,7 @@ def build_publication_cycle(
         approval_mode=runtime.publication_approval_mode,
         approval_retention_seconds=runtime.publication_approval_retention_seconds,
         settlement_composition=lambda: runtime.settlement_composition,
+        locks=runtime.operator_listing_locks,
     )
     return cycle
 

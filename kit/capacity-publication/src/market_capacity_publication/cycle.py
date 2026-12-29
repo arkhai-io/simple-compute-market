@@ -264,9 +264,9 @@ class RefusedCandidates:
 
     def _choices(
         self, candidate: Mapping[str, Any], refusal: Exception
-    ) -> SettlementChoices | None:
-        answer = getattr(self._approval, "candidate_choices", None)
-        return None if answer is None else self._call(answer(candidate, refusal))
+    ) -> SettlementChoices:
+        assert self._approval is not None
+        return self._call(self._approval.candidate_choices(candidate, refusal))
 
     def _close(
         self, source: Mapping[str, Any], refusal: Exception

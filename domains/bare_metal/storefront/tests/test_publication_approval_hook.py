@@ -9,6 +9,7 @@ is read beyond a listing's binding, which the double storefront answers.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from market_storefront_kit.dispute_configuration import RegistryDisputePolicy
 from arkhai_bare_metal_storefront.publication_approval import (
     BareMetalPublicationApproval,
 )
+from arkhai_bare_metal_storefront.publication_terms import ConfiguredTerms
 from arkhai_bare_metal_storefront.settlement_composition import (
     build_bare_metal_settlement_registry,
 )
@@ -110,7 +112,12 @@ def _hook(composition: _Composition) -> BareMetalPublicationApproval:
         raise AssertionError("classification publishes nothing")
 
     return BareMetalPublicationApproval(
-        composition=lambda: composition, sqlite_client=_Bindings(), republish=republish
+        composition=lambda: composition,
+        sqlite_client=_Bindings(),
+        republish=republish,
+        listing_state=lambda _listing_id: nullcontext(),
+        site_view=lambda _site_id: pytest.fail("classification reads no site"),
+        configured=ConfiguredTerms(),
     )
 
 

@@ -44,6 +44,7 @@ from market_alkahest.alkahest import get_recipient_arbiter
 from market_alkahest.dev_chain import anvil_address_book_path
 from market_capacity_publication import (
     BoundListing,
+    ListingLocks,
     PublicationApprovalMode,
     PublicationBinding,
     SiteDerivationLog,
@@ -278,7 +279,8 @@ class RecordingRegistries:
         for url, request in payloads.items():
             body = request.to_dict()
             self.sent.append(("publish", url, str(body["listing_id"]), body))
-            results.append(self._result("publish", url))
+            # Each result carries the payload sent, as the real client's does.
+            results.append({**self._result("publish", url), "payload": body})
         return results
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
@@ -339,6 +341,8 @@ class Storefront:
         self.approval_mode = PublicationApprovalMode.AUTOMATIC
         self.approval_retention_seconds: int | None = None
         self.composition: BareMetalStorefrontSettlementComposition | None = None
+        # The process's listing locks, which ``operator`` mode publishes under.
+        self.locks = ListingLocks()
 
     async def run(self, *, dry_run: bool = False, poll: bool = True) -> dict[str, Any]:
         """Poll every site, as the lane steps ``site-projections``, then run a cycle.
@@ -356,7 +360,7 @@ class Storefront:
             site_projections=self.projections,
             site_ids=list(self.sites),
             registry_client_factory=self.registries,
-            registry_urls=(REGISTRY_URL,),
+            registry_urls=tuple(self.registries.urls),
             storefront_url=STOREFRONT_URL,
             seller_principal=SELLER,
             build_payload=self.terms,
@@ -368,6 +372,7 @@ class Storefront:
             approval_mode=self.approval_mode,
             approval_retention_seconds=self.approval_retention_seconds,
             settlement_composition=lambda: self.composition,
+            locks=self.locks,
         )
         return await cycle.run(dry_run=dry_run)
 
@@ -399,6 +404,22 @@ class Storefront:
                 (listing_id,),
             ).fetchone()
         return {"max_duration_seconds": row[0], "listing_resource": row[1]}
+
+
+def forget_fields(db: SQLiteClient, listing_id: str, *names: str) -> None:
+    """Leave a stored listing as a release that did not publish ``names`` wrote it."""
+    with sqlite3.connect(db.db_path) as conn:
+        (stored,) = conn.execute(
+            "SELECT listing_resource FROM listings WHERE listing_id = ?", (listing_id,)
+        ).fetchone()
+        resource = json.loads(stored)
+        for name in names:
+            assert name in resource
+            del resource[name]
+        conn.execute(
+            "UPDATE listings SET listing_resource = ? WHERE listing_id = ?",
+            (json.dumps(resource), listing_id),
+        )
 
 
 def closes(report: dict[str, Any]) -> dict[str, str]:
@@ -2527,3 +2548,31 @@ async def test_an_unbacked_listing_whose_origin_loses_its_contact_closes(
         "reason": "no_settlement_option",
         "mechanisms": ["contact-exchange.v1"],
     }
+
+
+async def test_a_rate_change_adds_no_identity_field_the_listing_never_published(db):
+    site = Site(_priced(_rate("12.50")))
+    storefront = Storefront(db, {"site-a": site})
+    storefront.registries.urls = [REGISTRY_URL, "https://second.example"]
+    await storefront.run()
+    listing_id = storefront.listing("site-a", "pool-1", "r1")[0]
+    forget_fields(db, listing_id, "host_id", "capacity_backing")
+    site.serve(_priced(_rate("9.00")))
+
+    report = await storefront.run()
+
+    assert [item["listing_id"] for item in actions(report, "refresh")] == [listing_id]
+    stored = json.loads(storefront.stored(listing_id)["listing_resource"])
+    assert stored["asking_rate"]["amount"] == "9.00"
+    assert "host_id" not in stored
+    assert stored["capacity_backing"] == "backed"
+    bodies = {
+        url: body
+        for operation, url, _, body in storefront.registries.sent
+        if operation == "publish"
+    }
+    assert set(bodies) == {REGISTRY_URL, "https://second.example"}
+    for body in bodies.values():
+        assert body["pricing"]["asking_rate"]["amount"] == "9.00"
+        assert "host_id" not in body["listing_resource"]
+        assert body["listing_resource"]["capacity_backing"] == "backed"

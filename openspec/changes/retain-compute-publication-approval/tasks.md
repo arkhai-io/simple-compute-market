@@ -1698,7 +1698,7 @@ and 6d's and 6e's requirements for bare metal). Touches `domains/bare_metal` and
 `domains/bare_metal/storefront`. It supersedes task 4.4's refresh of the whole fresh
 resource.
 
-- [ ] 6h.1 Build the two locks in the runtime (`runtime.py`) and give them to every
+- [x] 6h.1 Build the two locks in the runtime (`runtime.py`) and give them to every
   `PublicationRuntime`, asked for operator behaviour in `operator` mode — the cycle's
   (`publication.py`) and a seller's pause, resume and close (`listing_controls.py`) — with
   each local write of status or terms, the narrowed write's
@@ -1711,7 +1711,21 @@ resource.
   sources of 6f.4; the one-send-after-another and close-during-a-send cases of 6f.1; a
   paused bare-metal listing published as before; and a marked, open listing closed by the
   next cycle.
-- [ ] 6h.2 Have a refresh and a reopen write and publish the approved document's shape —
+  Done: locks on `BareMetalStorefrontRuntime` (`listing_locks`, `operator_listing_locks`),
+  given to the cycle and to the seller's close and resume; the two answers in
+  `publication_approval.py`, both reading held state through the new
+  `publication_terms.py`, which the cycle reads through too; both answers required on the
+  kit's `PublicationApprovalHook`; and a sweep at each cycle's start completing an
+  interrupted close (marked, open). Pause writes no status or term, so takes no lock.
+  Library integration (`test_publication_approval.py`): emptied and deleted lists beside
+  ready and unknown mechanisms; return only on a current-epoch approval; unreadable
+  `pricing`, family, model, pool-clause and model-clause shapes, an unreadable override and
+  a site not held, each closing nothing; an uncompilable clause; a disabled mechanism; a
+  partial removal; a marked open listing; a resume and a close and a removal beside a held
+  send; a paused listing refreshed. Unit (`test_publication_approval_hook.py`) still
+  passes; the agreement of the two answers is asserted in the integration file instead,
+  where a real database and held projection exist.
+- [x] 6h.2 Have a refresh and a reopen write and publish the approved document's shape —
   the stored identity with the approved terms — keeping the disclosure of the binding's
   backing and the refusal of a changed identity, in `automatic` mode too, which corrects a
   released defect outside the change's stated scope and only as far as the permanent
@@ -1720,11 +1734,41 @@ resource.
   `domains/bare_metal/storefront/tests/test_publication_cycle.py`: a rate change meeting a
   newly stated identity field leaves that field out of the stored row and of the document
   each of two registries is sent, and a backing disclosure still reaches both.
-- [ ] 6h.3 Verification point: `make -C domains/bare_metal test` and `make -C
+  Done: the refresh and reopen write `approval_resource`, which now also carries the
+  fresh disclosure of the backing, so a listing stored without one gains it (unit,
+  `test_storefront_publication.py`). Library integration, both modes: automatic in
+  `test_publication_cycle.py`, operator in `test_publication_approval.py`. The older
+  listing is made by removing the fields from the stored row.
+- [x] 6h.3 Verification point: `make -C domains/bare_metal test` and `make -C
   domains/bare_metal/storefront test` pass (unit, library integration), and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: `e2e_bare_metal_publication` runs bare-metal publication in `automatic` mode,
   the corrected refresh among it; none runs operator mode, and none is owed (D14).
+  Done: `make -C domains/bare_metal test` 230 passed (unit);
+  `make -C domains/bare_metal/storefront test` 910 passed (unit, library and application
+  integration) before the fresh-context check's fixes, and the two publication files
+  129 passed after them; `make -C kit/capacity-publication test` 339 passed.
+  `test-before --at 79e1a23f3` on `test_publication_approval.py` fails at collection (it
+  imports the new module), so shows no behaviour. No `Owed by validation:` lines.
+  `change-workflow run pre-commit --base feat/improve-seller-quickstarts` then passed
+  (relock, packaging, every suite, strict validation and `make check-repository`) on
+  this tree but for this line.
+
+Handoff notes (6h):
+
+- `BareMetalPublicationApproval` needs `listing_state`, `site_view` and `configured`
+  wherever it is built; `republish=None` makes a judge-only hook for 6i, which writes
+  through `write_narrowed_locally`. `configured` must carry the clauses the payload
+  builder reads, or an empty tier reads as a removal.
+- 6i: the cycle's `reopen` passes no `admitted`; add `gate.unwithdrawn` with 6i's
+  `apply_due`.
+- The test registry double now returns the sent payload, as the real client does;
+  without it operator mode reads every registry as behind.
+- Bare metal's storefront now requires `arkhai-kit-resource-pools-contracts>=0.8.0`.
+- Fixed from the fresh-context check: the sweep reports `close` only for a close made.
+  Left for triage: VM's sweep records `close` before closing, so a failed close reports
+  both; a preview of an interrupted close can list it twice, in both domains.
+
 
 ## 6i. Bare metal accepts and resumes only what it permits now
 

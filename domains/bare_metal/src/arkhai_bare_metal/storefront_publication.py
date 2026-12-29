@@ -348,13 +348,14 @@ def approval_resource(
 ) -> dict[str, Any]:
     """The listing shape a refresh of a stored listing offers: the stored
     identity, so a field the listing never published is no new term, with the
-    fresh derivation's term fields."""
+    fresh derivation's term fields and its disclosure of the backing, which the
+    binding fixes and a comparison has already matched against the source."""
     offered = {
         name: value
         for name, value in stored_resource.items()
         if name not in TERM_RESOURCE_FIELDS
     }
-    for name in TERM_RESOURCE_FIELDS:
+    for name in (*TERM_RESOURCE_FIELDS, "capacity_backing"):
         if name in fresh_resource:
             offered[name] = fresh_resource[name]
     return offered

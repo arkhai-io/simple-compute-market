@@ -487,26 +487,11 @@ class ApprovedTerms:
         return self.narrowed.digest != self.approved.digest
 
 
-class PublicationApprovalHook(Protocol):
-    """What the refusal path needs of a domain: its stored listing's approved
-    terms, classified, and the write of those terms narrowed.
-
-    The domain's new-listing and reconcile paths build the same values and
-    perform the same writes themselves, beside their own comparison.
-    """
-
-    async def approved_terms(self, listing: Mapping[str, Any]) -> ApprovedTerms: ...
-
-    async def write_narrowed(self, listing_id: str, terms: ApprovedTerms) -> Any: ...
-
-
 class SettlementChoiceHook(Protocol):
     """A domain's two answers about a listing's settlement choices: for a
     candidate its payload builder refused, from the derivation that refused it,
     and for one stored listing, from what the storefront holds, with no network
-    call. A cycle takes a domain with no ``candidate_choices`` to prove
-    nothing, closing and holding nothing on that ground; the judgement of
-    current permissions requires ``listing_choices``."""
+    call."""
 
     async def candidate_choices(
         self, candidate: Mapping[str, Any], refusal: Exception
@@ -515,6 +500,20 @@ class SettlementChoiceHook(Protocol):
     async def listing_choices(
         self, listing: Mapping[str, Any]
     ) -> SettlementChoices: ...
+
+
+class PublicationApprovalHook(SettlementChoiceHook, Protocol):
+    """What the refusal path needs of a domain: its stored listing's approved
+    terms, classified, the write of those terms narrowed, and what it could read
+    of a listing's settlement choices.
+
+    The domain's new-listing and reconcile paths build the same values and
+    perform the same writes themselves, beside their own comparison.
+    """
+
+    async def approved_terms(self, listing: Mapping[str, Any]) -> ApprovedTerms: ...
+
+    async def write_narrowed(self, listing_id: str, terms: ApprovedTerms) -> Any: ...
 
 
 # -- reopening outside a cycle ------------------------------------------------

@@ -571,6 +571,15 @@ def test_the_approval_resource_keeps_the_stored_identity_and_takes_fresh_terms()
     assert offered == {"region": "us-west", "access_methods": ["ssh"]}
 
 
+def test_the_approval_resource_discloses_the_backing_a_stored_listing_lacks():
+    offered = approval_resource(
+        stored_resource={"region": "us-west"},
+        fresh_resource={"region": "us-west", "capacity_backing": "backed"},
+    )
+
+    assert offered == {"region": "us-west", "capacity_backing": "backed"}
+
+
 def test_a_priced_resource_publishes_its_rate_in_pricing():
     rate = {"amount": "12.50", "asset": "usd", "period": "hour"}
     stored = {"region": "us-west", "gpu_count": 8, "asking_rate": rate}
