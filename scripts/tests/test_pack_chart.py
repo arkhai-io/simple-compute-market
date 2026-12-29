@@ -268,7 +268,13 @@ def stand_in(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         context = tmp_path_factory.mktemp("stand-in-context")
         _docker("build", "-q", "-f", str(STAND_IN), "--build-arg", f"HELM_VERSION={pin}",
                 "-t", tag, str(context))
-        _docker("push", "-q", tag)
+        # The registry takes any push, so this one reads no stored credential: with the
+        # developer's own configuration Docker asks its credential helper, which on
+        # Docker Desktop under WSL is a Windows program that at times never answers.
+        # An empty configuration names no context either, so the daemon is given.
+        daemon = _docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+        _docker("--config", str(tmp_path_factory.mktemp("docker-config")), "--host", daemon,
+                "push", "-q", tag)
         digests = json.loads(_docker("image", "inspect", "--format", "{{json .RepoDigests}}",
                                      tag))
         (named,) = [digest for digest in digests if digest.startswith(f"{address}/")]
