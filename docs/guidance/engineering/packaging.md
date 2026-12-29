@@ -5,11 +5,11 @@ tags: [engineering, packaging]
 # Packaging
 
 How a repository's packages get their environments, locks, and images without a list
-anyone maintains by hand, and how what an artifact holds is checked. Each tool's form
-of these rules is a file of its own: [Packaging Python](packaging-python.md),
-[Packaging with uv](packaging-uv.md),
-[Packaging with Hatchling](packaging-hatchling.md), and
-[Packaging with Docker](packaging-docker.md).
+anyone maintains by hand, which tool version writes a lock, and how what an artifact
+holds is checked and published. Each tool's form of these rules is a file of its own:
+[Packaging Python](packaging-python.md), [Packaging with uv](packaging-uv.md),
+[Packaging with Hatchling](packaging-hatchling.md), and [Packaging with
+Docker](packaging-docker.md).
 
 ## Nothing is maintained by hand
 
@@ -31,6 +31,19 @@ environment and image reads that declaration, and the one copy that cannot read 
 checked against it ([Packaging with uv](packaging-uv.md), "The runtime version reaches
 every consumer"; [Packaging with Docker](packaging-docker.md), "One runtime version").
 
+## A lock is written by a stated version of its tool
+
+Releases of a tool may write the same lock differently, so two contributors on
+different releases rewrite each other's locks. A repository states the version of the
+tool that writes each committed lock, exact or a minimum as the tool's own file says,
+and a command that writes the lock refuses a version outside it. Where the lock
+records its format's revision, a check fails on a lock carrying any other than the one
+the stated version writes.
+
+Only a command meant to change a lock writes it. Every other install, in an image or
+outside one, installs what the committed lock records and fails where the lock does
+not satisfy its project's manifest.
+
 ## An artifact whose name outlives a build is packed deterministically
 
 Where an artifact's name outlives the build that made it, such as a chart's or a
@@ -50,6 +63,11 @@ artifact and absent from the tree. An ignored-file check asks the version contro
 system about each of the package's member paths, such as with `git check-ignore` over
 them, never lists the tree's ignored files.
 
+What is published is the artifact that was checked. It is packed once, and the step
+that publishes it takes that artifact and refuses one changed since its checks. A
+publish command that packs again, as some do when given a directory, publishes an
+artifact no check read.
+
 An image's members do not keep the paths they were copied from, so its ignored-file
 check asks about the paths its build copies from the tree, before building, and
 refuses an ignored one, since a status report that omits ignored files calls that
@@ -57,6 +75,14 @@ tree clean. A build from a snapshot of the version control system's own file lis
 such as the tree `git add -A` would stage, extracted with `git archive`, copies no
 ignored path from the tree, and so meets the check. Built packages the build installs
 by a locked digest are outside it.
+
+A package whose members its build generates, such as compiled output, holds paths the
+version control system ignores by design. Its ignored-file check admits an ignored
+member only where the build reports having written it. The build makes that report as
+it writes, never by listing its output directory, which would admit a file an earlier
+build left there. The check also asks about the paths the build reads from the tree,
+as an image's does, since an ignored file the build reads can reach the artifact
+inside a generated one. Dependencies installed from the lock are outside it.
 
 ## Internal packages are consumed as built artifacts
 

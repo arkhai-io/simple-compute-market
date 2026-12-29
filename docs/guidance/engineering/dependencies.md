@@ -5,7 +5,7 @@ tags: [engineering, dependencies]
 # Dependencies
 
 Whether a package is in the right place, what counts as depending on another, and
-what a package declares. The forms these rules take in Python are
+what a package or a script declares. The forms these rules take in Python are
 [Dependencies in Python](dependencies-python.md).
 
 ## Three questions place a package
@@ -39,7 +39,30 @@ every import, not only those at the top of a module.
 
 A package declares every distribution it imports. An internal distribution declared
 but never imported is removed, or kept for a stated runtime reason — an entry point,
-a driver, an optional extra — recorded beside the declaration.
+a driver, an optional extra — recorded beside the declaration, or where the
+distribution is used if the manifest's format holds no comments.
+
+An external distribution may be declared without being imported because it is a tool,
+such as a linter, a compiler, or a test plugin. A script, a configuration file, or the
+build that names it shows its use, and needs no further reason. One that nothing
+imports or names is removed, or kept for a stated reason in the same way.
+
+A distribution whose code a package's build copies into the artifact is declared as a
+dependency of the build. The requirements the artifact publishes leave it out, since a
+consumer would otherwise install a second copy nothing uses. The build's configuration
+names each distribution it copies in, and the artifact carries their licences.
+
+## A script declares what it uses
+
+Scripts that belong to no package, in any language, declare the distributions they
+import in one place, and every command that runs them builds its environment from that
+declaration or verifies that its environment meets it, so no two commands run them
+with different distributions. A script that imports only its language's standard
+library, or the program that runs it, declares none.
+
+A program a script runs, as most shell scripts do, is one the repository's documented
+setup installs, or one the script checks for before it does anything, naming the
+program when it is missing.
 
 ## A port is satisfied structurally
 
