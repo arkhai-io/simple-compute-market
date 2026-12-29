@@ -17,18 +17,17 @@ from compute_provisioning_contracts import HostCreate
 
 from compute_provisioning_service import app_runtime
 from compute_provisioning_service.config import settings as service_settings
-from compute_provisioning_service.db.database import create_db_engine
 
-from .conftest import _initialize_test_database
+from .conftest import _create_test_database
 from .test_capacity_api import CapacityApi, capacity  # noqa: F401
 
 
 @pytest.fixture
-def db_engine(tmp_path):
+def db_engine(tmp_path, migrated_sqlite):
     """A fresh site's database: every table, and no pool."""
-    engine = create_db_engine(f"sqlite:///{tmp_path / 'provisioning.db'}", is_sqlite=True)
+    engine = _create_test_database(
+        tmp_path / "provisioning.db", migrated_sqlite, default_pool=False)
     try:
-        _initialize_test_database(engine, default_pool=False)
         yield engine
     finally:
         engine.dispose()

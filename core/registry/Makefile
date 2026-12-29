@@ -132,7 +132,7 @@ test-integration:
 # The integration suite's PostgreSQL variants alone, against the server
 # ARKHAI_TEST_POSTGRES_URL names; the root Makefile's test-registry-postgres runs it.
 test-integration-postgres:
-	uv run pytest tests/integration/ -m postgresql -v
+	uv run pytest -n $(TEST_PROCESSES) --dist worksteal tests/integration/ -m postgresql -v
 
 # Run code quality checks
 lint:
