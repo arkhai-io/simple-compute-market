@@ -52,7 +52,6 @@ revision.
 | the adjudicator's ruling | made (C), basis `adjudicator`, by `contested-payer-end`; failed in A, finding 3 |
 | the bare-metal buyer's stop on a setup-priced option | made (B) |
 | the bare-metal spot preemption | made (B) |
-| the rule system production's options take holds the mechanical rules | not made, finding 6 |
 
 The report states no basis for the two rulings beside "made". The basis and the adjudicator
 above are what the modules' shared assertion requires of a ruling before the observation is
@@ -82,7 +81,8 @@ buyer's stop, funds running out, the spot preemption and the term end.
 5. **A second run on one stack (B).** Every VM dispute module's listing was refused `409 this
    publication source is already bound to listing …`: a listing of the earlier run still held
    each module's fixed publication source.
-6. **Production's rule system.** Production's dispute authority is a release from before rule
+6. **Production's rule system.** Reported beside the observations; no requirement asks for
+   it. Production's dispute authority is a release from before rule
    systems: its public description states no `rule_systems` and no `default_rule_system`. It
    advertises the mechanical rules in the earlier form, `automatic_rulings.delivery_end` with
    `first_claim: mechanical`, payee endorsement and revisions, for `arkhai.payments.v1`, and a

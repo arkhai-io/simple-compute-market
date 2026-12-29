@@ -1961,6 +1961,8 @@ coordinator writes, and the design's evidence requirements table.
   puts the ruling after the contest. The report also places finding 4 in the VM and the
   bare-metal storefront, while the two observations it cost are both VM modules'; the file states
   both. The next run's outcomes are added to the same file.
+  Correction: evidence on production's rule system is no longer required (D7, the owner's
+  decision after that run); the file keeps the coordinator's report of it as finding 6.
 - [ ] 9.2 Record each observation's outcome against the evidence requirements table, and
   apply D9: every row but the paid-out case's made; the paid-out case made or unproven
   naming its requirement; a contested ruling made only with basis `adjudicator` by
@@ -1970,7 +1972,7 @@ coordinator writes, and the design's evidence requirements table.
   failure goes to triage, returning to the change that owns the code (D9). Verify: the table names an
   outcome for every row, one row for each observation a module logs.
   Open: the table names every row's outcome, and D9 is not met. Two rows that must be made
-  failed, and D7's is not made; the notes below say what each waits for. Fixed here, each a
+  failed; the notes below say what each waits for. Fixed here, each a
   difference between the live run and what this change's stages, assertion or double expected:
   - **lse09.** The storefront records the earliest end (`deal-lifecycle`, "End service keeps the
     earliest final request"), and the buyer sends its stop before its surrender, so on wall time the
@@ -2027,7 +2029,8 @@ Handoff of section 9:
   revision, and both parties' evidence. 10.1 needs the first.
 - The owner decided the rows made at `b9ec3c642` stand, so that run needs only
   `scenarios/vms/live/test_site_end_unheard.py` and `scenarios/vms/live/test_contested_evidence.py`.
-- Waiting on the owner: whether D7's row stays, its evidence being of production's deployment.
+- The owner decided that no evidence from production is required: D7 is met by the two mechanical
+  rulings the table already observes, both made, and its production row is gone from the table.
 - End-to-end, corrected: beside the coordinator's modules, the double's mapping item and the two
   shared contest stages run in `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, and the
   kept clients' transport in every lane. Validation's pipeline must show
@@ -2122,9 +2125,10 @@ Handoff of section 10:
 - [ ] 11.5 Roadmap currency: in `docs/development/ROADMAP.md`, Goal 8 — remove this
   change's gap row or restate what remains of it; reword the "Done when"'s live-evidence
   clause to D5's rule, its contested case's ruling as an adjudicator's (D6) and its
-  bare-metal claim as D10 shows it; record mechanical remedies met on the coordinator's
-  evidence that the rule system production's options take holds the mechanical rules, or
-  the row's block where it is not (D7); in "Accepted limitations", state that a person's
+  bare-metal claim as D10 shows it; record mechanical remedies met on the
+  live mechanical rulings of the seller's filing and the payee's revision in test mode,
+  reword to that the "Done when"'s clause on the deals a production seller's options name, and
+  drop the gap row's block (D7); in "Accepted limitations", state that a person's
   ruling of a contested case stays unobserved live and what qualifies that route (D6), and
   correct the advisory time to rule (D15); add the unowned row
   for a case over paid-out money observed live where it closed unproven (D9). Name the
@@ -2167,7 +2171,10 @@ Handoff of section 10:
   - D6, D10, D13, D14: through this change's deltas to `test-compatibility` and
     `deployment-state`; `e2e-tests/README.md` as sections 3–7 wrote it.
   - D7, D15: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and
-    "Current limits"; `docs/operator-handbook.md`, "What each dispute outcome shows".
+    "Current limits"; `docs/operator-handbook.md`, "What each dispute outcome shows", and, in
+    D18's subsection of "Upgrading a deployment", that a deal naming no rule system takes the
+    authority's default, which must hold the mechanical rules for its filings to be ruled
+    without a person (D7).
   - D6, D7: `docs/development/ROADMAP.md`, Goal 8, as 11.5 writes it.
   - D4, D8: `docs/development/ROADMAP.md`, Goal 8, as 11.5 writes it.
   - D11: `openspec/specs/deal-lifecycle/spec.md`, through this change's delta.

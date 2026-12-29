@@ -422,43 +422,39 @@ Rejected:
 - Accepting either basis. The evidence would no longer say who ruled, and a case that
   reached the wrong judge would pass.
 
-### D7 — Mechanical remedies stay a Goal 8 acceptance criterion, met on the coordinator's evidence
+### D7 — Mechanical remedies are met by an authority's live rulings in test mode, never by evidence from production
 
 The full form of Goal 8 includes mechanical remedies: a seller's `delivery_end` filing
-ruled without a person, for the deals a production seller's options make. Arkhai operators
-rule by hand today. A hosted authority has made that ruling on a topology prepared for live
-verification, which shows that SCM's filing is one an authority can rule mechanically; it
-does not show what happens to a production deal.
+ruled without a person. The criterion is that a hosted dispute authority, in test mode,
+rules such a filing mechanically, live, under a rule system the deal names. Two rows of the
+evidence requirements observe it: the seller's filing, and the payee's revision, each ruled
+with basis `payee_filed`. Goal 8's "Done when" says so in place of its condition on the
+deals a production seller's options name.
 
-The capability belongs to a rule system, not to an authority as a whole. The criterion is
-that **the rule system production's options take holds the mechanical rules**: the one they
-name, or the authority's default while they name none. Options name none until a release
-carries this change, and every deal made under `marketplace-v0.5.0` takes the default for
-its whole life, so the default is what the evidence shows first.
+The capability belongs to a rule system, not to an authority as a whole. SCM's part is a
+filing an authority can rule mechanically and the servicing of whatever the ruling does, and
+the test-mode rulings show both. SCM builds nothing further for the criterion: the storefront
+already files the claim the authority may rule without a person and sends no stop or reversal
+of its own, and D17 lets its offers name the rule system.
 
-SCM builds nothing further for this criterion. The storefront already files the claim the
-authority may rule without a person, sends no stop or reversal of its own, and services
-whatever the ruling does; D17 lets its offers name the rule system. The roadmap states the
-criterion and names the capability as what blocks it, and says nothing of how or when the
-authority provides it.
-
-The criterion sits in this change's row of the roadmap's gap table. It is met when a
-coordinator writes evidence into the change that it holds; the closeout gates on that
-evidence and takes it in good faith (D2). No module of this repository reads deployed state
-for it.
+Which rules a deployed authority holds is its deployment's configuration. A deal that names
+no rule system takes the authority's default, every deal made under `marketplace-v0.5.0`
+among them, so an authority moving to a release with rule systems keeps those deals'
+mechanical rulings only if its default holds the mechanical rules. The operator handbook says
+so where it gives the upgrade order (D18).
 
 Rejected:
 
+- Requiring evidence that the rule system production's options take holds the mechanical
+  rules, the coordinator reporting it and the closeout waiting on it. The owner's reason: a
+  change in development is not gated on evidence from production. No commit of this change
+  could make that evidence pass or fail, and it would hold the closeout until another
+  service's deployment is upgraded.
 - Requiring production's options to name such a rule system. They cannot before a release
   carries this change, and a change cuts no release.
-- Keeping "the authority production options name rules a seller's filing without a person".
-  One authority can hold rule systems that do and rule systems that do not.
 - A read-only live module reading the production authority's description and holding its
-  rule systems to the mechanical rules. Reading deployed state is the coordinator's, not
-  the repository's harness's.
-- The coordinator's summary asserting by alias that the topology's authority is
-  production's. It states an identity, not the capability the criterion names.
-- Dropping mechanical remedies from the goal because one topology has shown one.
+  rule systems to the mechanical rules. Reading deployed state is not the harness's.
+- Dropping mechanical remedies from the goal. The rulings that meet them have been made.
 - Stating the dispute authority's delivery plan in this repository. The roadmap states
   SCM's acceptance criteria and what blocks them, and is not a roadmap for another
   service.
@@ -482,8 +478,8 @@ switch shipped absent unremarked.
 ### D9 — What must be observed before the change closes out
 
 Every observation in the evidence requirements table must be made before this change
-closes out, the contested case's ruling (D6) and the mechanical-remedy evidence (D7)
-among them, with one exception: the case over a paid-out part may close unproven.
+closes out, the contested case's ruling (D6) and the mechanical rulings that meet Goal 8's
+mechanical remedies (D7) among them, with one exception: the case over a paid-out part may close unproven.
 
 A part pays out at its `releaseAt`, its stop plus the Agreement's dispute window, which
 is at least the authority's advertised minimum filing window plus the delivery deadline
@@ -509,7 +505,7 @@ Rejected:
 
 - Every observation required, the paid-out case included. The change would wait on a
   topology no production authority resembles.
-- Only D6 and D7 required. The setup charge's return and the double's unqualified
+- Only D6's and D7's observations required. The setup charge's return and the double's unqualified
   arithmetic could close unseen, undercutting D11.
 - The double's corrections in another change. The double and its assertions are in
   `tools/mediation-lane-double` and `e2e-tests`, which this change already touches, and
@@ -1163,7 +1159,6 @@ product code moves every row, and that commit or the next records it.
 | the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `4ef03c3ae` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
 | the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `4ef03c3ae` | must be made | made |
 | the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `4ef03c3ae` | must be made | made |
-| The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made | not made: production's authority is from before rule systems, and states the mechanical rules in the earlier form |
 
 The outcomes are those of the coordinator's runs of 2026-12-29, in
 [`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);

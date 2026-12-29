@@ -65,8 +65,8 @@ evidence rests on.
 - **A buyer's contested case is ruled live by an adjudicator**, on a running part and on a
   part its payer stopped, standing in for the person who rules it in production, and this
   change does not close out without it (D6, D9). The seller's filing and the payee's
-  revision are observed again, under a rule system the deal names (D5). Mechanical remedies
-  stay an acceptance criterion, met on the coordinator's evidence (D7).
+  revision are observed again, under a rule system the deal names (D5). Those two
+  meet Goal 8's mechanical remedies; nothing is asked of production (D7).
 - **A seller's offers may name a rule system** (D17, D18): a `[[Dispute]]` entry gains
   `rule_system`, `dispute_window_seconds` and `case_hold_max_seconds`, a registry's
   recommendation carries them, and a payments clause may leave its window to the entry. The
@@ -169,13 +169,12 @@ None.
 - `unify-vm-and-bare-metal-storefronts` retires the bare-metal storefront program and its
   chart; this change's live stages and requirements are shaped per domain, and its
   payments example as VM's, so that change moves them with the least rework (D13, D14).
-- **External needs, at live verification, not at design** (D2, D6, D7, D9): a topology
+- **External needs, at live verification, not at design** (D2, D6, D9): a topology
   with Arkhai payments in test mode, a hosted mediation authority serving the vendored
   contract in test mode, a rule system there whose chain holds the mechanical rules and the
   `contested-payer-end` adjudicator, registries recommending the authority with that rule
-  system, both compute domains on mock provisioning, optionally a short minimum filing
-  window, and the coordinator's evidence that the rule system production's options take
-  holds the mechanical rules.
+  system, both compute domains on mock provisioning, and optionally a short minimum filing
+  window.
 - **`dev` is merged into this branch before round 2** (D16).
 - **Builds on**, all archived: `switch-on-hosted-per-period-vm` (the live verification
   form, the VM scenarios and their shared assertions, the VM example),
@@ -283,7 +282,8 @@ The paths this change creates:
   service's own live tests as what qualifies that route; `openspec/specs/test-compatibility/spec.md` and
   `e2e-tests/README.md`, for the adjudicator's two rulings.
 - D7: `docs/development/ROADMAP.md`, Goal 8; `openspec/specs/deal-lifecycle/architecture.md`,
-  "External authorities" and "Current limits".
+  "External authorities" and "Current limits"; `docs/operator-handbook.md`, "Upgrading a
+  deployment", that an upgraded authority's default rule system must hold the mechanical rules.
 - D8: `docs/development/ROADMAP.md`, Goal 8's unowned work, where the row is recorded
   now.
 - D9: `docs/development/ROADMAP.md`, Goal 8's unowned work, for the paid-out case where it
