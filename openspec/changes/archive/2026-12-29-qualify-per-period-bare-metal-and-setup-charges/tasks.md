@@ -1193,14 +1193,17 @@ Handoff of section 10:
   name the lanes' rule system, `e2e_credits_payment_deal` among them — with the local Helm
   release's mediation-check pod from the same validation, and name the live modules as the
   coordinator's evidence, in no lane.
-  Done: the evidence is validation 93's, of `0a586b03f`, the commit before `dev`'s merge.
-  Validation 99, of the merged `f7ddcf88b`, passed with every evidence kind waived by the
-  owner (workflow log, seq 140), so no pipeline ran on the merge; closeout changes no code.
-  The pipeline run passed: its jobs `e2e-vm`, `e2e-bare-metal`, `e2e-apicredits` (4 passed)
-  and `native-ansible-gate` (19 run, none failed). Their log prints no scenario name; the
-  scenarios the task lists are the ones the lanes' marker expressions select. Helm: the
-  local release's payments check and mediation-check pods passed. Section 9's and 10's owed
-  lane rows are among them.
+  Done: unrun on the merged code. The owner waived the pipeline, local and Helm evidence for
+  the merged `f7ddcf88b` (workflow log, seq 140), so validation 99 assessed none, and no
+  change owes the run. Each side of the merge passed the pipeline on its own: this change at
+  `0a586b03f` (validation 93), and `dev` in run 52594145739 of `3a697cada`, whose tree is
+  `6fc289da6`'s. The merged tree passed every suite and the packaging checks in the merge's
+  pre-commit run.
+  Validation 93's run, of the code before the merge: its jobs `e2e-vm`, `e2e-bare-metal`,
+  `e2e-apicredits` (4 passed) and `native-ansible-gate` (19 run, none failed) passed. Their
+  log prints no scenario name; the scenarios the task lists are the ones the lanes' marker
+  expressions select, section 9's and 10's owed lane rows among them. Helm, in the same
+  validation: the local release's payments check and mediation-check pods passed.
   The live modules are in no lane. They are the coordinator's evidence, every row made:
   `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md`.
 - [x] 11.9 Promotion: write the permanent documents and complete the design promotion
