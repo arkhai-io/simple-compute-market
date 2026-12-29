@@ -1144,24 +1144,29 @@ clock reaches its end (D24), as the storefront and buyer they run against do. Th
 which a buyer from before this change refuses. A later commit changing a module, a stage or that
 product code moves every row, and that commit or the next records it.
 
-| Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) |
-|---|---|---|---|---|
-| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `8cf1ea0e0` | must be made |
-| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `8cf1ea0e0` | must be made |
-| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) |
-| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) |
-| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `8cf1ea0e0` | must be made |
-| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `8cf1ea0e0` | must be made |
-| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `8cf1ea0e0` | must be made |
-| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made |
-| the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) |
-| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `8cf1ea0e0` | may close unproven, tabled |
-| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made |
-| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made |
-| the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) |
-| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `8cf1ea0e0` | must be made |
-| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `8cf1ea0e0` | must be made |
-| The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made |
+| Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) | Outcome, run of `b9ec3c642` |
+|---|---|---|---|---|---|
+| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `8cf1ea0e0` | must be made | made |
+| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `8cf1ea0e0` | must be made | made |
+| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) | made |
+| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) | made |
+| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `8cf1ea0e0` | must be made | made |
+| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `8cf1ea0e0` | must be made | made |
+| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `8cf1ea0e0` | must be made | failed: the stage's expected end (9.2) |
+| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made | failed: the authority's own mapping item, which the double and the shared assertion lacked (9.2) |
+| the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
+| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `8cf1ea0e0` | may close unproven, tabled | made |
+| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made | made |
+| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made | made |
+| the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
+| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `8cf1ea0e0` | must be made | made |
+| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `8cf1ea0e0` | must be made | made |
+| The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made | not made: production's authority is from before rule systems, and states the mechanical rules in the earlier form |
+
+The outcomes are those of the coordinator's runs of 2026-12-29, in
+[`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
+an observation failed in one run and made in another is made. A ruling's basis and
+adjudicator are those its module's shared assertion requires; the report does not state them.
 
 The earlier observations not repeated — the buyer's stop, funds running out, the
 preemption and the term end of 2026-11-23 — are the evidence of the change that required

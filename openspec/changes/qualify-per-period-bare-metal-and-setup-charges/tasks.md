@@ -1939,7 +1939,7 @@ dispute filings are verified live against a prepared topology". Touches
 `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`, which the
 coordinator writes, and the design's evidence requirements table.
 
-- [ ] 9.1 The coordinator prepares a topology meeting the README's requirements, runs
+- [x] 9.1 The coordinator prepares a topology meeting the README's requirements, runs
   the modules of the evidence requirements table at or after their minimum commits,
   and writes `live-verification.md` in
   `docs/attachments/qualify-per-period-bare-metal-and-setup-charges/`:
@@ -1951,6 +1951,16 @@ coordinator writes, and the design's evidence requirements table.
   faith, confirms it is present, public-safe and names each observation's outcome, and
   commits it if the coordinator left it uncommitted. Without it the session stops, the
   change waiting on it.
+  Done. The coordinator reported its runs of `b9ec3c642` by message (workflow log, seq 115) and
+  committed no file, so this session wrote `live-verification.md` from that message, taking it in
+  good faith: the commit, the three runs, an outcome for each row and D7's evidence. It left out
+  the identifiers and references the report quotes from the run's records. The report says
+  "made" of the two rulings and not on what basis; the file says the shared assertion requires
+  `adjudicator` and `contested-payer-end`. The report has the adjudicator ruling before the storefront's servicing step (finding 3);
+  the file adds that the failed assertion follows the one finding the contest on the record, which
+  puts the ruling after the contest. The report also places finding 4 in the VM and the
+  bare-metal storefront, while the two observations it cost are both VM modules'; the file states
+  both. The next run's outcomes are added to the same file.
 - [ ] 9.2 Record each observation's outcome against the evidence requirements table, and
   apply D9: every row but the paid-out case's made; the paid-out case made or unproven
   naming its requirement; a contested ruling made only with basis `adjudicator` by
@@ -1959,10 +1969,73 @@ coordinator writes, and the design's evidence requirements table.
   change's own defect, fixed here with the lowest-level test that shows it; any other
   failure goes to triage, returning to the change that owns the code (D9). Verify: the table names an
   outcome for every row, one row for each observation a module logs.
+  Open: the table names every row's outcome, and D9 is not met. Two rows that must be made
+  failed, and D7's is not made; the notes below say what each waits for. Fixed here, each a
+  difference between the live run and what this change's stages, assertion or double expected:
+  - **lse09.** The storefront records the earliest end (`deal-lifecycle`, "End service keeps the
+    earliest final request"), and the buyer sends its stop before its surrender, so on wall time the
+    payments authority's stop is usually the earlier. The stage expected the surrender, which holds
+    only in a lane, whose one instant the surrender wins. It now expects the earlier of the two,
+    from the payments snapshot (`surrendered_end`), and fails naming it when that is not later than
+    the site's end. Unit tests cover the choice of the two, and `assert_payer_surrender_ruled` on a
+    payer's stop before and at the surrender; none covers the stage's read of the snapshot or its
+    new failure. No product code changed.
+  - **lce11.** The authority's record held an `arkhai.mediation.mapping.v1` item of its own; every
+    filed entry of the vendored contract's ruling traces holds one, though its shorter record
+    examples do not. The double added none. It now does,
+    the item equal to the first trace's, its terms mapped as all six `mappings` vectors map them;
+    a term missing or malformed gives an unreadable mapping naming it, never a refused filing;
+    it compares no part with them, a deviation its README states. `assert_contested_evidence`
+    requires exactly one, the authority's, and holds the filer's two items as before.
+  - **lc09 and lce10.** The adjudicator may rule before the storefront's read that follows the
+    contest. Both stages now expect the end that same read's record gives (`expected_end`): the
+    standing one until the case is ruled, then the earlier of it and the ruling's. A ruling made before any contest
+    still fails, on the answers the record holds, which no test shows. The function
+    is unit-tested; no lane rules before that read, so only a live run reaches the ruled branch.
+  - **lce08.** The watchdog's decision is a later read of its clock than its second probe, so the
+    stage requires it no earlier, not equal. The lane twin keeps the equality, on one instant.
+    No test holds the relaxed check.
+  These four are differences in this change's own live modules, or in the evidence assertion D21
+  reshaped, and small, so they are fixed here rather than sent to section 10 or triage; 10 keeps
+  the reversal's arithmetic, which no run has reached.
+  Outside the plan, small and understood, so fixed here rather than left to triage:
+  - **Finding 4.** `httpx` keeps an idle connection five seconds and the storefronts' `uvicorn`
+    closes one after five, both by default, so a request sent about then fails unanswered. Read
+    from the two defaults, not reproduced. The storefront, registry and provisioning clients the
+    scenarios' fixtures and the lane's time keep between requests drop an idle connection after
+    two (`kept_transport`), rather than one route retrying. The run saw it of storefronts alone;
+    the other two services run the same server on the same default. The clients of the doubles'
+    controls and the credits service are as they were. No test holds it.
+  - **Finding 5.** `e2e-tests/README.md` requires a storefront holding no open listing of an
+    earlier run. The modules' cleanup still closes none.
 - [ ] 9.3 Verify the section: `make check-public-content` on the staged summary and
   `change-workflow run pre-commit qualify-per-period-bare-metal-and-setup-charges`
   passing. End-to-end: the modules of the evidence requirements table, run by the
   coordinator; no pipeline lane runs them.
+  Open with 9.2: the coordinator's next run is its end-to-end. What this section holds passes:
+  `make check-public-content` with the summary staged, and `pre-commit` in full, every suite
+  included. Among them `make test-mediation-lane-double` (unit and library integration: the
+  filed entry's mapping item, its terms against the contract's vectors, a malformed term) and
+  `make test-e2e-unit` (unit, 2014 passed and one skipped, and 8 library integration). The
+  double's integration test and the contested-evidence cases fail against the round's base,
+  `b9ec3c642`; the stages' two helpers were not run there.
+
+Handoff of section 9:
+
+- Waiting on the coordinator: another run, from this section's commit or later, never the
+  `8cf1ea0e0` the table still names (the next commit records the move), on a storefront with no open listing of an earlier run. It owes the surrender ruling with the
+  revision, and both parties' evidence. 10.1 needs the first.
+- Waiting on the owner: what D7's row becomes while production's authority is from before rule
+  systems; and whether the rows made at `b9ec3c642` stand, since the design has a commit that
+  changes a stage move every row.
+- End-to-end, corrected: beside the coordinator's modules, the double's mapping item and the two
+  shared contest stages run in `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, and the
+  kept clients' transport in every lane. Validation's pipeline must show
+  them passing.
+- Seen and left: a storefront that has already recorded the payer's stop when the surrender
+  arrives selects the stop, signs no claim, and the buyer files no case. The specification says
+  so ("An earlier selected end MUST suppress the claim"). The live stage would fail there at its
+  acknowledgement; the module's holds keep the storefront from reading payments between the two.
 
 ## 10. The mediation double held to the authority's output
 
@@ -2090,6 +2163,8 @@ whatever the outputs, the descriptions that call these rows unqualified:
     operator rule the contested case, "Private Service Dependencies" and "Live
     verification"; `e2e-tests/README.md` and the double's README as sections 8g–8i wrote
     them.
+    The first also takes the double's mapping item on a filed entry, and that it states no
+    mismatch (section 9).
   - D24: `openspec/specs/deal-lifecycle/architecture.md`, the passage on filing a
     `delivery_end`, that the authority judges the claimed end on its own clock and that a
     refusal near that end is sent again; `docs/operator-handbook.md`, "What each dispute

@@ -756,9 +756,9 @@ def assert_payer_surrender_ruled(
     period_seconds: int, payer_notice_seconds: int = 0, part: int = 0,
 ) -> None:
     """A buyer's surrender filing carrying the payee's concurrence, on a rate deal
-    whose payer's own stop landed after the surrender, ruled with the effects the
-    dispute authority documents for a payee-signed claim: a delivery end and a
-    stop at the claimed end under the payer's own treatment. The reversal that
+    whose payer's own stop landed before, at or after the surrender, ruled with
+    the effects the dispute authority documents for a payee-signed claim: a
+    delivery end and a stop at the claimed end under the payer's own treatment. The reversal that
     follows that stop, where the payer's stop landed later, is the lane's
     mediation double's stop rule over the payments engine, which no producer
     trace covers: this assertion holds the lane to it, not the authority.
@@ -1260,6 +1260,9 @@ def assert_payee_revision_ruled(
 #: The kind of an evidence envelope whose bytes are a payments service's signed
 #: snapshot, as the dispute authority names it.
 SIGNED_SNAPSHOT_EVIDENCE = "arkhai.payments.signed-snapshot.v1"
+#: The kind of the envelope the dispute authority itself adds to every filing it
+#: records: how it maps the filed Agreement's terms onto the payment's parts.
+MAPPING_EVIDENCE = "arkhai.mediation.mapping.v1"
 #: An envelope that holds no item to compare.
 _UNOPENED: tuple[bool, Any, Any] = (False, ABSENT, ABSENT)
 
@@ -1334,7 +1337,7 @@ def contested_available_at(record: list[Mapping[str, Any]], *, case_ref: str,
 def assert_contested_evidence(
     record: list[Mapping[str, Any]], *, case_ref: str, payee: str, buyer: Mapping[str, Any],
     seller: Mapping[str, Any], observation: Mapping[str, Any],
-    stop_snapshot: Mapping[str, Any], delivered_at: int,
+    stop_snapshot: Mapping[str, Any], delivered_at: int, authority: str,
 ) -> None:
     """A buyer's case carrying its watchdog's observation and the payments
     service's signed snapshot of its stop, contested by the storefront with its
@@ -1349,28 +1352,33 @@ def assert_contested_evidence(
     time reads from the contest itself (``contested_available_at``), so there
     the comparison holds by construction and the caller bounds the instant.
 
-    Exact: the case's one filed entry carries two evidence items, each one's
-    bytes hashing to the digest it states: first the market's evidence
-    envelope, produced by ``buyer``, its item of class ``buyer_observation``
-    and kind ``watchdog_probe_failures``; then the signed snapshot's, produced
-    by the payments service that signed it, at the instant it states it was
-    observed. That the snapshot was filed, as it was signed, is all this
-    compares of it: whether the authority verified it, and what it made of it,
-    no output here says. The payee's answers before any ruling carry, among the
-    items they append, the storefront's contest, in the same envelope, its
-    bytes hashing to their digest, produced by ``seller``, of class
-    ``seller_assertion`` and kind ``respondent_contest``, its body naming the
-    case. By relation: the filed item is ``observation``, the buyer's own, as
-    JSON equal to the item it kept; the filed snapshot equal to
-    ``stop_snapshot``; the contest's body's ``available_at``, the instant the
-    storefront recorded the deal available, equal to ``delivered_at``. The storefront's
-    other appended items, which it keeps of every exchange, and every
-    envelope's own instant are ignored (module docstring).
+    Exact: the case's one filed entry carries the filer's two evidence items
+    and one of ``authority``'s own, its mapping of the Agreement's terms,
+    wherever it stands among them, each one's bytes hashing to the digest it
+    states. The filer's are first the market's evidence envelope, produced by
+    ``buyer``, its item of class ``buyer_observation`` and kind
+    ``watchdog_probe_failures``; then the signed snapshot's, produced by the
+    payments service that signed it, at the instant it states it was observed.
+    That the snapshot was filed, as it was signed, is all this compares of it:
+    whether the authority verified it, and what it made of it, no output here
+    says. The payee's answers before any ruling carry, among the items they
+    append, the storefront's contest, in the same envelope, its bytes hashing
+    to their digest, produced by ``seller``, of class ``seller_assertion`` and
+    kind ``respondent_contest``, its body naming the case. By relation: the
+    filed item is ``observation``, the buyer's own, as JSON equal to the item
+    it kept; the filed snapshot equal to ``stop_snapshot``; the contest's
+    body's ``available_at``, the instant the storefront recorded the deal
+    available, equal to ``delivered_at``. The storefront's other appended
+    items, which it keeps of every exchange, what the authority's mapping
+    states, and every other envelope's own instant are ignored (module
+    docstring).
     """
     filed = _case_entries(record, case_ref, "filed")
     entry: Mapping[str, Any] = filed[0] if filed else {}
     envelopes = field(entry, "filing.items")
     envelopes = envelopes if isinstance(envelopes, list) else []
+    mappings = [item for item in envelopes if item.get("kind") == MAPPING_EVIDENCE]
+    envelopes = [item for item in envelopes if item.get("kind") != MAPPING_EVIDENCE]
     contests = _contests(record, case_ref=case_ref, payee=payee)
     kinds = [envelope.get("kind", ABSENT) for envelope in envelopes]
     observed, stopped = envelopes if len(envelopes) == 2 else ({}, {})
@@ -1383,6 +1391,10 @@ def assert_contested_evidence(
     case = f"case {case_ref}"
     require(f"the evidence of {case}", [
         Check(f"{case}: filed entries", len(filed), 1),
+        Check(f"{case}: the producers of the authority's mapping of the filing",
+              [mapping.get("producer", ABSENT) for mapping in mappings], [authority]),
+        Check(f"{case}: the mapping's bytes hash to its sha256",
+              all(_parsed(mapping)[0] for mapping in mappings), True),
         Check(f"{case}: the filing's evidence items", len(envelopes), 2),
         Check(f"{case}: the filed envelopes' kinds", kinds,
               [MARKET_EVIDENCE, SIGNED_SNAPSHOT_EVIDENCE]),

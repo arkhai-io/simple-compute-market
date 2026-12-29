@@ -52,6 +52,7 @@ from market_arkhai_payments.fixtures.arithmetic import add_duration, periods_thr
 from market_identity import SignatureProof, canonical_json
 
 from mediation_lane_double.authority import AuthorityFixture
+from mediation_lane_double.mapping import mapping_evidence
 from mediation_lane_double.protection import not_held_reason
 from mediation_lane_double.rules import Entry, RuleBook, check_ruling
 
@@ -229,7 +230,11 @@ class MediationDouble:
                         parts=parts, filed_at=self._clock(), filed_record_ref="")
             self._cases[case_ref] = case
             self._order.append(case_ref)
-            filed = self._record(case, actor, "filed", filing=deepcopy(filing))
+            # The record holds the filing as sent, then the authority's own envelope.
+            recorded = deepcopy(filing)
+            recorded["items"].append(mapping_evidence(
+                filing["agreement"], account=self.authority.account, at=case.filed_at))
+            filed = self._record(case, actor, "filed", at=case.filed_at, filing=recorded)
             # The respondent listing's filing time is the signed filed entry's.
             case.filed_record_ref = filed["entry"]["record_ref"]
             case.filed_at = filed["entry"]["at"]

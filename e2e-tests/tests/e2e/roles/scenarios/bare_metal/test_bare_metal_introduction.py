@@ -42,7 +42,7 @@ from storefront_client import SyncStorefrontClient
 from market_resource_pools_contracts import PoolCreate
 
 from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
-from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.domain_deal import kept_transport, require_state
 from tests.e2e.roles.helpers.hosts import register_e2e_host
 from tests.e2e.roles.scenarios.bare_metal.conftest import lane_setting
 
@@ -97,6 +97,7 @@ def buyer_storefront():
         create_signer(lane_setting("buyer_scheme"), lane_setting("buyer_credential")),
         caller_role="buyer",
         expected_publishers=_storefront_principals(),
+        transport=kept_transport(),
     )
     yield client
     client.close()

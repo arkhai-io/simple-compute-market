@@ -224,7 +224,9 @@ import pytest
 from compute_provisioning_contracts import LeaseTermination
 from lane_double_controls import Refusal, Rule, Ruling
 from market_deal_lifecycle_buyer import EndDeliveryProgress, FileEvidenceStore
-from market_deal_lifecycle_contracts.models import EvidenceItem, LifecycleOutcome
+from market_deal_lifecycle_contracts.models import (
+    EvidenceItem, LifecycleOutcome, LifecycleRead,
+)
 
 from tests.e2e.roles.helpers.compute_deal import (
     advance_storefront,
@@ -484,18 +486,46 @@ def _contested_payer_end(mediation_target: MediationTarget,
     return adjudicator
 
 
-def contest_as_respondent(storefront_admin_client: Any, deal_driver: RecurringPurchaseDriver,
-                          deal_state: RateDisputeState) -> None:
-    """One servicing step: the storefront's respondent discovery finds the
-    buyer's case on the authority's respondent listing and answers it on the
-    record, one append by the seller's account, which contests the claim;
-    delivery stays active, no end recorded."""
+def expected_end(read: LifecycleRead, *, case_ref: str,
+                 standing: tuple[str, int] | None) -> tuple[str, int] | None:
+    """The cause and instant of the end the storefront records for a deal whose
+    end was ``standing``, or None, before the authority ruled ``case_ref``: the
+    earlier of it and the delivery end of the case's ruling, where the
+    authority's record in this same read holds one. An authority that rules on
+    its own schedule may do so before the read that follows the contest."""
+    ruled = [effect.at for event in read.authority.disputes if event.case_ref == case_ref
+             for effect in event.outcome if effect.kind == "delivery_end"]
+    ends = [("ruling", min(ruled))] if ruled else []
+    if standing is not None:
+        ends.append(standing)
+    return min(ends, key=lambda end: end[1]) if ends else None
+
+
+def _contested(storefront_admin_client: Any, deal_driver: RecurringPurchaseDriver,
+               deal_state: RateDisputeState, *, standing: tuple[str, int] | None) -> LifecycleRead:
+    """One servicing step, after which the case holds one answer, the seller's
+    account's, and the storefront the end ``expected_end`` gives; its read."""
     advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
     read = deal_driver.lifecycle_read(deal_state.negotiation_id)
     answers = [event.actor for event in read.authority.disputes
                if event.kind == "appended" and event.case_ref == deal_state.case_ref]
     assert answers == [str(payment_setting("SELLER_ACCOUNT"))], read.authority.disputes
-    assert (read.delivery.progress, read.delivery.recorded_end) == ("active", None), read.delivery
+    end = read.delivery.recorded_end
+    assert (None if end is None else (end.cause, end.ended_at)) == expected_end(
+        read, case_ref=str(deal_state.case_ref), standing=standing), read.delivery
+    return read
+
+
+def contest_as_respondent(storefront_admin_client: Any, deal_driver: RecurringPurchaseDriver,
+                          deal_state: RateDisputeState) -> None:
+    """One servicing step: the storefront's respondent discovery finds the
+    buyer's case on the authority's respondent listing and answers it on the
+    record, one append by the seller's account, which contests the claim;
+    delivery stays active, no end recorded, until the case is ruled
+    (``expected_end``)."""
+    read = _contested(storefront_admin_client, deal_driver, deal_state, standing=None)
+    assert read.delivery.recorded_end is not None or read.delivery.progress == "active", (
+        read.delivery)
 
 
 def surrender_by_the_buyers_end(purchase_cli: Any, deal_driver: RecurringPurchaseDriver,
@@ -1717,15 +1747,9 @@ def contest_over_the_payers_end(storefront_admin_client: Any,
     end the storefront recorded at ``stop_landed_at``, so respondent discovery
     contests the case, one append by the seller's account carrying the
     storefront's contest beside the evidence it kept; the recorded end stays
-    the payer's."""
-    advance_storefront(storefront_admin_client, deal_driver.servicing_loop)
-    read = deal_driver.lifecycle_read(deal_state.negotiation_id)
-    answers = [event.actor for event in read.authority.disputes
-               if event.kind == "appended" and event.case_ref == deal_state.case_ref]
-    assert answers == [str(payment_setting("SELLER_ACCOUNT"))], read.authority.disputes
-    end = read.delivery.recorded_end
-    assert end is not None and (end.cause, end.ended_at) == (
-        "payer", deal_state.stop_landed_at), read.delivery
+    the payer's until the case is ruled (``expected_end``)."""
+    _contested(storefront_admin_client, deal_driver, deal_state,
+               standing=("payer", deal_state.stop_landed_at))
 
 
 class ContestedEvidence08_WatchdogStops:
@@ -1852,7 +1876,7 @@ class ContestedEvidence11_BothClassesRecorded:
             record, case_ref=deal_state.case_ref, payee=str(payment_setting("SELLER_ACCOUNT")),
             buyer=deal_state.agreement["buyer"], seller=deal_state.agreement["seller"],
             observation=deal_state.buyer_observation, stop_snapshot=deal_state.stop_snapshot,
-            delivered_at=delivered_at,
+            delivered_at=delivered_at, authority=mediation_target.account,
         )
         log.info("[ce11] Case %s holds the buyer's observation and the seller's contest",
                  deal_state.case_ref)

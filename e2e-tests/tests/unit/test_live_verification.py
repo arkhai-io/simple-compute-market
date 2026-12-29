@@ -97,6 +97,7 @@ from tests.e2e.roles.helpers.live_stages import (
     rule_system_unmet,
     sent_until_answered,
     storefront_credential_missing,
+    surrendered_end,
     until_or_other_parts,
 )
 from tests.e2e.roles.helpers.live_verification import (
@@ -116,7 +117,7 @@ from tests.e2e.roles.helpers.qualification import (
     observation_outcomes,
     stage_observations,
 )
-from tests.e2e.roles.helpers.rate_dispute_stages import RateDisputeState
+from tests.e2e.roles.helpers.rate_dispute_stages import RateDisputeState, expected_end
 from tests.e2e.roles.helpers.rate_servicing_stages import SPOT_NOTICE_SECONDS
 from tests.e2e.roles.helpers.recurring_purchase_stages import (
     LANE_RATE_TERMS,
@@ -842,6 +843,50 @@ def test_the_buyers_contested_claim_is_never_inside_the_first_period(
     """The end the payments authority recorded bounds the claim, whichever way
     the runner's clock differs from it."""
     assert contested_claim_end(now, DELIVERY_END) == claimed
+
+
+# ---------------------------------------------------------------------------
+# The end a storefront records, whichever clock is ahead
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("stopped_at", "recorded"), [
+    (DELIVERY_END - 1, ("payer", DELIVERY_END - 1)),
+    (DELIVERY_END, ("buyer_surrender", DELIVERY_END)),
+    (DELIVERY_END + 1, ("buyer_surrender", DELIVERY_END)),
+], ids=["stop earlier", "one instant", "stop later"])
+def test_a_surrendered_deal_ends_at_the_earlier_of_the_surrender_and_the_payers_stop(
+        stopped_at: int, recorded: tuple[str, int]) -> None:
+    assert surrendered_end(receipt=DELIVERY_END, stopped_at=stopped_at) == recorded
+
+
+def _contested_read(*ruled: tuple[str, int]) -> LifecycleRead:
+    """The storefront's read whose authority record rules each case at its instant."""
+    return LifecycleRead.model_validate({
+        "negotiation_id": "negotiation-1", "delivery": {"progress": "active"},
+        "authority": {"outcome": {"status": "accepted"}, "disputes": [{
+            "negotiation_id": "negotiation-1", "commitment_ref": "commitment-1",
+            "case_ref": case_ref, "kind": "ruled", "actor": AUTHORITY, "at": at + 1,
+            "sequence": number, "record_ref": f"record:{number}", "items": [], "outcome": [{
+                "kind": "delivery_end", "effect_id": f"{case_ref}:end", "applied": True,
+                "at": at}],
+        } for number, (case_ref, at) in enumerate(ruled, 1)]},
+    })
+
+
+@pytest.mark.parametrize(("ruled", "standing", "recorded"), [
+    ([], None, None),
+    ([], ("payer", DELIVERY_END), ("payer", DELIVERY_END)),
+    ([("another-case", DELIVERY_END)], None, None),
+    ([("case-1", DELIVERY_END)], None, ("ruling", DELIVERY_END)),
+    ([("case-1", DELIVERY_END - 1)], ("payer", DELIVERY_END), ("ruling", DELIVERY_END - 1)),
+    ([("case-1", DELIVERY_END)], ("payer", DELIVERY_END), ("ruling", DELIVERY_END)),
+    ([("case-1", DELIVERY_END + 1)], ("payer", DELIVERY_END), ("payer", DELIVERY_END)),
+], ids=["unruled", "unruled over the payer's end", "another case ruled", "ruled",
+        "ruled before the payer's end", "ruled at the payer's end", "ruled after the payer's end"])
+def test_a_contested_deals_end_stands_until_its_case_is_ruled(ruled, standing, recorded) -> None:
+    """An authority ruling on its own schedule may rule before the storefront's
+    read that follows the contest, and that read then holds the ruling."""
+    assert expected_end(_contested_read(*ruled), case_ref="case-1", standing=standing) == recorded
 
 
 # ---------------------------------------------------------------------------

@@ -30,6 +30,10 @@ public description, authenticated by bearer token:
   A `delivery_end` claim whose end the double's time has not reached is refused
   `400 invalid_request` before anything is kept under its key, so the identical
   request files once that time comes.
+  The filed entry records the filing as sent, then the authority's own evidence item,
+  of kind `arkhai.mediation.mapping.v1`: the payment terms the filed Agreement maps to,
+  as the contract's vectors map them, or the first term it does not state or states
+  unreadably; which of several the authority names is not published.
 - `POST /append` records evidence from either party, and concurrence only from the
   payee (`mandate.to`); a closed case refuses an append.
 - `GET /cases/{case_ref}` answers a party with the case.
@@ -146,13 +150,15 @@ protected, appends are recorded, and a case with nothing held is dismissed. A
 rule mechanically, is ruled only when a rule says so. The rule systems its
 description lists are the fixture's: their chains describe and rule nothing, no
 case is assigned to one, and a programmed ruling is held to none of them, so an
-adjudicator's id and key are the scenario's to state as the fixture does. The
-double verifies the filed Agreement's binding to its payment, the authority's
-admission rule, but no concurrence signature or mechanical guard, which are the marketplace's
+adjudicator's id and key are the scenario's to state as the fixture does. The double
+verifies the filed Agreement's binding to its payment, the authority's admission rule,
+but no concurrence signature or mechanical guard, which are the marketplace's
 verification and the authority's decision logic; the mediation kit proves the
-marketplace's own verification against the producer's vectors. Which effects a
-ruling carries is the scenario's: the double executes the `reverse`, `stop` and
-`penalty` effects a rule or a decision programs, and computes no ruling.
+marketplace's own verification against the producer's vectors. The mapping it records
+with a filing compares no payment part with the Agreement's terms, so it never states
+a mismatch, where the authority states each one. Which effects a ruling carries is the
+scenario's: the double executes the `reverse`, `stop` and `penalty` effects a rule or
+a decision programs, and computes no ruling.
 Like the authority's, a `stop` whose time has passed brings its own reversal of the
 earnings since. A ruling's stated delivery end, `delivery_end_at`, is recorded as
 given, even one later than the ruling's time, which the producer documents none

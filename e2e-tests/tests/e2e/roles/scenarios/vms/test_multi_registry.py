@@ -104,6 +104,7 @@ from tests.e2e.roles.scenarios.vms.host_registry import (
 )
 from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
 from tests.e2e.roles.helpers.compute_deal_stages import alkahest_opening
+from tests.e2e.roles.helpers.domain_deal import kept_transport
 from tests.e2e.roles.scenarios.vms.conftest import (
     _alice_publisher_trust,
     _alice_url,
@@ -284,6 +285,7 @@ def alice_seller_client():
         ),
         caller_role="seller",
         expected_publishers=_alice_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()

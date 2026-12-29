@@ -15,6 +15,7 @@ from market_arkhai_mediation.contract import wire
 from market_arkhai_mediation.models import (
     Append,
     DeliveryEndClaim,
+    Filing,
     ReadAfter,
     RespondentAfter,
 )
@@ -150,6 +151,30 @@ def test_an_exact_retry_returns_the_original_and_a_changed_one_conflicts() -> No
     assert again == original
     assert (changed["status"], changed["code"]) == ("error", "idempotency_conflict")
     assert len(lane.events(transaction, "extend")) == 1
+
+
+def test_a_filed_entry_holds_the_filers_items_then_the_authoritys_mapping() -> None:
+    lane = Lane()
+    transaction = lane.approve()
+    item = {"kind": "note", "producer": "buyer", "at": T0,
+            "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+            "bytes": "Zm9v"}
+    sent = Filing.model_validate({**wire(filing(transaction, cause="payer")), "items": [item]})
+
+    async def file() -> tuple[dict, dict]:
+        async with lane.client("buyer") as buyer:
+            first = wire(await buyer.file(sent, idempotency_key="evidence"))
+            return first, wire(await buyer.file(sent, idempotency_key="evidence"))
+
+    first, again = run(file())
+
+    # The authority's envelope is no part of the request, so its retry is exact.
+    assert first["status"] == "accepted" and again == first
+    (filed,) = _record(lane, "buyer", transaction)["entries"]
+    kept, mapping = filed["entry"]["filing"]["items"]
+    assert kept == item
+    assert (mapping["kind"], mapping["producer"], mapping["at"]) == (
+        "arkhai.mediation.mapping.v1", lane.authority.account, filed["entry"]["at"])
 
 
 def test_an_append_retried_under_its_key_returns_its_record_and_a_changed_one_conflicts(

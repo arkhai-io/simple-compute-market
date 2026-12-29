@@ -43,6 +43,7 @@ import copy
 from typing import Any
 
 import pytest
+from market_arkhai_mediation.contract import vectors
 from market_arkhai_mediation.models import RecordEntry
 from market_arkhai_payments.models import SignedTransactionSnapshot
 from market_deal_lifecycle_contracts.models import EvidenceItem
@@ -509,10 +510,14 @@ def payer_surrender_output(stop_landed_at: int = STOP_LANDED_AT) -> Output:
     stop at the surrender, attributed to the stop; the lift."""
     engine = Engine(funds=10 * PRICE)
     transaction = engine.approve_and_start(payee_notice_seconds=None)
+    if stop_landed_at < SURRENDERED_AT:
+        engine.now = stop_landed_at
+        engine.stop(transaction, PAYER)
     engine.now = SURRENDERED_AT
     extension = _extend(engine, transaction)
-    engine.now = stop_landed_at
-    engine.stop(transaction, PAYER)
+    if stop_landed_at >= SURRENDERED_AT:
+        engine.now = stop_landed_at
+        engine.stop(transaction, PAYER)
     _send(engine, transaction, 1, {"kind": "stop", "part": 0, "partialPeriod": "charged"})
     earned = int(engine.snapshot(transaction)["parts"][0]["rate"]["grossEarned"])
     if earned > PRICE:
@@ -560,6 +565,13 @@ def test_the_surrender_assertion_holds_on_a_stop_landing_in_the_surrenders_perio
     """The payer's stop landing within the period the surrender fell in charges
     nothing beyond it: the ruling's stop reverses nothing."""
     output = payer_surrender_output(stop_landed_at=SURRENDERED_AT + 60)
+    _surrender(output)
+    assert not [item for item in output[1]["events"] if item["event"]["kind"] == "reverse"]
+
+
+@pytest.mark.parametrize("landed", [SURRENDERED_AT - 1, SURRENDERED_AT])
+def test_the_surrender_assertion_holds_on_a_stop_landing_no_later_than_the_surrender(landed: int):
+    output = payer_surrender_output(stop_landed_at=landed)
     _surrender(output)
     assert not [item for item in output[1]["events"] if item["event"]["kind"] == "reverse"]
 
@@ -1246,19 +1258,30 @@ def _filed_items(observation: dict[str, Any] | None = None) -> list[dict[str, An
             snapshot_evidence(STOP_SNAPSHOT)]
 
 
+def _mapping(producer: str = AUTHORITY) -> dict[str, Any]:
+    """The envelope the authority adds to a filing, from its first published
+    trace, as ``producer``'s."""
+    entry = vectors()["ruling_traces"][0]["records"][0]["entry"]
+    (envelope,) = entry["filing"]["items"]
+    return {**envelope, "producer": producer}
+
+
 def contested_evidence_record(*, contest: EvidenceItem | None = None,
                               filed_items: list[dict[str, Any]] | None = None,
+                              mappings: list[dict[str, Any]] | None = None,
                               contest_producer: dict[str, str] = SELLER,
                               ) -> list[dict[str, Any]]:
     """The buyer's filing carrying its watchdog's observation and its stop's
-    signed snapshot, or ``filed_items``, then the storefront's answer appending
+    signed snapshot, or ``filed_items``, and the authority's mapping of it, or
+    ``mappings``, then the storefront's answer appending
     its contest beside the response it kept of an earlier exchange, as the
     mediation double records them."""
     transaction = "ab" * 32
     filed = _filed(transaction, PAYER, "payer", 3)
     filed["filing"]["request"]["ended_at"] = FIRST_FAILED_PROBE
-    filed["filing"]["items"] = (filed_items if filed_items is not None
-                                else _filed_items())
+    filed["filing"]["items"] = [
+        *(filed_items if filed_items is not None else _filed_items()),
+        *(mappings if mappings is not None else [_mapping()])]
     kept = _kept("lifecycle-response:fixture", "lifecycle_response", "seller_assertion", {})
     answer = _entry(transaction, "appended", 2, PAYEE, FIRST_FAILED_PROBE, 3, items=[
         kept_evidence(kept, SELLER),
@@ -1272,11 +1295,32 @@ def _evidence(record: list[dict[str, Any]]) -> None:
     assert_contested_evidence(record, case_ref=CASE, payee=PAYEE, buyer=BUYER, seller=SELLER,
                               observation=OBSERVATION.model_dump(mode="json"),
                               stop_snapshot=signed_snapshot_json(STOP_SNAPSHOT),
-                              delivered_at=AVAILABLE_AT)
+                              delivered_at=AVAILABLE_AT, authority=AUTHORITY)
 
 
 def test_the_evidence_assertion_holds_on_its_record():
     _evidence(contested_evidence_record())
+
+
+def test_the_authoritys_mapping_is_told_from_the_filers_items_wherever_it_stands():
+    _evidence(contested_evidence_record(filed_items=[_mapping(), *_filed_items()], mappings=[]))
+
+
+@pytest.mark.parametrize(("mappings", "producers"), [
+    ([], []), ([_mapping(), _mapping()], [AUTHORITY, AUTHORITY]), ([_mapping(PAYER)], [PAYER]),
+], ids=["none", "two", "the filer's"])
+def test_a_filing_without_the_authoritys_one_mapping_fails_naming_the_producers(
+        mappings, producers):
+    message = _message(_evidence, contested_evidence_record(mappings=mappings))
+    assert (f"case {CASE}: the producers of the authority's mapping of the filing: expected "
+            f"{[AUTHORITY]!r}, got {producers!r}") in message, message
+
+
+def test_mapping_bytes_failing_their_hash_fail_naming_it():
+    message = _message(_evidence, contested_evidence_record(
+        mappings=[{**_mapping(), "sha256": "0" * 64}]))
+    assert (f"case {CASE}: the mapping's bytes hash to its sha256: expected True, got False"
+            in message), message
 
 
 def test_a_filing_without_the_observation_fails_naming_its_items():

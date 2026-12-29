@@ -49,7 +49,7 @@ from e2e_harness.provisioning_test_client import ProvisioningTestClient
 from tests.e2e.roles.helpers import compute_deal
 from tests.e2e.roles.helpers.compute_deal import SiteCapacity
 from tests.e2e.roles.helpers.compute_deal_stages import ComputeDealState
-from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.domain_deal import kept_transport, require_state
 from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDriver
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
@@ -398,6 +398,7 @@ def storefront_client():
         _buyer_signer(),
         caller_role="buyer",
         expected_publishers=_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -418,6 +419,7 @@ def storefront_seller_client():
         _seller_signer(),
         caller_role="seller",
         expected_publishers=_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -443,6 +445,7 @@ def storefront_admin_client():
         ),
         caller_role="admin",
         expected_publishers=_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -475,6 +478,7 @@ def storefront_service_client():
         ),
         caller_role="service",
         expected_publishers=_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -499,6 +503,7 @@ def registry_client():
         registry_authority=_require_setting(
             settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
         ),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -518,6 +523,7 @@ def registry_seller_client():
         registry_authority=_require_setting(
             settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
         ),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -543,7 +549,8 @@ def provisioning_client():
     """
     url = _require_setting(settings.PROVISIONING.API_URL, "PROVISIONING.API_URL")
     client = SyncComputeProvisioningClient(
-        url, _provisioning_admin_signer(), "admin", _provisioning_authority_trust()
+        url, _provisioning_admin_signer(), "admin", _provisioning_authority_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()
@@ -583,6 +590,7 @@ def provisioning_test_client():
         signer=_provisioning_admin_signer(),
         expected_authorities=_provisioning_authority_trust(),
         timeout=20.0,
+        transport=kept_transport(),
     ) as client:
         yield client
 
@@ -768,6 +776,7 @@ def alice_admin_client():
         ),
         caller_role="admin",
         expected_publishers=_alice_publisher_trust(),
+        transport=kept_transport(),
     )
     yield client
     client.close()

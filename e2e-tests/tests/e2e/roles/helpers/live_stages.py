@@ -1731,7 +1731,8 @@ class LiveContestedEvidence08_WatchdogStops:
         assert len(probes) == 2 and earliest <= probes[0] <= latest and second_at <= probes[1], (
             f"the kept probes {probes} are not the first failure, from {earliest} to {latest}, "
             f"and the second, from {second_at}: {kept}")
-        assert kept["decided_at"] == probes[1], kept
+        # The watchdog decides after its second probe answered, a later read of its clock.
+        assert probes[1] <= kept["decided_at"], kept
         snapshot = _poll_snapshot(payments_config, deal_state, live_settings, terms,
                                   lambda read: _stopped(read, terms), "the watchdog's payer stop")
         assert_payer_stop(snapshot, payer=str(deal_state.payer_account),
@@ -1797,7 +1798,7 @@ class LiveContestedEvidence10_StorefrontContests:
         authority's record, one append by the seller's account carrying the
         storefront's contest beside the evidence it kept, as the lane twin's
         does (``rate_dispute_stages.contest_over_the_payers_end``); the
-        recorded end stays the payer's."""
+        recorded end stays the payer's until the case is ruled."""
         require_state(deal_state, "case_ref", "stop_landed_at", "negotiation_id")
         if storefront_credential_missing(deal_driver.lifecycle_read(deal_state.negotiation_id)):
             pytest.skip(f"blocked: {CREDENTIAL_REQUIREMENT}")
@@ -1857,6 +1858,7 @@ class LiveContestedEvidence11_BothClassesRecorded:
             record, case_ref=case_ref, payee=payee, buyer=deal_state.agreement["buyer"],
             seller=deal_state.agreement["seller"], observation=deal_state.buyer_observation,
             stop_snapshot=deal_state.stop_snapshot, delivered_at=available,
+            authority=mediation_target.account,
         )
         log.info("[lce11] Case %s holds the buyer's observation and the seller's contest, "
                  "available from %s", case_ref, available)
@@ -2172,9 +2174,19 @@ class LiveSiteEnd08_SiteEndsTheLeaseUnheard:
                  deal_state.site_ended_at, second_period_end)
 
 
+def surrendered_end(*, receipt: int, stopped_at: int) -> tuple[str, int]:
+    """The cause and instant of the end a storefront records for a deal its buyer
+    surrendered: the earlier of the surrender, at the ``receipt`` its own clock
+    gave, and the payer's stop, at ``stopped_at`` on the payments authority's,
+    and the surrender where the two are one instant. The buyer sends the stop
+    first, and neither party's clock is ahead of the other's by any rule, so a
+    run meets either."""
+    return ("payer", stopped_at) if stopped_at < receipt else ("buyer_surrender", receipt)
+
+
 class LiveSiteEnd09_BuyerSurrendersUnheard:
     def test_lse09_the_buyers_surrender_is_acknowledged_by_the_unhearing_storefront(
-        self, purchase_cli, lane_time, live_settings: LiveSettings,
+        self, purchase_cli, payments_config, lane_time, live_settings: LiveSettings,
         deal_driver: RecurringPurchaseDriver, deal_state: LiveRateState,
     ):
         """``SURRENDER_AFTER_SITE_END_SECONDS`` after the site's end, which the
@@ -2184,8 +2196,10 @@ class LiveSiteEnd09_BuyerSurrendersUnheard:
         its stop and its filing each accepted. The storefront, which has not
         heard of the site's end, acknowledges the surrender in a signed receipt
         carrying its concurrence, at an instant inside the part's second
-        period, and records the buyer's surrender as the deal's end there, with
-        no filing of its own; the buyer files ``delivery_end(cause=payer)``
+        period, and records as the deal's end the earlier of that surrender and
+        the payer's stop the payments authority recorded (``surrendered_end``),
+        which is later than the site's end, the evidence the revision brings,
+        with no filing of its own; the buyer files ``delivery_end(cause=payer)``
         from that receipt, the case the authority rules next, the same command
         run again while that filing is pending (``sent_until_answered``), which
         resumes each request under its own key. The receipt
@@ -2219,10 +2233,17 @@ class LiveSiteEnd09_BuyerSurrendersUnheard:
             f"the surrender's receipt at {receipt} falls at or past the Agreement's end "
             f"{agreement_end}: LIVE.MAXIMUM_TERM_SECONDS must outlast the first period and "
             f"{SURRENDER_AFTER_SITE_END_SECONDS} seconds once the deal is delivered")
+        terms = deal_driver.rate_terms
+        part = live_rate_part(_the_snapshot(payments_config, deal_state, terms), terms)
+        cause, ended_at = surrendered_end(receipt=receipt,
+                                          stopped_at=int(part["stop"]["effectiveAt"]))
+        assert deal_state.site_ended_at < ended_at, (
+            f"the deal's end at {ended_at}, cause {cause}, is not after the site's end "
+            f"{deal_state.site_ended_at}, so the site's report is no earlier evidence for the "
+            "storefront to revise its end by")
         read = deal_driver.lifecycle_read(deal_state.negotiation_id)
         end = read.delivery.recorded_end
-        assert end is not None and (end.cause, end.ended_at) == (
-            "buyer_surrender", receipt), read.delivery
+        assert end is not None and (end.cause, end.ended_at) == (cause, ended_at), read.delivery
         assert read.filings == [], read.filings
         filing = progress.case.filing
         assert filing is not None, progress

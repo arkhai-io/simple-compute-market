@@ -548,7 +548,10 @@ What a topology provides for them:
   `rate_servicing_undeclared` — its declaration omitting a treatment or the setup
   charge the module's option names — is a blocked skip naming this requirement,
   so the observation is unproven rather than failed; any other refusal of the
-  listing fails it. The buyer's registry recommends a dispute authority whose
+  listing fails it. Each VM module lists from a fixed publication source, which
+  backs one open listing at a time, so the storefront holds no open listing of an
+  earlier run: a fresh storefront, or one whose earlier live listings were closed.
+  The buyer's registry recommends a dispute authority whose
   advertised minimum filing window PAYMENTS.DISPUTE_WINDOW_SECONDS covers beside
   the delivery deadline. The site holds no reservation but the run's, and the
   topology runs no lane module, which may declare a live module's GPU model. No
@@ -597,7 +600,8 @@ What a topology provides for them:
   | late start | PERIOD_SECONDS and MAXIMUM_TERM_SECONDS | they and the earlier stages leave no lateness inside the delivery deadline (PAYMENTS.VM_DELIVERY_DEADLINE_SECONDS, 300) that ends the term inside a period of a part starting up to 30 seconds after the activation is let through; a one-minute period and a ten-minute term leave one. It fails, too, when the part started later than those 30 seconds |
 
 - **What the caller owes between runs.** Resetting the rate payer to exactly
-  three periods' price, which a run leaves empty, and topping up the buyer. A
+  three periods' price, which a run leaves empty, topping up the buyer, and a
+  storefront with no open listing of the earlier run, as above. A
   module stops only the deal its input stops; funds running out, the term end and
   the late start leave the authority to stop theirs, and a module's cleanup ends
   an approved deal no input stopped by the buyer's own `end`. Each module
@@ -648,7 +652,7 @@ What else each module observes, and what leaves an observation unproven or fails
 | undelivered | one | the storefront's lifecycle read after its servicing step names the missing credential | likewise |
 | setup charge alone | one | the Agreement's premature-stop penalty, which the storefront states, is not above the setup charge, once the deal is bought | likewise |
 | revision | one | the storefront refuses its seller's filing for want of a dispute credential | either case left unruled at the bound or ruled otherwise; the site's end outside the part's second period |
-| site's end before the buyer's case | one: the surrender's ruling and the revision's | as the revision | as the revision; the buyer's surrender, a minute after the site's end, outside the part's second period |
+| site's end before the buyer's case | one: the surrender's ruling and the revision's | as the revision | as the revision; the buyer's surrender, a minute after the site's end, outside the part's second period; or the end the storefront records of the buyer's, the earlier of its surrender and its stop, no later than the site's |
 | contested case | three: the buyer's filing, the storefront's contest, the adjudicator's ruling | no ruling once POLL_BOUND_SECONDS has passed leaves the ruling unproven, naming the requirement; a lifecycle read before the contest naming the missing credential leaves the contest and the ruling unproven; the filing stands | a ruling made with the case still open at the bound; a ruling on another basis, an operator's among them, or by another adjudicator; or one with other effects or in another order |
 | contested evidence | two: both parties' evidence, the adjudicator's ruling on a payer-stopped part | no ruling once POLL_BOUND_SECONDS has passed leaves the ruling unproven, naming the requirement; no dispute credential leaves both unproven | as the contested case |
 | paid-out case | one | read before its holds and anything it buys: an advertised minimum filing window that, beside the delivery deadline, is longer than MAXIMUM_TERM_SECONDS — a production authority's fourteen days among them | a different dismissal |
@@ -674,7 +678,8 @@ above:
   against the payments target in test mode, so its effects move only test-mode
   money — filing with each part's protection by an extension at the payments
   target, the evidence a filing carries recorded as filed, the payments
-  authority's signed snapshot of the buyer's stop among it, appends, the
+  authority's signed snapshot of the buyer's stop among it, beside the authority's
+  own mapping of the Agreement's terms, appends, the
   respondent listing, and signed record reads by either party — applying a
   ruling's effects at that payments target before it records the case closed.
   The seller's filing compares the mechanical ruling the authority documents for
@@ -771,7 +776,8 @@ above:
   clock whether a claimed end has come, and a stage filing an end just passed sends
   its filing again under its own key until it is answered, within POLL_BOUND_SECONDS.
 
-- **What the caller owes between runs.** Topping up the buyer, and closing a
+- **What the caller owes between runs.** Topping up the buyer, a storefront with
+  no open listing of the earlier run, as above, and closing a
   case a module left open: either contested case's, awaiting an operator, when
   its adjudicator leaves it unruled, and any other module's case when the
   authority did not rule or dismiss it. The paid-out case's stopped part is left
