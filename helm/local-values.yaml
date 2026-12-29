@@ -231,7 +231,6 @@ e2e-tests:
         registry:
           kind: registry
           url_setting: registry.api_url
-          authority_id_setting: registry.authority_id
           authority_scheme: eip191
           authority_identifier_setting: registry.identifier
           caller_scheme: eip191

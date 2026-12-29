@@ -63,6 +63,7 @@ from typing import Any, Optional, Protocol
 
 import injected_time
 from compute_provisioning_contracts import MockJobEvaluation
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.helpers.compute_deal import (
     advance_fulfillment_to,
@@ -130,7 +131,7 @@ BUYER_MAX_PRICE = 12 * 10**18
 E2E_LEASE_EXPIRY_BACKDATE = timedelta(minutes=1)
 
 
-def alkahest_opening(listing: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+def alkahest_opening(listing: Listing) -> tuple[dict[str, Any], dict[str, Any]]:
     """A listing's one Alkahest option, and the escrow an opening for it names.
 
     The escrow is the contract the option's accepted escrow is on, its literal
@@ -139,17 +140,18 @@ def alkahest_opening(listing: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     refuses an escrow naming no contract, and its shape guard one selecting no
     advertised condition.
     """
+    published = listing.additional_properties
     (option,) = [
-        dict(entry)
-        for entry in listing.settlement_options
-        if dict(entry)["settlement"]["schema"] == "alkahest.v1"
+        entry
+        for entry in published["settlement_options"]
+        if entry["settlement"]["schema"] == "alkahest.v1"
     ]
     escrow = option["settlement"]["accepted_escrow"]
     chain = escrow["chain_name"]
     condition = next(
-        dict(demand)
-        for demand in listing.demands
-        if dict(demand).get("chain_name") in (None, chain)
+        demand
+        for demand in published["demands"]
+        if demand.get("chain_name") in (None, chain)
     )
     return option, {
         "chain_name": chain,
@@ -809,13 +811,13 @@ class Stage04a_PrimaryRegistryPublish:
     ):
         """The seller publishes the listing to the primary registry.
 
-        Read as a buyer reads it, through the registry's typed client: a listing
-        the registry does not hold is refused, which fails this stage.
+        Read as a buyer reads it: a listing the registry does not hold is
+        refused, which fails this stage.
         """
         require_state(deal_state, "listing_published", "seller_listing_id")
         listing_id = deal_state.seller_listing_id
-        listing = registry_client.get_listing(listing_id)
-        assert str(listing.id) == listing_id, (
+        listing = registry_client.get_listing_sync(listing_id).listing
+        assert listing.listing_id == listing_id, (
             f"the registry returned a listing with the wrong id: {listing!r}"
         )
         log.info("[04a] Listing %s present in primary registry", listing_id)
@@ -842,7 +844,7 @@ class Stage05a_EvaluateNegotiate:
         )
 
         _option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
         result = storefront_admin_client.evaluate_negotiate(
             deal_state.seller_listing_id,
@@ -915,7 +917,7 @@ class Stage05b_NegotiationStartsAndVisible:
         # where its storefront needs the selection stated explicitly, and the
         # escrow every opening names.
         alkahest_option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
 
         resp = storefront_client.negotiate_new(

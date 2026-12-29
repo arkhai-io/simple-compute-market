@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -41,6 +40,7 @@ from arkhai_bare_metal_storefront.sqlite_client import SQLiteClient
 from arkhai_bare_metal.fixtures.listing import LISTING_HARDWARE
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_deal_lifecycle_client import LifecycleClientError
+from registry_client.fixtures.listings import build_listing
 from dataclasses import replace
 from buyer_commands import BuyerCommands
 from loopback import serving
@@ -616,11 +616,10 @@ async def test_the_buyer_commands_reach_an_introduction_over_their_own_run_log(
     contact = ",".join(f"{key}={value}" for key, value in _BUYER_CONTACT.items())
     with serving(_app(runtime)) as base_url:
         buyer.serve(
-            SimpleNamespace(
-                listing_id="intro-listing",
+            build_listing(
+                "intro-listing",
+                publisher=SELLER_SIGNER.identity,
                 storefront_url=base_url,
-                publisher_id="publisher-1",
-                publisher_principals=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
                 settlement_options=[option],
             )
         )

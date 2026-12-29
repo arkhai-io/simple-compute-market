@@ -17,7 +17,8 @@ from typing import Any
 
 from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
-from registry_client.query import compile_resource_query
+from registry_client import RegistryClient, compile_resource_query
+from registry_client.generated.models import Listing
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli
@@ -85,7 +86,7 @@ class VmIntroductionDriver:
     delivered: Path
     mailpit_url: str
     storefront_admin_client: Any
-    registry_client: Any
+    registry_client: RegistryClient
     provisioning_client: Any
     resource_pool_client: Any
     site_capacity_admin_client: Any
@@ -180,16 +181,17 @@ class VmIntroductionDriver:
         """Listings a buyer finds, compiled against the registry's own specification."""
         compiled = compile_resource_query(
             query,
-            filter_spec=self.registry_client.get_filter_spec(),
+            filter_spec=self.registry_client.get_filter_spec_sync(),
             registry_url=str(settings.REGISTRY.API_URL),
         )
-        response = self.registry_client.list_listings(
-            offering_mode=VM, etag=compiled.etag, **compiled.as_params()
+        page = self.registry_client.list_listings_sync(
+            filter_spec_etag=compiled.etag,
+            filters={"offering_mode": VM, **compiled.as_params()},
         )
-        return {listing.id for listing in response.listings}
+        return {listing.listing_id for listing in page.items}
 
-    def listing(self, listing_id: str) -> Any:
-        return self.registry_client.get_listing(listing_id)
+    def listing(self, listing_id: str) -> Listing:
+        return self.registry_client.get_listing_sync(listing_id).listing
 
     def request_introduction_args(self, listing_id: str, option_id: str) -> list[str]:
         return ["request-introduction", listing_id, "--option-id", option_id]

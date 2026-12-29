@@ -18,10 +18,9 @@ variant.
 from __future__ import annotations
 
 import base64
-import json
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -40,7 +39,9 @@ from market_identity import (
     Eip191Signer,
     MarketRequest,
     TrustedIdentitySet,
+    Signer,
     build_public_request,
+    derive_resource,
     principal_text,
     sign_market_request,
 )
@@ -52,7 +53,8 @@ from tink.testing import keyset_builder
 
 from market_authenticated_requests import load_specification
 from market_signed_http.fixtures.answer_check import AnswerCheck
-from registry_client import RegistryClient, request_route
+from market_signed_http.operations import Operations, UnknownOperation
+from registry_client import RefusalError, RegistryClient, bootstrap_descriptor, signed_client
 from core_registry.api import admission
 from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
 from core_registry.custody import open_registry_custody
@@ -74,6 +76,7 @@ SPECIFICATION = load_specification("core_registry")
 DESCRIPTOR_OPERATION = next(
     operation.signed_operation for operation in SPECIFICATION.operations if operation.path == DESCRIPTOR_PATH
 )
+_OPERATIONS = Operations(SPECIFICATION.document, "http://test")
 
 #: The registry serving every operation of its specification, as one offering RFQs under
 #: injected time does. The suite's process starts with neither, so ``app``, the
@@ -371,16 +374,22 @@ def rfqs_offered(registry_authority, registry_database, tmp_path):
         del app.state.registry_custody
 
 
-@pytest.fixture(autouse=True)
-def serve_requests_from_the_test_database(db_sessions):
+def serve_requests_from(sessions: sessionmaker) -> None:
+    """Give each request the application serves a session of ``sessions``, closed after it."""
+
     def override_get_db():
-        session = db_sessions()
+        session = sessions()
         try:
             yield session
         finally:
             session.close()
 
     app.dependency_overrides[get_db] = override_get_db
+
+
+@pytest.fixture(autouse=True)
+def serve_requests_from_the_test_database(db_sessions):
+    serve_requests_from(db_sessions)
     yield
     app.dependency_overrides.pop(get_db, None)
 
@@ -397,79 +406,137 @@ def serve_issuances_from_the_test_database(registry_database: str):
     close_issuance_database()
 
 
-@pytest.fixture(autouse=True)
-def sign_raw_marketplace_requests(monkeypatch, registry_authority):
-    """Sign a test's raw request as a seller would, under the version 3 profile.
+#: The arguments of ``httpx.AsyncClient.request`` that its ``send`` takes.
+_SENT_WITH = ("auth", "follow_redirects")
 
-    A request already carrying a request identity -- one the typed client signed,
-    or a test's own -- is sent as it is, and so is one marked ``X-Test-Unsigned``.
-    The descriptor read is sent as its public operation.
+
+class RawClient(httpx.AsyncClient):
+    """Sends a test's own request to a served registry, signed as a seller would sign it.
+
+    For what the registry's client cannot build: ``unsigned`` sends the request as it is,
+    and so is one whose headers already state a request identity. A public operation's
+    request is sent as its client sends it, stating an identity and signing nothing.
     """
 
-    caller = Ed25519Signer(ED25519_SECRET)
-    audience = TrustedIdentitySet(identities=(registry_authority.identity,))
-    original = httpx.AsyncClient.request
+    def __init__(self, authority: Signer, application: Any = app) -> None:
+        super().__init__(transport=served(application), base_url="http://test")
+        self._audience = TrustedIdentitySet(identities=(authority.identity,))
 
-    async def signed_request(client, method, url, **kwargs):
-        method = method.upper()
-        headers = dict(kwargs.pop("headers", None) or {})
-        if headers.pop("X-Test-Unsigned", None) or "Market-Request-ID" in headers:
-            return await original(client, method, url, headers=headers, **kwargs)
-        for unused in ("data", "files"):
-            if kwargs.get(unused) is not None:
-                raise AssertionError(f"a raw registry request carries no {unused}")
-            kwargs.pop(unused, None)
-        target = httpx.URL(str(url), params=kwargs.pop("params", None))
-        if target.path == DESCRIPTOR_PATH and method == "GET":
-            headers.update(build_public_request(method="GET", operation=DESCRIPTOR_OPERATION).headers)
-            return await original(client, method, str(target), headers=headers, **kwargs)
-        try:
-            operation, resource = request_route(method, target.path)
-        except (KeyError, ValueError):
-            return await original(client, method, str(target), headers=headers, **kwargs)
-        document = kwargs.pop("json", None)
-        content = kwargs.pop("content", None)
-        if document is not None:
-            body = json.dumps(document, separators=(",", ":")).encode()
-            headers["Content-Type"] = "application/json"
-        else:
-            body = content or b""
-        now = injected_time.now()
-        signed = sign_market_request(
-            signer=caller,
-            request=MarketRequest(
-                method=method,
-                role="seller",
-                operation=operation,
-                resource=resource,
-                request_id=uuid.uuid4().hex,
-                origin=now,
-            ),
-            body=body,
-            created=now,
-            query="?" + target.query.decode() if target.query else "",
-            audience=audience,
+    async def unsigned(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        return await super().request(method, url, **kwargs)
+
+    async def request(self, method: str, url: Any, **kwargs: Any) -> httpx.Response:
+        extensions = kwargs.pop("extensions", None) or {}
+        given = self.build_request(
+            method, url, **{name: value for name, value in kwargs.items() if name not in _SENT_WITH}
         )
-        headers.update(signed.headers)
-        return await original(client, method, str(target), headers=headers, content=body, **kwargs)
+        try:
+            operation, path_values = _OPERATIONS.of(given)
+        except UnknownOperation:
+            operation = None
+        body = given.read()
+        query = given.url.query.decode()
+        if operation is None or operation.signed_operation is None or "Market-Request-ID" in given.headers:
+            identity = {}
+        elif not operation.signs_request:
+            identity = build_public_request(method=method, operation=operation.signed_operation).headers
+        else:
+            now = injected_time.now()
+            identity = sign_market_request(
+                signer=Ed25519Signer(ED25519_SECRET),
+                request=MarketRequest(
+                    method=operation.method,
+                    role="seller",
+                    operation=operation.signed_operation,
+                    resource=operation.resource
+                    and derive_resource(operation.resource, path_params=path_values, query=query, body=body),
+                    request_id=uuid.uuid4().hex,
+                    origin=now,
+                ),
+                body=body,
+                created=now,
+                query=f"?{query}" if query else "",
+                audience=self._audience,
+            ).headers
+        given.headers.update(identity)
+        given.extensions |= extensions
+        return await self.send(given, **{name: value for name, value in kwargs.items() if name in _SENT_WITH})
 
-    monkeypatch.setattr(httpx.AsyncClient, "request", signed_request)
+
+@pytest_asyncio.fixture
+async def raw(registry_authority) -> AsyncIterator[RawClient]:
+    async with RawClient(registry_authority) as client:
+        yield client
 
 
-def _registry_client(application: Any, signer: Eip191Signer, authority: Ed25519Signer) -> RegistryClient:
-    return RegistryClient(
+def client_of(
+    signer: Signer, authority: Signer, *, role: str = "seller", application: Any = app, **options: Any
+) -> RegistryClient:
+    """The served registry's client, signing with ``signer`` in ``role`` and accepting the
+    answers of ``authority``. ``options`` are the client's own."""
+
+    return signed_client(
         "http://test",
         transport=served(application),
         signer=signer,
-        caller_role="seller",
-        expected_registries=TrustedIdentitySet(identities=(authority.identity,)),
-        registry_authority="test-registry",
+        role=role,
+        trusted=TrustedIdentitySet(identities=(authority.identity,)),
+        **options,
     )
+
+
+def publication(
+    listing_id: str,
+    *,
+    listing_resource: dict[str, Any],
+    accepted_escrows: list[dict[str, Any]] | None = None,
+    settlement_options: list[dict[str, Any]] | None = None,
+    demands: list[dict[str, Any]] | None = None,
+    max_duration_seconds: int | None = None,
+    storefront_url: str = "",
+    **terms: Any,
+) -> dict[str, Any]:
+    """The document a seller publishes a listing with. ``terms`` are its domain's own."""
+
+    return {
+        "listing_id": listing_id,
+        "listing_resource": listing_resource,
+        "accepted_escrows": accepted_escrows or [],
+        "settlement_options": settlement_options or [],
+        "demands": demands or [],
+        "max_duration_seconds": max_duration_seconds,
+        "storefront_url": storefront_url,
+        **terms,
+    }
+
+
+async def read_listing(client: RegistryClient, listing_id: str) -> dict[str, Any]:
+    """The listing as the registry serves it: its own fields beside the published ones."""
+
+    return (await client.get_listing(listing_id)).listing.to_dict()
+
+
+async def search_listings(client: RegistryClient, **search: Any) -> list[dict[str, Any]]:
+    """The listings one page of a search returns, each as :func:`read_listing` gives it."""
+
+    return [listing.to_dict() for listing in (await client.list_listings(**search)).items]
+
+
+async def answered(call: Awaitable[Any]) -> tuple[int, Any]:
+    """The status and body ``call`` was answered with, a refusal's included, where
+    ``call`` is a client's ``_with_http_info`` form."""
+
+    try:
+        answer = await call
+    except RefusalError as refusal:
+        assert refusal.unverified is None, refusal
+        return refusal.status, refusal.body
+    return answer.status_code, None if answer.data is None else answer.data.to_dict()
 
 
 @pytest_asyncio.fixture
 async def registry_client(maker_signer, registry_authority) -> RegistryClient:
-    async with _registry_client(app, maker_signer, registry_authority) as client:
+    async with client_of(maker_signer, registry_authority) as client:
         yield client
 
 
@@ -477,7 +544,7 @@ async def registry_client(maker_signer, registry_authority) -> RegistryClient:
 async def full_registry_client(maker_signer, registry_authority) -> RegistryClient:
     """The typed client of ``full_app``, the registry serving every operation."""
 
-    async with _registry_client(full_app, maker_signer, registry_authority) as client:
+    async with client_of(maker_signer, registry_authority, application=full_app) as client:
         yield client
 
 
@@ -522,26 +589,28 @@ def other_database(dialect: str, tmp_path: Path, request: pytest.FixtureRequest)
 @pytest.fixture
 def registry_pair(registry_authority, registry_database, other_database):
     """The suite's registry and a second of another authority, with a context
-    manager under which the application serves one of them: its signer bound
-    and its issuance engine opened over its own database, as its startup binds
-    them, and its descriptor naming its principal. The suite's registry is
-    served again once the test ends."""
+    manager under which the application serves one of them: its signer bound,
+    its requests' sessions and its issuance engine opened over its own database,
+    as its startup binds them, and its descriptor naming its principal. The
+    suite's registry is served again once the test ends."""
     registries = (
         Registry(registry_authority, registry_database),
         Registry(Ed25519Signer(bytes(range(2, 34))), other_database),
     )
     descriptor = app.state.registry_descriptor
-    stores = []
+    engines = []
 
     @contextmanager
     def serving(registry: Registry):
         store_engine = create_engine(registry.database)
-        stores.append(store_engine)
+        request_engine = database_engine(registry.database)
+        engines.extend((store_engine, request_engine))
         admission.bind(
             signer=registry.signer,
             store=sqlalchemy_replay_store(store_engine),
             account_issuers=(),
         )
+        serve_requests_from(sessionmaker(autocommit=False, autoflush=False, bind=request_engine))
         open_issuance_database(registry.database)
         app.state.registry_descriptor = RegistryDescriptor.model_validate(
             descriptor.to_wire()
@@ -557,14 +626,14 @@ def registry_pair(registry_authority, registry_database, other_database):
     yield registries, serving
     with serving(registries[0]):
         pass
-    for store_engine in stores:
-        store_engine.dispose()
+    for engine in engines:
+        engine.dispose()
 
 
 async def signed_descriptor_principal() -> str:
     """The authority principal the served registry's descriptor names, read
     and verified as a caller reads it: signed by a key the descriptor names."""
-    descriptor = await RegistryClient.bootstrap_registry_descriptor(
+    descriptor = await bootstrap_descriptor(
         "http://test", allow_insecure_http=True, transport=served()
     )
     (principal,) = descriptor.authority.principals

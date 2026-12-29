@@ -44,7 +44,6 @@ lane_time:
     - name: bare-metal-registry
       kind: registry
       url: "http://bare-metal-registry:8080"
-      authority_id: bare-metal-registry
       authority_scheme: eip191
       authority_identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
       caller_scheme: eip191

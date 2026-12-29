@@ -41,7 +41,6 @@ lane_time:
     - name: api-credits-registry
       kind: registry
       url: "http://api-credits-registry:8080"
-      authority_id: api-credits-registry
       authority_scheme: ed25519
       authority_identifier: "_NUDENxVX6u4cMd0xzoYyQAt10QDI47bfnYnu2lTVho"
       caller_scheme: eip191
@@ -50,7 +49,6 @@ lane_time:
     - name: compute-registry
       kind: registry
       url: "http://compute-registry:8080"
-      authority_id: compute-registry
       authority_scheme: eip191
       authority_identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
       caller_scheme: eip191

@@ -78,9 +78,8 @@ def purchase_fulfillment(purchase_cli) -> BareMetalFulfillmentTransport:
 @pytest.fixture(scope="module")
 def purchase_registry(purchase_cli):
     """The registry, signed as the purchase profile rather than the lane buyer."""
-    client = purchase_registry_client(purchase_cli)
-    yield client
-    client.close()
+    with purchase_registry_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")

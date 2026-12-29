@@ -58,10 +58,12 @@ from compute_provisioning_client.client import SyncComputeProvisioningClient
 from injected_time import InjectedTime, TimeFile, check_instant
 from lane_double_controls import ControlClient
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from registry_client.client import SyncRegistryClient
+from registry_client import RegistryClient
+from registry_client.generated.models import TimeSet
 from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
+from tests.helpers.registry import checked_registry_client
 
 Mode = Literal["injected", "wall"]
 MODES: tuple[Mode, ...] = ("injected", "wall")
@@ -472,28 +474,25 @@ def _provisioning(entry: Mapping[str, Any]) -> TimeParty:
 
 @dataclass(frozen=True)
 class RegistryAdmin:
-    """A registry the lane runs, with the administrator key its time and its
-    lifecycle loops answer to."""
+    """A registry the lane runs, and its client, which holds the administrator
+    key the registry's time and its lifecycle loops answer to."""
 
     name: str
-    client: SyncRegistryClient
-    admin_key: str
+    client: RegistryClient
 
 
 def _registry_admin(entry: Mapping[str, Any]) -> RegistryAdmin:
-    client = SyncRegistryClient(_required(entry, "url"), signer=_signer(entry, "caller"),
-                                caller_role="buyer",
-                                expected_registries=_pinned(entry, "authority"),
-                                registry_authority=_required(entry, "authority_id"))
-    return RegistryAdmin(entry["name"], client, str(_required(entry, "admin_key")))
+    client = checked_registry_client(_required(entry, "url"), signer=_signer(entry, "caller"),
+                                     role="buyer", trusted=_pinned(entry, "authority"),
+                                     admin_key=str(_required(entry, "admin_key")))
+    return RegistryAdmin(entry["name"], client)
 
 
 def _registry(entry: Mapping[str, Any]) -> TimeParty:
-    registry = _registry_admin(entry)
-    client, key = registry.client, registry.admin_key
+    client = _registry_admin(entry).client
     return ClientParty(entry["name"], "registry",
-                       lambda now: client.set_time(now, admin_key=key),
-                       lambda: client.get_admin_status(admin_key=key).time)
+                       lambda now: client.set_time_sync(TimeSet(now=now)),
+                       lambda: client.get_admin_status_sync().time)
 
 
 def _credits(entry: Mapping[str, Any]) -> TimeParty:
@@ -593,9 +592,8 @@ def parties_from(section: Mapping[str, Any], *,
 
 def registry_admins_from(section: Mapping[str, Any] | None, *,
                          setting: Callable[[str], Any] = _setting) -> list[RegistryAdmin]:
-    """Every registry the ``lane_time`` section names, with its administrator
-    key; none for a run whose profile has no section, whose registries are not
-    the lane's to administer."""
+    """Every registry the ``lane_time`` section names, as its administrator; none for a run
+    whose profile has no section, whose registries are not the lane's to administer."""
     if not section:
         return []
     registries = []

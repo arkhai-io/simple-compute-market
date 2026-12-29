@@ -90,7 +90,7 @@ import pytest
 
 from core_buyer.orchestrator import query_registry_for_matches_multi
 from core_buyer.registry_config import RegistryAuthority
-from registry_client import RegistryClientError, SyncRegistryClient
+from registry_client import RefusalError, RegistryClient
 from market_site_client import SiteCapacityAdminClient
 from storefront_client import SyncStorefrontClient
 
@@ -114,6 +114,7 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     _trust,
     capacity_source_for,
 )
+from tests.helpers.registry import checked_registry_client
 
 log = logging.getLogger(__name__)
 
@@ -308,15 +309,14 @@ def alice_agent_id(alice_admin_client) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Registry trust configuration and typed client composition.
+# Registry trust configuration and client composition.
 # ---------------------------------------------------------------------------
 
-def _registry_client(url: str) -> SyncRegistryClient:
+def _registry_client(url: str) -> RegistryClient:
     pins = _registry_pins(url)
-    return SyncRegistryClient(
-        url, signer=_buyer_signer(), caller_role="buyer",
-        expected_registries=_trust(pins["identifier"], scheme=pins["scheme"]),
-        registry_authority=pins["authority_id"],
+    return checked_registry_client(
+        url, signer=_buyer_signer(), role="buyer",
+        trusted=_trust(pins["identifier"], scheme=pins["scheme"]),
         api_key=_REGISTRY_B_TOKEN if url == _REGISTRY_B else None,
         timeout=5.0,
     )
@@ -327,7 +327,7 @@ def _escrow_named_by(listing_id: str) -> dict:
     where both sellers publish: its contract, literal fields, and the release
     condition the listing advertises."""
     with _registry_client(_REGISTRY_A) as client:
-        _option, escrow = alkahest_opening(client.get_listing(listing_id))
+        _option, escrow = alkahest_opening(client.get_listing_sync(listing_id).listing)
     return {
         "chain_name": escrow["chain_name"],
         "escrow_address": escrow["escrow_address"],
@@ -444,7 +444,7 @@ class TestStage00e_RegistryBDirectFromHost:
         assertions hit :8082 directly from this test process."""
         _require(mr_state, "bob_sees_both")
         with _registry_client(_REGISTRY_B) as client:
-            assert client.get_health().status == "ok"
+            assert client.get_health_sync().status == "ok"
         mr_state.registry_b_reachable = True
 
 
@@ -591,7 +591,8 @@ class TestStage04a_BobInRegistryA:
     def test_04a_bob_in_a(self, mr_state):
         _require(mr_state, "bob_listing_id")
         with _registry_client(_REGISTRY_A) as client:
-            assert client.get_listing(mr_state.bob_listing_id).id == mr_state.bob_listing_id
+            listing = client.get_listing_sync(mr_state.bob_listing_id).listing
+        assert listing.listing_id == mr_state.bob_listing_id
         mr_state.bob_in_a = True
 
 
@@ -599,7 +600,8 @@ class TestStage04b_BobInRegistryB:
     def test_04b_bob_in_b_with_bearer(self, mr_state):
         _require(mr_state, "bob_listing_id")
         with _registry_client(_REGISTRY_B) as client:
-            assert client.get_listing(mr_state.bob_listing_id).id == mr_state.bob_listing_id
+            listing = client.get_listing_sync(mr_state.bob_listing_id).listing
+        assert listing.listing_id == mr_state.bob_listing_id
         mr_state.bob_in_b = True
 
 
@@ -607,7 +609,8 @@ class TestStage04c_AliceInRegistryA:
     def test_04c_alice_in_a(self, mr_state):
         _require(mr_state, "alice_listing_id")
         with _registry_client(_REGISTRY_A) as client:
-            assert client.get_listing(mr_state.alice_listing_id).id == mr_state.alice_listing_id
+            listing = client.get_listing_sync(mr_state.alice_listing_id).listing
+        assert listing.listing_id == mr_state.alice_listing_id
         mr_state.alice_in_a = True
 
 
@@ -615,9 +618,9 @@ class TestStage04d_AliceAbsentFromRegistryB:
     def test_04d_alice_not_in_b(self, mr_state):
         _require(mr_state, "alice_listing_id")
         with _registry_client(_REGISTRY_B) as client:
-            with pytest.raises(RegistryClientError) as caught:
-                client.get_listing(mr_state.alice_listing_id)
-        assert caught.value.status_code == 404
+            with pytest.raises(RefusalError) as caught:
+                client.get_listing_sync(mr_state.alice_listing_id)
+        assert caught.value.status == 404 and caught.value.unverified is None, caught.value
         mr_state.alice_absent_from_b = True
 
 

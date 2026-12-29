@@ -159,6 +159,12 @@ uv run pytest tests/ -v
 cd ../..
 ```
 
+Registry client package:
+
+```bash
+make test-registry-client
+```
+
 Compute provisioning IAC contract tests:
 
 ```bash
@@ -179,8 +185,6 @@ cd ..
 
 Current note:
 
-- `core/registry-client/` currently has a `tests/` package but no `test_*.py`
-  files, so there is no runnable registry-client test command at the moment.
 - `infra/` currently has pytest dev dependencies but no `test_*.py` files, so
   there is no runnable infra package test command at the moment.
 
@@ -234,8 +238,6 @@ No test exercises training.
 
 These are not covered by the standard local run above:
 
-- `core/registry-client`: has a `tests/` package but currently no `test_*.py`
-  files, so there is no runnable test suite to execute.
 - `infra`: has pytest dev dependencies but currently no `test_*.py` files, so
   there is no runnable test suite to execute.
 - `market-contract-deployer`: has a build target but no repo-native test

@@ -3,9 +3,10 @@ application over HTTP.
 
 Application integration on SQLite and on PostgreSQL. Every case of every cases file the
 package carries replays against the registry, each on databases of its own, and the test
-connection holds each answer to the registry's specification. The requests are raw: the
-recorded requests are the contract a consumer replays, and the typed client has no
-method for these operations.
+connection holds each answer to the registry's specification. A recorded request is sent
+raw, its method, path, headers and body as the file gives them: it is what a consumer of
+any language sends, some are malformed, and the registry's client would write its own.
+The other cases' requests are the client's, but for those its classes refuse to hold.
 
 A cases file's ``vocabulary`` states what a step says and which values the
 replayer supplies; this replayer gives each registry an administrator key of its
@@ -26,7 +27,9 @@ import jsonschema
 import pytest
 import pytest_asyncio
 from fastapi import Depends
+from market_signed_http.fixtures.answer_check import rejection_test
 from market_signed_http.operations import Operations
+from registry_client.generated.models.api_key_issuance_request import ApiKeyIssuanceRequest
 from sqlalchemy.orm import Session
 
 from core_registry.api.key_issuance_routes import key_issuance, registry_authority
@@ -34,11 +37,18 @@ from core_registry.config import settings
 from core_registry.db.database import get_issuance_db
 from core_registry.key_issuance import KeyIssuance, LockWaitExpired
 from core_registry.main import app
-from tests.integration.conftest import SPECIFICATION, served, signed_descriptor_principal
+from tests.integration.conftest import (
+    SPECIFICATION,
+    answered,
+    client_of,
+    served,
+    signed_descriptor_principal,
+)
 from tests.recorded_cases import cases_files, undeclared_operations
 
 ADMIN_KEY = "admin-token"
 OTHER_ADMIN_KEY = "other-admin-token"
+WRITE = ApiKeyIssuanceRequest(name="storefront-a", scope="write")
 EXPECTATIONS = {
     "status",
     "schema",
@@ -66,10 +76,17 @@ def admin_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest_asyncio.fixture
-async def client():
+async def replayer():
+    """Sends a recorded request as it is recorded."""
     async with httpx.AsyncClient(
         transport=served(), base_url="http://test"
     ) as made:
+        yield made
+
+
+@pytest_asyncio.fixture
+async def client(maker_signer, registry_authority):
+    async with client_of(maker_signer, registry_authority, admin_key=ADMIN_KEY) as made:
         yield made
 
 
@@ -97,7 +114,7 @@ def _key_id(body: dict) -> int:
 
 
 @pytest.mark.parametrize("case", CASES)
-async def test_a_recorded_case_replays(client, registry_pair, monkeypatch, case):
+async def test_a_recorded_case_replays(replayer, registry_pair, monkeypatch, case):
     assert undeclared_operations(SPECIFICATION.document, [case]) == []
     (primary, other), serving = registry_pair
     bindings: dict[str, str] = {}
@@ -107,7 +124,7 @@ async def test_a_recorded_case_replays(client, registry_pair, monkeypatch, case)
     ):
         with serving(registry):
             bindings[name] = await signed_descriptor_principal()
-    answered: list[dict | None] = []
+    answers: list[dict | None] = []
     secrets: list[str] = []
 
     for number, step in enumerate(case["steps"]):
@@ -124,10 +141,10 @@ async def test_a_recorded_case_replays(client, registry_pair, monkeypatch, case)
         if "body" in request:
             sent["json"] = request["body"]
         with serving(registry):
-            answer = await client.request(request["method"], path, **sent)
+            answer = await replayer.request(request["method"], path, **sent)
         said = f"step {number}: {answer.status_code} {answer.text}"
         body = answer.json() if answer.content else None
-        answered.append(body)
+        answers.append(body)
         if answer.status_code == 201:
             secrets.append(body["key"])
         else:
@@ -153,9 +170,9 @@ async def test_a_recorded_case_replays(client, registry_pair, monkeypatch, case)
         for field in expect.get("non_null", []):
             assert body[field] is not None, said
         if "same_key_as_step" in expect:
-            assert _key_id(body) == _key_id(answered[expect["same_key_as_step"]]), said
+            assert _key_id(body) == _key_id(answers[expect["same_key_as_step"]]), said
         for field, earlier in expect.get("same_as_step", {}).items():
-            assert body[field] == answered[earlier][field], said
+            assert body[field] == answers[earlier][field], said
         for name, field in expect.get("capture", {}).items():
             bindings[name] = str(body[field])
 
@@ -167,40 +184,46 @@ def _operation(operation_id: str, target: str) -> tuple[str, str]:
     return operation.method, re.sub(r"\{[^}]+\}", target, operation.path)
 
 
-@pytest.mark.parametrize("operation", ["issue_api_key", "withdraw_api_key_issuance", "revoke_api_key"])
-async def test_a_request_wrong_in_every_way_is_refused_in_order(client, operation):
-    """401, then 422, then 412; a body sent as JSON that does not parse is
-    refused 422 before the administrator key is checked."""
-    malformed, admitted = {
-        "issue_api_key": ("-case-shape-01", "case-shape-01"),
-        "withdraw_api_key_issuance": ("-case-shape-01", "case-shape-01"),
-        "revoke_api_key": ("not-a-key-id", "1"),
-    }[operation]
-    method, malformed_path = _operation(operation, malformed)
-    _, admitted_path = _operation(operation, admitted)
-    other = "ed25519:" + "A" * 43
-    body = {"json": {"name": "storefront-a", "scope": "write"}} if operation == "issue_api_key" else {}
+def _sent_by_client(client, operation: str, authority: str) -> Any:
+    """The call of ``operation`` on a target its form admits, stating ``authority``."""
 
-    for path, key, status in (
-        (malformed_path, "not-the-administrator-key", 401),
-        (malformed_path, ADMIN_KEY, 422),
-        (admitted_path, ADMIN_KEY, 412),
-    ):
-        answer = await client.request(
+    return {
+        "issue_api_key": lambda: client.issue_api_key_with_http_info("case-shape-01", authority, WRITE),
+        "withdraw_api_key_issuance": lambda: client.withdraw_api_key_issuance_with_http_info(
+            "case-shape-01", authority
+        ),
+        "revoke_api_key": lambda: client.revoke_api_key_with_http_info(1, authority),
+    }[operation]()
+
+
+@pytest.mark.parametrize("operation", ["issue_api_key", "withdraw_api_key_issuance", "revoke_api_key"])
+async def test_a_request_wrong_in_every_way_is_refused_in_order(client, raw, operation):
+    """401, then 422, then 412; a body sent as JSON that does not parse is
+    refused 422 before the administrator key is checked. The requests of a malformed
+    target or body are a rejection path, sent raw."""
+    other = "ed25519:" + "A" * 43
+    malformed = "not-a-key-id" if operation == "revoke_api_key" else "-case-shape-01"
+    method, path = _operation(operation, malformed)
+    body = {"json": WRITE.to_dict()} if operation == "issue_api_key" else {}
+
+    for key, status in (("not-the-administrator-key", 401), (ADMIN_KEY, 422)):
+        await raw.request(
             method,
             path,
             headers={"Authorization": f"Bearer {key}", "Expected-Registry-Authority": other},
+            extensions=rejection_test(status),
             **body,
         )
-        assert answer.status_code == status, answer.text
+    status, _ = await answered(_sent_by_client(client, operation, other))
+    assert status == 412
 
     if operation == "issue_api_key":
-        unparsable = await client.put(
-            admitted_path,
+        await raw.request(
+            *_operation(operation, "case-shape-01"),
             content=b"{not json",
             headers={"content-type": "application/json"},
+            extensions=rejection_test(422),
         )
-        assert unparsable.status_code == 422, unparsable.text
 
 
 class _ExpiredLockWait(KeyIssuance):
@@ -228,23 +251,13 @@ def every_lock_wait_expired():
 
 async def test_a_busy_answer_is_the_one_the_specification_declares(client, every_lock_wait_expired):
     """The wait itself is proven against a held lock by the races' tests; here the test
-    connection holds each operation's busy answer to the specification."""
-    with_authority = {
-        "Authorization": f"Bearer {ADMIN_KEY}",
-        "Expected-Registry-Authority": await signed_descriptor_principal(),
-    }
+    connection holds each operation's busy answer to the specification, which requires a
+    ``Retry-After``; the races' tests read its value."""
+    authority = await signed_descriptor_principal()
 
-    for operation, target, body in (
-        ("issue_api_key", "case-busy-01", {"name": "storefront-a", "scope": "write"}),
-        ("withdraw_api_key_issuance", "case-busy-01", None),
-        ("revoke_api_key", "1", None),
-    ):
-        method, path = _operation(operation, target)
-        answer = await client.request(
-            method, path, headers=with_authority, **({"json": body} if body else {})
-        )
-        assert answer.status_code == 503, answer.text
-        assert int(answer.headers["Retry-After"]) >= 0
+    for operation in ("issue_api_key", "withdraw_api_key_issuance", "revoke_api_key"):
+        status, refusal = await answered(_sent_by_client(client, operation, authority))
+        assert status == 503, refusal
 
 
 #: The code points a name is stripped of, and near ones it keeps.
@@ -281,24 +294,32 @@ def _names() -> list[tuple[str, bool]]:
     return names
 
 
-async def test_the_specification_admits_the_names_the_registry_admits(client):
+async def test_the_specification_admits_the_names_the_registry_admits(client, raw):
+    """A name the specification refuses is a rejection path, sent raw: the client's
+    request class holds the specification's pattern."""
     schema = jsonschema.Draft202012Validator(
         {
             "$ref": "#/components/schemas/ApiKeyIssuanceRequest",
             "components": SPECIFICATION.document["components"],
         }
     )
-    headers = {
-        "Authorization": f"Bearer {ADMIN_KEY}",
-        "Expected-Registry-Authority": await signed_descriptor_principal(),
-    }
+    authority = await signed_descriptor_principal()
 
     for number, (name, admitted) in enumerate(_names()):
         body = {"name": name, "scope": "write"}
-        method, path = _operation("issue_api_key", f"case-name-{number}")
-        answer = await client.request(method, path, headers=headers, json=body)
-        assert answer.status_code == (201 if admitted else 422), ascii(name)
+        issuance_id = f"case-name-{number}"
         assert schema.is_valid(body) is admitted, ascii(name)
         if admitted:
-            stripped = name.strip("".join(STRIPPED))
-            assert answer.json()["name"] == stripped, ascii(name)
+            status, minted = await answered(
+                client.issue_api_key_with_http_info(issuance_id, authority, ApiKeyIssuanceRequest(**body))
+            )
+            assert status == 201, ascii(name)
+            assert minted["name"] == name.strip("".join(STRIPPED)), ascii(name)
+        else:
+            answer = await raw.request(
+                *_operation("issue_api_key", issuance_id),
+                headers={"Authorization": f"Bearer {ADMIN_KEY}", "Expected-Registry-Authority": authority},
+                json=body,
+                extensions=rejection_test(422),
+            )
+            assert answer.status_code == 422, ascii(name)

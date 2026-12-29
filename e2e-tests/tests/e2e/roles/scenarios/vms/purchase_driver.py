@@ -27,6 +27,8 @@ from typing import Any
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_client import LifecycleClient
 from market_deal_lifecycle_contracts.models import LifecycleRead
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
 
 from e2e_harness.settings import settings
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
@@ -141,8 +143,8 @@ class VmPurchaseParts:
         """The typed discovery query only the purchase's listing answers."""
         raise NotImplementedError
 
-    def discover(self, listing_id: str) -> Any:
-        return self.purchase_registry.get_listing(listing_id)
+    def discover(self, listing_id: str) -> Listing:
+        return self.purchase_registry.get_listing_sync(listing_id).listing
 
     def check_payments_option(self, option: SettlementOption) -> None:
         """What a VM listing's payments option states: an hour in USD/6 at
@@ -207,7 +209,7 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
     one hour of a VM through ``market buy``."""
 
     #: The registry, read as the buyer discovers.
-    purchase_registry: Any
+    purchase_registry: RegistryClient
     seller_account: str
     #: The payments option's dispute window, as the lane's seller states it.
     dispute_window: str
@@ -257,10 +259,11 @@ class VmPurchaseDriver(VmPurchaseParts, VmComputeDealDriver):
             if rule.rule_id in ours and rule.paused:
                 rules.resume_rule(rule.rule_id)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        assert listing.listing_resource["gpu_model"] == self.gpu_model, listing
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        published = listing.additional_properties
+        assert published["listing_resource"]["gpu_model"] == self.gpu_model, listing
         # The listing states the payments settlement alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(published["settlement_options"]) == 1, listing
         self.check_payments_option(option)
 
     def assert_delivery(self, deal_state: Any) -> None:
@@ -295,10 +298,11 @@ class VmRecurringPurchaseDriver(VmPurchaseDriver):
             terms=self.rate_terms,
         )
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        assert listing.listing_resource["gpu_model"] == self.gpu_model, listing
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        published = listing.additional_properties
+        assert published["listing_resource"]["gpu_model"] == self.gpu_model, listing
         # The listing states the recurring payments settlement alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(published["settlement_options"]) == 1, listing
         check_recurring_option(option, delivery_deadline_seconds=delivery_deadline_seconds(),
                                payee_notice_seconds=self.payee_notice_seconds,
                                terms=self.rate_terms)

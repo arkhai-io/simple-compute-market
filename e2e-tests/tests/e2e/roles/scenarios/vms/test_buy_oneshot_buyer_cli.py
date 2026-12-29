@@ -268,8 +268,8 @@ class TestStageB2_PublishListing:
             f"Resume did not publish to registry: {result}"
         )
 
-        reg_result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in reg_result.listings}
+        reg_result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in reg_result.items}
         assert listing_id in ids, (
             f"Listing {listing_id} absent from registry after resume — discovery "
             f"would not find it. Registry returned {len(ids)} open listings."

@@ -181,7 +181,8 @@ def test_01_a_deal_starting_later_is_committed_with_its_accepted_deadline(
             dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         )],
     ).listing_id
-    (option,) = registry_client.get_listing(listing_id).settlement_options
+    listing = registry_client.get_listing_sync(listing_id).listing
+    (option,) = listing.additional_properties["settlement_options"]
     assert option["settlement"]["schema"] == "arkhai.payments.v1", option
     assert option["lifecycle"]["delivery_deadline_seconds"] == accepted_deadline, option
 

@@ -109,9 +109,8 @@ def commit_hosted_deal(
             dispute_window=str(payment_setting("DISPUTE_WINDOW", "P7D")),
         )],
     ).listing_id
-    published = registry_client.get_listing(listing_id)
-    assert len(published.settlement_options) == 1
-    option = published.settlement_options[0]
+    listing = registry_client.get_listing_sync(listing_id).listing
+    (option,) = listing.additional_properties["settlement_options"]
     assert option["settlement"]["schema"] == "arkhai.payments.v1"
     assert option["lifecycle"]["adjudication"]["dispute"]["interface"] == "arkhai.mediation.v1"
     opened = storefront_client.negotiate_new(

@@ -1,111 +1,46 @@
-"""arkhai-registry-client — HTTP clients for the Arkhai registry REST API.
+"""The registry's client, generated from its API specification.
 
-Two clients with identical method signatures:
-
-``RegistryClient``      — async, backed by ``httpx.AsyncClient``
-``SyncRegistryClient``  — sync,  backed by ``httpx.Client``
-
-Both accept a ``transport=`` kwarg for in-process test injection.
+``signed_client`` builds a :class:`RegistryClient`, whose methods are the specification's
+operations and whose answers are the classes of ``registry_client.generated.models``. An
+answer that is not a verified success raises :class:`RefusalError`.
 """
 
-from registry_client.client import FILTER_SPEC_ETAG_PARAM, RegistryClient, SyncRegistryClient
 from market_core import RegistryDescriptor
-from registry_client.auth import (
-    AdmissionRequiredError,
-    CertificateSource,
-    NoCertificate,
-    RegistryClientError,
-    SignedRegistryRequest,
-    request_route,
-    sign_registry_request,
-    verify_registry_response,
-)
-from registry_client.models import (
-    AdminStatusResponse,
-    FilterSpecResponse,
-    HealthResponse,
-    IntroductionDeletionResponse,
-    RfqAdministratorResponse,
-    RfqAdministratorView,
-    RfqConsentRecordView,
-    ListingListResponse,
-    ListingRequest,
-    ListingSchemaReference,
-    ListingSummary,
-    Publisher,
-    PublisherIdentity,
-    PublisherListResponse,
-    RfqDeclarationResponse,
-    RfqDetail,
-    RfqIntroduction,
-    RfqIntroductionEnded,
-    RfqOwnEntry,
-    RfqOwnList,
-    RfqResponseOwnEntry,
-    RfqResponseOwnList,
-    RfqResponseView,
-    RfqSearchResponse,
-    RfqSummary,
-    SystemStatsResponse,
-    TimeSettingResponse,
-    UpdateListingRequest,
-    ValidatePublishRequest,
-    ValidatePublishResponse,
-)
+from market_signed_http import PathValueRefused, RefusalError, Unverified, request_identity
+
+from registry_client.bootstrap import bootstrap_descriptor, bootstrap_descriptor_sync
+from registry_client.certificates import AdmissionRequiredError, CertificateSource, NoCertificate
+from registry_client.publishers import publisher_trust, signed_rotation
 from registry_client.query import (
     CompiledResourceQuery,
     FilterVocabularyError,
     ResourceQueryCompilationError,
     compile_resource_query,
     resource_query_descriptors,
+    schema_identity,
 )
+from registry_client.signed import RegistryClient, signed_client, specification
 
 __all__ = [
-    "RegistryClient",
-    "SyncRegistryClient",
-    "RegistryClientError",
     "AdmissionRequiredError",
     "CertificateSource",
-    "NoCertificate",
-    "RegistryDescriptor",
-    "FILTER_SPEC_ETAG_PARAM",
-    "SignedRegistryRequest",
-    "request_route",
-    "sign_registry_request",
-    "verify_registry_response",
-    "AdminStatusResponse",
-    "IntroductionDeletionResponse",
-    "RfqAdministratorResponse",
-    "RfqAdministratorView",
-    "RfqConsentRecordView",
-    "FilterSpecResponse",
-    "ListingSchemaReference",
-    "RfqDeclarationResponse",
-    "RfqDetail",
-    "RfqIntroduction",
-    "RfqIntroductionEnded",
-    "RfqOwnEntry",
-    "RfqOwnList",
-    "RfqResponseOwnEntry",
-    "RfqResponseOwnList",
-    "RfqResponseView",
-    "RfqSearchResponse",
-    "RfqSummary",
-    "HealthResponse",
-    "ListingListResponse",
-    "ListingRequest",
-    "ListingSummary",
-    "Publisher",
-    "PublisherIdentity",
-    "PublisherListResponse",
-    "SystemStatsResponse",
-    "TimeSettingResponse",
-    "UpdateListingRequest",
-    "ValidatePublishRequest",
-    "ValidatePublishResponse",
     "CompiledResourceQuery",
     "FilterVocabularyError",
+    "NoCertificate",
+    "PathValueRefused",
+    "RefusalError",
+    "RegistryClient",
+    "RegistryDescriptor",
     "ResourceQueryCompilationError",
+    "Unverified",
+    "bootstrap_descriptor",
+    "bootstrap_descriptor_sync",
     "compile_resource_query",
+    "publisher_trust",
+    "request_identity",
     "resource_query_descriptors",
+    "schema_identity",
+    "signed_client",
+    "signed_rotation",
+    "specification",
 ]

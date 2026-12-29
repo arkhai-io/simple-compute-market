@@ -15,7 +15,8 @@ from market_core.schemas import (
     derive_settlement_option_id,
 )
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from registry_client import FilterSpecResponse
+from registry_client.fixtures.filter_specifications import build_filter_specification
+from registry_client.fixtures.listings import build_listing, build_listing_page
 
 from core_buyer import (
     BuyConfig,
@@ -444,37 +445,14 @@ def test_registry_query_compiles_resource_and_uses_exact_authority_pin() -> None
         def __exit__(self, *_exc):
             return None
 
-        def get_filter_spec(self):
-            return FilterSpecResponse.from_dict(
-                {
-                    "version": 1,
-                    "etag": "filter-v1",
-                    "filters": [
-                        {
-                            "name": "region",
-                            "path": "$.listing_resource.region",
-                            "op": "in",
-                            "value_type": "string",
-                        }
-                    ],
-                }
-            )
+        def get_filter_spec_sync(self):
+            return build_filter_specification({"name": "region"}, etag="filter-v1")
 
-        def list_listings(self, **kwargs):
+        def list_listings_sync(self, **kwargs):
             calls.append({"listing_args": kwargs})
+            return build_listing_page([build_listing("L1", publisher=_trusted(registry))])
 
-            class Listing:
-                def to_dict(self):
-                    return {
-                        "listing_id": "L1",
-                        "publisher_principals": _trusted(registry).model_dump(
-                            mode="json"
-                        ),
-                    }
-
-            return type("Response", (), {"listings": [Listing()]})()
-
-    with patch("core_buyer.orchestrator.SyncRegistryClient", FakeClient):
+    with patch("core_buyer.orchestrator.signed_client", FakeClient):
         result = explain_registry_query(
             ["http://registry/"],
             signer=buyer,
@@ -503,9 +481,8 @@ def test_registry_query_compiles_resource_and_uses_exact_authority_pin() -> None
     expected_client = {
         "base_url": "http://registry",
         "signer": buyer,
-        "caller_role": "buyer",
-        "expected_registries": _trusted(registry),
-        "registry_authority": "registry",
+        "role": "buyer",
+        "trusted": _trusted(registry),
         "timeout": 30.0,
         "api_key": "optional-bearer",
         # No account-bound profile is selected, so the client carries no certificate.
@@ -517,8 +494,8 @@ def test_registry_query_compiles_resource_and_uses_exact_authority_pin() -> None
         "status": "open",
         "limit": 7,
         "offset": 0,
-        "etag": "filter-v1",
-        "region": "eu",
+        "filter_spec_etag": "filter-v1",
+        "filters": {"region": "eu"},
     }
 
 
@@ -540,24 +517,11 @@ def test_multi_registry_query_rejects_partial_vocabulary_before_listing() -> Non
         def __exit__(self, *_exc):
             return None
 
-        def get_filter_spec(self):
+        def get_filter_spec_sync(self):
             field = "region" if self.base_url == "http://r1" else "gpu_model"
-            return FilterSpecResponse.from_dict(
-                {
-                    "version": 1,
-                    "etag": f"{field}-v1",
-                    "filters": [
-                        {
-                            "name": field,
-                            "path": f"$.listing_resource.{field}",
-                            "op": "in",
-                            "value_type": "string",
-                        }
-                    ],
-                }
-            )
+            return build_filter_specification({"name": field}, etag=f"{field}-v1")
 
-        def list_listings(self, **_kwargs):
+        def list_listings_sync(self, **_kwargs):
             nonlocal list_calls
             list_calls += 1
             raise AssertionError("listing request occurred before complete compilation")
@@ -566,7 +530,7 @@ def test_multi_registry_query_rejects_partial_vocabulary_before_listing() -> Non
         url: _authority("registry", signer) for url, signer in registries.items()
     }
     with (
-        patch("core_buyer.orchestrator.SyncRegistryClient", FakeClient),
+        patch("core_buyer.orchestrator.signed_client", FakeClient),
         pytest.raises(RuntimeError, match="not valid for registry http://r2"),
     ):
         query_registry_for_matches_multi(

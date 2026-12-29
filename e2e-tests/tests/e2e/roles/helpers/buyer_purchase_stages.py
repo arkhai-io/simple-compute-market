@@ -69,6 +69,7 @@ from market_arkhai_payments import (
 from market_core.schemas import SettlementOption
 from market_deal_lifecycle_buyer import EndDeliveryProgress
 from market_deal_lifecycle_contracts.models import Accepted
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.helpers.compute_deal import assert_lease_watchdog_held
 from tests.e2e.roles.helpers.compute_deal_stages import (
@@ -140,10 +141,10 @@ class PurchaseDriver(ComputeDealDriver, Protocol):
     #: ``payment_approved``, so an end it records without paying is not one.
     committed_event: str
 
-    def discover(self, listing_id: str) -> Any:
+    def discover(self, listing_id: str) -> Listing:
         """The listing, read from the registry as the buyer's purchase profile."""
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         """Assert what the domain's listing and its payments option state."""
 
     def buy_arguments(self, listing_id: str, option_id: str) -> list[str]:
@@ -229,17 +230,18 @@ class Purchase02_ListingDiscovered:
         require_state(deal_state, "seller_listing_id", "listing_published",
                       "payer_available_before")
         listing = deal_driver.discover(deal_state.seller_listing_id)
-        assert str(listing.id) == deal_state.seller_listing_id, listing
+        assert listing.listing_id == deal_state.seller_listing_id, listing
         assert listing.status == "open", listing
+        published = listing.additional_properties["settlement_options"]
         options = [
             option for option in (
-                SettlementOption.model_validate(item) for item in listing.settlement_options
+                SettlementOption.model_validate(item) for item in published
             )
             if option.settlement_schema == ARKHAI_PAYMENTS_MECHANISM
         ]
         assert len(options) == 1, (
-            f"listing {listing.id} offers {len(options)} {ARKHAI_PAYMENTS_MECHANISM} "
-            f"options: {listing.settlement_options}"
+            f"listing {listing.listing_id} offers {len(options)} {ARKHAI_PAYMENTS_MECHANISM} "
+            f"options: {published}"
         )
         (option,) = options
         payee = str(payment_setting("SELLER_ACCOUNT"))
@@ -248,7 +250,7 @@ class Purchase02_ListingDiscovered:
         deal_state.purchase_option_id = option.option_id
         deal_state._settlement_imminent = True
         log.info("[p02] Listing %s offers payments option %s to payee %s",
-                 listing.id, option.option_id, payee)
+                 listing.listing_id, option.option_id, payee)
 
 
 # ===========================================================================

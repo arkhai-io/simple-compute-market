@@ -1,4 +1,4 @@
-"""Asking rates through the canonical `RegistryClient` and the real app.
+"""Asking rates through the registry's client and the real app.
 
 The compute spec publishes a seller's asking rate in the listing's top-level
 `pricing`, as exact decimal text with the asset and period it is quoted in. A
@@ -8,11 +8,14 @@ period, and is refused by the registry itself when supplied without them.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from market_core.schemas import derive_settlement_option_id
 
-from registry_client import ListingRequest, RegistryClientError, compile_resource_query
+from registry_client import RefusalError, compile_resource_query
 from core_registry.db.models import Listing
+from tests.integration.conftest import publication, read_listing, search_listings
 
 pytestmark = pytest.mark.asyncio
 
@@ -23,14 +26,14 @@ def _listing(
     *,
     asset: str = "usd",
     period: str = "hour",
-) -> ListingRequest:
+) -> dict[str, Any]:
     pricing = (
         {}
         if amount is None
         else {"pricing": {"asking_rate": {"amount": amount, "asset": asset, "period": period}}}
     )
-    return ListingRequest(
-        listing_id=listing_id,
+    return publication(
+        listing_id,
         listing_resource={"gpu_model": "H200", "region": "us-west", "offering_mode": "vm"},
         accepted_escrows=[
             {
@@ -41,7 +44,7 @@ def _listing(
             }
         ],
         storefront_url="http://seller",
-        extra=pricing,
+        **pricing,
     )
 
 
@@ -50,10 +53,10 @@ async def _ids(registry_client, source: str) -> set[str]:
     compiled = compile_resource_query(
         source, filter_spec=spec, registry_url="http://test"
     )
-    page = await registry_client.list_listings(
-        limit=100, etag=compiled.etag, **compiled.as_params()
+    found = await search_listings(
+        registry_client, limit=100, filter_spec_etag=compiled.etag, filters=compiled.as_params()
     )
-    return {str(row.id) for row in page.listings}
+    return {listing["listing_id"] for listing in found}
 
 
 async def test_a_rate_bound_compares_exact_decimal_text(registry_client):
@@ -93,8 +96,8 @@ async def test_another_asset_or_a_missing_rate_is_excluded(registry_client):
 
     assert matched == {"usd-1"}
     # Unbounded, every listing stays discoverable.
-    page = await registry_client.list_listings(limit=100)
-    assert {"usd-1", "eur-1", "rateless-1"} <= {str(row.id) for row in page.listings}
+    found = await search_listings(registry_client, limit=100)
+    assert {"usd-1", "eur-1", "rateless-1"} <= {listing["listing_id"] for listing in found}
 
 
 async def test_the_registry_refuses_a_bound_without_its_asset_and_period(
@@ -102,22 +105,22 @@ async def test_the_registry_refuses_a_bound_without_its_asset_and_period(
 ):
     """The client's `list_listings` does not compile its filters, so this is
     the registry's own refusal, not the buyer compiler's."""
-    with pytest.raises(RegistryClientError) as caught:
-        await registry_client.list_listings(asking_rate_max="16")
+    with pytest.raises(RefusalError) as caught:
+        await registry_client.list_listings(filters={"asking_rate_max": "16"})
 
-    assert caught.value.status_code == 400
-    assert "asking_rate_asset" in caught.value.body
+    assert caught.value.status == 400
+    assert "asking_rate_asset" in str(caught.value.body)
 
 
 async def test_the_published_rate_round_trips(registry_client):
     await registry_client.publish_listing(_listing("round-1", "16.00"))
 
-    fetched = await registry_client.get_listing("round-1")
+    fetched = await read_listing(registry_client, "round-1")
 
-    assert fetched.extra["pricing"] == {
+    assert fetched["pricing"] == {
         "asking_rate": {"amount": "16.00", "asset": "usd", "period": "hour"},
     }
-    assert "asking_rate" not in fetched.listing_resource
+    assert "asking_rate" not in fetched["listing_resource"]
 
 
 async def test_a_rate_structure_travels_beside_the_asking_rate(registry_client):
@@ -128,12 +131,12 @@ async def test_a_rate_structure_travels_beside_the_asking_rate(registry_client):
         "memory": [{"asset": "usd", "rate": "1", "per": "hour"}],
     }
     request = _listing("structured-1", "96.00")
-    request.extra["pricing"]["rate_structure"] = structure
+    request["pricing"]["rate_structure"] = structure
     await registry_client.publish_listing(request)
 
-    fetched = await registry_client.get_listing("structured-1")
+    fetched = await read_listing(registry_client, "structured-1")
 
-    assert fetched.extra["pricing"]["rate_structure"] == structure
+    assert fetched["pricing"]["rate_structure"] == structure
     assert await _ids(
         registry_client, "asking_rate<=96 asking_rate_asset=usd asking_rate_period=hour"
     ) == {"structured-1"}
@@ -144,19 +147,19 @@ async def test_a_rate_in_the_listing_resource_is_refused(registry_client):
     there would publish and match no rate bound, so publication is refused,
     naming its replacement, and nothing is stored."""
     request = _listing("misplaced-1", None)
-    request.listing_resource["asking_rate"] = {"amount": "1.00", "asset": "usd", "period": "hour"}
+    request["listing_resource"]["asking_rate"] = {"amount": "1.00", "asset": "usd", "period": "hour"}
 
-    with pytest.raises(RegistryClientError) as caught:
+    with pytest.raises(RefusalError) as caught:
         await registry_client.publish_listing(request)
 
-    assert caught.value.status_code == 422
-    assert "listing_resource.asking_rate" in caught.value.body
-    assert "pricing.asking_rate" in caught.value.body
-    page = await registry_client.list_listings(limit=100)
-    assert "misplaced-1" not in {str(row.id) for row in page.listings}
+    assert caught.value.status == 422
+    assert "listing_resource.asking_rate" in str(caught.value.body)
+    assert "pricing.asking_rate" in str(caught.value.body)
+    found = await search_listings(registry_client, limit=100)
+    assert "misplaced-1" not in {listing["listing_id"] for listing in found}
 
 
-def _introduction_listing(listing_id: str, amount: str) -> ListingRequest:
+def _introduction_listing(listing_id: str, amount: str) -> dict[str, Any]:
     """A listing whose only settlement option is a rateless introduction.
 
     The option is built as contact exchange publishes it: no price, and an
@@ -171,8 +174,8 @@ def _introduction_listing(listing_id: str, amount: str) -> ListingRequest:
         ),
         "settlement": {"schema": "contact-exchange.v1", **(params or {})},
     }
-    return ListingRequest(
-        listing_id=listing_id,
+    return publication(
+        listing_id,
         listing_resource={
             "gpu_model": "H200",
             "region": "us-west",
@@ -182,7 +185,7 @@ def _introduction_listing(listing_id: str, amount: str) -> ListingRequest:
         accepted_escrows=[],
         settlement_options=[option],
         storefront_url="http://seller",
-        extra={"pricing": {"asking_rate": {"amount": amount, "asset": "usd", "period": "hour"}}},
+        pricing={"asking_rate": {"amount": amount, "asset": "usd", "period": "hour"}},
     )
 
 
@@ -197,12 +200,12 @@ async def test_a_rateless_introduction_listing_is_found_by_its_asking_rate(
         registry_client,
         "asking_rate<=5 asking_rate_asset=usd asking_rate_period=hour",
     )
-    fetched = await registry_client.get_listing("intro-1")
+    fetched = await read_listing(registry_client, "intro-1")
 
     assert matched == {"intro-1"}
-    (option,) = fetched.settlement_options
+    (option,) = fetched["settlement_options"]
     assert option.get("price", {}).get("rates", []) == []
-    assert fetched.extra["pricing"]["asking_rate"]["amount"] == "4.00"
+    assert fetched["pricing"]["asking_rate"]["amount"] == "4.00"
     # An option without lifecycle terms grants no stop. A rateless option has
     # no asset, so no asset-correlated penalty comparison can match it.
     assert await _ids(registry_client, "early_termination.payer=false") == {"intro-1"}
@@ -212,9 +215,9 @@ async def test_a_rateless_introduction_listing_is_found_by_its_asking_rate(
     assert await _ids(
         registry_client, "asset=USD/2 early_termination.premature_stop_penalty<=0",
     ) == set()
-    with pytest.raises(RegistryClientError):
+    with pytest.raises(RefusalError):
         await registry_client.list_listings(
-            **{"early_termination.premature_stop_penalty": "range:[0,1]"}
+            filters={"early_termination.premature_stop_penalty": "range:[0,1]"}
         )
 
     # Seed the query boundary directly: publication's option wire is a separate

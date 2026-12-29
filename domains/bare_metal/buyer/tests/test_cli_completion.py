@@ -38,7 +38,8 @@ from market_core.schemas import (
     SettlementSelection,
     derive_settlement_option_id,
 )
-from market_identity import Ed25519Signer, TrustedIdentitySet
+from market_identity import Ed25519Signer
+from registry_client.fixtures.listings import build_listing, build_listing_detail
 from typer.testing import CliRunner
 
 # Deterministic development keys for these tests only; never used on any network.
@@ -127,9 +128,9 @@ def _compose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: Settlement
         **({"default_duration_seconds": default_duration_seconds}
            if default_duration_seconds is not None else {}),
     )
-    listing = SimpleNamespace(
+    listing = build_listing(
         storefront_url="https://seller.example",
-        publisher_principals=TrustedIdentitySet(identities=(_SELLER.identity,)),
+        publisher=_SELLER.identity,
         publisher_id=7,
         settlement_options=[option.model_dump(mode="json")],
         **(bounds or {}),
@@ -137,7 +138,7 @@ def _compose(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, option: Settlement
 
     @contextmanager
     def registry(_config, _identity):
-        yield SimpleNamespace(get_listing=lambda _listing_id: listing)
+        yield SimpleNamespace(get_listing_sync=lambda _listing_id: build_listing_detail(listing))
 
     seen: dict[str, Any] = {"negotiations": [], "acceptances": [], "settlements": [], "approval_policies": []}
 

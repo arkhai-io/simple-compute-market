@@ -17,12 +17,11 @@ may be used on a public network.
 
 import json
 import time
-from types import SimpleNamespace
 
 from arkhai_bare_metal_buyer import cli as buyer_cli
 from market_arkhai_payments.fixtures import FakePaymentsClient
 from market_deal_lifecycle_buyer import FileEvidenceStore, WaitClock
-from market_identity import TrustedIdentitySet
+from registry_client.fixtures.listings import build_listing
 
 from buyer_commands import BuyerCommands
 from recurring_world import (
@@ -122,9 +121,8 @@ async def test_a_watched_purchase_is_monitored_from_available(tmp_path, monkeypa
             registry_principal=ADMIN_SIGNER.identity, settings=buyer_settings(),
         )
         buyer.pay_through(payments)
-        buyer.serve(SimpleNamespace(
-            listing_id=listing_id, storefront_url=world.url, publisher_id="publisher-1",
-            publisher_principals=TrustedIdentitySet(identities=(SELLER_SIGNER.identity,)),
+        buyer.serve(build_listing(
+            listing_id, publisher=SELLER_SIGNER.identity, storefront_url=world.url,
             settlement_options=[on_demand],
             max_duration_seconds=MAX_DURATION_SECONDS, available_until_utc=AVAILABLE_UNTIL,
         ))

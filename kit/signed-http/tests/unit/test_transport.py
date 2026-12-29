@@ -17,6 +17,7 @@ from market_identity import (
     RequestRecord,
     ResourceRefused,
     ResponseRecord,
+    TrustedIdentitySet,
     is_public_request,
     verify_market_request,
 )
@@ -28,7 +29,15 @@ from market_identity.fixtures.messages import (
 )
 from market_identity.fixtures.resources import load_signed_resource_examples
 
-from market_signed_http import RefusalError, SigningTransport, UnknownOperation, Unverified
+from market_signed_http import (
+    PathValueRefused,
+    RefusalError,
+    SigningTransport,
+    UnknownOperation,
+    Unverified,
+    request_identity,
+    require_path_segments,
+)
 from tests.unit.support import BASE_URL, DOCUMENT, Exchange, operation, signed_answer, trust
 
 VECTORS = json.loads(
@@ -302,3 +311,44 @@ def test_a_capture_that_fails_keeps_the_answer_from_the_caller(form: str) -> Non
 
     with pytest.raises(OSError, match="evidence"):
         exchange.send("GET", "/listings/l-3")
+
+
+def test_a_transport_with_no_signer_makes_public_requests_alone(form: str) -> None:
+    exchange = Exchange(form, options={"signer": None, "role": None})
+
+    assert exchange.send("GET", "/listings/search").status_code == 200
+    with pytest.raises(TypeError, match="list_listings is signed, and this client has no signer"):
+        exchange.send("GET", "/listings")
+    assert len(exchange.sent) == 1
+
+
+def test_a_signer_is_given_with_its_role() -> None:
+    with pytest.raises(TypeError, match="a signer signs in a role"):
+        Exchange("synchronous", options={"role": None}).send("GET", "/listings")
+
+
+def test_whom_a_public_answer_is_accepted_from_is_asked_once_it_has_arrived(form: str) -> None:
+    exchange = Exchange(form)
+    asked_after: list[int] = []
+
+    def trusted() -> TrustedIdentitySet:
+        asked_after.append(len(exchange.sent))
+        return trust(exchange.authority)
+
+    exchange.options = {"trusted": trusted}
+    exchange.send("GET", "/listings/search")
+
+    assert asked_after == [1]
+
+
+def test_only_what_a_caller_gives_of_a_requests_identity_is_named() -> None:
+    assert request_identity() == {}
+    assert request_identity(request_id="r-1") == {"Market-Request-ID": "r-1"}
+    assert request_identity(request_id="r-1", origin=7) == {"Market-Request-ID": "r-1", "Market-Request-Origin": "7"}
+
+
+@pytest.mark.parametrize("value", ["", ".", "..", "a/b", "/"])
+def test_a_value_that_is_not_one_path_segment_is_refused(value: str) -> None:
+    require_path_segments({"listing_id": "a..b c%2F?#", "publisher_id": 7})
+    with pytest.raises(PathValueRefused, match="listing_id must be one path segment"):
+        require_path_segments({"listing_id": value})

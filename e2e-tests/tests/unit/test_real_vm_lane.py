@@ -29,6 +29,12 @@ from compute_provisioning_contracts import (
 from market_alkahest.plans import ALKAHEST_MECHANISM
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
+from registry_client import RegistryClient
+from registry_client.fixtures.listings import (
+    build_listing,
+    build_listing_detail,
+    build_listing_page,
+)
 from storefront_client import StorefrontClientError
 from storefront_client.models import ListingListResponse, ListingSummary
 
@@ -1235,10 +1241,10 @@ def test_pool_registration_sends_and_reconciles_relay_config_through_typed_clien
 @pytest.mark.parametrize("listing_ids", [[], ["selected"], ["other"], ["selected", "other"]])
 def test_real_purchase_refuses_ambiguous_discovery_before_payment(resource_id, listing_ids):
     target = TARGET.model_copy(update={"resource_id": resource_id})
-    registry = MagicMock()
-    registry.list_listings.return_value.listings = [SimpleNamespace(id=value) for value in listing_ids]
-    listing = SimpleNamespace(id="selected", listing_resource=real_target_resource(target))
-    registry.get_listing.return_value = listing
+    registry = MagicMock(spec=RegistryClient)
+    registry.list_listings_sync.return_value = build_listing_page(map(build_listing, listing_ids))
+    listing = build_listing("selected", listing_resource=real_target_resource(target))
+    registry.get_listing_sync.return_value = build_listing_detail(listing)
     admin = MagicMock()
     admin.admin_refresh_site_projections.return_value = {"sites": {"site": {"resource_pool": {"state": "loaded"}}}}
     driver = RealVmPurchaseDriver(
@@ -1255,12 +1261,13 @@ def test_real_purchase_refuses_ambiguous_discovery_before_payment(resource_id, l
     else:
         with pytest.raises(AssertionError, match="ambiguous"):
             driver.discover("selected")
-        registry.get_listing.assert_not_called()
-    registry.list_listings.assert_called_once_with(region="e2e-real-host", limit=2)
+        registry.get_listing_sync.assert_not_called()
+    registry.list_listings_sync.assert_called_once_with(
+        limit=2, filters={"region": "e2e-real-host"})
 
 
 def test_real_purchase_refuses_unconfirmed_projection_before_registry_discovery():
-    admin, registry = MagicMock(), MagicMock()
+    admin, registry = MagicMock(), MagicMock(spec=RegistryClient)
     admin.admin_refresh_site_projections.return_value = {
         "sites": {"site": {"resource_pool": {"state": "unavailable"}}},
     }
@@ -1274,5 +1281,5 @@ def test_real_purchase_refuses_unconfirmed_projection_before_registry_discovery(
     )
     with pytest.raises(AssertionError, match="site projections did not confirm"):
         driver.discover("selected")
-    registry.list_listings.assert_not_called()
-    registry.get_listing.assert_not_called()
+    registry.list_listings_sync.assert_not_called()
+    registry.get_listing_sync.assert_not_called()

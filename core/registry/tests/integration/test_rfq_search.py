@@ -11,7 +11,7 @@ the database or the service, since no route serves the search values.
 
 The rebuild at startup is application integration: the registry started through
 its own lifespan over the case's database, with RFQs on or off, and searched
-through the typed client.
+through the registry's client.
 
 The narrowing's one property is the superset: every open RFQ the filter
 evaluator passes is a candidate. It is proven over a corpus of RFQ bodies and
@@ -29,13 +29,11 @@ import math
 import random
 from datetime import datetime, timedelta
 
-import httpx
 import injected_time
 import pytest
 import yaml
 from injected_time import InjectedTime
-from market_identity import Ed25519Signer, TrustedIdentitySet, principal_text
-from registry_client import RegistryClient, sign_registry_request
+from market_identity import Ed25519Signer, principal_text
 from sqlalchemy import inspect, select, text, update
 from sqlalchemy.orm import Session
 
@@ -54,11 +52,11 @@ from core_registry.rfq_declaration import (
 )
 from core_registry.rfq_search import RfqSearch, search_rows, text_key
 from core_registry.rfqs import RfqLimits, Rfqs
-from tests.integration.conftest import configure_startup, full_app, new_keyset_text, served
+from tests.integration.conftest import client_of, configure_startup, full_app, new_keyset_text
+from tests.integration.test_rfqs import OWNER, _create_record
 
 T = 1_794_822_300
 DAY = 86_400
-OWNER = Ed25519Signer(bytes(range(40, 72)))
 RESPONDENT = Ed25519Signer(bytes(range(80, 112)))
 #: An integer listing property no shipped filter specification declares.
 ADDED_REQUIREMENT = "cooling_kw"
@@ -120,15 +118,9 @@ def _service(session: Session, declaration: RfqDeclaration | None = None, **coll
 
 def _create(session: Session, registry_authority, document: dict, declaration: RfqDeclaration | None = None) -> str:
     body = json.dumps(document).encode()
-    record = sign_registry_request(
-        signer=OWNER,
-        role="buyer",
-        method="POST",
-        path="/rfqs",
-        body=body,
-        audience=TrustedIdentitySet(identities=(registry_authority.identity,)),
-    ).record
-    created = _service(session, declaration).create(owner=principal_text(OWNER.identity), body=body, record=record)
+    created = _service(session, declaration).create(
+        owner=principal_text(OWNER.identity), body=body, record=_create_record(registry_authority, body)
+    )
     return created["rfq_id"]
 
 
@@ -644,23 +636,11 @@ def served_spec(tmp_path):
     filter_spec.reset_cache()
 
 
-def _respondent(registry_authority) -> RegistryClient:
-    return RegistryClient(
-        "http://test",
-        transport=served(full_app),
-        signer=RESPONDENT,
-        caller_role="buyer",
-        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
-        registry_authority="test-registry",
-    )
-
-
-async def _search_ids(registry_authority, **filters) -> set[str]:
-    """A search as a typed client makes one: under the ETag of the declaration it
-    has just read."""
-    async with _respondent(registry_authority) as client:
+async def _search_ids(registry_authority, **filters: str) -> set[str]:
+    """A search under the ETag of the declaration its searcher has just read."""
+    async with client_of(RESPONDENT, registry_authority, role="buyer", application=full_app) as client:
         declaration = await client.get_rfq_filter_spec()
-        found = await client.search_rfqs(etag=declaration.etag, **filters)
+        found = await client.search_rfqs(filter_spec_etag=declaration.etag, filters=filters)
     return {item.rfq_id for item in found.items}
 
 
@@ -688,7 +668,7 @@ async def test_a_registry_upgraded_with_rfqs_stored_builds_their_values_before_i
             with db_sessions() as session:
                 marker = _marker(session)
                 built = {rfq_id: _rows(session, rfq_id) for rfq_id in expected}
-            by_count = await _search_ids(registry_authority, gpu_count=8)
+            by_count = await _search_ids(registry_authority, gpu_count="8")
             by_region = await _search_ids(registry_authority, region="150")
         async with lifespan(app):
             pass
@@ -727,7 +707,7 @@ async def test_a_registry_restarted_under_a_replaced_specification_rebuilds_befo
         with db_sessions() as session:
             marker = _marker(session)
             rows = _rows(session, cooled)
-        found = await _search_ids(registry_authority, **{f"{ADDED_REQUIREMENT}_min": 40})
+        found = await _search_ids(registry_authority, **{f"{ADDED_REQUIREMENT}_min": "40"})
 
     assert marker == current_rfq_declaration().etag == extended.etag
     assert (path, None, 40.0, None) in rows

@@ -303,8 +303,8 @@ def _registry_loops_at_gate(loops: dict) -> bool:
 def registry_loops_held(registry) -> Iterator[dict]:
     """Hold every lifecycle loop a registry runs for a module, and release them after.
 
-    ``registry`` names the registry and carries its typed client and
-    administrator key (`lane_time.RegistryAdmin`). Its loops -- the retention
+    ``registry`` names the registry and carries its administrator's client
+    (`lane_time.RegistryAdmin`). Its loops -- the retention
     sweep and the RFQ deadline worker, and introduction re-encryption while it
     offers RFQs -- act on the registry's clock, which lane time moves, and the
     re-encryption runs whatever the clock; held, each runs only when a stage
@@ -313,13 +313,13 @@ def registry_loops_held(registry) -> Iterator[dict]:
     covers a hold that never reached its gate, since the registry is shared
     across modules. See the module-hold rule above.
     """
-    client, key = registry.client, registry.admin_key
-    loops = tuple(client.get_admin_status(admin_key=key).loops)
+    client = registry.client
+    loops = tuple(client.get_admin_status_sync().loops)
 
     def pause() -> dict:
         for loop in loops:
-            client.pause_loop(loop, admin_key=key)
-        return client.get_admin_status(admin_key=key).loops
+            client.pause_loop_sync(loop)
+        return client.get_admin_status_sync().loops
 
     try:
         held = _until_held(pause, _registry_loops_at_gate, f"registry {registry.name}'s lifecycle loops")
@@ -327,7 +327,7 @@ def registry_loops_held(registry) -> Iterator[dict]:
         yield held
     finally:
         for loop in loops:
-            client.resume_loop(loop, admin_key=key)
+            client.resume_loop_sync(loop)
         log.info("[hold] registry %s loops resumed", registry.name)
 
 

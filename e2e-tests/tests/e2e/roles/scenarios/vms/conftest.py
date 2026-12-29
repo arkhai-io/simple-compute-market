@@ -15,7 +15,7 @@ Clients
 * ``storefront_client``        — canonical ``SyncStorefrontClient``, buyer key
 * ``storefront_admin_client``  — same, seller key + admin key
 * ``storefront_service_client`` — same, signed as the provisioning peer
-* ``registry_client``          — ``SyncRegistryClient`` from the registry-client wheel
+* ``registry_client``          — the registry's ``RegistryClient``, buyer key
 * ``provisioning_client``      — ``SyncComputeProvisioningClient`` signing as
   the provisioning admin principal
 * ``vm_operator_client``       — VM's typed routes over that client's transport
@@ -38,7 +38,6 @@ from typing import Any, Optional
 import pytest
 
 from market_identity import Identity, TrustedIdentitySet, create_signer
-from registry_client.auth import sign_registry_request
 from compute_provisioning_client import ComputeProvisioningError, SyncComputeProvisioningClient
 from compute_provisioning_contracts import ConnectionSubmission, HostCreate
 from market_resource_pools_client import SyncResourcePoolClient
@@ -53,6 +52,7 @@ from tests.e2e.roles.helpers.domain_deal import require_state
 from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admins_from
 from tests.e2e.roles.scenarios.vms.compute_deal_driver import VmComputeDealDriver
 from tests.e2e.roles.scenarios.vms.host_registry import resource_gpus
+from tests.helpers.registry import checked_registry_client
 
 log = logging.getLogger(__name__)
 
@@ -120,26 +120,6 @@ def _require_setting(value: Any, name: str) -> str:
     return str(value)
 
 
-
-
-def signed_listing_read_headers(listing_id: str) -> dict[str, str]:
-    """Version 3 headers for a registry `GET /listings/{id}` as the buyer.
-
-    The route authenticates and admits `buyer`, `seller`, or `service`. The reads
-    below stay raw rather than going through the typed client because they assert
-    on the status code itself — 200 against 404 is what distinguishes "published
-    here" from "not published here", and the client raises instead of reporting
-    it. The request is signed as the registry's typed client signs it, addressed
-    to the configured registry, with no query.
-    """
-    return sign_registry_request(
-        signer=_buyer_signer(),
-        role="buyer",
-        method="GET",
-        path=f"/listings/{listing_id}",
-        body=b"",
-        audience=_registry_trust(),
-    ).headers
 
 
 def capacity_site_id() -> str:
@@ -488,39 +468,21 @@ def registry_client():
     no administrator. Its reads here are unauthenticated, so the role does not
     gate them — it attributes them, which is why discovery is a buyer.
     """
-    from registry_client import SyncRegistryClient
-
     url = _require_setting(settings.REGISTRY.API_URL, "REGISTRY.API_URL")
-    client = SyncRegistryClient(
-        url,
-        signer=_buyer_signer(),
-        caller_role="buyer",
-        expected_registries=_registry_trust(),
-        registry_authority=_require_setting(
-            settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
-        ),
-    )
-    yield client
-    client.close()
+    with checked_registry_client(
+        url, signer=_buyer_signer(), role="buyer", trusted=_registry_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")
 def registry_seller_client():
     """Seller-role registry client: validating a payload a seller would publish."""
-    from registry_client import SyncRegistryClient
-
     url = _require_setting(settings.REGISTRY.API_URL, "REGISTRY.API_URL")
-    client = SyncRegistryClient(
-        url,
-        signer=_seller_signer(),
-        caller_role="seller",
-        expected_registries=_registry_trust(),
-        registry_authority=_require_setting(
-            settings.REGISTRY.get("authority_id", ""), "REGISTRY.AUTHORITY_ID"
-        ),
-    )
-    yield client
-    client.close()
+    with checked_registry_client(
+        url, signer=_seller_signer(), role="seller", trusted=_registry_trust(),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")

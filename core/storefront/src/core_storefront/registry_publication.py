@@ -35,6 +35,41 @@ def ensure_json_obj(value: Any, default: Any) -> Any:
     return default if value is None else value
 
 
+def listing_body(
+    *,
+    listing_id: str,
+    listing_resource: dict[str, Any],
+    accepted_escrows: list[dict[str, Any]],
+    settlement_options: list[dict[str, Any]],
+    demands: list[dict[str, Any]],
+    max_duration_seconds: int | None,
+    storefront_url: str,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The body a listing is published with. ``extra`` is the terms a domain states at the
+    listing's top level, none of which may be one of the common fields."""
+
+    common = {
+        "listing_id": listing_id,
+        "listing_resource": listing_resource,
+        "accepted_escrows": accepted_escrows,
+        "settlement_options": settlement_options,
+        "demands": demands,
+        "max_duration_seconds": max_duration_seconds,
+        "storefront_url": storefront_url,
+    }
+    collisions = set(common).intersection(extra or {})
+    if collisions:
+        raise ValueError(f"extra listing terms collide with common fields: {sorted(collisions)}")
+    return {**common, **(extra or {})}
+
+
+def listing_update(*, updates: dict[str, Any]) -> dict[str, Any]:
+    """The body that changes a published listing's fields to ``updates``."""
+
+    return dict(updates)
+
+
 async def publish_listing_to_registries(
     listing: Any,
     *,

@@ -440,8 +440,8 @@ class TestStage03b_ListingPublished:
         require_state(deal_state, "seller_listing_id")
         result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
         assert result.paused is False and result.registry_status == "published", result
-        published = registry_client.get_listing(deal_state.seller_listing_id)
-        assert str(published.id) == deal_state.seller_listing_id, published
+        published = registry_client.get_listing_sync(deal_state.seller_listing_id).listing
+        assert published.listing_id == deal_state.seller_listing_id, published
         deal_state.listing_published = True
         log.info("[03b] Listing %s published", deal_state.seller_listing_id)
 

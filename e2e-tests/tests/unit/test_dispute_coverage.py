@@ -15,6 +15,8 @@ from typing import Any
 import pytest
 from market_arkhai_payments import ArkhaiPaymentsPublicationInput
 from market_core.schemas import RateValue
+from market_identity import TrustedIdentitySet
+from registry_client.fixtures.listings import PUBLISHER, build_listing
 
 from tests.e2e.roles.helpers import payments
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import BareMetalComputeDealDriver
@@ -228,11 +230,11 @@ def test_the_bare_metal_lane_purchase_expects_the_runs_coverage(
     configure(**values)
     driver = object.__new__(BareMetalPurchaseDriver)
     driver.dispute_window = "P7D"
-    driver.storefront_pins = "pins"
+    driver.storefront_pins = TrustedIdentitySet(identities=(PUBLISHER,))
     option = _option_for({"window": "P7D", "dispute_window_seconds": stated,
                           "delivery_deadline_seconds": BARE_METAL_DELIVERY_DEADLINE})
-    listing = SimpleNamespace(settlement_options=[option], publisher_principals="pins",
-                              listing_resource={"capacity_backing": "backed"})
+    listing = build_listing(settlement_options=[{"option_id": "payments"}],
+                            listing_resource={"capacity_backing": "backed"})
     if accepted:
         driver.check_purchase_option(listing, option)
         return

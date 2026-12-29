@@ -200,12 +200,13 @@ def test_a_project_refreshes_its_own_folders_alone(tree: Path, cache: Path) -> N
 @pytest.fixture(scope="module")
 def generated(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A tree whose classes and client the pinned generators wrote. The specification
-    tags an operation, which must not divide the client."""
+    tags an operation, which must not divide the client, and holds a boolean to one
+    value, which the client must send."""
 
     need_openapi_generator()
     root = shelf_tree(tmp_path_factory.mktemp("generated"))
     edit_document(root, lambda document: document["components"]["schemas"]["ItemCreate"]["properties"].update(
-        due={"type": "string", "format": "date-time"}))
+        due={"type": "string", "format": "date-time"}, agreed={"type": "boolean", "const": True}))
     edit_document(root, lambda document: document["paths"]["/items"]["get"].update(tags=["Items"]))
     refresh_all(root=root, wanted=targets((SHELF,)), cache=tmp_path_factory.mktemp("cache"), generate=generate)
     return root
@@ -293,6 +294,15 @@ for made in (asyncio.run(client().create_item(body)), client().create_item_sync(
 """)
 
     assert printed.splitlines() == ["True {'colour': 'red'}"] * 2
+
+
+def test_the_client_sends_a_boolean_its_schema_holds_to_one_value(generated: Path) -> None:
+    printed = _python(generated, """
+from shelf_client.generated.models.item_create import ItemCreate
+print(ItemCreate(item="a", value=1, agreed=True).to_dict()["agreed"])
+""")
+
+    assert printed.split() == ["True"]
 
 
 def test_the_client_carries_its_specification(generated: Path) -> None:

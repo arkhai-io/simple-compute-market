@@ -42,7 +42,7 @@ query with filter_spec_etag
 execute, or reject if meaning changed
 ```
 
-This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the registry's typed client requires that ETag of every RFQ search, so every caller has read the declaration it compiled against.
+This is stronger than ordinary cache freshness. It is semantic concurrency control. Clients that omit the parameter do not receive that protection, and the ETag does not by itself provide rolling compatibility across non-additive schema changes. RFQ search follows the same rule under the RFQ declaration's own ETag, and the buyer CLI reads the declaration it compiles against and sends its ETag with every RFQ search.
 
 Two value types carry meanings a string or a number cannot. A `utc_instant` compares parsed UTC instants (`market_core.utc_instants`, the one reading the grammar, the compiler and `Agreement` share): a query bound that does not parse is refused, and a stored value that does not parse is no value, so `on_missing` decides it, as for a malformed decimal. A `region` admits only `in` and matches by containment under the registry's packaged code tables (`core_registry.regions`, a snapshot of CLDR's territory list and containment with its release and licence beside it, so search never depends on an upstream service): two letters claim an ISO 3166-1 alpha-2 country and three digits a UN M49 area, either refused when the snapshot does not know it; a query value matches a document region it equals, contains or is contained by, so `region=DE` finds `DE`, `155`, `150` and `001`; and any other trimmed text of 1 to 64 characters is an opaque token, such as a provider's own region name, matching only itself. Most sellers are independent operators with no standard region codes, so the grammar does not tell a provider's code from a word; matching several known region formats at once is an unowned gap in the [change index](../../changes/README.md). The query compiler checks a region's form (`market_core.region_forms`) and passes the values on as `in` unchanged; it cannot know the table, so only the registry expands containment and refuses an unknown code.
 
@@ -71,7 +71,7 @@ carries only a request identity, the operation and a request ID, with no
 signature, and needs no read key, and the registry answers it with the version
 3 signed response bound over that identity. Nothing is reserved, since the read
 changes nothing. A client adding a registry by its URL knows no registry
-principal, so the bootstrap, `RegistryClient.bootstrap_registry_descriptor`,
+principal, so the bootstrap, the client package's `bootstrap_descriptor`,
 verifies the signed answer against the principals the descriptor names, which
 its caller then pins; that answer, bound to the client's fresh request ID,
 proves that whoever answered holds the named key at the time of the read and

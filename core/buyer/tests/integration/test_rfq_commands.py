@@ -34,10 +34,9 @@ from market_core import (
     RegistryDescriptor,
 )
 from market_identity import AccountIssuer, Ed25519Signer, TrustedIdentitySet
-from registry_client import SyncRegistryClient
+from registry_client import RegistryClient, signed_client
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from account_double import (
@@ -79,20 +78,6 @@ _DOUBLE_ISSUER = AccountIssuer.model_validate({
               "kid": FIXTURE.signing_key.as_dict(private=False)["kid"],
               "x": FIXTURE.signing_key.as_dict(private=False)["x"]}],
 })
-
-
-class _Served(httpx.BaseTransport):
-    """The registry's served application, reached as a buyer's synchronous
-    client reaches a registry."""
-
-    def __init__(self) -> None:
-        self._client = TestClient(_registry, base_url=_URL)
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        answer = self._client.request(
-            request.method, str(request.url), headers=request.headers, content=request.read()
-        )
-        return httpx.Response(answer.status_code, headers=answer.headers, content=answer.content)
 
 
 @pytest.fixture
@@ -249,11 +234,11 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
     monkeypatch.setattr(cli, "_account_service_client", lambda _settings: login_client(double))
     _, signer = profile_service(tmp_path).resolve_fresh_signer()
 
-    def client(certificates=None) -> SyncRegistryClient:
-        return SyncRegistryClient(
-            _URL, signer=signer, caller_role="buyer",
-            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-            registry_authority="test-registry", transport=_Served(), certificates=certificates,
+    def client(certificates=None) -> RegistryClient:
+        return signed_client(
+            _URL, signer=signer, role="buyer",
+            trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+            transport=httpx.ASGITransport(_registry), certificates=certificates,
         )
 
     monkeypatch.setattr(rfq_cli, "registry_urls", lambda: [_URL])
@@ -261,7 +246,7 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
         rfq_cli,
         "registry_client",
         lambda url, role="buyer": client(
-            registry_certificates(url, read_descriptor=lambda: client().get_registry_descriptor())
+            registry_certificates(url, read_descriptor=lambda: client().read_descriptor_sync())
         ),
     )
     config = tmp_path / "buyer.toml"
@@ -286,11 +271,11 @@ def test_a_create_refused_for_want_of_a_grant_is_explained_naming_the_issuer_and
 def test_an_rfq_is_answered_selected_and_its_introduction_read_by_both_of_its_pair(
     tmp_path: Path, open_registry: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def client(url: str, role: str = "buyer") -> SyncRegistryClient:
-        return SyncRegistryClient(
-            url, signer=_OWNER if role == "buyer" else _RESPONDENT, caller_role=role,
-            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-            registry_authority="test-registry", transport=_Served(),
+    def client(url: str, role: str = "buyer") -> RegistryClient:
+        return signed_client(
+            url, signer=_OWNER if role == "buyer" else _RESPONDENT, role=role,
+            trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
+            transport=httpx.ASGITransport(_registry),
         )
 
     monkeypatch.setattr(rfq_cli, "registry_urls", lambda: [_URL])

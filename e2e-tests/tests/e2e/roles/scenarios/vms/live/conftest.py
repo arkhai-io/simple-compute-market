@@ -97,7 +97,7 @@ def mechanical_revisions(mediation_target: MediationTarget, registry_client) -> 
     ``revision_requirement_unmet`` names it where the advertisement names no
     revisions or the vendored contract's schema refuses it, and raises any
     other failure of the read."""
-    recommendations = registry_client.get_registry_descriptor().recommended_dispute_authorities
+    recommendations = registry_client.read_descriptor_sync().recommended_dispute_authorities
     authority = recommended_authority(mediation_target, recommendations or [])
     if authority is None:
         pytest.skip(f"blocked: the buyer's registry recommends no dispute authority with the "

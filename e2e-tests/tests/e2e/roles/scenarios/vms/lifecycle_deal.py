@@ -53,7 +53,7 @@ class TypedLifecycleBuyer:
 
     def purchase(self, listing_id, provisioning, test_client):
         expiration = injected_time.now() + ESCROW_TTL_SECONDS
-        option, escrow = alkahest_opening(self.registry.get_listing(listing_id))
+        option, escrow = alkahest_opening(self.registry.get_listing_sync(listing_id).listing)
         opened = self.client.negotiate_new(
             listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=expiration, provision_terms=self.driver.provision_terms(),
@@ -162,7 +162,8 @@ class Stage12a_SecondDealActive:
         assert deal_state.deal_lease.refresh()["status"] == "released"
         step_listing_reconciliation(storefront_admin_client)
         advance_storefront(storefront_admin_client, "publication")
-        assert registry_client.get_listing(deal_state.seller_listing_id).status == "open"
+        listing = registry_client.get_listing_sync(deal_state.seller_listing_id).listing
+        assert listing.status == "open", listing
         delete_mock_rules_if_present(provisioning_test_client.vm_rules, PROV_RULE_ID, REMOVE_RULE_ID)
         deal_state.lifecycle_purchase = vm_lifecycle_buyer.purchase(
             deal_state.seller_listing_id, provisioning_client, provisioning_test_client)

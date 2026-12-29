@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from eth_account import Account
-from market_identity import IdentityScheme, create_signer
+from market_identity import Identity, IdentityScheme, TrustedIdentitySet, create_signer
+from registry_client import RegistryClient
 
 from e2e_harness import settings as settings_module
 
@@ -75,6 +76,12 @@ def _client(fixture):
         generator.close()
 
 
+def _signs_and_trusts(client: RegistryClient) -> tuple[Identity, TrustedIdentitySet]:
+    """The principal a registry client signs as, and those it trusts to answer."""
+    signing = client.api_client.rest_client.pool_manager._transport._signing
+    return signing._signer.identity, signing._trusted
+
+
 def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configured):
     buyer = create_signer("ed25519", BUYER_SEED).identity
     seller = create_signer("ed25519", SELLER_SEED).identity
@@ -90,10 +97,9 @@ def test_vm_typed_clients_share_profile_signers_and_exact_publisher_pins(configu
             assert client._expected_publishers.identities == (seller,)
         for fixture, principal in ((vm.registry_client, buyer), (vm.registry_seller_client, seller)):
             client = stack.enter_context(_client(fixture))
-            assert client._signer.identity == principal
-            assert client._expected_registries.identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
+            assert _signs_and_trusts(client) == (principal, vm._registry_trust())
+    assert vm._registry_trust().identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
     assert vm.site_capacity_admin_client.__wrapped__()._signer.identity == seller
-    assert vm.signed_listing_read_headers("offline-listing")
 
 
 def test_vm_wallet_stays_evm_while_marketplace_identity_is_ed25519(configured):
@@ -106,13 +112,9 @@ def test_vm_wallet_stays_evm_while_marketplace_identity_is_ed25519(configured):
 
 def test_multi_registry_typed_client_and_authority_preserve_scheme(configured):
     url = configured.REGISTRY.API_URL
-    client = multi._registry_client(url)
-    try:
-        assert client._signer.identity == vm._buyer_signer().identity
-        assert client._expected_registries.identities == vm._registry_trust().identities
-        assert multi._registry_authority(url).principals == vm._registry_trust()
-    finally:
-        client.close()
+    with multi._registry_client(url) as client:
+        assert _signs_and_trusts(client) == (vm._buyer_signer().identity, vm._registry_trust())
+    assert multi._registry_authority(url).principals == vm._registry_trust()
 
 
 def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
@@ -128,8 +130,8 @@ def test_bare_metal_mock_and_real_wallets_do_not_reuse_ed25519_seed(configured):
         assert client._signer.identity == buyer
         assert client._expected_publishers.identities == (create_signer("ed25519", SELLER_SEED).identity,)
     with _client(bm.bare_metal_registry) as client:
-        assert client._signer.identity == buyer
-        assert client._expected_registries.identities == (create_signer("ed25519", AUTHORITY_SEED).identity,)
+        assert _signs_and_trusts(client) == (buyer, TrustedIdentitySet(
+            identities=(create_signer("ed25519", AUTHORITY_SEED).identity,)))
 
 
 @pytest.mark.parametrize("profile", ["local", "docker"])

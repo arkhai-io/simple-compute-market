@@ -370,7 +370,7 @@ class TestStage12a_PublicationReopensTheListing:
         assert [item["action"] for item in _with_listing(report, listing_id)] == [
             "reopen"
         ], report
-        assert registry_client.get_listing(listing_id).status == "open"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "open"
         assert storefront_admin_client.get_listing(listing_id).status == "open"
         deal_state._listing_reopened = True
 
@@ -385,7 +385,7 @@ class TestStage12b_SecondDealAccepted:
         deal_driver.disarm_gates()
         deal_state._second_escrow_expiration_unix = injected_time.now() + ESCROW_TTL_SECONDS
         _option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
         opened = storefront_client.negotiate_new(
             listing_id=deal_state.seller_listing_id,

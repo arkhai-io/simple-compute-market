@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 from e2e_harness.settings import settings
@@ -145,6 +146,10 @@ class TestStage01_BackedAndUnbackedSupply(Stage01_BackedAndUnbackedSupply):
     pass
 
 
+def _listing_resource(driver: BareMetalIntroductionDriver, listing_id: str) -> dict[str, Any]:
+    return driver.listing(listing_id).additional_properties["listing_resource"]
+
+
 class TestStage01b_UnbackedListingTerms:
     def test_03b_a_backing_filter_returns_only_unbacked_supply(
         self,
@@ -162,8 +167,8 @@ class TestStage01b_UnbackedListingTerms:
             introduction_state.backed_listing, *introduction_state.rateless_listings
         } & found, found
         for listing_id in found:
-            listing = introduction_driver.listing(listing_id)
-            assert listing.listing_resource.get("capacity_backing") == "unbacked", listing_id
+            resource = _listing_resource(introduction_driver, listing_id)
+            assert resource.get("capacity_backing") == "unbacked", listing_id
 
     def test_03c_the_unbacked_listing_states_no_delivery_term(
         self,
@@ -171,15 +176,13 @@ class TestStage01b_UnbackedListingTerms:
         introduction_state: IntroductionState,
     ):
         require_state(introduction_state, "unbacked_listing", "backed_listing")
-        unbacked = introduction_driver.listing(introduction_state.unbacked_listing)
-        assert unbacked.listing_resource["capacity_backing"] == "unbacked"
-        assert not set(DELIVERY_TERMS) & set(unbacked.listing_resource), (
-            unbacked.listing_resource
-        )
+        unbacked = _listing_resource(introduction_driver, introduction_state.unbacked_listing)
+        assert unbacked["capacity_backing"] == "unbacked"
+        assert not set(DELIVERY_TERMS) & set(unbacked), unbacked
         # The backed machine's listing, from the same site, commits to them all.
-        backed = introduction_driver.listing(introduction_state.backed_listing)
-        assert backed.listing_resource["capacity_backing"] == "backed"
-        assert set(DELIVERY_TERMS) <= set(backed.listing_resource), backed.listing_resource
+        backed = _listing_resource(introduction_driver, introduction_state.backed_listing)
+        assert backed["capacity_backing"] == "backed"
+        assert set(DELIVERY_TERMS) <= set(backed), backed
 
 
 class TestStage02_Reveal(Stage02_Reveal):

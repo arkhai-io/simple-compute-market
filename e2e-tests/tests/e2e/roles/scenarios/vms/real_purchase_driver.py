@@ -21,6 +21,8 @@ from typing import Any, Optional
 
 from market_arkhai_payments import ARKHAI_PAYMENTS_MECHANISM
 from market_core.schemas import SettlementOption
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
 from storefront_client import StorefrontClientError
 
 from tests.e2e.roles.helpers.ssh_access import SshEndpoint
@@ -46,7 +48,7 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
     """VM's ``PurchaseDriver`` on a real host, with no mock gate."""
 
     #: The registry, read as the buyer discovers.
-    purchase_registry: Any
+    purchase_registry: RegistryClient
     seller_account: str
     #: The payments option's dispute window, as the run's seller states it.
     dispute_window: str
@@ -72,26 +74,29 @@ class RealVmPurchaseDriver(VmPurchaseParts, RealVmComputeDealDriver):
     def resource_query(self) -> str:
         return f'region="{REAL_REGION}"'
 
-    def discover(self, listing_id: str) -> Any:
+    def discover(self, listing_id: str) -> Listing:
         refresh_storefront_projections(self.storefront_admin_client)
         # The CLI discovers by region, which must select this resource alone
         # before it can approve a payment. Resource identifiers are not part
         # of the registry's query vocabulary.
-        matches = self.purchase_registry.list_listings(region=REAL_REGION, limit=2).listings
-        assert len(matches) == 1 and str(matches[0].id) == listing_id, (
+        matches = self.purchase_registry.list_listings_sync(
+            limit=2, filters={"region": REAL_REGION},
+        ).items
+        assert [item.listing_id for item in matches] == [listing_id], (
             "real VM purchase discovery is ambiguous or selects another listing",
-            [str(item.id) for item in matches], listing_id,
+            [item.listing_id for item in matches], listing_id,
         )
-        listing = self.purchase_registry.get_listing(listing_id)
-        assert listing.listing_resource.get("resource_id") == self.reserved_resource_id, listing
+        listing = self.purchase_registry.get_listing_sync(listing_id).listing
+        resource = listing.additional_properties["listing_resource"]
+        assert resource.get("resource_id") == self.reserved_resource_id, listing
         return listing
 
     def second_purchase(self, buyer_public_key: str) -> RealVmPurchaseDriver:
         """This driver for a second purchase made while this one's guest runs."""
         return dataclasses.replace(self, buyer_public_key=buyer_public_key, guests_once_delivered=2)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
-        resource = listing.listing_resource
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
+        resource = listing.additional_properties["listing_resource"]
         assert resource.get("resource_id") == self.reserved_resource_id, resource
         assert resource.get("region") == REAL_REGION, resource
         assert not any(resource.get(key) for key in ("gpu_model", "gpu_count")), (

@@ -8,12 +8,10 @@ into an unreachable result for that registry alone.
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 from market_identity import Ed25519Signer, TrustedIdentitySet
-from registry_client import RegistryClientError
-from registry_client.models import ListingListResponse, ListingSummary
+from registry_client import RefusalError
+from registry_client.fixtures.listings import build_listing, build_listing_page
 
 from core_storefront.multi_registry_client import (
     MultiRegistryClient,
@@ -39,7 +37,7 @@ class _PagedRegistry:
     def __init__(self, listing_ids: list[str], *, fail_at_offset: int | None = None):
         self.listing_ids = listing_ids
         self.fail_at_offset = fail_at_offset
-        self.reads: list[tuple[Any, str | None, int, int]] = []
+        self.reads: list[tuple[tuple[str, str], str | None, int, int]] = []
 
     async def __aenter__(self):
         return self
@@ -47,14 +45,12 @@ class _PagedRegistry:
     async def __aexit__(self, *_exc):
         return None
 
-    async def list_listings_for_publisher(self, principal, *, status, limit, offset):
-        self.reads.append((principal, status, limit, offset))
+    async def list_listings(self, *, status, publisher_scheme, publisher_identifier, limit, offset):
+        self.reads.append(((publisher_scheme, publisher_identifier), status, limit, offset))
         if offset == self.fail_at_offset:
-            raise RegistryClientError("GET", "/listings", 503, "unavailable")
+            raise RefusalError("answered HTTP 503", operation_id="list_listings", status=503)
         page = self.listing_ids[offset : offset + limit]
-        return ListingListResponse(
-            listings=[ListingSummary(id=listing_id, status="open") for listing_id in page]
-        )
+        return build_listing_page(map(build_listing, page), total=len(self.listing_ids))
 
 
 def _client(registries: dict[str, _PagedRegistry]) -> MultiRegistryClient:
@@ -68,7 +64,7 @@ def _client(registries: dict[str, _PagedRegistry]) -> MultiRegistryClient:
 
 
 def _ids(result) -> list[str] | None:
-    return None if result.listings is None else [str(item.id) for item in result.listings]
+    return None if result.listings is None else [listing["listing_id"] for listing in result.listings]
 
 
 @pytest.mark.asyncio
@@ -82,7 +78,10 @@ async def test_each_registry_keeps_its_own_listings_in_configured_order():
         (_A, ["a1", "a2"], True),
         (_B, ["b1"], True),
     ]
-    assert registries[_A].reads[0][:2] == (_SIGNER.identity, "open")
+    assert registries[_A].reads[0][:2] == (
+        (_SIGNER.identity.scheme.value, _SIGNER.identity.identifier),
+        "open",
+    )
 
 
 @pytest.mark.asyncio

@@ -238,8 +238,8 @@ class TestStage03_ListingCreated:
         assert listing_id, "listing creation returned no listing id"
         listing = storefront_admin_client.get_listing(listing_id)
         assert listing.status == "open" and listing.paused is False, listing
-        published = registry_client.get_listing(listing_id)
-        assert str(published.id) == listing_id, published
+        published = registry_client.get_listing_sync(listing_id).listing
+        assert published.listing_id == listing_id, published
         deal_state.seller_listing_id = listing_id
         deal_state.listing_published = True
         log.info("[03] Listing %s created for resource %s and published",

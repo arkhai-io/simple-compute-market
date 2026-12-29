@@ -3,13 +3,13 @@ operation asks for, the operations a condition leaves out, and the document answ
 ``/openapi.json``.
 
 Application integration on SQLite and on PostgreSQL, over the in-process application. The
-requests are raw where a case sends every operation, or one its handler would refuse; the
-rest go through the typed client.
+requests are raw where the registry's client cannot send them: one form of request for every
+operation, with a key the operation does not take, an input out of its range, or the read of
+the specification itself, which is none of its operations. The rest go through the client.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 
 import httpx
@@ -17,22 +17,19 @@ import injected_time
 import pytest
 from market_authenticated_requests import Access, Operation, ServiceRoutesError
 from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, derive_resource, sign_market_request
-from registry_client import RegistryClient, RegistryClientError
+from market_signed_http.fixtures.answer_check import rejection_test
+from registry_client import RefusalError
+from registry_client.generated.models.api_key_create import ApiKeyCreate
 
 from core_registry.config import settings
 from core_registry.main import HANDLERS, create_application
-from tests.integration.conftest import ED25519_SECRET, SPECIFICATION, full_app, served
+from tests.integration.conftest import ED25519_SECRET, SPECIFICATION, client_of, full_app, served
 
 NO_CONDITION = {"rfqs": False, "injected-time": False}
 CALLER = Ed25519Signer(ED25519_SECRET)
 
 
-def _served_operation(operation_id: str) -> Operation:
-    (operation,) = (each for each in SPECIFICATION.operations if each.operation_id == operation_id)
-    return operation
-
-
-async def _send(operation: Operation, authority: Ed25519Signer, *, query: str = "", key: str | None = None) -> httpx.Response:
+async def _send(operation: Operation, authority: Ed25519Signer, *, key: str | None = None) -> httpx.Response:
     """A request for ``operation``, signed if it is a signed one, every value of its path ``1``."""
 
     values = {segment.text: "1" for segment in operation.segments if segment.parameter}
@@ -46,7 +43,7 @@ async def _send(operation: Operation, authority: Ed25519Signer, *, query: str = 
         now = injected_time.now()
         resource = None
         if operation.resource is not None:
-            resource = derive_resource(operation.resource, path_params=values, query=query, body=body)
+            resource = derive_resource(operation.resource, path_params=values, query="", body=body)
         signed = sign_market_request(
             signer=CALLER,
             request=MarketRequest(
@@ -59,12 +56,12 @@ async def _send(operation: Operation, authority: Ed25519Signer, *, query: str = 
             ),
             body=body,
             created=now,
-            query=query,
+            query="",
             audience=TrustedIdentitySet(identities=(authority.identity,)),
         )
         headers.update(signed.headers)
     async with httpx.AsyncClient(transport=served(full_app), base_url="http://test") as http:
-        return await http.request(operation.method, f"{path}{query}", headers=headers, content=body)
+        return await http.request(operation.method, path, headers=headers, content=body)
 
 
 @pytest.fixture
@@ -81,18 +78,14 @@ def gated(monkeypatch, admin_key):
     monkeypatch.setattr(settings, "require_write_api_key", True)
 
 
-async def _key(scheme: str | None, admin_key: str) -> str | None:
+async def _key(scheme: str | None, authority: Ed25519Signer, admin_key: str) -> str | None:
     """A key of the kind ``scheme`` names, minted as an operator mints it."""
 
     if scheme in (None, "admin_key"):
         return admin_key if scheme else None
-    async with httpx.AsyncClient(transport=served(full_app), base_url="http://test") as http:
-        minted = await http.post(
-            "/admin/api-keys",
-            headers={"Authorization": f"Bearer {admin_key}"},
-            json={"name": scheme, "scope": scheme.removesuffix("_key")},
-        )
-    return minted.json()["key"]
+    async with client_of(CALLER, authority, admin_key=admin_key) as operator:
+        minted = await operator.create_api_key(ApiKeyCreate(name=scheme, scope=scheme.removesuffix("_key")))
+    return minted.key
 
 
 #: The scheme of the specification each grant names that a refused write lists as accepted.
@@ -105,10 +98,11 @@ def _refused_for_its_key(answer: httpx.Response) -> bool:
     return answer.status_code in (401, 403)
 
 
-# The two tests below send every operation one form of request, raw because the typed client has
-# no method for some and builds a whole body for the rest. Each request names something that
+# The two tests below send every operation one form of request, raw because the client sends an
+# operation only a key it takes, and a body its classes admit. Each request names something that
 # does not exist and sends an empty body, so where its key is accepted, an operation refuses it
-# for that or, needing neither, answers it.
+# for that or, needing neither, answers it. What each is answered differs by operation, so none
+# states it as a rejection test would, and the connection holds each to the specification.
 @pytest.mark.parametrize("scheme", [None, "admin_key", "read_key", "write_key"])
 @pytest.mark.parametrize("operation", SPECIFICATION.operations, ids=lambda operation: operation.operation_id)
 async def test_an_operation_accepts_the_keys_its_specification_names_and_no_other(
@@ -116,7 +110,7 @@ async def test_an_operation_accepts_the_keys_its_specification_names_and_no_othe
 ) -> None:
     named = frozenset().union(*operation.security)
 
-    answer = await _send(operation, registry_authority, key=await _key(scheme, admin_key))
+    answer = await _send(operation, registry_authority, key=await _key(scheme, registry_authority, admin_key))
 
     assert _refused_for_its_key(answer) is (bool(named) and scheme not in named)
     assert answer.status_code < 500
@@ -140,35 +134,24 @@ async def test_an_operation_needs_no_key_with_the_gates_off_where_its_specificat
     assert answer.status_code < 500
 
 
-async def test_a_read_is_asked_for_its_key_before_its_inputs_are_judged(
-    monkeypatch, gated, registry_authority
-) -> None:
-    listings = _served_operation("list_listings")
+async def test_a_read_is_asked_for_its_key_before_its_inputs_are_judged(monkeypatch, gated, raw) -> None:
+    """Rejection path: the client admits no page of no entries."""
 
-    keyless = await _send(listings, registry_authority, query="?limit=0")
+    await raw.request("GET", "/listings?limit=0", extensions=rejection_test(401))
     monkeypatch.setattr(settings, "require_read_api_key", False)
-    judged = await _send(listings, registry_authority, query="?limit=0")
-
-    assert keyless.status_code == 401
-    assert judged.status_code == 422
+    await raw.request("GET", "/listings?limit=0", extensions=rejection_test(422))
 
 
 async def test_an_rfq_sent_to_a_registry_not_offering_them_is_answered_a_signed_404(registry_authority) -> None:
-    """The typed client verifies the answer's signature before it reports the refusal."""
+    """The client verifies the answer's signature before it reports the refusal."""
 
-    async with RegistryClient(
-        "http://test",
-        transport=served(),
-        signer=CALLER,
-        caller_role="buyer",
-        expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
-        registry_authority="test-registry",
-    ) as buyer:
-        with pytest.raises(RegistryClientError) as refused:
+    async with client_of(CALLER, registry_authority, role="buyer") as buyer:
+        with pytest.raises(RefusalError) as refused:
             await buyer.create_rfq({})
 
-    assert refused.value.status_code == 404
-    assert json.loads(refused.value.body) == {"code": "operation_not_served", "operation": "rfq.create"}
+    assert refused.value.unverified is None
+    assert refused.value.status == 404
+    assert refused.value.body == {"code": "operation_not_served", "operation": "rfq.create"}
 
 
 @pytest.mark.parametrize("operation_id", ["get_listing", "create_rfq"])

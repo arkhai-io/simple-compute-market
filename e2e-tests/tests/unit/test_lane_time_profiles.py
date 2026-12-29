@@ -197,7 +197,6 @@ def test_each_registry_s_administrator_key_is_its_profile_s(lane: str) -> None:
         if entry["kind"] == "registry":
             profile = _env(REPO / "dev-env" / "registry" / REGISTRY_PROFILES[name])
             assert entry["admin_key"] == profile["REGISTRY_ADMIN_API_KEY"], name
-            assert entry["authority_id"] == profile["REGISTRY_AUTHORITY_ID"], name
             assert entry["authority_identifier"] == profile["REGISTRY_AUTHORITY_IDENTIFIER"], name
 
 

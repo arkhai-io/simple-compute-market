@@ -1300,8 +1300,7 @@ Handoff:
 - `create_application(conditions)` builds the registry's application. The suites' `app` is the
   process's own and serves neither condition; `full_app` serves both and shares its state and
   overrides; `served(application)` is the transport carrying the answer check.
-- `core/registry/tests/unit/test_client_parity.py` and the client's `client.py`, `models.py`
-  and `auth.py` are untouched, for section 10. The client stays 0.16.2: section 10's
+- `test_client_parity.py` and the client's `client.py`, `models.py` and `auth.py` are untouched, for section 10. The client stays 0.16.2: section 10's
   incompatible change takes it to 0.17.0 once, and moves the exact pins with it.
 - A handler's parameter that names no path value, query or dependency becomes a query
   parameter silently: `request: Request` without its import did, and answered 422.
@@ -1335,30 +1334,85 @@ Files:
 - `core/registry/src/core_registry/`, its `examples.json`; `core/registry/tests/`; and
   `e2e-tests/`.
 
-- [ ] 10.1 Generate the client into `core/registry-client`, with `signed_client(...)`, in both
+- [x] 10.1 Generate the client into `core/registry-client`, with `signed_client(...)`, in both
   forms, keeping the query compiler (D12). It states no route, name, role or resource itself.
   The certificate source, the descriptor's bootstrap and the other calls that use its methods
   extend the generated class or move to the package that owns their subject. Verify: unit
   tests of what is hand-written, and one that the package installs no service, persistence or
   web-framework package.
-- [ ] 10.2 Move every caller (D12, D14), and delete the hand-written client. A page's total is
+  Done: `core/registry-client` 0.17.0, 54 tests: unit, and `signed_client` through its whole
+  transport against an in-memory answer. `signed.py` builds the generated class over the
+  signing transport, `certificates.py` attaches a certificate and explains a refused
+  admission, `bootstrap.py` reads a descriptor knowing no principal, and `publishers.py` holds
+  what a caller makes of a publisher's principals. `RegistryClient` adds one method,
+  `read_descriptor`, which holds the answer to the market's own class. Three pieces that name
+  no registry went to `kit/signed-http` (293 tests, unit and library integration):
+  `request_identity`, `NetworkTransport`, which sends by the proxies and authorities the
+  environment names, and `require_path_segments`; and a client of public operations alone needs no signer. A path
+  value that is not one segment, and a publisher's scheme or identifier alone, are refused
+  before anything is signed.
+- [x] 10.2 Move every caller (D12, D14), and delete the hand-written client. A page's total is
   read from `total_after_filter`. Verify: `make test-core` and the storefronts' and buyers'
   suites pass, with a buyer test reading 17 for a page of ten.
-- [ ] 10.3 Call the registry through its generated client in its own suites (D16). Delete
-  `core/registry/tests/unit/test_client_parity.py`, which the generation makes empty. A
-  request the client cannot build stays raw, labelled a rejection test. Verify: `make
-  test-registry` and `make test-registry-postgres` pass, the refusals of
+  Done: the hand-written `client.py`, `models.py` and `auth.py` are deleted, and
+  `core/storefront`, `kit/capacity-publication`, `core/buyer`, the three storefronts and the
+  bare-metal buyer call the generated client. `make test-core`, `make test-kits` and `make
+  test-domains` pass. The bare-metal buyer's
+  `test_list_prints_how_many_listings_match_beside_its_page` (unit) reads 17 for a page of ten.
+  The VM storefront's `test_registry_client_contract.py` is deleted: the
+  client's own tests show how a publication is signed and sent, and `core/storefront`'s what
+  it holds.
+
+  What a caller can see change:
+  - `market` bare-metal `list` prints `count` and `total` beside its page, and no `limit` or
+    `offset`;
+  - `market rfq` says that a registry's answer could not be read, naming the fields, where the
+    failure was not told;
+  - a bare-metal storefront reports a registry whose answer it could not verify as
+    `unverified: http_<status>`, where it said `http_502` for any.
+- [x] 10.3 Call the registry through its generated client in its own suites (D16). Delete
+  `test_client_parity.py`, which the generation makes empty. A request the client cannot
+  build stays raw, labelled a rejection test. Verify: `make test-registry` and
+  `make test-registry-postgres` pass, the refusals of
   `core/registry/tests/integration/test_discovery_contract_refusals.py` held to the
   specification.
-- [ ] 10.4 Write the registry's `examples.json` with every case the requirement lists, each
+  Done, application integration but for the units: `make test-registry` and `make
+  test-registry-postgres` pass, counted in 10.6, and `test_client_parity.py` is deleted. The
+  suite's global replacement of `httpx.AsyncClient.request` is gone. What stays raw goes
+  through `RawClient`, labelled `rejection_test`, but for the recorded issuance cases, sent as
+  recorded; the tests that send every operation of the specification; and the read of
+  `/openapi.json`, which is no operation. A rejection test asserts the status and code alone,
+  but where the requirement asks more: the refusal of `If-Match` is still held to naming it,
+  and the descriptor's refusals to their signature and their `Allow` header.
+  Dropped for being held elsewhere: which values a mismatched request stated and was bound to
+  and which refusals are signed (`kit/authenticated-requests`, library integration). Dropped
+  with nothing in its place: the text of the refusal of a string that is no Unicode text.
+- [x] 10.4 Write the registry's `examples.json` with every case the requirement lists, each
   the exact request and the verified answer or refusal (D17), and replay them through the
   client: against one registry, two of different authorities, and one at two addresses.
   Verify: the replay passes on both databases, and a changed total or a missing publication
   in a copy fails it. A publisher scheme alone, and a listing ID that is not one path segment,
   sign and send nothing.
-- [ ] 10.5 Put the answer check beneath the end-to-end harness's registry calls and move them
+  Done: `core_registry/examples.json` states what two registries hold, and ten cases, each
+  step the operation, its inputs, the exact request and the verified answer, or no request
+  where the inputs are refused first. `test_discovery_examples.py` (application integration,
+  13 tests on each database) publishes the listings and replays every case through the client,
+  comparing the request sent with the one recorded, and for the two-registry and two-address
+  cases the publications read, each with the authority whose signature was verified and its
+  addresses. A changed total and either publication removed each fail the replay. For
+  the refused inputs nothing was signed or sent; they are a scheme or an identifier alone, and
+  a listing ID that is empty, `.`, `..` or holds a slash. A version of the filter
+  specification is no recorded value: a step reads it and later steps name it. The two
+  registries are one process serving each database and signer in turn, the two addresses two
+  base URLs of one in-process registry.
+- [x] 10.5 Put the answer check beneath the end-to-end harness's registry calls and move them
   onto the client (D16). Verify: `make test-e2e-unit` passes.
-- [ ] 10.6 Verification. Unit and application integration:
+  Done: `e2e-tests/tests/helpers/registry.py` is the one place the harness builds a registry
+  client, `checked_registry_client`, with the answer check beneath it; the harness is 0.4.1.
+  `make test-e2e-unit` passes: 1780 unit, 1 skipped, and 10 integration, among them that an
+  answer outside the specification fails the call. Every scenario module collects; no
+  scenario ran.
+- [x] 10.6 Verification. Unit and application integration:
   - `make test-registry-client`, `make test-registry`, `make test-registry-postgres`,
     `make test-core`, `make test-kits`, `make test-domains` and `make test-e2e-unit` pass;
   - `make check-packaging` passes;
@@ -1367,6 +1421,57 @@ Files:
   End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq`, `e2e_account_login`,
   `e2e_buy`, `e2e_bare_metal_publication` and `e2e_credits_deal`, each reaching the registry
   through the generated client with the answer check beneath it. None is owed beyond them.
+  Confirmed by reading, none having run, with one correction: `multi_registry` stages 05a and
+  05b search through the buyer's own discovery code, which the answer check is not beneath;
+  its other registry calls have it. The buyers and storefronts in every scenario are deployed
+  processes, so the check is beneath the harness's calls alone.
+
+  Done: each passes, the pre-commit run with every suite of the repository in it. The
+  registry's: 444 unit, 750 application integration on SQLite and 725 on PostgreSQL, none
+  skipped there. The clients' and callers', unit and integration together:
+  `core/registry-client` 54, `core/buyer` 357, `core/storefront` 312,
+  `kit/capacity-publication` 141, the VM, bare-metal and API-credit storefronts 1956, 807 and
+  323, and the VM and bare-metal buyers 359 and 90.
+
+Outside the plan:
+
+- `scripts/generate_api_code.py` drops `const` and `enum` from a boolean schema it gives
+  OpenAPI Generator, whose client compared `consent: true` with the text `'true'` and refused
+  every value. `test_the_client_sends_a_boolean_its_schema_holds_to_one_value` shows it sent,
+  and fails with the fix taken out; the server's class still holds the value to the schema.
+  All generated folders were rebuilt.
+- Two rows of the change index's unowned work are closed and removed: the registry's route
+  contract stated twice, and its client's missing methods for the administrator's key routes.
+- Documents that were wrong or cited what is gone: the registry's README and
+  `registry-discovery`'s companion on the bootstrap and on an RFQ search's ETag, that
+  capability's evidence list, `buyer-compute-rfqs`' `testing.md` on raw calls, the validation
+  runbook, which said the client has no tests, and `published-packages.md`. The
+  local Helm values lose the registry's `authority_id_setting`, which nothing reads.
+
+Handoff:
+
+- **The pattern for the next clients.** `signed.py` is what a service's client adds:
+  `_Keys`, for bearer schemes the generated class would give one key; `_Requests`, which
+  refuses before signing and sets the timeout; and `connected`. Only the names in it are the
+  registry's. An inner transport is asynchronous for both forms.
+- **The generated classes.** A constructor drops a field it does not know, silently, and sends
+  only what is set, while `from_dict` sends a nullable member as null. A listing's published
+  fields are in `additional_properties`, and `to_dict()` puts them back beside the registry's.
+  Inputs are held to the specification before a request exists, as pydantic's
+  `ValidationError`, so a test of the service's own refusal sends its request raw.
+- `RefusalError` carries no headers, so a caller cannot read the `Retry-After` of a 503
+  `issuance_busy`; no caller here does. A string that is no Unicode text cannot be sent.
+- **A service's suite.** `client_of`, `RawClient` and `answered` in the registry's integration
+  `conftest.py`. Never replace `httpx.AsyncClient.request` for the process: the generated
+  client uses it, and a replacement that rebuilt the URL lost its filters.
+  `registry_pair`'s `serving` now serves a registry's listings from its own database too.
+- The specification's example `ListingPublication` states no settlement and no region, so the
+  packaged filter specification refuses it; `examples.json` states terms that it accepts.
+- `httpx` logs each request twice, for the client and for the transport beneath it.
+- The client's fixtures are builders with no validator beside them: they build the generated
+  classes, and the registry's suites hold its real answers to the same specification.
+  `contract-fixtures.md` asks for the pair, and its rewrite at closeout (D21) says which holds
+  for generated clients.
 
 ## 10a. The API-credit service, its client, and its mode without an identity
 

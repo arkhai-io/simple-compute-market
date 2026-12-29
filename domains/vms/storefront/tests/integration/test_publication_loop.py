@@ -968,8 +968,8 @@ async def test_a_cycle_closes_registry_listings_the_storefront_does_not_hold(
         ("update", registry_a, "unknown-vm", {"status": "closed"}),
         ("update", registry_b, "unknown-vm", {"status": "closed"}),
     ]
-    assert [item.id for item in world.registries.planted[registry_a]] == [held]
-    assert [item.id for item in world.registries.planted[registry_b]] == ["bare-metal-1"]
+    assert [item["listing_id"] for item in world.registries.planted[registry_a]] == [held]
+    assert [item["listing_id"] for item in world.registries.planted[registry_b]] == ["bare-metal-1"]
     assert world.registries.publisher_reads[-1] == (
         container.resolved_marketplace_signer.identity
     )
@@ -1003,7 +1003,7 @@ async def test_a_listing_held_through_a_site_outage_stays_open_at_the_registry(t
         assert [(op, listing) for op, _url, listing, _ in world.registries.sent] == [
             ("update", "unknown-vm")
         ]
-        assert [item.id for item in world.registries.planted[registry_a]] == [held]
+        assert [item["listing_id"] for item in world.registries.planted[registry_a]] == [held]
         assert (await _listing(world, held))["status"] == "open"
 
 

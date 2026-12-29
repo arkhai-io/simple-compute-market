@@ -21,9 +21,10 @@ from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import RegistryAuthority, registry_account_certificates
 from registry_client import (
     CompiledResourceQuery,
-    RegistryClientError,
-    SyncRegistryClient,
+    RefusalError,
     compile_resource_query,
+    schema_identity,
+    signed_client,
 )
 
 
@@ -173,12 +174,11 @@ def _query_registry_for_matches(
 ) -> list[dict[str, Any]]:
     normalized_url = registry_url.rstrip("/")
     try:
-        with SyncRegistryClient(
+        with signed_client(
             normalized_url,
             signer=signer,
-            caller_role="buyer",
-            expected_registries=registry_authority.principals,
-            registry_authority=registry_authority.authority,
+            role="buyer",
+            trusted=registry_authority.principals,
             timeout=timeout,
             api_key=api_key,
             certificates=registry_account_certificates(
@@ -193,25 +193,23 @@ def _query_registry_for_matches(
             if resource_query is not None and bound_query is None:
                 bound_query = compile_resource_query(
                     resource_query,
-                    filter_spec=client.get_filter_spec(),
+                    filter_spec=client.get_filter_spec_sync(),
                     registry_url=normalized_url,
                 )
             if bound_query is not None and bound_query.registry_url != normalized_url:
                 raise ValueError("compiled resource query is bound to another registry")
-            query_params: dict[str, Any] = {
-                "status": status,
-                "limit": limit,
-                "offset": offset,
-                "etag": bound_query.etag if bound_query is not None else None,
-            }
-            if bound_query is not None:
-                query_params.update(bound_query.as_params())
-            response = client.list_listings(**query_params)
+            page = client.list_listings_sync(
+                status=status,
+                limit=limit,
+                offset=offset,
+                filter_spec_etag=bound_query.etag if bound_query is not None else None,
+                filters=bound_query.as_params() if bound_query is not None else None,
+            )
     except Exception as exc:
         raise RuntimeError(
             f"Authenticated registry read failed for {normalized_url}: {exc}"
         ) from exc
-    return [listing.to_dict() for listing in response.listings]
+    return [listing.to_dict() for listing in page.items]
 
 
 def query_registry_for_matches(
@@ -287,12 +285,11 @@ def _prepare_registry_resource_query(
 ) -> tuple[CompiledResourceQuery | None, RegistryQueryPlan]:
     normalized_url = registry_url.rstrip("/")
     try:
-        with SyncRegistryClient(
+        with signed_client(
             normalized_url,
             signer=signer,
-            caller_role="buyer",
-            expected_registries=registry_authority.principals,
-            registry_authority=registry_authority.authority,
+            role="buyer",
+            trusted=registry_authority.principals,
             timeout=timeout,
             api_key=api_key,
             certificates=registry_account_certificates(
@@ -303,7 +300,7 @@ def _prepare_registry_resource_query(
                 api_key=api_key,
             ),
         ) as client:
-            filter_spec = client.get_filter_spec()
+            filter_spec = client.get_filter_spec_sync()
             compiled = (
                 compile_resource_query(
                     source,
@@ -317,12 +314,13 @@ def _prepare_registry_resource_query(
         raise RuntimeError(
             f"Resource query is not valid for registry {normalized_url}: {exc}"
         ) from exc
+    schema_id, schema_version = schema_identity(filter_spec)
     return compiled, RegistryQueryPlan(
         registry_url=normalized_url,
         etag=filter_spec.etag,
         filter_spec_version=filter_spec.version,
-        schema_id=filter_spec.schema_id,
-        schema_version=filter_spec.schema_version,
+        schema_id=schema_id,
+        schema_version=schema_version,
         canonical_query=compiled.canonical_query if compiled is not None else None,
         parameters=compiled.parameters if compiled is not None else (),
     )
@@ -466,12 +464,11 @@ def fetch_listing_dict(
     """Fetch one authority-authenticated listing as a schema-opaque dict."""
 
     try:
-        with SyncRegistryClient(
+        with signed_client(
             registry_url,
             signer=signer,
-            caller_role="buyer",
-            expected_registries=registry_authority.principals,
-            registry_authority=registry_authority.authority,
+            role="buyer",
+            trusted=registry_authority.principals,
             timeout=timeout,
             api_key=api_key,
             certificates=registry_account_certificates(
@@ -482,9 +479,9 @@ def fetch_listing_dict(
                 api_key=api_key,
             ),
         ) as client:
-            return client.get_listing(listing_id).to_dict()
-    except RegistryClientError as exc:
-        if exc.status_code == 404:
+            return client.get_listing_sync(listing_id).listing.to_dict()
+    except RefusalError as exc:
+        if exc.status == 404 and exc.unverified is None:
             return None
         raise RuntimeError(str(exc)) from exc
     except Exception as exc:

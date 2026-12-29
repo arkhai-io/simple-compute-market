@@ -21,6 +21,24 @@ class UnknownOperation(ValueError):
     """A request the specification declares no operation for."""
 
 
+class PathValueRefused(ValueError):
+    """A value given for a path's parameter that is not one segment of a path."""
+
+
+def require_path_segments(values: Mapping[str, Any]) -> None:
+    """Refuse a value no service could receive as the path parameter it is given for.
+
+    An empty value, or one holding a slash, makes the request one for another path, and
+    ``httpx`` resolves ``.`` and ``..`` before a transport sees them, so a client asks
+    this of the values it is given, before it builds a URL from them.
+    """
+
+    for name, value in values.items():
+        text = str(value)
+        if text in {"", ".", ".."} or "/" in text:
+            raise PathValueRefused(f"{name} must be one path segment, not {text!r}")
+
+
 @dataclass(frozen=True)
 class Operation:
     """One operation: its route, its OpenAPI object, and how its request is signed.

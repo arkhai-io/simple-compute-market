@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.registry import checked_registry_client
 from tests.unit.test_scenario_holds import HOLD_FIXTURE_NAMES
 
 TESTS = Path(__file__).resolve().parents[1]
@@ -126,13 +127,29 @@ def _closes_only(yielded: ast.expr | None, statements: list[ast.stmt]) -> bool:
     )
 
 
+def _yields_a_registry_client(statement: ast.stmt) -> bool:
+    """Whether the statement is a ``with`` over the harness's registry client that only
+    yields it: leaving it closes the client's connections and nothing else."""
+    if not isinstance(statement, ast.With) or len(statement.items) != 1:
+        return False
+    (item,) = statement.items
+    return (
+        isinstance(item.context_expr, ast.Call)
+        and ast.unparse(item.context_expr.func) == checked_registry_client.__name__
+        and isinstance(item.optional_vars, ast.Name)
+        and [ast.unparse(inner) for inner in statement.body] == [f"yield {item.optional_vars.id}"]
+    )
+
+
 def _cleans_up(node: ast.FunctionDef) -> bool:
     if any(isinstance(inner, ast.Attribute) and inner.attr == "addfinalizer" for inner in ast.walk(node)):
         return True
     for index, statement in enumerate(node.body):
         if any(isinstance(inner, (ast.Yield, ast.YieldFrom)) for inner in ast.walk(statement)):
+            if _yields_a_registry_client(statement):
+                return bool(node.body[index + 1:])
             if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Yield)):
-                # A yield inside a `with` or `try`, or a `yield from`,
+                # A yield inside any other `with` or `try`, or a `yield from`,
                 # finalises through it.
                 return True
             return not _closes_only(statement.value.value, node.body[index + 1:])
@@ -323,6 +340,28 @@ def test_closing_a_client_is_not_cleanup_and_other_finalisers_are():
     found = {node.name: _cleans_up(node) for node in tree.body if isinstance(node, ast.FunctionDef)}
 
     assert found == {"client": False, "release": True, "held": True, "plain": False}
+
+
+def test_leaving_a_registry_client_is_not_cleanup_and_anything_beside_it_is():
+    source = (
+        "@pytest.fixture\n"
+        "def client():\n"
+        "    with checked_registry_client(url) as c:\n"
+        "        yield c\n"
+        "@pytest.fixture\n"
+        "def then_more():\n"
+        "    with checked_registry_client(url) as c:\n"
+        "        yield c\n"
+        "    release_everything()\n"
+        "@pytest.fixture\n"
+        "def more_within():\n"
+        "    with checked_registry_client(url) as c:\n"
+        "        yield c\n"
+        "        c.release_everything()\n"
+    )
+    found = {node.name: _cleans_up(node) for node in ast.parse(source).body}
+
+    assert found == {"client": False, "then_more": True, "more_within": True}
 
 
 def test_only_closing_the_yielded_client_is_exempt():

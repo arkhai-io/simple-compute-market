@@ -385,10 +385,11 @@ def test_scalar_non_erc20_settlement_reaches_ready(
     expiration_unix = injected_time.now() + 3600
     # The VM seller infers nothing from an escrow's shape, so the opening names
     # the listing's Alkahest option explicitly, as the published copy lists it.
+    published = registry_client.get_listing_sync(listing_id).listing.additional_properties
     (alkahest_option,) = [
-        dict(option)
-        for option in registry_client.get_listing(listing_id).settlement_options
-        if dict(option)["settlement"]["schema"] == "alkahest.v1"
+        option
+        for option in published["settlement_options"]
+        if option["settlement"]["schema"] == "alkahest.v1"
     ]
     negotiate_resp = storefront_client.negotiate_new(
         listing_id=listing_id,

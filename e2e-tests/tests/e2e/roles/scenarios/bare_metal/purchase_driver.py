@@ -28,7 +28,8 @@ from core_buyer.run_log import read_run_identity
 from market_core.schemas import SettlementOption, compute_rate_total
 from market_deal_lifecycle_contracts.models import LifecycleRead
 from market_identity import IdentityScheme, ProfileRepository, TrustedIdentitySet, create_signer
-from registry_client import SyncRegistryClient
+from registry_client import RegistryClient, publisher_trust
+from registry_client.generated.models import Listing
 from storefront_client import SyncStorefrontClient
 
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
@@ -58,6 +59,7 @@ from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
     BareMetalDealLease,
 )
+from tests.helpers.registry import checked_registry_client
 
 #: The listed price of an hour of the whole host, in USD/6 base units.
 HOURLY_GROSS = 1_000_000
@@ -140,12 +142,11 @@ def purchase_fulfillment_transport(cli: BuyerCli) -> BareMetalFulfillmentTranspo
     )
 
 
-def purchase_registry_client(cli: BuyerCli) -> SyncRegistryClient:
+def purchase_registry_client(cli: BuyerCli) -> RegistryClient:
     """The registry, signed as the purchase profile rather than the lane buyer."""
-    return SyncRegistryClient(
-        lane_setting("registry_url"), signer=purchase_signer(cli), caller_role="buyer",
-        expected_registries=_pinned("registry"),
-        registry_authority=lane_setting("registry_authority_id"),
+    return checked_registry_client(
+        lane_setting("registry_url"), signer=purchase_signer(cli), role="buyer",
+        trusted=_pinned("registry"),
     )
 
 
@@ -179,15 +180,16 @@ class BareMetalPurchaseParts:
     # the seller has accepted its commit; a failed commit ends it unrecorded.
     committed_event = "run_ended"
 
-    def discover(self, listing_id: str) -> Any:
-        return self.purchase_registry.get_listing(listing_id)
+    def discover(self, listing_id: str) -> Listing:
+        return self.purchase_registry.get_listing_sync(listing_id).listing
 
-    def check_payments_listing(self, listing: Any, option: SettlementOption) -> None:
+    def check_payments_listing(self, listing: Listing, option: SettlementOption) -> None:
         """What any backed whole-host listing and its payments option state: a
         backed machine the pinned storefront publishes, priced by the hour in
         USD/6. The terms themselves are the seller's."""
-        assert listing.listing_resource["capacity_backing"] == "backed", listing
-        assert listing.publisher_principals == self.storefront_pins, listing
+        resource = listing.additional_properties["listing_resource"]
+        assert resource["capacity_backing"] == "backed", listing
+        assert publisher_trust(listing) == self.storefront_pins, listing
         assert option.price_asset == "USD/6", option
         assert option.price_rates[0].per == "hour", option
 
@@ -232,7 +234,7 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
     whole-host purchase through ``market bare-metal buy``."""
 
     #: The registry, signed as the buyer's purchase profile.
-    purchase_registry: Any
+    purchase_registry: RegistryClient
     #: The storefront's pool overrides, as its administrator.
     pool_overrides: Any
     #: The storefront principal every listing and response is pinned to.
@@ -285,12 +287,12 @@ class BareMetalPurchaseDriver(BareMetalPurchaseParts, BareMetalComputeDealDriver
             if rule.rule_id in ours and rule.paused:
                 rules.resume_rule(rule.rule_id)
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         """The listing and option, with the terms the lane's pool override
         states: an hour at ``HOURLY_GROSS``, with the seller's dispute window
         and the run's dispute coverage."""
         # The pool override offers the payments option alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(listing.additional_properties["settlement_options"]) == 1, listing
         self.check_payments_listing(listing, option)
         assert option.settlement_params["window"] == self.dispute_window, option
         adjudication = option.lifecycle["adjudication"]
@@ -341,9 +343,9 @@ class BareMetalRecurringPurchaseDriver(BareMetalPurchaseDriver):
             payee_notice_seconds=self.payee_notice_seconds,
         )
 
-    def check_purchase_option(self, listing: Any, option: SettlementOption) -> None:
+    def check_purchase_option(self, listing: Listing, option: SettlementOption) -> None:
         # The pool override offers the recurring payments option alone.
-        assert len(listing.settlement_options) == 1, listing.settlement_options
+        assert len(listing.additional_properties["settlement_options"]) == 1, listing
         self.check_payments_listing(listing, option)
         check_recurring_option(option, delivery_deadline_seconds=DELIVERY_DEADLINE_SECONDS,
                                payee_notice_seconds=self.payee_notice_seconds)

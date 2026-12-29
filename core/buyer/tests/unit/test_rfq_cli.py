@@ -24,8 +24,7 @@ from market_core import (
 )
 from market_identity import RequestBinding, TrustedIdentitySet
 from market_identity.fixtures.messages import build_signed_response, development_authority, development_signer
-from registry_client import SyncRegistryClient
-from registry_client.auth import DESCRIPTOR_PATH
+from registry_client import RegistryClient, signed_client
 from typer.testing import CliRunner
 
 import core_buyer.rfq_cli as rfq_cli
@@ -34,6 +33,7 @@ from core_buyer.cli import build_app
 
 _REGISTRY = development_authority()
 _URL = "http://registry.test"
+_DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
 _RESPOND_BY = "2026-12-19T13:05:00Z"
 _NOTE = "Thirty percent deposit.\nBalance monthly."
 
@@ -113,7 +113,7 @@ class StandInRegistry:
             return self.refusals[route]
         if route in self.answers:
             return self.answers[route]
-        if route == ("GET", DESCRIPTOR_PATH):
+        if route == ("GET", _DESCRIPTOR_PATH):
             return 200, self._descriptor()
         return {
             ("GET", "/rfqs/filter-spec"): (200, _declaration(self.schema_id)),
@@ -159,7 +159,7 @@ class StandInRegistry:
     def signed(self) -> list[httpx.Request]:
         """The requests the CLI signed: every one but the descriptor's public read."""
 
-        return [request for request in self.requests if request.url.path != DESCRIPTOR_PATH]
+        return [request for request in self.requests if request.url.path != _DESCRIPTOR_PATH]
 
     def _descriptor(self) -> dict:
         return {
@@ -207,14 +207,13 @@ def _domain(*schema_ids: str) -> MarketDomainContract:
 def registry(monkeypatch) -> StandInRegistry:
     stand_in = StandInRegistry()
 
-    def client(url: str, role: str = "buyer") -> SyncRegistryClient:
+    def client(url: str, role: str = "buyer") -> RegistryClient:
         stand_in.roles.append(role)
-        return SyncRegistryClient(
+        return signed_client(
             url,
             signer=development_signer(),
-            caller_role=role,
-            expected_registries=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
-            registry_authority="test-registry",
+            role=role,
+            trusted=TrustedIdentitySet(identities=(_REGISTRY.identity,)),
             transport=stand_in.transport(),
         )
 
@@ -237,6 +236,20 @@ def _sent(request: httpx.Request) -> dict:
 
 
 # -- The registry's checks, before anything RFQ is signed -----------------------------
+
+
+@pytest.mark.parametrize("path", [_DESCRIPTOR_PATH, "/rfqs/filter-spec"], ids=["descriptor", "declaration"])
+def test_an_answer_that_cannot_be_read_is_told_as_the_registrys(registry, tmp_path, path) -> None:
+    whole = registry._descriptor() if path == _DESCRIPTOR_PATH else _declaration()
+    field = "displayName" if path == _DESCRIPTOR_PATH else "etag"
+    registry.answers[("GET", path)] = (200, {name: value for name, value in whole.items() if name != field})
+
+    result = _market(tmp_path, "create", "--node-count", "4")
+
+    assert result.exit_code == 1, result.output
+    assert "gave an answer this command cannot read" in result.output and field in result.output
+    assert "cannot be sent" not in result.output
+    assert all(request.method == "GET" for request in registry.requests)
 
 
 def test_a_registry_not_offering_rfqs_is_refused_signing_nothing(registry, tmp_path) -> None:

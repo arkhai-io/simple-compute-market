@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 from arkhai_bare_metal import derive_bare_metal_shape
 from market_pool_overrides import SyncPoolOverrideClient, pool_override_statuses
-from registry_client.query import compile_resource_query
+from registry_client import RegistryClient, compile_resource_query
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 
 from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
@@ -113,15 +113,25 @@ def _rate(amount: str) -> dict[str, Any]:
     return {"shape": MACHINE_SHAPE, "amount": amount, "asset": "usd", "period": "hour"}
 
 
-def _found(registry, query: str) -> set[str]:
+def _published(registry: RegistryClient, listing_id: str) -> dict[str, Any]:
+    """What the listing's publisher published, as the registry serves it."""
+    return registry.get_listing_sync(listing_id).listing.additional_properties
+
+
+def _status(registry: RegistryClient, listing_id: str) -> str:
+    return registry.get_listing_sync(listing_id).listing.status
+
+
+def _found(registry: RegistryClient, query: str) -> set[str]:
     """Listings a buyer finds, compiled against the registry's own specification."""
     compiled = compile_resource_query(
-        query, filter_spec=registry.get_filter_spec(), registry_url=lane_setting("registry_url")
+        query, filter_spec=registry.get_filter_spec_sync(), registry_url=lane_setting("registry_url")
     )
-    response = registry.list_listings(
-        offering_mode=BARE_METAL, etag=compiled.etag, **compiled.as_params()
+    page = registry.list_listings_sync(
+        filter_spec_etag=compiled.etag,
+        filters={"offering_mode": BARE_METAL, **compiled.as_params()},
     )
-    return {listing.id for listing in response.listings}
+    return {listing.listing_id for listing in page.items}
 
 
 def _refreshed_fields(report: dict[str, Any], listing_id: str) -> list[str]:
@@ -277,11 +287,11 @@ class TestStage03_Discover:
         state: PublicationState,
     ):
         require_state(state, "listing_id")
-        listing = bare_metal_registry.get_listing(state.listing_id)
+        published = _published(bare_metal_registry, state.listing_id)
 
-        assert listing.status == "open"
-        assert listing.storefront_url.rstrip("/") == lane_setting("storefront_url")
-        resource = listing.listing_resource
+        assert _status(bare_metal_registry, state.listing_id) == "open"
+        assert published["storefront_url"].rstrip("/") == lane_setting("storefront_url")
+        resource = published["listing_resource"]
         assert resource["offering_mode"] == BARE_METAL
         assert resource["capacity_backing"] == "backed"
         assert resource["host_id"] == _machine(state.advertised_resource)
@@ -330,7 +340,7 @@ class TestStage04_Withdraw:
         assert _with_listing(report, state.listing_id) == [
             {"action": "close", "listing_id": state.listing_id, "reason": "source_gone"}
         ], report
-        assert bare_metal_registry.get_listing(state.listing_id).status == "closed"
+        assert _status(bare_metal_registry, state.listing_id) == "closed"
         state.withdrawn = True
 
 
@@ -362,7 +372,7 @@ class TestStage05_Reinstate:
             for item in _actions(report, "publish")
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
-        assert bare_metal_registry.get_listing(state.listing_id).status == "open"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
         assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
         state.reinstated = True
 
@@ -384,11 +394,11 @@ class TestStage05b_PriceThePool:
         report = _step_after_the_site_changed(bare_metal_storefront_admin)
 
         assert _refreshed_fields(report, state.listing_id) == ["asking_rate"], report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"] == {
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"] == {
             "amount": "12.50", "asset": "usd", "period": "hour",
         }
-        assert "asking_rate" not in listing.listing_resource
+        assert "asking_rate" not in published["listing_resource"]
         assert state.listing_id in _found(bare_metal_registry, f"asking_rate<=12.50 {RATE_QUERY}")
         assert state.listing_id not in _found(
             bare_metal_registry, f"asking_rate<=12.49 {RATE_QUERY}"
@@ -417,9 +427,9 @@ class TestStage05c_OverrideThePrice:
         report = _step(bare_metal_storefront_admin)
 
         assert "asking_rate" in _refreshed_fields(report, state.listing_id), report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"]["amount"] == "9.00"
-        assert listing.max_duration_seconds == 7200
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"]["amount"] == "9.00"
+        assert published["max_duration_seconds"] == 7200
         statuses = pool_override_statuses(bare_metal_storefront_admin.get_system_status())
         assert (state.advertised_pool, "applied") in {
             (item["pool_id"], item["state"]) for item in statuses or []
@@ -439,9 +449,9 @@ class TestStage05d_DeleteTheOverride:
         report = _step(bare_metal_storefront_admin)
 
         assert "asking_rate" in _refreshed_fields(report, state.listing_id), report
-        listing = bare_metal_registry.get_listing(state.listing_id)
-        assert listing.extra["pricing"]["asking_rate"]["amount"] == "12.50"
-        assert listing.status == "open"
+        published = _published(bare_metal_registry, state.listing_id)
+        assert published["pricing"]["asking_rate"]["amount"] == "12.50"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
 
 
 class TestStage05e_MachineWithoutGpus:
@@ -479,7 +489,7 @@ class TestStage05e_MachineWithoutGpus:
         ]
         assert ours["status"] == "published", ours
         state.cpu_listing_id = str(ours["listing_id"])
-        resource = bare_metal_registry.get_listing(state.cpu_listing_id).listing_resource
+        resource = _published(bare_metal_registry, state.cpu_listing_id)["listing_resource"]
         assert (resource["vcpu_count"], resource["ram_gb"]) == (64, 512)
         assert "gpu_count" not in resource and "gpu_model" not in resource
         assert state.cpu_listing_id in _found(bare_metal_registry, "vcpu_count>=64")
@@ -508,7 +518,7 @@ class TestStage05f_DisableTheHost:
         assert _with_listing(report, state.listing_id) == [
             {"action": "close", "listing_id": state.listing_id, "reason": "source_gone"}
         ], report
-        assert bare_metal_registry.get_listing(state.listing_id).status == "closed"
+        assert _status(bare_metal_registry, state.listing_id) == "closed"
         declared = {
             row["resource_id"]: row
             for row in asyncio.run(bare_metal_site_capacity.list_resources())
@@ -542,7 +552,7 @@ class TestStage05g_EnableTheHost:
             for item in _actions(report, "publish")
             if item["source"]["physical_resource_id"] == state.advertised_resource
         ], "the reopened resource must not publish a second listing"
-        assert bare_metal_registry.get_listing(state.listing_id).status == "open"
+        assert _status(bare_metal_registry, state.listing_id) == "open"
         assert bare_metal_storefront_public.get_listing(state.listing_id).status == "open"
 
 

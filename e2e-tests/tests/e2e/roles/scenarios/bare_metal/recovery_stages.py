@@ -131,10 +131,10 @@ class BareMetalSettlementFindsNoCapacity:
         # and one publication pass reopens its listing.
         advance_storefront(storefront_admin_client, "site-projections")
         advance_storefront(storefront_admin_client, "publication")
-        assert registry_client.get_listing(listing_id).status == "open"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "open"
 
         expiration = injected_time.now() + ESCROW_TTL_SECONDS
-        _option, escrow = alkahest_opening(registry_client.get_listing(listing_id))
+        _option, escrow = alkahest_opening(registry_client.get_listing_sync(listing_id).listing)
         opened = storefront_client.negotiate_new(
             listing_id=listing_id, initial_amount=BUYER_INITIAL_PRICE,
             escrow_expiration_unix=expiration, provision_terms=deal_driver.provision_terms(),

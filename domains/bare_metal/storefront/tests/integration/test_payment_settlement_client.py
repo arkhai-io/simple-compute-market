@@ -40,6 +40,7 @@ from market_arkhai_mediation.fixtures.authority import MediationContractFake
 from market_core.schemas import RateValue, SettlementOption, derive_settlement_option_id
 from market_deal_servicing.journal import stable_ref
 from market_identity import Ed25519Signer, TrustedIdentitySet
+from registry_client.fixtures.listings import build_listing
 from source_sites import SourceSite, listing_source_projection, source_projections
 from storefront_client import StorefrontClient, StorefrontClientError
 
@@ -679,11 +680,10 @@ async def test_the_buy_command_settles_over_a_run_log_a_later_command_reloads(
     )
     with serving(app) as base_url:
         buyer.serve(
-            SimpleNamespace(
-                listing_id=LISTING,
+            build_listing(
+                LISTING,
+                publisher=SELLER.identity,
                 storefront_url=base_url,
-                publisher_id="publisher-1",
-                publisher_principals=TrustedIdentitySet(identities=(SELLER.identity,)),
                 settlement_options=[option.model_dump(mode="json")],
             )
         )

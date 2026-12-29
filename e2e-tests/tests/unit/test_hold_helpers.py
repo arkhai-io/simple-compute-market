@@ -212,28 +212,24 @@ class _RegistryClient:
         self.pause_error = pause_error
         self.paused: list[str] = []
         self.resumed: list[str] = []
-        self.keys: set[str] = set()
 
-    def get_admin_status(self, *, admin_key: str):
-        self.keys.add(admin_key)
+    def get_admin_status_sync(self):
         loops = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
         return SimpleNamespace(loops=loops)
 
-    def pause_loop(self, loop: str, *, admin_key: str):
-        self.keys.add(admin_key)
+    def pause_loop_sync(self, loop: str):
         if self.pause_error is not None:
             raise self.pause_error
         self.paused.append(loop)
         return {"loop": loop, "paused": True}
 
-    def resume_loop(self, loop: str, *, admin_key: str):
-        self.keys.add(admin_key)
+    def resume_loop_sync(self, loop: str):
         self.resumed.append(loop)
         return {"loop": loop, "paused": False}
 
 
 def _registry(client: _RegistryClient) -> SimpleNamespace:
-    return SimpleNamespace(name="registry-b", client=client, admin_key="admin-key")
+    return SimpleNamespace(name="registry-b", client=client)
 
 
 _RUNNING = {name: {"paused": False, "at_gate": False}
@@ -258,7 +254,6 @@ def test_the_registry_hold_pauses_every_loop_its_status_reports_until_each_is_at
     # Paused twice, once per reading until the deadline worker's cycle ended.
     assert client.paused == [*_RUNNING, *_RUNNING]
     assert client.resumed == list(_RUNNING)
-    assert client.keys == {"admin-key"}
 
 
 def test_a_registry_hold_whose_pause_fails_still_resumes_every_loop():

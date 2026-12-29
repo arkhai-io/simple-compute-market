@@ -29,6 +29,7 @@ from market_identity import (
     sign_market_response,
     verify_market_request,
 )
+from registry_client import RegistryClient
 from storefront_client import SyncStorefrontClient
 from storefront_client.client import ADMIN_TIME_OPERATION
 
@@ -680,9 +681,13 @@ def test_a_wall_run_installs_no_injected_source(restored) -> None:
     assert isinstance(injected_time.installed(), WallTime)
 
 
+def _administrator_key(client: RegistryClient) -> str:
+    return client.api_client.configuration.auth_settings()["admin_key"]["value"]
+
+
 def test_the_lane_s_registries_are_its_registry_parties_with_their_administrator_keys() -> None:
     registry = {
-        "kind": "registry", "url": "http://registry-b:8080", "authority_id": "registry-b",
+        "kind": "registry", "url": "http://registry-b:8080",
         "authority_scheme": "eip191",
         "authority_identifier": "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65",
         "caller_scheme": "eip191",
@@ -697,8 +702,8 @@ def test_the_lane_s_registries_are_its_registry_parties_with_their_administrator
     admins = registry_admins_from(
         section, setting={"secrets.registry_admin_key": "key-b"}.get)
 
-    assert [(admin.name, admin.admin_key) for admin in admins] == [
-        ("registry-a", "key-a"), ("registry-b", "key-b")]
+    assert [(admin.name, _administrator_key(admin.client)) for admin in admins] == [
+        ("registry-a", "Bearer key-a"), ("registry-b", "Bearer key-b")]
     assert registry_admins_from(None) == []
     with pytest.raises(LaneTimeError, match="'registry-a' names no admin_key"):
         registry_admins_from({"parties": [{**registry, "name": "registry-a"}]})

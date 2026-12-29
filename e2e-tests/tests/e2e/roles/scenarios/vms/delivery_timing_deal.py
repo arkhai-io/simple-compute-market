@@ -78,7 +78,7 @@ def _reopen_listing(storefront_admin_client, registry_client, listing_id: str) -
     second deal does: reconcile the release, then publish the reopening."""
     step_listing_reconciliation(storefront_admin_client)
     advance_storefront(storefront_admin_client, "publication")
-    listing = registry_client.get_listing(listing_id)
+    listing = registry_client.get_listing_sync(listing_id).listing
     assert listing.status == "open", f"the freed capacity did not reopen the listing: {listing}"
 
 
@@ -92,7 +92,7 @@ def _agree_and_escrow(
     one the deal starts at acceptance. ``before_escrow`` runs once the deal is
     accepted, with its negotiation id, before the escrow exists."""
     expiration = injected_time.now() + ESCROW_TTL_SECONDS
-    option, escrow = alkahest_opening(registry_client.get_listing(listing_id))
+    option, escrow = alkahest_opening(registry_client.get_listing_sync(listing_id).listing)
     terms = deal_driver.provision_terms()
     if start is not None:
         terms["payload"]["start_utc"] = start.isoformat().replace("+00:00", "Z")

@@ -1255,8 +1255,8 @@ def test_each_status_check_is_judged_by_its_own_rule() -> None:
 
 
 def test_a_registry_reply_that_is_not_signed_is_reported_unverifiable() -> None:
-    """The registry client verifies every reply, so an unsigned one reads as
-    the client's own 502 rather than as whatever status it carried."""
+    """The registry client verifies every reply, so an unsigned one is told
+    apart from the status a registry itself answered."""
     configuration = BareMetalRegistryConfiguration(
         authorities={"http://registry": _REGISTRY_TRUST},
     )
@@ -1264,7 +1264,7 @@ def test_a_registry_reply_that_is_not_signed_is_reported_unverifiable() -> None:
 
     result = asyncio.run(configuration.reachability(SELLER_SIGNER, transport=transport))
 
-    assert result == "http_502"
+    assert result == "unverified: http_503"
 
 
 def test_status_reads_every_registry_and_reports_the_first_that_fails() -> None:
@@ -1287,7 +1287,7 @@ def test_status_reads_every_registry_and_reports_the_first_that_fails() -> None:
         configuration.reachability(SELLER_SIGNER, transport=httpx.MockTransport(answer))
     )
 
-    assert result == "http_502"
+    assert result == "unverified: http_503"
     assert asked == ["registry-a"], "the first failure is reported without asking on"
 
 

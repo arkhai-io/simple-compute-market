@@ -38,6 +38,7 @@ from market_contact_exchange import (
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from market_pool_overrides import SyncPoolOverrideClient
 from market_settlement_runtime import derive_obligation_ref
+from registry_client.generated.models import Listing
 from storefront_client import SyncStorefrontClient
 from market_resource_pools_contracts import PoolCreate
 
@@ -140,13 +141,12 @@ def _whole_host(resource_id: str) -> dict[str, Any]:
     }
 
 
-def _introduction_option(listing: Any) -> dict[str, Any]:
+def _introduction_option(listing: Listing) -> dict[str, Any]:
+    published = listing.additional_properties["settlement_options"]
     options = [
-        dict(option)
-        for option in listing.settlement_options
-        if dict(option)["settlement"].get("schema") == CONTACT_MECHANISM
+        option for option in published if option["settlement"].get("schema") == CONTACT_MECHANISM
     ]
-    assert len(options) == 1, listing.settlement_options
+    assert len(options) == 1, published
     return options[0]
 
 
@@ -250,7 +250,9 @@ class TestStage02_Reveal:
     ):
         require_state(state, "listing_ids")
         for listing_id in state.listing_ids:
-            option = _introduction_option(bare_metal_registry.get_listing(listing_id))
+            option = _introduction_option(
+                bare_metal_registry.get_listing_sync(listing_id).listing
+            )
             accepted = buyer_storefront.negotiate_new(
                 listing_id=listing_id,
                 initial_amount=None,

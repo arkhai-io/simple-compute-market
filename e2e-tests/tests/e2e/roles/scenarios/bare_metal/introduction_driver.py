@@ -21,6 +21,8 @@ from typing import Any
 from arkhai_bare_metal import derive_bare_metal_shape
 from market_pool_overrides import SyncPoolOverrideClient
 from market_resource_pools_contracts import PoolCreate
+from registry_client import RegistryClient
+from registry_client.generated.models import Listing
 
 from tests.e2e.roles.buyer_cli import BuyerCli
 from tests.e2e.roles.helpers.compute_deal import assert_storefront_loops_held
@@ -99,7 +101,7 @@ class BareMetalIntroductionDriver:
     storefront_public: Any
     site_operator: Any
     site_capacity: Any
-    registry: Any
+    registry: RegistryClient
     #: The site's family client, which registers the hosts backed machines name.
     provisioning: Any
 
@@ -195,8 +197,8 @@ class BareMetalIntroductionDriver:
         assert listed.returncode == 0, listed.stdout()[-2000:] + listed.stderr()[-2000:]
         return _listing_ids(listed.stdout())
 
-    def listing(self, listing_id: str) -> Any:
-        return self.registry.get_listing(listing_id)
+    def listing(self, listing_id: str) -> Listing:
+        return self.registry.get_listing_sync(listing_id).listing
 
     def request_introduction_args(self, listing_id: str, option_id: str) -> list[str]:
         return [

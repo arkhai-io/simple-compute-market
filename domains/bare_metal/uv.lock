@@ -99,24 +99,25 @@ wheels = [
 
 [[package]]
 name = "arkhai-core-registry-client"
-version = "0.16.2"
+version = "0.17.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-identity" },
+    { name = "arkhai-kit-signed-http" },
     { name = "httpx" },
     { name = "pydantic" },
     { name = "python-dateutil" },
     { name = "typing-extensions" },
 ]
 wheels = [
-    { path = "arkhai_core_registry_client-0.16.2-py3-none-any.whl" },
+    { path = "arkhai_core_registry_client-0.17.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-core-storefront"
-version = "0.22.2"
+version = "0.23.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -133,7 +134,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { path = "arkhai_core_storefront-0.22.2-py3-none-any.whl" },
+    { path = "arkhai_core_storefront-0.23.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -275,6 +276,19 @@ dependencies = [
 ]
 wheels = [
     { path = "arkhai_kit_settlement_runtime-0.9.4-py3-none-any.whl" },
+]
+
+[[package]]
+name = "arkhai-kit-signed-http"
+version = "0.1.0"
+source = { registry = "../../.dist" }
+dependencies = [
+    { name = "arkhai-injected-time" },
+    { name = "arkhai-kit-identity" },
+    { name = "httpx" },
+]
+wheels = [
+    { path = "arkhai_kit_signed_http-0.1.0-py3-none-any.whl" },
 ]
 
 [[package]]

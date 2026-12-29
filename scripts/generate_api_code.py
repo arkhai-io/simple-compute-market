@@ -258,6 +258,21 @@ def _generate_classes(service: Service, root: Path, into: Path, run: Run) -> Non
     (into / "__init__.py").touch()
 
 
+def _open_booleans(stated: Any) -> None:
+    """Take from each boolean schema the one value it is held to. The generator writes
+    that value as text, which no boolean equals, so its client would refuse every value;
+    the service still refuses the other one."""
+
+    if isinstance(stated, dict):
+        if stated.get("type") == "boolean":
+            stated.pop("const", None)
+            stated.pop("enum", None)
+        stated = list(stated.values())
+    if isinstance(stated, list):
+        for each in stated:
+            _open_booleans(each)
+
+
 def openapi_generator(document: Path, language: str, settings: Mapping[str, str], work: Path, run: Run,
                       tools: Tools) -> Path:
     """Run the pinned OpenAPI Generator's stock templates; returns the directory it wrote.
@@ -273,6 +288,7 @@ def openapi_generator(document: Path, language: str, settings: Mapping[str, str]
         for operation in item.values():
             if isinstance(operation, dict):
                 operation.pop("tags", None)
+    _open_booleans(stated.get("components", {}).get("schemas", {}))
     (work / SPECIFICATION_FILE).write_text(json.dumps(stated), encoding="utf-8")
     output = work / "output"
     run([

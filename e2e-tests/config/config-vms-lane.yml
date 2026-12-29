@@ -77,7 +77,6 @@ lane_time:
     - name: registry-a
       kind: registry
       url: "http://registry:8080"
-      authority_id: registry-a
       authority_scheme: eip191
       authority_identifier: "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
       caller_scheme: eip191
@@ -86,7 +85,6 @@ lane_time:
     - name: registry-b
       kind: registry
       url: "http://registry-b:8080"
-      authority_id: registry-b
       authority_scheme: eip191
       authority_identifier: "0x15d34aaf54267db7d7c367839aaf71a00a2c6a65"
       caller_scheme: eip191

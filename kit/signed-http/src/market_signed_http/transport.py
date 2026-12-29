@@ -55,10 +55,39 @@ _REQUEST_AUTHENTICATION = (
 _RESPONSE_AUTHENTICATION = (SIGNATURE, SIGNATURE_INPUT, CONTENT_DIGEST)
 
 
+def request_identity(*, request_id: str | None = None, origin: int | None = None) -> dict[str, str]:
+    """The headers one call takes to repeat the request it names exactly: the
+    ``request_id`` and ``origin`` that request was signed with. A first attempt whose
+    ``request_id`` its caller must know names that alone."""
+
+    headers = {}
+    if request_id is not None:
+        headers[MARKET_REQUEST_ID] = request_id
+    if origin is not None:
+        headers[MARKET_REQUEST_ORIGIN] = str(origin)
+    return headers
+
+
+class NetworkTransport(httpx.AsyncBaseTransport):
+    """Sends over the network as an ``httpx.AsyncClient`` given no transport does: by the
+    proxies and certificate authorities the environment names, which a client given a
+    transport of its own ignores."""
+
+    def __init__(self) -> None:
+        self._client = httpx.AsyncClient()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._client.send(request, stream=True)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
 @dataclass(frozen=True)
 class _Sent:
-    """A request as it is sent, and what its answer is held to: ``binding`` and
-    ``trusted`` are ``None`` where the answer is unsigned."""
+    """A request as it is sent, and what its answer is held to: ``binding`` is ``None``
+    where the answer is unsigned, and ``trusted`` where the request, a public one, was
+    addressed to nobody."""
 
     operation: Operation
     request: httpx.Request
@@ -73,9 +102,11 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
 
     ``inner`` sends, in the form the client above uses, asynchronous or synchronous.
     ``document`` is the service's specification and ``base_url`` where it is served, a
-    gateway's prefix included. ``signer`` signs in ``role``. ``trusted`` is the
-    principals a request is addressed to and its answer accepted from, or a function
-    giving them, called once for each request. ``account``, called for each signed
+    gateway's prefix included. ``signer`` signs in ``role``; a transport given neither
+    makes public requests alone. ``trusted`` is the principals a request is addressed to
+    and its answer accepted from, or a function giving them, called once for each request:
+    before a signed one is sent, and once a public one, addressed to nobody, is answered.
+    ``account``, called for each signed
     request, gives the account certificate it carries, or ``None``. ``capture`` is given
     each verified answer and then the signed request it answers, a refusal's too, before
     the client sees the answer.
@@ -93,8 +124,8 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
         *,
         document: Mapping[str, Any],
         base_url: str,
-        signer: Signer,
-        role: str,
+        signer: Signer | None = None,
+        role: str | None = None,
         trusted: TrustedIdentitySet | Callable[[], TrustedIdentitySet],
         account: Callable[[], str | None] | None = None,
         capture: EnvelopeCapture | None = None,
@@ -102,6 +133,8 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
     ) -> None:
         if not isinstance(trusted, TrustedIdentitySet) and not callable(trusted):
             raise TypeError("trusted must be a TrustedIdentitySet or a function returning one")
+        if (signer is None) != (role is None):
+            raise TypeError("a signer signs in a role: give both, or neither for public requests alone")
         self._inner = inner
         self._operations = Operations(document, base_url)
         self._signer = signer
@@ -160,7 +193,9 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
             return _Sent(operation, carrying({}), body)
         if not operation.signs_request:
             public = build_public_request(method=operation.method, operation=operation.signed_operation)
-            return _Sent(operation, carrying(public.headers), body, public.binding, self._trusted_now())
+            return _Sent(operation, carrying(public.headers), body, public.binding)
+        if self._signer is None or self._role is None:
+            raise TypeError(f"{operation.operation_id} is signed, and this client has no signer")
         query = request.url.query.decode("ascii")
         now = injected_time.now()
         market = MarketRequest(
@@ -191,14 +226,12 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
         return trusted
 
     def _accept(self, sent: _Sent, response: httpx.Response) -> None:
-        if sent.binding is not None and sent.trusted is not None:
-            self._verify(sent, sent.binding, sent.trusted, response)
+        if sent.binding is not None:
+            self._verify(sent, sent.binding, response)
         if not response.is_success:
             raise refused(sent.operation.operation_id, response.status_code, response.content)
 
-    def _verify(
-        self, sent: _Sent, binding: RequestBinding, trusted: TrustedIdentitySet, response: httpx.Response
-    ) -> None:
+    def _verify(self, sent: _Sent, binding: RequestBinding, response: httpx.Response) -> None:
         operation_id, status = sent.operation.operation_id, response.status_code
         missing = [name for name in _RESPONSE_AUTHENTICATION if name not in response.headers]
         if len(missing) == len(_RESPONSE_AUTHENTICATION):
@@ -210,6 +243,7 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
                 operation_id, status, Unverified.PROOF_FAILED,
                 f"carried incomplete response authentication, missing {', '.join(missing)}",
             )
+        trusted = self._trusted_now() if sent.trusted is None else sent.trusted
         now = injected_time.now()
         verified = verify_market_response(
             status=status,
@@ -229,7 +263,7 @@ class SigningTransport(httpx.AsyncBaseTransport, httpx.BaseTransport):
             self._capture, envelope=verified.record, raw_body=response.content, verified_at=now,
             expected_principals=trusted,
         )
-        if sent.record is not None:
+        if sent.record is not None and self._signer is not None:
             capture_envelope(
                 self._capture, envelope=sent.record, raw_body=sent.body, verified_at=now,
                 expected_principals=TrustedIdentitySet(identities=(self._signer.identity,)),

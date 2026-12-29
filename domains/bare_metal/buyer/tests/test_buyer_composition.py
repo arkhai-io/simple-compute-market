@@ -28,7 +28,11 @@ from market_core import DomainCapability
 from typer.testing import CliRunner
 from market_identity import IdentityScheme, TrustedIdentitySet, create_signer
 from pydantic import BaseModel
-from registry_client import FilterSpecResponse
+from registry_client.fixtures.filter_specifications import build_filter_specification
+from registry_client.fixtures.listings import build_listing, build_listing_detail, build_listing_page
+from registry_client.generated.models.filter_specification import FilterSpecification
+from registry_client.generated.models.listing_detail import ListingDetail
+from registry_client.generated.models.listing_page import ListingPage
 
 PRINCIPAL = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
@@ -386,19 +390,12 @@ def test_an_introduction_command_verifies_against_the_publisher_set_the_resolver
 
 
 # The two compute-schema filters these tests query, declared as a registry does.
-_FILTER_SPEC = FilterSpecResponse(
-    version=6,
-    etag="spec-etag-1",
-    listing_shape={},
-    filters=[
-        {"name": "gpu_model", "path": "$.listing_resource.gpu_model", "op": "in",
-         "value_type": "string", "on_missing": "fail"},
-        {"name": "gpu_count_min", "query_name": "gpu_count", "query_aliases": ["gpu_count_min"],
-         "path": "$.listing_resource.gpu_count", "op": "range", "value_type": "integer",
-         "alias_kind": "lower_bound", "on_missing": "fail"},
-    ],
-    schema_id="compute.market",
-    schema_version=2,
+_FILTER_SPEC = build_filter_specification(
+    {"name": "gpu_model"},
+    {"name": "gpu_count_min", "query_name": "gpu_count", "query_aliases": ["gpu_count_min"],
+     "path": "$.listing_resource.gpu_count", "op": "range", "value_type": "integer",
+     "alias_kind": "lower_bound"},
+    schema_id="compute.market", schema_version=2, etag="spec-etag-1",
 )
 
 
@@ -406,7 +403,7 @@ class _SpecClient:
     def __init__(self) -> None:
         self.spec_reads = 0
 
-    def get_filter_spec(self) -> FilterSpecResponse:
+    def get_filter_spec_sync(self) -> FilterSpecification:
         self.spec_reads += 1
         return _FILTER_SPEC
 
@@ -415,9 +412,57 @@ def test_a_listing_read_is_always_restricted_to_bare_metal() -> None:
     client = _SpecClient()
 
     assert bare_metal_listing_params(client, None, registry_url="https://registry") == {
-        "offering_mode": "bare_metal"
+        "filters": {"offering_mode": "bare_metal"}
     }
     assert client.spec_reads == 0
+
+
+class _Registry:
+    """The registry's client: ten listings of the 17 that match, or one read alone."""
+
+    def __init__(self) -> None:
+        self.searches: list[dict] = []
+
+    def __enter__(self) -> _Registry:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def list_listings_sync(self, **search) -> ListingPage:
+        self.searches.append(search)
+        return build_listing_page((build_listing(f"listing-{n}") for n in range(10)), total=17)
+
+    def get_listing_sync(self, listing_id: str) -> ListingDetail:
+        return build_listing_detail(build_listing(listing_id, storefront_url="https://seller.example"))
+
+
+@pytest.fixture
+def registry(monkeypatch: pytest.MonkeyPatch) -> _Registry:
+    client = _Registry()
+    monkeypatch.setattr(
+        cli, "load_bare_metal_buyer_config", lambda _path: SimpleNamespace(registry_url="https://registry")
+    )
+    monkeypatch.setattr(cli, "fresh_identity", lambda: None)
+    monkeypatch.setattr(cli, "registry_client", lambda _config, _identity: client)
+    return client
+
+
+def test_list_prints_how_many_listings_match_beside_its_page(registry: _Registry) -> None:
+    result = CliRunner().invoke(bare_metal_app, ["list", "--limit", "10"])
+
+    assert result.exit_code == 0, result.output
+    printed = json.loads(result.stdout)
+    assert (printed["total"], printed["count"], len(printed["listings"])) == (17, 10, 10)
+    assert registry.searches == [{"limit": 10, "filters": {"offering_mode": "bare_metal"}}]
+
+
+def test_show_prints_what_the_publisher_published_beside_the_registry_s_own_fields(registry: _Registry) -> None:
+    result = CliRunner().invoke(bare_metal_app, ["show", "listing-1"])
+
+    assert result.exit_code == 0, result.output
+    printed = json.loads(result.stdout)
+    assert (printed["listing_id"], printed["storefront_url"]) == ("listing-1", "https://seller.example")
 
 
 def test_a_resource_query_compiles_against_the_registry_and_carries_its_etag() -> None:
@@ -425,9 +470,9 @@ def test_a_resource_query_compiles_against_the_registry_and_carries_its_etag() -
         _SpecClient(), "gpu_model=H200 gpu_count>=8", registry_url="https://registry"
     )
 
-    assert params["offering_mode"] == "bare_metal"
-    assert params["etag"] == "spec-etag-1"
-    assert {key for key in params} >= {"gpu_model", "gpu_count_min"}
+    assert params["filter_spec_etag"] == "spec-etag-1"
+    assert params["filters"]["offering_mode"] == "bare_metal"
+    assert set(params["filters"]) == {"offering_mode", "gpu_model", "gpu_count_min"}
 
 
 def test_a_field_the_registry_does_not_declare_is_refused_before_any_read() -> None:

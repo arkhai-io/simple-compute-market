@@ -131,7 +131,6 @@ from tests.e2e.roles.scenarios.vms.conftest import (
     capacity_source_for,
     one_site,
     require_state,
-    signed_listing_read_headers,
 )
 
 from tests.e2e.roles.scenarios.vms.lifecycle_deal import (
@@ -563,8 +562,8 @@ class TestStage02b_CreateListingPaused:
         )
 
         # Confirm registry does NOT yet contain the listing
-        result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in result.listings}
+        result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in result.items}
         assert listing_id not in ids, (
             f"Listing {listing_id} found in registry before resume — "
             f"paused=True did not suppress the publish."
@@ -595,16 +594,13 @@ class TestStage03a_ValidatePublish:
         advertised so the dry-run matches the to-be-published shape.
         """
         require_state(deal_state, "seller_listing_id")
-        from registry_client import ValidatePublishRequest
-
-        req = ValidatePublishRequest(
-            listing_id=deal_state.seller_listing_id,
-            storefront_url="http://bob-storefront:8001/",
-            listing_resource=OFFER_RESOURCE,
-            accepted_escrows=ACCEPTED_ESCROWS,
-            max_duration_seconds=DURATION_HOURS * 3600,
-        )
-        result = registry_seller_client.validate_publish_listing(req)
+        result = registry_seller_client.validate_publish_listing_sync({
+            "listing_id": deal_state.seller_listing_id,
+            "storefront_url": "http://bob-storefront:8001/",
+            "listing_resource": OFFER_RESOURCE,
+            "accepted_escrows": ACCEPTED_ESCROWS,
+            "max_duration_seconds": DURATION_HOURS * 3600,
+        })
         assert result.valid, (
             f"Registry validate-publish returned valid=False for listing "
             f"{deal_state.seller_listing_id}.\n"
@@ -647,8 +643,8 @@ class TestStage03b_ResumePublishesToRegistry:
         )
 
         # Confirm registry now contains the listing (synchronous — publish already committed)
-        reg_result = registry_client.list_listings(status="open", limit=200)
-        ids = {o.id for o in reg_result.listings}
+        reg_result = registry_client.list_listings_sync(status="open", limit=200)
+        ids = {o.listing_id for o in reg_result.items}
         assert deal_state.seller_listing_id in ids, (
             f"Listing {deal_state.seller_listing_id} absent from registry immediately after "
             f"resume.\nregistry_status was 'published' but listing not found — "
@@ -671,35 +667,20 @@ class TestStage03b_ResumePublishesToRegistry:
 # e2e tests.
 # ===========================================================================
 
-# Primary registry, reached directly from the buyer machine — the same URL
-# the seller publishes to. Under the docker profile (buyer running in-network)
-# this is the service DNS (http://registry:8080); host/local profiles resolve
-# it to the published port (http://localhost:8080).
-_REGISTRY_A = str(settings.REGISTRY.API_URL or "http://registry:8080")
-
-
 class TestStage04a_PrimaryRegistryPublish:
-    def test_04a_listing_appears_in_primary_registry(self, deal_state: DealState):
-        """The seller publishes the resumed listing to the primary registry."""
-        require_state(deal_state, "resume_confirmed", "seller_listing_id")
-        import httpx
+    def test_04a_listing_appears_in_primary_registry(
+        self, registry_client, deal_state: DealState
+    ):
+        """The seller publishes the resumed listing to the primary registry.
 
+        A listing the registry does not hold is refused, which fails this stage.
+        """
+        require_state(deal_state, "resume_confirmed", "seller_listing_id")
         listing_id = deal_state.seller_listing_id
-        for url in (_REGISTRY_A,):
-            resp = httpx.get(
-                f"{url}/listings/{listing_id}",
-                timeout=5.0,
-                headers=signed_listing_read_headers(listing_id),
-            )
-            assert resp.status_code == 200, (
-                f"{url} returned {resp.status_code} for listing "
-                f"{listing_id} — expected 200. Body: {resp.text[:200]}"
-            )
-            body = resp.json()
-            row = body.get("listing", body)
-            assert str(row.get("listing_id") or row.get("id")) == listing_id, (
-                f"{url} returned a listing with the wrong id: {row}"
-            )
+        listing = registry_client.get_listing_sync(listing_id).listing
+        assert listing.listing_id == listing_id, (
+            f"the registry returned a listing with the wrong id: {listing!r}"
+        )
         log.info("[04a] Listing %s present in primary registry", listing_id)
 
 
@@ -722,7 +703,7 @@ class TestStage05a_EvaluateNegotiate:
         require_state(deal_state, "seller_listing_id", "resume_confirmed")
 
         _option, escrow = alkahest_opening(
-            registry_client.get_listing(deal_state.seller_listing_id)
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
         )
         result = storefront_admin_client.evaluate_negotiate(
             deal_state.seller_listing_id,

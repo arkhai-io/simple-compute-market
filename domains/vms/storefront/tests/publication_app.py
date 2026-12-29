@@ -29,7 +29,7 @@ import httpx
 from core_storefront import multi_registry_client
 from core_storefront.multi_registry_client import RegistryListings
 from fastapi import FastAPI
-from registry_client.models import ListingSummary
+from registry_client.fixtures.listings import build_listing
 from market_config.config_loader import ChainConfig
 from market_capacity_publication import SiteDerivationLog
 from market_capacity_publication.capacity_remote import reset_site_event_cursors
@@ -363,8 +363,7 @@ class RecordingRegistries:
     Stands where ``MultiRegistryClient`` wraps the independently operated
     registries, so publication runs its real fan-out and result recording and
     every registry answers success. ``sent`` holds, in order,
-    ``(operation, registry_url, listing_id, request)`` with each request as the
-    JSON the client would serialize.
+    ``(operation, registry_url, listing_id, request)``.
 
     A registry's read of the storefront's open listings returns only what a
     test planted there with :meth:`plant` -- a listing the storefront did not
@@ -383,7 +382,7 @@ class RecordingRegistries:
         # (operation, registry_url) pairs that fail until removed; an update's
         # operation is the status it sets.
         self.failing: set[tuple[str, str]] = set()
-        self.planted: dict[str, list[ListingSummary]] = {url: [] for url in REGISTRY_URLS}
+        self.planted: dict[str, list[dict[str, Any]]] = {url: [] for url in REGISTRY_URLS}
         self.publisher_reads: list[Any] = []
         self.descriptors: dict[str, Any] = {url: None for url in REGISTRY_URLS}
         self.descriptor_reads: list[list[str]] = []
@@ -396,11 +395,7 @@ class RecordingRegistries:
     def plant(self, url: str, listing_id: str, *, offering_mode: str) -> None:
         """An open listing at ``url``, under the storefront's principal."""
         self.planted[url].append(
-            ListingSummary(
-                id=listing_id,
-                status="open",
-                listing_resource={"offering_mode": offering_mode},
-            )
+            build_listing(listing_id, listing_resource={"offering_mode": offering_mode}).to_dict()
         )
 
     async def list_publisher_listings_per_registry(self, principal):
@@ -416,10 +411,6 @@ class RecordingRegistries:
     async def __aexit__(self, *_exc: Any) -> bool:
         return False
 
-    @staticmethod
-    def _json(request: Any) -> dict[str, Any]:
-        return request.to_dict()
-
     def _result(self, operation: str, url: str) -> dict[str, Any]:
         if (operation, url) in self.failing:
             return {"registry_url": url, "success": False, "error": "unreachable"}
@@ -427,8 +418,7 @@ class RecordingRegistries:
 
     async def publish_listing_per_registry(self, *, payloads):
         results = []
-        for url, request in payloads.items():
-            body = self._json(request)
+        for url, body in payloads.items():
             self.sent.append(("publish", url, str(body.get("listing_id")), body))
             # Each result carries the payload sent, as the real client's does.
             results.append({**self._result("publish", url), "payload": body})
@@ -436,13 +426,12 @@ class RecordingRegistries:
 
     async def update_listing_per_registry(self, *, listing_id, payloads):
         results = []
-        for url, request in payloads.items():
-            body = self._json(request)
+        for url, body in payloads.items():
             self.sent.append(("update", url, listing_id, body))
             result = self._result(str(body.get("status")), url)
             if result["success"] and body.get("status") == "closed":
                 self.planted[url] = [
-                    item for item in self.planted[url] if item.id != listing_id
+                    item for item in self.planted[url] if item["listing_id"] != listing_id
                 ]
             results.append(result)
         return results

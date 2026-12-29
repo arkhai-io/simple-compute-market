@@ -257,9 +257,8 @@ def purchase_cli(payments_config, buyer_cli_binary, tmp_path_factory, cleanup_cy
 
 @pytest.fixture(scope="module")
 def purchase_registry(purchase_cli):
-    client = purchase_registry_client(purchase_cli)
-    yield client
-    client.close()
+    with purchase_registry_client(purchase_cli) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")

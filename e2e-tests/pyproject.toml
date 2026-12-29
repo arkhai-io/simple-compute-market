@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "arkhai-e2e-tests"
-version = "0.4.0"
+version = "0.4.1"
 license = "MIT"
 description = "End-to-end integration tests for Arkhai deployed blockchain environments"
 requires-python = ">=3.13,<3.14"
@@ -46,7 +46,10 @@ dependencies = [
     # contact exchange's typed clients, and read its deleted outcome's code.
     "arkhai-kit-contact-exchange>=0.6.0",
     "arkhai-kit-config",
-    "arkhai-core-registry-client>=0.15.0",
+    "arkhai-core-registry-client>=0.17.0",
+    # The registry clients' transport, and beneath it the check that holds each
+    # of the registry's answers to its API specification.
+    "arkhai-kit-signed-http[answer-check]>=0.1.0",
     "arkhai-kit-alkahest>=0.11.0",
     "arkhai-kit-site-client>=0.14.0",
 	"arkhai-vms-storefront>=0.30.0",

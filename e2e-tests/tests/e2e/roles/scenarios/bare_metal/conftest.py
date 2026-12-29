@@ -26,7 +26,6 @@ import pytest
 from arkhai_bare_metal_buyer.fulfillment import BareMetalFulfillmentTransport
 from market_identity import Identity, TrustedIdentitySet, create_signer
 from market_site_client import SiteCapacityAdminClient
-from registry_client import SyncRegistryClient
 from storefront_client import SyncStorefrontClient
 from compute_provisioning_client import SyncComputeProvisioningClient
 from market_resource_pools_client import SyncResourcePoolClient
@@ -40,6 +39,7 @@ from tests.e2e.roles.helpers.lane_time import lane_time_settings, registry_admin
 from tests.e2e.roles.scenarios.bare_metal.compute_deal_driver import (
     BareMetalComputeDealDriver,
 )
+from tests.helpers.registry import checked_registry_client
 
 
 def lane_setting(name: str) -> str:
@@ -89,15 +89,13 @@ def bare_metal_storefront_public():
 @pytest.fixture(scope="module")
 def bare_metal_registry():
     """Buyer-role registry reads: discovery, as a buyer performs it."""
-    client = SyncRegistryClient(
+    with checked_registry_client(
         lane_setting("registry_url"),
         signer=_signer("buyer"),
-        caller_role="buyer",
-        expected_registries=_pinned("registry"),
-        registry_authority=lane_setting("registry_authority_id"),
-    )
-    yield client
-    client.close()
+        role="buyer",
+        trusted=_pinned("registry"),
+    ) as client:
+        yield client
 
 
 @pytest.fixture(scope="module")

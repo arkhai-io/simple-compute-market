@@ -1,32 +1,22 @@
 """Integration tests for POST /api/v1/listings/validate-publish.
 
-Validation is now schema-driven: the ``listing_shape`` in filter-spec.yaml
+Validation is schema-driven: the ``listing_shape`` in filter-spec.yaml
 defines what a publishable listing looks like.  These tests pin the
 behavior at the boundary — happy path, individual structural failures,
 and that no derived resource-type tag is reported: the accept/reject decision
-is the listing shape's, and a cosmetic tag named for the shape key was dropped
-rather than renamed alongside it.
+is the listing shape's alone.
 """
 
 from __future__ import annotations
-import json
 
-import httpx
 import pytest
-from registry_client.models import ValidatePublishRequest
-from tests.integration.conftest import served
+from market_signed_http.fixtures.answer_check import rejection_test
+from registry_client.generated.models.listing_candidate import ListingCandidate
+from registry_client.generated.models.listing_validation import ListingValidation
 
 
-
-def _client() -> httpx.AsyncClient:
-    """A raw JSON client: the suite's fixture signs the exact bytes each request
-    carries, as every real client does, so a body the server re-serialized
-    through its request model would fail verification rather than agree with
-    a test that re-serialized it the same way."""
-    return httpx.AsyncClient(
-        transport=served(),
-        base_url="http://test",
-    )
+async def _validated(registry_client, payload: dict) -> ListingValidation:
+    return await registry_client.validate_publish_listing(ListingCandidate(**payload))
 
 
 def _valid_payload(**overrides: object) -> dict:
@@ -48,21 +38,17 @@ def _valid_payload(**overrides: object) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_valid_listing_passes() -> None:
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=_valid_payload())
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["valid"] is True
-    assert body["errors"] == []
-    assert body["listing_id"] == "test-listing-1"
-    assert body["accepted_escrows_count"] == 1
-    assert "listing_resource_type" not in body
-
+async def test_valid_listing_passes(registry_client) -> None:
+    result = await _validated(registry_client, _valid_payload())
+    assert result.valid is True
+    assert result.errors == []
+    assert result.listing_id == "test-listing-1"
+    assert result.accepted_escrows_count == 1
+    assert "listing_resource_type" not in result.to_dict()
 
 
 @pytest.mark.asyncio
-async def test_payload_omitting_optional_fields_authenticates() -> None:
+async def test_payload_omitting_optional_fields_authenticates(registry_client) -> None:
     """A caller that omits optional fields is still authenticated.
 
     The proof binds the document the caller hashed. `demands` and
@@ -73,13 +59,12 @@ async def test_payload_omitting_optional_fields_authenticates() -> None:
     """
     payload = _valid_payload()
     assert "demands" not in payload and "settlement_options" not in payload
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["valid"] is True
+    result = await _validated(registry_client, payload)
+    assert result.valid is True
+
 
 @pytest.mark.asyncio
-async def test_mechanism_option_passes_without_alkahest_choice() -> None:
+async def test_mechanism_option_passes_without_alkahest_choice(registry_client) -> None:
     payload = _valid_payload(
         accepted_escrows=[],
         settlement_options=[
@@ -96,26 +81,19 @@ async def test_mechanism_option_passes_without_alkahest_choice() -> None:
             }
         ],
     )
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
+    result = await _validated(registry_client, payload)
 
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["valid"] is True
-    assert body["accepted_escrows_count"] == 0
-    assert body["settlement_options_count"] == 1
+    assert result.valid is True
+    assert result.accepted_escrows_count == 0
+    assert result.settlement_options_count == 1
 
 
 @pytest.mark.asyncio
 async def test_a_listing_without_gpus_is_valid(registry_client) -> None:
-    """A machine without GPUs states neither GPU field; through the canonical
+    """A machine without GPUs states neither GPU field; through the registry's
     client, its dry run is valid."""
-    result = await registry_client.validate_publish_listing(
-        ValidatePublishRequest(
-            **_valid_payload(
-                listing_resource={"region": "us-west", "vcpu_count": 16, "ram_gb": 64}
-            )
-        )
+    result = await _validated(
+        registry_client, _valid_payload(listing_resource={"region": "us-west", "vcpu_count": 16, "ram_gb": 64})
     )
 
     assert result.valid, result.errors
@@ -126,10 +104,8 @@ async def test_a_listing_without_gpus_is_valid(registry_client) -> None:
 async def test_a_listing_without_a_region_is_invalid(registry_client) -> None:
     """The schema requires only ``region`` of the listing resource, so a GPU
     field's absence is never among the reasons."""
-    result = await registry_client.validate_publish_listing(
-        ValidatePublishRequest(
-            **_valid_payload(listing_resource={"vcpu_count": 16, "ram_gb": 64})
-        )
+    result = await _validated(
+        registry_client, _valid_payload(listing_resource={"vcpu_count": 16, "ram_gb": 64})
     )
 
     assert not result.valid
@@ -139,73 +115,61 @@ async def test_a_listing_without_a_region_is_invalid(registry_client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_accepted_escrows_rejected() -> None:
+async def test_empty_accepted_escrows_rejected(registry_client) -> None:
     payload = _valid_payload(accepted_escrows=[])
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
-    assert body["valid"] is False
-    assert any("accepted_escrows" in e for e in body["errors"])
-    assert body["accepted_escrows_count"] == 0
+    result = await _validated(registry_client, payload)
+    assert result.valid is False
+    assert any("accepted_escrows" in e for e in result.errors)
+    assert result.accepted_escrows_count == 0
 
 
 @pytest.mark.asyncio
-async def test_accepted_escrow_missing_required_keys_rejected() -> None:
+async def test_accepted_escrow_missing_required_keys_rejected(registry_client) -> None:
     payload = _valid_payload(
         accepted_escrows=[
             {"escrow_address": "0x" + "11" * 20}
         ]  # missing chain_name + literal_fields
     )
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
-    assert body["valid"] is False
-    joined = " ".join(body["errors"])
+    result = await _validated(registry_client, payload)
+    assert result.valid is False
+    joined = " ".join(result.errors)
     assert "chain_name" in joined
     assert "literal_fields" in joined
 
 
 @pytest.mark.asyncio
-async def test_blank_listing_id_rejected() -> None:
+async def test_blank_listing_id_rejected(registry_client) -> None:
     payload = _valid_payload(listing_id="")
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
-    assert body["valid"] is False
-    assert any("listing_id" in e for e in body["errors"])
+    result = await _validated(registry_client, payload)
+    assert result.valid is False
+    assert any("listing_id" in e for e in result.errors)
 
 
 @pytest.mark.asyncio
-async def test_invalid_gpu_interconnect_enum_rejected() -> None:
+async def test_invalid_gpu_interconnect_enum_rejected(registry_client) -> None:
     payload = _valid_payload()
     payload["listing_resource"]["gpu_interconnect"] = "not-a-real-mode"
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
+    result = await _validated(registry_client, payload)
     # The interconnect enum is part of the listing_shape, so schema-driven
     # validation refuses a value outside it.
-    assert body["valid"] is False
-    assert any("gpu_interconnect" in e for e in body["errors"])
+    assert result.valid is False
+    assert any("gpu_interconnect" in e for e in result.errors)
 
 
 @pytest.mark.asyncio
-async def test_negative_max_duration_rejected() -> None:
+async def test_negative_max_duration_rejected(registry_client) -> None:
     payload = _valid_payload(max_duration_seconds=-1)
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
-    assert body["valid"] is False
-    assert any("max_duration_seconds" in e for e in body["errors"])
+    result = await _validated(registry_client, payload)
+    assert result.valid is False
+    assert any("max_duration_seconds" in e for e in result.errors)
 
 
 @pytest.mark.asyncio
-async def test_null_max_duration_accepted() -> None:
+async def test_null_max_duration_accepted(registry_client) -> None:
     """``max_duration_seconds: None`` means open-ended; schema allows null."""
     payload = _valid_payload(max_duration_seconds=None)
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=payload)
-    body = resp.json()
-    assert body["valid"] is True
+    result = await _validated(registry_client, payload)
+    assert result.valid is True
 
 
 # Rejection test: the client sends no null for a member it leaves out.
@@ -213,7 +177,11 @@ async def test_null_max_duration_accepted() -> None:
 @pytest.mark.parametrize(
     "member", ["storefront_url", "listing_resource", "accepted_escrows", "settlement_options", "demands"]
 )
-async def test_a_null_member_the_specification_never_makes_null_is_refused(member: str) -> None:
-    async with _client() as c:
-        resp = await c.post("/api/v1/listings/validate-publish", json=_valid_payload(**{member: None}))
-    assert resp.status_code == 422
+async def test_a_null_member_the_specification_never_makes_null_is_refused(raw, member: str) -> None:
+    answer = await raw.request(
+        "POST",
+        "/api/v1/listings/validate-publish",
+        json=_valid_payload(**{member: None}),
+        extensions=rejection_test(422),
+    )
+    assert answer.status_code == 422

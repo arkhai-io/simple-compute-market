@@ -514,12 +514,12 @@ class TestStage07_ShapePricing:
         }
 
         published = {
-            str(row.id): row
-            for row in registry_client.list_listings(status="open", limit=200).listings
+            row.listing_id: row.additional_properties
+            for row in registry_client.list_listings_sync(status="open", limit=200).items
         }
         assert listing_id in published, sorted(published)
         assert (
-            published[listing_id].accepted_escrows[0]["rates"][0]["value"]
+            published[listing_id]["accepted_escrows"][0]["rates"][0]["value"]
             == SHAPE_PRICED_RATE
         )
         log.info("[07a] %s is shape-priced at %s", listing_id, SHAPE_PRICED_RATE)
@@ -648,11 +648,11 @@ class TestStage08_ShapeConstraints:
         assert _carries_no_constraint(resource), resource
 
         published = {
-            str(row.id): row
-            for row in registry_client.list_listings(status="open", limit=200).listings
+            row.listing_id: row.additional_properties
+            for row in registry_client.list_listings_sync(status="open", limit=200).items
         }
         assert listing_id in published, sorted(published)
-        registered = published[listing_id].listing_resource
+        registered = published[listing_id]["listing_resource"]
         assert registered.get("gpu_count") == 1 and registered.get("ram_gb") is None, registered
         assert _carries_no_constraint(registered), registered
         log.info("[08b] %s publishes the constrained shape's base shape", listing_id)
@@ -711,11 +711,11 @@ class TestStage09_ShapeWithoutGpus:
         ((listing_id, resource),) = listings.items()
 
         published = {
-            str(row.id): row
-            for row in registry_client.list_listings(status="open", limit=200).listings
+            row.listing_id: row.additional_properties
+            for row in registry_client.list_listings_sync(status="open", limit=200).items
         }
         assert listing_id in published, sorted(published)
-        registered = published[listing_id].listing_resource
+        registered = published[listing_id]["listing_resource"]
         for listed in (resource, registered):
             # Exactly the shape's quantities: no GPU field, and not the
             # declaration's disk, which the shape omits.

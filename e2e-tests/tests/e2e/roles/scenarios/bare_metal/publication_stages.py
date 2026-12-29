@@ -41,7 +41,7 @@ class BareMetalPublicationClosesListing:
         assert _with_listing(report, listing_id) == [
             {"action": "close", "listing_id": listing_id, "reason": "unavailable"}
         ], report
-        assert registry_client.get_listing(listing_id).status == "closed"
+        assert registry_client.get_listing_sync(listing_id).listing.status == "closed"
         deal_state._listing_reconciled = True
 
 

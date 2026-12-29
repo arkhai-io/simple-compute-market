@@ -326,8 +326,8 @@ class TestPublishOrderRecordsPublications:
         assert set(publish_kwargs) == {"payloads"}
         assert set(publish_kwargs["payloads"]) == {"http://r1", "http://r2"}
         published_request = publish_kwargs["payloads"]["http://r1"]
-        assert published_request.storefront_url == BASE_URL_OVERRIDE
-        assert not hasattr(published_request, "private_key")
+        assert published_request["storefront_url"] == BASE_URL_OVERRIDE
+        assert "private_key" not in published_request
 
         rows = await patched_sqlite.load_publications(listing_id="L1")
         assert {r["registry_url"] for r in rows} == {"http://r1", "http://r2"}

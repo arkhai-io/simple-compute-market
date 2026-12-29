@@ -54,6 +54,11 @@ def wheels(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
             REPO / "core" / "registry-client",
             "arkhai_core_registry_client-*.whl",
         ),
+        # The transport beneath the registry's client.
+        "signed_http": (
+            REPO / "kit" / "signed-http",
+            "arkhai_kit_signed_http-*.whl",
+        ),
         "policy": (REPO / "kit" / "policy", "arkhai_kit_policy-*.whl"),
         "alkahest": (REPO / "kit" / "alkahest", "arkhai_kit_alkahest-*.whl"),
         "identity": (REPO / "kit" / "identity", "arkhai_kit_identity-*.whl"),

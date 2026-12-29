@@ -50,7 +50,7 @@ from market_core.schemas import (
 )
 from market_identity import Signer, TrustedIdentitySet
 from pydantic_core import to_jsonable_python
-from registry_client import SyncRegistryClient
+from registry_client import RegistryClient, publisher_trust, signed_client
 from storefront_client import SyncStorefrontClient
 from registry_client.query import compile_resource_query
 from market_settlement_runtime import derive_obligation_ref
@@ -106,16 +106,15 @@ def recovery_identity(run_id: str) -> ResolvedBuyerIdentity:
 def registry_client(
     config: BareMetalBuyerConfig,
     identity: ResolvedBuyerIdentity,
-) -> SyncRegistryClient:
+) -> RegistryClient:
     """Create a signed registry client without accepting secrets in domain config."""
 
-    return SyncRegistryClient(
+    return signed_client(
         config.registry_url,
         timeout=config.timeout_seconds,
         signer=identity.signer,
-        caller_role="buyer",
-        expected_registries=config.registry_trust,
-        registry_authority=config.registry_authority,
+        role="buyer",
+        trusted=config.registry_trust,
         certificates=registry_account_certificates(
             config.registry_url,
             signer=identity.signer,
@@ -193,19 +192,17 @@ def _recovered_deal(
                 "run-log registry authority does not match bare-metal buyer config"
             )
         with registry_client(buyer_config, identity) as client:
-            listing = client.get_listing(listing_id)
-        if (
-            str(listing.publisher_id) != publisher_id
-            or listing.publisher_principals is None
-        ):
+            listing = client.get_listing_sync(listing_id).listing
+        principals = publisher_trust(listing)
+        if str(listing.publisher_id) != publisher_id or principals is None:
             raise typer.BadParameter(
                 "trusted listing publisher no longer matches the accepted deal"
             )
-        if expected_seller_url and listing.storefront_url != expected_seller_url[0]:
+        if expected_seller_url and listing.additional_properties.get("storefront_url") != expected_seller_url[0]:
             raise typer.BadParameter(
                 "trusted listing storefront no longer matches the accepted deal"
             )
-        return listing.publisher_principals
+        return principals
 
     deal = load_deal_context(
         run_id,
@@ -264,8 +261,14 @@ def list_bare_metal(
     identity = fresh_identity()
     with registry_client(buyer_config, identity) as client:
         params = bare_metal_listing_params(client, resource, registry_url=buyer_config.registry_url)
-        response = client.list_listings(limit=limit, **params)
-    _json(response)
+        page = client.list_listings_sync(limit=limit, **params)
+    _json(
+        {
+            "listings": [listing.to_dict() for listing in page.items],
+            "count": page.count,
+            "total": page.total_after_filter,
+        }
+    )
 
 
 def bare_metal_listing_params(
@@ -276,16 +279,16 @@ def bare_metal_listing_params(
     Always restricted to bare metal; with ``resource``, also the compiled query
     and the ETag of the filter specification it was compiled against.
     """
-    params: dict[str, Any] = {"offering_mode": BARE_METAL_OFFERING_MODE}
+    filters = {"offering_mode": BARE_METAL_OFFERING_MODE}
     if resource is None:
-        return params
+        return {"filters": filters}
     try:
         compiled = compile_resource_query(
-            resource, filter_spec=client.get_filter_spec(), registry_url=registry_url
+            resource, filter_spec=client.get_filter_spec_sync(), registry_url=registry_url
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc), param_hint="--resource") from exc
-    return {**params, **compiled.as_params(), "etag": compiled.etag}
+    return {"filters": {**filters, **compiled.as_params()}, "filter_spec_etag": compiled.etag}
 
 
 @bare_metal_app.command("show")
@@ -298,8 +301,8 @@ def show_bare_metal(
     buyer_config = load_bare_metal_buyer_config(config)
     identity = fresh_identity()
     with registry_client(buyer_config, identity) as client:
-        listing = client.get_listing(listing_id)
-    _json(listing)
+        listing = client.get_listing_sync(listing_id).listing
+    _json(listing.to_dict())
 
 
 def _handle_action(action: dict[str, Any], requested: str | None) -> None:
@@ -624,7 +627,7 @@ def buy_bare_metal(
         recommendations = []
         if buyer_config.disputes.use_registry_dispute_authorities:
             try:
-                descriptor = client.get_registry_descriptor()
+                descriptor = client.read_descriptor_sync()
                 recommendations = descriptor.recommended_dispute_authorities or []
             except Exception as exc:
                 logging.getLogger(__name__).warning(
@@ -638,12 +641,14 @@ def buy_bare_metal(
                 report=logging.getLogger(__name__).warning,
             ),
         })
-        listing = client.get_listing(listing_id)
-    seller_principals = listing.publisher_principals
-    if not listing.storefront_url or seller_principals is None:
+        listing = client.get_listing_sync(listing_id).listing
+    seller_principals = publisher_trust(listing)
+    published = listing.additional_properties
+    seller_url = published.get("storefront_url")
+    if not seller_url or seller_principals is None:
         raise typer.BadParameter("listing has no trusted storefront identity")
     options = [
-        SettlementOption.model_validate(item) for item in listing.settlement_options
+        SettlementOption.model_validate(item) for item in published.get("settlement_options", ())
     ]
     matches = [option for option in options if option.option_id == option_id]
     if len(matches) != 1:
@@ -668,8 +673,8 @@ def buy_bare_metal(
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     bounds = {
-        "max_duration_seconds": getattr(listing, "max_duration_seconds", None),
-        "available_until_utc": getattr(listing, "available_until_utc", None),
+        "max_duration_seconds": published.get("max_duration_seconds"),
+        "available_until_utc": published.get("available_until_utc"),
     }
     typer.echo(f"Selected option {selected.option_id}: price, horizon and lifecycle terms", err=True)
     for name, value in buyer_compute_disclosure(
@@ -705,8 +710,8 @@ def buy_bare_metal(
         duration_seconds=duration_seconds,
         default_duration=default_duration,
         compute_term_waivers=list(waiver_flags(waivers)),
-        seller_url=listing.storefront_url,
-        storefront_url=listing.storefront_url,
+        seller_url=seller_url,
+        storefront_url=seller_url,
         publisher_id=str(listing.publisher_id),
         publisher_principals=seller_principals.model_dump(mode="json"),
         source_registry_url=buyer_config.registry_url,
@@ -721,7 +726,7 @@ def buy_bare_metal(
     )
     try:
         outcome = negotiate_with_seller(
-            seller_url=listing.storefront_url,
+            seller_url=seller_url,
             principal=identity.principal,
             signer=identity.signer,
             capture=evidence_store().capture,
@@ -787,7 +792,7 @@ def buy_bare_metal(
         transaction, fulfillment = stage.settle(
             outcome=outcome,
             approval=approval,
-            seller_url=listing.storefront_url,
+            seller_url=seller_url,
             signer=identity.signer,
             publishers=seller_principals,
             config=buyer_config,
@@ -850,12 +855,14 @@ def request_introduction(
     buyer_config = load_bare_metal_buyer_config(config)
     identity = fresh_identity()
     with registry_client(buyer_config, identity) as client:
-        listing = client.get_listing(listing_id)
-    if not listing.storefront_url or listing.publisher_principals is None:
+        listing = client.get_listing_sync(listing_id).listing
+    publisher_principals = publisher_trust(listing)
+    published = listing.additional_properties
+    seller_url = published.get("storefront_url")
+    if not seller_url or publisher_principals is None:
         raise typer.BadParameter("listing has no trusted storefront identity")
-    publisher_principals = listing.publisher_principals
     options = [
-        SettlementOption.model_validate(item) for item in listing.settlement_options
+        SettlementOption.model_validate(item) for item in published.get("settlement_options", ())
     ]
     matches = [option for option in options if option.option_id == option_id]
     if len(matches) != 1:
@@ -877,15 +884,15 @@ def request_introduction(
         listing_id=listing_id,
         option_id=option_id,
         duration_seconds=duration_seconds,
-        seller_url=listing.storefront_url,
-        storefront_url=listing.storefront_url,
+        seller_url=seller_url,
+        storefront_url=seller_url,
         publisher_id=str(listing.publisher_id),
         publisher_principals=publisher_principals.model_dump(mode="json"),
         source_registry_url=buyer_config.registry_url,
         source_registry_authority=buyer_config.registry_authority,
     )
     outcome = negotiate_with_seller(
-        seller_url=listing.storefront_url,
+        seller_url=seller_url,
         principal=identity.principal,
         signer=identity.signer,
         capture=evidence_store().capture,
@@ -921,7 +928,7 @@ def request_introduction(
         agreement_ref=outcome.negotiation_id,
         obligation_ref=obligation_ref,
         seller_principals=publisher_principals.model_dump(mode="json"),
-        storefront_url=listing.storefront_url,
+        storefront_url=seller_url,
         accepted_plan=outcome.settlement_plan.model_dump(mode="json"),
     )
     run_log.end(

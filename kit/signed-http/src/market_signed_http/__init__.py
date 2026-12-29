@@ -5,8 +5,17 @@
 ``fixtures.answer_check``, for tests, holds a whole answer to its specification.
 """
 
-from market_signed_http.operations import UnknownOperation
+from market_signed_http.operations import PathValueRefused, UnknownOperation, require_path_segments
 from market_signed_http.refusal import RefusalError, Unverified
-from market_signed_http.transport import SigningTransport
+from market_signed_http.transport import NetworkTransport, SigningTransport, request_identity
 
-__all__ = ["RefusalError", "SigningTransport", "UnknownOperation", "Unverified"]
+__all__ = [
+    "NetworkTransport",
+    "PathValueRefused",
+    "RefusalError",
+    "SigningTransport",
+    "UnknownOperation",
+    "Unverified",
+    "request_identity",
+    "require_path_segments",
+]

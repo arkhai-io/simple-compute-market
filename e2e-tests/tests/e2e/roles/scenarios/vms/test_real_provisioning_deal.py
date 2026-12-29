@@ -363,8 +363,8 @@ class TestStage03b_ListingPublished:
         require_state(deal_state, "seller_listing_id")
         result = storefront_admin_client.resume_listing(deal_state.seller_listing_id)
         assert result.paused is False and result.registry_status == "published", result
-        listed = registry_client.list_listings(status="open", limit=200)
-        assert deal_state.seller_listing_id in {o.id for o in listed.listings}, (
+        listed = registry_client.list_listings_sync(status="open", limit=200)
+        assert deal_state.seller_listing_id in {o.listing_id for o in listed.items}, (
             f"listing {deal_state.seller_listing_id} absent from the registry after "
             "resume reported it published"
         )
@@ -558,7 +558,9 @@ class TestStage09g_SecondDealAccepted:
         deal_state.heartbeat.assert_alive()
         listing = storefront_admin_client.get_listing(deal_state.seller_listing_id)
         assert listing.status == "open", "the first guest left no sellable second shape"
-        option, escrow = alkahest_opening(registry_client.get_listing(deal_state.seller_listing_id))
+        option, escrow = alkahest_opening(
+            registry_client.get_listing_sync(deal_state.seller_listing_id).listing
+        )
         deal_state._second_escrow_expiration_unix = injected_time.now() + ESCROW_TTL_SECONDS
         opened = storefront_client.negotiate_new(
             listing_id=deal_state.seller_listing_id,
