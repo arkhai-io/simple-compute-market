@@ -78,6 +78,10 @@ _OUTPUT_KEYS: Mapping[Kind, Mapping[str, bool]] = {
     Kind.PYTHON_CLASSES: {"folder": True, "mapping": False},
     Kind.PYTHON_CLIENT: {"folder": True},
 }
+#: The outputs each array's tables may state, and whether they must state them. A test client
+#: is only generated, so one with no output would do nothing.
+_SERVICE_OUTPUTS: Mapping[Kind, bool] = {kind: False for kind in Kind}
+_TEST_CLIENT_OUTPUTS: Mapping[Kind, bool] = {Kind.PYTHON_CLIENT: True}
 
 
 def _known(stated: Mapping[str, Any], keys: Iterable[str], where: str) -> None:
@@ -110,18 +114,21 @@ def _output(kind: Kind, stated: Mapping[str, Any], where: str) -> Output:
     return Output(kind, **read)
 
 
-def _service(stated: Any, array: str, kinds: Iterable[Kind]) -> Service:
+def _service(stated: Any, array: str, kinds: Mapping[Kind, bool]) -> Service:
     if not isinstance(stated, dict):
         raise SettingsError(f"{array} holds {stated!r}, which is not a table")
     name = _text(stated, "name", f"a table of [[{array}]]")
     where = f"{array} {name}"
     outputs = [kind.value for kind in kinds]
     _known(stated, ["name", "specification", *outputs], where)
+    for kind, required in kinds.items():
+        if required and kind.value not in stated:
+            raise SettingsError(f"{where} states no {kind.value}")
     return Service(name, _text(stated, "specification", where), tuple(
         _output(Kind(each), _table(stated, each, where), f"{where}: {each}") for each in outputs if each in stated))
 
 
-def _services(stated: Mapping[str, Any], array: str, kinds: Iterable[Kind]) -> tuple[Service, ...]:
+def _services(stated: Mapping[str, Any], array: str, kinds: Mapping[Kind, bool]) -> tuple[Service, ...]:
     tables = stated.get(array, [])
     if not isinstance(tables, list):
         raise SettingsError(f"{array} is not an array of tables, each written [[{array}]]")
@@ -175,8 +182,8 @@ def parse(text: str, root: Path) -> Settings:
         root=root,
         branch=_text(compared, "branch", "compare"),
         release_tags=release_tags,
-        services=_services(stated, "services", Kind),
-        test_clients=_services(stated, "test-clients", [Kind.PYTHON_CLIENT]),
+        services=_services(stated, "services", _SERVICE_OUTPUTS),
+        test_clients=_services(stated, "test-clients", _TEST_CLIENT_OUTPUTS),
         rules_module=_text(rules, "module", "rules") if "rules" in stated else None,
     )
     _refuse_unfit_folders(settings)

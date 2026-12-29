@@ -26,7 +26,7 @@ The distribution `arkhai-openapi-build`, import `openapi_build`, in `tools/opena
 
 ### Requirement: A settings file supplies the services
 
-The tool MUST take the services it works on from `openapi-build.toml` in its working directory, or from the file `--settings` names. The file states the branch and the release tags a comparison reads, an optional rules module, and each service by its name, its specification and one table for each output it wants. An output MUST name its folder, and one of Python classes MAY name a class mapping. A test client MUST be generated, and MUST NOT be checked, compared or compiled. The tool MUST refuse a key or an output it does not know, naming it, and MUST read a generated package's import path from the folders above it that are Python packages.
+The tool MUST take the services it works on from `openapi-build.toml` in its working directory, or from the file `--settings` names. The file states the branch and the release tags a comparison reads, an optional rules module, and each service by its name, its specification and one table for each output it wants. An output MUST name its folder, and one of Python classes MAY name a class mapping. A test client MUST state a `python-client` table. A test client MUST be generated, and MUST NOT be checked, compared or compiled. The tool MUST refuse a key or an output it does not know, naming it, and MUST read a generated package's import path from the folders above it that are Python packages.
 
 #### Scenario: A repository has one service written in TypeScript
 
@@ -37,6 +37,11 @@ The tool MUST take the services it works on from `openapi-build.toml` in its wor
 
 - **WHEN** a service states a table `ruby-client`, which this version of the tool does not write
 - **THEN** every command refuses the file, naming the service and `ruby-client`
+
+#### Scenario: A test client states no output
+
+- **WHEN** a settings file lists the test client `prices` with a name and a specification alone
+- **THEN** every command refuses the file, naming `prices` and `python-client`
 
 #### Scenario: A client's folder is not under `src`
 

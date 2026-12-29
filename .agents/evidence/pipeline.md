@@ -69,4 +69,6 @@ scenario the change's diff added or modified under `e2e-tests/`, to say whether 
 pipeline's result is evidence for the change; the coverage table of the record names
 each with its lane. The `helm` kind runs the scenarios the default charts can serve,
 its served list `HELM_SCENARIOS` in `scripts/validate_slice.py`, and reports every
-other as not run against Helm.
+other as not run against Helm. The smoke tests' markers, `registry`, `storefront`,
+`provisioning_readonly` and `provisioning_security`, are in no lane: the `helm` kind
+runs them in pods of their own ([`helm.md`, "In a plan"](helm.md#in-a-plan)).

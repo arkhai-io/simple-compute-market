@@ -62,7 +62,7 @@ folder = "clients/orders/tests/prices_client/generated"
 | `services` | One table for each service: its `name`, its `specification`, and a table for each output it wants, or none |
 | `services.python-classes` | A pydantic class for each schema, in the module `models` of `folder`; `mapping`, optional, names a file of classes to use instead |
 | `services.python-client` | A client over `httpx` in `folder`, with an asynchronous and a synchronous form of every operation, and a copy of the specification as `openapi.json` |
-| `test-clients` | A client for the repository's own tests, of a specification that is generated from and neither checked, compared nor compiled. Its one output is `python-client` |
+| `test-clients` | A client for the repository's own tests, of a specification that is generated from and neither checked, compared nor compiled. Its one output is `python-client`, which it must state |
 
 A key or an output that this version does not know is refused, naming it. An output's folder is
 replaced whole, so one that holds a file the settings name, or another output, is refused. So is one whose name

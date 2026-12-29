@@ -1743,6 +1743,15 @@ Handoff:
 - The tests keep generated folders in a cache of their own, and take the downloaded programs from
   the user's. `API_GENERATORS_REQUIRED=1 make test-openapi-build` downloads what is missing.
 
+After the round's review:
+
+- 80 F1: the settings reader refuses a test client that states no `python-client`, naming both. The
+  delta and the README say the table is required. Unit, `test_settings.py`: a test client with a
+  name and a specification alone, and one whose table is headed `services.python-client`, which
+  TOML gives to the last service. Both cases fail against `984d4b00a`.
+- Checks: `API_GENERATORS_REQUIRED=1 make test-openapi-build`, 295 tests, unit and
+  external-process, none skipped, with the type check. End-to-end: none, as for the section.
+
 ## 10b. This repository builds through the tool
 
 Delivers the Make targets, the checks and CI running the tool, and `scripts/` without what moved
@@ -1971,6 +1980,33 @@ Handoff:
 - `answer` leaves out what was not set, and `MISSING` is not written either, so answers needed no
   edit.
 
+After the round's review:
+
+- Validation 81 is no evidence for `registry`, which this section and sections 9 and 10 name. It is
+  the registry's Helm smoke test, and no lane and no part of the Helm run selected it.
+- Outside the plan: Helm validation now runs the release's `-smoke-test` pods, the registry's, the
+  storefront's and the provisioning service's, after its payments and mediation checks
+  (`scripts/validate_slice.py`). `.agents/evidence/helm.md` and `TESTING.md` say so. The next
+  validation is the first to run them.
+- Checks: `test_validate_slice.py`, unit, over a stand-in for the cluster. Each of the three pods
+  runs and keeps its log; one that fails fails the part, and the others still run; a release with
+  none is warned; and those three charts' templates alone state the name. No pod has run on a cluster yet.
+
+Checks of the fixes made after the round's review, of sections 10a and 10c:
+
+- `change-workflow run pre-commit establish-shared-sdk-contract` on the finished code; only this
+  note was written after it. "after-functional-change … passed, exit 0" and "pre-commit at
+  984d4b00afa85add5f3744a62c85d7ab673d302d: passed, exit 0"; "pre-commit-functional … failed, exit
+  2". In it `make check-packaging` passed, and `make test` stopped in `make test-release-tooling`:
+  2044 passed, and three tests of `test_pack_chart.py` could not start, as Docker would not publish
+  a port. That file passed, 12 of 12, run again by itself, and so did each target `make test` had
+  not reached, the chart render checks among them.
+- Two fresh-context checks of the diff. Fixed: a step in task 11.8 that ran the smoke tests at
+  closeout, which dispatches no run; the pipeline guide, which did not say where they run; and
+  wording. Declined: naming the check pods in `market-change-workflow`'s companion, which has never
+  described them.
+- No end-to-end scenario and no smoke test pod ran on these fixes. The next validation owes them.
+
 ## 10d. The API-credit service, its client, and its mode without an identity
 
 Delivers the API-credit service's 32 operations served from its specification, its generated
@@ -2167,6 +2203,8 @@ Files:
   End-to-end: `provisioning`, `provisioning_readonly` and `provisioning_security`;
   `e2e_deal`, `e2e_pool_declared_modes`, `e2e_compute_dynamic_listings` and
   `e2e_vm_payment_deal`; `e2e_bare_metal_mock_deal` and `e2e_bare_metal_payment_deal`.
+  Helm validation runs the first three's pod with no administrator credential, so every
+  `provisioning_readonly` case skips there and is no evidence for this section.
 
 ## 10g. The provisioning client and the storefront code that calls it
 
@@ -2463,8 +2501,8 @@ returns the change to implementation.
   `make check-change-index`.
 - [ ] 11.7 **Packaging.** Run `make check-packaging` and resolve every failure, then
   `make check-architecture-change CHANGE=establish-shared-sdk-contract`. The change owns no
-  architecture row. `make check-agent-skills` is not owed, since the change touches no
-  `.agents/`, `.claude/` or `.codex/` path.
+  architecture row. Run `make check-agent-skills`, since the change edits
+  `.agents/evidence/helm.md`.
 - [ ] 11.8 **End-to-end pipeline.** Record the pipeline run the latest passing validation
   gathered, its result, and the scenarios sections 9 to 10l name, from that validation's
   record.

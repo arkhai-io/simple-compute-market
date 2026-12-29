@@ -561,7 +561,8 @@ reported as not run against Helm.
 After the scenario pod, validation runs every storefront payments-check test pod
 the release's hooks render (`helm get hooks`, each pod named
 `<release>-…-payments-check`), then every mediation-check test pod
-(`<release>-…-mediation-check`), each as its own step and likewise counted as
+(`<release>-…-mediation-check`), then every smoke test pod
+(`<release>-…-smoke-test`), each as its own step and likewise counted as
 passed only on its own exit status of 0; a pod with no exit status is stopped.
 Each pod's log is kept as evidence beside the scenario pod's, and a release
 that renders no check pod of a kind is warned, never passed. The payments-check
@@ -571,8 +572,11 @@ key and service URL working together. The mediation-check pod runs the VM
 storefront's `check-mediation --origin` against the release's mediation double,
 so it shows the dispute credential copied into the runtime overlay, its
 rewritten `ca_bundle_path`, the Service name and the token working together; it
-asserts nothing about the read's answer. The release serves no payment or
-dispute scenario.
+asserts nothing about the read's answer. The smoke test pods, one each for the
+registry, the storefront and the provisioning service, run the smoke tests
+([Smoke Tests](#3-smoke-tests-deployment-validation)), which no pipeline lane selects; the provisioning pod has no
+administrator credential here, so its `provisioning_readonly` cases skip. The
+release serves no payment or dispute scenario.
 
 A mock-provisioned deal proves the services compose into a working deal, not
 that a real resource was delivered. Bare metal's release-qualified deal
