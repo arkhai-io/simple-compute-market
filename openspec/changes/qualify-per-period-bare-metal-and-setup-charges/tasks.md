@@ -2053,15 +2053,55 @@ whatever the outputs, the descriptions that call these rows unqualified:
   of each, and run the lane rows in both compute lanes; where it matches, record that.
   Either way, state the reversal as qualified against the dispute authority in the
   marker descriptions and the README (D9).
+  Open: no live run has read the revision's ruling. Runs A and C failed at `lse09`, before either
+  ruling was read, on the expected end section 9 corrected, so there is no output to compare,
+  and every description of it still says unqualified.
 - [ ] 10.2 For the setup charge alone held: the same for the penalty's rule taking a
   delivered deal's setup charge, the double's penalty rule and the assertion, and for
   `test_penalty_above_holdings.py`, which the same rule rules (D9).
+  Open on one decision, its work done. Run C made "the setup charge alone held", which the module
+  logs only once `assert_payee_filing_ruled`, the lane row's own assertion, held the authority's
+  record and payments to the double's rule: the Agreement's penalty, capped at what the parts hold,
+  taken from the setup charge. So the double matches, and neither it nor the assertion changed. The
+  report gives no amounts. But run C ran `b9ec3c642`, before the table's minimum commit: whether
+  the rows made there stand is the owner's, and section 9 changed neither that module nor its
+  assertion. If they do not, the descriptions below wait on the next run.
+  `test_penalty_above_holdings.py` rests on that same rule; no live run has seen one penalty take
+  two parts, which its docstring, its README row and the marker's description say. The setup
+  penalty is stated as qualified in those, in `test_setup_alone_held.py`'s docstring and README row,
+  and in the README's paragraph on outputs no trace covers. `TESTING.md`, the companion and the
+  roadmap still call it unqualified until 11.5 and 11.9 write them.
+  Outside the plan: `test-compatibility`'s "The remaining rate rows are qualified on lane time"
+  requires these rows described as unqualified, and no delta amended it. The delta now does: the
+  descriptions say whether a live verification has qualified the effect, naming it, which 10.1's
+  rows meet as they stand.
 - [ ] 10.3 Verify the section: the double's tests (`make test-mediation-lane-double`,
   unit and library integration) and `make test-e2e-unit` (unit) where code
   changed, and `change-workflow run pre-commit
   qualify-per-period-bare-metal-and-setup-charges` passing. End-to-end:
   `e2e_vm_rate_dispute` and `e2e_bare_metal_rate_dispute`, which validation's pipeline
   run must show passing.
+  Open with 10.1 and 10.2. What this section holds passes: `pre-commit` in full, whose `make test`
+  ran `make test-mediation-lane-double` (unit and library integration) and `make test-e2e-unit`
+  (unit, 2014 passed and one skipped, and 8 library integration), and the strict validation of the
+  amended delta. The kept clients run only in the lanes, and the real-host one only there.
+
+Handoff of section 10:
+
+- 10.1 waits on the same run section 9 does: the site-end module, from `4ef03c3ae` or later, which
+  the evidence table now names. When it is made, the site's-end rows' descriptions lose
+  "unqualified": the README, `pyproject.toml`'s two dispute markers, `TESTING.md`, the docstrings
+  of `test_site_end_unheard.py` in both lanes and of the revision's stage in
+  `rate_dispute_stages.py`. The buyer's-end rows (`test_buyer_end_unreachable.py`) reverse past a
+  surrender instead. That module's first ruling shows such a reversal only where the payer's stop
+  falls in a later period than the surrender, which on wall time it usually does not, so say of
+  those rows only what the run showed.
+- 11.6 may retire the index's row on the setup penalty once the owner lets run C's row stand or
+  the next run makes it again, and the revision's only after 10.1.
+- Outside the plan: three kept clients section 9 missed now drop an idle connection as the others
+  do — Alice's provisioning client, the bare-metal purchase's registry client and the reapply
+  scenario's bare-metal provisioning client. No live module or stage changed, so the table's
+  minimum commit stays `4ef03c3ae`.
 
 ## 11. Closeout
 
@@ -2122,7 +2162,10 @@ whatever the outputs, the descriptions that call these rows unqualified:
     `docs/development/TESTING.md`, "Live verification", the new modules, both domains
     and the coordinator's evidence.
   - D5, D9: `openspec/specs/test-compatibility/architecture.md`, "Payment evidence
-    ownership", which observations are live and which stay lane rows.
+    ownership", which observations are live and which stay lane rows; and the passage on effects
+    no published trace rules, which calls the setup penalty unqualified and is restated as section
+    10 leaves it, with `docs/development/ROADMAP.md`, Goal 8, and `docs/development/TESTING.md`,
+    "The canonical compute deal", which say the same.
   - D6, D10, D13, D14: through this change's deltas to `test-compatibility` and
     `deployment-state`; `e2e-tests/README.md` as sections 3–7 wrote it.
   - D7, D15: `openspec/specs/deal-lifecycle/architecture.md`, "External authorities" and

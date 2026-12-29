@@ -117,7 +117,10 @@ evidence rests on.
   adjudicator, the paid-out case's requirement, stages shared across domains and the
   declared evidence requirements; "Lanes run a mediation double that answers from
   programmed rules", for the adjudicator basis, the description, the recommended rule
-  system and the refusal of a claimed end its time has not reached.
+  system and the refusal of a claimed end its time has not reached; "A dispute on a running
+  rate deal is qualified in both compute lanes", for the adjudicator's ruling of the
+  contested case; and "The remaining rate rows are qualified on lane time", for what a row
+  says of an effect a live verification has qualified.
 
 ### New Capabilities
 

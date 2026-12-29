@@ -865,6 +865,7 @@ def alice_provisioning_client():
                 "ALICE_PROVISIONING.ADMIN_CREDENTIAL"),
         "admin",
         _trust(config.AUTHORITY_IDENTIFIER, scheme=config.AUTHORITY_SCHEME),
+        transport=kept_transport(),
     ) as client:
         yield client
 

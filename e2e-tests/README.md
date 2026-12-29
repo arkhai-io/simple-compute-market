@@ -440,8 +440,8 @@ through its assertion in `tests/e2e/roles/helpers/producer_assertions.py`.
 | `test_held_ruling_resend.py` | the seller's filing's ruling with the answer to its stop lost, completed once resent, payments holding one stop | `assert_payee_filing_ruled` |
 | `test_buyer_end_unreachable.py` | the buyer's `market end --end-now-regardless` with payments unavailable, its stop landed on retry and its `delivery_end(cause=payer)` ruled as a payee-signed claim; the reversal past the surrender is the double's, unqualified against the dispute authority | `assert_payer_surrender_ruled` |
 | `test_spot_seller_filing.py` | the seller's filing on a spot deal, ruled with no penalty | `assert_payee_filing_ruled` |
-| `test_penalty_above_holdings.py` | the seller's filing on the setup-priced option, the penalty taking both parts' holdings; what it takes from the setup part is the double's, unqualified against the dispute authority | `assert_payee_filing_ruled` |
-| `test_setup_alone_held.py` | the seller's filing before the rate part has earned a period, the capped penalty taking the setup charge alone; what it takes is the double's, unqualified against the dispute authority | `assert_payee_filing_ruled` |
+| `test_penalty_above_holdings.py` | the seller's filing on the setup-priced option, the penalty taking both parts' holdings; what it takes from the setup part is the double's rule, qualified by the live verification of the setup charge alone held, which sees no penalty taking two parts | `assert_payee_filing_ruled` |
+| `test_setup_alone_held.py` | the seller's filing before the rate part has earned a period, the capped penalty taking the setup charge alone, as its live twin ("Live verification") qualifies against the dispute authority | `assert_payee_filing_ruled` |
 | `test_paid_out_case.py` | the buyer's filing over a part already paid out, accepted `not_held`, `paid_out`, and dismissed with nothing held | `assert_paid_out_case_dismissed` |
 | `test_seller_never_files.py` | the buyer's stop and filing while the storefront's loops are held, the unanswered case ruled by an operator decision | `assert_payer_stopped_case_ruled` |
 | `test_contested_evidence.py` | the in-process watchdog's stop and the buyer's filing carrying its observation and the payments-signed snapshot of its stop, contested by the storefront; the record holds `buyer_observation` and `seller_assertion`; ruled by the `contested-payer-end` adjudicator with a `reverse` | `assert_contested_evidence`, `assert_payer_stopped_case_ruled` |
@@ -458,10 +458,11 @@ where a row models a person's decision, as the unanswered case does.
 `assert_contested_case_ruled` and `assert_payer_stopped_case_ruled` take the basis,
 and the adjudicator's id, from the row; each other assertion holds its own basis.
 
-Where no published trace covers an output — the reversal past the surrender in
-the buyer's end with payments unreachable and in the site's end unheard, and
-what the penalty takes from a setup part — that output is the double's own rule
-over the payments engine, unqualified against the dispute authority. Lane time
+Where no published trace covers an output, that output is the double's own rule
+over the payments engine. What the penalty takes from a setup part is qualified
+against the dispute authority by the live verification of the setup charge alone
+held, though no live run sees one penalty take two parts; the reversal past the surrender, in the buyer's end with payments
+unreachable and in the site's end unheard, is unqualified against it. Lane time
 only moves forward, so the modules after the paid-out case start where it left
 it. Each module removes any rules it installed through `lane_double_rules`. Off
 a Compose lane's injected lane time and doubles the modules are a blocked skip.

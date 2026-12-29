@@ -1136,36 +1136,39 @@ exercises. A row is one observation, named as its module logs it at its end
 (`helpers/qualification.py`); a module making several observations has a row for each,
 and each row's outcome is recorded on its own.
 
-Every module's minimum commit is `8cf1ea0e0`, the first that holds every module, the shared
+Every module's minimum commit is `4ef03c3ae`, the first that holds every module, the shared
 stages they run and the product code they exercise in the form the table needs: from it the
 filing modules hold the authority and their deal to the rule system the buyer's registry
-recommends, expect the adjudicator's rulings, and send a claim again until the authority's
-clock reaches its end (D24), as the storefront and buyer they run against do. The topology's options name a rule system,
+recommends, expect the adjudicator's rulings, send a claim again until the authority's
+clock reaches its end (D24), as the storefront and buyer they run against do, take the earlier
+of a surrender and the payer's stop as the recorded end, and expect the authority's own mapping
+item on a filed entry. The topology's options name a rule system,
 which a buyer from before this change refuses. A later commit changing a module, a stage or that
 product code moves every row, and that commit or the next records it.
 
 | Observation, as logged | Module | Lane twin | Minimum commit | At closeout (D9) | Outcome, run of `b9ec3c642` |
 |---|---|---|---|---|---|
-| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `8cf1ea0e0` | must be made | made |
-| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `8cf1ea0e0` | must be made | made |
-| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) | made |
-| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `8cf1ea0e0` | must be made, under a named rule system (D5) | made |
-| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `8cf1ea0e0` | must be made | made |
-| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `8cf1ea0e0` | must be made | made |
-| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `8cf1ea0e0` | must be made | failed: the stage's expected end (9.2) |
-| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made | failed: the authority's own mapping item, which the double and the shared assertion lacked (9.2) |
-| the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
-| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `8cf1ea0e0` | may close unproven, tabled | made |
-| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made | made |
-| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made | made |
-| the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `8cf1ea0e0` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
-| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `8cf1ea0e0` | must be made | made |
-| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `8cf1ea0e0` | must be made | made |
+| the buyer's stop during a spot notice | `scenarios/vms/live/test_notice_buyer_stop.py` | `vms/rate_servicing/test_notice_buyer_stop.py` | `4ef03c3ae` | must be made | made |
+| the term end after a late start | `scenarios/vms/live/test_maximum_term_late_start.py` | `vms/rate_servicing/test_maximum_term_late_start.py` | `4ef03c3ae` | must be made | made |
+| the seller's filing | `scenarios/vms/live/test_seller_filing.py` | `vms/rate_dispute/test_seller_filing.py` | `4ef03c3ae` | must be made, under a named rule system (D5) | made |
+| the payee's revision | `scenarios/vms/live/test_earlier_evidence.py` | `vms/rate_dispute/test_earlier_evidence.py` | `4ef03c3ae` | must be made, under a named rule system (D5) | made |
+| a never-delivered deal's setup charge returned | `scenarios/vms/live/test_undelivered.py` | `vms/rate_servicing/test_undelivered.py` | `4ef03c3ae` | must be made | made |
+| the setup charge alone held | `scenarios/vms/live/test_setup_alone_held.py` | `vms/rate_dispute/test_setup_alone_held.py` | `4ef03c3ae` | must be made | made |
+| the surrender ruling and the payee's revision after the site's unheard end | `scenarios/vms/live/test_site_end_unheard.py` | `vms/rate_dispute/test_site_end_unheard.py` | `4ef03c3ae` | must be made | failed: the stage's expected end (9.2) |
+| both parties' evidence in a contested case | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `4ef03c3ae` | must be made | failed: the authority's own mapping item, which the double and the shared assertion lacked (9.2) |
+| the adjudicator's ruling on a payer-stopped part | `scenarios/vms/live/test_contested_evidence.py` | `vms/rate_dispute/test_contested_evidence.py` | `4ef03c3ae` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
+| a case over a paid-out part dismissed | `scenarios/vms/live/test_paid_out_case.py` | `vms/rate_dispute/test_paid_out_case.py` | `4ef03c3ae` | may close unproven, tabled | made |
+| the buyer's filing | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `4ef03c3ae` | must be made | made |
+| the storefront's contest | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `4ef03c3ae` | must be made | made |
+| the adjudicator's ruling | `scenarios/vms/live/test_buyer_contested_case.py` | `vms/rate_dispute/test_buyer_contested_case.py` | `4ef03c3ae` | must be made, by the adjudicator (D6) | made, `adjudicator`, `contested-payer-end` |
+| the bare-metal buyer's stop on a setup-priced option | `scenarios/bare_metal/live/test_buyer_stop.py` | `bare_metal/rate_servicing/test_setup_baseline.py` | `4ef03c3ae` | must be made | made |
+| the bare-metal spot preemption | `scenarios/bare_metal/live/test_preemption.py` | `bare_metal/rate_servicing/test_preemption.py` | `4ef03c3ae` | must be made | made |
 | The rule system production's options take, named or the authority's default, holds the mechanical rules (D7) | none: the coordinator's evidence | — | — | must be made | not made: production's authority is from before rule systems, and states the mechanical rules in the earlier form |
 
 The outcomes are those of the coordinator's runs of 2026-12-29, in
 [`live-verification.md`](../../../docs/attachments/qualify-per-period-bare-metal-and-setup-charges/live-verification.md);
-an observation failed in one run and made in another is made. A ruling's basis and
+an observation failed in one run and made in another is made. They ran the commit the column
+names, before the minimum commit above; whether the rows made there stand is open. A ruling's basis and
 adjudicator are those its module's shared assertion requires; the report does not state them.
 
 The earlier observations not repeated — the buyer's stop, funds running out, the

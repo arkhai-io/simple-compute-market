@@ -39,6 +39,7 @@ from storefront_client import SyncStorefrontClient
 from tests.e2e.roles.buyer_cli import BuyerCli, _toml_quote, create_profiled_buyer_cli
 from tests.e2e.roles.helpers.compute_deal import dry_run_storefront
 from tests.e2e.roles.helpers.compute_deal_stages import DURATION_HOURS
+from tests.e2e.roles.helpers.domain_deal import kept_transport
 from tests.e2e.roles.helpers.mediation import (
     buyer_dispute_credential_toml,
     buyer_mediation_environment,
@@ -162,6 +163,7 @@ def purchase_registry_client(cli: BuyerCli) -> SyncRegistryClient:
         lane_setting("registry_url"), signer=purchase_signer(cli), caller_role="buyer",
         expected_registries=_pinned("registry"),
         registry_authority=lane_setting("registry_authority_id"),
+        transport=kept_transport(),
     )
 
 

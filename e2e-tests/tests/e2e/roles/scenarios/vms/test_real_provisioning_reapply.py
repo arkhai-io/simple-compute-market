@@ -61,7 +61,7 @@ from tests.e2e.roles.helpers.compute_deal import (
     advance_storefront,
     dry_run_storefront,
 )
-from tests.e2e.roles.helpers.domain_deal import require_state
+from tests.e2e.roles.helpers.domain_deal import kept_transport, require_state
 from tests.e2e.roles.helpers.payments import configured_payments
 from tests.e2e.roles.helpers.qualification import (
     RegistrationSnapshot,
@@ -164,6 +164,7 @@ def bare_metal_provisioning_client():
     """The bare-metal site's family client, signed as its administrator."""
     client = SyncComputeProvisioningClient(
         lane_setting("site_url"), _signer("site_admin"), "admin", _pinned("site_authority"),
+        transport=kept_transport(),
     )
     yield client
     client.close()

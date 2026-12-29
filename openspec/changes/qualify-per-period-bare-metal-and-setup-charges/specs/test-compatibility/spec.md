@@ -311,3 +311,74 @@ reading the deal `ended` with no open extension.
   whole-host rate deals
 - **THEN** each shows what the VM lane's shows, through the bare-metal storefront's
   administrator end, the bare-metal buyer's commands and its teardown
+
+### Requirement: The remaining rate rows are qualified on lane time
+
+The compute lanes MUST run, each row on its own deal, under the shipped presets with a
+default buyer and the lane's `[charged, returned]` declaration, with every lane timer
+held, ruling programmed at the mediation double from the producer's published traces,
+and labelled lane-double evidence:
+
+- in both compute lanes: the buyer's end while the payment authority is unreachable,
+  its stop journaled and retried under one key, its `end_delivery` receipt kept and its
+  `delivery_end(cause=payer)` filed with it, billing running until the stop lands; the
+  site's end of a lease the storefront has not heard of, the site's report held by
+  event delivery while the buyer's `market end --end-now-regardless` files its case,
+  then event delivery and servicing stepped and the site's earlier end recorded by the
+  storefront, by the pushed report or its lease read, the
+  storefront's payee revision ruled mechanically and netted, and the release proven
+  apart; the buyer's earlier stop during a spot notice; the storefront's refusal of the
+  on-demand notice `deals preempt` sends, naming `delivery_end`; a seller that never
+  files, its storefront's loops held throughout, the buyer's stop and its case filed through the harness's
+  dispute adapter being the whole remedy; and a contested case in which the storefront's
+  `available` record and the buyer's watchdog observation both reach the case record;
+- in the VM lane: a lost filing answer and a held ruling's resend on a rate deal, and
+  earlier evidence after a filed end revised as the producer's trace rules it; an
+  undelivered rate deal past its delivery deadline, filed at the Agreement's start and
+  its return ruled; both orders of an activated deal never available; a late start and
+  an end inside a period at the maximum term; a spot seller's emergency filing and the
+  ends of the penalty's cap; and a case over a rate part already paid out, the filing
+  accepted with the part `not_held` and no money moved.
+
+A row that needs a setup part MUST run on a lane option whose clause prices a setup
+amount, its lane storefront declaring `setup = true` in its lane configuration only: the
+baseline's setup variant, the setup returned when a deal is never delivered or never
+available, and the cap's end where the setup charge alone is held.
+
+Where no published trace rules an effect in the state a row reaches it — the ruling's
+stop on a part the payer stopped first, and a penalty on a delivered deal's setup charge
+— the row's netted amounts are the mediation double's execution of the programmed effects
+over the payments engine, and the row's module docstring, its README row and its
+marker's description MUST say whether a live verification has qualified that effect
+against the dispute authority, naming the one that has, and never describe the amounts
+as taken from a trace.
+
+#### Scenario: The site's report arrives after the buyer's case
+
+- **GIVEN** a delivered rate deal, its storefront's loops and event delivery held
+- **WHEN** the site terminates the lease, the buyer runs `market end
+  --end-now-regardless`, the scenario steps one event-delivery cycle and then
+  `deal-servicing`
+- **THEN** the buyer's `delivery_end(cause=payer)` case is filed with the storefront's
+  concurrence, the storefront records the site's earlier end, by the pushed report or
+  its lease read, and files the payee's `delivery_end` for it as a new case, and the
+  programmed revision ruling's stop returns what the payer's stop charged beyond the
+  site's end, the Agreement's premature-stop penalty, the first on the Agreement, takes
+  what the part still holds, and no second penalty is taken
+
+#### Scenario: The seller never files
+
+- **GIVEN** a delivered rate deal whose storefront's loops stay held until the remedy is shown
+- **WHEN** the buyer stops at the payments double and files its case through the
+  harness's dispute adapter, and an operator ruling is programmed
+- **THEN** the payer is returned what the ruling reverses, and neither double records any
+  event from the storefront after its billing start
+
+#### Scenario: A setup charge is returned for a deal never delivered
+
+- **GIVEN** an on-demand deal on the lane's setup-priced option whose delivery deadline
+  passes undelivered
+- **WHEN** the scenario sets lane time past the deadline, steps `deal-servicing` and the
+  programmed ruling is applied
+- **THEN** the storefront's filing says `delivered: false`, and the payer is returned the
+  setup charge with the rate's earnings
