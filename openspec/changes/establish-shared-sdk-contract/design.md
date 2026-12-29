@@ -889,7 +889,8 @@ untried.
 - **`generate` and `install` need Python's standard library alone** and run from source under
   plain `python3`, as `drawio-svg` does, so nothing is built before the wheels that need
   generated code. A structure test holds them to it. With every folder current, generation
-  needs no network.
+  needs no network. The tool requires Python 3.11, the first whose standard library reads its
+  settings file.
 - **`check` and `compare` import the rules module from the environment they run in.** Whoever
   runs them installs it there. The tool installs no module and looks for none in a folder, so
   `.dist` is known to this repository's Make targets alone.
@@ -911,7 +912,7 @@ untried.
   [project]
   name = "build-checks"
   version = "0"
-  requires-python = ">=3.10"
+  requires-python = ">=3.11"
   dependencies = ["arkhai-openapi-build", "shop-rules"]
 
   [tool.uv]

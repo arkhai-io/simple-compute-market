@@ -2,49 +2,62 @@
 
 ## Readiness
 
-Planned 2026-12-28 against `design.md` (D8–D24), as design review 44's triage left it
-(`reviews/44-design.triage.md`). The change lands on `dev`.
+Planned 2026-12-28 against D8 to D24, and amended 2026-12-29 against `design.md` (D8 to D32), as
+design review 73's triage left it (`reviews/73-design.triage.md`). The change lands on `dev`.
 
-- **What stands.** Sections 1–4 are round 1 of the earlier design (D1–D7) and stay as
-  they were recorded. "What round 1 left" below says what became of their output. Sections
-  5 to 10i are new, and replace the earlier plan's unchecked sections 5 to 10 whole.
-- **Order.** Sections 5–8 build the shared parts, 9 converts the registry's service and 10
-  its client and callers. Sections 10a–10h convert the other five services one at a time,
-  and 10i deletes what nothing uses any more (D18). A service's sections finish, with its
-  suites passing, before the next service's begin.
-- **Each service follows D14's four steps**: its specification is written from the
-  application as it stands; the two are compared, and its tests run with the answer check,
-  before any route changes; every route switches in one commit; its client is generated, its
-  callers move, and what it replaces is deleted. The comparison's output is recorded in the
-  task's note, since it cannot be repeated once the routes come from the specification.
-- **Two forms meet in the shared packages for a while.** `kit/authenticated-requests` keeps
-  the per-route form, and each route kit its present routers, until the last service using
-  them switches. `core_buyer`'s transport and the old client packages stay until the last
-  caller leaves them. Section 10i removes them all. No service runs in two forms, and no
-  switch chooses between them (D14).
-- **A path a section changes** — provisioning's trailing slashes, the pool-override read —
-  is corrected in the same commit in every old client and script that still sends it (D14).
+- **What stands.** Sections 1–4 are round 1 of the earlier design (D1–D7) and stay as they were
+  recorded; "What round 1 left" below says what became of their output. Sections 5–10, the shared
+  parts and the registry, are built and reviewed.
+- **What the amendment changes.** Sections 10a–10c are new: the build tool, this repository's
+  move onto it, and the registry's classes. The nine sections that were 10a–10i are now 10d–10l,
+  none of them started, and every mention of them follows. Each gained what D25 and D27 ask of a
+  service.
+- **Order.** 10a, 10b and 10c are built in that order and reviewed before any service starts
+  (D18, D28). 10d–10k then convert the other five services one at a time, and 10l deletes what
+  nothing uses any more. A service's sections finish, with its suites passing, before the next
+  service's begin.
+- **Each service follows D14's four steps**: its specification is written from the application as
+  it stands; the two are compared, and its tests run with the answer check, before any route
+  changes; every route switches in one commit; its client is generated, its callers move, and
+  what it replaces is deleted. The comparison's output is recorded in the task's note, since it
+  cannot be repeated once the routes come from the specification.
+- **Each service joins the build in the section that writes its specification** (D25): an entry
+  in `openapi-build.toml`, with its classes' folder and, when its client is generated, its
+  client's; and `generate-api-code` as a prerequisite of the target that builds each wheel
+  carrying generated code.
+- **Each service requires pydantic 2.14 from the commit that switches its routes** (D14, D27).
+  Its handlers are read for every member a caller may leave out: one that is left out reads as
+  `MISSING`, which is true in a condition and has no length. Each such handler has a test that
+  leaves the member out.
+- **Two forms meet in the shared packages for a while.** `kit/authenticated-requests` keeps the
+  per-route form, and each route kit its present routers, until the last service using them
+  switches. `core_buyer`'s transport and the old client packages stay until the last caller
+  leaves them. Section 10l removes them all. No service runs in two forms, and no switch chooses
+  between them (D14).
+- **A path a section changes** — provisioning's trailing slashes, the pool-override read — is
+  corrected in the same commit in every old client and script that still sends it (D14).
 - **A citation is kept resolving as it breaks.** A section that deletes or moves a file a
-  permanent document cites corrects that citation in the same section, and nothing else of
-  the document. The rest of the promotion waits for closeout.
-- **A new distribution** joins the repository in the section that creates it: its
-  `Makefile` with `build`, `reinit` and `test`; its `dist-*` target in the release set and
-  in `dist-ci`; its entry in `manifests/release-components.json` and row in
-  `docs/guidance/repository/published-packages.md`; its lock, by `make lock`; its suite in
-  the aggregate target of its directory, so that `make test` and the Tests workflow run it;
-  and its `allowed-dependencies`. One version bump is taken for each package that changes.
-- **Dependencies.** No change in `Depends on` gates implementation. `dev` is merged into
-  this branch between the rounds. A route `dev` added to a service already converted joins
-  that service's specification at the merge.
-- **External inputs.** A machine that builds wheels downloads the pinned OpenAPI Generator
-  and Java runtime once. Section 8 pins a comparison tool. A session that cannot reach a
-  download stops and names it, and substitutes nothing unpinned.
-- **A finding that goes back to the owner.** If no existing tool compares OpenAPI 3.1
-  documents, task 8.1 stops and asks, and no comparison of our own is written first (D16).
+  permanent document cites corrects that citation in the same section, and nothing else of the
+  document. The rest of the promotion waits for closeout.
+- **A new distribution** joins the repository in the section that creates it: its `Makefile` with
+  `build`, `reinit` and `test`; its `dist-*` target in the release set and in `dist-ci`; its
+  entry in `manifests/release-components.json` and row in
+  `docs/guidance/repository/published-packages.md`; its lock, by `make lock`; its suite in the
+  aggregate target of its directory, so that `make test` and the Tests workflow run it; and its
+  `allowed-dependencies`. The build tool is the exception: it is a standalone component, in no
+  release and built into no wheelhouse (D31). One version bump is taken for each package that
+  changes.
+- **Dependencies.** No change in `Depends on` gates implementation. `dev` is merged into this
+  branch between the rounds. A route `dev` added to a service already converted joins that
+  service's specification at the merge.
+- **External inputs.** A machine that builds wheels downloads the pinned OpenAPI Generator and
+  Java runtime once; the comparison and the TypeScript compile download theirs. A session that
+  cannot reach a download stops and names it, and substitutes nothing unpinned.
 - **Protected paths.** No task writes one.
-- **The open question**, where specifications and packages are published, is prescribed by
-  no task. New packages join the release declaration as every internal package does, and
-  nothing is published.
+- **The open questions** are prescribed by no task: the class cases as data, an `operationId` in
+  another case, the TypeScript code written for a service, and where specifications and packages
+  other than the tool are published. New packages join the release declaration as every internal
+  package does, and nothing is published.
 
 ## What round 1 left
 
@@ -58,10 +71,10 @@ Of what sections 1 to 4 record as done:
   bindings.
 - **Kept**: the pinned generator, its installer and the shared download code
   (`scripts/openapi-generator-pins.toml`, `scripts/install_openapi_generator.py`,
-  `scripts/pinned_artifacts.py`), and the refusal tests, which move onto the generated
-  client (task 10.3).
+  `scripts/pinned_artifacts.py`), which section 10b deletes once the build tool has them; and
+  the refusal tests, which move onto the generated client (task 10.3).
 - **Kept until the last service has switched**: the route reader, extended into the
-  comparison of D14 (tasks 8.3 and 10i.4).
+  comparison of D14 (tasks 8.3 and 10l.4).
 
 No test has held a successful answer of the registry to a schema since the baseline went.
 The answer check does from section 9 on (D16).
@@ -685,7 +698,7 @@ Handoff:
   reuses. Its specification declares every access, a resource from the path, the query and
   the body, both retry rules, two conditions, a nullable field, and a key that may be off.
 - Reproducing the root-path defect in today's table form was left to the design's record: a
-  test of it would hold a form that goes in section 10i.
+  test of it would hold a form that goes in section 10l.
 
 After the round's review:
 
@@ -935,7 +948,7 @@ Files:
   cannot verify, the status and whether the answer was unauthenticated or its proof failed,
   with no body, header value or credential. Carry over the cases
   `core/buyer/tests/unit/test_identity_http.py` holds for `core_buyer`'s transport, whose own
-  copies go with it in 10i. Verify: unit tests, the 502 page and the signed 409 of the
+  copies go with it in 10l. Verify: unit tests, the 502 page and the signed 409 of the
   requirement among them.
   Done: `RefusalError`, raised for every answer that is not a verified success, an unsigned
   operation's refusal among them, whose body is not verified. An answer lacking part of its
@@ -1171,7 +1184,7 @@ Handoff:
 - It compares no `security`: no route's declaration names a key. A service's tests hold it.
 - Its reader calls private members of `kit/authenticated-requests`: the three functions the
   admission core itself binds a request with, and the one that says a route is open. It goes
-  at task 10i.4.
+  at task 10l.4.
 - `compare-api-specifications` finds the earlier specification by its path, so one whose
   package moves is new to it, and it says that none is there.
 - A compatible difference needs no new version, since the requirement asks none.
@@ -1564,11 +1577,208 @@ Checks of the fixes made after the round's review, of every section:
   generated folder more finely than by directory.
 - No end-to-end scenario ran on these fixes. The next validation owes them.
 
-## 10a. The API-credit service, its client, and its mode without an identity
+## 10a. The build tool, on its own
+
+Delivers `tools/openapi-build`, a standalone component that builds from any repository's
+specifications: D25, D29, D30, D31 and D32. Implements, in `openapi-build`, "The build tool
+stands alone", "A settings file supplies the services", "A specification no client can be made
+from is refused", "A repository's own rules are a module it names", "Generated folders are made
+current by digest", "An incompatible difference without its version is refused", "A
+specification's TypeScript client compiles", "The programs the tool runs are pinned with it" and
+"The tool's commands report in one form".
+
+The code comes from `scripts/`, whose copies stay in use until section 10b deletes them. The
+classes and clients it writes do not change here (D28).
+
+Files:
+
+- `tools/openapi-build/`, new, laid out as `tools/build-inventory/` is: `LICENSE`, `README.md`,
+  `Makefile`, `pyproject.toml`, `uv.lock`, `src/openapi_build/` and `tests/`;
+- the root `Makefile`, for `test-openapi-build`; and `.github/workflows/tests.yml`.
+
+- [ ] 10a.1 Make the project and its settings reader (D25, D29, D31).
+  - The distribution is `arkhai-openapi-build` 0.1.0, its import `openapi_build`, and it
+    requires Python 3.11. Its one dependency is `openapi-spec-validator`, which `check` alone
+    loads.
+  - The reader takes `openapi-build.toml` from the working directory, or the file `--settings`
+    names, with the standard library alone. It is importable by itself, since this repository's
+    checks read the settings through it.
+  - It refuses an unknown key or output, naming it and its service, and derives a generated
+    package's import path from the folders above it that hold an `__init__.py`.
+
+  Verify: unit tests of a file with every key, one service with no output, `ruby-client`, an
+  unknown key, a missing specification, and `tests/shelf_client/generated`.
+- [ ] 10a.2 Move `generate` and `install` (D13, D25, D30, D31).
+  - The pins, the generators' settings and the class generator's locked project are package
+    data. The class generator runs from its lock, through `uv`.
+  - Downloads and generated folders are kept in `~/.cache/openapi-build`, by digest.
+  - The stamp's inputs include the tool's own generating files. A folder is replaced whole, two
+    runs at once wait for each other, and `--within` limits a run to one path.
+
+  Verify, over a sample service that names nothing of the marketplace. Unit: every case of
+  "Generated folders are made current by digest", a download that does not match its pin, a
+  platform with no pin, and generation where the rules module is missing. External-process, with
+  the real generators: a class and a client generated and used, and every method of the
+  client's two forms compared by its whole signature (D21).
+- [ ] 10a.3 Move the general checks into `check`, and load the rules module (D25, D29). `check`
+  judges what the left column of D25's second table gives it. The module is imported by name
+  from the running environment; one that is missing, or lacks `problems` or `differences`, is
+  refused by name. Verify: unit tests of every scenario of "A specification no client can be made
+  from is refused" and "A repository's own rules are a module it names", and of a name that is a
+  Python keyword.
+- [ ] 10a.4 Move the comparison into `compare` (D16, D25). It judges paths, methods, keys,
+  parameters and bodies, and adds what the rules module gives. It looks for the branch locally
+  and on every remote, takes the newest common commit, and finds releases by the settings'
+  pattern. Verify: unit tests of each kind of difference; and external-process tests in
+  temporary Git repositories of the scenarios of "An incompatible difference without its version
+  is refused", with a branch it cannot find.
+- [ ] 10a.5 Move the TypeScript compile into `compile-typescript` (D25, D30). A test client is
+  not compiled, and nothing is left in the tree. Verify, external-process: the sample service
+  compiles, and a specification whose client does not is refused by name.
+- [ ] 10a.6 Hold the boundary (D31). A structure test, over the source and the built wheel, holds
+  that no internal package is imported or declared, that nothing names a market concept, and that
+  the modules `generate` and `install` load import the standard library alone. Verify,
+  external-process, with the built wheel installed beside a sample rules package from a folder not
+  named `.dist`, in a temporary Git repository with no path to this checkout:
+  - all five commands run and `check` and `compare` report the rules module's sentences;
+  - a success prints one `OK:` line on standard output, and a refusal prints none, writes to
+    standard error and exits non-zero.
+- [ ] 10a.7 Write the tool's `README.md` (D25, D29 to D31): the settings reference, the five
+  commands, what the machine supplies, the snake case rule, and how another repository installs
+  the wheel by version and SHA-256 beside its own rules. Verify: a test loads each settings
+  example the README gives.
+- [ ] 10a.8 Add `make test-openapi-build` to `make test`, its `.PHONY` group and the Tests
+  workflow's matrix (D32). No root target builds the wheel. In that job
+  `API_GENERATORS_REQUIRED` is set, so a generator that is absent fails and does not skip.
+  Verify: `test_tests_workflow.py` passes.
+- [ ] 10a.9 Verification. Unit and external-process integration, of tooling:
+  - `make test-openapi-build` passes with no test skipped;
+  - `make test-release-tooling` and `make check-packaging` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: none, and none is owed, since nothing deployed uses the tool.
+  Owed by validation (ci tests.yml): job `test · test-openapi-build` — the tool's tests pass on a clean runner, its generators installed from their pins and none skipped.
+
+## 10b. This repository builds through the tool
+
+Delivers the Make targets, the checks and CI running the tool, and `scripts/` without what moved
+into it: D20, D25, D26, D28's first step, D31 and D32. Implements, in `service-api-contracts`, "No
+service image holds a code generator", the refusals of the build in "Each service has one complete
+API specification" and "A specification declares how each operation is admitted", and "A
+specification's version says when it breaks" for the extensions.
+
+Files:
+
+- `openapi-build.toml`, new, at the repository's root;
+- `kit/authenticated-requests/src/market_authenticated_requests/`, its new module
+  `specification_rules.py`, with its tests;
+- the root `Makefile`, `.gitignore`, `.github/actions/api-code-cache/action.yml` and
+  `.github/workflows/tests.yml`;
+- in `scripts/`, what reads the list of services: `uv_project.py`, `architecture.py`,
+  `api_specifications.py`, `check_comment_hygiene.py`, `check_time_reads.py`,
+  `check_environment_reads.py`, `check_project_layout.py` and `compare_service_routes.py`; and
+  `install_gitleaks.py`, with the tests of each;
+- deleted from `scripts/`: `generate_api_code.py`, `install_openapi_generator.py`,
+  `compare_api_specifications.py`, `check_typescript_clients.py`, `check_api_specifications.py`,
+  `pinned_artifacts.py`, the class generator's project, the three pin files of what moved, and
+  their tests.
+
+- [ ] 10b.1 Record the SHA-256 of every file in the registry's classes, its client and the shelf
+  test client, as they are before this section (D28). Verify: this task's note holds one digest
+  for each folder, and how it was computed.
+- [ ] 10b.2 Write the rules module in `kit/authenticated-requests` (D20, D25). `problems` gives
+  what the services' own reader refuses, and `servers` stated on the document, a path or an
+  operation. `differences` gives each change of profile, access, signed name, roles, resource,
+  retry and condition. The kit imports nothing of the tool, and keeps the one version bump it has.
+  Verify: `make -C kit test-authenticated-requests` passes, with a unit test for each field of the
+  extensions and one that the same admission written otherwise is no difference.
+- [ ] 10b.3 Write `openapi-build.toml` and run the tool from the Make targets, which keep their
+  names (D25, D31, D32).
+  - `generate-api-code`, `install-openapi-generator` and `check-typescript-clients` run it from
+    source under plain `python3`.
+  - `check-api-specifications` and `compare-api-specifications` run it in its own locked
+    environment, with the rules module's wheels added from `.dist`, which both build first.
+  - `uv_project.py` still makes a project's folders current before it syncs one, and still runs in
+    an image build, where only that script is copied.
+
+  Verify: 10b.1's digests are unchanged, stamps aside; a second `make dist` starts no generator;
+  and `test_generated_code_precedes_wheels.py` passes.
+- [ ] 10b.4 Read the services from the settings, through the tool's reader, in every script that
+  skips generated folders or lists the services (D25, D32). Two checks stay here and run with
+  `make check-api-specifications`: that no `openapi.json` in the tree is missing from the settings,
+  and that a mapped class exists. Verify: their tests, each refusing a tree that breaks it.
+- [ ] 10b.5 Delete from `scripts/` what moved (D32). `install_gitleaks.py` takes the verified
+  download from the tool's source. The CI cache action keeps `~/.cache/openapi-build`, and
+  `API_GENERATORS_REQUIRED` leaves the job `test-deployment-packaging` once no test there runs a
+  generator. Correct any citation of a deleted file in this change's documents, changing nothing
+  said to have been done. Verify: a search of the tree finds no use of a deleted file, and
+  `make install-gitleaks` installs into an empty folder.
+- [ ] 10b.6 Refuse a project that depends on the tool (D26): `check_project_layout.py` fails for
+  any project but the tool that declares `arkhai-openapi-build` in any group, or whose modules or
+  tests import `openapi_build`, naming the project. `test_images_hold_no_generator.py` names the
+  tool too. Verify: unit tests of each, over a tree that breaks it.
+- [ ] 10b.7 Verification. Unit and external-process integration, of tooling and of one kit:
+  - `make test-openapi-build`, `make -C kit test-authenticated-requests` and
+    `make test-release-tooling` pass;
+  - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
+    `make check-typescript-clients` pass, and an altered copy of the registry's specification is
+    refused for `servers` and for a role added under a patch version;
+  - `make check-packaging` passes;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  End-to-end: none, and none is owed, since the generated code is byte for byte what it was.
+  Owed by validation (ci tests.yml): job `check · api specifications` — the registry's specification is checked, compared with `dev` and compiled through the tool.
+  Owed by validation (ci tests.yml): job `test · test-deployment-packaging` — the scripts' tests pass on a clean runner without the code that moved.
+
+## 10c. Generated classes keep closed and null rules, and the registry takes them
+
+Delivers generated classes that refuse what their schemas refuse, and the registry on pydantic
+2.14 without eight of its hand-written classes: D8, D27 and D28's second step. Implements, in
+`openapi-build`, "A generated class keeps its schema's closed and null rules", and, in
+`service-api-contracts`, "A service's classes agree with its specification" for this service.
+
+Files:
+
+- `tools/openapi-build/src/openapi_build/` and its tests;
+- `core/registry/`: its `pyproject.toml`; in `core/registry/src/core_registry/`, its
+  `api-classes.toml` and `api/`; and its tests;
+- the locks holding `arkhai-core-registry`: the registry's and `core/buyer`'s.
+
+- [ ] 10c.1 Change what the tool gives the class generator (D27): each open schema is marked open
+  in the tool's own copy of the specification, in place of `--extra-fields allow`, and the
+  generator runs with `--use-missing-sentinel`. Review `--strict-nullable`, which the sentinel may
+  make needless. Verify, over the sample service: the four scenarios of "A generated class keeps
+  its schema's closed and null rules", and that the client generated for it is unchanged.
+- [ ] 10c.2 Move the registry to pydantic 2.14 and read its handlers for `MISSING` (D27): the
+  close of an RFQ, the dry run of a publish, a listing's update and the issuance of a key each
+  read a member a caller may leave out. Relock with `make lock`. A buyer's requirements do not
+  change. Verify, by application integration, one test for each that leaves the member out, and:
+  - an update with a new `oracle_address` and no `status` changes the address alone;
+  - an update with `"status": null` is refused 422 naming `status`, the listing unchanged;
+  - a field a closed schema does not name is refused, naming it.
+- [ ] 10c.3 Delete the eight classes D27 lists, from the code, the mapping and the agreement
+  test. Before deleting each, run the agreement helper over the generated class and record the
+  result here (D8). `Principal`, `ApiKeyIssuanceRequest`, `RfqResponseSubmission` and
+  `RfqSelection` stay mapped, each still held to its schema. Verify: `make test-registry` passes.
+- [ ] 10c.4 Verification. Unit, library integration and application integration:
+  - `make test-openapi-build`, `make test-registry`, `make test-registry-postgres` with none
+    skipped, `make test-registry-client` and `make test-core` pass;
+  - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
+    `make check-packaging` pass;
+  - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  The note names what a caller of the registry can see change, or says that nothing can.
+
+  End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq`, `e2e_account_login`, `e2e_buy`,
+  `e2e_bare_metal_publication` and `e2e_credits_deal`, which publish to, search and close at the
+  registry.
+  Owed by validation (ci tests.yml): job `test · test-registry-postgres` — the registry passes on PostgreSQL with the sentinel's classes, none skipped.
+
+## 10d. The API-credit service, its client, and its mode without an identity
 
 Delivers the API-credit service's 32 operations served from its specification, its generated
 client, the middlewares' clients held to the specification, and the shared-key mode kept
-beside it: D8 to D12, D14, D16, D22 and D23. Implements, in `api-credits`, "The credits
+beside it: D8 to D12, D14, D16, D22, D23 and D27. Implements, in `api-credits`, "The credits
 service without an identity admits by its shared key", "The credits service's site authority
 admits the administrator on every route" and "Credits service time is configured and set by
 its administrator"; and, for this host, the three requirements of `site-capacity`.
@@ -1579,25 +1789,27 @@ Files:
   `domains/apicredits/service/src/apicredits_service/`, with its `main.py`, `admission.py`,
   `controllers/` and `middleware/`;
 - `kit/site/src/market_site/`, whose handlers both of its hosts name;
-- `domains/apicredits/service-client/`, with `domains/apicredits/Makefile`;
+- `domains/apicredits/service-client/`, with `domains/apicredits/Makefile`; and
+  `openapi-build.toml`;
 - `domains/apicredits/middleware/`, its three ports' tests.
 
-- [ ] 10a.1 Write the specification, version `0.1.0`, with the condition `injected-time` and
+- [ ] 10d.1 Write the specification, version `0.1.0`, with the condition `injected-time` and
   the site authority's and the pools' schemas mapped to `kit/site`'s and the pool contracts'
   classes (D10, D11, D17, D22). Its introduction states the shared-key mode in prose, as D23
   lists. Verify: `make check-api-specifications` passes.
-- [ ] 10a.2 Compare before any route changes, as 9.2 does, with `SERVICE=api-credits-service`,
+- [ ] 10d.2 Compare before any route changes, as 9.2 does, with `SERVICE=api-credits-service`,
   and run the service's suite with the answer check (D14). Verify: the comparison reports no
   difference. Record it.
-- [ ] 10a.3 Offer `kit/site`'s handlers by operation (D9, D10), its hand-written classes kept
-  and its present router left for the provisioning service until 10c. Verify: `make -C kit
+- [ ] 10d.3 Offer `kit/site`'s handlers by operation (D9, D10), its hand-written classes kept
+  and its present router left for the provisioning service until 10f. Verify: `make -C kit
   test-site` passes.
-- [ ] 10a.4 Switch every route in one commit (D9, D14), with the mapping's agreement check.
+- [ ] 10d.4 Switch every route in one commit (D9, D14), with the mapping's agreement check.
+  Require pydantic 2.14, and read the handlers for members a caller may leave out (D27).
   Delete the service's route contracts and per-route code. A test holds that every signed
   operation admits `admin`, and that status and time admit it alone. Verify: application
   integration tests of an unknown path, a known path under another method and an omitted body
-  resource, answered 404, 405 and 400.
-- [ ] 10a.5 Keep the mode without an identity (D23): the same routes and conditions, no
+  resource, answered 404, 405 and 400; and one leaving out each optional member a handler reads.
+- [ ] 10d.5 Keep the mode without an identity (D23): the same routes and conditions, no
   admission core, today's key check, and the log line at startup. Verify, by application
   integration over a service composed with no identity:
   - the Python middleware's client in its shared-key form verifies and consumes a key, each
@@ -1606,16 +1818,16 @@ Files:
     `/health` is answered;
   - with no key configured the gate is open;
   - a service with an identity refuses the shared key, running no handler.
-- [ ] 10a.6 Hold the three middlewares' clients to the specification, their paths, their
+- [ ] 10d.6 Hold the three middlewares' clients to the specification, their paths, their
   bodies and the answers they read (D12). The TypeScript and Rust ones send no signature, so
   theirs is not checked. Verify: `make -C domains/apicredits test-middleware` passes, and a
   copy of the specification with a changed path fails each port.
-- [ ] 10a.7 Generate `domains/apicredits/service-client`, both forms, and call the service
+- [ ] 10d.7 Generate `domains/apicredits/service-client`, both forms, and call the service
   through it in its own suites, the exact-retry and time tests among them (D12, D16). Delete
   `domains/apicredits/service/tests/integration/test_credits_route_parity.py` and the
   route-contract coverage test, which generation makes empty. Verify: `make -C
   domains/apicredits test-service` passes.
-- [ ] 10a.8 Verification. Unit, library integration and application integration:
+- [ ] 10d.8 Verification. Unit, library integration and application integration:
   - `make -C kit test-site`, `make domains-test-apicredits` and `make check-packaging` pass;
   - `make check-typescript-clients` passes;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -1624,11 +1836,11 @@ Files:
   gates on the service.
   Owed by validation (ci tests.yml): job `test · domains-test-apicredits` — the TypeScript and Rust middlewares' tests against the specification run and pass on the workflow's toolchains.
 
-## 10b. The API-credit storefront, its client, and the credits buyer
+## 10e. The API-credit storefront, its client, and the credits buyer
 
 Delivers the API-credit storefront's 27 operations served from its specification, its
 client, the storefront signing every call to its credits service, and the credits buyer
-reaching its storefront only through that client: D8 to D12, D14, D15, D19 and D22.
+reaching its storefront only through that client: D8 to D12, D14, D15, D19, D22 and D27.
 Implements, in `api-credits`, "The API-credit storefront signs every request to its credits
 service"; and, for this buyer, "A production buyer reaches a storefront only through its
 client" and "The typed client settles Agreement deals apart from EVM deals".
@@ -1638,52 +1850,54 @@ Files:
 - `domains/apicredits/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
   `domains/apicredits/storefront/src/apicredits_storefront/`, with its controllers,
   `services/`, `settings.toml`, `retired_settings.py` and `utils/config.py`;
-- `domains/apicredits/storefront-client/`;
+- `domains/apicredits/storefront-client/`, and `openapi-build.toml`;
 - `domains/apicredits/src/arkhai_apicredits/settlement/credits_client.py`;
 - `core/buyer/src/core_buyer/` and `domains/apicredits/buyer/`;
 - `kit/capacity-publication/` and `kit/storefront/`;
 - `docs/cookbooks/vllm-apicredits-seller.md`.
 
-- [ ] 10b.1 Write the storefront's specification, compare it before any route changes and run
+- [ ] 10e.1 Write the storefront's specification, compare it before any route changes and run
   its suite with the answer check, as 9.1 and 9.2 do (D10, D11, D14). `chain_name` stays,
   stated here (D15). Verify: `make compare-service-routes SERVICE=api-credits-storefront`
   reports no difference. Record it.
-- [ ] 10b.2 Switch every route in one commit (D9, D14, D22). The route kits this storefront
+- [ ] 10e.2 Switch every route in one commit (D9, D14, D22). Require pydantic 2.14, and read the
+  handlers for members a caller may leave out (D27). The route kits this storefront
   shares, in `kit/storefront`, gain handlers by operation, and keep their routers for the two
   compute storefronts. Verify: application integration tests of an operator's write admitted
-  and refused, a condition unstated refusing startup, and a request under a root path.
-- [ ] 10b.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
+  and refused, a condition unstated refusing startup, a request under a root path, and one
+  leaving out each optional member a handler reads.
+- [ ] 10e.3 Generate `domains/apicredits/storefront-client` with `settle_agreement` and
   `settle_evm` over the one settle operation (D12). Move the operator commands and the
   storefront's own suites onto it. The helpers of `core/storefront-client` that call no
   route and that these callers use move to the packages owning their subjects. Verify: a unit
   test holds that an Agreement settle carries the negotiation ID and the principal and no EVM
   field.
-- [ ] 10b.4 Call the credits service through its client (D12). `credits_client.py` keeps its
+- [ ] 10e.4 Call the credits service through its client (D12). `credits_client.py` keeps its
   models and digests and loses its route calls. `credits.admin_key` and
   `credits.admin_key_file` join the retired settings, ignored where stated. The storefront
   refuses to start without `credits.expected_authorities`, naming it. Verify: application
   integration tests of that refusal, of an unsigned answer to an issuance refused as
   unauthenticated, and of an issuance repeated exactly.
-- [ ] 10b.5 State the capacity calls `kit/capacity-publication` makes as a Protocol (D19), and
+- [ ] 10e.5 State the capacity calls `kit/capacity-publication` makes as a Protocol (D19), and
   supply them here from the credits service's client. The compute storefronts supply theirs
-  from the present site client until 10d. Verify: `make -C kit test-capacity-publication`
+  from the present site client until 10g. Verify: `make -C kit test-capacity-publication`
   passes, and a unit test in this storefront holds that its client answers every call the
   Protocol states, with the parameters it states.
-- [ ] 10b.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
+- [ ] 10e.6 State `StorefrontCalls` in `core_buyer` and give the shared loop its four calls
   (D19). The credits buyer supplies them from its storefront's client, with a function
   returning its seller's principals, a caller's request ID and origin for each repeat, and a
   capture that keeps today's evidence. The compute buyers supply them over the present
-  transport until 10f and 10h. An opening carries `settlement_selection` beside the proposal,
+  transport until 10i and 10k. An opening carries `settlement_selection` beside the proposal,
   and a policy's rejection sends `exit` with its reason (D15). Verify: unit tests of the loop
   over a stand-in, a unit test that the credits buyer's calls fit `StorefrontCalls`, and tests
   of that buyer against its in-process storefront:
   - a selection with no amount;
   - a rejected counter ending the negotiation;
   - a settle repeated under the first request's ID and origin, resolved as an exact retry.
-- [ ] 10b.7 Rewrite the vLLM seller cookbook for a credits service with an identity, naming
+- [ ] 10e.7 Rewrite the vLLM seller cookbook for a credits service with an identity, naming
   the capacity site its storefront requires and no shared key (D23). Verify: a test loads
   the cookbook's storefront configuration and the storefront starts with it.
-- [ ] 10b.8 Move the credits lane's helpers onto both clients with the answer check beneath
+- [ ] 10e.8 Move the credits lane's helpers onto both clients with the answer check beneath
   (D16), and verify. Unit, library integration and application integration:
   - `make domains-test-apicredits`, `make test-core`, `make test-kits`,
     `make test-e2e-unit` and `make check-packaging` pass;
@@ -1693,10 +1907,10 @@ Files:
   End-to-end: `e2e_credits_deal` and `e2e_credits_payment_deal`; `e2e_buy` and
   `e2e_bare_metal_payment_deal` for the shared loop over the compute buyers' present calls.
 
-## 10c. The provisioning service
+## 10f. The provisioning service
 
 Delivers the provisioning service's 110 operations served from one specification, whoever
-contributes their handlers, with its paths in one form: D8 to D11, D14, D16 and D22.
+contributes their handlers, with its paths in one form: D8 to D11, D14, D16, D22 and D27.
 Implements, in `physical-provisioning`, "Every provisioning route admits the administrator",
 "Host import belongs to the execution implementation that reads its format", "The
 provisioning service answers an unroutable request by what failed to match" and "Domain
@@ -1708,40 +1922,43 @@ Files:
 - `provisioning/compute/service/`: `openapi.json`, `api-classes.toml` and `generated/` in
   `provisioning/compute/service/src/compute_provisioning_service/`, with its `main.py`,
   `route_table.py`, `admission.py`, `controllers/` and `middleware/`;
+- `openapi-build.toml`;
 - the contributions: `provisioning/compute/src/compute_provisioning/`,
   `provisioning/compute/ansible/`, `domains/vms/provisioning/adapter/`,
   `domains/bare_metal/provisioning/adapter/`, `kit/site/` and `kit/resource-pools/`;
-- every sender of a slash form: the clients and contracts of 10d's list,
+- every sender of a slash form: the clients and contracts of 10g's list,
   `e2e-tests/tests/smoke/test_provisioning_smoke.py`,
   `tools/issue-discovery/config/phases/local.yaml` and
   `docs/development/VALIDATION_RUNBOOK.md`.
 
-- [ ] 10c.1 Write the specification (D10, D11, D17, D22), with the conditions `injected-time`
+- [ ] 10f.1 Write the specification (D10, D11, D17, D22), with the conditions `injected-time`
   and one for the mock profile over its 13 operations under `/test`, the 9 slash operations
   declared without their slash, and the family's, the pools' and the site's schemas mapped to
   their contracts' classes. Verify: `make check-api-specifications` passes.
-- [ ] 10c.2 Compare it before any route changes, in the default configuration, under injected
+- [ ] 10f.2 Compare it before any route changes, in the default configuration, under injected
   time and with the mock profile, and run the service's suites with the answer check (D14).
   The nine paths are the only difference allowed. Verify: the comparison names those and no
   other. Record it.
-- [ ] 10c.3 Give each contribution's handlers by operation, from factories taking accessors
+- [ ] 10f.3 Give each contribution's handlers by operation, from factories taking accessors
   for collaborators not yet composed (D9). Host import stays the Ansible implementation's.
   Two contributions naming one operation refuse composition. Verify: unit tests in each
   contributing package, and a handler whose collaborator is not composed answering 503.
-- [ ] 10c.4 Switch every route in one commit (D9, D14), and with it every old client, script
+- [ ] 10f.4 Switch every route in one commit (D9, D14), and with it every old client, script
   and document that sends a slash form. Delete the composed route table, its overlap check
   and the routers. The service refuses to start over a signed operation that omits `admin`.
+  Require pydantic 2.14, and read the handlers for members a caller may leave out (D27).
   Tests state the mock condition in place of mounting its router. Verify, by application
   integration:
   - `/api/v1/pools/` answered as a path no operation serves, and `/api/v1/pools` answered;
   - 404, 405 with `Allow`, and 400 naming the field;
   - each condition true and false, and one unstated refusing startup;
+  - a request leaving out each optional member a handler reads;
   - each present client's suite passing against the converted service.
-- [ ] 10c.5 Delete `kit/site`'s router and the parity and declaration tests bound to it, now
+- [ ] 10f.5 Delete `kit/site`'s router and the parity and declaration tests bound to it, now
   that both its hosts name handlers (D9, D15). Its tests that need an application build one
   from a small specification of their own. Verify: `make -C kit test-site` passes, with every
   ledger, replay and time case kept.
-- [ ] 10c.6 Verification. Unit, library integration and application integration:
+- [ ] 10f.6 Verification. Unit, library integration and application integration:
   - `make test-provisioning`, `make test-compute-provisioning`,
     `make test-compute-provisioning-ansible`, `make test-compute-provisioning-client`,
     `make test-compute-provisioning-contracts`, `make domains-test-provisioning-adapter`,
@@ -1754,7 +1971,7 @@ Files:
   `e2e_deal`, `e2e_pool_declared_modes`, `e2e_compute_dynamic_listings` and
   `e2e_vm_payment_deal`; `e2e_bare_metal_mock_deal` and `e2e_bare_metal_payment_deal`.
 
-## 10d. The provisioning client and the storefront code that calls it
+## 10g. The provisioning client and the storefront code that calls it
 
 Delivers one generated client over all the provisioning service's operations, and every
 caller of the four clients it replaces: D12, D14, D16 and D19. Implements "Compute-owned
@@ -1763,45 +1980,45 @@ caller contract", "The pool wire contract and client are thin distributions" and
 
 Files:
 
-- `provisioning/compute/client/` and `provisioning/compute/contracts/`;
+- `provisioning/compute/client/`, `provisioning/compute/contracts/` and `openapi-build.toml`;
 - `kit/capacity-publication/`, `kit/pool-overrides/`, `kit/resource-pools-contracts/` and
   `domains/compute/delivery/`;
 - the two compute storefronts' site, capacity and provisioning calls;
 - `domains/vms/provisioning/adapter/`, which reads the VM operator models; and `e2e-tests/`.
 
-- [ ] 10d.1 Generate the client into `provisioning/compute/client`, both forms, offering the
+- [ ] 10g.1 Generate the client into `provisioning/compute/client`, both forms, offering the
   family's, the pools', the site's, the VM operator's and the mock rules' operations (D12).
   The VM operator's request models move to the package that owns VM actions. Verify: a test
   that its environment holds no service, persistence or web-framework package, and unit
   tests of what is hand-written.
-- [ ] 10d.2 Move its callers (D12, D19). Both compute storefronts supply
+- [ ] 10g.2 Move its callers (D12, D19). Both compute storefronts supply
   `kit/capacity-publication`'s calls from it. `kit/pool-overrides` and
   `domains/compute/delivery` take the shared refusal error, and reach a client only through
   the objects they are given. Verify: `make -C kit test-capacity-publication`, `make -C kit
   test-pool-overrides` and `make domains-test-compute-delivery` pass, a refused and an
   unauthenticated answer each told apart; and a unit test in each compute storefront holds
-  its client to the Protocol, as 10b.5's does.
-- [ ] 10d.3 Call the service through it in its own suites (D16), and delete the hand-written
+  its client to the Protocol, as 10e.5's does.
+- [ ] 10g.3 Call the service through it in its own suites (D16), and delete the hand-written
   client, `test_provisioning_client_endpoint_coverage.py`, the client contract test, and the
   route rows in the contracts packages that nothing reads any more. Verify: `make
   test-provisioning` passes.
-- [ ] 10d.4 Move the harness's provisioning calls onto it, with the answer check beneath
+- [ ] 10g.4 Move the harness's provisioning calls onto it, with the answer check beneath
   (D16). Verify: `make test-e2e-unit` passes.
-- [ ] 10d.5 Verification. Unit, library integration and application integration:
+- [ ] 10g.5 Verification. Unit, library integration and application integration:
   - `make test-compute-provisioning-client`, `make test-compute-provisioning-contracts`,
     `make test-provisioning`, `make test-kits`, `make test-domains`,
     `make test-e2e-unit` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
-  End-to-end: those of 10c, and `e2e_vm_payment_purchase`, `e2e_vm_rate_servicing`,
+  End-to-end: those of 10f, and `e2e_vm_payment_purchase`, `e2e_vm_rate_servicing`,
   `e2e_bare_metal_publication` and `e2e_bare_metal_rate_servicing`, whose storefronts reserve,
   deliver and release through this client.
 
-## 10e. The VM storefront and its client
+## 10h. The VM storefront and its client
 
 Delivers the VM storefront's operations, 57 with the pool-override read split, served from
 its specification, with its client and its operator's commands on it: D8 to D12, D14, D16,
-D22 and D24. Implements, for this storefront, "One pool override is read by an operation of
+D22, D24 and D27. Implements, for this storefront, "One pool override is read by an operation of
 its own", "Storefront clients verify signed authority responses" and "Compute operator
 preemption delegates through the typed lifecycle client".
 
@@ -1810,37 +2027,39 @@ Files:
 - `domains/vms/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
   `domains/vms/storefront/src/market_storefront/`, with its `server.py`, `container.py`,
   `admission.py`, `controllers/`, `cli_*.py` and `groups/`;
-- `domains/vms/storefront-client/`, with `domains/Makefile`;
+- `domains/vms/storefront-client/`, with `domains/Makefile`; and `openapi-build.toml`;
 - `kit/storefront/`, `kit/deal-servicing/`, `kit/contact-exchange/` and
   `kit/pool-overrides/`, whose route services gain handlers by operation;
 - `e2e-tests/`.
 
-- [ ] 10e.1 Write the specification, with `GET /api/v1/admin/pool-overrides/entry` in place of
+- [ ] 10h.1 Write the specification, with `GET /api/v1/admin/pool-overrides/entry` in place of
   the read told apart by its query, compare it before any route changes, and run the suites
   with the answer check, as 9.1 and 9.2 do (D10, D11, D14). That read is the only difference
   allowed. Verify: `make compare-service-routes SERVICE=vm-storefront` names it and no other.
   Record it.
-- [ ] 10e.2 Give the shared route kits' handlers by operation, their routers kept for the
-  bare-metal storefront until 10g (D9). Verify: `make -C kit test-storefront`, `make -C kit
+- [ ] 10h.2 Give the shared route kits' handlers by operation, their routers kept for the
+  bare-metal storefront until 10j (D9). Verify: `make -C kit test-storefront`, `make -C kit
   test-deal-servicing`, `make -C kit test-contact-exchange` and `make -C kit
   test-pool-overrides` pass.
-- [ ] 10e.3 Switch every route in one commit (D9, D14, D22, D24). Delete the per-route
-  admission and the tests holding routes to declarations. Verify, by application integration:
+- [ ] 10h.3 Switch every route in one commit (D9, D14, D22, D24). Delete the per-route
+  admission and the tests holding routes to declarations. Require pydantic 2.14, and read the
+  handlers for members a caller may leave out (D27). Verify, by application integration:
   - a publication, a pause and a pool-override write admitted for the administrator and
     refused to another role;
   - an override's entry read under its three identifiers, 404 for none, and the list given
     those identifiers not answered as an entry;
   - a pool named with a `/` and one with a space;
+  - a request leaving out each optional member a handler reads;
   - a signed request and `/openapi.json` under the root path `/storefront`.
-- [ ] 10e.4 Generate `domains/vms/storefront-client`, both forms, `settle_evm` and
+- [ ] 10h.4 Generate `domains/vms/storefront-client`, both forms, `settle_evm` and
   `settle_agreement` kept, with the lifecycle's commit, hint, end, read and notice (D12). Move
   this storefront's operator commands and its suites onto it, `deals preempt` keeping its
   operation key and `at`. Delete its client parity tests. Verify: a unit test that an answer
   from another authority, a changed body and another request's ID each fail, and the preempt
   command displaying the authority's status.
-- [ ] 10e.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
+- [ ] 10h.5 Move the VM lane's storefront calls onto it, with the answer check beneath (D16).
   Verify: `make test-e2e-unit` passes.
-- [ ] 10e.6 Verification. Unit, library integration and application integration:
+- [ ] 10h.6 Verification. Unit, library integration and application integration:
   - `make domains-test-storefront`, the new client's target in `domains/Makefile`,
     `make test-kits`, `make domains-test-bare-metal`, `make test-e2e-unit` and
     `make check-packaging` pass;
@@ -1851,7 +2070,7 @@ Files:
   `e2e_vm_payment_deal`, `e2e_vm_rate_servicing`, `e2e_vm_activation_lapse` and
   `e2e_vm_introduction`.
 
-## 10f. The VM buyer
+## 10i. The VM buyer
 
 Delivers the VM buyer reaching its storefront only through the generated client, and the
 shared introduction and lifecycle code stating the calls it makes: D15 and D19. Implements
@@ -1864,24 +2083,24 @@ Files:
 - `domains/vms/buyer/src/arkhai_vms_buyer/` and `domains/vms/buyer/tests/`;
 - `kit/contact-exchange/` and `kit/deal-lifecycle-buyer/`.
 
-- [ ] 10f.1 State the introduction calls of `kit/contact-exchange` and the lifecycle calls of
+- [ ] 10i.1 State the introduction calls of `kit/contact-exchange` and the lifecycle calls of
   `kit/deal-lifecycle-buyer` as Protocols (D19). The mechanism still validates a request by
   its operation's model before anything is signed. The VM buyer and the VM storefront's
   commands supply them from the generated client; the bare-metal ones supply them from the
-  present clients until 10g and 10h. Verify: unit tests in both kits, among them 17 contact
+  present clients until 10j and 10k. Verify: unit tests in both kits, among them 17 contact
   entries and a malformed obligation reference each refused with nothing sent, and deleted
   payloads reported with success; and a unit test in the VM buyer holding its client to each
-  Protocol it supplies, `StorefrontCalls` among them once 10f.2 is done.
-- [ ] 10f.2 Move opening, continuing, settling and settle status onto the client (D15, D19),
+  Protocol it supplies, `StorefrontCalls` among them once 10i.2 is done.
+- [ ] 10i.2 Move opening, continuing, settling and settle status onto the client (D15, D19),
   with the seller's principals from a function, a repeat's request ID and origin kept, and
   the evidence captured as today. Rewrite the tests bound to `core_buyer`'s transport.
   Verify, against the in-process storefront: an opening with a selection and no amount; a
   rejected counter sending `exit`; a settle whose answer was lost, resolved as an exact retry.
-- [ ] 10f.3 Move the end, watchdog and introduction commands onto it (D19), their options and
+- [ ] 10i.3 Move the end, watchdog and introduction commands onto it (D19), their options and
   results unchanged. Verify: a delivery-only end sends no payment stop; an unreachable
   storefront reports an accepted stop and an unacknowledged hint apart; a site's report is
   kept byte for byte; and a run log written before this change resumes.
-- [ ] 10f.4 Verification. Unit, library integration and application integration:
+- [ ] 10i.4 Verification. Unit, library integration and application integration:
   - `make domains-test-vms-buyer`, `make domains-test-storefront`, `make test-kits`,
     `make domains-test-bare-metal`, `make test-core` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -1890,10 +2109,10 @@ Files:
   `e2e_vm_recurring_purchase`, `e2e_vm_rate_watchdog`, `e2e_vm_rate_dispute`,
   `e2e_vm_dispute_ruled_end` and `e2e_vm_introduction`.
 
-## 10g. The bare-metal storefront and its client
+## 10j. The bare-metal storefront and its client
 
 Delivers the bare-metal storefront's operations, 52 with the pool-override read split, as
-10e does the VM's: D8 to D12, D14, D16, D22 and D24. Implements the same requirements for
+10h does the VM's: D8 to D12, D14, D16, D22, D24 and D27. Implements the same requirements for
 this storefront.
 
 Files:
@@ -1901,25 +2120,26 @@ Files:
 - `domains/bare_metal/storefront/`: `openapi.json`, `api-classes.toml` and `generated/` in
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/`, with its `api.py`,
   `server.py`, `admission.py` and command modules, and its `examples/`;
-- `domains/bare_metal/storefront-client/`, with `domains/Makefile`;
+- `domains/bare_metal/storefront-client/`, with `domains/Makefile`; and `openapi-build.toml`;
 - `kit/pool-overrides/`, `kit/contact-exchange/` and `kit/deal-servicing/examples/`;
 - `e2e-tests/`.
 
-- [ ] 10g.1 Write the specification from this storefront as it answers, whatever the VM's
+- [ ] 10j.1 Write the specification from this storefront as it answers, whatever the VM's
   says, compare it before any route changes, and run the suites with the answer check (D10,
   D14). The pool-override read is the only difference allowed. Verify: `make
   compare-service-routes SERVICE=bare-metal-storefront` names it and no other. Record it.
-- [ ] 10g.2 Switch every route in one commit (D9, D14, D22, D24), deleting the per-route
-  admission and its declaration tests. Verify: 10e.3's application integration cases, for
+- [ ] 10j.2 Switch every route in one commit (D9, D14, D22, D24), deleting the per-route
+  admission and its declaration tests. Require pydantic 2.14, and read the handlers for members a
+  caller may leave out (D27). Verify: 10h.3's application integration cases, for
   this storefront.
-- [ ] 10g.3 Generate `domains/bare_metal/storefront-client`, and move this storefront's
+- [ ] 10j.3 Generate `domains/bare_metal/storefront-client`, and move this storefront's
   operator commands, its suites, its examples and those of `kit/deal-servicing` onto it (D12,
   D16). Delete the hand-written pool-override client and the introduction clients of
   `kit/contact-exchange` that nothing calls any more. Verify: `deals preempt` and the
   introduction and pool-override commands pass their command tests, and the examples run.
-- [ ] 10g.4 Move the bare-metal lane's storefront calls onto it, with the answer check beneath
+- [ ] 10j.4 Move the bare-metal lane's storefront calls onto it, with the answer check beneath
   (D16). Verify: `make test-e2e-unit` passes.
-- [ ] 10g.5 Verification. Unit, library integration and application integration:
+- [ ] 10j.5 Verification. Unit, library integration and application integration:
   - `make domains-test-bare-metal`, `make domains-test-storefront`, `make test-kits`,
     `make test-e2e-unit` and `make check-packaging` pass;
   - `make check-typescript-clients` passes;
@@ -1929,11 +2149,11 @@ Files:
   `e2e_bare_metal_payment_deal`, `e2e_bare_metal_rate_servicing`,
   `e2e_bare_metal_introduction` and `e2e_bare_metal_unbacked_introduction`.
 
-## 10h. The bare-metal buyer, and provisioning's calls to storefronts
+## 10k. The bare-metal buyer, and provisioning's calls to storefronts
 
-Delivers the last two callers of the old storefront client: the bare-metal buyer, as 10f
+Delivers the last two callers of the old storefront client: the bare-metal buyer, as 10i
 does the VM's, and the provisioning service's four calls (D15, D19). Implements, for this
-buyer, the requirements of 10f, and "The provisioning service's storefront calls fit both
+buyer, the requirements of 10i, and "The provisioning service's storefront calls fit both
 compute storefronts".
 
 Files:
@@ -1944,20 +2164,20 @@ Files:
   `deal_event_sink.py`, `lease_end_reports.py` and `system_status.py`, with the service's
   `app_runtime.py`, `examples/` and tests.
 
-- [ ] 10h.1 Move the bare-metal buyer's openings, settles, ends, watchdog and introductions
+- [ ] 10k.1 Move the bare-metal buyer's openings, settles, ends, watchdog and introductions
   onto its storefront's client (D15, D19), and rewrite the tests bound to `core_buyer`'s
   transport. `market bare-metal teardown` stays the deprecated alias its requirement states.
-  Verify: 10f.2's and 10f.3's cases for this buyer, a unit test holding its client to each
+  Verify: 10i.2's and 10i.3's cases for this buyer, a unit test holding its client to each
   Protocol it supplies, and the alias printing its notice and the end's progress alone.
-- [ ] 10h.2 Make provisioning's four storefront calls through the VM storefront's client, with
+- [ ] 10k.2 Make provisioning's four storefront calls through the VM storefront's client, with
   no setting naming the storefront's kind (D19). Verify: a test holds each request, and the
   parts of each answer the service reads, to both compute storefronts' specifications, and
   fails naming the storefront and the operation over an altered copy of the bare-metal one.
-- [ ] 10h.3 Verify that delivery behaves as it did: the outbox's retries, a report repeated
+- [ ] 10k.3 Verify that delivery behaves as it did: the outbox's retries, a report repeated
   under its identity, and a storefront that is down (D19). Verify: the service's
   `test_capacity_released_callbacks.py`, `test_lease_end_reports.py` and
   `test_operator_events_api.py` pass over the new client.
-- [ ] 10h.4 Verification. Unit, library integration and application integration:
+- [ ] 10k.4 Verification. Unit, library integration and application integration:
   - `make domains-test-bare-metal`, `make test-provisioning`, `make test-core`,
     `make test-kits` and `make check-packaging` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -1967,7 +2187,7 @@ Files:
   `e2e_compute_dynamic_listings`, `e2e_vm_rate_servicing` and `e2e_bare_metal_rate_servicing`
   for provisioning's calls to each storefront.
 
-## 10i. What nothing uses any more
+## 10l. What nothing uses any more
 
 Delivers the retirements that end the second round: the old shared clients, `core_buyer`'s
 transport, the per-route admission form and the conversion's own tooling (D9, D12, D15, D18
@@ -1983,23 +2203,23 @@ Files:
 - `manifests/release-components.json`, the Makefiles, `docs/development/ARCHITECTURE.toml`,
   and the documents citing what goes.
 
-- [ ] 10i.1 Delete the five client packages (D12), once a search finds no importer: their
+- [ ] 10l.1 Delete the five client packages (D12), once a search finds no importer: their
   release entries, table rows, Make targets, locks' references and the storefront client's
   override row. Any helper still used is in the package owning its subject, and the shared
   test fixtures they shipped are with their producers. Correct each document that cites them.
   Verify: `make check-packaging` and `make test-release-tooling` pass.
-- [ ] 10i.2 Delete `core_buyer`'s transport, its request signing and answer verification, and
+- [ ] 10l.2 Delete `core_buyer`'s transport, its request signing and answer verification, and
   the tests of 7.3's cases that repeat `kit/signed-http`'s (D15, D20). Verify: `make
   test-core` passes, and a test in each buyer's package holds that no production module there
   or in `core_buyer` names a storefront route or signs a storefront request.
-- [ ] 10i.3 Delete the per-route admission form, the unmatched-request fallback, the startup
+- [ ] 10l.3 Delete the per-route admission form, the unmatched-request fallback, the startup
   inventory, the path-pattern route table, the routers the route kits still carry and
   `core/storefront`'s OpenAPI assembly (D9). Verify: `make -C kit test-authenticated-requests`
   passes, and every service starts.
-- [ ] 10i.4 Delete `compare_service_routes.py`, its target and its tests, since every service's
+- [ ] 10l.4 Delete `compare_service_routes.py`, its target and its tests, since every service's
   routes now come from its specification and the comparison would be circular (D14, D18).
   Verify: `make test-release-tooling` passes.
-- [ ] 10i.5 Verification. All levels below system:
+- [ ] 10l.5 Verification. All levels below system:
   - `make test` and `make check-packaging` pass;
   - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
     `make check-typescript-clients` pass over six specifications;
@@ -2019,14 +2239,14 @@ returns the change to implementation.
 - [ ] 11.1 **Comment hygiene — confirm.** Run `make check-comment-hygiene`,
   `change-workflow check change-names establish-shared-sdk-contract` and
   `change-workflow check task-references establish-shared-sdk-contract`. Read what sections
-  5 to 10i added for wording that narrates the conversion or names a review, a decision or a
-  task: the scripts, both kits, the handlers, the client packages, the tests, and the
+  5 to 10l added for wording that narrates the conversion or names a review, a decision or a
+  task: the build tool, the scripts, both kits, the handlers, the client packages, the tests, and the
   descriptions inside the six specifications. Anything to rewrite returns the change to
   implementation.
-- [ ] 11.2 **Import placement — confirm.** Check the imports the change added: the scripts,
+- [ ] 11.2 **Import placement — confirm.** Check the imports the change added: the build tool, the scripts,
   the kits, each service's handler table and its contributions, and the hand-written parts of
   the clients. One that should move returns the change to implementation.
-- [ ] 11.3 **Documentation compliance.** Re-check D8 to D24 against the workflow's placement
+- [ ] 11.3 **Documentation compliance.** Re-check D8 to D32 against the workflow's placement
   rules and `openspec/README.md`, "Documentation placement". Confirm the documents 11.9
   writes describe the current state, with no wording relative to the change.
 - [ ] 11.4 **Narrative compression.** Shorten the completed tasks' notes, those of sections 1
@@ -2034,7 +2254,7 @@ returns the change to implementation.
   comparisons D14 asks for keep their results. Rationale moves into `design.md` first.
 - [ ] 11.5 **Roadmap currency.** The change sits under the change index's lesser goal
   "Package and release readiness" and serves no roadmap goal. Confirm that
-  `docs/development/ROADMAP.md` names no gap this change closes and that 10i corrected its
+  `docs/development/ROADMAP.md` names no gap this change closes and that 10l corrected its
   citations of the deleted clients, and record that disposition in the promotion record.
 - [ ] 11.6 **Campaign index currency.** Update the change's row in
   `openspec/changes/README.md`, and the rows that say what this change took or left:
@@ -2049,7 +2269,7 @@ returns the change to implementation.
   architecture row. `make check-agent-skills` is not owed, since the change touches no
   `.agents/`, `.claude/` or `.codex/` path.
 - [ ] 11.8 **End-to-end pipeline.** Record the pipeline run the latest passing validation
-  gathered, its result, and the scenarios sections 9 to 10i name, from that validation's
+  gathered, its result, and the scenarios sections 9 to 10l name, from that validation's
   record.
 - [ ] 11.9 **Promotion.** Write the permanent documents and complete the design promotion
   record. The archive writes every `spec.md`; the rest is written here:
@@ -2061,7 +2281,8 @@ returns the change to implementation.
     mapping and what it lists); "Clients and signing" (D12, D20); "The order in which a
     request is checked", "Versions and breaks" and "What identifies a publication" (D16,
     D17). Its row, "Service API contracts", in `openspec/specs/README.md`, "Capabilities",
-    after "Review artifacts".
+    after "Review artifacts". And the tool's row, "OpenAPI build (`openapi-build`)", beside "Build
+    inventory", with its specification and, like it, no companion.
   - **D8** to the archive's merge of "A service's classes agree with its specification", and
     the companion.
   - **D9** to the merge of "A service serves exactly the operations its specification
@@ -2086,14 +2307,16 @@ returns the change to implementation.
     `docs/guidance/engineering/packaging-hatchling.md`, "The wheel target names the one
     package"; `docs/guidance/repository/project-layout.md`, "Project layout", and
     `docs/guidance/repository/packaging-checks.md`, "Checks", which state the `artifacts`
-    entry; the documents section 6's handoff lists; and the merge of "Generated code is
+    entry; the documents section 6's handoff lists; the merge of `openapi-build`'s "Generated
+    folders are made current by digest"; and the merge of "Generated code is
     built, never committed, and reused by digest" and "No service image holds a code
     generator".
-  - **D14** and **D18** have no permanent destination.
+  - **D14**, **D18** and **D28** have no permanent destination.
   - **D15** to the merge of `buyer-orchestration`'s "A production buyer reaches a storefront
     only through its client", and `openspec/specs/buyer-orchestration/architecture.md`,
     "Identity-first execution". The rest is in the change index (11.6).
-  - **D16** to the merge of "A specification's version says when it breaks", "Answers are
+  - **D16** to the merge of `openapi-build`'s "An incompatible difference without its version is
+    refused", of "A specification's version says when it breaks", "Answers are
     held to the specification" and `registry-discovery`'s key-issuance requirement;
     `docs/guidance/repository/package-versions.md`, "Versioning policy";
     `docs/development/TESTING.md`, "2. Integration Tests"; the commands in
@@ -2110,7 +2333,8 @@ returns the change to implementation.
   - **D20** to the merge of "Generated clients sign and verify through one transport" and "A
     client reports a refusal in one form"; `docs/guidance/repository/package-layers.md`,
     "Kind", beside the allowlist section 7 changed; and `docs/development/ARCHITECTURE.md`,
-    "Kit areas", with its diagram, `docs/development/diagrams/kit-areas.drawio`.
+    "Kit areas", with its diagram, `docs/development/diagrams/kit-areas.drawio`. Its table goes to
+    the companion.
   - **D21** to `docs/guidance/engineering/implementation.md`, "Route contracts and their HTTP
     binding", with `docs/guidance/engineering/route-contract-pattern.drawio` redrawn and
     exported by `make diagrams`; the same new `generated-code.md`, with a `generated-code` row
@@ -2120,26 +2344,48 @@ returns the change to implementation.
     `docs/guidance/engineering/contract-fixtures.md`; and, beside the repository files named
     above, `docs/guidance/repository/test-placement.md`, "Contract fixtures", and
     `docs/guidance/repository/contract-conformance.md`, "Cross-language contract
-    conformance", for the signed resource's shared examples.
+    conformance", for the signed resource's shared examples; and
+    `docs/guidance/repository/python-version.md`, a new section "A build may assume Python".
   - **D22** to the merge of the two requirements D9 and D11 name, and the companion.
   - **D23** to the merges in `api-credits` and of the three exceptions in this capability;
     and `openspec/specs/api-credits/configuration.md`, "The shared admin key". The cookbook is
-    10b's.
+    10e's.
   - **D24** to the merge of "Each service has one complete API specification", and the
     companion.
+
+  - **D25** to the merge of `openapi-build`'s "A settings file supplies the services" and "A
+    repository's own rules are a module it names"; the tool's `README.md`, written in 10a and
+    confirmed here; `docs/development/ARCHITECTURE.md`, "Service API specifications", that the
+    build's half is a tool of its own; and the companion, "Versions and breaks", for what this
+    repository's rules module judges.
+  - **D26** to the same new `generated-code.md`, and the merge of "No service image holds a code
+    generator".
+  - **D27** to the merge of `openapi-build`'s "A generated class keeps its schema's closed and
+    null rules" and of "A service's classes agree with its specification"; and the companion,
+    "Classes", for how a handler reads an omitted member.
+  - **D29** and **D30** to the merge of `openapi-build`'s "The tool's commands report in one
+    form", "A specification no client can be made from is refused", "A specification's TypeScript
+    client compiles" and "The programs the tool runs are pinned with it"; and the tool's
+    `README.md`.
+  - **D31** to the merge of `openapi-build`'s "The build tool stands alone"; the tool's
+    `README.md`; `tools/README.md`, "Standalone infrastructure components", a new entry; and
+    `docs/guidance/repository/package-layers.md`, "Kind", its list of standalone components.
+  - **D32** to `docs/guidance/repository/package-layers.md`, "Layers", which names the one module
+    loaded by name; `docs/development/TESTING.md`, "2. Integration Tests", where the tool's tests
+    run; and `tools/README.md`, the same entry.
 
   Run `make check-spec-index CHANGE=establish-shared-sdk-contract`,
   `make check-capability-index` and `make check-diagrams`.
 - [ ] 11.10 **Guidance placement.** Read each guidance section the change added, moved or
-  rewrote against the layer test: D21's first three principles with a neutral example in the
-  engineering layer, the fourth in the repository's. Run `make check-guidance`.
+  rewrote against the layer test: D21's first four principles with a neutral example in the
+  engineering layer, the last two in the repository's. Run `make check-guidance`.
 - [ ] 11.11 **Documentation citations.** Run `make check-doc-citations
   CHANGE=establish-shared-sdk-contract` and `make check-citations
   CHANGE=establish-shared-sdk-contract`, and resolve every match, then `change-workflow
   openspec validate establish-shared-sdk-contract --strict`.
 - [ ] 11.12 **Archival.** Run `change-workflow openspec archive
-  establish-shared-sdk-contract -y`. It creates `service-api-contracts` and merges the other
-  nine deltas: `api-credits`, `buyer-orchestration`, `contact-exchange-settlement`,
+  establish-shared-sdk-contract -y`. It creates `service-api-contracts` and `openapi-build`
+  and merges the other nine deltas: `api-credits`, `buyer-orchestration`, `contact-exchange-settlement`,
   `deal-lifecycle`, `physical-provisioning`, `registry-discovery`,
   `resource-pool-management`, `site-capacity` and `storefront-publication`. Correct any link
   it reports. Then read each merged `spec.md` against the code shipped, and fix there any
