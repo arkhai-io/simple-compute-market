@@ -16,7 +16,8 @@ from market_deal_lifecycle.configuration import DisputeEntry
 from market_deal_lifecycle.terms import Adjudication, DisputeWindowBeforeDeadline, TermContext, encode_terms
 from market_settlement_runtime import MechanismReadiness
 from market_settlement_runtime.rate_publication import (
-    DEFAULT_PREMATURE_STOP_PENALTY_PERIODS, ClauseArtifacts, ClausePublication, PoolDeliveryDeadline,
+    DEFAULT_PREMATURE_STOP_PENALTY_PERIODS, ClauseArtifacts, ClausePublication, DisputeWindowUnstated,
+    PoolDeliveryDeadline,
     RatePresetPricing, RatePresetRefusal, RecurringPublicationPreset, derive_rate_preset,
     published_delivery_deadline,
 )
@@ -44,21 +45,26 @@ class FixtureHelper:
     """An injected encoder pricing 900-second periods at 625000 base units."""
 
     def __init__(self, *, supported=frozenset({"charged", "returned"}), setup=False, deadline=None,
-                 dispute_window=604800) -> None:
+                 dispute_window=604800, rule_system=None) -> None:
         self.requests = []
         self.supported = supported
         self.setup = setup
         # The delivery deadline the clause configures, as the mechanism reads it.
         self.deadline = deadline
+        # The resolved window, or None where neither the clause nor its entry states one.
         self.dispute_window = dispute_window
+        self.rule_system = rule_system
 
     def pricing(self, clause, authorities):
+        if self.dispute_window is None:
+            raise DisputeWindowUnstated("no dispute window: state it in the clause or the entry")
         return RatePresetPricing(
             quote=AgreedPrice(unit="per_period", period="PT15M", period_seconds=900,
                               amount=625000, asset=clause.asset),
             approval_window_seconds=300,
             adjudication=Adjudication(version=1, dispute=ENTRY.authority,
-                                      dispute_window_seconds=self.dispute_window, case_hold_max_seconds=None),
+                                      dispute_window_seconds=self.dispute_window, case_hold_max_seconds=None,
+                                      **({"rule_system": self.rule_system} if self.rule_system else {})),
             context=TermContext(
                 mechanism=clause.mechanism, has_adapter=True,
                 dispute_interfaces=frozenset({ENTRY.interface}), authority=ENTRY.requirements,
@@ -367,6 +373,29 @@ def test_a_once_option_whose_window_cannot_cover_its_deadline_is_refused_alone()
         "code": "dispute_window_before_delivery_deadline", "mechanism": MECHANISM,
         "detail": "the dispute window ends before the delivery deadline can be filed on",
     }]
+
+
+@pytest.mark.parametrize("path", ["once", "recurring"])
+def test_an_option_whose_window_is_stated_nowhere_is_refused_alone_with_its_reason(path):
+    registry = MagicMock()
+    registry.build_option.side_effect = DisputeWindowUnstated("no dispute window: state it in the clause or the entry")
+    if path == "once":
+        step, clause = _step(registry=registry), SimpleNamespace(mechanism=MECHANISM, asset="USD/6", recurring=None)
+    else:
+        step, clause = _step(helper=FixtureHelper(dispute_window=None)), _clause()
+    artifacts, diagnostics = _publish(step, clause)
+    assert artifacts == ClauseArtifacts()
+    assert diagnostics == [{
+        "code": "dispute_window_unstated", "mechanism": MECHANISM,
+        "detail": "no dispute window: state it in the clause or the entry",
+    }]
+
+
+def test_a_recurring_option_carries_the_rule_system_its_pricing_names():
+    named = _derive(FixtureHelper(rule_system="mechanical-only"))
+    unnamed = _derive(FixtureHelper())
+    assert named.lifecycle["adjudication"]["rule_system"] == "mechanical-only"
+    assert "rule_system" not in unnamed.lifecycle["adjudication"]
 
 
 def test_a_recurring_option_with_neither_deadline_publishes_with_its_diagnostic():

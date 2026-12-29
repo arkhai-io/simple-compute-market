@@ -3534,7 +3534,7 @@ publish.
 #### Scenario: A once option with no deadline and a window short of the authority's minimum
 
 - **WHEN** a candidate's once-only payments clause configures no deadline, the pool port returns none and the clause's dispute window is shorter than the authority's minimum
-- **THEN** the whole candidate is refused as `payload_unbuildable`, since the per-option refusal covers only a window short of a published deadline
+- **THEN** the whole candidate is refused as `payload_unbuildable`, since an option is refused alone only where its window is stated nowhere or falls short of its published deadline
 
 ### Requirement: Compute settlement clauses resolve from one shared source
 

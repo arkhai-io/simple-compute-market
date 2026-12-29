@@ -1,6 +1,6 @@
 [project]
 name = "arkhai-vms-storefront"
-version = "0.35.0"
+version = "0.36.0"
 license = "MIT"
 description = "Provider-side storefront server: hosts /orders, /negotiate, /settle, /alerts/resource endpoints. The provider-side counterpart to arkhai-vms-buyer."
 authors = [
@@ -11,9 +11,9 @@ dependencies = [
     "arkhai-compute>=0.5.0",
     "arkhai-compute-delivery>=0.3.0",
     "arkhai-injected-time>=0.1.0",
-    "arkhai-kit-arkhai-mediation>=0.4.0",
-    "arkhai-kit-deal-servicing>=0.6.0",
-    "arkhai-kit-deal-lifecycle>=0.6.0",
+    "arkhai-kit-arkhai-mediation>=0.5.0",
+    "arkhai-kit-deal-servicing>=0.6.1",
+    "arkhai-kit-deal-lifecycle>=0.7.0",
     "arkhai-kit-deal-lifecycle-contracts>=0.4.0",
     "arkhai-kit-deal-lifecycle-client>=0.3.0",
     "arkhai-compute-provisioning-contracts>=0.18.0",
@@ -30,11 +30,11 @@ dependencies = [
     "arkhai-kit-alkahest>=0.14.0",
     "arkhai-kit-config>=0.6.0",
     "arkhai-kit-policy>=0.6.0",
-    "arkhai-kit-settlement-runtime>=0.9.0",
+    "arkhai-kit-settlement-runtime>=0.10.0",
     "arkhai-kit-schema-migrations>=0.2.0",
-    "arkhai-kit-storefront==0.14.0",
+    "arkhai-kit-storefront==0.15.0",
     "arkhai-kit-negotiation-runtime==0.6.4",
-    "arkhai-kit-contact-exchange==0.6.3",
+    "arkhai-kit-contact-exchange==0.6.4",
     "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-kit-delivery==0.3.2",
     "arkhai-kit-delivery-apprise==0.2.2",
@@ -43,14 +43,14 @@ dependencies = [
     "arkhai-kit-site>=0.15.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
-    "arkhai-bare-metal-storefront==0.35.0",
+    "arkhai-bare-metal-storefront==0.36.0",
     "arkhai-vms>=0.9.0",
     "arkhai-vms-listings[overrides]>=0.11.0",
     "arkhai-vms-negotiation>=0.8.0",
     "arkhai-vms-settlement>=0.5.0",
     "arkhai-compute-provisioning-client>=0.13.0",
     "arkhai-kit-fulfillment>=0.9.1",
-    "arkhai-kit-arkhai-payments>=0.10.0",
+    "arkhai-kit-arkhai-payments>=0.11.0",
     "opentelemetry-exporter-gcp-trace>=1.9.0,<2.0.0",
     "google-cloud-logging>=3.12.0,<4.0.0",
     "fastapi~=0.115.8",
@@ -95,7 +95,7 @@ dev = [
     "arkhai-core-buyer>=0.9.0",
     # The buyer half the VM buyer composes, whose evidence store and watchdog
     # journal the buyer-command tests read back. Test-only.
-    "arkhai-kit-deal-lifecycle-buyer>=0.4.0",
+    "arkhai-kit-deal-lifecycle-buyer>=0.4.1",
     # Validates documents against the generated Helm values schema, and
     # published listings against the compute registry's listing schema.
     "jsonschema>=4.0",

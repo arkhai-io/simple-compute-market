@@ -17,7 +17,7 @@ from market_arkhai_mediation.contract import resource_bytes, wire
 from market_arkhai_mediation.models import ReadAfter
 from market_arkhai_payments.canonical import agreement_hash
 
-from support import AGREEMENT, DAY, T0, Lane, filing, run
+from support import ADJUDICATOR, AGREEMENT, DAY, T0, Lane, filing, run
 
 
 def _file(lane: Lane, transaction: str, key: str = "filing-1") -> dict:
@@ -89,6 +89,38 @@ def test_an_operator_decision_carrying_an_award_is_refused_and_rules_nothing() -
             return [entry["entry"] for entry in wire(page)["entries"]]
 
     assert [entry["kind"] for entry in run(read())] == ["filed"]
+
+
+def test_a_rule_whose_basis_and_adjudicator_disagree_is_refused_and_not_installed() -> None:
+    """Posted as raw JSON: the typed client's own model cannot state one."""
+    lane = Lane()
+    body = {"rule_id": "contested", "match": {"operation": "append"}, "ruling": {
+        "basis": "adjudicator", "delivery_end": True, "effects": [], "close": True}}
+
+    answer = lane.http.post("/test/rules", json=body, headers={
+        "Authorization": f"Bearer {lane.authority.control_token}"})
+
+    assert (answer.status_code, answer.json()["code"]) == (422, "invalid_request")
+    assert lane.controls().rules().rules == []
+
+
+def test_an_adjudicators_decision_is_recorded_as_the_adjudicators() -> None:
+    lane = Lane()
+    transaction = lane.approve()
+    case_ref = _file(lane, transaction)["case"]["case_ref"]
+
+    lane.controls().decide(case_ref, Ruling.model_validate({
+        "basis": "adjudicator", "adjudicator": ADJUDICATOR, "delivery_end": False,
+        "close": True, "effects": []}))
+
+    async def read() -> list[dict]:
+        async with lane.client("buyer") as client:
+            page = await client.read_record(ReadAfter.model_validate(
+                {"agreement": agreement_hash(AGREEMENT), "after": 0}), transaction=transaction)
+            return [entry["entry"] for entry in wire(page)["entries"]]
+
+    ruled = run(read())[1]
+    assert (ruled["basis"], ruled["adjudicator"]) == ("adjudicator", ADJUDICATOR)
 
 
 def test_a_refusal_rule_is_answered_to_the_kit_client_and_counted() -> None:

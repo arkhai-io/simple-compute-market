@@ -62,6 +62,7 @@ from registry_client.client import SyncRegistryClient
 from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
+from tests.e2e.roles.helpers.domain_deal import kept_transport
 
 Mode = Literal["injected", "wall"]
 MODES: tuple[Mode, ...] = ("injected", "wall")
@@ -458,14 +459,16 @@ def _pinned(entry: Mapping[str, Any], prefix: str) -> TrustedIdentitySet:
 def _storefront(entry: Mapping[str, Any]) -> TimeParty:
     client = SyncStorefrontClient(_required(entry, "url"), _signer(entry, "admin"),
                                   caller_role="admin",
-                                  expected_publishers=_pinned(entry, "publisher"))
+                                  expected_publishers=_pinned(entry, "publisher"),
+                                  transport=kept_transport())
     return ClientParty(entry["name"], "storefront", client.set_time,
                        lambda: client.get_system_status().time)
 
 
 def _provisioning(entry: Mapping[str, Any]) -> TimeParty:
     client = SyncComputeProvisioningClient(_required(entry, "url"), _signer(entry, "admin"),
-                                           "admin", _pinned(entry, "authority"))
+                                           "admin", _pinned(entry, "authority"),
+                                           transport=kept_transport())
     return ClientParty(entry["name"], "provisioning", client.set_time,
                        lambda: client.get_system_status().time)
 
@@ -484,7 +487,8 @@ def _registry_admin(entry: Mapping[str, Any]) -> RegistryAdmin:
     client = SyncRegistryClient(_required(entry, "url"), signer=_signer(entry, "caller"),
                                 caller_role="buyer",
                                 expected_registries=_pinned(entry, "authority"),
-                                registry_authority=_required(entry, "authority_id"))
+                                registry_authority=_required(entry, "authority_id"),
+                                transport=kept_transport())
     return RegistryAdmin(entry["name"], client, str(_required(entry, "admin_key")))
 
 

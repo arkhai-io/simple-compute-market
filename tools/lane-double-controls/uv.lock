@@ -2,6 +2,9 @@ version = 1
 revision = 5
 requires-python = ">=3.12, <3.14"
 
+[manifest]
+constraints = [{ name = "arkhai-kit-identity", specifier = "==0.9.0" }]
+
 [[package]]
 name = "annotated-types"
 version = "0.8.0"
@@ -34,7 +37,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-arkhai-mediation"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -46,12 +49,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_arkhai_mediation-0.4.0-py3-none-any.whl" },
+    { path = "arkhai_kit_arkhai_mediation-0.5.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-deal-lifecycle"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "../../.dist" }
 dependencies = [
     { name = "arkhai-kit-deal-lifecycle-contracts" },
@@ -59,7 +62,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_deal_lifecycle-0.6.0-py3-none-any.whl" },
+    { path = "arkhai_kit_deal_lifecycle-0.7.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -645,7 +648,7 @@ wheels = [
 
 [[package]]
 name = "lane-double-controls"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-injected-time" },
@@ -667,7 +670,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
-    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.2.0" },
+    { name = "arkhai-kit-arkhai-mediation", specifier = ">=0.5.0" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "pydantic", specifier = ">=2.7" },

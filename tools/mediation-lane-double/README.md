@@ -10,8 +10,8 @@ kits and the lane doubles' control contract, and nothing imports it.
 
 ## What it serves
 
-The authority's routes, authenticated by bearer token and validated against the
-vendored contract:
+The authority's routes, validated against the vendored contract and, but for the
+public description, authenticated by bearer token:
 
 - `POST /cases` files a case under an `Idempotency-Key`. The double reads the
   transaction's signed snapshot from the payments double as the authority's own
@@ -27,6 +27,13 @@ vendored contract:
   any transport failure, answers the filing `error` with `protection_incomplete`,
   and a retry under the same key completes it. A case whose every part is not held
   is dismissed with `nothing_held`, as the contract dismisses one automatically.
+  A `delivery_end` claim whose end the double's time has not reached is refused
+  `400 invalid_request` before anything is kept under its key, so the identical
+  request files once that time comes.
+  The filed entry records the filing as sent, then the authority's own evidence item,
+  of kind `arkhai.mediation.mapping.v1`: the payment terms the filed Agreement maps to,
+  as the contract's vectors map them, or the first term it does not state or states
+  unreadably; which of several the authority names is not published.
 - `POST /append` records evidence from either party, and concurrence only from the
   payee (`mandate.to`); a closed case refuses an append.
 - `GET /cases/{case_ref}` answers a party with the case.
@@ -36,6 +43,9 @@ vendored contract:
   `404 invalid_request`.
 - `GET /respondent` lists the open cases a party did not file and has not
   answered with an append, in filing order.
+- `GET /` answers anyone, whatever the token, with the authority's public
+  description: its identity, its rule systems and default, and what it advertises,
+  from the fixture. Only a transport fault reaches it.
 - An exact retry under the same key returns the original answer; the same key with
   another request answers `idempotency_conflict`. A filing left
   `protection_incomplete` keeps its case reference under its key, bound to that
@@ -58,7 +68,8 @@ claim's `kind` and `cause`, and its `transaction`, and takes one action:
   `pending` answer's case reference is the one that filing then takes);
 - a ruling `{basis, delivery_end, effects, close}`, with an optional
   `delivery_end_at`, for the case a matching filing
-  or append reaches;
+  or append reaches; one of basis `adjudicator` also states the `adjudicator`
+  `{id, key}` its ruled entries carry, and one of any other basis states none;
 - a transport fault, *drop after commit* or *unavailable* (`match: {}`).
 
 A rule that could never act is refused at install: a match value no call can have
@@ -119,8 +130,9 @@ steps no storefront servicing while a ruling waits at its gate. A payments failu
 answer alike, stops the application where it is, the case `applying` and waiting
 on its rule; resuming the rule continues it without applying an effect twice.
 
-An operator's decision (`POST /test/cases/{case_ref}/decide`) rules an open case in
-the same shape. Repeating the ruling a case is applying continues it, past its gate
+A decision made outside any rule (`POST /test/cases/{case_ref}/decide`) rules an
+open case in the same shape, on the basis it states: an operator's, or an
+adjudicator's. Repeating the ruling a case is applying continues it, past its gate
 or from where payments stopped it, whether or not its rule is still installed;
 another ruling there is `422 invalid_request`. `POST /test/cases/{case_ref}/close`
 closes an open case without a ruling once its extensions are lifted, answering
@@ -135,13 +147,18 @@ rule or repeating the ruling completes the application.
 With no matching rule nothing is ever ruled: a case is filed, its parts are
 protected, appends are recorded, and a case with nothing held is dismissed. A
 `delivery_end` claim that a payee files, or concurs in, which the authority would
-rule mechanically, is ruled only when a rule says so. The double verifies the
-filed Agreement's binding to its payment, the authority's admission rule, but no
-concurrence signature or mechanical guard, which are the marketplace's
+rule mechanically, is ruled only when a rule says so. The rule systems its
+description lists are the fixture's: their chains describe and rule nothing, no
+case is assigned to one, and a programmed ruling is held to none of them, so an
+adjudicator's id and key are the scenario's to state as the fixture does. The double
+verifies the filed Agreement's binding to its payment, the authority's admission rule,
+but no concurrence signature or mechanical guard, which are the marketplace's
 verification and the authority's decision logic; the mediation kit proves the
-marketplace's own verification against the producer's vectors. Which effects a
-ruling carries is the scenario's: the double executes the `reverse`, `stop` and
-`penalty` effects a rule or an operator decision programs, and computes no ruling.
+marketplace's own verification against the producer's vectors. The mapping it records
+with a filing compares no payment part with the Agreement's terms, so it never states
+a mismatch, where the authority states each one. Which effects a ruling carries is the
+scenario's: the double executes the `reverse`, `stop` and `penalty` effects a rule or
+a decision programs, and computes no ruling.
 Like the authority's, a `stop` whose time has passed brings its own reversal of the
 earnings since. A ruling's stated delivery end, `delivery_end_at`, is recorded as
 given, even one later than the ruling's time, which the producer documents none
@@ -188,8 +205,11 @@ wall-time double, which serves no time route.
 `fixtures/authority.toml` holds, as public development values never for a public
 network: the authority's identity (origin `https://mediation-double:8443`, account
 `00000000-0000-4000-8000-0000000000d1`, and the record key its committed seed
-yields, which the double checks at start), the buyer's and seller's tokens by their
-payments accounts, the authority account's token at the payments double, and the
+yields, which the double checks at start), its description's contact, default rule
+system (`default`, whose chain is empty) and rule systems, among them the one the
+lanes' registries recommend (`mechanical-and-contested`: the mechanical rules with
+revisions, then the `contested-payer-end` adjudicator), the buyer's and seller's
+tokens by their payments accounts, the authority account's token at the payments double, and the
 control token.
 
 ## Running it

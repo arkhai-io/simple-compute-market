@@ -233,6 +233,7 @@ def test_the_accepted_agreement_is_shown_before_the_payment_is_approved(
     assert title < approval
     shown = order[title:approval]
     assert any(line.startswith("  Accepted price:") for line in shown), shown
+    assert "  Rule system: none named; the authority's default applies" in shown
     assert any(line.startswith("  Initial reserve:") for line in shown), shown
 
 

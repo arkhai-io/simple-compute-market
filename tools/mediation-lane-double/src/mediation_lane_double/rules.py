@@ -150,7 +150,7 @@ class RuleBook:
 
 
 def check_ruling(ruling: Ruling) -> None:
-    """Refuse a ruling, a rule's or an operator's decision, with an effect the double cannot apply."""
+    """Refuse a ruling, a rule's or a decision's, with an effect the double cannot apply."""
 
     unapplied = sorted({effect["kind"] for effect in ruling.effects} - _APPLIED_EFFECTS)
     if unapplied:

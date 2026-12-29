@@ -1,14 +1,16 @@
 """A real TLS listener on a loopback port, serving a leaf a throwaway CA issued.
 
 No trust store holds the CA, so a client verifies the listener only when it is
-given the CA's bundle. The listener answers every GET with an empty respondent
-listing and records each request's path.
+given the CA's bundle. The listener records each request's path, and answers its
+root with the published public description under its own origin and every other
+GET with an empty respondent listing.
 """
 
 from __future__ import annotations
 
 import datetime
 import ipaddress
+import json
 import ssl
 import threading
 from collections.abc import Iterator
@@ -20,6 +22,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+from market_arkhai_mediation.contract import vectors
 
 
 def private_ca(directory: Path) -> tuple[Path, Path, Path]:
@@ -90,10 +94,14 @@ def serving(certificate: Path, key: Path, requests: list[str]) -> Iterator[int]:
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802 - the stdlib's handler name
             requests.append(self.path)
+            answer: dict = {"cases": [], "next_after": "", "has_more": False}
+            if self.path == "/":
+                answer = vectors()["description"]
+                answer["dispute"]["origin"] = f"https://{self.headers['Host']}"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b'{"cases": [], "next_after": "", "has_more": false}')
+            self.wfile.write(json.dumps(answer).encode())
 
         def log_message(self, *_args: object) -> None:
             return None

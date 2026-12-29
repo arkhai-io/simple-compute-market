@@ -23,7 +23,7 @@ import socket
 import subprocess
 import tarfile
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -215,9 +215,16 @@ def test_no_root_recipe_names_a_host_helm_package() -> None:
 # The real `docker run` path, against the stand-in packing image
 
 
+class _DockerFailed(Exception):
+    """A Docker command that exited non-zero, with what Docker said."""
+
+
 def _docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], capture_output=True, text=True,
-                          check=True).stdout.strip()
+    ran = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise _DockerFailed(f"docker {' '.join(args)} exited {ran.returncode}: "
+                            f"{ran.stderr.strip()}")
+    return ran.stdout.strip()
 
 
 def _docker_runs() -> bool:
@@ -243,6 +250,77 @@ def _registry_listening(container: str) -> None:
         logs.wait()
 
 
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port: int = probe.getsockname()[1]
+    return port
+
+
+#: How many ports the registry's start draws before Docker's refusal is the failure.
+_PORT_DRAWS = 5
+
+
+def _start_registry(docker: Callable[..., str] = _docker,
+                    free_port: Callable[[], int] = _free_port) -> tuple[str, str]:
+    """A registry container started on a free port of this host: its address and
+    its container.
+
+    The daemon pushes from where it runs, which under Docker Desktop is not the
+    host: the registry listens on the port it is published on, so the address is
+    one wherever the daemon runs. That daemon's host may reserve a port that is
+    free here, which Docker refuses to publish, so another is drawn."""
+    for left in reversed(range(_PORT_DRAWS)):
+        port = free_port()
+        address = f"127.0.0.1:{port}"
+        try:
+            return address, docker("run", "-d", "--rm", "-e",
+                                   f"REGISTRY_HTTP_ADDR=0.0.0.0:{port}",
+                                   "-p", f"{address}:{port}", REGISTRY_IMAGE)
+        except _DockerFailed as failed:
+            if left == 0 or "ports are not available" not in str(failed):
+                raise
+    raise AssertionError("unreachable: the last draw returns or raises")
+
+
+def _refusing(message: str, times: int) -> Callable[..., str]:
+    """A Docker that refuses its first ``times`` commands with ``message``."""
+    left = [times]
+
+    def docker(*args: str) -> str:
+        if left[0]:
+            left[0] -= 1
+            raise _DockerFailed(f"docker {' '.join(args)} exited 125: {message}")
+        return f"container for {args[args.index('-p') + 1]}"
+    return docker
+
+
+_UNAVAILABLE = ("ports are not available: exposing port TCP 127.0.0.1:50001 -> 127.0.0.1:0: "
+                "listen tcp 127.0.0.1:50001: bind: access forbidden")
+
+
+def test_the_registry_draws_another_port_when_docker_cannot_publish_one() -> None:
+    ports = iter([50001, 50002])
+
+    assert _start_registry(_refusing(_UNAVAILABLE, 1), lambda: next(ports)) == (
+        "127.0.0.1:50002", "container for 127.0.0.1:50002:50002")
+
+
+@pytest.mark.parametrize(("message", "draws"), [
+    (_UNAVAILABLE, _PORT_DRAWS), ("no space left on device", 1),
+], ids=["every port refused", "another failure"])
+def test_the_registrys_start_fails_with_dockers_message(message: str, draws: int) -> None:
+    drawn: list[int] = []
+
+    def free_port() -> int:
+        drawn.append(50000 + len(drawn))
+        return drawn[-1]
+
+    with pytest.raises(_DockerFailed, match=re.escape(message)):
+        _start_registry(_refusing(message, _PORT_DRAWS), free_port)
+    assert len(drawn) == draws
+
+
 @pytest.fixture(scope="module")
 def stand_in(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """The stand-in packing image, named `<ref>@sha256:<digest>` by a registry
@@ -252,15 +330,7 @@ def stand_in(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
             pytest.fail("Docker is not running")
         pytest.skip("Docker is not running")
     pin = (REPO_ROOT / ".helm-version").read_text(encoding="utf-8").strip()
-    # The daemon pushes from where it runs, which under Docker Desktop is not the
-    # host: the registry listens on the port it is published on, so the address is
-    # one wherever the daemon runs.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    address = f"127.0.0.1:{port}"
-    registry = _docker("run", "-d", "--rm", "-e", f"REGISTRY_HTTP_ADDR=0.0.0.0:{port}",
-                       "-p", f"{address}:{port}", REGISTRY_IMAGE)
+    address, registry = _start_registry()
     tag = None
     try:
         _registry_listening(registry)

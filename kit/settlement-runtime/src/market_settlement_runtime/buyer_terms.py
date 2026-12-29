@@ -217,6 +217,15 @@ def _waiver_rows(waivers: Collection[DefaultRefusal]) -> list[tuple[str, str]]:
     ) + ". This run accepts these terms a default buyer refuses.")] if waivers else []
 
 
+def rule_system_row(option: SettlementOption) -> tuple[str, str]:
+    """The rule system an option's cases take, as every buyer shows it before approval."""
+    terms = decode_terms(option.lifecycle)
+    if terms is None:
+        raise ValueError("an option with no lifecycle terms has no dispute authority")
+    named = terms.adjudication.rule_system
+    return "Rule system", named or "none named; the authority's default applies"
+
+
 def lifecycle_disclosure(
     option: SettlementOption, *, context: TermContext,
     waivers: Collection[DefaultRefusal] = frozenset(),
@@ -294,6 +303,7 @@ def lifecycle_disclosure(
     rows.extend((
         ("Dispute authority", f"{dispute.interface} at {dispute.origin}; "
          f"account={dispute.account}; record_key={dispute.record_key}; params={dispute.params}"),
+        rule_system_row(option),
         ("Dispute window", f"{adjudication.dispute_window_seconds} seconds"),
         ("Case-hold cap", (
             f"{adjudication.case_hold_max_seconds} seconds"

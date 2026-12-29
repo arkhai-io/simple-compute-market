@@ -8,11 +8,16 @@ Subcommands:
     check-payments
                Read one account's balance from the payments service with the
                storefront's own configuration, credential and trust.
+    check-mediation
+               Check a dispute authority's access with the storefront's own
+               credential and trust, and the rule system its options name.
 
 ``publish`` and ``listings`` are clients of a running storefront: a listing
 created with no storefront serving it is one no buyer can negotiate, so neither
-command builds the storefront's services or opens its database, and neither does
-``check-payments``, which contacts only the payments service.
+command builds the storefront's services or opens its database. Neither do the
+checks: ``check-payments`` contacts only the payments service, and
+``check-mediation`` only the authority and, where the storefront has no entry of
+its own for it, the registries.
 """
 
 from __future__ import annotations
@@ -26,8 +31,17 @@ from typing import Any
 import httpx
 import typer
 from market_alkahest.alkahest import get_erc20_escrow_obligation_default
+from market_arkhai_mediation.access_check import check_configured_mediation_access
 from market_arkhai_payments import check_configured_payments_access
+from market_deal_lifecycle.configuration import (
+    DisputeConfig,
+    DisputeCredential,
+    DisputeEntry,
+    dispute_config,
+)
+from market_deal_lifecycle.terms import DisputeAuthority
 from market_identity import Signer, TrustedIdentitySet
+from market_storefront_kit.dispute_configuration import offered_entry
 from storefront_client import StorefrontClientError, SyncStorefrontClient
 
 from apicredits_storefront.listing_publication import SyncApiCreditListingClient
@@ -306,6 +320,94 @@ def check_payments_cmd(
         )
     except ValueError as exc:
         raise typer.BadParameter("not a payments account id", param_hint="--account") from exc
+    typer.echo(outcome.json_line())
+    if not outcome.ok:
+        raise typer.Exit(code=1)
+
+
+def dispute_preferences() -> DisputeConfig:
+    """The storefront's dispute preferences and credentials, read from the
+    configuration ``serve`` reads, its secret overlay included.
+
+    A configuration that cannot be read raises ``ValueError``.
+    """
+    # Imported only once ``--config`` has run: the storefront's settings
+    # resolve when its config module is first imported.
+    from apicredits_storefront.utils.config import settings
+
+    return dispute_config(settings.as_dict(), role="seller")
+
+
+def dispute_credentials() -> list[DisputeCredential]:
+    """The storefront's ``[[DisputeCredential]]`` entries."""
+    return list(dispute_preferences().credentials)
+
+
+def registry_client() -> Any:
+    """The client publication reads the storefront's registries through, signed as
+    the storefront. A configuration it cannot be built from raises ``ValueError``."""
+    # Imported only where a registry is read: publication's module loads the
+    # storefront's listing code.
+    from apicredits_storefront.services.publication_service import build_registry_client
+    # Imported when the command runs, as ``dispute_preferences`` imports the settings.
+    from apicredits_storefront.utils.config import resolve_identity_signer
+
+    try:
+        return build_registry_client(resolve_identity_signer())
+    except RuntimeError as exc:
+        # What the storefront's own readers raise for a principal or a registry
+        # pin they cannot read, which refuses its startup.
+        raise ValueError("the storefront's identity or registries cannot be read") from exc
+
+
+async def offered_dispute_entry(authority: DisputeAuthority) -> DisputeEntry | None:
+    """The entry the storefront's options under ``authority`` take. Without
+    ``enable_registry_discovery`` it publishes to no registry and reads none."""
+    # Imported when the command runs, as ``dispute_preferences`` imports them.
+    from apicredits_storefront.utils.config import settings
+
+    return await offered_entry(
+        dispute_preferences(), authority,
+        registry_client if settings.enable_registry_discovery else None,
+    )
+
+
+def mediation_transport() -> httpx.AsyncBaseTransport | None:
+    """The transport the check reaches the authority through; ``None`` gives
+    the mediation client its own."""
+    return None
+
+
+@app.command("check-mediation")
+def check_mediation_cmd(
+    origin: str = typer.Option(
+        ...,
+        "--origin",
+        help="The dispute authority's origin, as the storefront's dispute "
+        "credential for it names it.",
+    ),
+) -> None:
+    """Check the storefront's access to a dispute authority, and which of its rule
+    systems a case under the storefront's options takes.
+
+    Prints one JSON outcome, which never carries a credential, and exits 1
+    naming the failing step: configuration, credential, transport, the
+    authority's refusal, registry, or rule_system. Reads the authority's
+    respondent listing with the storefront's own credential, where any listing
+    is access, then its public description. The rule system is the one the
+    storefront's [[Dispute]] entry names or, without an entry of its own, the
+    one its registries recommend, which it reads as the storefront does at
+    startup. Fails at rule_system where the authority does not hold the name.
+    Starts no server, opens no database, changes nothing, and contacts nothing
+    but the authority and, where no entry of its own settles it, the registries.
+    """
+    try:
+        outcome = check_configured_mediation_access(
+            dispute_credentials, offered_dispute_entry, origin,
+            transport=mediation_transport(),
+        )
+    except ValueError as exc:
+        raise typer.BadParameter("not an authority origin", param_hint="--origin") from exc
     typer.echo(outcome.json_line())
     if not outcome.ok:
         raise typer.Exit(code=1)

@@ -1,5 +1,6 @@
 """Bare metal's own stage of a delivered rate deal's module, which each rate
-servicing row and the watchdog cases' module subclass.
+servicing row, the watchdog cases' module, the rate dispute rows and the live
+verification modules subclass.
 
 The publication stage is the bare-metal recurring purchase's
 (``test_bare_metal_recurring_purchase.py``), over the module's own machine and
@@ -27,8 +28,8 @@ class BareMetalRateListingPublished:
         deal_state: RecurringPurchaseState,
     ):
         """The dry run would publish the module's machine, and one pass publishes
-        it, which the lane's servicing declaration lets publication do for its
-        recurring option."""
+        it, which the storefront's servicing declaration lets publication do for
+        its recurring option: the lane's, or a live run's topology's."""
         require_state(deal_state, "_supply_seeded")
         resource_id = deal_driver.reserved_resource_id
         preview = dry_run_storefront(storefront_admin_client, PUBLICATION)

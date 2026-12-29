@@ -243,7 +243,7 @@ class Identity(BaseModel):
     ]
 
 
-class RulingBasis(StrEnum):
+class PartyRulingBasis(StrEnum):
     payee_filed = 'payee_filed'
     payee_signed = 'payee_signed'
     operator = 'operator'
@@ -265,9 +265,36 @@ class EffectId(RootModel[StrictStr]):
     ]
 
 
+class LinkId(RootModel[StrictStr]):
+    root: Annotated[
+        StrictStr,
+        Field(
+            description="A link of a rule system's chain: mechanical, mediation's own, or an adjudicator's id.",
+            pattern='^[a-z0-9][a-z0-9_-]{0,63}$',
+        ),
+    ]
+
+
+class AdjudicatorKey(RootModel[StrictStr]):
+    root: Annotated[
+        StrictStr,
+        Field(
+            description='ed25519: followed by the canonical unpadded base64url public key the adjudicator signs under.',
+            pattern='^ed25519:[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$',
+        ),
+    ]
+
+
 class Reason1(StrEnum):
     ruled = 'ruled'
     dismissed = 'dismissed'
+
+
+class RulingBasis(StrEnum):
+    payee_filed = 'payee_filed'
+    payee_signed = 'payee_signed'
+    operator = 'operator'
+    adjudicator = 'adjudicator'
 
 
 class SignatureProof(BaseModel):
@@ -376,6 +403,14 @@ class FilingRefused(BaseModel):
     status: Literal['rejected']
     reason: FilingRefusalCode
     message: StrictStr
+
+
+class AdjudicatorIdentity(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: LinkId
+    key: AdjudicatorKey
 
 
 class Effect(
@@ -492,6 +527,32 @@ class Outcome(RootModel[list[OutcomeEffect]]):
     root: list[OutcomeEffect]
 
 
+class AdjudicatorRuledEntry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    agreement: Sha256Hex
+    transaction: Sha256Hex
+    case_ref: CaseRef
+    sequence: Annotated[
+        StrictInt,
+        Field(
+            description='Per Agreement across ALL cases; starts at 1. Never a per-case cursor.',
+            ge=1,
+            le=9007199254740991,
+        ),
+    ]
+    record_ref: RecordRef
+    actor: AccountId
+    at: MediationTime
+    parts: Annotated[list[PartProtection], Field(max_length=64, min_length=1)]
+    issuer: Identity
+    kind: Literal['ruled']
+    basis: Literal['adjudicator']
+    adjudicator: AdjudicatorIdentity
+    outcome: Outcome
+
+
 class NothingHeldClosedEntry(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -554,7 +615,7 @@ class FilingAnswer(
     root: FilingAccepted | FilingRefused | FilingPending | MediationFailure
 
 
-class RuledEntry(BaseModel):
+class PartyRuledEntry(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
@@ -575,7 +636,7 @@ class RuledEntry(BaseModel):
     parts: Annotated[list[PartProtection], Field(max_length=64, min_length=1)]
     issuer: Identity
     kind: Literal['ruled']
-    basis: RulingBasis
+    basis: PartyRulingBasis
     outcome: Outcome
 
 
@@ -631,6 +692,10 @@ class FiledEntry(BaseModel):
     issuer: Identity
     kind: Literal['filed']
     filing: Filing
+
+
+class RuledEntry(RootModel[PartyRuledEntry | AdjudicatorRuledEntry]):
+    root: PartyRuledEntry | AdjudicatorRuledEntry
 
 
 class RespondentPage(BaseModel):

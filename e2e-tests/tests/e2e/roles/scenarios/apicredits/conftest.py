@@ -7,6 +7,7 @@ from market_identity import Identity, TrustedIdentitySet, create_signer
 from storefront_client import SyncStorefrontClient
 
 from e2e_harness.settings import settings
+from tests.e2e.roles.helpers.domain_deal import kept_transport
 
 
 def lane_setting(name: str) -> str:
@@ -41,6 +42,7 @@ def credits_storefront_admin():
                 ),
             )
         ),
+        transport=kept_transport(),
     )
     yield client
     client.close()

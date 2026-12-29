@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from typing import Any
 
 from core_buyer.buyer_config import ResolvedBuyerIdentity
 from core_buyer.registry_config import resolve_indexer_urls
-from market_deal_lifecycle.selection import AuthoritySelection
-from market_deal_lifecycle.terms import TermContext
-from market_arkhai_mediation.contract import INTERFACE as MEDIATION_INTERFACE
 from core_buyer.settlement import BuyerSettlementPolicy
 from market_config.config_loader import load_user_config
 from market_alkahest.schemas import EscrowProposal
@@ -23,7 +19,7 @@ from market_settlement_runtime import (
 )
 
 from .common import refuse_retired_address_book_keys, resolve_fresh_buyer_identity
-from .disputes import buyer_dispute_authorities
+from .disputes import buyer_authority_selection, buyer_dispute_authorities
 from .settlement_stages import AlkahestBuyerStage, PaymentBuyerStage
 
 BUYER_STAGES = SettlementStageTable({
@@ -110,12 +106,7 @@ def resolve_buyer_settlement_policy(
         config=settlement,
         registry=registry,
         stages=BUYER_STAGES,
-        option_preference=AuthoritySelection(authorities, contexts={
-            "arkhai.payments.v1": TermContext(
-                mechanism="arkhai.payments.v1", has_adapter=True,
-                dispute_interfaces=frozenset({MEDIATION_INTERFACE}),
-            ),
-        }, report=logging.getLogger(__name__).info),
+        option_preference=buyer_authority_selection(authorities),
         public_context={
             "dispute_authorities_by_registry": authorities,
         },

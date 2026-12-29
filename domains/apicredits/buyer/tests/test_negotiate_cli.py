@@ -71,7 +71,7 @@ def surface(monkeypatch, tmp_path):
             "arkhai_payments": {"enabled": True},
         },
         "apicredits": {"payer_account": _PAYER},
-        "Dispute": [authority().model_dump(mode="json")],
+        "Dispute": [authority().model_dump(mode="json", exclude_unset=True)],
     }
     monkeypatch.setattr(settlement_composition, "load_user_config", lambda: config)
     monkeypatch.setattr(payments, "load_user_config", lambda: config)

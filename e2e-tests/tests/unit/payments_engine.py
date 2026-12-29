@@ -40,7 +40,8 @@ class Engine:
         self.authority = PaymentsAuthority(signer=SIGNER, clock=lambda: self.now)
         self.authority.fund(PAYER, ASSET, funds)
 
-    def approve_and_start(self, *, payee_notice_seconds: int | None) -> str:
+    def approve_and_start(self, *, payee_notice_seconds: int | None,
+                          deal: str = "ab" * 32) -> str:
         stops = [{"account": PAYER, "notice": "PT0S", "partialPeriod": "charged"}]
         if payee_notice_seconds is not None:
             stops.append({"account": PAYEE, "notice": f"PT{payee_notice_seconds}S",
@@ -48,7 +49,7 @@ class Engine:
         stops.append({"account": AUTHORITY, "notice": "PT0S", "partialPeriod": "chosen"})
         mandate = {
             "from": PAYER, "to": PAYEE, "fee": {"bps": 250}, "nonce": "unit-rate",
-            "deal": "ab" * 32, "expires": T0 + 300,
+            "deal": deal, "expires": T0 + 300,
             "parts": [{
                 "kind": "rate", "asset": ASSET, "amount": str(PRICE), "period": "PT15M",
                 "reserveAhead": "PT15M", "hold": {"for": "P7D"},
@@ -58,6 +59,7 @@ class Engine:
                 "maxHoldExtension": None,
             }],
         }
+        self.mandate = mandate
         transaction = self.authority.approve(mandate, account=PAYER).receipt.transaction.root
         self.submit(transaction, PAYEE, "start", {"kind": "start"})
         return transaction
