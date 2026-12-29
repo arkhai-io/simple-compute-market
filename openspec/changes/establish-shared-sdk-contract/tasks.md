@@ -2007,6 +2007,32 @@ Checks of the fixes made after the round's review, of sections 10a and 10c:
   described them.
 - No end-to-end scenario and no smoke test pod ran on these fixes. The next validation owes them.
 
+After the validation of those fixes, record 87:
+
+- The registry's smoke test pod passed on Helm at `a1631b350`: three cases, none skipped. They read
+  its health and its publishers, so they show the deployed registry answers those; publishing,
+  search and closing rest on this section's other scenarios.
+- Outside the plan (87 V1): the provisioning smoke test's unsigned read expected 401 or 403. It now
+  expects 400 `unsupported_protocol`, and `docs/development/TESTING.md`, which gave the old answer,
+  is corrected with it. The service has answered so since version 3 admission (`54c42b687`, before
+  this change), as `physical-provisioning`'s companion describes for a request stating no identity,
+  and `kit/authenticated-requests`' `test_specified_service.py` asserts it. No scenario in a
+  specification names a request with no signature at all. Validation 87 was the first of this change
+  to run that pod.
+- Checks: the corrected case passed against the service's application served on a local port, without
+  its startup, so with no database or worker. The earlier assertion's failure is validation 87's.
+  The case has not run in its pod; the next validation owes that.
+- `change-workflow run pre-commit establish-shared-sdk-contract`: "pre-commit-functional at
+  a1631b350af9a3ec8b53c2273d83d4c88651d3f4: failed, exit 2", and "pre-commit at
+  a1631b350af9a3ec8b53c2273d83d4c88651d3f4: passed, exit 0". The failure is the check that the tree
+  stays as it was: this note was edited while the suites ran. `make check-packaging` passed and
+  `make test` exited 0, on the code and `TESTING.md` as committed; only this file differs from what
+  they read. They were not run again.
+- A fresh-context check of the diff found no break of guidance. Fixed: this note, which cited
+  `TESTING.md` for an answer the same fix had corrected there, and claimed more of the registry's
+  pod than its cases show. Declined: rewording the assertion's message, which is accurate for the
+  request it sends.
+
 ## 10d. The API-credit service, its client, and its mode without an identity
 
 Delivers the API-credit service's 32 operations served from its specification, its generated

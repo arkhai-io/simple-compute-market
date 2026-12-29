@@ -122,8 +122,13 @@ class TestProvisioningSmoke:
         """
         base = str(provisioning_settings["api_url"]).rstrip("/")
         resp = httpx.get(f"{base}/api/v1/hosts/", timeout=15.0)
-        assert resp.status_code in (401, 403), (
+        assert resp.status_code == 400, (
             f"Unsigned request to a protected provisioning route returned "
             f"{resp.status_code}; expected a refusal. Body: {resp.text[:200]}"
+        )
+        # The code tells this refusal from any other 400, a malformed request's included.
+        assert resp.json().get("code") == "unsupported_protocol", (
+            f"Unsigned request was refused, but not for its missing signature. "
+            f"Body: {resp.text[:200]}"
         )
         log.info("Auth enforcement confirmed: %s without a signature", resp.status_code)

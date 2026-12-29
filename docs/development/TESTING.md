@@ -64,10 +64,10 @@ directories).
 The provisioning smoke checks carry two markers: `provisioning_readonly` for
 reads of health, system status, hosts, and host connectivity, and
 `provisioning_security` for authentication enforcement, which sends an
-unsigned read to a protected route and expects 401 or 403, so it needs no
-administrator credential. The provisioning chart's test hook selects
-`provisioning_readonly or provisioning_security`, and its render test holds
-the hook to that expression.
+unsigned read to a protected route and expects it refused with 400
+`unsupported_protocol`, so it needs no administrator credential. The
+provisioning chart's test hook selects `provisioning_readonly or
+provisioning_security`, and its render test holds the hook to that expression.
 
 ### 4. System Integration Tests (End-to-End)
 
