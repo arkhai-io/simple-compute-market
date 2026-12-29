@@ -338,6 +338,125 @@ def test_a_limit_of_an_optional_parameter_is_compared(
     assert bool(differences(before, after, oasdiff)) is breaks
 
 
+_TEXT = {"type": "string"}
+
+
+def _listed(values: Document) -> Document:
+    """The shelf's specification, its list of items taking a list of `values` in its query."""
+
+    return _edited(lambda d: _query(d, schema={"anyOf": [{"type": "array", "items": values}, _NULL]}))
+
+
+@pytest.mark.parametrize(("old", "new", "breaks"), [
+    ({**_TEXT, "maxLength": 20}, {**_TEXT, "maxLength": 5}, True),
+    ({**_TEXT, "maxLength": 5}, {**_TEXT, "maxLength": 20}, False),
+    (_TEXT, {**_TEXT, "minLength": 2}, True),
+    (_TEXT, {**_TEXT, "pattern": "^[a-z]+$"}, True),
+    ({**_TEXT, "enum": ["a", "b"]}, {**_TEXT, "enum": ["a"]}, True),
+    ({**_TEXT, "enum": ["a"]}, {**_TEXT, "enum": ["a", "b"]}, False),
+    (_TEXT, {"type": "integer"}, True),
+])
+def test_a_limit_of_a_query_lists_values_is_compared_and_reported_once(
+        oasdiff: Changelog, old: Document, new: Document, breaks: bool) -> None:
+    """oasdiff alone is silent on the length, the pattern and the bounds of a parameter's
+    list's values."""
+
+    found = differences(_listed(old), _listed(new), oasdiff)
+
+    assert len(found) == breaks, found
+    assert all(each.startswith("operation list_items: ") and "`query parameter limit" in each for each in found)
+
+
+_TAGS = {"$ref": "#/components/schemas/Tags"}
+
+
+@pytest.mark.parametrize("named", [
+    _TAGS, {"$ref": "#/components/schemas/Labels"}, {"anyOf": [_TAGS, _NULL]}, {"allOf": [_TAGS]},
+], ids=["named", "named twice", "or null", "allOf"])
+def test_a_query_list_is_compared_however_its_schema_names_it(oasdiff: Changelog, named: Document) -> None:
+    def tagged(tags: Document) -> Document:
+        document = _edited(lambda d: _query(d, schema=named))
+        document["components"]["schemas"].update(Labels=_TAGS, Tags={"type": "array", "items": _TEXT, **tags})
+        return document
+
+    for narrower in ({"items": {**_TEXT, "maxLength": 5}}, {"uniqueItems": True}, {"maxItems": 2}):
+        found = differences(tagged({}), tagged(narrower), oasdiff)
+        assert found and all(each.startswith("operation list_items: ") for each in found)
+        assert differences(tagged(narrower), tagged(narrower), oasdiff) == []
+
+
+@pytest.mark.parametrize("schema", [
+    True, {"anyOf": [True, _NULL]}, {"$ref": "#/components/schemas/Item/properties/note"},
+], ids=["true", "a branch of true", "a property's"])
+def test_a_parameter_of_any_schema_is_compared(oasdiff: Changelog, schema: Any) -> None:
+    document = _edited(lambda d: _query(d, schema=schema))
+
+    assert differences(document, document, oasdiff) == []
+
+
+def test_a_query_list_made_one_value_is_a_break(oasdiff: Changelog) -> None:
+    one, several = (_edited(lambda d: _query(d, schema=schema))
+                    for schema in (_TEXT, {"type": "array", "items": _TEXT}))
+
+    assert len(differences(several, one, oasdiff)) == 1
+    assert differences(one, several, oasdiff) == []
+
+
+def _headed(value: Document) -> Document:
+    """The shelf's specification, its list of items answering a header of `value`."""
+
+    return _edited(lambda d: _operation(d, "list_items")["responses"]["200"].update(
+        headers={"X-Order": {"required": True, "schema": value}}))
+
+
+@pytest.mark.parametrize(("old", "new", "breaks"), [
+    ({**_TEXT, "enum": ["a"]}, {**_TEXT, "enum": ["a", "b"]}, True),
+    ({**_TEXT, "enum": ["a", "b"]}, {**_TEXT, "enum": ["a"]}, False),
+    ({**_TEXT, "enum": ["a"]}, _TEXT, True),
+    ({"type": "integer"}, _TEXT, True),
+    ({**_TEXT, "maxLength": 20}, {**_TEXT, "maxLength": 5}, False),
+    ({**_TEXT, "maxLength": 5}, _TEXT, True),
+])
+def test_what_an_answers_header_may_hold_is_compared_and_reported_once(
+        oasdiff: Changelog, old: Document, new: Document, breaks: bool) -> None:
+    """oasdiff alone is silent on a header's enum and pattern."""
+
+    found = differences(_headed(old), _headed(new), oasdiff)
+
+    assert len(found) == breaks, found
+    assert all(each.startswith("operation list_items: ") and "`header X-Order`" in each for each in found)
+
+
+def test_a_parameter_or_header_that_comes_or_goes_is_judged_where_it_stands(oasdiff: Changelog) -> None:
+    for stating in (_listed(_TEXT), _headed(_TEXT)):
+        without = _edited(lambda d: _operation(d, "list_items").pop("parameters", None))
+
+        assert len(differences(stating, without, oasdiff)) == 1
+        assert differences(without, stating, oasdiff) == []
+
+
+def test_a_shared_parameter_and_answer_are_compared_where_they_are_used(oasdiff: Changelog) -> None:
+    def shared(values: Document, header: Document) -> Document:
+        document = shelf_document()
+        for kind, name, stated in (
+            ("schemas", "Tags", {"type": "array", "items": values}),
+            ("parameters", "Tags", {"name": "tags", "in": "query", "schema": {"$ref": "#/components/schemas/Tags"}}),
+            ("headers", "Order", {"schema": header}),
+            ("responses", "Items", {"description": "Items.", "headers": {"X-Order": {"$ref": "#/components/headers/Order"}}}),
+        ):
+            document["components"].setdefault(kind, {})[name] = stated
+        for name in ("list_items", "read_archive"):
+            _operation(document, name).update(
+                parameters=[{"$ref": "#/components/parameters/Tags"}],
+                responses={"200": {"$ref": "#/components/responses/Items"}})
+        return document
+
+    found = differences(shared(_TEXT, {**_TEXT, "enum": ["a"]}), shared({**_TEXT, "maxLength": 5}, _TEXT), oasdiff)
+
+    assert sorted((each.split(":")[0], "header" in each) for each in found) == [
+        (f"operation {name}", header) for name in ("list_items", "read_archive") for header in (False, True)]
+
+
 def test_a_named_enum_beside_null_is_compared_by_its_values(oasdiff: Changelog) -> None:
     text, kind = _noted("ItemCreate", {"type": "string"}), {"$ref": "#/components/schemas/Kind"}
     named = _noted("ItemCreate", {"anyOf": [kind, _NULL]})

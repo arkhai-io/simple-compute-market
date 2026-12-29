@@ -5,9 +5,9 @@ account issuers it authenticates accounts from (none by default), and a replay
 store bound to its own database (:func:`sqlite_replay_store`, or
 ``market_authenticated_requests.sqlalchemy_support.sqlalchemy_replay_store`` with
 the ``sqlalchemy`` extra). A service whose package ships its specification reads it with
-:func:`load_specification`, names its handlers and conditions to :class:`ServiceRoutes`,
-and wraps its application with :func:`install_service`. Another wraps its application
-with :func:`install`. In the
+:func:`load_specification`, gives its handlers, which :func:`handlers_named` finds, and
+its conditions to :class:`ServiceRoutes`, and wraps its application with
+:func:`install_service`. Another wraps its application with :func:`install`. In the
 middleware form it passes its route table; in the dependency form each route takes
 a :class:`RouteAdmission`, a route serving several operations a
 :class:`ContractAdmission`, and a public operation's route a :class:`PublicAdmission`.
@@ -52,7 +52,12 @@ from market_authenticated_requests.routes import (
     fixed_resource,
     path_resource,
 )
-from market_authenticated_requests.service_routes import ServiceRoutes, ServiceRoutesError, install_service
+from market_authenticated_requests.service_routes import (
+    ServiceRoutes,
+    ServiceRoutesError,
+    handlers_named,
+    install_service,
+)
 from market_authenticated_requests.settings import AuthenticatedRequestsSettings
 from market_authenticated_requests.specification import (
     Access,
@@ -101,6 +106,7 @@ __all__ = [
     "Verified",
     "body_resource",
     "fixed_resource",
+    "handlers_named",
     "install",
     "install_service",
     "load_specification",

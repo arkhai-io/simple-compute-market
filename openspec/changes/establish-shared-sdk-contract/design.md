@@ -62,15 +62,17 @@ second statement.
 
 ### D9 — A service builds its routes from its packaged specification when it starts
 
-Each service lists the function that handles each operation and nothing else about the
-route:
+A handler has its operation's name, its `operationId`, and a service says which modules hold
+its handlers and nothing else about a route:
 
 ```python
-HANDLERS = {
-    "negotiate_new": negotiations.open,
-    "negotiate_continue": negotiations.advance,
-}
+HANDLERS = handlers_named(SPECIFICATION, negotiation_routes, settlement_routes)
 ```
+
+An operation's handler is the function of its name that one of the modules defines, not one it
+imports. A map of names to functions would state each pair a second time. A component that
+builds its handlers around collaborators it is given, as a route kit's factory does, still
+contributes a map, from the same names.
 
 A reader in `kit/authenticated-requests` loads the specification shipped in the service's
 wheel, builds the admission core's route table and registers each route with its handler.
@@ -228,7 +230,8 @@ generator's behaviour to learn.
 `signed_client(...)` builds one with signing attached. Signing is a transport beneath the
 generated class: an `httpx` transport in Python, `fetchApi` in TypeScript. It is the only
 layer this repository writes per language, and it is held to shared signed examples such as
-`kit/identity/tests/unit/vectors/market_v3.json`.
+`market_v3.json`, which `kit/identity` ships in `market_identity.fixtures` with a loader, as
+it does the signed resource's.
 
 The two forms, the signing and the refusal error (D20) are what a Python client owes. Of
 TypeScript this change proves only that each specification yields a client that compiles
@@ -358,9 +361,12 @@ request names; and a buyer whose policy rejects sends `exit`, since the route ad
   is. `marketplace-v0.5.0`, the newest release tag, holds no specification, so there is
   none to compare with until the next release.
 - **The comparison's tool is chosen in the first round.** An existing OpenAPI comparison
-  tool is tried first, and code is written here for the two extensions alone, which no tool
-  knows. If none handles OpenAPI 3.1, the finding returns to the owner before a comparison
-  of our own is written.
+  tool is tried first. Code is written here for the two extensions, which no tool knows, and
+  for what the tool chosen is silent on or judges otherwise than this repository does. Where
+  the tool judges a value whole in a body and only in part where a specification states it, as
+  it does a parameter's list and an answer's header, the two documents are restated for the
+  tool rather than the comparison written here. If none handles OpenAPI 3.1, the finding
+  returns to the owner before a comparison of our own is written.
 - **Answers.** One check holds a whole answer to its specification: a declared status, each
   required header, and the body. It sits in the test connection, beneath the generated
   client and beneath a raw request alike, and the end-to-end scenarios use it. A request
@@ -523,6 +529,11 @@ rewrite and no added sentence:
   depend on, and that a specification is a versioned contract.
 - What the testing files say of typed clients and contract fixtures is brought to generated
   clients and the answer check.
+- `docs/guidance/engineering/integration-tests.md`, "Sync and async client parity", asks each
+  service's unit suite to compare its client's two forms. For a generated client the
+  generator's own tests compare every form's whole signature once, over a sample service, since
+  one generator writes them all; the service's unit suite compares the pairs its client
+  package writes by hand.
 
 Guidance is promoted at closeout, when the code it describes exists.
 
@@ -684,8 +695,47 @@ Rejected: answering the packaged document unchanged.
 - Which comparison tool fits (D16).
 - Binding a request by the route the application matched (D9), under a prefix.
 
+## Decided at the triage of round 1's review, to be designed
+
+On 2026-12-29 the owner decided two things that change the shared parts before round 2
+begins. What each leaves to settle is in "Open Questions".
+
+- **The build's half of this design becomes a generic tool.** It is a wheel under `tools/`,
+  agnostic of this marketplace, which this repository then uses. The list of services is
+  supplied to it and is never coupled to it. It covers what `scripts/` holds today: checking a
+  specification, generating classes and clients with their stamp and cache, comparing
+  versions, and compiling the TypeScript client.
+- **The generator keeps two rules it loses today.** The registry maps twelve hand-written
+  classes, most of them because the generated class admits an unknown field where the schema
+  is closed, or a null where a member may be left out. As part of the tool, the generator
+  runs with `--use-missing-sentinel`, and marks each open schema open in its own copy of the
+  specification in place of `--extra-fields allow`. In a trial eight of the twelve then agreed
+  with their schemas and can go: `ListingCandidate`, `ListingUpdate`, `RfqDeadlineMove`,
+  `RfqClose`, `RfqAction`, `RfqRetentionShown`, `RfqResponseDisclosed` and
+  `RfqSelectionDisclosed`.
+
 ## Open Questions
 
+- The generic tool:
+  - its name, its commands and the form in which a consumer gives it the services, the release
+    tags and branch to compare with, the cache's folder, and the pins of the tools it runs;
+  - how this repository's own rules reach it. A component under `tools/` depends on no internal
+    package, and today's checks import `kit/authenticated-requests`' reader and judge the two
+    `x-scm-*` extensions, so the tool needs a seam through which a consumer adds its checks and
+    its comparison of extension fields;
+  - what of `scripts/`, its tests, its Make targets and `.github/actions/api-code-cache` moves,
+    and what stays;
+  - how its own wheel is built and installed before anything is generated, since generation
+    precedes the wheels;
+  - which section it is, round 2's place after it (D18), and where D13, D16, D20 and the delta
+    name what moves.
+- The classes the generator then writes:
+  - a member left out reads as pydantic's `MISSING` and not as `None`, so each handler
+    reading one is checked;
+  - the sentinel needs pydantic 2.12, where it is experimental, and the API-credit storefront
+    locks 2.11.7;
+  - if either rules it out, a check instead lists each closed or non-nullable request schema
+    that no hand-written class is mapped to.
 - Where specifications and packages are published, and with which credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.

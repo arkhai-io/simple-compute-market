@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from market_authenticated_requests import (
     MatchedRequest,
     ServiceRoutes,
     ServiceRoutesError,
+    handlers_named,
     install_service,
     read_specification,
 )
@@ -49,6 +51,53 @@ def test_two_contributions_naming_one_operations_handler_are_refused() -> None:
     with pytest.raises(ServiceRoutesError, match="operation read_item is given two handlers"):
         build(handlers, {"read_item": handlers["read_item"]})
     assert build(without(handlers, "read_item"), {"read_item": handlers["read_item"]}).served
+
+
+def module_of(name: str, **members: Any) -> ModuleType:
+    """A module holding ``members``, its functions defined in it unless they say another."""
+
+    module = ModuleType(name)
+    for member, value in members.items():
+        if callable(value) and value.__module__ == __name__:
+            value.__module__ = name
+        setattr(module, member, value)
+    return module
+
+
+def test_a_handler_is_the_function_a_module_defines_by_its_operations_name() -> None:
+    def read_item() -> None: ...
+    def list_items() -> None: ...
+    def helper() -> None: ...
+
+    items = module_of("items", read_item=read_item, helper=helper, create_item="a value")
+    shelf = module_of("shelf", list_items=list_items, read_item=read_item)
+
+    assert handlers_named(load_shelf_specification(), items, shelf) == {
+        "read_item": read_item,
+        "list_items": list_items,
+    }
+
+
+def test_a_renamed_handler_is_refused_by_its_operation() -> None:
+    handlers = ShelfService().handlers()
+
+    def get_item() -> None: ...
+
+    with pytest.raises(ServiceRoutesError, match="no handler: read_item"):
+        build(
+            without(handlers, "read_item"),
+            handlers_named(load_shelf_specification(), module_of("items", get_item=get_item)),
+        )
+
+
+def test_two_modules_defining_one_operations_handler_are_refused() -> None:
+    def defined(name: str) -> ModuleType:
+        def read_item() -> None: ...
+
+        return module_of(name, read_item=read_item)
+
+    with pytest.raises(ServiceRoutesError, match="read_item is given two handlers, by items and shelf"):
+        handlers_named(load_shelf_specification(), defined("items"), defined("shelf"))
 
 
 def test_every_condition_and_no_other_is_stated() -> None:

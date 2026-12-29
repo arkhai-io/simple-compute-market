@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -26,6 +24,7 @@ from market_identity.fixtures.messages import (
     READ_QUERY,
     REQUEST_BODY,
     development_signer,
+    load_signed_message_vectors,
 )
 from market_identity.fixtures.resources import load_signed_resource_examples
 
@@ -40,9 +39,7 @@ from market_signed_http import (
 )
 from tests.unit.support import BASE_URL, DOCUMENT, Exchange, operation, signed_answer, trust
 
-VECTORS = json.loads(
-    (Path(__file__).parents[4] / "kit/identity/tests/unit/vectors/market_v3.json").read_text("utf-8")
-)
+VECTORS = load_signed_message_vectors()
 #: The deterministic development keys the vectors are signed with, never for a public
 #: network: a signer under each scheme, and the authority the requests are addressed to.
 VECTOR_SIGNERS = {

@@ -191,8 +191,8 @@ Each service MUST have one Python client class generated from its specification,
 
 #### Scenario: A handler is renamed
 
-- **WHEN** a service renames the function that handles an operation
-- **THEN** the specification, the client's method names and the signed bytes are unchanged
+- **WHEN** a service renames the function that handles an operation, and not the operation
+- **THEN** the service refuses to start, naming the operation, and the specification, the client's method names and the signed bytes are unchanged
 
 ### Requirement: Generated clients sign and verify through one transport
 

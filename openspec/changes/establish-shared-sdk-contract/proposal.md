@@ -22,7 +22,7 @@ sometimes a third time by a buyer, in Python each time.
   serves, with two extensions stating how a request is signed and admitted (design D10,
   D11), and under which condition an operation is served where a configuration switches it
   off (D22).
-- **Services build their routes from it.** Handlers are named by operation, every authority
+- **Services build their routes from it.** Each handler has its operation's name, every authority
   admits through one route table, and a mismatch refuses startup (D9). Request and response
   classes are generated, with hand-written classes mapped in where they are still needed
   (D8).
@@ -178,6 +178,7 @@ The paths this change creates, before they exist:
 - D19: `openspec/specs/physical-provisioning/spec.md`, "The provisioning service's storefront calls fit both compute storefronts"; `openspec/specs/contact-exchange-settlement/spec.md`; `docs/guidance/repository/production-code.md`.
 - D20: `docs/guidance/repository/package-layers.md` and `docs/development/ARCHITECTURE.toml`, the client allowlist; `openspec/specs/service-api-contracts/spec.md`, "Generated clients sign and verify through one transport" and "A client reports a refusal in one form"; `docs/development/ARCHITECTURE.md`, its kit areas.
 - D21: `docs/guidance/engineering/implementation.md` with its diagram, the same new `generated-code.md` with its tag, `docs/guidance/engineering/integration-tests.md`, `docs/guidance/engineering/contract-fixtures.md`, `docs/guidance/repository/production-code.md`, `docs/guidance/repository/package-layers.md` and `docs/guidance/repository/package-versions.md`.
+- No decision's, and written with the fixes of round 1's review: `docs/guidance/repository/makefile-targets.md`, new; `docs/guidance/engineering/documentation.md`, "Citations resolve".
 - D22: `openspec/specs/service-api-contracts/spec.md`, "A specification declares how each operation is admitted" and "A service serves exactly the operations its specification declares"; its companion, for why a service declares its own conditions.
 - D23: `openspec/specs/api-credits/spec.md`, "The credits service without an identity admits by its shared key" and "The API-credit storefront signs every request to its credits service"; `openspec/specs/service-api-contracts/spec.md`, the exceptions in "A specification declares how each operation is admitted", "A service serves exactly the operations its specification declares" and "Answers are held to the specification"; `openspec/specs/api-credits/configuration.md`, the shared admin key; `docs/cookbooks/vllm-apicredits-seller.md`.
 - D24: `openspec/specs/service-api-contracts/spec.md`, "Each service has one complete API specification"; its companion, for why a specification names no address.

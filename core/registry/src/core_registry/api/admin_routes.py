@@ -80,7 +80,7 @@ def list_api_keys(
     )
 
 
-def revoke(
+def revoke_api_key(
     key_id: int,
     _administrator: None = Depends(require_admin_api_key),
     expected_authority: Annotated[Optional[str], Header(alias=AUTHORITY_HEADER)] = None,
@@ -106,7 +106,7 @@ def _custody(request: Request) -> RegistryCustody:
     return custody
 
 
-async def admin_status(
+async def get_admin_status(
     request: Request, _administrator: None = Depends(require_admin_api_key)
 ) -> JSONResponse:
     """The registry's time source, in either mode, and its loops' statuses.
@@ -181,7 +181,7 @@ def take_down_rfq(
     return answer(AdministeredRfq.model_validate(RfqAdministration(db).take_down(rfq_id)))
 
 
-def read_rfq(
+def get_admin_rfq(
     rfq_id: str, _administrator: None = Depends(require_admin_api_key), db: Session = Depends(get_db)
 ) -> JSONResponse:
     """The RFQ, its stored body, its create's request record, and each

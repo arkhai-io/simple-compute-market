@@ -1,15 +1,18 @@
 """A service's routes, built from its specification.
 
-A service names the function that handles each operation and says which of its
-specification's conditions hold; everything else about a route is the specification's.
-:class:`ServiceRoutes` holds the two to one another, and :func:`install_service` gives
-an application exactly the routes of the operations served, each admitted by the
-declaration of the route that serves the request.
+A service gives the function that handles each operation, which :func:`handlers_named`
+finds by the operation's name, and says which of its specification's conditions hold;
+everything else about a route is the specification's. :class:`ServiceRoutes` holds the
+two to one another, and :func:`install_service` gives an application exactly the routes
+of the operations served, each admitted by the declaration of the route that serves the
+request.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from inspect import isfunction
+from types import ModuleType
 from typing import Any
 
 from fastapi import FastAPI
@@ -37,6 +40,31 @@ Handler = Callable[..., Any]
 
 class ServiceRoutesError(ValueError):
     """A service whose handlers, conditions or routes are not its specification's."""
+
+
+def handlers_named(specification: Specification, *modules: ModuleType) -> dict[str, Handler]:
+    """The function each of ``modules`` defines under an operation's ``operationId``.
+
+    A function a module only imports is not its handler. An operation none of them
+    defines is left out, for :class:`ServiceRoutes` to refuse unless another
+    contribution names its handler. Raises :class:`ServiceRoutesError` for an operation
+    two modules define.
+    """
+
+    handlers: dict[str, Handler] = {}
+    for operation in specification.operations:
+        name = operation.operation_id
+        defining = [
+            module
+            for module in modules
+            if isfunction(found := vars(module).get(name)) and found.__module__ == module.__name__
+        ]
+        if len(defining) > 1:
+            named = " and ".join(module.__name__ for module in defining)
+            raise ServiceRoutesError(f"operation {name} is given two handlers, by {named}")
+        for module in defining:
+            handlers[name] = vars(module)[name]
+    return handlers
 
 
 class ServiceRoutes:

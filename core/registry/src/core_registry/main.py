@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from market_authenticated_requests import (
     AuthenticatedApplication,
     ServiceRoutes,
+    handlers_named,
     install_service,
     load_specification,
 )
@@ -196,53 +197,19 @@ async def lifespan(app: FastAPI):
 SPECIFICATION = load_specification("core_registry")
 
 #: The function that handles each operation of the registry's specification, which says
-#: everything else about its route.
-HANDLERS = {
-    "check_health": system_routes.health_check,
-    "get_registry_descriptor": descriptor_routes.get_registry_descriptor,
-    "get_health": system_routes.authenticated_health_check,
-    "get_system_stats": system_routes.system_stats,
-    "get_filter_spec": filter_spec.get_filter_spec,
-    "list_listings": listing_routes.query_listings,
-    "publish_listing": listing_routes.publish_listing,
-    "get_listing": listing_routes.get_listing,
-    "update_listing": listing_routes.update_listing,
-    "delete_listing": listing_routes.delete_listing,
-    "validate_publish_listing": validate_routes.validate_publish,
-    "list_publishers": publisher_routes.list_publishers,
-    "get_publisher": publisher_routes.get_publisher,
-    "rotate_publisher_identity": publisher_routes.rotate_publisher_identity,
-    "get_publisher_rotation": publisher_routes.get_publisher_rotation,
-    "retire_publisher_identity": publisher_routes.retire_publisher_identity,
-    "get_rfq_filter_spec": rfq_routes.get_rfq_filter_spec,
-    "search_rfqs": rfq_routes.search_rfqs,
-    "create_rfq": rfq_routes.create_rfq,
-    "list_own_rfqs": rfq_routes.list_own_rfqs,
-    "get_rfq": rfq_routes.get_rfq,
-    "move_rfq_deadline": rfq_routes.move_rfq_deadline,
-    "close_rfq": rfq_routes.close_rfq,
-    "list_own_rfq_responses": rfq_routes.list_own_rfq_responses,
-    "respond_to_rfq": rfq_routes.respond_to_rfq,
-    "withdraw_rfq_response": rfq_routes.withdraw_rfq_response,
-    "dismiss_rfq_response": rfq_routes.dismiss_rfq_response,
-    "select_rfq_response": rfq_routes.select_rfq_response,
-    "get_rfq_introduction": rfq_routes.get_rfq_introduction,
-    "end_rfq_introduction": rfq_routes.end_rfq_introduction,
-    "list_api_keys": admin_routes.list_api_keys,
-    "create_api_key": admin_routes.create_api_key,
-    "revoke_api_key": admin_routes.revoke,
-    "issue_api_key": key_issuance_routes.issue_api_key,
-    "withdraw_api_key_issuance": key_issuance_routes.withdraw_api_key_issuance,
-    "get_admin_status": admin_routes.admin_status,
-    "set_time": admin_routes.set_time,
-    "pause_loop": admin_routes.pause_loop,
-    "resume_loop": admin_routes.resume_loop,
-    "run_loop_cycle": admin_routes.run_loop_cycle,
-    "preview_loop": admin_routes.preview_loop,
-    "delete_introduction": admin_routes.delete_introduction,
-    "get_admin_rfq": admin_routes.read_rfq,
-    "take_down_rfq": admin_routes.take_down_rfq,
-}
+#: everything else about its route: the one of the operation's name in these modules.
+HANDLERS = handlers_named(
+    SPECIFICATION,
+    admin_routes,
+    descriptor_routes,
+    filter_spec,
+    key_issuance_routes,
+    listing_routes,
+    publisher_routes,
+    rfq_routes,
+    system_routes,
+    validate_routes,
+)
 
 
 def create_application(conditions: Mapping[str, bool]) -> AuthenticatedApplication:

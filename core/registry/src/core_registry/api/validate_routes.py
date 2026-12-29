@@ -151,7 +151,7 @@ def _format_path(err: ValidationError) -> str:
     return "".join(parts)
 
 
-async def validate_publish(
+async def validate_publish_listing(
     body: ListingCandidate, _access: None = Depends(require_read_access)
 ) -> JSONResponse:
     # The caller's document as it sent it: a member it left out is not judged as null.

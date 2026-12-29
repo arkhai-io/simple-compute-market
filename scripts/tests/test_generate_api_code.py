@@ -274,6 +274,28 @@ for name, value in vars(DefaultApi).items():
     assert set(printed[1:]) == ({f"{name} True" for name in operations} | {f"{name}_sync False" for name in operations})
 
 
+def test_the_clients_two_forms_take_and_give_the_same(generated: Path) -> None:
+    printed = _python(generated, """
+import inspect
+from shelf_client.generated.api.default_api import DefaultApi
+def surface(name):
+    signature = inspect.signature(getattr(DefaultApi, name))
+    # An annotation is compared as written: two that say the same need not be equal.
+    return [(each.name, str(each.kind), repr(each.default), str(each.annotation))
+            for each in signature.parameters.values()], str(signature.return_annotation)
+KINDS = ("_sync", "_sync_with_http_info", "_sync_without_preload_content")
+for name in vars(DefaultApi):
+    if kind := next((kind for kind in KINDS if name.endswith(kind)), None):
+        twin = name.removesuffix(kind) + kind.removeprefix("_sync")
+        print(twin, surface(name) == surface(twin))
+""").splitlines()
+    operations = {stated["operationId"] for item in shelf_document()["paths"].values()
+                  for stated in item.values() if isinstance(stated, dict)}
+
+    assert set(printed) == {f"{name}{kind} True" for name in operations
+                            for kind in ("", "_with_http_info", "_without_preload_content")}
+
+
 def test_the_client_keeps_unknown_fields_and_large_integers_in_both_forms(generated: Path) -> None:
     printed = _python(generated, """
 import asyncio, httpx, json

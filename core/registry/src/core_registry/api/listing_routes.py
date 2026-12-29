@@ -138,7 +138,7 @@ _RESERVED_QUERY_PARAMS = {
 }
 
 
-async def query_listings(
+async def list_listings(
     request: Request,
     _access: None = Depends(require_read_access),
     status: Optional[str] = "open",

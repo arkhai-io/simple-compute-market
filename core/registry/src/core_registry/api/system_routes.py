@@ -27,19 +27,19 @@ def _health(db: Session) -> JSONResponse:
     )
 
 
-async def health_check(db: Session = Depends(get_db)) -> JSONResponse:
+async def check_health(db: Session = Depends(get_db)) -> JSONResponse:
     """The public probe; a marketplace client reads the signed one."""
 
     return _health(db)
 
 
-async def authenticated_health_check(
+async def get_health(
     _access: None = Depends(require_read_access), db: Session = Depends(get_db)
 ) -> JSONResponse:
     return _health(db)
 
 
-async def system_stats(
+async def get_system_stats(
     _access: None = Depends(require_read_access), db: Session = Depends(get_db)
 ) -> JSONResponse:
     counts = {status.value: 0 for status in OrderStatusEnum}

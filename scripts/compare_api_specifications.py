@@ -23,7 +23,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,10 @@ _JUDGED_HERE = ("api-operation-id-removed", "api-path-removed-", "api-removed-",
 #: The marks by which oasdiff excuses a change: with them it says nothing of a removal past
 #: its sunset, nor of anything in an operation that is `alpha`. A version excuses neither.
 _MARKS = frozenset({"deprecated", "x-sunset", "x-stability-level"})
+#: The media types of the bodies no request or answer has, given to oasdiff alone. It takes
+#: the members of the first for JSON, and those of the second, as a header's value is, for
+#: text.
+_RESTATED_PARAMETERS, _RESTATED_HEADERS = "application/x-restated+json", "text/x-restated"
 
 #: Each change from one document to another, as `oasdiff changelog --format json` lists it.
 Changelog = Callable[[Mapping[str, Any], Mapping[str, Any]], Sequence[Mapping[str, Any]]]
@@ -125,6 +129,8 @@ def _comparable(document: Mapping[str, Any], stated: Any) -> Any:
     if not (isinstance(union, list) and len(union) == 2 and {"type": "null"} in union):
         return schema
     value = next((branch for branch in union if branch != {"type": "null"}), {})
+    if isinstance(value, bool):
+        return schema
     schemas = "#/components/schemas/"
     if value.get("$ref", "").startswith(schemas):
         named = document["components"]["schemas"][value["$ref"].removeprefix(schemas)]
@@ -135,6 +141,93 @@ def _comparable(document: Mapping[str, Any], stated: Any) -> Any:
         return schema
     values = {"enum": [*value["enum"], None]} if "enum" in value else {}
     return {**value, **beside, **values, "type": [value["type"], "null"]}
+
+
+def _resolved(document: Mapping[str, Any], stated: Mapping[str, Any]) -> Mapping[str, Any]:
+    """`stated`, or the part of `document` it refers to, through as many references as there
+    are."""
+
+    while isinstance(stated, dict) and "$ref" in stated:
+        found: Any = document
+        for name in stated["$ref"].removeprefix("#/").split("/"):
+            found = found[name.replace("~1", "/").replace("~0", "~")]
+        stated = found
+    return stated
+
+
+def _may_be_a_list(document: Mapping[str, Any], schema: Mapping[str, Any] | bool) -> bool:
+    # A schema of true or false admits everything or nothing, and names no list.
+    if isinstance(schema, bool) or isinstance(schema := _resolved(document, schema), bool):
+        return False
+    stated = schema.get("type", ())
+    return ("items" in schema or stated == "array" or (isinstance(stated, list) and "array" in stated)
+            or any(_may_be_a_list(document, branch)
+                   for union in ("anyOf", "oneOf", "allOf") for branch in schema.get(union, ())))
+
+
+#: A parameter's or an answer header's place: its operation, the answer's status or none, and
+#: its name.
+_Place = tuple[str, str | None, str]
+
+
+def _values(document: Mapping[str, Any]) -> dict[_Place, Mapping[str, Any]]:
+    """The schema of each parameter and of each answer's header."""
+
+    values = {}
+    for operation, stated in _operations(document).items():
+        for name, parameter in _parameters(document, stated).items():
+            values[operation, None, name] = parameter.get("schema", {})
+        for status, answer in stated.get("responses", {}).items():
+            for name, header in _resolved(document, answer).get("headers", {}).items():
+                values[operation, status, f"header {name}"] = _resolved(document, header).get("schema", {})
+    return values
+
+
+def _restated(document: Mapping[str, Any], places: Collection[_Place]) -> dict[str, Any]:
+    """`document` with the values at `places` stated as the members of a body instead."""
+
+    values = _values(document)
+
+    def moved(operation: str, status: str | None, media_type: str, stated: Mapping[str, Any]) -> dict[str, Any]:
+        members = {place[2]: schema for place, schema in values.items()
+                   if place in places and place[:2] == (operation, status)}
+        body = {"schema": {"type": "object", "properties": members}}
+        return {**stated, "content": {**stated.get("content", {}), media_type: body}}
+
+    def emptied(place: _Place, stated: Mapping[str, Any]) -> dict[str, Any]:
+        return {**stated, "schema": {}} if place in places else dict(stated)
+
+    def restated(item: Mapping[str, Any], stated: Mapping[str, Any]) -> dict[str, Any]:
+        operation = stated["operationId"]
+        parameters = _parameters(document, {"parameters": [*item.get("parameters", ()), *stated.get("parameters", ())]})
+        answers = {}
+        for status, answer in stated.get("responses", {}).items():
+            answer = _resolved(document, answer)
+            headers = {name: emptied((operation, status, f"header {name}"), _resolved(document, header))
+                       for name, header in answer.get("headers", {}).items()}
+            answers[status] = moved(operation, status, _RESTATED_HEADERS, {**answer, "headers": headers})
+        return {
+            **stated,
+            "parameters": [emptied((operation, None, name), parameter) for name, parameter in parameters.items()],
+            "requestBody": moved(operation, None, _RESTATED_PARAMETERS, _resolved(document, stated.get("requestBody", {}))),
+            "responses": answers,
+        }
+
+    return {**document, "paths": {
+        path: {method: restated(item, stated) if isinstance(stated, dict) else stated for method, stated in item.items()}
+        for path, item in document["paths"].items()}}
+
+
+def _both_restated(old: Mapping[str, Any], new: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Both documents, each parameter that was a list and each answer's header stated as a
+    member of a body. Where they stand, oasdiff compares a list's type, enum and length and a
+    header's type and bounds, and is silent on the rest, which in a body it does compare. One
+    that comes or goes is left there, where oasdiff reports it."""
+
+    before = _values(old)
+    places = {place for place in before.keys() & _values(new).keys()
+              if place[1] is not None or _may_be_a_list(old, before[place])}
+    return _restated(old, places), _restated(new, places)
 
 
 def _operations(document: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -168,16 +261,21 @@ def _calling(document: Mapping[str, Any], stated: Mapping[str, Any]) -> dict[str
     return declared
 
 
+def _parameters(document: Mapping[str, Any], stated: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """An operation's parameters, each by where it is sent and its name."""
+
+    parameters = (_resolved(document, parameter) for parameter in stated["parameters"])
+    return {f"{parameter['in']} parameter {parameter['name']}": parameter for parameter in parameters}
+
+
 def _writing(document: Mapping[str, Any], stated: Mapping[str, Any]) -> dict[str, str]:
     """How each parameter's value is written in the request, which oasdiff does not compare."""
 
     written = {}
-    for parameter in stated["parameters"]:
-        if "$ref" in parameter:
-            parameter = document["components"]["parameters"][parameter["$ref"].rpartition("/")[2]]
+    for name, parameter in _parameters(document, stated).items():
         style = parameter.get("style", "form" if parameter["in"] in ("query", "cookie") else "simple")
         explode = parameter.get("explode", style == "form")
-        written[f"{parameter['in']} parameter {parameter['name']}"] = (
+        written[name] = (
             f"written in the style {style}, {'exploded' if explode else 'joined'}")
     return written
 
@@ -245,7 +343,7 @@ def differences(old: Mapping[str, Any], new: Mapping[str, Any], changelog: Chang
     unions = [kind for kind, changed in ((_UNION_GREW, _gains_a_union(old, new)),
                                          (_UNION_SHRANK, _gains_a_union(new, old))) if changed]
     found = []
-    for change in changelog(old, new):
+    for change in changelog(*_both_restated(old, new)):
         identifier = change["id"]
         if identifier.startswith(_JUDGED_HERE):
             continue

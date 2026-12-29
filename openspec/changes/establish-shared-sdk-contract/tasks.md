@@ -687,6 +687,14 @@ Handoff:
 - Reproducing the root-path defect in today's table form was left to the design's record: a
   test of it would hold a form that goes in section 10i.
 
+After the round's review:
+
+- 54 O3: `handlers_named(specification, *modules)` gives each operation the function of its
+  name that a module defines, and refuses one two modules define. A module's import of a
+  function is not its handler, and an operation no module defines is left for `ServiceRoutes`
+  to refuse. A kit whose factory builds its handlers still gives a map. Unit:
+  `test_service_routes.py`, three tests; `make -C kit test-authenticated-requests` 484 passed.
+
 ## 6. Generated classes and clients from the build
 
 Replanned against the reviewed design. Delivers generation of a service's classes and of
@@ -868,6 +876,24 @@ Handoff:
 - A hand-written class with a `datetime` field disagrees with a schema of `format: date-time`,
   which admits any text. State the pattern, or let the class hold the text.
 
+After the round's review:
+
+- 52 F2: `test_the_clients_two_forms_take_and_give_the_same` compares the whole signature of
+  each `_sync` form, the `_with_http_info` and `_without_preload_content` ones among them, with
+  its asynchronous twin's. External-process. By hand, the same comparison over the registry's
+  generated client names the method whose default or argument is altered in a copy.
+- 54 O2: `generate-api-code` is a prerequisite of the two targets that build a wheel carrying
+  generated code, `dist-registry-client` and `dist-arkhai-core-registry`, in place of 26.
+  `test_generated_code_precedes_wheels.py`, a static configuration test, finds the projects
+  that package a `generated/` folder and holds the Makefile to exactly the targets that build
+  in such a project's directory, or in the nearest above it. Each service section adds its
+  own: the test fails until it does.
+- **The change returns to design here.** The owner decided on 54 O4 that the generic tool these
+  scripts could be is made before the second round, and accepted that the generator then
+  writes the closed and non-nullable classes section 9 maps by hand. Both change this
+  section's scripts. The design states them under "Decided at the triage of round 1's review",
+  and what each leaves to settle under its Open Questions.
+
 ## 7. The signing transport and the answer check
 
 Replanned against the reviewed design. Delivers `kit/signed-http`, through which every
@@ -897,7 +923,7 @@ Files:
   principals are a set, or a function called for each request. A request ID and origin come
   from per-call headers. The signed request and the verified answer go to the caller's
   capture. Verify: unit tests replay `signed_resources.json` and
-  `kit/identity/tests/unit/vectors/market_v3.json`, and cover each scenario of the
+  `kit/identity/src/market_identity/fixtures/market_v3.json`, and cover each scenario of the
   requirement.
   Done: one class, `SigningTransport`, is both forms, as `httpx.MockTransport` is, over an
   inner transport of either. Beyond the plan it takes `account`, a function giving the
@@ -974,6 +1000,13 @@ Handoff:
   it. Beside `signed_resources.json`, in `market_identity.fixtures`, it would reach another
   package's tests through the installed wheel, as a shared fixture should; the round's triage
   can settle whether it moves, since the design cites it where it is.
+
+After the round's review:
+
+- The vectors moved there, where 7.2 names them since, and
+  `load_signed_message_vectors()` in `market_identity.fixtures.messages` gives them to both
+  suites. Unit: `make -C kit test-identity` 790 passed and `make -C kit
+  test-signed-http` 293 passed.
 
 ## 8. The comparisons, their CI job, and the end of the earlier contract
 
@@ -1153,6 +1186,31 @@ Handoff:
 - The scripts' tests download oasdiff, 7 MB, the first time; without a network they skip
   what runs it, except in CI.
 
+After the round's review:
+
+- 52 F1: the two breaks 8.1's note lists as passed are refused, with others found beside them:
+  a list parameter's `minLength`, `pattern` and `uniqueItems`, a list named through a union
+  with null or an `allOf`, a list made one value, and an answer header's enum taken away.
+  oasdiff compares these in a body, so it is given both documents with each list parameter and
+  each header stated as a member of one, and a break is reported naming its operation.
+  External-process: `test_compare_api_specifications.py`, 96 tests, 23 of them new; 16 fail
+  against `46cb972e1`, 11 for a break it passed, 4 for the words it was reported in, and 1 for
+  a schema of `true` or null, which stopped the script.
+  Found by hand, over about 130 pairs, and left, beside what 8.1 lists as refused:
+  - passed, though a break: any change of a header or parameter stated through `content`; a
+    header's `explode`; a limit inside a parameter's union of two types or inside one that is
+    an object; and a list with no `items` given limited ones;
+  - refused, though compatible: a list parameter's items made text from a number, its `$ref`
+    put in an `allOf`, a literal of its items or of a header made an enum holding it, and an
+    optional parameter that may no longer be null.
+- 54 O1: this change's targets sit with the others of their action, and the `.PHONY` block is
+  grouped by action. By hand, make's own database before and after holds the same targets and
+  recipes; the block gains 17 targets that had none. The rule is new in
+  `docs/guidance/repository/makefile-targets.md`.
+- Outside the plan: `docs/guidance/engineering/documentation.md`, "Citations resolve", says that
+  an open change's documents keep their citations resolving, as 8.5 did, and that a finished
+  record is left as written.
+
 ## 9. The registry builds its routes from its specification
 
 Replanned against the reviewed design. Delivers the registry's specification of its 44
@@ -1318,6 +1376,14 @@ Handoff:
 - `make check-locks` cannot compare a post-release version, so the VM storefront's
   `python-dateutil` moved from `2.9.0.post0` to the `4.0.0` every other lock holds.
 
+After the round's review:
+
+- 54 O3: eight functions took their operation's name, `system_stats` and `read_rfq` among them,
+  now `get_system_stats` and `get_admin_rfq`, and `HANDLERS` is `handlers_named` over the nine
+  modules. `make test-registry`: 446 unit and 750 application integration passed on SQLite.
+- The owner accepted the generator setting this handoff asks for. It is made with the tool
+  section 6's note names, in the design the change returns to.
+
 ## 10. The registry's client and its callers
 
 Replanned against the reviewed design. Delivers the generated registry client, every caller
@@ -1472,6 +1538,31 @@ Handoff:
   classes, and the registry's suites hold its real answers to the same specification.
   `contract-fixtures.md` asks for the pair, and its rewrite at closeout (D21) says which holds
   for generated clients.
+
+After the round's review:
+
+- 52 F2: `core/registry/tests/unit/test_client_parity.py` compares the two pairs the client
+  writes by hand, the bootstrap and the descriptor's read, unit, and fails for a method the
+  client adds in one form alone. The generated methods are compared by the generator's test
+  (section 6).
+
+Checks of the fixes made after the round's review, of every section:
+
+- `change-workflow run pre-commit establish-shared-sdk-contract` on the finished code; only this
+  note was written after it. Its hooks closed "after-functional-change … passed, exit 0",
+  "pre-commit-functional … passed, exit 0" and "pre-commit at
+  46cb972e14c6ed9431a7dc1162ea1bf0c0cf8548: passed, exit 0". `make check-packaging` and every
+  suite of the repository ran in it. The registry's: 447 unit, 750 application integration on
+  SQLite and 725 on PostgreSQL. The kits': `kit/identity` 790, `kit/authenticated-requests` 484
+  and `kit/signed-http` 293. The scripts': 2167.
+- Two fresh-context checks of the diff. Fixed: what 52 F1's comparison still passed, and its
+  crash; the parity test, which listed its pairs by hand; the place of the Makefile's
+  `SPECIFICATION_READER` and the wording of its rule; decisions left under the design's Open
+  Questions; the promotion list; and wording. Declined: removing three `review-wheelhouse*`
+  names no rule makes, which a row of the change index's unowned work holds; changing
+  `integration-tests.md` before closeout, where D21 puts it; and matching a wheel to its
+  generated folder more finely than by directory.
+- No end-to-end scenario ran on these fixes. The next validation owes them.
 
 ## 10a. The API-credit service, its client, and its mode without an identity
 
