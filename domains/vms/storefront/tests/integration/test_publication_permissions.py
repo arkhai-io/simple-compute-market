@@ -265,6 +265,61 @@ async def test_an_opening_on_terms_since_changed_is_refused_each_time(
     ) == []
 
 
+# -- the price an open and a new negotiation start from -------------------------
+
+
+async def _counter(world, countered: dict, amount: int) -> dict:
+    """The buyer's further counter naming ``amount``."""
+    proposal = {**countered["proposal"], "fields": {"amount": str(amount)}}
+    return await world.buyer.negotiate_continue(
+        countered["negotiation_id"], action="counter", proposal=proposal
+    )
+
+
+@pytest.mark.parametrize("named_by", ["buyer", "administrator"])
+async def test_an_open_negotiation_keeps_its_price_basis_and_an_explicit_amount(
+    world, named_by
+):
+    """With the selected option unchanged, a later round is not priced from the
+    escrow entry's new rate, and an amount the buyer counters with and the seller
+    takes, or an administrator force-accepts, is the one agreed."""
+    listing_id = await _published(world)
+    countered = await _countered(world, listing_id)
+    await _restate_escrow(
+        world, listing_id,
+        rates=[{"field": "amount", "per": "hour", "value": "250"}],
+    )
+    stored = await world.db.load_listing(listing_id=listing_id)
+    assert stored["accepted_escrows"][0]["rates"][0]["value"] == "250"
+
+    later = await _counter(world, countered, 96)
+
+    # Midway to the rate the negotiation opened on; midway to 250 would be 173.
+    assert (later["action"], later["proposal"]["fields"]["amount"]) == ("counter", "98")
+
+    if named_by == "buyer":
+        agreed = await _counter(world, countered, 150)
+        assert agreed["action"] == "accept", agreed
+    else:
+        await world.client.force_accept_negotiation(
+            listing_id, countered["negotiation_id"], amount=150
+        )
+    agreed_at, price, _state = _agreed(world, countered["negotiation_id"])
+    assert agreed_at is not None and int(price) == 150
+
+
+async def test_a_new_negotiation_is_priced_at_the_newly_approved_rate(world):
+    listing_id = await _published(world)
+    old = await _countered(world, listing_id)
+    world.set_settlement_clauses([settlement_clause(rate="250")])
+    await _approve_change(world)
+
+    new = await _open(world, listing_id, amount=237)
+
+    assert old["proposal"]["fields"]["amount"] == "97"
+    assert (new["action"], new["proposal"]["fields"]["amount"]) == ("counter", "243")
+
+
 # -- acceptance of an open thread, over each path ----------------------------
 # The fourth path, an opening the seller accepts, has no thread to take.
 

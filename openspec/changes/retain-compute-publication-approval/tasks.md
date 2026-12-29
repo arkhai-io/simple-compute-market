@@ -1924,7 +1924,8 @@ supersedes tasks 6.1's and 6.2's recording doubles where a journey reads a regis
 - 6j.3: `test_a_deal_is_delivered_serviced_and_ended_through_its_options_withdrawal` in both
   journey files. VM repeats the refusal with nothing free at the site; bare metal shows it on the
   machine still free, whose other option is then negotiated.
-- 6j.4 is not checked: one proof D14 lists has no test, below.
+- 6j.4 is not checked: D14 lists a proof neither storefront's behaviour can show, below. The
+  change returns to design for it.
 
 #### D14's round 2 proofs and their tests
 
@@ -1984,16 +1985,49 @@ bare-metal `test_http_publication_approval.py`; KS, KSend and KAcc the kit's
 | A repriced option refused on each path (90 F2) | VP `a_repriced_option_refuses`; at the opening, VP `an_opening_on_terms_since_changed…[repriced]` | at the opening only: BP `a_selection_repriced_while_its_opening_waits…`. A bare-metal thread is over an escrow entry and names no option |
 | A changed token or release condition refused; each refusal final (90 F2) | VP `a_changed_escrow_entry_refuses`, `an_opening_on_terms_since_changed…` | BP, same names |
 | A rate change alone accepts at the countered amount and pinned rate (90 F2) | VP `an_escrow_entrys_rate_alone_refuses_nothing` | BP, same name, which asserts the amount; a further counter's amount is the one it names |
-| **A later round priced from the new escrow entry (90 F2)** | **none** | **none** |
+| **A later round priced from the new escrow entry (90 F2)** | **none: behaviour is otherwise** | **none: behaviour is otherwise** |
 | A reopen clears the mark, a local reopen of a withheld listing included (90 F3) | VP `a_seller_closed_listing_marked_closed…`; VA `a_withheld_listing_returns_from_a_removal…` | BA `a_listing_closed_for_a_removal_returns_only…` |
 
-The missing proof follows the implementation, not a missing test. A VM negotiation is over an
-option selection, whose option ID digests its rate, so an escrow entry's rate change alone
-prices no later VM round. A bare-metal continuation prices from the thread's opening record.
-D15's "a later round is priced from the current entry" therefore holds in neither domain, and
-D14 asks for a test of it. Showing it needs a behaviour change, and dropping it needs D14 and
-D15 reworded; both are the owner's.
+D14 asks for a later round priced from the new escrow entry, and D15 says one is. No thread
+that can reach an agreement is priced so in either storefront. One VM thread is: opened with an
+escrow proposal and no settlement selection, it is countered from the listing's entry as stored
+at each round, so a changed rate moves it, and every acceptance of it, force-accept included, is
+refused `settlement_mechanism_required`. That is released behaviour, seen by probe and pinned by
+no test.
 
+#### The owner's decision on the price basis
+
+The owner keeps the existing negotiation price basis: a new listing rate is not applied to an
+open negotiation and is applied to a new one; a deliberate counteroffer may name a different
+amount through the existing controls, and acceptance honours it; VM's refusal of a thread whose
+selected option was repriced stays. No behaviour changes and no negotiation feature is added.
+D14's proof and D15's sentence are design text, so the change returns to design to reword them.
+
+What each storefront does, shown in the `test_publication_permissions.py` files (application
+integration):
+
+| Behaviour | VM | Bare metal |
+|---|---|---|
+| A later round after the listing's rate changed keeps the opening's basis (a VM thread over a selection) | `an_open_negotiation_keeps_its_price_basis_and_an_explicit_amount`: the escrow entry's rate alone, the selected option unchanged | the same name, for the entry's rate alone and for an approved rate change |
+| An amount above the basis that the buyer counters with and the seller takes, or that an administrator force-accepts, is the one agreed; a lower counter is countered | the same test | the same test |
+| An approved rate change that reprices the selected option refuses the open thread, finally | `a_repriced_option_refuses` | does not arise: a thread is over an escrow entry and names no option. A selection repriced before its opening records is refused, `a_selection_repriced_while_its_opening_waits…` |
+| A new negotiation is priced at the newly approved rate | `a_new_negotiation_is_priced_at_the_newly_approved_rate` | the same name |
+
+For design, the wording these support:
+
+- D15: a negotiation that can reach an agreement keeps the price basis it opened on. A
+  listing's new rate applies to negotiations opened after it. An escrow entry's rate change
+  alone refuses nothing; an amount the seller takes from a counter, or an administrator
+  force-accepts, is the amount agreed. A VM thread whose selected option was repriced is
+  refused. Design says how it treats the VM thread with no selection, described above.
+- D14 (90 F2): in place of "with a later round priced from the new entry", a later round priced
+  on the basis the negotiation opened on, and a new negotiation priced at the newly approved rate.
+
+- Evidence with the price-basis tests: `change-workflow run pre-commit` passed `make test` (VM
+  unit 1212 passed and 1 skipped, VM integration 998, bare-metal storefront 1005) and
+  `make check-repository`. It did not report success: the strict OpenSpec validation could not
+  run, the run's sandbox mounting the validator's package cache read-only. It passed on the
+  previous commit, and no spec delta has changed since. A validation of this change is owed.
 - End-to-end: no scenario runs operator mode; none is owed, as D14 settles.
 - Evidence: `change-workflow run pre-commit` passes, `make validate-local` included. In it, the
   VM storefront's unit suite 1212 passed and 1 skipped, its integration suite 995 passed, and the

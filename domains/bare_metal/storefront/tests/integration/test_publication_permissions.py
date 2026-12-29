@@ -395,6 +395,83 @@ async def test_an_opening_on_terms_since_changed_is_refused_each_time(
         assert _agreements(world) == []
 
 
+# -- the price an open and a new negotiation start from -------------------------
+
+
+async def _counter(
+    world: _World, countered: dict[str, Any], amount: int
+) -> dict[str, Any]:
+    """The buyer's further counter naming ``amount``."""
+    fields = countered["proposal"]["fields"]
+    proposal = {
+        **countered["proposal"], "fields": {**fields, "amount": str(amount)}
+    }
+    return await world.buyer.negotiate_continue(
+        countered["negotiation_id"], action="counter", proposal=proposal
+    )
+
+
+async def _approve_tripled_rate(world: _World) -> None:
+    object.__setattr__(
+        world.runtime,
+        "publication_clauses",
+        compile_publication_clauses([{**CONFIGURED_CLAUSES_RAW[0], "rate": "3"}]),
+    )
+    await world.approve_awaiting()
+    await world.cycle()
+
+
+@pytest.mark.parametrize("named_by", ["buyer", "administrator"])
+@pytest.mark.parametrize("change", ["entry", "approved"])
+async def test_an_open_negotiation_keeps_its_price_basis_and_an_explicit_amount(
+    tmp_path, monkeypatch, change, named_by
+):
+    """A later round is priced from the rate the negotiation opened on, however
+    the listing's rate changed, and an amount the buyer counters with and the
+    seller takes, or an administrator force-accepts, is the one agreed."""
+    async with _storefront(tmp_path, monkeypatch) as world:
+        listed = _listed(await _entry(world))
+        countered = await _countered(world)
+        if change == "entry":
+            (rate,) = (await _entry(world))["rates"]
+            await _restate(world, rates=[{**rate, "value": str(3 * listed)}])
+        else:
+            await _approve_tripled_rate(world)
+        assert _listed(await _entry(world)) == 3 * listed
+
+        offer = listed * 96 // 100
+        later = await _counter(world, countered, offer)
+
+        assert later["action"] == "counter", later
+        assert int(later["proposal"]["fields"]["amount"]) == (offer + listed) // 2
+
+        if named_by == "buyer":
+            agreed = await _counter(world, countered, listed * 3 // 2)
+            assert agreed["action"] == "accept", agreed
+        else:
+            await world.admin.force_accept_negotiation(
+                world.listing_id, countered["negotiation_id"], amount=listed * 3 // 2
+            )
+        agreed_at, price, _state = _agreed(world, countered["negotiation_id"])
+        assert agreed_at is not None and int(price) == listed * 3 // 2
+
+
+async def test_a_new_negotiation_is_priced_at_the_newly_approved_rate(
+    tmp_path, monkeypatch
+):
+    async with _storefront(tmp_path, monkeypatch) as world:
+        listed = _listed(await _entry(world))
+        await _approve_tripled_rate(world)
+
+        new = await _open(world)
+
+        assert new["action"] == "counter", new
+        rate = 3 * listed
+        assert int(new["proposal"]["fields"]["amount"]) == (
+            rate * 95 // 100 + rate
+        ) // 2
+
+
 # -- acceptance of an open thread, over each path ----------------------------
 # The fourth path, an opening the seller accepts, has no thread to take.
 
@@ -791,14 +868,7 @@ async def test_an_approved_escrow_rate_change_refuses_nothing(tmp_path, monkeypa
         countered = await _countered(world)
         before = await _entry(world)
 
-        object.__setattr__(
-            world.runtime,
-            "publication_clauses",
-            compile_publication_clauses(
-                [{**CONFIGURED_CLAUSES_RAW[0], "rate": "3"}]
-            ),
-        )
-        await world.approve_awaiting()
+        await _approve_tripled_rate(world)
         assert (await _entry(world))["rates"] != before["rates"]
         await _take(world, countered, "accept")
 
