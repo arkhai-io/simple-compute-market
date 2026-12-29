@@ -465,17 +465,20 @@ to restore, since dropping the table would let a withdrawn id mint again.
 
 ### The recorded contract
 
-The registry package carries, under `core_registry/contract_data/`, the contract of the
-three recovery operations — the issuance, the withdrawal and the exact-key revoke — for
-a consumer that calls them over HTTP:
+A consumer that calls the three recovery operations over HTTP — the issuance, the
+withdrawal and the exact-key revoke — builds against two things the registry package
+carries:
 
-- `api-key-issuance.v1.openapi.json`, their OpenAPI, every answer with its schema;
-- `api-key-issuance.v1.cases.json`, requests with their expected or lost answers, which
-  a consumer replays against its double. Its `vocabulary` states what each step says,
-  which values the replayer supplies and what state a case starts from;
-- `api-key-issuance.served.json`, the versions the package serves.
+- `core_registry/openapi.json`, the specification the registry serves from, which states
+  the three with every answer and its schema, beside the registry's other operations;
+- `core_registry/contract_data/api-key-issuance.v1.cases.json`, requests with their
+  expected or lost answers, which a consumer replays against its double. Its `vocabulary`
+  states what each step says, which values the replayer supplies and what state a case
+  starts from.
 
-The registry's tests hold the served application to each served version. What a later
+Each version the registry serves has a cases file of its own, named by its version, and the
+registry's tests replay every such file with each answer held to the specification, so a
+version whose operation the specification lost fails. What a later
 version must preserve is
 [the specification's](spec.md#requirement-the-key-issuance-contract-is-recorded-in-versioned-artifacts):
 a breaking change takes a path of its own, which a registry serving only v1 refuses

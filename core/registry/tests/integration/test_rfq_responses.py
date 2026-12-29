@@ -35,12 +35,12 @@ from sqlalchemy import create_engine, func, inspect, select, text
 
 from core_registry.api import admission
 from core_registry.db.models import Publisher, RfqConsentRecord, RfqResponse
-from core_registry.main import api, app
+from core_registry.main import app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfq_records import ConsentSigner
 from core_registry.rfq_responses import RfqResponses
 from core_registry.rfqs import LOCK_STRIPES, RfqLimits, RfqRefused, Rfqs
-from tests.integration.conftest import database_snapshot
+from tests.integration.conftest import database_snapshot, full_app, served
 from tests.integration.test_rfqs import _create_record, _LosesItsRecord, _Pause, _PausingRfqs, _race
 
 T = 1_794_822_300
@@ -70,7 +70,7 @@ def held_time():
 def _client(registry_authority, signer: Ed25519Signer, role: str) -> RegistryClient:
     return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(full_app),
         signer=signer,
         caller_role=role,
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
@@ -584,13 +584,13 @@ async def test_a_selection_retried_after_the_retention_disclosure_changed_is_ans
     rfq = await owner.create_rfq({})
     response = await _respond(first, rfq)
     state = {"rfq_id": rfq.rfq_id, "reference": response.respondent_reference}
-    descriptor = api.state.registry_descriptor
+    descriptor = app.state.registry_descriptor
     retention = descriptor.rfqs.retention
 
     async def retention_changes():
         changed = retention.model_copy(update={"window_seconds": retention.window_seconds + DAY})
         rfqs = descriptor.rfqs.model_copy(update={"retention": changed})
-        monkeypatch.setattr(api.state, "registry_descriptor", descriptor.model_copy(update={"rfqs": rfqs}))
+        monkeypatch.setattr(app.state, "registry_descriptor", descriptor.model_copy(update={"rfqs": rfqs}))
 
     await run_double_dispatch(
         _select_case(owner, first, state, later_write=retention_changes), snapshot=database_snapshot(registry_database)
@@ -782,7 +782,7 @@ class _World:
     def __init__(self, db_sessions, registry_custody, registry_authority) -> None:
         self.sessions = db_sessions
         self.custody = registry_custody
-        self.disclosure = api.state.registry_descriptor.rfqs.retention.model_dump(mode="json")
+        self.disclosure = app.state.registry_descriptor.rfqs.retention.model_dump(mode="json")
         with db_sessions() as seeding:
             self.rfq = _rfqs(seeding).create(
                 owner=principal_text(OWNER.identity), body=b"{}", record=_create_record(registry_authority)

@@ -14,8 +14,8 @@ import json
 import httpx
 import pytest
 from registry_client.models import ValidatePublishRequest
+from tests.integration.conftest import served
 
-from core_registry.main import app
 
 
 def _client() -> httpx.AsyncClient:
@@ -24,7 +24,7 @@ def _client() -> httpx.AsyncClient:
     through its request model would fail verification rather than agree with
     a test that re-serialized it the same way."""
     return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
         base_url="http://test",
     )
 
@@ -206,3 +206,14 @@ async def test_null_max_duration_accepted() -> None:
         resp = await c.post("/api/v1/listings/validate-publish", json=payload)
     body = resp.json()
     assert body["valid"] is True
+
+
+# Rejection test: the client sends no null for a member it leaves out.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "member", ["storefront_url", "listing_resource", "accepted_escrows", "settlement_options", "demands"]
+)
+async def test_a_null_member_the_specification_never_makes_null_is_refused(member: str) -> None:
+    async with _client() as c:
+        resp = await c.post("/api/v1/listings/validate-publish", json=_valid_payload(**{member: None}))
+    assert resp.status_code == 422

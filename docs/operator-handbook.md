@@ -1680,9 +1680,9 @@ A caller follows these rules:
    key, it was minted and the withdrawal leaves it as it is: while its `revoked_at` is
    null it stays usable until you revoke it as in step 3.
 
-**A program that calls these routes** can build against the recorded contract in the
-registry package, `core_registry/contract_data/`: the OpenAPI document and the recorded
-cases of the issuance, the withdrawal and the revoke
+**A program that calls these routes** can build against the contract in the registry
+package: its API's specification, `core_registry/openapi.json`, and the recorded cases of
+the issuance, the withdrawal and the revoke, in `core_registry/contract_data/`
 ([registry discovery architecture, "The recorded contract"](../openspec/specs/registry-discovery/architecture.md#the-recorded-contract)).
 Pin the files by revision and digest, and branch on an answer's status and `code`, never
 on its `detail`.

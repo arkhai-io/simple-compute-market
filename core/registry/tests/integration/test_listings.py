@@ -16,7 +16,7 @@ from registry_client.models import (
     UpdateListingRequest,
 )
 from core_registry.db.models import Listing, OrderStatusEnum
-from core_registry.main import app
+from tests.integration.conftest import served
 
 
 def _listing_request(listing_id: str | None = None, **listing_resource_extras) -> ListingRequest:
@@ -151,7 +151,7 @@ class TestPublishOrder:
     async def test_unsigned_legacy_wire_is_rejected(self, registry_client):
         async with httpx.AsyncClient(
             base_url="http://test",
-            transport=httpx.ASGITransport(app=app),
+            transport=served(),
         ) as raw:
             response = await raw.post(
                 "/listings",
@@ -264,7 +264,7 @@ class TestDeleteOrder:
     ):
         async with RegistryClient(
             "http://test",
-            transport=httpx.ASGITransport(app=app),
+            transport=served(),
             signer=taker_signer,
             caller_role="seller",
             expected_registries=TrustedIdentitySet(
@@ -294,6 +294,17 @@ class TestUpdateOrderAuth:
         )
         assert result["status"] == "closed"
 
+    @pytest.mark.parametrize("updates", [{"status": 7}, {"status": None}, {"oracle_address": 7}], ids=str)
+    async def test_an_update_of_another_type_is_refused_and_changes_nothing(
+        self, registry_client, authenticated_open_order, updates
+    ):
+        with pytest.raises(RegistryClientError) as exc_info:
+            await registry_client.update_listing(
+                authenticated_open_order.listing_id, UpdateListingRequest(updates=updates)
+            )
+        assert exc_info.value.status_code == 422
+        assert (await registry_client.get_listing(authenticated_open_order.listing_id)).status == "open"
+
     async def test_non_owner_signature_rejected(
         self,
         registry_client,
@@ -303,7 +314,7 @@ class TestUpdateOrderAuth:
     ):
         async with RegistryClient(
             "http://test",
-            transport=httpx.ASGITransport(app=app),
+            transport=served(),
             signer=taker_signer,
             caller_role="seller",
             expected_registries=TrustedIdentitySet(

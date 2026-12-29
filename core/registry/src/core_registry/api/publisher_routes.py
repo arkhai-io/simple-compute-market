@@ -1,6 +1,6 @@
-"""Publisher discovery and principal-lifecycle routes.
+"""The handlers of publishers: discovery, and the lifecycle of a publisher's principal.
 
-Every route re-runs an exact retry. Rotation and retirement are keyed by the
+Every one re-runs an exact retry. Rotation and retirement are keyed by the
 rotation's nonce, so a retry after any later write finds the rotation it applied
 and changes nothing; each answers that rotation before the checks that govern
 applying a new intent, so a caller who lost its acknowledgement learns what
@@ -17,15 +17,17 @@ from datetime import timedelta
 from typing import Optional
 
 import injected_time
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
-from market_authenticated_requests import Admitted, RouteAdmission, path_resource
-from market_identity import ExactRetry, Identity, RotationRequest, canonical_rotation_bytes, verify_rotation
+from fastapi import Body, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
+from market_authenticated_requests import Admitted
+from market_identity import Identity, RotationRequest, canonical_rotation_bytes, verify_rotation
 from pydantic import ValidationError
 from sqlalchemy import desc, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core_registry.api.admission import READ_ROLES, WRITE_ROLES, admit_write, registry_core
+from core_registry.api.admission import admitted_request, require_write_access
+from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.api.utils import (
     find_identity_binding,
@@ -43,32 +45,21 @@ from core_registry.db.models import (
     PublisherIdentityRotation,
     utcnow,
 )
+from core_registry.generated.models import Publisher as PublisherRecord
+from core_registry.generated.models import PublisherPage, PublisherRotation
 
-router = APIRouter()
 _MAX_ROTATION_OVERLAP_SECONDS = 86_400
 
 
-def _rotation_resource(path_params: dict[str, str], body: bytes) -> str:
-    """A rotation's identifier: its publisher and its nonce."""
-
-    return f"{path_params['publisher_id']}:{path_params['nonce']}"
-
-
-@router.get("/publishers")
 async def list_publishers(
-    request: Request,
-    identifier: Optional[str] = Query(None),
-    scheme: Optional[str] = Query(None),
-    limit: int = Query(50, ge=1, le=200, description="Maximum results"),
-    offset: int = Query(0, ge=0, description="Pagination offset"),
-    admitted: Admitted = Depends(
-        RouteAdmission(registry_core, operation="publisher.list", roles=READ_ROLES, exact_retry=ExactRetry.RERUN)
-    ),
+    identifier: Optional[str] = None,
+    scheme: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    _access: None = Depends(require_read_access),
     db: Session = Depends(get_db),
-):
+) -> JSONResponse:
     """List stable publishers or resolve one exact canonical principal."""
-    require_read_access(request, db)
-
     if (identifier is None) != (scheme is None):
         raise HTTPException(
             status_code=400,
@@ -91,86 +82,49 @@ async def list_publishers(
             .all()
         )
         items = [publisher_to_dict(publisher) for publisher in publishers]
-    return {"items": items, "count": len(items)}
+    return answer(PublisherPage(items=items, count=len(items)))
 
 
-@router.get("/publishers/{publisher_id}")
 async def get_publisher(
-    request: Request,
-    publisher_id: int = Path(..., description="Stable publisher id"),
-    admitted: Admitted = Depends(
-        RouteAdmission(
-            registry_core,
-            operation="publisher.get",
-            roles=READ_ROLES,
-            exact_retry=ExactRetry.RERUN,
-            resource=path_resource("publisher_id"),
-        )
-    ),
+    publisher_id: int,
+    _access: None = Depends(require_read_access),
     db: Session = Depends(get_db),
-):
-    require_read_access(request, db)
+) -> JSONResponse:
     publisher = find_publisher_by_id(db, publisher_id)
     if publisher is None:
         raise HTTPException(status_code=404, detail="Publisher not found")
-    return publisher_to_dict(publisher)
+    return answer(PublisherRecord.model_validate(publisher_to_dict(publisher)))
 
 
-def _rotation_to_dict(rotation: PublisherIdentityRotation) -> dict:
+def _rotation(rotation: PublisherIdentityRotation) -> PublisherRotation:
     status = rotation.status
     deadline = rotation.retire_at
     instant = instant_comparable_with(deadline)
     if status == "overlap" and deadline is not None and deadline <= instant:
         status = "retired"
-    return {
-        "publisher_id": rotation.publisher_id,
-        "nonce": rotation.nonce,
-        "current": {
-            "scheme": rotation.current_scheme,
-            "identifier": rotation.current_identifier,
-        },
-        "replacement": {
-            "scheme": rotation.replacement_scheme,
-            "identifier": rotation.replacement_identifier,
-        },
-        "overlap_seconds": rotation.overlap_seconds,
-        "expires_at": rotation.expires_at,
-        "status": status,
-        "applied_at": rotation.applied_at.isoformat(),
-        "retire_at": (
-            rotation.retire_at.isoformat()
-            if rotation.retire_at is not None
-            else None
-        ),
-        "retired_at": (
-            rotation.retired_at.isoformat()
-            if rotation.retired_at is not None
-            else None
-        ),
-    }
+    return PublisherRotation(
+        publisher_id=rotation.publisher_id,
+        nonce=rotation.nonce,
+        current={"scheme": rotation.current_scheme, "identifier": rotation.current_identifier},
+        replacement={"scheme": rotation.replacement_scheme, "identifier": rotation.replacement_identifier},
+        overlap_seconds=rotation.overlap_seconds,
+        expires_at=rotation.expires_at,
+        status=status,
+        applied_at=rotation.applied_at.isoformat(),
+        retire_at=None if rotation.retire_at is None else rotation.retire_at.isoformat(),
+        retired_at=None if rotation.retired_at is None else rotation.retired_at.isoformat(),
+    )
 
 
-@router.post(
-    "/publishers/{publisher_id}/identity-rotations",
-)
 async def rotate_publisher_identity(
-    request: Request,
-    publisher_id: int = Path(..., description="Stable publisher id"),
-    admitted: Admitted = Depends(
-        RouteAdmission(
-            registry_core,
-            operation="publisher.identity.rotate",
-            roles=WRITE_ROLES,
-            exact_retry=ExactRetry.RERUN,
-            resource=path_resource("publisher_id"),
-        )
-    ),
-    body: dict = Body(..., description="Two-proof rotation request"),
+    publisher_id: int,
+    admitted: Admitted = Depends(admitted_request),
+    _access: None = Depends(require_write_access),
+    body: dict = Body(...),
     db: Session = Depends(get_db),
-):
+) -> JSONResponse:
     """Idempotently promote a replacement principal with bounded overlap."""
 
-    admit_write(admitted, request, db, accounts=False)
     if db.get_bind().dialect.name == "sqlite":
         # SQLite ignores SELECT ... FOR UPDATE. End the read transaction the
         # access check opened, then serialize the ownership transition before
@@ -185,6 +139,8 @@ async def rotate_publisher_identity(
     )
     if publisher is None:
         raise HTTPException(status_code=404, detail="Publisher not found")
+    # Read here rather than as the handler's input: a malformed request is answered
+    # 400, and only once its publisher is found.
     try:
         rotation_request = RotationRequest.model_validate(body)
     except ValidationError as exc:
@@ -225,7 +181,7 @@ async def rotate_publisher_identity(
     if existing is not None:
         if existing.intent_hash != intent_hash:
             raise HTTPException(status_code=409, detail="Rotation nonce intent mismatch")
-        return _rotation_to_dict(existing)
+        return answer(_rotation(existing))
 
     if intent.overlap_seconds > _MAX_ROTATION_OVERLAP_SECONDS:
         raise HTTPException(status_code=400, detail="Rotation overlap exceeds registry bound")
@@ -315,30 +271,17 @@ async def rotate_publisher_identity(
             status_code=409,
             detail="Publisher rotation conflicts with an existing binding",
         ) from exc
-    response_body = _rotation_to_dict(rotation)
+    applied = _rotation(rotation)
     db.commit()
-    return response_body
+    return answer(applied)
 
 
-@router.get(
-    "/publishers/{publisher_id}/identity-rotations/{nonce}",
-)
 async def get_publisher_rotation(
-    request: Request,
-    publisher_id: int = Path(...),
-    nonce: str = Path(...),
-    admitted: Admitted = Depends(
-        RouteAdmission(
-            registry_core,
-            operation="publisher.identity.rotation.read",
-            roles=READ_ROLES,
-            exact_retry=ExactRetry.RERUN,
-            resource=_rotation_resource,
-        )
-    ),
+    publisher_id: int,
+    nonce: str,
+    _access: None = Depends(require_read_access),
     db: Session = Depends(get_db),
-):
-    require_read_access(request, db)
+) -> JSONResponse:
     rotation = (
         db.query(PublisherIdentityRotation)
         .filter(
@@ -349,30 +292,18 @@ async def get_publisher_rotation(
     )
     if rotation is None:
         raise HTTPException(status_code=404, detail="Publisher rotation not found")
-    return _rotation_to_dict(rotation)
+    return answer(_rotation(rotation))
 
 
-@router.post(
-    "/publishers/{publisher_id}/identity-rotations/{nonce}/retire",
-)
 async def retire_publisher_identity(
-    request: Request,
-    publisher_id: int = Path(...),
-    nonce: str = Path(...),
-    admitted: Admitted = Depends(
-        RouteAdmission(
-            registry_core,
-            operation="publisher.identity.retire",
-            roles=WRITE_ROLES,
-            exact_retry=ExactRetry.RERUN,
-            resource=_rotation_resource,
-        )
-    ),
+    publisher_id: int,
+    nonce: str,
+    admitted: Admitted = Depends(admitted_request),
+    _access: None = Depends(require_write_access),
     db: Session = Depends(get_db),
-):
+) -> JSONResponse:
     """Retire the overlap principal after the replacement acknowledges authority."""
 
-    admit_write(admitted, request, db, accounts=False)
     rotation = (
         db.query(PublisherIdentityRotation)
         .filter(
@@ -393,7 +324,7 @@ async def retire_publisher_identity(
     # governs retiring one, so a retirement's exact retry after the replacement
     # rotated again learns that it applied.
     if rotation.status == "retired":
-        return _rotation_to_dict(rotation)
+        return answer(_rotation(rotation))
     publisher = rotation.publisher
     if not publisher_accepts_identity(publisher, replacement, primary_only=True):
         raise HTTPException(status_code=403, detail="Replacement principal is not primary")
@@ -413,6 +344,6 @@ async def retire_publisher_identity(
     current.retired_at = now
     rotation.status = "retired"
     rotation.retired_at = now
-    response_body = _rotation_to_dict(rotation)
+    applied = _rotation(rotation)
     db.commit()
-    return response_body
+    return answer(applied)

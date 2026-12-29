@@ -40,7 +40,9 @@ class Service:
         return f"{self.package}/{CLASS_MAPPING_FILE}"
 
 
-SERVICES: tuple[Service, ...] = ()
+SERVICES: tuple[Service, ...] = (
+    Service("registry", package="core/registry/src/core_registry", client="core/registry-client/src/registry_client"),
+)
 
 #: The clients the build generates for a kit's own tests, into those tests: of a fixture
 #: service, whose classes are written by hand and whose specification no script over

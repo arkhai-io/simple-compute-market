@@ -21,10 +21,11 @@ import injected_time
 import pytest
 import pytest_asyncio
 from injected_time import InjectedTime
-from market_identity import principal_text
+from market_identity import TrustedIdentitySet, principal_text
+from registry_client import RegistryClient
 
 from core_registry.config import settings
-from core_registry.main import app
+from tests.integration.conftest import served
 
 
 @pytest_asyncio.fixture
@@ -33,7 +34,7 @@ async def raw_client():
     RegistryClient wrapper. Used to send custom Authorization headers
     that the typed client doesn't surface."""
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test",
+        transport=served(), base_url="http://test",
     ) as c:
         yield c
 
@@ -180,6 +181,23 @@ class TestGatesDisabled(_GateBase):
         monkeypatch.setattr(settings, "require_write_api_key", False)
         assert (await _probe_read(raw_client)).status_code == 200
         assert (await _probe_write(raw_client)).status_code == 201
+
+    @pytest.mark.parametrize("scope", ["read", "write"])
+    async def test_a_read_sending_a_key_is_served_when_the_gate_is_off(
+        self, raw_client, maker_signer, registry_authority, monkeypatch, scope
+    ):
+        monkeypatch.setattr(settings, "require_read_api_key", False)
+        raw, _ = await self._mint(raw_client, scope=scope)
+        async with RegistryClient(
+            "http://test",
+            transport=served(),
+            signer=maker_signer,
+            caller_role="seller",
+            expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
+            registry_authority="test-registry",
+            api_key=raw,
+        ) as client:
+            assert (await client.list_listings()).listings == []
 
 
 class TestReadGate(_GateBase):

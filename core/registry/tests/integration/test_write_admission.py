@@ -61,8 +61,8 @@ from core_registry.db.models import (
     RfqResponse,
     RfqWriteRecord,
 )
-from core_registry.main import api, app
-from tests.integration.conftest import ED25519_SECRET
+from core_registry.main import app
+from tests.integration.conftest import ED25519_SECRET, full_app, served
 
 T = 1_794_822_300
 CURRENT_KID = "development-2026-12-a"
@@ -135,7 +135,7 @@ class _Authorization(httpx.AsyncBaseTransport):
     key, and its signature does not cover the header."""
 
     def __init__(self, value: str) -> None:
-        self._registry = httpx.ASGITransport(app=app)
+        self._registry = served(full_app)
         self._value = value
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -165,7 +165,7 @@ def _client(
         caller_role=role,
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
         registry_authority="test-registry",
-        transport=transport or httpx.ASGITransport(app=app),
+        transport=transport or served(full_app),
         api_key=api_key,
         certificates=source,
     )
@@ -220,7 +220,7 @@ def _listing(listing_id: str) -> dict:
 # calls, which set a case up with a key, are deferred debt under the rule that
 # the typed client is the contract, recorded in the change index's unowned work.
 async def _mint(scope: str) -> tuple[str, int]:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(transport=served(full_app), base_url="http://test") as http:
         minted = await http.post(
             "/admin/api-keys", headers={"Authorization": f"Bearer {ADMIN_KEY}"}, json={"name": scope, "scope": scope}
         )
@@ -228,7 +228,7 @@ async def _mint(scope: str) -> tuple[str, int]:
 
 
 async def _revoke(key_id: int) -> None:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(transport=served(full_app), base_url="http://test") as http:
         await http.delete(f"/admin/api-keys/{key_id}", headers={"Authorization": f"Bearer {ADMIN_KEY}"})
 
 
@@ -314,6 +314,17 @@ async def test_a_gated_write_presenting_no_grant_is_refused_naming_both_grants(
 
     assert refused.value.accepts == ("write_key", "account")
     assert (refused.value.certificate_sent, refused.value.no_certificate) == (False, reason)
+    assert db_session.query(Rfq).count() == 0
+
+
+async def test_a_gated_write_whose_certificate_is_refused_is_not_admitted(
+    gated, rfqs_offered, registry_authority, db_session
+):
+    with pytest.raises(RegistryClientError) as refused:
+        await _create(registry_authority, _certificate(key=development_issuer_key("development-unlisted")))
+
+    assert refused.value.status_code == 401
+    assert _refusal(refused) == {"code": "account_certificate_refused", "check": "signature"}
     assert db_session.query(Rfq).count() == 0
 
 
@@ -591,7 +602,7 @@ def failing_commits(db_sessions):
     """Serve each request a session whose commit fails, as a database failing
     once the route has written would."""
 
-    served = api.dependency_overrides[get_db]
+    served = app.dependency_overrides[get_db]
 
     def failing_db():
         session = db_sessions()
@@ -601,9 +612,9 @@ def failing_commits(db_sessions):
         finally:
             session.close()
 
-    api.dependency_overrides[get_db] = failing_db
+    app.dependency_overrides[get_db] = failing_db
     yield
-    api.dependency_overrides[get_db] = served
+    app.dependency_overrides[get_db] = served
 
 
 async def test_an_admitted_write_whose_route_raises_is_logged_with_500(

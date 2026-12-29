@@ -40,10 +40,10 @@ from sqlalchemy.orm import Session
 from core_registry import migrate
 from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
 from core_registry.db.models import RfqResponse
-from core_registry.main import api, app, lifespan
+from core_registry.main import app, lifespan
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfqs import RfqLimits, Rfqs
-from tests.integration.conftest import configure_startup, mount_time_route, new_keyset_text
+from tests.integration.conftest import configure_startup, full_app, new_keyset_text, served
 
 T = 1_794_822_300
 DAY = 86_400
@@ -64,7 +64,6 @@ def held_time(monkeypatch):
     before = injected_time.installed()
     source = InjectedTime(start=T)
     injected_time.install(source)
-    mount_time_route()
     yield source
     injected_time.install(before)
 
@@ -166,7 +165,7 @@ def _buyer(registry_authority) -> RegistryClient:
     """The RFQ's owner, reading through the typed client as a buyer."""
     return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(full_app),
         signer=OWNER,
         caller_role="buyer",
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
@@ -188,12 +187,12 @@ async def test_rfqs_on_refuse_startup_without_a_usable_keyset_naming_the_setting
     start(keyset={"unset": None, "unusable": secret}[keyset])
 
     with pytest.raises(KeysetConfigurationError) as refused:
-        async with lifespan(api):
+        async with lifespan(app):
             raise AssertionError("the registry started with RFQs on and no usable keyset")
 
     assert INTRODUCTION_CUSTODY_KEYSET_SETTING in str(refused.value)
     assert secret not in str(refused.value)
-    assert not hasattr(api.state, "registry_custody")
+    assert not hasattr(app.state, "registry_custody")
 
 
 async def test_rfqs_on_refuse_startup_naming_a_stored_key_the_keyset_lacks(
@@ -204,7 +203,7 @@ async def test_rfqs_on_refuse_startup_naming_a_stored_key_the_keyset_lacks(
     start(keyset=new_keyset_text())
 
     with pytest.raises(MissingKeysError) as refused:
-        async with lifespan(api):
+        async with lifespan(app):
             raise AssertionError("the registry started without a key its contacts name")
 
     assert refused.value.key_ids == frozenset({stored_key})
@@ -212,14 +211,14 @@ async def test_rfqs_on_refuse_startup_naming_a_stored_key_the_keyset_lacks(
 
 
 async def test_rfqs_off_start_without_a_keyset_and_run_no_re_encryption(
-    start, registry_client
+    start, full_registry_client
 ) -> None:
     start(rfqs_enabled=False, keyset=None)
 
-    async with lifespan(api):
-        status = await registry_client.get_admin_status(admin_key=ADMIN_KEY)
+    async with lifespan(app):
+        status = await full_registry_client.get_admin_status(admin_key=ADMIN_KEY)
         with pytest.raises(RegistryClientError) as absent:
-            await registry_client.run_loop_cycle("introduction_rekey", admin_key=ADMIN_KEY)
+            await full_registry_client.run_loop_cycle("introduction_rekey", admin_key=ADMIN_KEY)
 
     assert sorted(status.loops) == ["introduction_retention", "rfq_deadline"]
     assert absent.value.status_code == 404
@@ -230,18 +229,18 @@ async def test_rfqs_off_start_without_a_keyset_and_run_no_re_encryption(
 
 
 async def test_a_stepped_deadline_cycle_discards_a_held_contact_and_is_reported(
-    start, db_engine, registry_authority, custody, registry_client
+    start, db_engine, registry_authority, custody, full_registry_client
 ) -> None:
     response_id = _seed_pending_response(db_engine, registry_authority, custody, respond_by=T + DAY)
     start()
 
-    async with lifespan(api):
-        await registry_client.pause_loop("rfq_deadline", admin_key=ADMIN_KEY)
-        await registry_client.set_time(T + DAY, admin_key=ADMIN_KEY)
-        preview = await registry_client.preview_loop("rfq_deadline", admin_key=ADMIN_KEY)
+    async with lifespan(app):
+        await full_registry_client.pause_loop("rfq_deadline", admin_key=ADMIN_KEY)
+        await full_registry_client.set_time(T + DAY, admin_key=ADMIN_KEY)
+        preview = await full_registry_client.preview_loop("rfq_deadline", admin_key=ADMIN_KEY)
         held_before = _held(db_engine, custody, response_id)
-        cycle = await registry_client.run_loop_cycle("rfq_deadline", admin_key=ADMIN_KEY)
-        status = await registry_client.get_admin_status(admin_key=ADMIN_KEY)
+        cycle = await full_registry_client.run_loop_cycle("rfq_deadline", admin_key=ADMIN_KEY)
+        status = await full_registry_client.get_admin_status(admin_key=ADMIN_KEY)
 
     assert preview["eligible"] == [response_id]
     assert held_before is not None
@@ -256,16 +255,16 @@ async def test_a_stepped_deadline_cycle_discards_a_held_contact_and_is_reported(
 
 
 async def test_a_retention_preview_reports_and_changes_nothing(
-    start, db_engine, custody, registry_client
+    start, db_engine, custody, full_registry_client
 ) -> None:
     introduction_id = _reveal(db_engine, custody)
     start()
 
-    async with lifespan(api):
-        await registry_client.set_time(T + WINDOW, admin_key=ADMIN_KEY)
-        before = await registry_client.get_admin_status(admin_key=ADMIN_KEY)
-        preview = await registry_client.preview_loop("introduction_retention", admin_key=ADMIN_KEY)
-        after = await registry_client.get_admin_status(admin_key=ADMIN_KEY)
+    async with lifespan(app):
+        await full_registry_client.set_time(T + WINDOW, admin_key=ADMIN_KEY)
+        before = await full_registry_client.get_admin_status(admin_key=ADMIN_KEY)
+        preview = await full_registry_client.preview_loop("introduction_retention", admin_key=ADMIN_KEY)
+        after = await full_registry_client.get_admin_status(admin_key=ADMIN_KEY)
 
     assert preview["loop"] == "introduction_retention"
     assert preview["eligible"] == [introduction_id]
@@ -276,16 +275,16 @@ async def test_a_retention_preview_reports_and_changes_nothing(
 
 
 async def test_a_registry_restarted_with_rfqs_off_redacts_once_the_window_passes(
-    start, db_engine, custody, registry_client
+    start, db_engine, custody, full_registry_client
 ) -> None:
     _reveal(db_engine, custody)
     start(rfqs_enabled=False, keyset=None)
 
-    async with lifespan(api):
-        early = await registry_client.run_loop_cycle("introduction_retention", admin_key=ADMIN_KEY)
+    async with lifespan(app):
+        early = await full_registry_client.run_loop_cycle("introduction_retention", admin_key=ADMIN_KEY)
         unredacted = _introduction(db_engine, custody)
-        await registry_client.set_time(T + WINDOW, admin_key=ADMIN_KEY)
-        due = await registry_client.run_loop_cycle("introduction_retention", admin_key=ADMIN_KEY)
+        await full_registry_client.set_time(T + WINDOW, admin_key=ADMIN_KEY)
+        due = await full_registry_client.run_loop_cycle("introduction_retention", admin_key=ADMIN_KEY)
 
     assert early["redacted"] == 0
     assert isinstance(unredacted, RevealedIntroduction)
@@ -303,7 +302,7 @@ async def test_a_registry_restarted_with_rfqs_on_redacts_before_any_rfq_route_an
     held_time.set(T + WINDOW)
     start()
 
-    async with lifespan(api):
+    async with lifespan(app):
         # Nothing has been requested yet: startup did this before serving.
         introduction = _introduction(db_engine, custody)
         held = _held(db_engine, custody, response_id)
@@ -318,21 +317,21 @@ async def test_a_registry_restarted_with_rfqs_on_redacts_before_any_rfq_route_an
 
 
 async def test_the_lifecycle_controls_and_the_deletion_refuse_a_caller_without_the_administrator_key(
-    start, registry_client
+    start, full_registry_client
 ) -> None:
     start()
 
-    async with lifespan(api):
+    async with lifespan(app):
         refusals = []
         for call in (
-            registry_client.pause_loop("rfq_deadline", admin_key="not-the-key"),
-            registry_client.run_loop_cycle("introduction_retention", admin_key="not-the-key"),
-            registry_client.delete_introduction("introduction-1", admin_key="not-the-key"),
+            full_registry_client.pause_loop("rfq_deadline", admin_key="not-the-key"),
+            full_registry_client.run_loop_cycle("introduction_retention", admin_key="not-the-key"),
+            full_registry_client.delete_introduction("introduction-1", admin_key="not-the-key"),
         ):
             with pytest.raises(RegistryClientError) as refused:
                 await call
             refusals.append(refused.value.status_code)
-        status = await registry_client.get_admin_status(admin_key=ADMIN_KEY)
+        status = await full_registry_client.get_admin_status(admin_key=ADMIN_KEY)
 
     assert refusals == [401, 401, 401]
     assert status.loops["rfq_deadline"]["paused"] is False
@@ -343,16 +342,16 @@ async def test_the_lifecycle_controls_and_the_deletion_refuse_a_caller_without_t
 
 
 async def test_the_administrator_deletes_one_introduction_and_a_repeat_converges(
-    start, db_engine, custody, registry_client
+    start, db_engine, custody, full_registry_client
 ) -> None:
     _reveal(db_engine, custody)
     _reveal(db_engine, custody, "introduction-2")
     start()
 
-    async with lifespan(api):
-        deleted = await registry_client.delete_introduction("introduction-1", admin_key=ADMIN_KEY)
-        repeated = await registry_client.delete_introduction("introduction-1", admin_key=ADMIN_KEY)
-        unknown = await registry_client.delete_introduction("introduction-unknown", admin_key=ADMIN_KEY)
+    async with lifespan(app):
+        deleted = await full_registry_client.delete_introduction("introduction-1", admin_key=ADMIN_KEY)
+        repeated = await full_registry_client.delete_introduction("introduction-1", admin_key=ADMIN_KEY)
+        unknown = await full_registry_client.delete_introduction("introduction-unknown", admin_key=ADMIN_KEY)
 
     tombstone = _introduction(db_engine, custody)
     assert isinstance(tombstone, RedactedIntroduction)

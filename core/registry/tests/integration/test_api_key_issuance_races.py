@@ -50,7 +50,8 @@ from core_registry.db.database import (
     open_issuance_database,
 )
 from core_registry.key_issuance import KeyIssuance, Minted, Repeated
-from core_registry.main import api, app
+from core_registry.main import app
+from tests.integration.conftest import served
 
 ADMIN_KEY = "admin-token"
 WRITE = {"name": "storefront-a", "scope": "write"}
@@ -168,7 +169,7 @@ async def pause(serve_issuances_from_the_test_database: Engine) -> AsyncIterator
     engine = serve_issuances_from_the_test_database
     held = Pause()
     held.watch(engine)
-    api.dependency_overrides[key_issuance] = _pausing(held)
+    app.dependency_overrides[key_issuance] = _pausing(held)
     try:
         yield held
     finally:
@@ -179,14 +180,14 @@ async def pause(serve_issuances_from_the_test_database: Engine) -> AsyncIterator
         for task in pending:
             task.cancel()
         held.unwatch(engine)
-        api.dependency_overrides.pop(key_issuance, None)
+        app.dependency_overrides.pop(key_issuance, None)
         assert not pending, "a request the test started was never answered"
 
 
 @pytest_asyncio.fixture
 async def client():
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as made:
         yield made
 

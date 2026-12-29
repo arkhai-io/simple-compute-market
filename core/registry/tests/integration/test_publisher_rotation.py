@@ -15,16 +15,13 @@ from collections.abc import Iterator
 import httpx
 import injected_time
 import pytest
-from fastapi.routing import APIRoute
 from injected_time import InjectedTime
-from market_authenticated_requests import RouteAdmission
 from market_identity import ExactRetry, Signer, TrustedIdentitySet
 from request_replay.harness import DoubleDispatchCase, assert_complete, run_double_dispatch
 
 from registry_client import RegistryClient, RegistryClientError
 from registry_client.models import ListingRequest, UpdateListingRequest, ValidatePublishRequest
-from core_registry.main import api, app
-from tests.integration.conftest import database_snapshot
+from tests.integration.conftest import SPECIFICATION, database_snapshot, served
 from tests.integration.test_rfq_responses import _end_case, _select_case
 
 pytestmark = pytest.mark.asyncio
@@ -85,7 +82,7 @@ async def test_rotation_is_idempotent_and_retire_last_preserves_owner(
     )
     async with RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
         signer=ed25519_signer,
         caller_role="seller",
         expected_registries=TrustedIdentitySet(
@@ -143,7 +140,7 @@ async def test_rotation_without_replacement_proof_is_rejected(
     }
     async with httpx.AsyncClient(
         base_url="http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
     ) as raw:
         response = await raw.post(f"/publishers/{publisher_id}/identity-rotations", json=body)
     assert response.status_code == 400
@@ -162,7 +159,7 @@ def held_time() -> Iterator[InjectedTime]:
 def _client(signer: Signer, registry_authority: Signer) -> RegistryClient:
     return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
         signer=signer,
         caller_role="seller",
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
@@ -284,23 +281,17 @@ async def test_a_validation_retried_after_a_publication_changes_nothing(
 def _rerun_mutations() -> set[str]:
     """Every operation of the registry's that re-runs an exact retry and is not a read."""
 
-    operations = set()
-    for route in api.routes:
-        if not isinstance(route, APIRoute) or route.methods == {"GET"}:
-            continue
-        for dependency in route.dependant.dependencies:
-            admission = dependency.call
-            if isinstance(admission, RouteAdmission) and admission.exact_retry is ExactRetry.RERUN:
-                operations.add(admission.operation)
-    return operations
+    return {
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.exact_retry is ExactRetry.RERUN and operation.method != "GET"
+    }
 
 
 async def test_every_rerun_mutation_has_a_double_dispatch_case(
-    maker_signer, ed25519_signer, taker_signer, registry_authority, rfqs_offered
+    maker_signer, ed25519_signer, taker_signer, registry_authority
 ) -> None:
-    """With the RFQ routes served, as a registry offering RFQs serves them, every
-    re-run mutation of the registry's has its case, the RFQ cases being
-    ``test_rfq_responses``' own."""
+    """The RFQ operations' cases are ``test_rfq_responses``' own."""
 
     async with (
         _client(maker_signer, registry_authority) as publisher,

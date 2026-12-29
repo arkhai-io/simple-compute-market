@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -31,19 +32,25 @@ def _project(root: Path, path: str, body: str, package: str | None = "pkg") -> P
     return project
 
 
+def _problems(root: Path, services: Sequence[Service] = ()) -> list[str]:
+    """What the check finds in a tree whose services are those given, not this repository's."""
+
+    return checker.problems(root, services)
+
+
 CONFORMING = HATCH + '\n[tool.hatch.build.targets.wheel]\npackages = ["src/pkg"]\n'
 
 
 def test_a_conforming_project_passes(tmp_path):
     _project(tmp_path, "kit/a", CONFORMING)
 
-    assert checker.problems(tmp_path) == []
+    assert _problems(tmp_path) == []
 
 
 def test_the_generated_folder_is_the_one_artifact_a_wheel_may_name(tmp_path):
     _project(tmp_path, "kit/a", CONFORMING + 'artifacts = ["src/pkg/generated/"]\n')
 
-    assert checker.problems(tmp_path) == []
+    assert _problems(tmp_path) == []
 
 
 @pytest.mark.parametrize("artifacts", [
@@ -52,7 +59,7 @@ def test_the_generated_folder_is_the_one_artifact_a_wheel_may_name(tmp_path):
 def test_any_other_artifact_is_refused(tmp_path, artifacts):
     _project(tmp_path, "a", CONFORMING + f"artifacts = {artifacts}\n")
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         'a: the wheel target must be exactly packages = ["src/<package>"] (also sets artifacts)'
     ]
 
@@ -61,7 +68,7 @@ def test_a_listed_package_whose_wheel_leaves_out_its_generated_code_is_refused(t
     _project(tmp_path, "service", CONFORMING + 'artifacts = ["src/pkg/generated/"]\n')
     _project(tmp_path, "client", CONFORMING)
 
-    assert checker.problems(tmp_path, [Service("s", "service/src/pkg", "client/src/pkg")]) == [
+    assert _problems(tmp_path, [Service("s", "service/src/pkg", "client/src/pkg")]) == [
         'client: its wheel leaves out its generated code; set artifacts = ["src/pkg/generated/"]'
     ]
 
@@ -70,7 +77,7 @@ def test_a_directory_mapped_package_is_refused(tmp_path):
     _project(tmp_path, "domains/buyer", HATCH + '\n[tool.hatch.build.targets.wheel]\ninclude = ["/*.py"]\n\n'
              '[tool.hatch.build.targets.wheel.sources]\n"" = "domains/buyer/"\n', package=None)
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         'domains/buyer: the wheel target must be exactly packages = ["src/<package>"] (also sets include, sources)'
     ]
 
@@ -79,7 +86,7 @@ def test_several_packages_or_another_backend_are_refused(tmp_path):
     _project(tmp_path, "a", HATCH + '\n[tool.hatch.build.targets.wheel]\npackages = ["src/pkg", "src/other"]\n')
     _project(tmp_path, "b", '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n')
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         'a: the wheel target must be exactly packages = ["src/<package>"]',
         "b: builds with setuptools.build_meta; use hatchling",
     ]
@@ -88,13 +95,13 @@ def test_several_packages_or_another_backend_are_refused(tmp_path):
 def test_a_named_package_must_exist(tmp_path):
     _project(tmp_path, "a", CONFORMING, package="elsewhere")
 
-    assert checker.problems(tmp_path) == ["a: src/pkg is not a package"]
+    assert _problems(tmp_path) == ["a: src/pkg is not a package"]
 
 
 def test_force_include_is_refused(tmp_path):
     _project(tmp_path, "a", CONFORMING + 'force-include = { "src/pkg/py.typed" = "pkg/py.typed" }\n')
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         'a: the wheel target must be exactly packages = ["src/<package>"] (also sets force-include)'
     ]
 
@@ -103,7 +110,7 @@ def test_uv_settings_that_restate_the_layout_are_refused(tmp_path):
     _project(tmp_path, "a", CONFORMING + '\n[tool.uv]\nfind-links = ["../.dist"]\ncache-keys = [{ file = "*.py" }]\n'
              '\n[tool.uv.sources]\nsibling = { path = "../sibling", editable = true }\ntorch = { index = "cpu" }\n')
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         "a: declares [tool.uv] find-links",
         "a: declares [tool.uv] cache-keys",
         "a: resolves sibling from the path ../sibling; use the wheelhouse",
@@ -113,7 +120,7 @@ def test_uv_settings_that_restate_the_layout_are_refused(tmp_path):
 def test_a_virtual_project_is_outside_the_wheel_rule(tmp_path):
     _project(tmp_path, "iac", "[tool.uv]\npackage = false\n", package=None)
 
-    assert checker.problems(tmp_path) == []
+    assert _problems(tmp_path) == []
 
 
 def test_disabling_editable_installs_is_refused(tmp_path):
@@ -122,7 +129,7 @@ def test_disabling_editable_installs_is_refused(tmp_path):
     (tmp_path / ".github/workflows").mkdir(parents=True)
     (tmp_path / ".github/workflows/tests.yml").write_text("matrix: { no_editable: true }\n", "utf-8")
 
-    assert checker.problems(tmp_path) == [
+    assert _problems(tmp_path) == [
         "kit/a/Makefile:1: disables editable installs",
         ".github/workflows/tests.yml:1: disables editable installs",
     ]

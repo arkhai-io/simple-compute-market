@@ -24,6 +24,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 import injected_time
@@ -46,20 +47,18 @@ from market_identity import (
 from sqlalchemy import Engine, create_engine, inspect, make_url, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import sessionmaker
-from starlette.routing import Match
 from tink import aead, json_proto_keyset_format, secret_key_access
 from tink.testing import keyset_builder
 
+from market_authenticated_requests import load_specification
+from market_signed_http.fixtures.answer_check import AnswerCheck
 from registry_client import RegistryClient, request_route
 from core_registry.api import admission
-from core_registry.api.admin_routes import make_time_router
-from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
-from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import INTRODUCTION_CUSTODY_KEYSET_SETTING, settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.database import close_issuance_database, get_db, open_issuance_database
 from core_registry.db.migrations import migrate_database
-from core_registry.main import api, app
+from core_registry.main import app, create_application
 
 MAKER_SECRET = bytes.fromhex(
     "5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
@@ -71,18 +70,25 @@ ED25519_SECRET = bytes(range(32))
 MAKER_ADDRESS = "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 TAKER_ADDRESS = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 DESCRIPTOR_PATH = "/.well-known/arkhai/registry-descriptor.json"
+SPECIFICATION = load_specification("core_registry")
+DESCRIPTOR_OPERATION = next(
+    operation.signed_operation for operation in SPECIFICATION.operations if operation.path == DESCRIPTOR_PATH
+)
+
+#: The registry serving every operation of its specification, as one offering RFQs under
+#: injected time does. The suite's process starts with neither, so ``app``, the
+#: application the registry's own composition root built, serves the rest alone. The two
+#: share their state and their dependency overrides, so a fixture sets both.
+full_app = create_application({"rfqs": True, "injected-time": True})
+full_app.wrapped.state = app.state
+full_app.wrapped.dependency_overrides = app.dependency_overrides
 
 
-def mount_time_route() -> None:
-    """Mount the time route on the suite's app once, as an injected registry does.
+def served(application: Any = app) -> AnswerCheck:
+    """The suite's connection to a served registry, which holds every answer to the
+    registry's specification."""
 
-    The registry mounts it only when its source is injected when it is imported,
-    which the suite's process is not; once mounted it stays, and under wall time
-    it sets nothing and answers 404, as the unmounted route's absence does."""
-
-    scope = {"type": "http", "path": "/admin/time", "method": "POST", "root_path": ""}
-    if not any(route.matches(scope)[0] is Match.FULL for route in api.routes):
-        api.include_router(make_time_router())
+    return AnswerCheck(httpx.ASGITransport(app=application), SPECIFICATION.document)
 
 
 def new_keyset_text() -> str:
@@ -308,7 +314,7 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
     signer = Ed25519Signer(bytes(range(1, 33)))
     replay_engine = create_engine(registry_database)
     admission.bind(signer=signer, store=sqlalchemy_replay_store(replay_engine), account_issuers=account_issuers)
-    api.state.registry_descriptor = RegistryDescriptor.model_validate(
+    app.state.registry_descriptor = RegistryDescriptor.model_validate(
         {
             "access": {"posture": "public"},
             "authority": {
@@ -329,30 +335,27 @@ def registry_authority(monkeypatch, registry_database: str, account_issuers):
         "test-registry",
     )
     yield signer
-    del api.state.registry_descriptor
+    del app.state.registry_descriptor
     replay_engine.dispose()
 
 
 @pytest.fixture
 def rfqs_offered(registry_authority, registry_database, tmp_path):
-    """Serve the RFQ routes on the suite's app, compose introduction custody on
-    its database under a keyset of the test's own, and state the offer in its
-    descriptor, as a registry started with ``REGISTRY_RFQS_ENABLED`` on does. The
-    suite's process starts with it off, so the routes and custody are removed
-    again after the test. Custody's loops are composed but not run on their
+    """Compose introduction custody on the suite's database under a keyset of the
+    test's own, and state the offer in the descriptor, as a registry started with
+    ``REGISTRY_RFQS_ENABLED`` on does; ``full_app`` serves the RFQ operations. Custody
+    is removed again after the test, and its loops are composed but not run on their
     timers: a test steps one through its lifecycle controls."""
 
-    served = list(api.router.routes)
-    api.include_router(rfq_router)
-    composed = api.state.registry_custody = open_registry_custody(
+    composed = app.state.registry_custody = open_registry_custody(
         registry_database,
         keyset=load_keyset(new_keyset_text(), setting=INTRODUCTION_CUSTODY_KEYSET_SETTING),
         retention_seconds=settings.introduction_retention_seconds,
         deadline_interval_seconds=settings.rfq_deadline_interval_seconds,
         rfq_retention_seconds=settings.rfq_retention_seconds,
     )
-    api.state.registry_descriptor = RegistryDescriptor.model_validate(
-        api.state.registry_descriptor.to_wire()
+    app.state.registry_descriptor = RegistryDescriptor.model_validate(
+        app.state.registry_descriptor.to_wire()
         | {
             "rfqs": {
                 "offered": True,
@@ -364,9 +367,8 @@ def rfqs_offered(registry_authority, registry_database, tmp_path):
     composed.engine.dispose()
     # A test that starts the registry's own lifespan meanwhile replaces this
     # custody with the lifespan's, which removes its own when it stops.
-    if getattr(api.state, "registry_custody", None) is composed:
-        del api.state.registry_custody
-    api.router.routes[:] = served
+    if getattr(app.state, "registry_custody", None) is composed:
+        del app.state.registry_custody
 
 
 @pytest.fixture(autouse=True)
@@ -378,9 +380,9 @@ def serve_requests_from_the_test_database(db_sessions):
         finally:
             session.close()
 
-    api.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_db] = override_get_db
     yield
-    api.dependency_overrides.pop(get_db, None)
+    app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.fixture(autouse=True)
@@ -454,21 +456,28 @@ def sign_raw_marketplace_requests(monkeypatch, registry_authority):
     monkeypatch.setattr(httpx.AsyncClient, "request", signed_request)
 
 
-@pytest_asyncio.fixture
-async def registry_client(
-    maker_signer,
-    registry_authority,
-) -> RegistryClient:
-    async with RegistryClient(
+def _registry_client(application: Any, signer: Eip191Signer, authority: Ed25519Signer) -> RegistryClient:
+    return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
-        signer=maker_signer,
+        transport=served(application),
+        signer=signer,
         caller_role="seller",
-        expected_registries=TrustedIdentitySet(
-            identities=(registry_authority.identity,)
-        ),
+        expected_registries=TrustedIdentitySet(identities=(authority.identity,)),
         registry_authority="test-registry",
-    ) as client:
+    )
+
+
+@pytest_asyncio.fixture
+async def registry_client(maker_signer, registry_authority) -> RegistryClient:
+    async with _registry_client(app, maker_signer, registry_authority) as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def full_registry_client(maker_signer, registry_authority) -> RegistryClient:
+    """The typed client of ``full_app``, the registry serving every operation."""
+
+    async with _registry_client(full_app, maker_signer, registry_authority) as client:
         yield client
 
 
@@ -521,7 +530,7 @@ def registry_pair(registry_authority, registry_database, other_database):
         Registry(registry_authority, registry_database),
         Registry(Ed25519Signer(bytes(range(2, 34))), other_database),
     )
-    descriptor = api.state.registry_descriptor
+    descriptor = app.state.registry_descriptor
     stores = []
 
     @contextmanager
@@ -534,7 +543,7 @@ def registry_pair(registry_authority, registry_database, other_database):
             account_issuers=(),
         )
         open_issuance_database(registry.database)
-        api.state.registry_descriptor = RegistryDescriptor.model_validate(
+        app.state.registry_descriptor = RegistryDescriptor.model_validate(
             descriptor.to_wire()
             | {
                 "authority": {
@@ -556,7 +565,7 @@ async def signed_descriptor_principal() -> str:
     """The authority principal the served registry's descriptor names, read
     and verified as a caller reads it: signed by a key the descriptor names."""
     descriptor = await RegistryClient.bootstrap_registry_descriptor(
-        "http://test", allow_insecure_http=True, transport=httpx.ASGITransport(app=app)
+        "http://test", allow_insecure_http=True, transport=served()
     )
     (principal,) = descriptor.authority.principals
     named = principal.model_dump(mode="json")

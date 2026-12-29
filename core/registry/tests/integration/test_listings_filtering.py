@@ -18,13 +18,13 @@ from registry_client.models import ValidatePublishRequest
 
 from core_registry.api.filter_spec import compute_etag, get_loaded_spec
 from core_registry.db.models import Listing, OrderStatusEnum
-from core_registry.main import app
+from tests.integration.conftest import served
 
 
 @pytest.fixture
 def _raw_client():
     """httpx.AsyncClient over the served application, over the test database."""
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return httpx.AsyncClient(transport=served(), base_url="http://test")
 
 
 def _make_listing(db_session, publisher, listing_id: str, **offer_extras) -> Listing:

@@ -1,6 +1,6 @@
 """Integration test for GET /filter-spec.
 
-Exercises the full HTTP path through the gated router: spec loads from
+Exercises the full HTTP path through the read gate: spec loads from
 the shipped YAML, body+ETag are present, and the etag is stable across
 two reads. It also queries listings under the shipped spec's GPU filters,
 which a listing stating no GPU fails. The loader's structural validation
@@ -20,14 +20,14 @@ from registry_client import ListingRequest, RegistryClient, RegistryClientError,
 
 from core_registry.api import filter_spec as fs_mod
 from core_registry.config import Settings
-from core_registry.main import app
+from tests.integration.conftest import served
 
 
 @pytest.mark.asyncio
 async def test_filter_spec_endpoint_returns_loaded_spec(registry_client) -> None:
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as raw:
         resp = await raw.get("/filter-spec")
     assert resp.status_code == 200
@@ -106,7 +106,7 @@ async def test_gpu_filters_exclude_a_listing_stating_no_gpu(registry_client) -> 
 async def test_filter_spec_etag_stable_across_requests(registry_client) -> None:
 
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as raw:
         r1 = await raw.get("/filter-spec")
         r2 = await raw.get("/filter-spec")
@@ -139,7 +139,7 @@ async def test_the_etag_header_mirrors_the_served_spec_s_etag(registry_client, s
           - {name: region, path: $.listing_resource.region, op: in, value_type: string, on_missing: fail}
         """
     )
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as raw:
+    async with httpx.AsyncClient(transport=served(), base_url="http://test") as raw:
         response = await raw.get("/filter-spec")
     spec = await registry_client.get_filter_spec()
 
@@ -205,7 +205,7 @@ async def test_a_listing_read_whose_query_an_intermediary_changed_is_refused(
     registry verifies the query it received, so the read is refused as an
     invalid proof, signed, and runs nothing."""
 
-    registry = httpx.ASGITransport(app=app)
+    registry = served()
     seen: list[str] = []
 
     class _Rewriting(httpx.AsyncBaseTransport):

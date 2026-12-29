@@ -44,7 +44,7 @@ from core_registry.api.filter_eval import FilterParamError, build_criteria, eval
 from core_registry.api.filter_spec import get_loaded_spec
 from core_registry.config import Settings
 from core_registry.db.models import Rfq, RfqSearchState, RfqSearchValue, utcnow
-from core_registry.main import api, app, lifespan
+from core_registry.main import app, lifespan
 from core_registry.rfq_administration import RfqAdministration
 from core_registry.rfq_declaration import (
     MAX_REQUIREMENT_NAME_LENGTH,
@@ -54,7 +54,7 @@ from core_registry.rfq_declaration import (
 )
 from core_registry.rfq_search import RfqSearch, search_rows, text_key
 from core_registry.rfqs import RfqLimits, Rfqs
-from tests.integration.conftest import configure_startup, new_keyset_text
+from tests.integration.conftest import configure_startup, full_app, new_keyset_text, served
 
 T = 1_794_822_300
 DAY = 86_400
@@ -647,7 +647,7 @@ def served_spec(tmp_path):
 def _respondent(registry_authority) -> RegistryClient:
     return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(full_app),
         signer=RESPONDENT,
         caller_role="buyer",
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
@@ -683,14 +683,14 @@ async def test_a_registry_upgraded_with_rfqs_stored_builds_their_values_before_i
     etag = current_rfq_declaration().etag
 
     with caplog.at_level(logging.INFO, logger="core_registry.main"):
-        async with lifespan(api):
+        async with lifespan(app):
             # Nothing has been requested yet: startup did this before serving.
             with db_sessions() as session:
                 marker = _marker(session)
                 built = {rfq_id: _rows(session, rfq_id) for rfq_id in expected}
             by_count = await _search_ids(registry_authority, gpu_count=8)
             by_region = await _search_ids(registry_authority, region="150")
-        async with lifespan(api):
+        async with lifespan(app):
             pass
 
     assert marker == etag
@@ -715,14 +715,14 @@ async def test_a_registry_restarted_under_a_replaced_specification_rebuilds_befo
         _create(session, registry_authority, {"requirements": {ADDED_REQUIREMENT: 5}}, extended)
         _mark(session, None)
     start()
-    async with lifespan(api):
+    async with lifespan(app):
         pass
     with db_sessions() as session:
         assert _marker(session) == current_rfq_declaration().etag != extended.etag
         assert not any(row[0] == path for row in _rows(session, cooled))
     served_spec()
 
-    async with lifespan(api):
+    async with lifespan(app):
         # Nothing has been requested yet: startup did this before serving.
         with db_sessions() as session:
             marker = _marker(session)
@@ -743,7 +743,7 @@ async def test_a_registry_started_with_rfqs_off_leaves_the_search_values_as_they
         _mark(session, "0" * 64)
     start(rfqs_enabled=False)
 
-    async with lifespan(api):
+    async with lifespan(app):
         with db_sessions() as session:
             marker, rows = _marker(session), _rows(session)
 

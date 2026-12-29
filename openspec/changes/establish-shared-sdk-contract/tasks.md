@@ -1169,7 +1169,7 @@ Files:
 - `core/registry/tests/`, `core/registry/pyproject.toml` and `core/registry/Dockerfile`;
 - the documents citing the deleted contract files, `docs/operator-handbook.md` among them.
 
-- [ ] 9.1 Write the specification from the application as it stands (D10, D11, D14, D17,
+- [x] 9.1 Write the specification from the application as it stands (D10, D11, D14, D17,
   D22), version `0.1.0`:
   - the administrator, read and write keys and the account certificate as security schemes,
     with `{}` where a gate may be off;
@@ -1182,13 +1182,26 @@ Files:
     states them, and the filter specification's `ETag` header.
 
   Verify: `make check-api-specifications` passes.
-- [ ] 9.2 Compare it with the running application before any route changes (D14):
+  Done: it passes, over 44 operations. The six operations today's client has no method for
+  are named here: `check_health`, `list_api_keys`, `create_api_key`, `revoke_api_key`,
+  `issue_api_key` and `withdraw_api_key_issuance`. An `If-Match` header on a search is no
+  parameter, since the registry only refuses it: the description says so.
+- [x] 9.2 Compare it with the running application before any route changes (D14):
   `make compare-service-routes SERVICE=registry` in the default configuration, with RFQs, and
   under injected time; then the registry's suites with the answer check beneath their test
   connection. Every difference is settled in the specification, or, where the application is
   wrong, named in the note. Verify: the comparison reports none, and `make test-registry` and
   `make test-registry-postgres` pass with the check in place. Record both.
-- [ ] 9.3 Switch every route in one commit (D9, D14, D22, D24). The registry names its
+  Done, before any route changed. `make compare-service-routes SERVICE=registry` answered `OK:
+  registry's specification says what its application serves, in every configuration.` over the
+  default, `injected-time` and `rfqs` configurations; a role, a retry rule and a condition
+  altered in a copy were each reported by name. The suites passed with the check beneath every
+  connection to the in-process registry: `test-unit` 445; application integration 500 on SQLite
+  and 475 on PostgreSQL, none skipped there. No answer disagreed, so no error of the application
+  is named. Three tests failed first for asking what is no operation, a misspelt path twice and
+  another method once, and are now labelled rejection tests; a fourth reads `/openapi.json`,
+  which is none either, and reads it without the check.
+- [x] 9.3 Switch every route in one commit (D9, D14, D22, D24). The registry names its
   handlers and its conditions, generates its classes with the shared ones mapped
   (`ListingRecord` first), and runs the agreement check over the mapping. Its account
   certificates and its key gates are enforced by its code in the route-table form, in the
@@ -1201,24 +1214,110 @@ Files:
   - `POST /rfqs` with RFQs off answered the signed 404;
   - an operation left without a handler refusing startup;
   - `/openapi.json` under a root path.
-- [ ] 9.4 Fold the key-issuance contract in (D16): delete
+
+  Done, all 44 operations in one commit. `HANDLERS` in `main.py` names a function for each
+  operation and `create_application(conditions)` builds the application, for the process and
+  for the tests. After it: `test-unit` 447 passed; application integration 736 passed on SQLite
+  and 711 on PostgreSQL, none skipped there, the answer check beneath every connection to the
+  in-process registry but the reads of `/openapi.json`. `make compare-service-routes
+  SERVICE=registry` answers `OK` and shows nothing more, the routes being the specification's
+  own: 9.2's run is the evidence. The cases above are in `test_served_operations.py`,
+  `test_api_keys.py` and `test_write_admission.py`. One test sends all 44 operations no key and
+  each kind of key with both gates on, and holds the grants a refused write names to the
+  specification's; another sends them no key with the gates off. Their requests name what does
+  not exist, so they show which keys an operation takes, not that it then does its work. The
+  first failed when one handler was given the wrong gate and another none. A write admitted by
+  an account certificate is shown on three of the eight that take one: creating, answering and
+  closing an RFQ.
+
+  What differs from the plan:
+  - `ListingRecord` is no class of this repository, so a listing is generated. Shared classes
+    mapped: `RegistryPrincipal`; the registry's own closed request bodies, since the generator
+    drops `additionalProperties: false` and its class would admit unknown fields; and
+    `ListingCandidate` and `ListingUpdate`, since it types a member that may be left out as
+    one that may be null, which their schemas refuse.
+    `RegistryDescriptor` cannot be mapped, because it writes a null `rfqs.retention` it
+    refuses to read; the generated class is filled from its `to_wire()`.
+  - Two bodies are judged by a class or service that is not mapped, and no test holds either to
+    its schema: `RotationRequest` is `market_identity`'s, which checks an identifier against its
+    scheme, as no schema can state, and is answered 400 once the publisher is found; `TimeSet`
+    is read by the shared time service. Trying the first in the mapping found that the schema
+    left out the one protocol the registry admits, which it now states.
+  - The key gates are functions a handler depends on, held to the specification's `security`
+    by the tests above. They run on the event loop: the sessions of an application on SQLite
+    share one connection, and a thread's read would fall inside another request's transaction.
+    `system_stats` is `async` for the same reason, fixed outside the plan. The administrator's
+    `create_api_key`, `list_api_keys`, `take_down_rfq` and `read_rfq` still run on threads, as
+    they did; `db/database.py` states what that risks on SQLite.
+
+  What a caller can see change:
+  - a request wrong in its key and its inputs is answered for the key, as D17 orders; it was
+    answered 422;
+  - a listing update whose `status` is no string, null included, is answered 422, where it was
+    400; one whose `oracle_address` is neither a string nor null is answered 422, where it was
+    accepted. Either is answered before the listing or its owner is looked for;
+  - a dry run of a publish whose `max_duration_seconds` is `"3600"`, `true` or `3600.0` is
+    answered 422, where it was read as a whole number;
+  - a path with a slash added is answered 404, where it was redirected (D9).
+- [x] 9.4 Fold the key-issuance contract in (D16): delete
   `api-key-issuance.v1.openapi.json` and `api-key-issuance.served.json`, and replay every
   cases file the package carries, on both databases, held to the specification; a case naming
   an undeclared operation fails. Correct the documents that cite the two files. Verify:
   `core/registry/tests/integration/test_api_key_issuance_contract.py` passes, and a unit test
   over an altered specification names the missing operation.
-- [ ] 9.5 Show that today's `RegistryClient`, unchanged, works against the converted registry
+  Done: both files are deleted; the replay reads every `api-key-issuance.v*.cases.json` and
+  passes on both databases. `test_recorded_cases.py` alters the specification and is told the
+  operation. The operator handbook and `registry-discovery`'s companion, "The recorded
+  contract", are corrected here, and the requirement itself changes with the archive. The
+  separate document's test that an answer carries no field its schema leaves out went with it.
+- [x] 9.5 Show that today's `RegistryClient`, unchanged, works against the converted registry
   (D14), so that callers may move in the next section. Verify: `make test-registry-client`
   and the registry's suites pass through it.
-- [ ] 9.6 Verification. Unit and application integration:
+  Done: the client's code is unchanged. Its unit and library integration tests pass, 173, and
+  the registry's suites above reach the registry through it but for the raw requests they
+  already made, among them those for the filter specification, the dry run and some filtered
+  searches, which section 10 moves to a client; so does the buyer's integration test of its RFQ
+  commands (`core/buyer`, 355 with its units). Its package gained what the generated client beside it imports, `pydantic`,
+  `python-dateutil` and `typing-extensions`, so 19 locks moved, and its `make typecheck` leaves
+  the generated folder out, whose stock output does not pass it.
+- [x] 9.6 Verification. Unit and application integration:
   - `make test-registry`, `make test-registry-postgres` and `make test-registry-client` pass;
   - `make check-api-specifications` and `make check-typescript-clients` pass;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
+
+  Done: each passes, the pre-commit run with every suite of the repository in it: the registry's
+  447 unit, 736 application integration on SQLite and 711 on PostgreSQL, none skipped there; the
+  client's 173; the end-to-end harness's own 1779. No scenario ran: those below exist by name
+  and are validation's to run.
 
   End-to-end: `registry`, `multi_registry`, `e2e_buyer_rfq` and `e2e_account_login`, and every
   scenario that publishes or discovers a listing, `e2e_bare_metal_publication` and
   `e2e_credits_deal` among them.
   Owed by validation (ci tests.yml): job `test · test-registry-postgres` — the converted registry's suite passes on PostgreSQL with none skipped.
+
+Handoff:
+
+- `create_application(conditions)` builds the registry's application. The suites' `app` is the
+  process's own and serves neither condition; `full_app` serves both and shares its state and
+  overrides; `served(application)` is the transport carrying the answer check.
+- `core/registry/tests/unit/test_client_parity.py` and the client's `client.py`, `models.py`
+  and `auth.py` are untouched, for section 10. The client stays 0.16.2: section 10's
+  incompatible change takes it to 0.17.0 once, and moves the exact pins with it.
+- A handler's parameter that names no path value, query or dependency becomes a query
+  parameter silently: `request: Request` without its import did, and answered 422.
+- The generator's classes admit two things a schema may refuse: an unknown field, where the
+  schema is closed, and a null, where a member may be left out and is never null. A service
+  maps a class of its own for each such request body, as `api-classes.toml` does here. For the
+  round's triage: nine services will meet this, and a check that lists such request schemas
+  unmapped, or a generator setting, would find them all; it is a design question.
+- Dependencies are resolved before FastAPI judges a body or a parameter, so a key gate written
+  as a dependency is judged first, except that a body that is not JSON is answered 422 before.
+- Listing a service in `scripts/api_specifications.py` is read by every script test that takes
+  the list by default: `test_check_project_layout.py` failed on its trees and now names its own.
+- `core/buyer` takes the registry for its tests at `>=0.12.0`, which first has
+  `create_application`.
+- `make check-locks` cannot compare a post-release version, so the VM storefront's
+  `python-dateutil` moved from `2.9.0.post0` to the `4.0.0` every other lock holds.
 
 ## 10. The registry's client and its callers
 
@@ -1771,7 +1870,11 @@ returns the change to implementation.
     the companion.
   - **D9** to the merge of "A service serves exactly the operations its specification
     declares"; and `openspec/specs/marketplace-identity/architecture.md`, "The admission
-    core", which describes one form.
+    core", which describes one form. What still describes the registry's routes as mounted or
+    declared one by one: `openspec/specs/registry-discovery/architecture.md`, "Write
+    admission"; `openspec/specs/buyer-compute-rfqs/architecture.md`, where RFQs are switched
+    off and "Current limits"; and `openspec/specs/buyer-compute-rfqs/testing.md`, on
+    `rfqs_offered`.
   - **D10** to the merge of "Each service has one complete API specification";
     `docs/development/ARCHITECTURE.md`, a new subsection "Service API specifications" under
     "Package and dependency layers", after "Registry self-description"; and

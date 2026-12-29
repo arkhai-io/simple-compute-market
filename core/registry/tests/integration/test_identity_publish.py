@@ -23,10 +23,11 @@ from market_identity import (
     sign_market_request,
     verify_market_response,
 )
+from market_signed_http.fixtures.answer_check import rejection_test
 from registry_client import RegistryClient, RegistryClientError, sign_registry_request
 from registry_client.models import ListingRequest, UpdateListingRequest
 from sqlalchemy import text
-from core_registry.main import app
+from tests.integration.conftest import served
 
 pytestmark = pytest.mark.asyncio
 
@@ -48,7 +49,7 @@ def _signed(signer, registry, method: str, path: str, document: dict | None = No
 
 
 def _raw() -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url="http://test", transport=httpx.ASGITransport(app=app))
+    return httpx.AsyncClient(base_url="http://test", transport=served())
 
 
 def _signed_by(response: httpx.Response, binding: RequestBinding, registry) -> bool:
@@ -103,7 +104,7 @@ async def test_ed25519_lazily_publishes_updates_and_deletes(
 ):
     async with RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
         signer=ed25519_signer,
         caller_role="seller",
         expected_registries=TrustedIdentitySet(
@@ -257,7 +258,7 @@ async def test_cross_scheme_owner_cannot_mutate_listing(
     await registry_client.publish_listing(_listing("owned-by-eip"))
     async with RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(),
         signer=ed25519_signer,
         caller_role="seller",
         expected_registries=TrustedIdentitySet(
@@ -364,7 +365,9 @@ async def test_a_path_no_route_serves_is_answered_signed(registry_authority, mak
         audience=TrustedIdentitySet(identities=(registry_authority.identity,)),
     )
     async with _raw() as raw:
-        response = await raw.get("/listingz", headers=signed.headers)
+        response = await raw.get(
+            "/listingz", headers=signed.headers, extensions=rejection_test(404, "operation_not_served")
+        )
 
     assert response.status_code == 404
     assert _signed_by(response, request.binding, registry_authority)

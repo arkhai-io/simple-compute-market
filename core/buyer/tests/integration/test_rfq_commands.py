@@ -54,16 +54,17 @@ import core_buyer.rfq_cli as rfq_cli
 from core_buyer.account_certificates import registry_certificates
 from core_buyer.account_login import AccountLogin, CredentialChoice
 from core_registry.api import admission
-from core_registry.api.rfq_routes import router as rfq_router
 from core_registry.config import load_settings
 from core_registry.config import settings as registry_settings
 from core_registry.custody import open_registry_custody
 from core_registry.db.database import get_db
 from core_registry.db.migrations import migrate_database
 from core_registry.db.models import Rfq
-from core_registry.main import api, app
+from core_registry.main import create_application
 
 _URL = "http://registry.test"
+#: The registry, serving its RFQ operations as one started with RFQs on does.
+_registry = create_application({"rfqs": True, "injected-time": False})
 #: The secret profile carrying the registry's public development keyset, never
 #: for a public network.
 _KEYSET_PROFILE = Path(__file__).resolve().parents[4] / "dev-env" / "registry" / "config-introduction-custody.env"
@@ -85,7 +86,7 @@ class _Served(httpx.BaseTransport):
     client reaches a registry."""
 
     def __init__(self) -> None:
-        self._client = TestClient(app, base_url=_URL)
+        self._client = TestClient(_registry, base_url=_URL)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         answer = self._client.request(
@@ -126,10 +127,8 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     admission.bind(signer=_REGISTRY, store=sqlalchemy_replay_store(engine), account_issuers=(_DOUBLE_ISSUER,))
     monkeypatch.setattr(registry_settings, "require_write_api_key", True)
     monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
-    api.dependency_overrides[get_db] = served_session
-    served_routes = list(api.router.routes)
-    api.include_router(rfq_router)
-    api.state.registry_descriptor = RegistryDescriptor.model_validate({
+    _registry.dependency_overrides[get_db] = served_session
+    _registry.state.registry_descriptor = RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {"name": "test-registry", "principals": [_REGISTRY.identity.model_dump(mode="json")]},
         "baseUrl": _URL,
@@ -141,9 +140,8 @@ def gated_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
         "rfqs": {"offered": True, "retention": {"window_seconds": 2_592_000, "basis": "reveal", "scope": "contacts"}},
     })
     yield sessions
-    del api.state.registry_descriptor
-    api.router.routes[:] = served_routes
-    api.dependency_overrides.pop(get_db, None)
+    del _registry.state.registry_descriptor
+    _registry.dependency_overrides.pop(get_db, None)
     engine.dispose()
 
 
@@ -176,17 +174,15 @@ def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
     admission.bind(signer=_REGISTRY, store=sqlalchemy_replay_store(engine), account_issuers=())
     monkeypatch.setattr(registry_settings, "require_write_api_key", False)
     monkeypatch.setattr(registry_settings, "registry_authority_id", "test-registry")
-    api.dependency_overrides[get_db] = served_session
-    served_routes = list(api.router.routes)
-    api.include_router(rfq_router)
-    custody = api.state.registry_custody = open_registry_custody(
+    _registry.dependency_overrides[get_db] = served_session
+    custody = _registry.state.registry_custody = open_registry_custody(
         url,
         keyset=_development_keyset(monkeypatch),
         retention_seconds=_RETENTION["window_seconds"],
         deadline_interval_seconds=300,
         rfq_retention_seconds=7_776_000,
     )
-    api.state.registry_descriptor = RegistryDescriptor.model_validate({
+    _registry.state.registry_descriptor = RegistryDescriptor.model_validate({
         "access": {"posture": "public"},
         "authority": {"name": "test-registry", "principals": [_REGISTRY.identity.model_dump(mode="json")]},
         "baseUrl": _URL,
@@ -198,11 +194,10 @@ def open_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[N
         "rfqs": {"offered": True, "retention": _RETENTION},
     })
     yield
-    del api.state.registry_descriptor
-    del api.state.registry_custody
+    del _registry.state.registry_descriptor
+    del _registry.state.registry_custody
     custody.engine.dispose()
-    api.router.routes[:] = served_routes
-    api.dependency_overrides.pop(get_db, None)
+    _registry.dependency_overrides.pop(get_db, None)
     engine.dispose()
 
 

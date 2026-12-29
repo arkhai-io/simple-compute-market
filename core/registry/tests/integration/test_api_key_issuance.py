@@ -40,11 +40,12 @@ from sqlalchemy.orm import Session
 from core_registry.api.api_key_auth import verify_api_key
 from core_registry.config import settings
 from core_registry.db.database import get_issuance_db
-from core_registry.main import api, app, lifespan
+from core_registry.main import app, lifespan
 from tests.integration.conftest import (
     Registry,
     configure_startup,
     signed_descriptor_principal,
+    served,
 )
 
 ADMIN_KEY = "admin-token"
@@ -67,7 +68,7 @@ def authority(registry_authority) -> str:
 @pytest_asyncio.fixture
 async def client():
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as made:
         yield made
 
@@ -229,7 +230,7 @@ async def test_a_repeat_after_a_restart_answers_the_receipt(
     configure_startup(tmp_path, monkeypatch, registry_database, registry_authority)
     monkeypatch.setattr(settings, "admin_api_key", ADMIN_KEY)
 
-    async with lifespan(api):
+    async with lifespan(app):
         repeat = await client.put(
             _issuance("case-restart-01"), json=WRITE, headers=_headers(authority)
         )
@@ -333,9 +334,9 @@ def no_database_work():
         finally:
             session.close()
 
-    api.dependency_overrides[get_issuance_db] = sessions
+    app.dependency_overrides[get_issuance_db] = sessions
     yield
-    api.dependency_overrides.pop(get_issuance_db, None)
+    app.dependency_overrides.pop(get_issuance_db, None)
     refusing.dispose()
 
 

@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from registry_client import ListingRequest
-from core_registry.main import app
+from tests.integration.conftest import served
 
 pytestmark = pytest.mark.asyncio
 
@@ -96,7 +96,7 @@ class TestRetiredSpellingsAreRejected:
 
     async def _post(self, body: dict) -> httpx.Response:
         async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+            transport=served(),
             base_url="http://test",
         ) as raw:
             return await raw.post(

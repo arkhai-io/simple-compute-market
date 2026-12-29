@@ -1,4 +1,4 @@
-"""Filter-spec loader and `/filter-spec` endpoint.
+"""Filter-spec loader, and the handler that answers the specification.
 
 The registry self-describes via a YAML file (``filter-spec.yaml`` by
 default, another named by the ``registry_filter_spec_path`` setting, which a
@@ -6,13 +6,12 @@ profile env file or ``REGISTRY_FILTER_SPEC_PATH`` carries).  The spec
 carries two things:
 
 * ``listing_shape`` — JSON Schema (draft 2020-12) for a publishable
-  listing.  Drives the structural check on ``POST /agents/{id}/listings``
-  and ``POST /api/v1/listings/validate-publish``.
+  listing.  Drives the structural check of a publication and of its dry run.
 * ``filters`` — vocabulary the registry honours at ``GET /listings``
   query time. Each filter declares its canonical HTTP ``name`` and may
   expose a friendly ``query_name`` plus explicit ``query_aliases``.
 
-The endpoint returns the spec verbatim plus an ``etag`` (sha256 over
+The handler answers the spec verbatim plus an ``etag`` (sha256 over
 canonical-JSON-encoded ``{version, listing_shape, filters}``).  Buyers
 cache by URL+etag and send it as the ``filter_spec_etag`` query parameter of
 every query, which the request's signature covers; a spec rotation surfaces as
@@ -29,18 +28,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import Depends
 from fastapi.responses import JSONResponse
-from market_authenticated_requests import Admitted, RouteAdmission
-from market_identity import ExactRetry
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import Session
 
-from core_registry.api.admission import READ_ROLES, registry_core
+from core_registry.api.answers import answer
 from core_registry.api.api_key_auth import require_read_access
 from core_registry.config import Settings
 from core_registry.config import settings as process_settings
-from core_registry.db.database import get_db
+from core_registry.generated.models import FilterSpecification
 
 #: A search's query parameter naming the declaration ETag its filters were
 #: compiled under, on the listing query and the RFQ search alike; the request's
@@ -289,13 +285,6 @@ def reset_cache(settings: Settings | None = None) -> None:
     get_loaded_spec.cache_clear()
 
 
-# ---------------------------------------------------------------------------
-# Endpoint
-# ---------------------------------------------------------------------------
-
-router = APIRouter(tags=["filter-spec"])
-
-
 def _spec_body(spec: FilterSpec) -> dict[str, Any]:
     body: dict[str, Any] = {
         "version": spec.version,
@@ -308,25 +297,6 @@ def _spec_body(spec: FilterSpec) -> dict[str, Any]:
     return body
 
 
-@router.get(
-    "/filter-spec",
-    summary="Registry self-description: listing shape + filter vocabulary",
-    description=(
-        "Returns the JSON Schema for publishable listings and the filter set "
-        "the registry honours at GET /listings.  The `etag` is a stable hash of "
-        "{version, listing_shape, filters}; buyers should cache by URL+etag and "
-        "send it as the `filter_spec_etag` query parameter of every /listings "
-        "query, which the request's signature covers, so a spec rotation "
-        "surfaces as 412 Precondition Failed instead of a silent shape change."
-    ),
-)
-async def get_filter_spec(
-    request: Request,
-    admitted: Admitted = Depends(
-        RouteAdmission(registry_core, operation="filter.get", roles=READ_ROLES, exact_retry=ExactRetry.RERUN)
-    ),
-    db: Session = Depends(get_db),
-) -> Response:
-    require_read_access(request, db)
-    body = _spec_body(get_loaded_spec())
-    return JSONResponse(content=body, headers={"ETag": f'"{body["etag"]}"'})
+async def get_filter_spec(_access: None = Depends(require_read_access)) -> JSONResponse:
+    served = FilterSpecification.model_validate(_spec_body(get_loaded_spec()))
+    return answer(served, headers={"ETag": f'"{served.etag}"'})

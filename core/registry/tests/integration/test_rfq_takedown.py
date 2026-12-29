@@ -30,7 +30,7 @@ from sqlalchemy import func, select
 from core_registry.config import settings
 from core_registry.db.models import Rfq, RfqConsentRecord, RfqResponse, RfqSearchValue, RfqWriteRecord
 from core_registry.rfq_administration import RfqAdministration
-from tests.integration.conftest import database_snapshot, mount_time_route
+from tests.integration.conftest import database_snapshot
 from tests.integration.test_rfq_responses import (
     BUYER_CONTACT,
     DAY,
@@ -64,7 +64,6 @@ def held_time(monkeypatch):
     before = injected_time.installed()
     source = InjectedTime(start=T)
     injected_time.install(source)
-    mount_time_route()
     yield source
     injected_time.install(before)
 

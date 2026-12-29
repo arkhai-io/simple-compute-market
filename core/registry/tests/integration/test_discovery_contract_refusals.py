@@ -23,16 +23,14 @@ from market_identity import (
     sign_market_request,
 )
 
-from core_registry.api.descriptor_routes import DESCRIPTOR_OPERATION
-from core_registry.main import app
-from tests.integration.conftest import DESCRIPTOR_PATH, ED25519_SECRET
+from tests.integration.conftest import DESCRIPTOR_OPERATION, DESCRIPTOR_PATH, ED25519_SECRET, served
 
 DETAIL_PATH = "/listings/{listing_id}"
 
 
 @pytest_asyncio.fixture
 async def raw() -> AsyncIterator[httpx.AsyncClient]:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx.AsyncClient(transport=served(), base_url="http://test") as client:
         yield client
 
 

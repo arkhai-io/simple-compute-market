@@ -9,6 +9,10 @@ dependencies = [
     "arkhai-core==0.8.0",
     "arkhai-injected-time>=0.1.0",
     "arkhai-kit-identity==0.10.0",
+    # Imported by the client generated from the registry's specification.
+    "pydantic>=2",
+    "python-dateutil>=2.8.2",
+    "typing-extensions>=4.7.1",
 ]
 
 [build-system]
@@ -17,6 +21,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/registry_client"]
+artifacts = ["src/registry_client/generated/"]
 
 
 [tool.mypy]
@@ -25,6 +30,12 @@ check_untyped_defs = true
 show_error_codes = true
 warn_return_any = true
 warn_unused_ignores = true
+
+# The pinned generator's stock output, which no edit here can correct. Code that uses it is
+# still checked against its types.
+[[tool.mypy.overrides]]
+module = "registry_client.generated.*"
+ignore_errors = true
 
 [dependency-groups]
 dev = [

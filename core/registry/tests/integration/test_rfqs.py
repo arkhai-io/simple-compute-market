@@ -2,7 +2,7 @@
 
 Application integration: the running registry, in process, over a database its
 migration chain built, driven through the typed client signing as a buyer, with
-the routes mounted as a registry started with RFQs on mounts them
+RFQs offered as a registry started with them on offers them
 (``rfqs_offered``) and the clock held by an injected time source. Two cases are
 library integration instead: the races of a create at the cap and of a deadline
 move with a close drive the registry's RFQ service module from two independent
@@ -31,10 +31,10 @@ from core_registry.api import admission
 from core_registry.api.filter_eval import build_criteria, evaluate_all
 from core_registry.config import settings
 from core_registry.db.models import Rfq, RfqWriteRecord
-from core_registry.main import app
 from core_registry.rfq_declaration import current_rfq_declaration
 from core_registry.rfqs import RfqLimits, RfqRefused, Rfqs
 from tests.integration.test_capacity_backing_filter import _listing
+from tests.integration.conftest import full_app, served
 
 T = 1_794_822_300
 DAY = 86_400
@@ -74,7 +74,7 @@ def held_time():
 def _buyer(registry_authority, signer: Ed25519Signer = OWNER, *, api_key: str | None = None) -> RegistryClient:
     return RegistryClient(
         "http://test",
-        transport=httpx.ASGITransport(app=app),
+        transport=served(full_app),
         signer=signer,
         caller_role="buyer",
         expected_registries=TrustedIdentitySet(identities=(registry_authority.identity,)),
@@ -532,7 +532,7 @@ async def test_a_search_carrying_no_etag_is_evaluated_under_the_current_declarat
 async def test_a_search_sending_if_match_is_refused(rfqs_offered) -> None:
     # Rejection-path test: the typed client never sends If-Match, so the raw call,
     # signed by the suite's raw-request signer, asserts the status code alone.
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(transport=served(full_app), base_url="http://test") as http:
         response = await http.get("/rfqs", headers={"If-Match": '"etag"'})
 
     assert response.status_code == 400

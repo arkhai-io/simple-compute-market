@@ -1,8 +1,7 @@
-"""The RFQ routes' request models: what a response, a selection and a
+"""The RFQ operations' request classes written by hand: what a response, a selection and a
 withdrawal or dismissal admit.
 
-Unit: the route models validated alone, as the RFQ routes validate a body
-before any service runs.
+Unit: the classes validated alone, as a handler's body is before any service runs.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from core_registry.api.rfq_routes import RfqResponseAction, RfqResponseSubmission, RfqSelection
+from core_registry.api.rfq_model import RfqAction, RfqResponseSubmission, RfqSelection
 
 RETENTION = {"window_seconds": 2_592_000, "basis": "current_policy", "scope": "introduction_record"}
 RESPONSE = {
@@ -79,6 +78,6 @@ def test_a_selection_out_of_its_shape_is_refused(change) -> None:
 
 
 def test_a_withdrawal_or_dismissal_states_nothing() -> None:
-    RfqResponseAction.model_validate({})
+    RfqAction.model_validate({})
     with pytest.raises(ValidationError):
-        RfqResponseAction.model_validate({"reason": "changed my mind"})
+        RfqAction.model_validate({"reason": "changed my mind"})
