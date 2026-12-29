@@ -43,7 +43,7 @@ from pydantic import ValidationError
 import pytest
 from sqlalchemy import text
 
-from .conftest import ProvisioningClients, TEST_CONNECTION_KEY
+from .conftest import TEST_CONNECTION_KEY, ProvisioningClients
 from compute_provisioning_contracts import (
     ConnectionSubmission,
     HostCreate,
@@ -621,7 +621,7 @@ class TestSshPortRejection:
     async def test_the_api_rejects_an_out_of_range_port(self, client_and_queue, port):
         client, _ = client_and_queue
         response = await client.family._client.post(  # noqa: SLF001 - malformed body by design
-            "/api/v1/hosts/",
+            "/api/v1/hosts",
             json={
                 "host_id": "kvm1",
                 "connection": {
@@ -864,7 +864,7 @@ class TestConnectionVersions:
         with pytest.raises(ComputeProvisioningError) as refused:
             await client.family.authenticated_request(
                 "POST",
-                "/api/v1/hosts/",
+                "/api/v1/hosts",
                 {"host_id": "unversioned", "connection": {"kind": "ssh", "public": self._PUBLIC}},
             )
         assert refused.value.status_code == 422

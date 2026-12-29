@@ -330,7 +330,7 @@ curl -sf -H 'X-Admin-Key: test-api-key' \
   http://localhost:8001/api/v1/system/status | jq
 
 curl -sf http://localhost:8081/api/v1/system/status | jq
-curl -sf http://localhost:8081/api/v1/hosts/ | jq
+curl -sf http://localhost:8081/api/v1/hosts | jq
 ```
 
 Registry agents:
@@ -350,7 +350,7 @@ curl -sf http://localhost:8545 -H 'Content-Type: application/json' \
 Register mock `kvm1` if provisioning returns `{"hosts":[]}`:
 
 ```bash
-curl -sf -X POST http://localhost:8081/api/v1/hosts/ \
+curl -sf -X POST http://localhost:8081/api/v1/hosts \
   -H 'Content-Type: application/json' \
   -d '{"host_id":"kvm1","connection":{"kind":"ssh","version":2,"public":{"ssh_host":"127.0.0.1","ssh_user":"appuser","key_path":"/home/appuser/.ssh/id_ed25519"}},"enabled":true}' | jq
 ```
@@ -1372,7 +1372,7 @@ only when creating a relay; editing a profile does not rotate an existing key.
 base64 DER SubjectPublicKeyInfo and its `kid`, plus staged/retired key metadata;
 it never returns private keys or tokens. Send administrator operations through
 the signed provisioning client, not unauthenticated curl. A relay created via
-`POST /api/v1/relays/` generates its key inside the service; that private key
+`POST /api/v1/relays` generates its key inside the service; that private key
 survives only with its database. An operator-retained profile key supports an
 empty-database reinstall without changing the plugin's trusted public key.
 

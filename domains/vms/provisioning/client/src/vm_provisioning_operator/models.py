@@ -44,6 +44,8 @@ class VmActionRequest(BaseModel):
     only the override/metadata fields that have no path equivalent.
     """
 
+    model_config = ConfigDict(strict=True)
+
     max_retries: Optional[int] = Field(
         default=None,
         ge=0,
@@ -68,6 +70,7 @@ class CreateVmRequest(BaseModel):
     """
 
     model_config = {
+        "strict": True,
         "json_schema_extra": {
             "examples": [
                 {

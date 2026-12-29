@@ -14,7 +14,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning_ansible import ssh_connection
 from compute_provisioning_client import (
@@ -26,12 +25,11 @@ from compute_provisioning_contracts import (
     FulfillmentScheduleRequest,
     HostCreate,
 )
-from compute_provisioning_service.main import app
 from market_resource_pools_contracts import PoolCreate
 from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 
 VM_POOL = "pool-deliverable-vm"
 BARE_METAL_POOL = "pool-deliverable-bare-metal"
@@ -90,7 +88,7 @@ class Site:
 @pytest.fixture
 async def service(client_and_queue):
     provisioning, _ = client_and_queue
-    transport = ASGITransport(app=app)
+    transport = served()
     admin = SiteCapacityAdminClient(
         "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
     )

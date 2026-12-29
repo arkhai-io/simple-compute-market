@@ -2453,19 +2453,42 @@ Files:
   `tools/issue-discovery/config/phases/local.yaml` and
   `docs/development/VALIDATION_RUNBOOK.md`.
 
-- [ ] 10f.1 Write the specification (D10, D11, D17, D22), with the conditions `injected-time`
+- [x] 10f.1 Write the specification (D10, D11, D17, D22), with the conditions `injected-time`
   and one for the mock profile over its 13 operations under `/test`, the 9 slash operations
   declared without their slash, and the family's, the pools' and the site's schemas mapped to
   their contracts' classes. Verify: `make check-api-specifications` passes.
-- [ ] 10f.2 Compare it before any route changes, in the default configuration, under injected
+  Done. 110 operations over 98 paths. `make check-api-specifications` passes over four
+  specifications. The family's, the pools' and the site's request schemas are mapped to their
+  classes, but for the pools' three writes, the fulfillment body and the principal rotation,
+  whose operations take the generated class and `controllers/bodies.py` reads the contract's
+  from it: the classes of the first four disagreed with the specification on some bodies. A
+  request that has no class of its own in a contract takes the generated one. `Principal` is
+  the one mapped schema an answer holds. The mapped request classes became strict in
+  their own packages: a member of another JSON type is refused where it was converted.
+- [x] 10f.2 Compare it before any route changes, in the default configuration, under injected
   time and with the mock profile, and run the service's suites with the answer check (D14).
   The nine paths are the only difference allowed. Verify: the comparison names those and no
   other. Record it.
-- [ ] 10f.3 Give each contribution's handlers by operation, from factories taking accessors
+  Done, before any route changed. `make compare-service-routes SERVICE=compute-provisioning`, in
+  the three configurations, reported 18 lines: the nine slash operations, each as a path the
+  specification does not state and as one the application does not serve. They are the list and
+  the create of hosts, VMs, relays and pools, and the list of jobs.
+  The suites as found, with the answer check beneath each in-process request, recording rather
+  than failing: 762 unit and 721 integration passed. The check found two mistakes in the
+  specification, a reservation's GPU count and the refusal of a relay key, corrected then; what
+  it named after that was five requests that are deliberately unroutable.
+- [x] 10f.3 Give each contribution's handlers by operation, from factories taking accessors
   for collaborators not yet composed (D9). Host import stays the Ansible implementation's.
   Two contributions naming one operation refuse composition. Verify: unit tests in each
   contributing package, and a handler whose collaborator is not composed answering 503.
-- [ ] 10f.4 Switch every route in one commit (D9, D14), and with it every old client, script
+  Done. `vm_handlers`, `bare_metal_handlers`, `host_import_handlers` and `kit/site`'s
+  `capacity_handlers` each give a mapping from operation to handler, and `routes.py` in the
+  service gives them their accessors. The hosts, relays, pools, jobs, leases, events and
+  fulfillment handlers are the service's own modules, so `kit/resource-pools` is unchanged.
+  Unit: `test_handlers.py` in the VM adapter, the bare-metal adapter, the Ansible package and
+  `kit/site`, the first three with a collaborator not composed raising a 503 refusal; in the
+  service, `test_routes.py`, two contributions naming one operation refused.
+- [x] 10f.4 Switch every route in one commit (D9, D14), and with it every old client, script
   and document that sends a slash form. Delete the composed route table, its overlap check
   and the routers. The service refuses to start over a signed operation that omits `admin`.
   Require pydantic 2.14, and read the handlers for members a caller may leave out (D27).
@@ -2476,11 +2499,40 @@ Files:
   - each condition true and false, and one unstated refusing startup;
   - a request leaving out each optional member a handler reads;
   - each present client's suite passing against the converted service.
-- [ ] 10f.5 Delete `kit/site`'s router and the parity and declaration tests bound to it, now
+  Done. `create_application(conditions)` builds the service from its specification.
+  - Application integration, `test_served_operations.py`: four collections served at one path and
+    404 with a slash more; both conditions, each true and false; an unstated condition refusing
+    the application; a member of another JSON type, and a rotation of another role, refused 422;
+    a caller past the rate limit answered 429, signed; an operation of each contribution
+    answered 503 while its collaborator is not composed. Sent with only what it must state: a
+    host, a relay, a pool, a definitions import, a deal's capacity to its release, a schedule, a
+    lease's end, a VM and one VM action, an event destination's resume, a mock rule and both dry
+    runs. Not among them are `replace` of the host key capture and the `contract_version` of a
+    lease's oversight, whose defaults are their contract classes'.
+    `test_unroutable_requests.py`: 404, 405 with `Allow`, and 400, by status and `Allow`. That
+    the 400 names the field is `kit/authenticated-requests`' suite's to show.
+  - Unit: `test_routes.py`, a signed operation omitting `admin` refused as the routes are built,
+    and an unstated condition; `test_operation_declarations.py`, the roles and the retry of
+    every signed operation and whether it has a target; `test_class_agreement.py`, every mapped class.
+  - `make compare-service-routes` finds no difference now. The converted suite found one more
+    mistake in the specification, a pool's `capacity_backing` naming a value nothing accepts.
+  - One generated class with a member that may be absent is read directly, the event
+    destination's resume.
+  - The present clients drive the service in its own integration suite, with the answer check
+    beneath each but the one of `test_credential_file_startup.py`. The clients' own suites pass over their stand-ins.
+  - What is left of the route table in `compute-provisioning-contracts` is the rows the present
+    clients sign from; its overlap check and its optional slash are gone.
+- [x] 10f.5 Delete `kit/site`'s router and the parity and declaration tests bound to it, now
   that both its hosts name handlers (D9, D15). Its tests that need an application build one
   from a small specification of their own. Verify: `make -C kit test-site` passes, with every
   ledger, replay and time case kept.
-- [ ] 10f.6 Verification. Unit, library integration and application integration:
+  Done. `router.py` and `auth.py` are deleted; `TrustsNoOne` is in `identity.py`. The small
+  specification and its application are `market_site.fixtures.application`, which this kit's
+  suite, compute delivery's and the two compute storefronts' use where they stood up the router.
+  `make -C kit test-site` passes, 431 tests where there were 489: the parity, declaration and
+  route-resolution cases are deleted, and the projection router's are library integration now,
+  in `test_capacity_projections.py`. No ledger, replay or time test is removed.
+- [x] 10f.6 Verification. Unit, library integration and application integration:
   - `make test-provisioning`, `make test-compute-provisioning`,
     `make test-compute-provisioning-ansible`, `make test-compute-provisioning-client`,
     `make test-compute-provisioning-contracts`, `make domains-test-provisioning-adapter`,
@@ -2494,6 +2546,88 @@ Files:
   `e2e_vm_payment_deal`; `e2e_bare_metal_mock_deal` and `e2e_bare_metal_payment_deal`.
   Helm validation runs the first three's pod with no administrator credential, so every
   `provisioning_readonly` case skips there and is no evidence for this section.
+  Done. `change-workflow run pre-commit establish-shared-sdk-contract` passes, with
+  `make check-packaging` and `make test`, each of the listed suites among them, within it;
+  `make check-typescript-clients` passes over four specifications. The service: 314 unit and 744
+  application and library integration. Unit and library integration together: the family 641,
+  its Ansible package 257, client 100 and contracts 180; the VM adapter 332 and the bare-metal
+  adapter 155; `kit/site` 431; compute delivery 147. With their application integration: the VM
+  storefront 1183 unit, 1 skipped, and 774 integration; the bare-metal storefront 807. The
+  end-to-end harness: 1780 unit, 1 skipped, and 16 integration. Only these notes were edited
+  after that run.
+
+  End-to-end, confirmed by reading: the scenarios above exercise the deployed service, through
+  the smoke tests' own requests and through the storefronts' and the harness's present clients. Every
+  `provisioning_readonly` case skips in Helm validation, as the plan says. None is owed by a
+  push.
+
+What a caller of the service can see change:
+
+- The nine paths that were served with a slash are served without it, and a path with a slash
+  more is answered 404.
+- A member of another JSON type is refused 422 where it was converted, as `"yes"` for true.
+- Rotating a role other than `admin` or `seller` is refused 422 where it was 404.
+- A caller past the rate limit is answered 429 with when to return, where the refusal was a
+  server error.
+- An operation reached before its collaborator is composed is answered 503 throughout.
+- A pool whose creation the relays' rules refuse is answered 409, as a replacement is. No test
+  creates one.
+- `/openapi.json` answers the specification itself, which `kit/authenticated-requests`' suite
+  shows.
+
+Outside the plan:
+
+- The rate limit's refusal, above: a middleware raised it, beneath which nothing answers.
+- `compute_provisioning.app`, the family's application builder, is deleted with its tests: the
+  service was its one caller.
+- `test_held_work_is_routed_to_the_push_sink` waited for an idle queue before the job was
+  dispatched, and now waits for the job.
+- The service declares VM's operator client in its `adapters` extra, whose request classes the
+  class mapping names, and `published-packages.md` lists it.
+- Citations of the deleted files are corrected in the `physical-provisioning` and
+  `site-capacity` evidence lists, `openspec/changes/README.md`,
+  `negotiation-capacity-feasibility-probe` and `repair-storefront-alkahest-configuration`.
+
+A fresh-context check of the diff found a citation of a deleted file in another change's tasks,
+comments that still described the assembled route table, a pin whose stated reason was not its
+reason, four operations tested by raw requests that a client can send, a schedule and an event
+destination's resume whose tests did not reach the member left out, and several claims in these
+notes that overstated their tests. All are fixed. Declined:
+
+- Moving the four uncountable claims of `test_capacity_projections.py` to a unit test: the
+  refusal is the ledger's, not a model's, and each case shows that nothing is reserved.
+- Moving the VM storefront's `kit/site` dependency to its development group: its own code
+  imports the package.
+- Holding `market_site.fixtures.application` to a host's specification: the plan asks for a
+  specification of the fixture's own, and each host's suite holds its own.
+- `sign-multi-language-credits-middleware`'s mention of `canonical_site_request_body`: no such
+  function was there before this section.
+- A direct request with a body of its own, sent through the family client: 10g's client
+  replaces it.
+
+`change-workflow run test-before` at the section's first commit: `compute-provisioning-contracts`'
+`test_route_table.py` fails there, a pattern with an optional slash accepted;
+`test_served_operations.py` fails as it is collected, the old service importing a module the
+rebuilt family wheel no longer has, which shows nothing more.
+
+Handoff:
+
+- 10g: the family client's rows (`ProvisioningRouteTable`, `resource_pools_contracts`' routes,
+  the mock mounts' declarations) go with the hand-written clients. The generated client is one
+  more output of the `compute-provisioning` entry in `openapi-build.toml`.
+- 10g: `test_served_operations.py` sends a body without its optional members through the family
+  client's `authenticated_request`, since the typed methods write their models' defaults; a
+  generated client sends what it is given.
+- 10g: the suite's `SigningTransport` signs a raw request as its operation requires; a test
+  that sends one for want of a client method can use the generated client.
+- 10h, 10j: a storefront suite that stands up a site takes `site_application`, never a router.
+- 10l: the middleware form of the admission core's installation has no caller in this service.
+- Closeout: `production-code.md`, "Route contracts and their HTTP binding", and
+  `physical-provisioning`'s architecture describe the composed route table, its overlap check
+  and `kit/site`'s router; `site-capacity`'s `testing.md` and the architectures of
+  `compute-delivery` and `api-credits` name that router.
+- A suite started in parts must refresh its environment first: parts that begin as a lock
+  changes install over one another.
 
 ## 10g. The provisioning client and the storefront code that calls it
 

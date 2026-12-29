@@ -296,7 +296,7 @@ dev = [
     { name = "arkhai-core-storefront-client", specifier = ">=0.32.0" },
     { name = "arkhai-kit-deal-lifecycle-buyer", specifier = ">=0.4.0" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.11.0" },
-    { name = "arkhai-kit-site", specifier = ">=0.15.0" },
+    { name = "arkhai-kit-site", specifier = ">=0.16.0" },
     { name = "arkhai-request-replay", specifier = ">=0.1.0" },
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "pytest", specifier = ">=8.3.4,<10.0.0" },
@@ -338,7 +338,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning-client"
-version = "0.14.2"
+version = "0.15.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -349,12 +349,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_client-0.14.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_client-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.19.2"
+version = "0.20.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -362,7 +362,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.19.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.20.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -838,7 +838,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -846,7 +846,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]

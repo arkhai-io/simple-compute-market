@@ -1,16 +1,14 @@
-"""The signed contracts of the routes VM mounts on the provisioning service.
+"""The signed contracts of VM's routes on the provisioning service.
 
 Each is plain data: the operation and resource a request signs, the caller roles
 the route admits, and how an exact retry is resolved. Every VM route is
 ``rerun``: each derives its job's operation ID from the request, and the job
 engine answers a repeat with the job it already holds, so a re-run submits
-nothing new. The provisioning service assembles these declarations
-with the family's own routes into the table its request authentication reads,
-and VM's typed client signs each request from the declaration naming it.
+nothing new. VM's typed client signs each request from the declaration naming it.
 
 Order is significant within this tuple: the first declaration whose path fully
 matches decides. The mock routes are the compute family's mock mechanism, which
-VM mounts under ``VM_MOCK_ROUTE_MOUNT``; they are mounted only under the mock
+VM has under ``VM_MOCK_ROUTE_MOUNT``; they are served only under the mock
 profile.
 """
 
@@ -40,7 +38,7 @@ VM_PROVISIONING_ROUTES = (
     },
     {
         "method": "POST",
-        "path": r"/api/v1/hosts/(?P<host>[^/]+)/vms/?",
+        "path": r"/api/v1/hosts/(?P<host>[^/]+)/vms",
         "operation": "provisioning_vm_create",
         "roles": ("admin",),
         "exact_retry": "rerun",
@@ -48,7 +46,7 @@ VM_PROVISIONING_ROUTES = (
     },
     {
         "method": "GET",
-        "path": r"/api/v1/hosts/(?P<host>[^/]+)/vms/?",
+        "path": r"/api/v1/hosts/(?P<host>[^/]+)/vms",
         "operation": "provisioning_vm_list",
         "roles": ("admin",),
         "exact_retry": "rerun",

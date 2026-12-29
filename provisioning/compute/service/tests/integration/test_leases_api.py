@@ -22,7 +22,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from market_fulfillment import SettlementRecord, SettlementRecordState
 from market_site.db import CapacityReservation
 
@@ -41,9 +40,8 @@ from compute_provisioning_contracts import (
     LeaseTermination,
 )
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app, provisioning_route_table
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 
 _END = datetime(2099, 1, 1, tzinfo=timezone.utc)
 _START = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -142,21 +140,12 @@ async def seller(client_and_queue):
         signer=STOREFRONT_SIGNER,
         caller_role="seller",
         expected_authorities=SERVICE_AUTHORITIES,
-        transport=ASGITransport(app=app),
+        transport=served(),
     ) as client:
         yield client
 
 
 class TestWrites:
-    def test_no_route_writes_a_lease(self):
-        """A lease's window is its commit's, moved only by the site's
-        truncation, and its target is recorded when its fulfillment becomes
-        active."""
-        for method in ("POST", "PATCH"):
-            for path in ("/api/v1/contract/leases", "/api/v1/contract/leases/r-1"):
-                with pytest.raises(ValueError):
-                    provisioning_route_table.resolve(method, path, {})
-
     async def test_a_lease_reports_the_target_its_active_fulfillment_recorded(
         self, client_and_queue, seller
     ):
@@ -197,13 +186,6 @@ class TestWrites:
 
         found = await clients.site.list_reservations(escrow_uid="0xlate-escrow")
         assert [row["capacity_reservation_id"] for row in found] == [reservation_id]
-
-    def test_there_is_no_lease_update_route(self):
-        """A lease's end moves only through the site's truncation, and its
-        executor identity and handles are fixed once recorded."""
-        for path in ("/api/v1/contract/leases/r-1", "/api/v1/leases/r-1"):
-            with pytest.raises(ValueError):
-                provisioning_route_table.resolve("PATCH", path, {})
 
 
 class TestReads:

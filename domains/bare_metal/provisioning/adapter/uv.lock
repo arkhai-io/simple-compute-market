@@ -51,7 +51,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-bare-metal-provisioning-adapter"
-version = "0.16.0"
+version = "0.17.0"
 source = { editable = "." }
 dependencies = [
     { name = "arkhai-bare-metal" },
@@ -62,7 +62,6 @@ dependencies = [
     { name = "arkhai-injected-time" },
     { name = "arkhai-kit-fulfillment" },
     { name = "arkhai-kit-resource-pools" },
-    { name = "fastapi" },
     { name = "pydantic" },
 ]
 
@@ -79,14 +78,13 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "arkhai-bare-metal", specifier = ">=0.13.0" },
-    { name = "arkhai-compute-provisioning", specifier = ">=0.31.0" },
+    { name = "arkhai-compute-provisioning", specifier = ">=0.32.0" },
     { name = "arkhai-compute-provisioning-ansible", specifier = ">=0.10.0" },
-    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.18.0" },
+    { name = "arkhai-compute-provisioning-contracts", specifier = ">=0.20.0" },
     { name = "arkhai-core", specifier = ">=0.4.0" },
     { name = "arkhai-injected-time", specifier = ">=0.1.0" },
     { name = "arkhai-kit-fulfillment", specifier = ">=0.9.1" },
     { name = "arkhai-kit-resource-pools", specifier = ">=0.3.0" },
-    { name = "fastapi", specifier = ">=0.115.0" },
     { name = "pydantic", specifier = ">=2.7" },
 ]
 
@@ -113,7 +111,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning"
-version = "0.31.2"
+version = "0.32.0"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -133,12 +131,12 @@ dependencies = [
     { name = "sqlalchemy" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning-0.31.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning-0.32.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-ansible"
-version = "0.10.0"
+version = "0.11.0"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning" },
@@ -146,15 +144,17 @@ dependencies = [
     { name = "arkhai-core" },
     { name = "arkhai-kit-config" },
     { name = "cryptography" },
+    { name = "fastapi" },
     { name = "pydantic" },
+    { name = "python-multipart" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_ansible-0.10.0-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_ansible-0.11.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.19.2"
+version = "0.20.0"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -162,7 +162,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.19.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.20.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -330,7 +330,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../../../../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -338,7 +338,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1273,6 +1273,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/43/7c/d36d04db312ecf4298932ef77e6e4a9e8ad017906e24e34f0b0c361a2473/pytest_asyncio-1.4.0.tar.gz", hash = "sha256:c6c0d2259945122819f171a32ecea2c349ead889ee28176caaf492143424be42", size = 58514, upload-time = "2026-05-26T09:56:04.083Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/e2/08a497ef684b88559c9cc5f4ad53a37e7b99e727094a86d6ea32536d5d3c/pytest_asyncio-1.4.0-py3-none-any.whl", hash = "sha256:933ca923a23075a87fb7070c0ec272a6848489824d887c85c812670932835aa1", size = 16930, upload-time = "2026-05-26T09:56:02.576Z" },
+]
+
+[[package]]
+name = "python-multipart"
+version = "0.0.37"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/fa/17/7e96d50b03f937bdd5702269da3c680d4fcd483f29d7caa6a38696332743/python_multipart-0.0.37.tar.gz", hash = "sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808", size = 57044, upload-time = "2026-12-18T14:58:26.201Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ba/0c/7cac656d268ae5b1c7626759d5481e1235656c6dfd21db32d0c8cdd9f066/python_multipart-0.0.37-py3-none-any.whl", hash = "sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd", size = 33830, upload-time = "2026-12-18T14:58:25Z" },
 ]
 
 [[package]]

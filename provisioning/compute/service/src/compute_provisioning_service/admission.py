@@ -1,12 +1,11 @@
 """The provisioning service's admission core, through which every signed route admits.
 
-The service authenticates in the core's middleware form: the core binds each
-request through the assembled route table before the application runs, so no
-route admits a request itself. The core is built as the application is, while its
-signer, its trust and its replay store come from the container, whose providers
-the lifespan resolves after the database is found compatible; each is read
-through the container per request, so a test's override of a provider reaches the
-core too.
+The core binds each request by the declaration of the route that serves it, before
+the application runs, so no handler admits a request itself. The core is built as the
+application is, while its signer, its trust and its replay store come from the
+container, whose providers the lifespan resolves after the database is found
+compatible; each is read through the container per request, so a test's override of a
+provider reaches the core too.
 
 Trust is the principal authority's: a request is trusted in a role when its
 principal is one the authority holds active for that role.

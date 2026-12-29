@@ -14,11 +14,10 @@ from typing import Any
 import pytest
 from compute_provisioning.hosts import ConnectionEnvelope
 from compute_provisioning.hosts.db import Host
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from market_site.ledger import ALLOCATION_MODE_EXCLUSIVE, ALLOCATION_MODE_SHAREABLE
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
 from market_site_client import (
     SiteCapacityAdminClient,
     SiteCapacityAdminClientError,
@@ -38,7 +37,7 @@ from market_site_client.fixtures.resource_pools import (
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import HostCreate
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 
 
 def _host_row(**fields) -> Host:
@@ -168,7 +167,7 @@ async def _create_pool(provisioning_client, pool_id: str) -> None:
 
 @pytest.fixture
 async def capacity(client_and_queue) -> CapacityApi:
-    transport = ASGITransport(app=app)
+    transport = served()
     admin = SiteCapacityAdminClient(
         "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
     )
@@ -622,7 +621,7 @@ async def test_site_resource_pools_projection_surfaces_pool_metadata(
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     pool_row = next(row for row in rows if row["pool_id"] == "hetzner-eu")
@@ -682,7 +681,7 @@ async def test_the_projection_carries_the_deadline_each_pool_resolves_and_commit
         host_id="kvm-deadline-2",
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     validate_resource_pool_projection(data)
     metadata = {row["pool_id"]: row["pool_metadata"] for row in data["resource_pools"]}
@@ -757,7 +756,7 @@ async def test_site_resource_pools_projection_surfaces_region_sla_pricing_policy
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     pool_row = next(row for row in rows if row["pool_id"] == "hetzner-eu")
@@ -798,7 +797,7 @@ async def test_the_projection_carries_each_unconfirmed_funding_bound_verbatim(
             f"{pool_id}-001", pool_id=pool_id, total_units=8, host_id=host_id,
         )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     tags = {
         row["pool_id"]: row["pool_metadata"]["policy_tags"] for row in data["resource_pools"]
@@ -842,7 +841,7 @@ async def test_site_resource_pools_projection_carries_listing_shapes_verbatim(
         "shaped-001", pool_id="shaped", total_units=2, attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     pool_row = next(row for row in data["resource_pools"] if row["pool_id"] == "shaped")
     assert pool_row["pool_metadata"]["policy_tags"]["listing_shapes"] == shapes
@@ -877,7 +876,7 @@ async def test_site_resource_pools_projection_declares_every_pool(
         "west-001", pool_id="bare-metal-west", total_units=4, host_id="kvm2",
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     rows = (await remote.resource_pool_projection())["resource_pools"]
 
     resolved = {
@@ -940,7 +939,7 @@ async def test_the_projection_carries_both_declarations_as_storefronts_read_them
         attributes={"gpu_model": "H100"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -995,7 +994,7 @@ async def test_a_bare_metal_view_reaches_the_canonical_client_as_storefronts_rea
             },
         )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -1069,7 +1068,7 @@ async def test_bare_metal_views_follow_each_pools_backing_and_problems_stay_loca
         attributes=publication(physical_host_id="physical-m", allocation_mode="shareable"),
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     projection = await remote.resource_pool_projection()
 
     validate_resource_pool_projection(projection)
@@ -1121,7 +1120,7 @@ async def test_site_resource_pools_projection_omits_pool_views_with_no_defaults(
         attributes={},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.resource_pool_projection()
     rows = data["resource_pools"]
     default_row = next(row for row in rows if row["pool_id"] == "default")
@@ -1142,7 +1141,7 @@ async def test_site_capacity_projection_version_endpoints_through_the_real_clien
     from compute_provisioning_service.container import container
     from compute_provisioning_service.db.models import Host
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     await _create_pool(client_and_queue[0], "version-pool")
 
     pool_version_before = await remote.resource_pool_projection_version()
@@ -1211,7 +1210,7 @@ async def test_site_capacity_buckets_projection_through_the_real_client(
         attributes={"gpu_model": "H200"},
     )
 
-    remote = _site_capacity_client("http://test", transport=ASGITransport(app=app))
+    remote = _site_capacity_client("http://test", transport=served())
     data = await remote.capacity_bucket_projection()
     buckets = [
         b for b in data["capacity_buckets"] if b.get("pool_id") == "hetzner-eu"
@@ -1253,7 +1252,7 @@ async def test_a_registration_without_a_pool_is_rejected(capacity: CapacityApi):
     posted by hand to prove the server's own validation boundary
     refuses it. Status code only."""
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=served(), base_url="http://test"
     ) as http:
         resp = await http.put(
             "/api/v1/capacity/resources/no-pool", json={"total_units": 1},

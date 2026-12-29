@@ -17,7 +17,6 @@ import pytest
 from compute_provisioning_ansible import ssh_connection
 from compute_provisioning_contracts import HostCreate
 from core_storefront.aggregation import AggregateCapacityClient
-from httpx import ASGITransport
 from market_capacity_publication import (
     CAPACITY_BUCKET,
     RESOURCE_POOL,
@@ -25,9 +24,8 @@ from market_capacity_publication import (
 )
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 
-from compute_provisioning_service.main import app
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 
 SITE = "site-a"
 
@@ -36,7 +34,7 @@ class _Network(httpx.AsyncBaseTransport):
     """The route from the storefront to the site, which can be cut."""
 
     def __init__(self) -> None:
-        self._app = ASGITransport(app=app)
+        self._app = served()
         self.reachable = True
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -67,7 +65,7 @@ async def test_the_projection_state_follows_its_site_through_the_real_client(
         "http://test",
         STOREFRONT_SIGNER,
         SERVICE_AUTHORITIES,
-        transport=ASGITransport(app=app),
+        transport=served(),
     )
 
     provisioning_client, _ = client_and_queue
@@ -107,14 +105,14 @@ async def test_the_projection_state_follows_its_site_through_the_real_client(
         assert view.state.value == "loaded"
         assert view.identity is not None
         assert view.last_error is None
-    served = {
+    projected = {
         RESOURCE_POOL: await remote.resource_pool_projection_version(),
         CAPACITY_BUCKET: await remote.capacity_bucket_projection_version(),
     }
     for family, view in first.items():
         assert (view.identity.revision, view.identity.digest) == (
-            int(served[family]["revision"]),
-            str(served[family]["digest"]),
+            int(projected[family]["revision"]),
+            str(projected[family]["digest"]),
         )
     assert default_pool_resources() == {"projection-state-001"}
     bucketed_before = _bucketed_resources(state)

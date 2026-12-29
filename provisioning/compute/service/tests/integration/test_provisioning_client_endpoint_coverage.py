@@ -204,7 +204,7 @@ class TestBareMetalTestRouteCoverage:
     """Every ``/test/bare-metal`` route through its signed route contract.
 
     The integration test client signs each request by resolving the route
-    contract, so a contract that no longer matches its mounted route, or an
+    contract, so a contract that does not match its operation, or an
     authorization that refuses the administrator, fails here.
     """
 

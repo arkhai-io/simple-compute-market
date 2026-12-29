@@ -182,7 +182,7 @@ def _list_jobs(
 ) -> _Call:
     return _Call(
         "GET",
-        "/api/v1/jobs/",
+        "/api/v1/jobs",
         query={
             "offset": offset,
             "limit": limit,
@@ -216,7 +216,7 @@ def _cancel_job(job_id: str) -> _Call:
 def _list_hosts(search: str | None, include_disabled: bool) -> _Call:
     return _Call(
         "GET",
-        "/api/v1/hosts/",
+        "/api/v1/hosts",
         query={"search": search or None, "include_disabled": True if include_disabled else None},
         parse=_model(HostListResponse),
     )
@@ -227,7 +227,7 @@ def _get_host(host_id: str) -> _Call:
 
 
 def _register_host(body: HostCreate) -> _Call:
-    return _Call("POST", "/api/v1/hosts/", body, parse=_model(HostResponse))
+    return _Call("POST", "/api/v1/hosts", body, parse=_model(HostResponse))
 
 
 def _update_host(host_id: str, body: HostUpdate) -> _Call:
@@ -295,11 +295,11 @@ def _import_host_definitions(yaml_text: str, validate_only: bool) -> _Call:
 
 
 def _list_relays() -> _Call:
-    return _Call("GET", "/api/v1/relays/", parse=_model(RelayListResponse))
+    return _Call("GET", "/api/v1/relays", parse=_model(RelayListResponse))
 
 
 def _create_relay(body: RelayCreate) -> _Call:
-    return _Call("POST", "/api/v1/relays/", body, parse=_model(RelayResponse))
+    return _Call("POST", "/api/v1/relays", body, parse=_model(RelayResponse))
 
 
 def _get_relay(relay_id: str) -> _Call:

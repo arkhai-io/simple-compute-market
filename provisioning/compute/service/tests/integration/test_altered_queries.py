@@ -11,13 +11,11 @@ from __future__ import annotations
 
 import httpx
 import pytest
-from httpx import ASGITransport
 from market_site_client import SiteCapacityClient, SiteCapacityClientError
 
 from compute_provisioning_client import ComputeProvisioningClient, ComputeProvisioningError
-from compute_provisioning_service.main import app
 
-from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES
+from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, served
 
 pytestmark = pytest.mark.asyncio
 
@@ -26,7 +24,7 @@ class RewritingQuery(httpx.AsyncBaseTransport):
     """Forwards each request with one query parameter's value replaced."""
 
     def __init__(self, name: str, value: str) -> None:
-        self._inner = ASGITransport(app=app)
+        self._inner = served()
         self._name = name
         self._value = value
 

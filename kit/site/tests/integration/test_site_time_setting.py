@@ -13,17 +13,14 @@ current instant.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import injected_time
 import pytest
-from fastapi import FastAPI
 from injected_time import InjectedTime
-from market_identity import ExactRetry
-from market_site.auth import SiteRouteContract
+from market_site.fixtures.application import site_application, stated_operation
 
 from .site_authority import (
     OPERATOR,
@@ -32,7 +29,6 @@ from .site_authority import (
     migrated_replay_database,
     send_signed,
     signed_by_authority,
-    site_application,
     site_identity,
 )
 
@@ -41,14 +37,17 @@ pytestmark = pytest.mark.asyncio
 TIME_PATH = "/api/v1/system/time"
 TIME_OPERATION = "system_time"
 
-#: The time-setting route as a hosting service declares it: the operator's alone,
+#: The time-setting operation as a hosting service declares it: the operator's alone,
 #: and re-run, since setting the time to an instant twice sets it once.
-TIME_CONTRACT = SiteRouteContract(
-    method="POST",
-    pattern=re.compile(re.escape(TIME_PATH)),
-    operation=TIME_OPERATION,
-    allowed_roles=frozenset(),
-    exact_retry=ExactRetry.RERUN,
+TIME_SETTING = stated_operation(
+    "set_time",
+    {
+        "access": "signed",
+        "signed_operation": TIME_OPERATION,
+        "roles": ["admin"],
+        "resource": None,
+        "exact_retry": "rerun",
+    },
 )
 
 SKEW_BEYOND_BOUND = 900
@@ -63,11 +62,9 @@ def wall_time() -> Iterator[None]:
 
 
 def _authority(tmp_path: Path, calls: list[int]) -> Any:
-    def extend(app: FastAPI) -> None:
-        @app.post(TIME_PATH)
-        def set_time(body: dict[str, Any]) -> dict[str, Any]:
-            calls.append(1)
-            return {"now": body["now"]}
+    def set_time(body: dict[str, Any]) -> dict[str, Any]:
+        calls.append(1)
+        return {"now": body["now"]}
 
     ledger = migrated_ledger(tmp_path / "ledger.sqlite3")
     core = admission_core(
@@ -75,7 +72,12 @@ def _authority(tmp_path: Path, calls: list[int]) -> Any:
         site_identity(),
         time_setting_operation=TIME_OPERATION,
     )
-    return site_application(lambda: ledger, core, extra_contracts=(TIME_CONTRACT,), extend=extend)
+    return site_application(
+        lambda: ledger,
+        core,
+        more_paths={TIME_PATH: {"post": TIME_SETTING}},
+        more_handlers={"set_time": set_time},
+    )
 
 
 async def _set_time(app: Any, instant: int) -> Any:

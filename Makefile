@@ -118,7 +118,7 @@ dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-a
 
 # These targets build in a directory whose wheels carry code generated from a
 # specification, so it is made current first, under -j too.
-dist-apicredits-sample-app dist-arkhai-core-registry dist-domains dist-registry-client: generate-api-code
+dist-apicredits-sample-app dist-arkhai-core-registry dist-compute-provisioning-service dist-domains dist-registry-client: generate-api-code
 
 # Each service's API is built by the component under tools/, which reads
 # openapi-build.toml. What it generates, installs or compiles needs the standard library

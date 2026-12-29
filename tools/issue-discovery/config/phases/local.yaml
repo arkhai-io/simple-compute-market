@@ -265,10 +265,10 @@ phases:
     commands:
       - id: register_kvm1
         run: |
-          if curl -fsS http://localhost:8081/api/v1/hosts/ | jq -e '.hosts[]? | select(.name == "kvm1")' >/dev/null; then
+          if curl -fsS http://localhost:8081/api/v1/hosts | jq -e '.hosts[]? | select(.name == "kvm1")' >/dev/null; then
             exit 0
           fi
-          curl -fsS -X POST http://localhost:8081/api/v1/hosts/ \
+          curl -fsS -X POST http://localhost:8081/api/v1/hosts \
             -H 'Content-Type: application/json' \
             -d '{"host_id":"kvm1","connection":{"kind":"ssh","version":2,"public":{"ssh_host":"127.0.0.1","ssh_user":"appuser","key_path":"/home/appuser/.ssh/id_ed25519"}},"enabled":true}' \
             | jq .

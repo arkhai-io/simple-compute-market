@@ -1,5 +1,4 @@
-"""The site's handlers by operation, the router that mounts them, and how their
-requests are read.
+"""The site's handlers by operation, and how their requests are read.
 
 Unit: no request is served and no ledger is reached.
 """
@@ -19,7 +18,6 @@ from market_site.http_models import (
     TruncateLeaseRequest,
 )
 from market_site.ledger import CapacityLedgerService
-from market_site.router import make_capacity_router
 from pydantic import BaseModel, ValidationError
 
 #: The capacity operations' names, which a hosting service's specification gives them.
@@ -52,12 +50,6 @@ def test_each_operation_has_a_handler_of_its_name() -> None:
 
     assert set(handlers) == OPERATIONS
     assert {name: handler.__name__ for name, handler in handlers.items()} == {name: name for name in OPERATIONS}
-
-
-def test_the_router_serves_every_operation_once() -> None:
-    routes = make_capacity_router(_no_ledger).routes
-
-    assert sorted(route.name for route in routes) == sorted(OPERATIONS)  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(

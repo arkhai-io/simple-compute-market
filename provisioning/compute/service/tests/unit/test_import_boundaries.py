@@ -18,15 +18,15 @@ DOMAIN_MODULES = (
     "arkhai_bare_metal",
 )
 # Every place the generic service may name a domain, as (service file, module)
-# pairs. The composition root builds the adapters' runtimes and mounts their
-# routers. The service's database holds VM's pool configuration table, so the
+# pairs. The composition root builds the adapters' runtimes and serves their
+# handlers. The service's database holds VM's pool configuration table, so the
 # migration chain composes VM's baseline for it. The relay tables are the compute
 # family's, and nothing names a domain for them.
 ALLOWED_DOMAIN_IMPORTS = {
     ("container.py", "vm_provisioning_adapter.runtime"),
     ("container.py", "bare_metal_provisioning_adapter.runtime"),
-    ("main.py", "vm_provisioning_adapter.routers"),
-    ("main.py", "bare_metal_provisioning_adapter.routers"),
+    ("routes.py", "vm_provisioning_adapter.handlers"),
+    ("routes.py", "bare_metal_provisioning_adapter.handlers"),
     ("db/migrations.py", "vm_provisioning_adapter.migrations"),
 }
 

@@ -4,8 +4,7 @@ A pool authority is hosted by a service that has its own client, and that
 client carries no pool vocabulary. These methods wrap any transport offering
 ``authenticated_request(method, path, body, *, request_id, route)``: each
 request names its route declaration from ``market_resource_pools_contracts``,
-the same declarations the hosting service assembles into the table its request
-authentication reads, so the signed operation and resource cannot diverge.
+which says what a request to it signs.
 ``ResourcePoolClient`` wraps an async transport and ``SyncResourcePoolClient`` a
 sync one, with identical method signatures.
 """
@@ -34,7 +33,7 @@ class _Transport(Protocol):
 # Each operation as (method, path, route declaration, body); the body is
 # omitted for a read, so the transport signs its own empty-body sentinel.
 def _list() -> tuple[tuple, dict[str, Any]]:
-    return ("GET", "/api/v1/pools/"), {"route": pool_route("provisioning_pools_list")}
+    return ("GET", "/api/v1/pools"), {"route": pool_route("provisioning_pools_list")}
 
 
 def _get(pool_id: str) -> tuple[tuple, dict[str, Any]]:
@@ -46,7 +45,7 @@ def _export() -> tuple[tuple, dict[str, Any]]:
 
 
 def _create(body: PoolCreate) -> tuple[tuple, dict[str, Any]]:
-    return ("POST", "/api/v1/pools/", body), {"route": pool_route("provisioning_pool_create")}
+    return ("POST", "/api/v1/pools", body), {"route": pool_route("provisioning_pool_create")}
 
 
 def _replace(pool_id: str, body: PoolReplace) -> tuple[tuple, dict[str, Any]]:

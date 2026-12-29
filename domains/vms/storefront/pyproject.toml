@@ -37,9 +37,9 @@ dependencies = [
     "arkhai-kit-contact-exchange-storefront==0.1.0",
     "arkhai-kit-delivery==0.3.3",
     "arkhai-kit-delivery-apprise==0.2.3",
-    # The first version whose ledger takes the pool reader its capacity-reservation
-    # and shape-feasibility integration tests build it with.
-    "arkhai-kit-site>=0.15.0",
+    # The first version shipping the fixture application its capacity-reservation
+    # integration test serves the site from.
+    "arkhai-kit-site>=0.16.0",
     "arkhai-kit-capability-admissibility>=0.1.0",
     "arkhai-bare-metal>=0.10.0",
     "arkhai-bare-metal-storefront==0.34.2",

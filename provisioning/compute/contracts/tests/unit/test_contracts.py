@@ -94,10 +94,7 @@ def test_every_bound_mutation_contract_is_reachable(contract):
         "resource-1",
         contract.pattern.pattern,
     )
-    path = path.replace("(?P<trust_role>admin|seller)", "admin").replace(
-        "/?",
-        "",
-    )
+    path = path.replace("(?P<trust_role>admin|seller)", "admin")
     body = (
         {contract.body_resource: "resource-1"}
         if contract.body_resource is not None
@@ -130,7 +127,7 @@ def test_family_routes_name_their_roles():
 
 def test_the_family_table_declares_no_route_another_owner_owns():
     """Site capacity, pools, capacity definitions, and host import are
-    declared by their owners and assembled by the service."""
+    declared by their owners."""
     patterns = [contract.pattern.pattern for contract in PROVISIONING_ROUTE_CONTRACTS]
     for prefix in ("/api/v1/capacity", "/api/v1/pools", "/api/v1/hosts/import"):
         assert not [pattern for pattern in patterns if pattern.startswith(prefix)], prefix
@@ -163,7 +160,7 @@ def test_every_relay_route_is_the_administrators_alone():
 @pytest.mark.parametrize(
     "method, path, operation",
     [
-        ("GET", "/api/v1/relays/", "provisioning_relays_list"),
+        ("GET", "/api/v1/relays", "provisioning_relays_list"),
         ("GET", "/api/v1/relays/site-a", "provisioning_relay_get"),
         ("POST", "/api/v1/relays/site-a/token", "provisioning_relay_rotate_token"),
         ("POST", "/api/v1/relays/site-a/enable", "provisioning_relay_enable"),

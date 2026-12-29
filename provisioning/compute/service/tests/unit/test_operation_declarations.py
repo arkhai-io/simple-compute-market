@@ -1,18 +1,23 @@
-"""Every route the service serves declares how an exact retry is resolved.
+"""What the service's specification declares of each signed operation: who may call it,
+whether it acts on a target, and how an exact retry of it is resolved.
 
-The assembled table -- the family's routes, the hosted site's, the pool
-authority's, the host import, VM's and bare metal's -- is held to the
-identity specification's table of declarations, route by route: each operation
-is ``recorded`` or ``rerun`` as the table gives it, and whether it acts on a
-target object. A route the table does not list fails here before the admission
-core refuses to start over it.
+Unit: read from the specification the package ships, held to the identity specification's
+table of declarations operation by operation. A change to a declaration changes who is
+admitted or what a retry is answered, so it fails here before it ships.
 """
 
 from __future__ import annotations
 
-import pytest
-from compute_provisioning_service.main import provisioning_route_table
+from market_authenticated_requests import Access
 from market_identity import ExactRetry
+
+from compute_provisioning_service.routes import SPECIFICATION
+
+SIGNED = {
+    operation.signed_operation: operation
+    for operation in SPECIFICATION.operations
+    if operation.access is Access.SIGNED
+}
 
 _RECORDED = ExactRetry.RECORDED
 _RERUN = ExactRetry.RERUN
@@ -145,14 +150,82 @@ EXPECTED: dict[str, tuple[ExactRetry, bool]] = {
 }
 
 
-def test_the_table_declares_exactly_the_specification_s_routes() -> None:
-    declared = {contract.operation for contract in provisioning_route_table.contracts}
+#: The operations a storefront calls beside the administrator: its deals' fulfillment and
+#: leases, and the site authority's own.
+STOREFRONT = {
+    "provisioning_lease_get",
+    "provisioning_lease_terminate",
+    "provisioning_fulfillment_schedule",
+    "provisioning_fulfillment_validate",
+    "provisioning_fulfillment_begin",
+    "provisioning_fulfillment_teardown",
+    "provisioning_fulfillment_status",
+    "provisioning_fulfillment_result",
+    "capacity_resource_put",
+    "capacity_resources_list",
+    "capacity_resource_pools_version",
+    "capacity_resource_pools_get",
+    "capacity_buckets_version",
+    "capacity_buckets_get",
+    "capacity_snapshot",
+    "capacity_probe",
+    "capacity_reserve",
+    "capacity_release",
+    "capacity_commit",
+    "capacity_activate_lease",
+    "capacity_truncate_lease",
+    "capacity_reservations_list",
+    "capacity_reservation_get",
+    "capacity_events",
+}
 
-    assert declared == set(EXPECTED)
+
+def test_every_signed_operation_resolves_a_retry_and_has_a_target_as_listed() -> None:
+    declared = {
+        name: (operation.exact_retry, operation.resource is not None)
+        for name, operation in SIGNED.items()
+    }
+
+    assert declared == EXPECTED
 
 
-@pytest.mark.parametrize(
-    "contract", provisioning_route_table.contracts, ids=lambda contract: contract.operation
-)
-def test_each_route_declares_the_specification_s_resolution_and_target(contract) -> None:
-    assert (contract.exact_retry, contract.has_target) == EXPECTED[contract.operation]
+def test_every_signed_operation_admits_the_administrator_and_the_storefront_its_own() -> None:
+    assert {name: operation.roles for name, operation in SIGNED.items()} == {
+        name: {"seller", "admin"} if name in STOREFRONT else {"admin"} for name in EXPECTED
+    }
+
+
+def test_the_liveness_probe_alone_is_unsigned() -> None:
+    unsigned = [each.path for each in SPECIFICATION.operations if each.access is not Access.SIGNED]
+
+    assert unsigned == ["/health"]
+
+
+def test_the_lease_operations_read_and_end_leases_and_none_writes_one() -> None:
+    """A lease's window is its commit's, moved only by the site's truncation, and its
+    activation is written only through the site's own operations."""
+    leases = {
+        (operation.method, operation.signed_operation)
+        for operation in SPECIFICATION.operations
+        if "leases" in operation.path.split("/") and "relays" not in operation.path.split("/")
+    }
+
+    assert leases == {
+        ("GET", "provisioning_lease_list"),
+        ("GET", "provisioning_lease_get"),
+        ("POST", "provisioning_lease_release_oversight"),
+        ("POST", "provisioning_lease_terminate"),
+        ("POST", "provisioning_lease_retry_release"),
+        ("POST", "provisioning_lease_force_release"),
+    }
+
+
+def test_the_conditional_operations_are_the_time_setting_and_the_mock_profile_s() -> None:
+    conditional = {
+        name: operation.served_when for name, operation in SIGNED.items() if operation.served_when
+    }
+
+    assert conditional == {
+        "provisioning_system_time": "injected-time",
+        **{name: "mock-profile" for name in EXPECTED if name.startswith("provisioning_test_")},
+    }

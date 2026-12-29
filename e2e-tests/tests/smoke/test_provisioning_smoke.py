@@ -87,7 +87,7 @@ class TestProvisioningSmoke:
     def test_list_hosts_returns_200(
         self, provisioning_settings: dict, seller_settings: dict
     ):
-        """GET /api/v1/hosts/ returns a hosts list."""
+        """GET /api/v1/hosts returns a hosts list."""
         with _client(provisioning_settings, seller_settings) as client:
             data = client.list_hosts()
         assert isinstance(data.hosts, list), f"Missing hosts list: {data}"
@@ -121,7 +121,7 @@ class TestProvisioningSmoke:
         check: enforcement must not depend on the caller being well-behaved.
         """
         base = str(provisioning_settings["api_url"]).rstrip("/")
-        resp = httpx.get(f"{base}/api/v1/hosts/", timeout=15.0)
+        resp = httpx.get(f"{base}/api/v1/hosts", timeout=15.0)
         assert resp.status_code == 400, (
             f"Unsigned request to a protected provisioning route returned "
             f"{resp.status_code}; expected a refusal. Body: {resp.text[:200]}"

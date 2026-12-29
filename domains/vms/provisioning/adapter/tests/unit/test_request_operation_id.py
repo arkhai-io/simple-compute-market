@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from market_authenticated_requests.application import ADMITTED_KEY
-from vm_provisioning_adapter.controllers.route_binding import request_operation_id
+from vm_provisioning_adapter.controllers.operation_ids import request_operation_id
 
 
 def _request(request_id="request-1", identifier="caller-a"):

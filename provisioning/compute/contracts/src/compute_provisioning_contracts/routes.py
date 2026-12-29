@@ -2,12 +2,10 @@
 
 Each contract names a route's method and path, the operation a request states,
 the object it acts on where it has one, the caller roles it admits, and how an
-exact retry of it is resolved. The provisioning service's request authentication
-and every typed client bind requests from these, so the two cannot disagree. The
+exact retry of it is resolved. The typed clients sign requests from these. The
 family's own routes are ``PROVISIONING_ROUTE_CONTRACTS``; a domain, an
 implementation, or another capability served by the same service declares its
-routes as plain data in its own package, and the service assembles every
-declaration into one ``ProvisioningRouteTable``.
+routes as plain data in its own package.
 
 A route's operation has a target exactly when its contract binds a resource from
 the path or the body; a request to an operation with none states no resource.
@@ -21,6 +19,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from typing import Any
 
 from market_identity import ExactRetry
@@ -84,92 +83,20 @@ class ProvisioningRouteResourceUnbound(ProvisioningRouteResolutionError):
 
 
 # A route pattern is a sequence of path segments, each a literal, a ``[^/]+``
-# named capture, or a finite alternation of literals, optionally ended by
-# ``/?``. Kept this small so two contracts can be compared for overlap segment
-# by segment; a route that needs more is a reason to adopt an established
-# path-template grammar and its matcher, not to widen this one.
+# named capture, or a finite alternation of literals; a route that needs more is a
+# reason to adopt an established path-template grammar and its matcher, not to widen
+# this one.
 _LITERAL = r"[A-Za-z0-9_~-]+"
-_SEGMENT = re.compile(
-    r"/(?:"
-    r"(?P<capture>\(\?P<[A-Za-z_][A-Za-z0-9_]*>\[\^/\]\+\))"
-    rf"|(?P<alternation>\((?:\?P<[A-Za-z_][A-Za-z0-9_]*>|\?:)"
-    rf"(?P<options>{_LITERAL}(?:\|{_LITERAL})+)\))"
-    rf"|(?P<literal>{_LITERAL})"
-    r")"
+_PATTERN = re.compile(
+    r"(?:/(?:"
+    r"\(\?P<[A-Za-z_][A-Za-z0-9_]*>\[\^/\]\+\)"
+    rf"|\((?:\?P<[A-Za-z_][A-Za-z0-9_]*>|\?:){_LITERAL}(?:\|{_LITERAL})+\)"
+    rf"|{_LITERAL}"
+    r"))+"
 )
-_OPTIONAL_SLASH = "/?"
-# A pattern compiled with a flag, such as ignoring case, matches paths its
-# text does not say, so the comparison over that text would miss an overlap.
+# A pattern compiled with a flag, such as ignoring case, matches paths its text
+# does not say.
 _DEFAULT_FLAGS = re.compile("").flags
-
-
-@dataclass(frozen=True, slots=True)
-class _Segment:
-    """One path segment a pattern matches: its literals, or ``None`` for any
-    non-empty value, as a ``[^/]+`` capture matches."""
-
-    literals: frozenset[str] | None = None
-
-    def meets(self, other: _Segment) -> bool:
-        """Whether one value can match both segments."""
-        mine, theirs = self.literals, other.literals
-        if mine is None:
-            return theirs is None or any(theirs)
-        if theirs is None:
-            return any(mine)
-        return not mine.isdisjoint(theirs)
-
-
-_TRAILING_SLASH = _Segment(frozenset({""}))
-
-
-def _path_forms(operation: str, pattern: str) -> tuple[tuple[_Segment, ...], ...]:
-    """The segment sequences a pattern matches, refusing one outside the grammar.
-
-    A pattern ending in ``/?`` matches two: without the slash, and with it as an
-    empty last segment.
-    """
-
-    optional = pattern.endswith(_OPTIONAL_SLASH)
-    body = pattern[: -len(_OPTIONAL_SLASH)] if optional else pattern
-    segments: list[_Segment] = []
-    position = 0
-    while position < len(body):
-        matched = _SEGMENT.match(body, position)
-        if matched is None:
-            raise ValueError(
-                f"route {operation!r} pattern {pattern!r} is outside the route "
-                "grammar: literal segments, [^/]+ named captures, finite "
-                "alternations of literals, and a terminal /?"
-            )
-        if matched.group("capture") is not None:
-            segments.append(_Segment())
-        elif matched.group("alternation") is not None:
-            segments.append(_Segment(frozenset(matched.group("options").split("|"))))
-        else:
-            segments.append(_Segment(frozenset({matched.group("literal")})))
-        position = matched.end()
-    if not segments:
-        raise ValueError(f"route {operation!r} pattern {pattern!r} names no path")
-    forms = (tuple(segments),)
-    if optional:
-        forms += (tuple(segments) + (_TRAILING_SLASH,),)
-    return forms
-
-
-def _overlap(
-    first: ProvisioningRouteContract, second: ProvisioningRouteContract
-) -> bool:
-    """Whether one method and path can match both contracts."""
-
-    if first.method != second.method:
-        return False
-    return any(
-        len(left) == len(right)
-        and all(a.meets(b) for a, b in zip(left, right))
-        for left in _path_forms(first.operation, first.pattern.pattern)
-        for right in _path_forms(second.operation, second.pattern.pattern)
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,20 +163,6 @@ class ProvisioningRouteContract:
             return matched.group(self.path_resource)
         return None
 
-    def serves_template(self, method: str, path_template: str) -> bool:
-        """Whether a route served at ``path_template`` -- an OpenAPI path, its
-        parameters written ``{name}`` -- under ``method`` admits requests through
-        this contract: some request could match both."""
-
-        if method.upper() != self.method:
-            return False
-        template = _template_forms(path_template)
-        return any(
-            len(left) == len(right) and all(a.meets(b) for a, b in zip(left, right))
-            for left in _path_forms(self.operation, self.pattern.pattern)
-            for right in template
-        )
-
     @property
     def required_role(self) -> str:
         return self.allowed_roles[0]
@@ -257,20 +170,6 @@ class ProvisioningRouteContract:
     @property
     def allowed_roles(self) -> tuple[str, ...]:
         return self.roles or _family_roles(self.operation)
-
-
-def _template_forms(path_template: str) -> tuple[tuple[_Segment, ...], ...]:
-    """The segment sequences an OpenAPI path template matches: a ``{name}``
-    segment matches any value, a literal itself, and a trailing slash is an
-    empty last segment."""
-
-    segments = path_template.split("/")[1:]
-    return (
-        tuple(
-            _Segment() if segment.startswith("{") and segment.endswith("}") else _Segment(frozenset({segment}))
-            for segment in segments
-        ),
-    )
 
 
 PROVISIONING_ROUTE_CONTRACTS = (
@@ -386,7 +285,7 @@ PROVISIONING_ROUTE_CONTRACTS = (
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/capacity-reservation-watchdog/resume"), "provisioning_capacity_reservation_watchdog_resume", exact_retry=_RECORDED),
     # Operator events: the recorded events, their delivery state, and resuming
     # a parked destination.
-    ProvisioningRouteContract("GET", re.compile(r"/api/v1/events/?"), "provisioning_events_list", exact_retry=_RERUN),
+    ProvisioningRouteContract("GET", re.compile(r"/api/v1/events"), "provisioning_events_list", exact_retry=_RERUN),
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/events/deliveries"), "provisioning_event_deliveries", exact_retry=_RERUN),
     ProvisioningRouteContract(
         "POST",
@@ -397,14 +296,14 @@ PROVISIONING_ROUTE_CONTRACTS = (
     ),
     # Sets an injected service's time; a wall-time service mounts no such route.
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/system/time"), PROVISIONING_TIME_OPERATION, exact_retry=_RERUN),
-    ProvisioningRouteContract("GET", re.compile(r"/api/v1/jobs/?"), "provisioning_jobs_list", exact_retry=_RERUN),
+    ProvisioningRouteContract("GET", re.compile(r"/api/v1/jobs"), "provisioning_jobs_list", exact_retry=_RERUN),
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/jobs/(?P<job_id>[^/]+)"), "provisioning_job_status", path_resource="job_id", exact_retry=_RERUN),
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/jobs/(?P<job_id>[^/]+)/credentials"), "provisioning_job_credentials_admin", path_resource="job_id", exact_retry=_RERUN),
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/jobs/(?P<job_id>[^/]+)/logs"), "provisioning_job_logs", path_resource="job_id", exact_retry=_RERUN),
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/jobs/(?P<job_id>[^/]+)/cancel"), "provisioning_job_cancel_admin", path_resource="job_id", exact_retry=_RERUN),
     # Host registry administration.
-    ProvisioningRouteContract("GET", re.compile(r"/api/v1/hosts/?"), "provisioning_hosts_list", exact_retry=_RERUN),
-    ProvisioningRouteContract("POST", re.compile(r"/api/v1/hosts/?"), "provisioning_host_create", exact_retry=_RERUN),
+    ProvisioningRouteContract("GET", re.compile(r"/api/v1/hosts"), "provisioning_hosts_list", exact_retry=_RERUN),
+    ProvisioningRouteContract("POST", re.compile(r"/api/v1/hosts"), "provisioning_host_create", exact_retry=_RERUN),
     # Two segments below ``/hosts``, so no ``/hosts/{host}`` route matches
     # either and no host name is reserved by them.
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/hosts/definitions/export"), "provisioning_host_definitions_export", exact_retry=_RERUN),
@@ -419,8 +318,8 @@ PROVISIONING_ROUTE_CONTRACTS = (
     # Relay administration. A pattern matches the whole path and a capture no
     # slash, so the bare relay id never matches a token, enable, disable,
     # leases, or grant-key path.
-    ProvisioningRouteContract("GET", re.compile(r"/api/v1/relays/?"), "provisioning_relays_list", exact_retry=_RERUN),
-    ProvisioningRouteContract("POST", re.compile(r"/api/v1/relays/?"), "provisioning_relay_create", exact_retry=_RERUN),
+    ProvisioningRouteContract("GET", re.compile(r"/api/v1/relays"), "provisioning_relays_list", exact_retry=_RERUN),
+    ProvisioningRouteContract("POST", re.compile(r"/api/v1/relays"), "provisioning_relay_create", exact_retry=_RERUN),
     ProvisioningRouteContract("GET", re.compile(r"/api/v1/relays/(?P<relay_id>[^/]+)"), "provisioning_relay_get", path_resource="relay_id", exact_retry=_RERUN),
     ProvisioningRouteContract("PATCH", re.compile(r"/api/v1/relays/(?P<relay_id>[^/]+)"), "provisioning_relay_update", path_resource="relay_id", exact_retry=_RECORDED),
     ProvisioningRouteContract("POST", re.compile(r"/api/v1/relays/(?P<relay_id>[^/]+)/token"), "provisioning_relay_rotate_token", path_resource="relay_id", exact_retry=_RECORDED),
@@ -545,8 +444,8 @@ def route_contract_from_declaration(
     a route naming neither has no target. ``path`` is matched against the whole
     path and is written in the route grammar: ``/``-separated literal segments,
     ``(?P<name>[^/]+)`` captures, finite alternations of literal segments such
-    as ``(?P<name>admin|seller)``, and optionally a terminal ``/?``. A pattern
-    outside it is refused, naming the route. A declaration must name its roles,
+    as ``(?P<name>admin|seller)``. A pattern outside it is refused, naming the
+    route. A declaration must name its roles,
     because the family's operation sets know no domain's routes, and every route
     the provisioning service serves admits the administrator; and it must name
     its exact-retry resolution, which has no default.
@@ -583,7 +482,12 @@ def route_contract_from_declaration(
             f"route {contract.operation!r} pattern {contract.pattern.pattern!r} "
             "is outside the route grammar: it is compiled with flags"
         )
-    _path_forms(contract.operation, contract.pattern.pattern)
+    if _PATTERN.fullmatch(contract.pattern.pattern) is None:
+        raise ValueError(
+            f"route {contract.operation!r} pattern {contract.pattern.pattern!r} is "
+            "outside the route grammar: literal segments, [^/]+ named captures, and "
+            "finite alternations of literals"
+        )
     if contract.body_resource is not None and contract.path_resource is not None:
         raise ValueError(
             f"route {contract.operation!r} binds its resource from the path or the body, not both"
@@ -607,47 +511,30 @@ def route_contract_from_declaration(
 
 
 class ProvisioningRouteTable:
-    """The route contracts one provisioning service authenticates.
+    """The route contracts a typed client signs its requests from.
 
-    Assembled from the family's routes and each contribution's declarations. Every
-    operation and every ``(method, path)`` route appears once. Within one
-    contribution the first matching contract decides, as its owner ordered
-    them. Two contracts of different contributions that one method and path
-    could both match are refused when the table is composed, before the
-    service accepts traffic, because neither owner can say which operation
-    such a request means; so no request is claimed by two contributions.
+    Built from the family's routes and each contribution's declarations. Every
+    operation and every ``(method, path)`` route appears once, and the first
+    matching contract decides, as its owner ordered them.
     """
 
     def __init__(
         self,
         *contributions: Iterable[ProvisioningRouteContract | Mapping[str, Any]],
     ) -> None:
-        groups: list[tuple[ProvisioningRouteContract, ...]] = []
+        contracts: list[ProvisioningRouteContract] = []
         operations: set[str] = set()
         routes: set[tuple[str, str]] = set()
-        for contribution in contributions:
-            group = tuple(route_contract_from_declaration(item) for item in contribution)
-            for contract in group:
-                if contract.operation in operations:
-                    raise ValueError(f"duplicate route operation {contract.operation!r}")
-                route = (contract.method, contract.pattern.pattern)
-                if route in routes:
-                    raise ValueError(f"duplicate route {route[0]} {route[1]}")
-                operations.add(contract.operation)
-                routes.add(route)
-            for earlier in groups:
-                for contract in group:
-                    for claimed in earlier:
-                        if _overlap(contract, claimed):
-                            raise ValueError(
-                                f"routes {claimed.operation!r} and "
-                                f"{contract.operation!r} of different "
-                                f"contributions both match {contract.method} "
-                                f"{claimed.pattern.pattern} and "
-                                f"{contract.pattern.pattern}"
-                            )
-            groups.append(group)
-        self._contracts = tuple(contract for group in groups for contract in group)
+        for contract in map(route_contract_from_declaration, chain(*contributions)):
+            if contract.operation in operations:
+                raise ValueError(f"duplicate route operation {contract.operation!r}")
+            route = (contract.method, contract.pattern.pattern)
+            if route in routes:
+                raise ValueError(f"duplicate route {route[0]} {route[1]}")
+            operations.add(contract.operation)
+            routes.add(route)
+            contracts.append(contract)
+        self._contracts = tuple(contracts)
 
     @property
     def contracts(self) -> tuple[ProvisioningRouteContract, ...]:
@@ -692,12 +579,6 @@ class ProvisioningRouteTable:
         matched = contract.matches(method, path)
         assert matched is not None
         return contract, contract.resource(matched, body)
-
-    def declares(self, method: str, path_template: str) -> bool:
-        """Whether a route served at an OpenAPI ``path_template`` under ``method``
-        admits its requests through a contract of this table."""
-
-        return any(contract.serves_template(method, path_template) for contract in self.contracts)
 
 
 PROVISIONING_ROUTE_TABLE = ProvisioningRouteTable(PROVISIONING_ROUTE_CONTRACTS)

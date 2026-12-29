@@ -4,11 +4,9 @@ the lease lifecycle following it.
 The running service through the family client, signed as the administrator, as
 every system test is; the storefront's view through the family client signed as
 the seller. The client and the service read this process's one time source, so
-a setting moves both. The service mounts its time route only when its source is
-injected when it is imported, which this suite's process is not, so an injected
-test mounts the route on the suite's application as the service would, as the suite
-mounts the mock profile's routers. Once mounted, the route sets nothing under
-wall time and answers 404, as the unmounted route's absence does.
+a setting moves both. The suite's application states the injected-time condition,
+whatever source a test installs, and a test of a wall-time service builds one stating
+it does not hold.
 
 Identities and origins are deterministic development fixtures, never used on a
 public network.
@@ -28,10 +26,9 @@ from compute_provisioning_contracts import LeaseTermination, verify_lease_end
 from injected_time import InjectedTime, WallTime
 
 from compute_provisioning_service import container
-from compute_provisioning_service.controllers.system_controller import make_time_router
-from compute_provisioning_service.main import api
+from compute_provisioning_service.main import create_application
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, mount_unless_served
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, provisioning_clients, served
 from .test_leases_api import _committed, seller  # noqa: F401 - a fixture these tests take
 
 T = 1794822300
@@ -47,11 +44,9 @@ def installed_source():
 
 @pytest.fixture
 def injected_source(installed_source):
-    """The process source, injected a minute before ``T``, with the time route
-    mounted as an injected service mounts it."""
+    """The process source, injected a minute before ``T``."""
     source = InjectedTime(start=T - 60)
     injected_time.install(source)
-    mount_unless_served(api, make_time_router())
     return source
 
 
@@ -84,11 +79,13 @@ async def test_a_wall_time_service_sets_no_time_and_reports_wall(
     installed_source, client_and_queue
 ):
     injected_time.install(WallTime())
-    clients, _ = client_and_queue
+    wall = create_application({"injected-time": False, "mock-profile": False})
+    clients = provisioning_clients(served(wall))
 
     status = await clients.family.get_system_status()
     with pytest.raises(ComputeProvisioningError) as missing:
         await clients.family.set_time(T)
+    await clients.family.close()
 
     assert status.time == {"source": "wall"}
     assert missing.value.status_code == 404
@@ -148,8 +145,8 @@ async def test_a_termination_states_the_injected_instant(
     assert event.caller == STOREFRONT_SIGNER.identity
 
 
-@pytest.mark.parametrize(("source", "mounted"), (("injected", "True"), ("wall", "False")))
-def test_the_composition_mounts_the_time_route_only_under_injected_time(source, mounted):
+@pytest.mark.parametrize(("source", "states_it"), (("injected", "True"), ("wall", "False")))
+def test_the_composition_serves_the_time_setting_only_under_injected_time(source, states_it):
     """The composition root itself, started in a process of its own with
     ``time.source`` set: its app serves ``POST /api/v1/system/time`` only when
     injected."""
@@ -158,7 +155,7 @@ def test_the_composition_mounts_the_time_route_only_under_injected_time(source, 
             sys.executable,
             "-c",
             "import compute_provisioning_service.main as m; "
-            "print('/api/v1/system/time' in m.api.openapi()['paths'])",
+            "print('/api/v1/system/time' in {getattr(route, 'path', None) for route in m.app.router.routes})",
         ],
         env={**os.environ, "PROVISIONING_TIME__SOURCE": source},
         capture_output=True,
@@ -167,7 +164,7 @@ def test_the_composition_mounts_the_time_route_only_under_injected_time(source, 
     )
 
     assert started.returncode == 0, started.stderr
-    assert started.stdout.strip().splitlines()[-1] == mounted
+    assert started.stdout.strip().splitlines()[-1] == states_it
 
 
 def test_a_service_started_with_a_misspelled_source_refuses_naming_it():

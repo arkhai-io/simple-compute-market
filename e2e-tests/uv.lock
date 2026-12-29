@@ -334,7 +334,7 @@ wheels = [
 
 [[package]]
 name = "arkhai-compute-provisioning-client"
-version = "0.14.2"
+version = "0.15.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
@@ -345,12 +345,12 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_client-0.14.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_client-0.15.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-compute-provisioning-contracts"
-version = "0.19.2"
+version = "0.20.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-core" },
@@ -358,7 +358,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_compute_provisioning_contracts-0.19.2-py3-none-any.whl" },
+    { path = "arkhai_compute_provisioning_contracts-0.20.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -988,18 +988,18 @@ wheels = [
 
 [[package]]
 name = "arkhai-kit-resource-pools-client"
-version = "0.1.1"
+version = "0.2.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-resource-pools-contracts" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_client-0.1.1-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_client-0.2.0-py3-none-any.whl" },
 ]
 
 [[package]]
 name = "arkhai-kit-resource-pools-contracts"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-kit-capability-admissibility" },
@@ -1007,7 +1007,7 @@ dependencies = [
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_kit_resource_pools_contracts-0.7.0-py3-none-any.whl" },
+    { path = "arkhai_kit_resource_pools_contracts-0.8.0-py3-none-any.whl" },
 ]
 
 [[package]]
@@ -1207,14 +1207,14 @@ wheels = [
 
 [[package]]
 name = "arkhai-vms-provisioning-operator-client"
-version = "0.13.1"
+version = "0.14.0"
 source = { registry = "../.dist" }
 dependencies = [
     { name = "arkhai-compute-provisioning-contracts" },
     { name = "pydantic" },
 ]
 wheels = [
-    { path = "arkhai_vms_provisioning_operator_client-0.13.1-py3-none-any.whl" },
+    { path = "arkhai_vms_provisioning_operator_client-0.14.0-py3-none-any.whl" },
 ]
 
 [[package]]

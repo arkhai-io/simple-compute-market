@@ -17,7 +17,6 @@ import logging
 from datetime import datetime, timezone
 
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning.relays import GrantKey, RelayPortLease
 from compute_provisioning_client import (
@@ -34,8 +33,7 @@ from compute_provisioning_contracts import (
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
-from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import ADMIN_SIGNER, SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 
 pytestmark = pytest.mark.anyio
 
@@ -75,7 +73,7 @@ def _relay(**overrides) -> RelayCreate:
 async def relays(client_and_queue):
     """A client over the real app. `client_and_queue` builds the application
     and its container; this borrows that setup rather than rebuilding it."""
-    async with _client(ASGITransport(app=app)) as client:
+    async with _client(served()) as client:
         yield client
 
 
@@ -349,7 +347,7 @@ class TestHoldingsOverTheApi:
             signer=STOREFRONT_SIGNER,
             caller_role="seller",
             expected_authorities=SERVICE_AUTHORITIES,
-            transport=ASGITransport(app=app),
+            transport=served(),
         ) as seller:
             with pytest.raises(
                 ComputeProvisioningAuthenticationError, match="permits caller roles"

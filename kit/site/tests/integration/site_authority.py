@@ -1,9 +1,8 @@
 """A site authority composed as a hosting service composes it, over real storage.
 
-The capacity router over a real ledger, wrapped by ``kit/authenticated-requests``'
-admission core in the middleware form with :class:`market_site.auth.SiteRouteTable`
-as its route table and :meth:`market_site.identity.SiteIdentity.trust` as its
-trust. The ledger is a SQLite file its chain built from the site's own baseline and
+The site's handlers over a real ledger, served from a small specification through
+``kit/authenticated-requests``' admission core with
+:meth:`market_site.identity.SiteIdentity.trust` as its trust. The ledger is a SQLite file its chain built from the site's own baseline and
 migrations; the replay store is another SQLite file, built by a chain composing the
 admission core's replay-table migration. A test reaches the authority through
 ``kit/site-client``'s typed clients over ``httpx.ASGITransport``, and signs a raw
@@ -22,12 +21,9 @@ from typing import Any
 
 import httpx
 import injected_time
-from fastapi import FastAPI
 from market_authenticated_requests import (
     SQLITE_REPLAY_TABLE_MIGRATION,
     AdmissionCore,
-    Unauthenticated,
-    install,
     sqlite_replay_store,
 )
 from market_identity import (
@@ -41,12 +37,11 @@ from market_identity import (
 )
 from market_schema_migrations import Chain, Floor, SqliteMigrationConnection, migrate
 from market_schema_migrations.sqlalchemy_adapter import SqlAlchemyMigrationConnection
-from market_site.auth import CAPACITY_ROUTE_CONTRACTS, HEALTH_PATH, SiteRouteContract, SiteRouteTable
+from market_site.fixtures.application import site_application
 from market_site.identity import SiteIdentity
 from market_site.ledger import CapacityLedgerService
 from market_site.migrations import BASELINE as SITE_BASELINE
 from market_site.migrations import MIGRATIONS as SITE_MIGRATIONS
-from market_site.router import make_capacity_router
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 from pool_facts_double import PoolFactsDouble
 from sqlalchemy import create_engine
@@ -159,33 +154,6 @@ def admission_core(
     )
 
 
-def site_application(
-    get_ledger: Callable[[], CapacityLedgerService],
-    core: AdmissionCore,
-    *,
-    extra_contracts: tuple[SiteRouteContract, ...] = (),
-    extend: Callable[[FastAPI], None] | None = None,
-) -> Any:
-    """The capacity router and liveness, with any route ``extend`` adds and the
-    contracts declaring it, installed under the core."""
-
-    app = FastAPI()
-    app.include_router(make_capacity_router(get_ledger), prefix="/api/v1")
-
-    @app.get(HEALTH_PATH)
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
-
-    if extend is not None:
-        extend(app)
-    return install(
-        app,
-        core,
-        routes=SiteRouteTable((*CAPACITY_ROUTE_CONTRACTS, *extra_contracts)),
-        unauthenticated=Unauthenticated.of(HEALTH_PATH),
-    )
-
-
 @dataclass
 class SiteAuthority:
     """One running authority: its ledger, its replay database, and its application."""
@@ -228,15 +196,16 @@ def start_authority(
     *,
     identity: SiteIdentity | None = None,
     get_ledger: Callable[[], CapacityLedgerService] | None = None,
+    **options: Any,
 ) -> SiteAuthority:
     """A fresh core and application over existing databases, as a process
-    starting over them builds."""
+    starting over them builds. ``options`` are ``capacity_handlers``'."""
 
     core = admission_core(replay_database, identity or site_identity())
     return SiteAuthority(
         ledger=ledger,
         replay_database=replay_database,
-        app=site_application(get_ledger or (lambda: ledger), core),
+        app=site_application(get_ledger or (lambda: ledger), core, **options),
     )
 
 

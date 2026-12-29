@@ -23,9 +23,9 @@ from eventing import RouteRefused
 
 from bare_metal_provisioning_adapter.services.mock_output import bare_metal_mock_output
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
 from compute_provisioning_service.services.operator_events import EventsSettings
 
+from .conftest import app
 from .test_bare_metal_leases_api import _HELPER_REFUSAL, _active
 from .test_lease_release_api import _converge_cycle, _teardown_jobs
 
@@ -82,9 +82,9 @@ async def test_held_work_is_routed_to_the_push_sink(client_and_queue, test_clien
     await _converge_cycle(clients)
     await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     assert await _container_module.resolved_job_engine.requeue_due_retries(queue) == 1
-    await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     (reclaim,) = _teardown_jobs(reservation)
-    assert (await clients.family.get_job(reclaim.id)).status == "failed"
+    assert (await test_client.wait_for_job(reclaim.id, timeout=5))["status"] == "failed"
+    await asyncio.wait_for(queue.wait_until_idle(), timeout=5)
     await _converge_cycle(clients)
     await clients.family.check_leases()
     assert (await clients.family.get_lease(reservation)).status == "release_failed"

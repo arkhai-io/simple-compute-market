@@ -18,14 +18,11 @@ import httpx
 import injected_time
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_identity import Ed25519Signer, MarketRequest, TrustedIdentitySet, sign_market_request
 
 from compute_provisioning_client import ComputeProvisioningClient
 from compute_provisioning_contracts import RelayCreate, RelayUpdate
-from compute_provisioning_service.controllers.system_controller import make_time_router
-from compute_provisioning_service.main import api, app, provisioning_route_table
 from market_site_client import SiteCapacityClient
 
 from .conftest import (
@@ -33,7 +30,8 @@ from .conftest import (
     SERVICE_AUTHORITIES,
     STOREFRONT_SIGNER,
     UNSIGNED_MARKER,
-    mount_unless_served,
+    operation_of,
+    served,
     sign_raw,
     signed_by_the_service,
 )
@@ -45,7 +43,7 @@ _STRANGER = Ed25519Signer(b"\x31" * 32)
 
 @pytest_asyncio.fixture
 async def raw(client_and_queue):
-    async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx.AsyncClient(transport=served(), base_url="http://test") as http:
         yield http
 
 
@@ -65,10 +63,10 @@ async def _send(
     """Send ``document`` signed as ``signing`` states, with the operation and
     target its route binds; ``sent`` replaces the body after signing."""
 
-    contract, resource = provisioning_route_table.resolve(method, path, document)
-    signing.setdefault("operation", contract.operation)
-    signing.setdefault("resource", resource)
     body = _body(document)
+    operation, resource, _ = operation_of(httpx.Request(method, f"http://test{path}", content=body))
+    signing.setdefault("operation", operation)
+    signing.setdefault("resource", resource)
     headers, binding = sign_raw(method, path, body=body, **signing)
     content = body if sent is None else _body(sent)
     response = await raw.request(method, path, content=content, headers=headers)
@@ -80,7 +78,7 @@ _ADMINISTRATOR_ROUTES = [
     ("POST", "/api/v1/contract/leases/reservation-1/force-release", {}),
     ("GET", "/api/v1/hosts/definitions/export", None),
     ("POST", "/api/v1/hosts/definitions/import", {"yaml_text": "hosts: []\n"}),
-    ("POST", "/api/v1/relays/", {"id": "site-a", "relay_addr": "203.0.113.9", "relay_port": 7000,
+    ("POST", "/api/v1/relays", {"id": "site-a", "relay_addr": "203.0.113.9", "relay_port": 7000,
                                  "vm_port_range_start": 6100, "vm_port_range_count": 100}),
     ("POST", "/api/v1/relays/site-a/token", {"token": "t"}),
     ("POST", "/api/v1/relays/site-a/disable", {}),
@@ -137,7 +135,7 @@ async def test_a_role_no_route_admits_is_refused(raw):
 async def test_the_capacity_reads_admit_the_storefront_and_the_administrator(client_and_queue):
     clients, _ = client_and_queue
     storefront = SiteCapacityClient(
-        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=ASGITransport(app=app)
+        "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=served()
     )
 
     assert await storefront.snapshot() == await clients.site.snapshot()
@@ -171,11 +169,10 @@ async def test_a_request_stating_another_operation_than_its_route_is_refused(raw
 async def test_a_request_addressed_to_another_authority_is_refused(raw):
     """Rejection path: signed by hand, naming another authority as its audience."""
     other = TrustedIdentitySet(identities=(_STRANGER.identity,))
-    contract, _ = provisioning_route_table.resolve("POST", "/api/v1/system/check-leases", {})
 
     now = injected_time.now()
     request = MarketRequest(
-        method="POST", role="admin", operation=contract.operation, resource=None,
+        method="POST", role="admin", operation="provisioning_check_leases", resource=None,
         request_id="addressed-elsewhere", origin=now,
     )
     signed = sign_market_request(
@@ -264,7 +261,6 @@ class TestTheTimeSettingOperation:
     ):
         source = InjectedTime(start=1_794_822_300)
         injected_time.install(source)
-        mount_unless_served(api, make_time_router())
         skewed = source.now() + skew
 
         # Rejection path, signed by hand at the skewed instant: any other
@@ -286,7 +282,7 @@ class TestTheTimeSettingOperation:
             signer=ADMIN_SIGNER,
             caller_role="admin",
             expected_authorities=SERVICE_AUTHORITIES,
-            transport=ASGITransport(app=app),
+            transport=served(),
             max_timestamp_skew=abs(skew) + 60,
         ) as administrator:
             target = max(skewed, source.now())

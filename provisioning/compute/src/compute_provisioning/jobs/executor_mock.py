@@ -221,10 +221,9 @@ def executor_is_mocked(executor: Any) -> bool:
 class MockRuleRouteService:
     """Add, list, delete, and resume one adapter's mock rules.
 
-    Each adapter binds these into its own router under its own prefix, so a rule
-    installed through one adapter's routes never matches another adapter's jobs.
-    Every answer is one of the family's mock-rule models, whichever adapter
-    bound the routes.
+    Each adapter gives these as the handlers of its own operations, over its own
+    rules, so a rule installed through one adapter's never matches another
+    adapter's jobs.
     """
 
     def __init__(self, rules: Callable[[], MockRuleSet | None]) -> None:

@@ -19,7 +19,6 @@ import httpx
 import injected_time
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_fulfillment import SettlementRecordState
 from market_identity import Ed25519Signer, RotationIntent, sign_rotation
@@ -43,10 +42,8 @@ from compute_provisioning_contracts import (
     RelayUpdate,
 )
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers import hosts_controller
-from compute_provisioning_service.main import api, app
 
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 from .test_fulfillment_api import _reserved_capacity
 from .test_leases_api import _aggregate, _committed, seller  # noqa: F401 - a fixture these tests take
 
@@ -256,7 +253,7 @@ class TestSiteCapacity:
 
         class Recording(httpx.AsyncBaseTransport):
             def __init__(self) -> None:
-                self._inner = ASGITransport(app=app)
+                self._inner = served()
 
             async def handle_async_request(self, request):
                 sent.append(request)
@@ -311,21 +308,27 @@ class TestRouteFailureAfterAuthentication:
     nothing, while a ``rerun`` route runs again."""
 
     @pytest.fixture
-    def failing_hosts(self):
-        calls = {"update_host": 0, "get_host": 0}
+    def failing_hosts(self, client_and_queue, monkeypatch):
+        """The host registry, every read and write of it failing until ``mended``."""
+        working = _container_module.resolved_host_authority
 
         class Failing:
-            def update_host(self, host, body):
-                calls["update_host"] += 1
+            updates = reads = 0
+
+            def update_host(self, *_args, **_values):
+                self.updates += 1
                 raise RuntimeError("stored row unreadable: internal detail")
 
-            def get_host(self, host):
-                calls["get_host"] += 1
+            def get_host(self, *_args):
+                self.reads += 1
                 raise RuntimeError("stored row unreadable: internal detail")
 
-        api.dependency_overrides[hosts_controller._service] = Failing
-        yield calls
-        api.dependency_overrides.pop(hosts_controller._service, None)
+            def mended(self):
+                monkeypatch.setattr(_container_module, "resolved_host_authority", working)
+
+        failing = Failing()
+        monkeypatch.setattr(_container_module, "resolved_host_authority", failing)
+        return failing
 
     async def test_a_recorded_route_answers_its_retry_with_the_recorded_500(
         self, client_and_queue, failing_hosts
@@ -334,7 +337,7 @@ class TestRouteFailureAfterAuthentication:
 
         with pytest.raises(ComputeProvisioningError) as failed:
             await family.update_host("kvm1", HostUpdate(enabled=False), request_id="update-1")
-        api.dependency_overrides.pop(hosts_controller._service)
+        failing_hosts.mended()
         with pytest.raises(ComputeProvisioningError) as retried:
             await family.update_host("kvm1", HostUpdate(enabled=False), request_id="update-1")
 
@@ -342,7 +345,7 @@ class TestRouteFailureAfterAuthentication:
         assert failed.value.status_code == retried.value.status_code == 500
         assert str(retried.value) == str(failed.value)
         assert "internal detail" not in str(failed.value)
-        assert failing_hosts["update_host"] == 1
+        assert failing_hosts.updates == 1
 
     async def test_a_rerun_route_runs_its_retry_again(self, client_and_queue, failing_hosts):
         family = client_and_queue[0].family
@@ -353,7 +356,7 @@ class TestRouteFailureAfterAuthentication:
             assert not isinstance(failed.value, ComputeProvisioningAuthenticationError)
             assert failed.value.status_code == 500
 
-        assert failing_hosts["get_host"] == 2
+        assert failing_hosts.reads == 2
 
 
 class TestRetention:

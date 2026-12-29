@@ -1,13 +1,12 @@
 """Route contracts and wire models of the compute family's mock mechanism.
 
 Under the provisioning service's mock profile each compute adapter runs its
-jobs through a mock built on the family's rule and gate mechanism, and mounts
+jobs through a mock built on the family's rule and gate mechanism, and has
 that mechanism's rule and evaluate-job routes under a prefix of its own, so a
 rule installed through one adapter never matches another adapter's jobs. The
-routes are the family's wherever they are mounted, so their declarations come
-from one template: a ``MockRouteMount`` names where a domain mounts them and
-yields their declarations, for the provisioning service's route table and for
-the family's mock-rule client to sign from.
+routes are the family's wherever they are, so their declarations come
+from one template: a ``MockRouteMount`` names where a domain's are and
+yields their declarations, for the family's mock-rule client to sign from.
 
 A job's parameters are the domain's, so a rule's ``match`` and an evaluated
 job are opaque mappings here; only the rule's own fields and the dry run's
@@ -20,7 +19,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # A prefix is literal path segments with no regular-expression metacharacter,
 # so it enters the declarations' patterns unescaped and they match exactly the
@@ -156,6 +155,8 @@ class MockRuleCreate(BaseModel):
     classified as a real run's would be. A failure with none is classified as
     a playbook that failed before any task.
     """
+
+    model_config = ConfigDict(strict=True)
 
     rule_id: str = ""
     match: dict[str, Any] = Field(default_factory=dict)

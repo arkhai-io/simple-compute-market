@@ -32,15 +32,16 @@ asked: an unbacked listing is judged on its declaration alone
 
 **The site's dry-run.** `POST /api/v1/capacity/probe` takes a claim and an optional
 lease window and answers the match a reserve would have made, or none
-(`kit/site/src/market_site/router.py`; `kit/site/src/market_site/ledger.py`, `probe`).
+(`kit/site/src/market_site/handlers.py`; `kit/site/src/market_site/ledger.py`, `probe`).
 It runs the candidate search a reserve runs, `_find_candidate`: the pool's deliverable
 modes, the usable-host rule, held quantities over the window, and physical-host
 conflicts. It reserves nothing. Like every ledger operation it first lapses expired
 holds, and it runs under the ledger's one lock, as the snapshot read does. With a window
 it counts the holds that overlap it; with none it counts every hold, whenever it runs
-(`_held_dimensions`). A claim that names no offering mode is refused. The route's
-contract admits the seller role (`kit/site/src/market_site/auth.py`), and the client
-method is `SiteCapacityClient.probe`
+(`_held_dimensions`). A claim that names no offering mode is refused. The
+operation admits the seller role
+(`provisioning/compute/service/src/compute_provisioning_service/openapi.json`), and the
+client method is `SiteCapacityClient.probe`
 (`kit/site-client/src/market_site_client/client.py`).
 
 **The storefront's capacity path.** Every capacity effect a storefront makes passes one

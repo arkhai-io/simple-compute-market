@@ -42,7 +42,6 @@ from typing import Any
 
 import httpx
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning.jobs.db import JobRecord
 from compute_provisioning_service import container as _container_module
@@ -58,9 +57,8 @@ from compute_provisioning_contracts import (
     LeaseState,
     LeaseTermination,
 )
-from compute_provisioning_service.main import api, app
 from . import bare_metal_deal
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, fake_create_stdout
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, app, fake_create_stdout, served
 from market_fulfillment import (
     CREATE_COMPENSATION,
     FulfillmentOrchestrator,
@@ -175,7 +173,7 @@ async def fulfillment(client_and_queue) -> FulfillmentApi:
         signer=STOREFRONT_SIGNER,
         caller_role="seller",
         expected_authorities=SERVICE_AUTHORITIES,
-        transport=ASGITransport(app=app),
+        transport=served(),
     ) as client:
         yield FulfillmentApi(client)
 
@@ -529,7 +527,7 @@ class TestTeardownPreparation:
             pool = resource_pool_service.get_pool_in_session(db, pool_id)
             pool_config = dict(pool.provider_config)
 
-        provider = api.container.vm_runtime().fulfillment_provider()
+        provider = app.container.vm_runtime().fulfillment_provider()
         settlement_result = SettlementResult(
             capacity_reservation_id=capacity_reservation_id,
             fulfillment_id=begin_result["fulfillment_id"],
@@ -679,7 +677,7 @@ class TestAcknowledgementFailureRecovery:
 
         session_factory = _container_module.resolved_session_factory
         resource_pool_service = _container_module.resolved_resource_pool_service
-        provider = api.container.vm_runtime().fulfillment_provider()
+        provider = app.container.vm_runtime().fulfillment_provider()
         faulty_orchestrator = FulfillmentOrchestrator(
             provider_registry=ProviderRegistry({"vm.ansible": provider}),
             unit_of_work=SqlAlchemyFulfillmentUnitOfWork(
@@ -899,7 +897,7 @@ class TestScheduleEndpoint:
             "market": "vms",
         }
         async with httpx.AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+            transport=served(), base_url="http://test"
         ) as raw:
             refused = await raw.post("/api/v1/fulfillment/schedule", json=body)
 

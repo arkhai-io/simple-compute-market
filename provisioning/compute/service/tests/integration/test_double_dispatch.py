@@ -12,9 +12,10 @@ principal rotation and the scheduling are also proven with their precondition
 moved: the rotation's intent expired, the scheduling's pool disabled for
 its offering mode.
 
-A completeness test reads the ``rerun`` operations from the assembled route
-table and fails on any that writes and has no case. The mock profile's
-routes are mounted in this suite, so its dry runs are proven here too.
+A completeness test reads the ``rerun`` operations from the service's
+specification and fails on any that writes and has no case. This suite's
+application serves the mock profile's operations, so its dry runs are proven
+here too.
 
 Application integration: the composed service, its real database, every
 request through a typed client. Identities are deterministic development
@@ -33,7 +34,6 @@ from typing import Any
 import injected_time
 import pytest
 import pytest_asyncio
-from httpx import ASGITransport
 from injected_time import InjectedTime
 from market_authenticated_requests import REPLAY_TABLE
 from market_fulfillment import SettlementRecordState
@@ -72,15 +72,14 @@ from compute_provisioning_contracts import (
     RelayUpdate,
 )
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers.system_controller import make_time_router
-from compute_provisioning_service.main import api, app, provisioning_route_table
+from compute_provisioning_service.routes import SPECIFICATION
 
 from .conftest import (
     SERVICE_AUTHORITIES,
     STOREFRONT_SIGNER,
     AsyncProvisioningTestClient,
     ProvisioningClients,
-    mount_unless_served,
+    served,
 )
 from .test_fulfillment_api import _fulfillment_request, _reserved_capacity
 from .test_leases_api import _aggregate, _committed, _set_aggregate
@@ -122,9 +121,8 @@ async def world(client_and_queue, test_client):
     before = injected_time.installed()
     source = InjectedTime(start=START)
     injected_time.install(source)
-    mount_unless_served(api, make_time_router())
     clients, job_queue = client_and_queue
-    transport = ASGITransport(app=app)
+    transport = served()
     try:
         async with ComputeProvisioningClient(
             "http://test",
@@ -804,10 +802,10 @@ def _rerun_mutations() -> set[str]:
     """Every operation the service serves that re-runs an exact retry and writes:
     each that is not a GET, and each GET that submits a job."""
     return {
-        contract.operation
-        for contract in provisioning_route_table.contracts
-        if contract.exact_retry is ExactRetry.RERUN
-        and (contract.method != "GET" or contract.operation in _JOB_SUBMITTING_READS)
+        operation.signed_operation
+        for operation in SPECIFICATION.operations
+        if operation.exact_retry is ExactRetry.RERUN
+        and (operation.method != "GET" or operation.signed_operation in _JOB_SUBMITTING_READS)
     }
 
 

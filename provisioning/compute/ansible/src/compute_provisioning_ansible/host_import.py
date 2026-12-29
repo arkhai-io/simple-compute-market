@@ -4,8 +4,8 @@ Host import belongs to the Ansible implementation rather than the family's host
 routes: it takes an INI inventory, a format only this implementation reads, so
 a domain served by another executor never sees it in the family contract.
 
-``HOST_IMPORT_ROUTES`` is the route's signed contract as plain data, which the
-provisioning service assembles into the table its request authentication reads.
+``HOST_IMPORT_ROUTES`` is the route's signed contract as plain data, which the client
+here signs from.
 The request is multipart, so it is signed over a descriptor of its content
 (type and SHA-256) rather than a JSON body.
 """

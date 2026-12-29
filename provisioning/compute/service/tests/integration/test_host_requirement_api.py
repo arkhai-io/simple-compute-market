@@ -13,7 +13,6 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning_client import (
     ComputeProvisioningClient,
@@ -27,7 +26,6 @@ from compute_provisioning_contracts import (
 )
 from market_resource_pools_contracts import PoolCreate
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
 from market_fulfillment import (
     SettlementRecord,
     SettlementRepository,
@@ -36,7 +34,7 @@ from market_fulfillment import (
 )
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 
-from .conftest import ProvisioningClients, SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, ProvisioningClients, served
 
 POOL = "pool-host-requirement"
 VM_CLAIM = {"offering_mode": "vm", "gpu_count": 1}
@@ -45,7 +43,7 @@ VM_CLAIM = {"offering_mode": "vm", "gpu_count": 1}
 @pytest.fixture
 async def clients(client_and_queue):
     provisioning_client, _ = client_and_queue
-    transport = ASGITransport(app=app)
+    transport = served()
     admin = SiteCapacityAdminClient(
         "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
     )

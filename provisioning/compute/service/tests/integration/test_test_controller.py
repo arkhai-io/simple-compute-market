@@ -5,8 +5,7 @@ Verifies:
   - Mock rule add/list/delete/resume round-trip, answered with the family's
     typed models through the family's mock-rule client
   - drain and wait endpoints work correctly
-  - Test controller is NOT mounted when the mock service is not active
-    (simulated by swapping in a runner mock)
+  - The mock's controls answer 503 when VM jobs run on no programmable mock
 
 All calls go through AsyncProvisioningTestClient — no raw HTTP calls in
 test bodies.  See AsyncProvisioningTestClient below for rationale.
@@ -23,18 +22,18 @@ from typing import AsyncIterator
 import pytest
 from compute_provisioning_ansible.runner import MaterializedInventory
 import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 from .conftest import (
-    ProvisioningClients,
-    provisioning_clients,
     ADMIN_SIGNER,
     SERVICE_AUTHORITIES,
     SERVICE_SIGNER,
     STOREFRONT_SIGNER,
+    ProvisioningClients,
     _initialize_test_database,
-    _install_signed_asgi_transport,
-    mount_unless_served,
+    app,
+    provisioning_clients,
+    served,
 )
 from compute_provisioning_service.identity import ProvisioningIdentityContext
 from market_authenticated_requests.sqlalchemy_support import sqlalchemy_replay_store
@@ -43,9 +42,7 @@ from compute_provisioning_service.services.principal_authority import (
 )
 
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.controllers import test_jobs_controller
 from compute_provisioning_service.db.database import create_db_engine
-from compute_provisioning_service.main import _vm_mock_router, api, app
 from vm_provisioning_operator.models import CreateVmRequest
 from compute_provisioning_ansible.runner import AnsibleRunner
 from vm_provisioning_adapter.codec import VmAnsibleCodec
@@ -116,7 +113,6 @@ async def client_and_queue(
     monkeypatch,
     job_executor_table_for,
 ) -> AsyncIterator[tuple[ProvisioningClients, AsyncJobQueue, MockAnsibleRunner, AsyncProvisioningTestClient]]:
-    _install_signed_asgi_transport(monkeypatch)
     mock_settings = MagicMock(
         default_max_retries=3,
         retry_backoff_initial_seconds=60,
@@ -142,9 +138,9 @@ async def client_and_queue(
         identity_context,
     )
     replay_store = sqlalchemy_replay_store(db_engine)
-    api.container.identity_context.override(identity_context)
-    api.container.principal_authority.override(principal_authority)
-    api.container.authenticated_request_replay_store.override(replay_store)
+    app.container.identity_context.override(identity_context)
+    app.container.principal_authority.override(principal_authority)
+    app.container.authenticated_request_replay_store.override(replay_store)
 
     host_authority = HostAuthority(
         session_factory,
@@ -200,30 +196,27 @@ async def client_and_queue(
         teardown_rerun_policy=None,
     )
 
-    api.container.vm_runtime.override(vm_runtime)
-    api.container.ansible_service.override(programmable_mock)
-    api.container.job_engine.override(job_engine)
-    api.container.session_factory.override(session_factory)
-    api.container.host_authority.override(host_authority)
+    app.container.vm_runtime.override(vm_runtime)
+    app.container.ansible_service.override(programmable_mock)
+    app.container.job_engine.override(job_engine)
+    app.container.session_factory.override(session_factory)
+    app.container.host_authority.override(host_authority)
 
     _container_module.resolved_job_engine = job_engine
     _container_module.resolved_session_factory = session_factory
     _container_module.resolved_ansible_service = programmable_mock
     _container_module.resolved_host_authority = host_authority
 
-    mount_unless_served(api, test_jobs_controller.router)
-    mount_unless_served(api, _vm_mock_router())
-
     _container_module.resolved_job_queue = job_queue
-    _container_module.resolved_vm_operations_service = api.container.vm_operations_service()
-    _container_module.resolved_host_operations_service = api.container.host_operations_service()
+    _container_module.resolved_vm_operations_service = app.container.vm_operations_service()
+    _container_module.resolved_host_operations_service = app.container.host_operations_service()
 
     processing_task = asyncio.create_task(
         job_queue.start(job_engine.process_job),
         name="test-job-processing-loop",
     )
 
-    transport = ASGITransport(app=app)
+    transport = served()
     prov_client = provisioning_clients(transport)
     test_client = AsyncProvisioningTestClient(transport)
 
@@ -236,14 +229,14 @@ async def client_and_queue(
     except asyncio.CancelledError:
         pass
 
-    api.container.vm_runtime.reset_override()
-    api.container.identity_context.reset_override()
-    api.container.principal_authority.reset_override()
-    api.container.authenticated_request_replay_store.reset_override()
-    api.container.ansible_service.reset_override()
-    api.container.job_engine.reset_override()
-    api.container.session_factory.reset_override()
-    api.container.host_authority.reset_override()
+    app.container.vm_runtime.reset_override()
+    app.container.identity_context.reset_override()
+    app.container.principal_authority.reset_override()
+    app.container.authenticated_request_replay_store.reset_override()
+    app.container.ansible_service.reset_override()
+    app.container.job_engine.reset_override()
+    app.container.session_factory.reset_override()
+    app.container.host_authority.reset_override()
     _container_module.resolved_vm_operations_service = None
     _container_module.resolved_host_operations_service = None
 

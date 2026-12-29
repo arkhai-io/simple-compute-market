@@ -3,9 +3,8 @@
 The family client names no domain's routes. VM's operations and its host
 capacity check and diagnostics are VM's, so these clients
 wrap any transport offering ``authenticated_request`` -- the family's async or
-sync client -- and name each route's declaration from ``routes``, the same
-declarations the provisioning service assembles into the table its request
-authentication reads. ``VmOperatorClient`` wraps an async transport and
+sync client -- and name each route's declaration from ``routes``, which says what
+a request to it signs. ``VmOperatorClient`` wraps an async transport and
 ``SyncVmOperatorClient`` a sync one, with identical method signatures.
 
 Every route submits a job whose operation ID the service derives from the
@@ -71,12 +70,12 @@ def _vm(operation: str, host: str, vm_name: str, body: Optional[VmActionRequest]
 
 
 def _create_vm(host: str, body: CreateVmRequest) -> _Call:
-    return _Call("provisioning_vm_create", "POST", f"/api/v1/hosts/{host}/vms/", body, parse=_submitted)
+    return _Call("provisioning_vm_create", "POST", f"/api/v1/hosts/{host}/vms", body, parse=_submitted)
 
 
 def _list_vms(host: str, body: Optional[VmActionRequest]) -> _Call:
     query = (body or VmActionRequest()).model_dump(exclude_none=True)
-    return _Call("provisioning_vm_list", "GET", f"/api/v1/hosts/{host}/vms/", query=query, parse=_submitted)
+    return _Call("provisioning_vm_list", "GET", f"/api/v1/hosts/{host}/vms", query=query, parse=_submitted)
 
 
 def _monitor_vm(host: str, vm_name: str) -> _Call:

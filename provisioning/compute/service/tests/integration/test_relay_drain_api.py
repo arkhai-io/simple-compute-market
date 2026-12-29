@@ -24,7 +24,6 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from httpx import ASGITransport
 
 from compute_provisioning_ansible import MockAnsibleRunner, ssh_connection
 from compute_provisioning_ansible.runner import AnsibleResult
@@ -36,7 +35,6 @@ from compute_provisioning_contracts import (
     LeaseTermination,
     RelayCreate,
 )
-from compute_provisioning_service.main import app
 from market_resource_pools_contracts import PoolCreate, PoolUpdate
 from market_site_client import SiteCapacityAdminClient, SiteCapacityClient
 from vm_provisioning_adapter.codec import VM_RESULT_FACTS
@@ -50,7 +48,7 @@ from .bare_metal_deal import (
     committed_reservation,
     schedule as schedule_bare_metal,
 )
-from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER
+from .conftest import SERVICE_AUTHORITIES, STOREFRONT_SIGNER, served
 from .test_bare_metal_relay import _relayed_output
 
 RELAY = "drain-relay"
@@ -171,7 +169,7 @@ class Site:
 @pytest.fixture
 async def service(client_and_queue):
     clients, queue = client_and_queue
-    transport = ASGITransport(app=app)
+    transport = served()
     admin = SiteCapacityAdminClient(
         "http://test", STOREFRONT_SIGNER, SERVICE_AUTHORITIES, transport=transport,
     )

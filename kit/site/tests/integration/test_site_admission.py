@@ -1,8 +1,7 @@
 """Admission of the site's capacity routes under the admission core.
 
-Library integration: the capacity router over a real ledger, installed under the
-core in the middleware form with the site's route table and trust, over a real
-SQLite replay store, reached through the typed client wherever it constructs the
+Library integration: the site's handlers over a real ledger, served from a small
+specification through the core with the site's trust, over a real SQLite replay store, reached through the typed client wherever it constructs the
 request. A raw request appears only on a rejection path, and asserts the status
 and whether the answer is the authority's signed answer, nothing of its body.
 """
@@ -129,7 +128,7 @@ async def test_a_role_with_no_configured_principals_is_refused(
         identity=site_identity({"admin": [OPERATOR.identity.identifier]}),
     )
 
-    with caplog.at_level(logging.WARNING, logger="market_site.auth"), pytest.raises(
+    with caplog.at_level(logging.WARNING, logger="market_site.identity"), pytest.raises(
         SiteCapacityClientError
     ) as refused:
         await authority.client().snapshot()
@@ -138,7 +137,7 @@ async def test_a_role_with_no_configured_principals_is_refused(
     assert "No trusted principals configured for role 'seller'" in caplog.text
 
 
-async def test_a_path_no_contract_names_is_answered_with_a_signed_404(authority: SiteAuthority):
+async def test_a_path_no_operation_names_is_answered_with_a_signed_404(authority: SiteAuthority):
     # Rejection path: the typed client resolves only the routes the site serves.
     response = await send_signed(
         authority.app,

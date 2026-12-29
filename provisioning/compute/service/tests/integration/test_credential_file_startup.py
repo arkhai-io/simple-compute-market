@@ -42,12 +42,12 @@ import asyncio, sys
 import httpx
 from market_identity import Ed25519Signer, Identity, TrustedIdentitySet
 from compute_provisioning_client import ComputeProvisioningClient
-from compute_provisioning_service.main import api, app
+from compute_provisioning_service.main import app
 
 async def main():
     admin = Ed25519Signer(bytes.fromhex(sys.argv[1]))
     service = Identity(scheme="ed25519", identifier=sys.argv[2])
-    async with api.router.lifespan_context(api):
+    async with app.router.lifespan_context(app):
         print("lifespan-started", flush=True)
         async with ComputeProvisioningClient(
             "http://provisioning",

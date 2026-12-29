@@ -1,5 +1,5 @@
 """
-Integration tests for POST /api/v1/hosts/{host}/vms/ (create VM).
+Integration tests for POST /api/v1/hosts/{host}/vms (create VM).
 
 Coverage (per Architecture.md — Integration Tests jurisdiction):
   - HTTP request accepted and job_id returned (202)
@@ -18,18 +18,18 @@ What is NOT covered here (unit test jurisdiction):
 from __future__ import annotations
 from compute_provisioning_ansible import ssh_connection
 
-from .conftest import ProvisioningClients
+from .conftest import ProvisioningClients, served
 from compute_provisioning_client import ComputeProvisioningError, ComputeProvisioningJobError
 import asyncio
 from datetime import datetime
 
 import pytest
+from httpx import AsyncClient
 from compute_provisioning.relays import RelayPortLease
 
 from vm_provisioning_operator.models import CreateVmRequest
 from compute_provisioning_contracts import HostCreate
 from compute_provisioning_service import container as _container_module
-from compute_provisioning_service.main import app
 from compute_provisioning.jobs.queue import AsyncJobQueue
 
 
@@ -86,12 +86,11 @@ class TestHttpValidation:
     """FastAPI-level validation tests — 422/404 responses that don't require client methods."""
 
     async def test_create_vm_missing_vm_target_returns_422(self, client_and_queue):
-        from httpx import ASGITransport, AsyncClient
         async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+            transport=served(), base_url="http://test"
         ) as http:
             resp = await http.post(
-                f"/api/v1/hosts/{HOST}/vms/",
+                f"/api/v1/hosts/{HOST}/vms",
                 json={"vm_ram": 2048},
             )
         assert resp.status_code == 422
@@ -102,12 +101,11 @@ class TestHttpValidation:
         Accepted, it would create a VM with no external route and report
         success — the failure the relay work exists to remove.
         """
-        from httpx import ASGITransport, AsyncClient
         async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
+            transport=served(), base_url="http://test"
         ) as http:
             resp = await http.post(
-                f"/api/v1/hosts/{HOST}/vms/",
+                f"/api/v1/hosts/{HOST}/vms",
                 json={"vm_target": VM_NAME, "relay_id": "site-a"},
             )
         assert resp.status_code == 422
