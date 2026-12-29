@@ -2,7 +2,7 @@
 
 ### Requirement: The build tool stands alone
 
-The distribution `arkhai-openapi-build`, import `openapi_build`, in `tools/openapi-build/`, MUST depend on no internal package and name no market concept, and its generation and installation MUST need Python's standard library alone. A structure test MUST hold all three. It MUST NOT be a release component.
+The distribution `arkhai-openapi-build`, import `openapi_build`, in `tools/openapi-build/`, MUST depend on no internal package and name no market concept, and its generation and installation MUST need Python's standard library alone. A structure test MUST hold all three. It MUST NOT be a release component: its own Makefile builds its wheel, no root target builds it into the wheelhouse, and this repository MUST NOT push it to a store or name one for it. The built wheel MUST run every command with no checkout of this repository.
 
 #### Scenario: The tool imports an internal package
 
@@ -18,6 +18,11 @@ The distribution `arkhai-openapi-build`, import `openapi_build`, in `tools/opena
 
 - **WHEN** `generate` runs from the tool's source under a plain `python3`, with no environment made and no wheel built
 - **THEN** every generated folder is made current
+
+#### Scenario: Another repository's CI installs the wheel
+
+- **WHEN** the built wheel is installed where there is no checkout of this repository, and `check` and `compare` run in another repository with its own settings file
+- **THEN** each gives its verdict on that repository's specifications
 
 ### Requirement: A settings file supplies the services
 
@@ -54,12 +59,22 @@ The tool MUST take the services it works on from `openapi-build.toml` in its wor
 
 ### Requirement: A repository's own rules are a module it names
 
-Where the settings name a rules module, `check` MUST report each problem its `problems(document)` gives for a specification, and `compare` each difference its `differences(old, new)` gives as an incompatible one, beside the tool's own. A module that cannot be imported, or that lacks either function, MUST be refused, naming it. `generate` and `install` MUST NOT load it.
+Where the settings name a rules module, `check` MUST report each problem its `problems(document)` gives for a specification, and `compare` each difference its `differences(old, new)` gives as an incompatible one, beside the tool's own. The tool MUST import the module from the environment it runs in, and MUST NOT install it or look for it in a folder. A module that cannot be imported, or that lacks either function, MUST be refused, naming it. `generate` and `install` MUST NOT load it.
 
 #### Scenario: A rules module refuses a specification
 
 - **WHEN** the rules module gives the problem `operation place_order: states no owner` for a valid specification
 - **THEN** the check fails, reporting that sentence under the specification's name
+
+#### Scenario: Another repository installs its rules beside the tool
+
+- **WHEN** a repository installs the tool's wheel and its own rules package in one environment, neither from a folder named `.dist`, and runs `check` and `compare` there
+- **THEN** both report what that rules module gives
+
+#### Scenario: The rules module is not installed
+
+- **WHEN** the settings name the rules module `shop_rules` and the environment `check` runs in does not have it
+- **THEN** the check fails, naming `shop_rules`
 
 #### Scenario: No rules module is named
 

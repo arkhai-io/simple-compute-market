@@ -92,7 +92,8 @@ reads built, and this one does not use, is deleted.
 - Removing the API-credit service's shared-key mode: `complete-service-identity-lifecycle`.
 - Merging the two compute storefronts: `unify-vm-and-bare-metal-storefronts`.
 - Moving any package to the path its layer gives it: `align-package-paths-with-layers`.
-- Publishing a package to a public registry, the build tool included.
+- Publishing a package. The owner publishes the build tool's wheel to a public store outside this
+  repository, as it does `arkhai-build-inventory`'s, and nothing here pushes it (D31).
 - Recording the cases that hold a class to its schema as data other languages replay, and
   admitting operation names in another case than snake case: both wait for a repository
   that adopts the tool (the design's open questions).
@@ -155,7 +156,8 @@ The paths this change creates, before they exist:
   sends changes in two places, to forms storefronts already accept.
 - **Packages.** Removed: `arkhai-core-storefront-client`, the site, resource-pool and
   deal-lifecycle clients, and the VM operator client. Added: `kit/signed-http` and four
-  client packages, and the build tool `arkhai-openapi-build`, which is no release component.
+  client packages, and the build tool `arkhai-openapi-build`, which is no release component and
+  which another repository installs as a published wheel, with no checkout of this one.
   The registry and provisioning clients keep their names and change their interface. The six
   services require pydantic 2.14 or later; a client package and a buyer do not.
 - **State.** No table, stored record or run log changes. A service rolls back by deploying
@@ -207,5 +209,5 @@ The paths this change creates, before they exist:
 - D28: no permanent destination — the order the tool is built in is specific to this change.
 - D29: `openspec/specs/openapi-build/spec.md`, "The tool's commands report in one form" and "A specification no client can be made from is refused"; the tool's `README.md`, for its commands.
 - D30: `openspec/specs/openapi-build/spec.md`, "The programs the tool runs are pinned with it"; the tool's `README.md`.
-- D31: `openspec/specs/openapi-build/spec.md`, "The build tool stands alone"; `tools/README.md`; `docs/guidance/repository/package-layers.md`, its standalone components.
+- D31: `openspec/specs/openapi-build/spec.md`, "The build tool stands alone" and "A repository's own rules are a module it names"; the tool's `README.md`, for how another repository installs it with its rules; `tools/README.md`; `docs/guidance/repository/package-layers.md`, its standalone components.
 - D32: `docs/guidance/repository/package-layers.md`, the one module loaded by name; `docs/development/TESTING.md`, where the tool's tests run; `tools/README.md`.

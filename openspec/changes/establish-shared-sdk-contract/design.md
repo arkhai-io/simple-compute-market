@@ -742,7 +742,8 @@ specification = "services/orders/openapi.json"
 - **A consumer's own rules are a module it names.** It has two functions: `problems(document)`,
   what is wrong with one specification, and `differences(old, new)`, what differs
   incompatibly between two. Each gives a list of sentences, which the tool reports beside its
-  own. The module is optional, and generation never loads it.
+  own. The module is optional, and generation never loads it. The tool imports it from the
+  environment it runs in, where the consumer installed it (D31).
 - **A generated package's import path is read from the tree**: from the output folder up
   through each parent that is a Python package. No folder name, such as `src`, is assumed.
 - **The landing branch is looked for locally and on every remote the checkout has**, and the
@@ -883,23 +884,55 @@ Rejected: pins in each consumer's settings. The settings passed and the restatem
 each program hold for the version they were tried with, and most combinations would be
 untried.
 
-### D31 — It runs here from this checkout's source, and elsewhere from a vendored wheel
+### D31 — It runs here from this checkout's source, and elsewhere from its published wheel
 
 - **`generate` and `install` need Python's standard library alone** and run from source under
   plain `python3`, as `drawio-svg` does, so nothing is built before the wheels that need
   generated code. A structure test holds them to it. With every folder current, generation
   needs no network.
-- **`check` and `compare` run in the tool's own locked environment**, with the rules module's
-  wheel and its dependencies added from `.dist`. `make compare-api-specifications` therefore
+- **`check` and `compare` import the rules module from the environment they run in.** Whoever
+  runs them installs it there. The tool installs no module and looks for none in a folder, so
+  `.dist` is known to this repository's Make targets alone.
+- **Here that is the tool's own locked environment**, to which the Make target adds the rules
+  module's wheel and its dependencies from `.dist`. `make compare-api-specifications` therefore
   builds those wheels first.
-- **It is no release component**, and no target builds it into `.dist`, as with
-  `build-inventory`.
-- **Another repository vendors its wheel by one target with a pin**
-  ([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)).
+- **It follows the conventions of `build-inventory`.** It is a standalone component with its own
+  `LICENSE`, version and README, and its own Makefile builds its wheel. It is no release
+  component, no root target builds it into `.dist`, and this repository names no store for it and
+  has no target that pushes it. The owner publishes the wheel to a public store, outside this
+  repository, whenever a version is ready.
+- **Another repository takes the published wheel, pinned by version and SHA-256**
+  ([`cross-repository.md`](../../../docs/guidance/engineering/cross-repository.md#another-repositorys-artifacts-are-vendored-by-one-target)),
+  so its CI needs no checkout of this one. One with rules of its own installs their package
+  beside the tool, in an environment its own lock fixes:
+
+  ```toml
+  # build-checks/pyproject.toml, in the other repository
+  [project]
+  name = "build-checks"
+  version = "0"
+  requires-python = ">=3.10"
+  dependencies = ["arkhai-openapi-build", "shop-rules"]
+
+  [tool.uv]
+  package = false
+  ```
+
+  ```
+  uv run --locked --project build-checks openapi-build check
+  ```
+
 - **Generation comes before an image is built** and is never a step of a Dockerfile.
 
-Rejected: publishing it to a package index now, which fixes its interface before anyone else has
-used it.
+Rejected:
+
+- **A setting naming a folder of wheels**, from which the tool would install the rules module. The
+  tool would make a Python environment on each run and choose the versions of all the module
+  needs, so one checkout could pass one day and fail the next, unless the settings named a lock
+  too. Each CI job would also have to fill the folder first. This is revisited if an adopting
+  repository cannot keep a small locked Python project for its build.
+- **Making it a release component**, which would hold its fixes to the marketplace's releases.
+- **Publishing it to PyPI now**, which fixes its interface before anyone else has used it.
 
 ### D32 — What leaves `scripts/`, and what stays
 
@@ -946,6 +979,8 @@ Met in round 2:
   integration tests have been run so.
 - The tool's own environment with the rules module added from `.dist`. A stub of the tool has been
   run so.
+- The built wheel installed beside a sample rules package, with no checkout of this repository, and
+  `check` and `compare` run there. A stub has been run so, from a locked project.
 
 Met in round 3, as each service converts: the handlers of the other five services with
 `MISSING`, which only the registry's have been tried with.
@@ -956,6 +991,7 @@ Met in round 3, as each service converts: the handlers of the other five service
   any language replays (D26). Triggered when the shape of the adopting repository is known.
 - Whether the tool admits an `operationId` in another case than snake case (D29), and which
   TypeScript code it writes for a service written in that language. The same trigger.
-- Where specifications and packages are published, and with which credentials. Triggered by
+- Where specifications and packages other than the tool (D31) are published, and with which
+  credentials. Triggered by
   the first publication outside this repository's own release, which
   `generate-typescript-clients` meets first.
