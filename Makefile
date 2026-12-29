@@ -1033,7 +1033,9 @@ review-locks: ## Refresh selected project lockfiles against current repository w
 # HELM_CONTEXT given to `make validate`, reaches the Helm part's command through the
 # environment: make exports a variable set on its command line to every command it
 # runs, the validation session included, and the part's own make reads it there.
-CHANGE_WORKFLOW_FRAGMENT := $(shell command -v change-workflow >/dev/null 2>&1 && change-workflow fragment)
+# WITHOUT_CHANGE_WORKFLOW, set to anything, leaves the workflow out where it is
+# installed, as the scripts' tests do: asking the command starts it once per make.
+CHANGE_WORKFLOW_FRAGMENT := $(if $(WITHOUT_CHANGE_WORKFLOW),,$(shell command -v change-workflow >/dev/null 2>&1 && change-workflow fragment))
 ifneq ($(strip $(CHANGE_WORKFLOW_FRAGMENT)),)
 include $(CHANGE_WORKFLOW_FRAGMENT)
 

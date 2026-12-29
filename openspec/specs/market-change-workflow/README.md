@@ -41,7 +41,8 @@ The workflow is how this repository is changed, not part of how it is validated,
 builds, tests, and releases on a machine without it (MCW-w7nb). CI installs no
 workflow; no suite `make test` runs and no release target calls `change-workflow`. The
 `Makefile` includes the workflow's fragment, at the path `change-workflow fragment`
-prints, only where the command is on the path, printing nothing where it is not: there
+prints, only where the command is on the path, printing nothing where it is not, or
+where `WITHOUT_CHANGE_WORKFLOW` is set, as the scripts' tests set it: there
 every build, suite, and release target works, and asking for one of the workflow's
 gets make's own "no rule" error. The checks the workflow's steps run here — `make
 check-repository`, the guidance check, the citation check scoped to a change, and
