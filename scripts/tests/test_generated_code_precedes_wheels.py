@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import re
 import subprocess
-import tomllib
 from pathlib import PurePosixPath
 
+from api_specifications import generated_folders
 from release_components import REPO_ROOT
 from uv_project import projects
 
@@ -31,15 +31,10 @@ def _rules() -> dict[str, tuple[set[str], str]]:
 
 
 def _carrying_generated_code() -> set[PurePosixPath]:
-    """Each project whose wheel packages a `generated/` folder, which Git ignores."""
+    """Each project whose source holds a generated folder, which its wheel packages."""
 
-    carrying = set()
-    for project in projects(REPO_ROOT):
-        stated = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
-        wheel = stated.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
-        if any(PurePosixPath(artifact).name == "generated" for artifact in wheel.get("artifacts", ())):
-            carrying.add(PurePosixPath(project.relative_to(REPO_ROOT).as_posix()))
-    return carrying
+    return {PurePosixPath(project.relative_to(REPO_ROOT).as_posix()) for project in projects(REPO_ROOT)
+            if any(folder.is_relative_to(project / "src") for folder in generated_folders(REPO_ROOT))}
 
 
 def test_no_wheel_is_built_before_the_generated_code_it_carries_is_current() -> None:

@@ -33,7 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from pinned_artifacts import Fetch, InstallError, download, platform_name, verified
+# The build tool's verified download, read from its source: this runs before any
+# environment is made.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "openapi-build" / "src"))
+
+from openapi_build.programs import Fetch, InstallError, download, platform_name, verified  # noqa: E402
 
 PINS_PATH = Path(__file__).resolve().with_name("gitleaks-pins.toml")
 DEFAULT_DIR = Path.home() / ".local" / "bin"

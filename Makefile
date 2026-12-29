@@ -120,8 +120,13 @@ dist: dist-release-set dist-lane-double-controls dist-account-lane-double dist-a
 # under -j too.
 dist-registry-client dist-arkhai-core-registry: generate-api-code
 
+# Each service's API is built by the component under tools/, which reads
+# openapi-build.toml. What it generates, installs or compiles needs the standard library
+# alone, so those targets run it from its source in this checkout.
+OPENAPI_BUILD = PYTHONPATH=tools/openapi-build/src python3 -m openapi_build
+
 generate-api-code: ## Make each service's classes and client current with its specification: generated, or taken from the user's cache, only where an input or a file changed
-	python3 scripts/generate_api_code.py
+	@$(OPENAPI_BUILD) generate
 
 dist-ci: dist-injected-time dist-keyset-aead dist-request-replay dist-eventing dist-storefront-client dist-identity dist-core dist-arkhai-core-buyer dist-arkhai-core-storefront dist-arkhai-core-registry dist-ci-kits dist-alkahest dist-config dist-policy dist-compute-provisioning-contracts dist-compute-provisioning-client dist-compute-provisioning dist-compute-provisioning-ansible dist-domains dist-compute-provisioning-service dist-registry-client dist-lane-double-controls dist-account-lane-double dist-apicredits-sample-app ## Build repository-owned Python wheels without fetching separately released artifacts.
 
@@ -277,13 +282,11 @@ dist-specification-reader: dist-identity dist-injected-time dist-request-replay
 pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_PACK_IMAGE=<ref>@sha256:<digest>, checked against helm/helm-build.json; prints the package's path and SHA-256
 	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
 
-# The library a specification is validated as OpenAPI 3.1 with.
-OPENAPI_VALIDATOR := 'openapi-spec-validator>=0.9,<0.10'
 # The file of each wheel the services' own reader of a specification comes in, for uv.
 SPECIFICATION_READER = $$(python3 scripts/uv_project.py wheels --project kit/authenticated-requests)
 
 test-release-tooling: dist-specification-reader ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
-	uv run --no-project --with pytest --with $(OPENAPI_VALIDATOR) --with 'eth-account>=0.13,<0.14' \
+	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
 		$(SPECIFICATION_READER) --with pyyaml \
 		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 
@@ -996,17 +999,23 @@ check-build-requirements: ## Fail if a project's build requirement is not pinned
 check-project-layout: ## Fail if a distribution is not one package under src/ or cannot install editable
 	@python3 scripts/check_project_layout.py
 
-check-api-specifications: dist-specification-reader ## Refuse a service's specification that is no OpenAPI 3.1, that its service would refuse at startup, or that no client can be made from, naming the operation and the field
-	uv run --no-project --with $(OPENAPI_VALIDATOR) $(SPECIFICATION_READER) python3 scripts/check_api_specifications.py
+# Checking and comparing read this repository's own rules of a specification, a module of
+# the services' reader, so both run the build tool in its locked environment with that
+# reader's wheels added.
+OPENAPI_BUILD_WITH_RULES = uv run --locked --project tools/openapi-build --no-dev $(SPECIFICATION_READER) openapi-build
 
-compare-api-specifications: ## Refuse a service's specification that differs incompatibly from itself on the branch the change lands on, or in the newest release holding it, without the version that takes, naming the operation ([CHANGE_BASE=dev])
-	python3 scripts/compare_api_specifications.py$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
+check-api-specifications: dist-specification-reader ## Refuse a service's specification that is no OpenAPI 3.1, that its service would refuse at startup, or that no client can be made from, naming the operation and the field; and one openapi-build.toml does not name, or a mapped class that does not exist
+	$(OPENAPI_BUILD_WITH_RULES) check
+	python3 scripts/api_specifications.py
+
+compare-api-specifications: dist-specification-reader ## Refuse a service's specification that differs incompatibly from itself on the branch the change lands on, or in the newest release holding it, without the version that takes, naming the operation ([CHANGE_BASE=dev])
+	$(OPENAPI_BUILD_WITH_RULES) compare$(if $(strip $(CHANGE_BASE)), --base "$(CHANGE_BASE)")
 
 compare-service-routes: dist-specification-reader ## Refuse a service's specification that the routes its application declares in code disagree with, in any configuration, naming the operation and the field (SERVICE=<name>); needs the wheels `make dist` builds
 	uv run --no-project $(SPECIFICATION_READER) python3 scripts/compare_service_routes.py compare "$(SERVICE)"
 
 check-typescript-clients: ## Refuse a service's specification whose generated TypeScript client does not compile under --strict; needs node
-	python3 scripts/check_typescript_clients.py
+	@$(OPENAPI_BUILD) compile-typescript
 
 # check-architecture -- the package layer, scope, and kind rules of
 # docs/guidance/repository/package-layers.md, over every import and every declared
@@ -1221,8 +1230,8 @@ fetch-e2e-logs: ## Wait for an E2E run, fetch its logs, and zip the resulting di
 install-gitleaks: ## Install the gitleaks release scripts/gitleaks-pins.toml pins, verified against its sha256; needs no root and does nothing when it is already on PATH ([GITLEAKS_INSTALL_DIR=~/.local/bin])
 	@python3 scripts/install_gitleaks.py$(if $(strip $(GITLEAKS_INSTALL_DIR)), --dir "$(GITLEAKS_INSTALL_DIR)")
 
-install-openapi-generator: ## Install the OpenAPI Generator and Java runtime scripts/openapi-generator-pins.toml pins under the user's cache, verified against their sha256s; does nothing when they are installed
-	python3 scripts/install_openapi_generator.py
+install-openapi-generator: ## Install the OpenAPI Generator and Java runtime tools/openapi-build pins under the user's cache, verified against their sha256s; does nothing when they are installed
+	@$(OPENAPI_BUILD) install
 
 check-public-content: ## Scan staged changes for recognizable private content, and for private keys and provider credentials through the pinned gitleaks
 	@status=0; \

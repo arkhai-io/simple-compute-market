@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -299,6 +301,26 @@ def test_reinit_syncs_nothing_when_its_code_cannot_be_generated(tmp_path):
     assert uv_project.main(["reinit", "--project", str(project)], root=root, run=run, uv_problem=_uv_ok,
                            generate=lambda named: 1) == 1
     assert run.calls == []
+
+
+def test_the_build_tool_generates_a_projects_code_from_its_source(capfd):
+    """Over a project nothing is generated for, so no generator is needed."""
+
+    assert uv_project._generate_api_code(uv_project.ROOT / "kit/identity") == 0
+    assert capfd.readouterr().out.startswith("OK: ")
+
+
+def test_the_script_runs_with_no_other_file_beside_it(tmp_path):
+    """As an image build copies it."""
+
+    script = tmp_path / "scripts/uv_project.py"
+    script.parent.mkdir()
+    shutil.copy(uv_project.__file__, script)
+
+    ran = subprocess.run([sys.executable, str(script), "image", "--project", str(tmp_path / "app")],
+                         cwd=tmp_path, capture_output=True, text=True)
+
+    assert (ran.returncode, ran.stderr) == (2, f"uv_project: {tmp_path}/app/uv.lock does not exist\n")
 
 
 def test_wheels_names_the_file_of_every_internal_wheel_and_the_projects_own(tmp_path, capsys):

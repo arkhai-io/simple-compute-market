@@ -2,8 +2,8 @@ name: Cache of the generated API code
 description: >-
   Keeps the pinned generators, what they generated from the services' specifications, and
   the other pinned tools a job fetches, between runs. Every wheel build needs that code.
-  What the scripts take from the cache they verify or find by the digest of its inputs, so
-  an earlier run's cache is safe to start from.
+  What the build tool takes from the cache it verifies or finds by the digest of its inputs,
+  so an earlier run's cache is safe to start from.
 
 inputs:
   holds:
@@ -17,6 +17,6 @@ runs:
   steps:
     - uses: actions/cache@v4
       with:
-        path: ~/.cache/simple-compute-market
-        key: api-code-${{ inputs.holds }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/*-pins.toml', 'scripts/generate_api_code.py', 'scripts/class-generator/**', '**/openapi.json', '**/api-classes.toml') }}
+        path: ~/.cache/openapi-build
+        key: api-code-${{ inputs.holds }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/openapi-build/src/**', '**/openapi.json', '**/api-classes.toml') }}
         restore-keys: api-code-${{ inputs.holds }}-${{ runner.os }}-${{ runner.arch }}-

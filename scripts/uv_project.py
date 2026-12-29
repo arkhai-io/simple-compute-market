@@ -72,10 +72,11 @@ def _installed_uv_problem() -> str | None:
 
 
 def _generate_api_code(project: Path) -> int:
-    # Imported here, not at module level: an image build copies this script without it,
-    # and it imports this module.
-    from generate_api_code import main as generate_api_code
-    return generate_api_code(["--project", str(project)])
+    # The build tool generates with the standard library alone, so its source runs with
+    # nothing installed.
+    source = str(ROOT / "tools" / "openapi-build" / "src")
+    return subprocess.run([sys.executable, "-m", "openapi_build", "generate", "--within", str(project.resolve())],
+                          cwd=ROOT, env={**os.environ, "PYTHONPATH": source}).returncode
 
 
 class DerivationError(Exception):

@@ -48,7 +48,7 @@ from market_authenticated_requests import (
 from market_authenticated_requests.application import AuthenticatedApplication, served_routes
 from market_identity import ResourceRefused, derive_resource
 
-from api_specifications import ROOT, SERVICES, Service
+from api_specifications import ROOT, SETTINGS_FILE, Refused, settings
 
 WHEELHOUSE = ROOT / ".dist"
 DEFAULT = "default"
@@ -540,11 +540,11 @@ def _probe_text(operation: Operation, probe: Probe) -> str:
     return f"{operation.method} {path}{probe.query}" + (f" with the body {probe.body}" if probe.body else "")
 
 
-def _compare(name: str, services: Sequence[Service]) -> list[str]:
-    service = next((each for each in services if each.name == name), None)
+def _compare(name: str) -> list[str]:
+    service = next((each for each in settings().services if each.name == name), None)
     application = next((each for each in APPLICATIONS if each.name == name), None)
     if service is None or application is None:
-        missing = "SERVICES (scripts/api_specifications.py)" if service is None else "APPLICATIONS (scripts/compare_service_routes.py)"
+        missing = SETTINGS_FILE if service is None else "APPLICATIONS (scripts/compare_service_routes.py)"
         raise ComparisonError(f"{name!r} is not in {missing}")
     document = json.loads((ROOT / service.specification).read_text("utf-8"))
     probes = {_key(operation.method, operation.path): probes_of(document, operation)
@@ -552,7 +552,7 @@ def _compare(name: str, services: Sequence[Service]) -> list[str]:
     return differences(document, read_every_configuration(application, probes))
 
 
-def main(argv: Sequence[str] | None = None, *, services: Sequence[Service] = SERVICES) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     compared = commands.add_parser("compare", help="hold a service's specification to its application")
@@ -568,8 +568,8 @@ def main(argv: Sequence[str] | None = None, *, services: Sequence[Service] = SER
         print_routes(application, configuration, json.loads(args.probes.read_text("utf-8")))
         return 0
     try:
-        found = _compare(args.service, services)
-    except (ComparisonError, SpecificationError, OSError, ValueError) as exc:
+        found = _compare(args.service)
+    except (ComparisonError, Refused, SpecificationError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if found:

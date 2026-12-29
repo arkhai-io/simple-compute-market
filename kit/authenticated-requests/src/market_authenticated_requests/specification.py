@@ -29,7 +29,8 @@ EXTENSION_VERSION = "1"
 #: The name of a service's document inside its package.
 SPECIFICATION_FILE = "openapi.json"
 
-_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+#: The members of a path that are its operations.
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
 _PARAMETER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _LITERAL = re.compile(r"[^{}/]+")
 
@@ -158,11 +159,18 @@ def _conditions(document: Mapping[str, Any]) -> dict[str, str]:
     return dict(conditions)
 
 
+def stated_paths(document: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each path of a specification, and what it holds. Any other member of `paths` is an
+    extension, of any type."""
+
+    return ((path, item) for path, item in document.get("paths", {}).items() if path.startswith("/"))
+
+
 def _stated_operations(document: Mapping[str, Any]) -> Iterator[tuple[str, str, dict[str, Any], dict[str, Any]]]:
-    for path, path_item in document.get("paths", {}).items():
+    for path, path_item in stated_paths(document):
         if "$ref" in path_item:
             raise SpecificationError(f"path {path}: $ref is not read; state its operations in place")
-        for method in _METHODS:
+        for method in METHODS:
             if method in path_item:
                 yield method.upper(), path, path_item, path_item[method]
 

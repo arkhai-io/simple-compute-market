@@ -304,7 +304,7 @@ def _check_project(
     unmatched = {(file, key, value) for file, entry in declarations.items()
                  for key in ("names", "whole") for value in _declared(entry, key)}
     source = root / project / "src"
-    modules = without_generated(source, sorted(source.rglob("*.py")))
+    modules = without_generated(root, sorted(source.rglob("*.py")))
     for module in modules:
         file = module.relative_to(source).as_posix()
         path = f"{project}/src/{file}"

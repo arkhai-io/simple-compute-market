@@ -192,7 +192,7 @@ def check(root: Path = ROOT) -> tuple[list[Finding], Counter[str]]:
         if not source.is_dir():
             continue
         name = project.relative_to(root).as_posix()
-        for module in without_generated(source, _walk_python(source)):
+        for module in without_generated(root, _walk_python(source)):
             relative = module.relative_to(root).as_posix()
             found = reads(module.read_text(encoding="utf-8"), relative)
             findings += found

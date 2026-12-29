@@ -4,9 +4,11 @@ registry's own, read in its environment."""
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Callable
 from dataclasses import replace
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +31,7 @@ from market_authenticated_requests import (
 from market_identity import ExactRetry
 
 import compare_service_routes
-from api_service_fixtures import shelf_document
-from api_specifications import SERVICES
+from api_specifications import settings
 from compare_service_routes import (
     APPLICATIONS,
     DEFAULT,
@@ -48,6 +49,12 @@ from compare_service_routes import (
 Serving = dict[str, list[Route]]
 #: The configuration each of the shelf's conditions holds in, and the default, where none does.
 CONFIGURATIONS = (DEFAULT, "archive", "injected-time")
+
+
+def shelf_document() -> dict[str, Any]:
+    """The specification of the admission kit's fixture service."""
+
+    return json.loads(resources.files("market_authenticated_requests.fixtures").joinpath("openapi.json").read_bytes())
 
 
 def _operation(name: str) -> Any:
@@ -364,12 +371,12 @@ def test_a_declaration_that_fails_on_a_request_is_read_as_refusing_it() -> None:
 
 
 def test_a_service_with_no_specification_is_an_error(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["compare", "registry"], services=()) == 1
-    assert "'registry' is not in SERVICES" in capsys.readouterr().err
+    assert main(["compare", "unheard-of"]) == 1
+    assert "'unheard-of' is not in openapi-build.toml" in capsys.readouterr().err
 
 
 def test_every_listed_service_has_an_application() -> None:
-    assert {service.name for service in SERVICES} <= {application.name for application in APPLICATIONS}
+    assert {service.name for service in settings().services} <= {application.name for application in APPLICATIONS}
 
 
 def test_the_registry_serves_rfqs_only_where_it_offers_them(

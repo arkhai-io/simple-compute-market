@@ -103,7 +103,7 @@ def _jobs(workflow: Path) -> dict[str, str]:
 
 
 #: What a job runs that builds the repository's wheels, itself or through a lane or an image.
-_BUILDS_WHEELS = re.compile(r"^(?! *#).*\bmake (dist|build-|lock|check-packaging|test-release-tooling|-C e2e-tests test-e2e-|check-api-specifications)", re.MULTILINE)
+_BUILDS_WHEELS = re.compile(r"^(?! *#).*\bmake (dist|build-|lock|check-packaging|test-release-tooling|-C e2e-tests test-e2e-|check-api-specifications|compare-api-specifications)", re.MULTILINE)
 
 
 def test_each_job_that_builds_wheels_caches_the_generated_code_first() -> None:

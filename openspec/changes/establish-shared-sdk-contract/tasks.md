@@ -70,9 +70,9 @@ Of what sections 1 to 4 record as done:
   the validator with its Make targets, the coverage inventory, and the committed test
   bindings.
 - **Kept**: the pinned generator, its installer and the shared download code
-  (`scripts/openapi-generator-pins.toml`, `scripts/install_openapi_generator.py`,
-  `scripts/pinned_artifacts.py`), which section 10b deletes once the build tool has them; and
-  the refusal tests, which move onto the generated client (task 10.3).
+  (`openapi-generator-pins.toml`, `install_openapi_generator.py`, `pinned_artifacts.py`), in
+  `scripts/` until section 10b, whose build tool has them; and the refusal tests, which move
+  onto the generated client (task 10.3).
 - **Kept until the last service has switched**: the route reader, extended into the
   comparison of D14 (tasks 8.3 and 10l.4).
 
@@ -479,7 +479,7 @@ Files:
   and arm64, each with a sha256 computed from a download of it. The plan's Java runtime is
   one artifact per platform. The install records a digest of the unpacked runtime and is
   verified against it on each use, so an altered install is refused. `platform_name` and the
-  verified download moved out of `install_gitleaks.py` into `scripts/pinned_artifacts.py`,
+  verified download moved out of `install_gitleaks.py` into `pinned_artifacts.py`,
   which both installers use. `install` was run
   against the real artifacts on Linux x64 alone.
 - [x] 4.2 Write the local templates and configurations (D3).
@@ -746,7 +746,7 @@ Files:
   Because the generated classes import a mapped class and no module the architecture check
   reads does, `scripts/architecture.py` counts each mapping row as an import of the class's
   package, which `test_architecture.py` shows undeclared.
-  Unit, over a specification the test edits: `scripts/tests/test_check_api_specifications.py`,
+  Unit, over a specification the test edits: `test_check_api_specifications.py`,
   one of whose tests runs the check over the real list, so `make test` holds it.
 - [x] 6.3 Generate a service's classes with a pinned `datamodel-code-generator` into its
   package's `generated/` folder (D8). A schema in `[classes]` is imported from the path the
@@ -755,7 +755,7 @@ Files:
   tests with one mapped class that agrees, and one given a required field its schema does
   not name, which fails naming the class and the field.
   Done: datamodel-code-generator 0.118.0, locked with everything beneath it in the virtual
-  project `scripts/class-generator`. Generated classes convert nothing and read a
+  project `class-generator` of `scripts/`. Generated classes convert nothing and read a
   format as an annotation, so a number sent as text, or an integer sent for a `date-time`, is
   refused as its schema refuses it, and a time is given back as it was written. The agreement check is
   `market_authenticated_requests.fixtures.class_agreement.disagreements("<package>", *classes)`,
@@ -769,7 +769,7 @@ Files:
   differences, each naming the class and nine the field too, two only the schema's message
   about it, and one class that agrees. External-process:
   the mapped schema is imported and the rest generated, in
-  `scripts/tests/test_generate_api_code.py`.
+  `test_generate_api_code.py`.
 - [x] 6.4 Generate a Python client from the stock templates of the pinned OpenAPI Generator,
   with its asynchronous and synchronous forms, into the client package's `generated/` folder,
   with a copy of the specification beside it for the signing transport to read (D12, D20).
@@ -778,7 +778,7 @@ Files:
   survive; and the settings hold no template of this repository.
   Done: one class, `DefaultApi`, whatever tags the operations carry, since the generator is
   handed a copy without them. External-process, the generated client imported and called over
-  an `httpx` mock transport: `scripts/tests/test_generate_api_code.py`. The methods compared
+  an `httpx` mock transport: `test_generate_api_code.py`. The methods compared
   are each operation's plain form and its `_sync` form; the generator also writes
   `_with_http_info` and `_without_preload_content` forms of both.
 - [x] 6.5 Stamp and reuse (D13): `inputs` computed from the specification, the pinned
@@ -819,7 +819,7 @@ Files:
   directory, by a pinned TypeScript, naming the specification that fails (D15). Verify: the
   synthetic specification compiles, and a unit test with a stand-in compiler's failure names
   the specification.
-  Done: TypeScript 5.9.3, one archive pinned by sha256 in `scripts/typescript-pins.toml`; Node
+  Done: TypeScript 5.9.3, one archive pinned by sha256 in `typescript-pins.toml`; Node
   is the machine's own. External-process: the synthetic specification compiles, and with the
   compiler's DOM library taken away the check names it. Unit: a stand-in compiler's failure
   names it, and the compiler's archive, a stand-in, is fetched once and verified on every run.
@@ -835,7 +835,7 @@ Files:
   a generator beneath a runtime dependency and in a group, and in no extra.
 - [x] 6.9 Verification. Script tests, unit and external-process:
   - `make test-release-tooling`, its `TESTS` naming the new files and
-    `scripts/tests/test_install_openapi_generator.py`, passes;
+    `test_install_openapi_generator.py`, passes;
   - `make check-typescript-clients` and `make check-packaging` pass;
   - a second `make dist` starts no generator;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
@@ -1046,7 +1046,7 @@ Files:
   and put the finding to the owner. Verify: the trial's table is in this task's note.
 
   Done: oasdiff 1.46.0 judges this task's six pairs rightly but for a refusal's status, and
-  is pinned for four platforms in `scripts/oasdiff-pins.toml`, each digest computed from a
+  is pinned for four platforms in `oasdiff-pins.toml`, each digest computed from a
   download. Three tools were run,
   without a network, over the shelf's specification and 37 edits of it; pb33f's
   openapi-changes 0.6.0 and OpenAPITools' openapi-diff 2.1.8 are the others. Optic was not
@@ -1109,7 +1109,7 @@ Files:
   are unit tests. "The landing branch" is read at the merge base, as
   every other check of a change reads it, so what `dev` gained since is not taken for the
   change's. The archive kept in the user's cache is code `check-typescript-clients` had,
-  moved to `scripts/pinned_artifacts.py`.
+  moved to `pinned_artifacts.py`.
 - [x] 8.3 Extend the route reader into `make compare-service-routes SERVICE=<name>` (D14,
   D22). It imports the application in each configuration that changes its routes — the default,
   injected time, the registry's RFQs, provisioning's mock profile — and compares with the
@@ -1514,7 +1514,7 @@ Files:
 
 Outside the plan:
 
-- `scripts/generate_api_code.py` drops `const` and `enum` from a boolean schema it gives
+- `generate_api_code.py` drops `const` and `enum` from a boolean schema it gives
   OpenAPI Generator, whose client compared `consent: true` with the text `'true'` and refused
   every value. `test_the_client_sends_a_boolean_its_schema_holds_to_one_value` shows it sent,
   and fails with the fix taken out; the server's class still holds the value to the schema.
@@ -1767,16 +1767,28 @@ Files:
   `pinned_artifacts.py`, the class generator's project, the three pin files of what moved, and
   their tests.
 
-- [ ] 10b.1 Record the SHA-256 of every file in the registry's classes, its client and the shelf
+- [x] 10b.1 Record the SHA-256 of every file in the registry's classes, its client and the shelf
   test client, as they are before this section (D28). Verify: this task's note holds one digest
   for each folder, and how it was computed.
-- [ ] 10b.2 Write the rules module in `kit/authenticated-requests` (D20, D25). `problems` gives
+  Done, before anything here changed. In each folder, over every file but `stamp.json` and
+  `__pycache__`:
+  `find . -type f ! -path ./stamp.json ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum`.
+  - the registry's classes, 2 files:
+    `3ea748edf602cccf3547a81d47f45e609dfff5752f67aba003ea5607a7f1ead3`;
+  - the registry's client, 116 files:
+    `119136e07249ef1a04a6aea89473d82f2cb344f2100e42060f58f8432a08a2a3`;
+  - the shelf test client, 20 files:
+    `45ddf6796df11c7502414bb4e8ecf0e0187e9652a8ed47120e42b10dfdc8441d`.
+- [x] 10b.2 Write the rules module in `kit/authenticated-requests` (D20, D25). `problems` gives
   what the services' own reader refuses, and `servers` stated on the document, a path or an
   operation. `differences` gives each change of profile, access, signed name, roles, resource,
   retry and condition. The kit imports nothing of the tool, and keeps the one version bump it has.
   Verify: `make -C kit test-authenticated-requests` passes, with a unit test for each field of the
   extensions and one that the same admission written otherwise is no difference.
-- [ ] 10b.3 Write `openapi-build.toml` and run the tool from the Make targets, which keep their
+  Done: the suite passes, 512 tests. The rules' own are 28 unit tests, over altered copies of the
+  shelf service's specification; that file is not collected at this section's base, which has no
+  such module.
+- [x] 10b.3 Write `openapi-build.toml` and run the tool from the Make targets, which keep their
   names (D25, D31, D32).
   - `generate-api-code`, `install-openapi-generator` and `check-typescript-clients` run it from
     source under plain `python3`.
@@ -1787,21 +1799,37 @@ Files:
 
   Verify: 10b.1's digests are unchanged, stamps aside; a second `make dist` starts no generator;
   and `test_generated_code_precedes_wheels.py` passes.
-- [ ] 10b.4 Read the services from the settings, through the tool's reader, in every script that
+  Done: the tool generated all three folders again, and each digest is 10b.1's. Of two `make dist`
+  run in turn, the second reports the folders current and generates none.
+  `test_generated_code_precedes_wheels.py` passes. In `test_uv_project.py`, external-process: the
+  script runs the tool from its source, over a project nothing is generated for, and starts with
+  no other file beside it, as an image build has it.
+- [x] 10b.4 Read the services from the settings, through the tool's reader, in every script that
   skips generated folders or lists the services (D25, D32). Two checks stay here and run with
   `make check-api-specifications`: that no `openapi.json` in the tree is missing from the settings,
   and that a mapped class exists. Verify: their tests, each refusing a tree that breaks it.
-- [ ] 10b.5 Delete from `scripts/` what moved (D32). `install_gitleaks.py` takes the verified
+  Done, by unit tests over small trees: `test_api_specifications.py` for the two checks and the
+  reader, `test_generated_code_is_not_read.py` for four checks that skip the folders, and
+  `test_architecture.py`, whose mapping has a name only the settings give.
+  `check_project_layout.py` now holds a wheel's `artifacts` to the folders the settings put in
+  that project's source, neither more nor fewer.
+- [x] 10b.5 Delete from `scripts/` what moved (D32). `install_gitleaks.py` takes the verified
   download from the tool's source. The CI cache action keeps `~/.cache/openapi-build`, and
   `API_GENERATORS_REQUIRED` leaves the job `test-deployment-packaging` once no test there runs a
   generator. Correct any citation of a deleted file in this change's documents, changing nothing
   said to have been done. Verify: a search of the tree finds no use of a deleted file, and
   `make install-gitleaks` installs into an empty folder.
-- [ ] 10b.6 Refuse a project that depends on the tool (D26): `check_project_layout.py` fails for
+  Done: the search finds a deleted file named in this change's documents alone. Where they gave its
+  path they now give its name. `make install-gitleaks` does nothing where the pinned release is
+  already on `PATH`, as it is here, so the install was run by its script, with a `PATH` that has
+  none, into an empty folder: it installed 8.30.1, which ran.
+- [x] 10b.6 Refuse a project that depends on the tool (D26): `check_project_layout.py` fails for
   any project but the tool that declares `arkhai-openapi-build` in any group, or whose modules or
   tests import `openapi_build`, naming the project. `test_images_hold_no_generator.py` names the
   tool too. Verify: unit tests of each, over a tree that breaks it.
-- [ ] 10b.7 Verification. Unit and external-process integration, of tooling and of one kit:
+  Done, by such tests in `test_check_project_layout.py`, which cover each place a requirement is
+  stated and each form of import statement, and in `test_images_hold_no_generator.py`.
+- [x] 10b.7 Verification. Unit and external-process integration, of tooling and of one kit:
   - `make test-openapi-build`, `make -C kit test-authenticated-requests` and
     `make test-release-tooling` pass;
   - `make check-api-specifications`, `make compare-api-specifications CHANGE_BASE=dev` and
@@ -1810,9 +1838,43 @@ Files:
   - `make check-packaging` passes;
   - `change-workflow run pre-commit establish-shared-sdk-contract` passes.
 
+  Done, each as listed. Unit and external-process: `make test-openapi-build` 289 tests with
+  `API_GENERATORS_REQUIRED=1`, none skipped; the kit's 512; `make test-release-tooling` 2043,
+  within the pre-commit. `make compare-api-specifications` passes with nothing to compare, since
+  neither `dev` nor a release holds the specification. So the refusals were tried in a repository
+  of its own, whose `dev` holds the registry's specification, by the same command:
+  - unaltered, `check` and `compare` pass;
+  - with `servers`, `check` refuses it, naming `servers`;
+  - with `admin` added to `get_health` at 0.1.1, `compare` refuses it, naming the operation and the
+    role, and 0.2.0 as the version it takes.
+
+  `change-workflow run pre-commit` passes whole, `make check-packaging` and `make test` within it.
+
   End-to-end: none, and none is owed, since the generated code is byte for byte what it was.
   Owed by validation (ci tests.yml): job `check · api specifications` — the registry's specification is checked, compared with `dev` and compiled through the tool.
   Owed by validation (ci tests.yml): job `test · test-deployment-packaging` — the scripts' tests pass on a clean runner without the code that moved.
+
+Outside the plan:
+
+- `test_a_wheel_laid_out_so_carries_generated_code_git_ignores` in `test_check_project_layout.py`
+  replaces the generator's test of the same: it builds a wheel, and what it proves is this
+  repository's layout.
+- `check_project_layout.py` refuses `artifacts` in a project nothing is generated into, which it
+  admitted before by the folder's name.
+- `test_tests_workflow.py` counts `make compare-api-specifications` among what builds wheels, as it
+  now does.
+- The services' reader took any member of `paths` for a path. An extension there is now passed
+  over, by it and by the rules, as OpenAPI admits one.
+- Task 11.9 gives D26 one more destination, the list of what `check-project-layout` refuses.
+
+Handoff:
+
+- `scripts/api_specifications.py` is where a script here reads the settings: `settings`,
+  `generated_folders`, `class_mappings` and `without_generated`, the last given the tree's root.
+- A service converted later is a table in `openapi-build.toml`, `artifacts` in its two projects,
+  and nothing in `scripts/`.
+- The specification is not on `dev` yet, so `make compare-api-specifications CHANGE_BASE=dev`
+  compares nothing until this change lands. 10b.7's note says how the comparison was tried.
 
 ## 10c. Generated classes keep closed and null rules, and the registry takes them
 
@@ -2442,8 +2504,9 @@ returns the change to implementation.
     confirmed here; `docs/development/ARCHITECTURE.md`, "Service API specifications", that the
     build's half is a tool of its own; and the companion, "Versions and breaks", for what this
     repository's rules module judges.
-  - **D26** to the same new `generated-code.md`, and the merge of "No service image holds a code
-    generator".
+  - **D26** to the same new `generated-code.md`; the merge of "No service image holds a code
+    generator"; and `docs/guidance/repository/packaging-checks.md`, "Checks", for the refusal of a
+    project that depends on the tool.
   - **D27** to the merge of `openapi-build`'s "A generated class keeps its schema's closed and
     null rules" and of "A service's classes agree with its specification"; and the companion,
     "Classes", for how a handler reads an omitted member.

@@ -17,6 +17,17 @@ from change_diff_fixtures import change_repo, write
 from test_architecture import Tree
 
 PROJECT = "domains/dom/storefront"
+SETTINGS = f"""[compare]
+branch = "main"
+release-tags = "v{{version}}"
+
+[[services]]
+name = "storefront"
+specification = "{PROJECT}/src/dom_storefront/openapi.json"
+
+[services.python-client]
+folder = "{PROJECT}/src/dom_storefront/generated"
+"""
 #: What each check refuses in code written by hand: a wall-clock read, an environment
 #: read, an undeclared internal import, a local import with no reason, and a reference to
 #: a change's section, which is put together so that this file holds none.
@@ -56,6 +67,7 @@ def test_a_check_of_the_source_ignores_a_generated_folder(tmp_path: Path, answer
     tree = Tree(tmp_path)
     tree.project("core", "core-carrier")
     tree.project(PROJECT, "dom-storefront")
+    write(tmp_path, "openapi-build.toml", SETTINGS)
     package = tmp_path / PROJECT / "src" / "dom_storefront"
     absent = answer(tmp_path)
 

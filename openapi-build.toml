@@ -1,0 +1,28 @@
+# What tools/openapi-build builds from: each service's specification, and the folders of
+# generated code, which Git ignores. tools/openapi-build/README.md describes the keys.
+
+[compare]
+branch = "dev"
+release-tags = "marketplace-v{version}"
+
+[rules]
+module = "market_authenticated_requests.specification_rules"
+
+[[services]]
+name = "registry"
+specification = "core/registry/src/core_registry/openapi.json"
+
+[services.python-classes]
+folder  = "core/registry/src/core_registry/generated"
+mapping = "core/registry/src/core_registry/api-classes.toml"
+
+[services.python-client]
+folder = "core/registry-client/src/registry_client/generated"
+
+# The client of the fixture service the signing kit's own tests call.
+[[test-clients]]
+name = "shelf"
+specification = "kit/authenticated-requests/src/market_authenticated_requests/fixtures/openapi.json"
+
+[test-clients.python-client]
+folder = "kit/signed-http/tests/shelf_client/generated"

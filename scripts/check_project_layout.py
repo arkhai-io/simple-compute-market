@@ -7,10 +7,11 @@ installs it editable. This check rejects:
 - a distribution whose wheel target is anything but
   `packages = ["src/<package>"]` naming a package that exists, or that
   remaps, includes, or excludes files through other build settings. One more
-  entry may stand beside it, `artifacts = ["src/<package>/generated/"]`: Git
-  ignores the code the build generates, and hatchling leaves out what Git ignores;
-- a project of a service or client that `api_specifications.py` lists without that
-  entry, whose wheel would lack its generated code;
+  entry stands beside it, `artifacts`, exactly where `openapi-build.toml` puts
+  generated code in the project's source, naming each of its folders: Git ignores
+  them, and hatchling leaves out what Git ignores;
+- a project that declares the build tool, `tools/openapi-build`, as a dependency, or
+  imports it. What a project shares with the tool is the files it reads and writes;
 - a `[tool.uv]` `find-links` declaration or `cache-keys` list;
 - a `[tool.uv.sources]` entry that names a path;
 - `UV_NO_EDITABLE`, `--no-editable`, or `no_editable` in a Makefile, shell
@@ -27,17 +28,24 @@ Conventions: docs/guidance/repository/project-layout.md and wheelhouse.md beside
 
 from __future__ import annotations
 
+import ast
+import json
 import re
 import sys
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from api_specifications import GENERATED_FOLDER, SERVICES, Service
+from api_specifications import Refused, generated_folders
+from uv_project import normalise
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIPPED_DIRS = {".venv", "node_modules", "openspec", ".git"}
 _PACKAGE = re.compile(r"src/([A-Za-z_][A-Za-z0-9_]*)")
+_REQUIREMENT = re.compile(r"[A-Za-z0-9._-]+")
+BUILD_TOOL = Path("tools/openapi-build")
+BUILD_TOOL_DISTRIBUTION = "arkhai-openapi-build"
+BUILD_TOOL_PACKAGE = "openapi_build"
 _EDITABLE_OFF = re.compile(r"UV_NO_EDITABLE|--no-editable|\bno_editable\b")
 
 
@@ -48,7 +56,7 @@ def _files(root: Path, pattern: str) -> list[Path]:
     )
 
 
-def pyproject_problems(pyproject: Path, root: Path) -> list[str]:
+def pyproject_problems(pyproject: Path, root: Path, generated: Iterable[Path] = ()) -> list[str]:
     where = pyproject.parent.relative_to(root)
     declared = tomllib.loads(pyproject.read_text("utf-8"))
     if "project" not in declared:
@@ -73,8 +81,15 @@ def pyproject_problems(pyproject: Path, root: Path) -> list[str]:
     target = build.get("targets", {}).get("wheel", {})
     extra = sorted(k for k in build if k != "targets") + sorted(k for k in target if k != "packages")
     packages = target.get("packages", [])
-    if packages and target.get("artifacts") == [f"{packages[0]}/{GENERATED_FOLDER}/"]:
+    expected = [f"{folder.relative_to(pyproject.parent).as_posix()}/" for folder in generated
+                if folder.is_relative_to(pyproject.parent / "src")]
+    stated = target.get("artifacts", [])
+    if expected and sorted(stated) == sorted(expected):
         extra.remove("artifacts")
+    elif set(expected) - set(stated):
+        problems.append(f"{where}: its wheel leaves out its generated code; set artifacts = {json.dumps(expected)}")
+        if set(stated) < set(expected) and "artifacts" in extra:
+            extra.remove("artifacts")
     if extra or not (len(packages) == 1 and _PACKAGE.fullmatch(packages[0])):
         problems.append(
             f"{where}: the wheel target must be exactly packages = [\"src/<package>\"]"
@@ -113,27 +128,61 @@ def editable_problems(root: Path) -> list[str]:
     return problems
 
 
-def left_out_problems(root: Path, services: Sequence[Service]) -> list[str]:
+def _requirements(declared: dict) -> Iterator[str]:
+    """Every requirement a project states: its own, each extra's, each group's and its
+    build's."""
+
+    project = declared.get("project", {})
+    lists = [project.get("dependencies", []), *project.get("optional-dependencies", {}).values(),
+             *declared.get("dependency-groups", {}).values(), declared.get("build-system", {}).get("requires", []),
+             declared.get("tool", {}).get("uv", {}).get("dev-dependencies", [])]
+    return (each for stated in lists for each in stated if isinstance(each, str))
+
+
+def _imports_build_tool(module: Path) -> bool:
+    text = module.read_text("utf-8")
+    if BUILD_TOOL_PACKAGE not in text:
+        return False
+    names = [name for node in ast.walk(ast.parse(text)) for name in (
+        [alias.name for alias in node.names] if isinstance(node, ast.Import)
+        else [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else [])]
+    return any(name.partition(".")[0] == BUILD_TOOL_PACKAGE for name in names)
+
+
+def build_tool_problems(root: Path) -> list[str]:
+    """Each project but the build tool that depends on it."""
+
+    projects = [path.parent for path in _files(root, "pyproject.toml")]
     problems = []
-    for package in sorted({package for service in services for package in (service.package, service.client)}):
-        project, _, inside = package.partition("/src/")
-        entry = f"src/{inside.partition('/')[0]}/{GENERATED_FOLDER}/"
-        declared = tomllib.loads((root / project / "pyproject.toml").read_text("utf-8"))
-        target = declared.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {})
-        if entry not in target.get("artifacts", []):
-            problems.append(f"{project}: its wheel leaves out its generated code; set artifacts = [\"{entry}\"]")
+    for project in projects:
+        where = project.relative_to(root)
+        if where.is_relative_to(BUILD_TOOL):
+            continue
+        declared = tomllib.loads((project / "pyproject.toml").read_text("utf-8"))
+        if any(normalise(name.group()) == BUILD_TOOL_DISTRIBUTION
+               for each in _requirements(declared) if (name := _REQUIREMENT.match(each.strip()))):
+            problems.append(f"{where}: declares {BUILD_TOOL_DISTRIBUTION}, which no project depends on")
+        beneath = [other for other in projects if other != project and other.is_relative_to(project)]
+        for module in _files(project, "*.py"):
+            if not any(module.is_relative_to(other) for other in beneath) and _imports_build_tool(module):
+                problems.append(f"{where}: {module.relative_to(project)} imports {BUILD_TOOL_PACKAGE}, "
+                                "which no project depends on")
     return problems
 
 
-def problems(root: Path = ROOT, services: Sequence[Service] = SERVICES) -> list[str]:
+def problems(root: Path = ROOT) -> list[str]:
+    generated = generated_folders(root)
     found = []
     for pyproject in _files(root, "pyproject.toml"):
-        found += pyproject_problems(pyproject, root)
-    return found + left_out_problems(root, services) + editable_problems(root)
+        found += pyproject_problems(pyproject, root, generated)
+    return found + build_tool_problems(root) + editable_problems(root)
 
 
-def main() -> int:
-    found = problems()
+def main(root: Path = ROOT) -> int:
+    try:
+        found = problems(root)
+    except Refused as exc:
+        found = [str(exc)]
     for problem in found:
         print(problem)
     if found:

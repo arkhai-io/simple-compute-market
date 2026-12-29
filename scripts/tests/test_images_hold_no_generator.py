@@ -1,5 +1,6 @@
-"""No image holds a code generator, or a runtime only a generator needs: what an image
-installs is a project's lock, and what else it holds its Dockerfile names."""
+"""No image holds a code generator, the build tool that runs them, or a runtime only a
+generator needs: what an image installs is a project's lock, and what else it holds its
+Dockerfile names."""
 
 from __future__ import annotations
 
@@ -13,11 +14,11 @@ import pytest
 from api_specifications import ROOT
 from uv_project import declared_distribution, locked_projects, normalise
 
-GENERATORS = {"datamodel-code-generator", "openapi-generator", "openapi-generator-cli"}
-#: The projects that are the class generator, which no image installs.
-GENERATOR_PROJECTS = {"scripts/class-generator", "tools/openapi-build/src/openapi_build/class_generator"}
+GENERATORS = {"arkhai-openapi-build", "datamodel-code-generator", "openapi-generator", "openapi-generator-cli"}
+#: The build tool, and the locked project of the class generator it runs, which no image installs.
+GENERATOR_PROJECTS = {"tools/openapi-build", "tools/openapi-build/src/openapi_build/class_generator"}
 _NAMED = re.compile(
-    r"datamodel-code(?:gen|-generator)|openapi-generator|openapi_generator|class-generator|generate_api_code"
+    r"datamodel-code(?:gen|-generator)|openapi-generator|openapi_generator|openapi[-_]build"
     r"|\b(?:open)?jdk\b|\bjre\b|\bjava\b|temurin|openjdk|default-jre", re.IGNORECASE)
 
 
@@ -126,7 +127,8 @@ def test_a_generator_in_a_group_the_dockerfile_installs_is_found(tmp_path: Path,
     "FROM eclipse-temurin:21-jre AS builder",
     "COPY --from=java /opt/java /opt/java",
     "RUN pip install datamodel-code-generator",
-    "COPY scripts/generate_api_code.py /repo/scripts/",
+    "COPY tools/openapi-build /repo/tools/openapi-build",
+    "RUN python -m openapi_build generate",
     "ADD https://example.invalid/openapi-generator-cli.jar /opt/",
 ])
 def test_a_dockerfile_naming_one_in_any_stage_is_found(tmp_path: Path, line: str) -> None:
