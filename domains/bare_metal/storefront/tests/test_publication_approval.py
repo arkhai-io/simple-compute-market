@@ -13,6 +13,7 @@ be used on a public network.
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import json
 import sqlite3
 from contextlib import nullcontext
@@ -44,7 +45,10 @@ from arkhai_bare_metal_storefront.publication_approval import (
 from arkhai_bare_metal_storefront.publication_composition import (
     publication_payload_builder,
 )
-from arkhai_bare_metal_storefront.publication_terms import ConfiguredTerms
+from arkhai_bare_metal_storefront.publication_terms import (
+    ConfiguredTerms,
+    held_pool_view,
+)
 from test_publication_cycle import (
     CONFIGURED_CLAUSES,
     CONFIGURED_CLAUSES_RAW,
@@ -72,6 +76,7 @@ from test_publication_cycle import (
     unbacked_member,
     unbacked_pool,
     unprobed_chain,
+    projections_over,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -681,14 +686,15 @@ async def _published_from_hint(storefront: Storefront, hint: Any = None) -> str:
     return await _approved_listing(storefront)
 
 
-def _hook(storefront: Storefront) -> BareMetalPublicationApproval:
+def _hook(storefront: Storefront, site_view: Any = None) -> BareMetalPublicationApproval:
     """The hook as the storefront would build it to judge one stored listing."""
     return BareMetalPublicationApproval(
         composition=lambda: storefront.composition,
         sqlite_client=storefront.db,
         republish=None,
         listing_state=lambda _listing_id: nullcontext(),
-        site_view=lambda site: storefront.projections.view(site, RESOURCE_POOL),
+        site_view=site_view
+        or (lambda site: storefront.projections.view(site, RESOURCE_POOL)),
         configured=ConfiguredTerms(default_clauses=storefront.default_clauses),
     )
 
@@ -1014,3 +1020,13 @@ async def test_an_approved_rate_change_adds_no_identity_field(storefront):
     for body in bodies.values():
         assert "host_id" not in body["listing_resource"]
         assert body["listing_resource"]["capacity_backing"] == "backed"
+
+
+async def test_a_listing_of_a_site_no_longer_configured_proves_no_removal(storefront):
+    """Nothing is held for it, so its sources state nothing of its clauses."""
+    listing_id = await _approved_listing(storefront)
+    elsewhere = projections_over({"site-b": Site()}, wakes=storefront.wakes)
+    hook = _hook(storefront, partial(held_pool_view, elsewhere))
+    listing = await storefront.db.load_listing(listing_id=listing_id)
+
+    assert await hook.listing_choices(listing) is SettlementChoices.UNREADABLE

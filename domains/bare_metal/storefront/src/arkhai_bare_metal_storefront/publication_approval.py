@@ -84,7 +84,7 @@ class BareMetalPublicationApproval:
         sqlite_client: Any,
         republish: Callable[[str], Awaitable[Any]] | None,
         listing_state: Callable[[str], AbstractAsyncContextManager[None]],
-        site_view: Callable[[str], ProjectionCacheView[Any]],
+        site_view: Callable[[str], ProjectionCacheView[Any] | None],
         configured: ConfiguredTerms,
     ) -> None:
         """``republish`` publishes a listing's stored terms to the registries,

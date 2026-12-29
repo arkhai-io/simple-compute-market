@@ -10,26 +10,43 @@ composition makes before anything opens the database,
 ``require_compatible_storefront_database``, refuses any other state naming the
 command, and creates no file.
 
+A database from before either publication-approval migration, holding a
+published listing, is refused by the served application's own startup, built
+from configuration files, until the command has migrated it; the same
+application then starts in ``operator`` mode and serves the listing.
+
 External boundary: file-backed SQLite in a temp directory; the command runs
 through its entry point with its settings in the loader's environment layer and
-no configuration file. No application is started.
+no configuration file. Only the publication-approval cases start an
+application, its site and registry unreachable.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 import time
 from collections.abc import Callable
 from importlib.metadata import entry_points
 from pathlib import Path
 
+import httpx
 import pytest
 from custody_keysets import custody_store
+from floor_database import create_floor_database
 from injected_time import InjectedTime
+from market_capacity_publication.approval_client import PublicationApprovalClient
+from market_capacity_publication.migrations import (
+    PUBLICATION_ACCEPTANCES,
+    PUBLICATION_APPROVALS,
+)
 from market_contact_exchange_storefront import IntroductionRecord
+from market_identity import TrustedIdentitySet
 from market_schema_migrations import Chain, SqliteMigrationConnection, migrate, schema_snapshot
+from storefront_client import StorefrontClient
 
 from arkhai_bare_metal_storefront import migrate as migrate_command
+from arkhai_bare_metal_storefront.domain_runtime import get_market_domain_contract
 from arkhai_bare_metal_storefront.migrations import (
     CHAIN,
     MIGRATION_COMMAND,
@@ -37,6 +54,25 @@ from arkhai_bare_metal_storefront.migrations import (
     migrate_storefront_database,
     require_compatible_storefront_database,
 )
+from arkhai_bare_metal_storefront.pool_overrides import compile_publication_clauses
+from arkhai_bare_metal_storefront.publication_composition import compose_publication_cycle
+from arkhai_bare_metal_storefront.server import (
+    build_bare_metal_storefront_app,
+    build_bare_metal_storefront_registry,
+)
+from arkhai_bare_metal_storefront.settlement_composition import (
+    BareMetalStorefrontSettlementComposition,
+)
+from storefront_configuration import (
+    ADMIN,
+    CONTACT_SECTION,
+    SELLER,
+    SITE_ID,
+    publishable_configuration,
+    write_configuration,
+)
+from test_http_system import _derivation_runtime
+from test_publication_cycle import CONTACT_CLAUSE, Site, member, pool
 
 _UNKNOWN_ID = "20991231_001_from_a_newer_image"
 
@@ -335,3 +371,125 @@ def test_the_preview_belongs_to_the_restore_redaction_alone(tmp_path, command, a
     assert command(path, *arguments) == 2
 
     assert not path.exists()
+
+
+def _contents_of_listings(path: Path) -> list[tuple]:
+    with sqlite3.connect(path) as connection:
+        return connection.execute(
+            "SELECT listing_id, status, listing_resource, accepted_escrows, "
+            "settlement_options, demands, max_duration_seconds FROM listings"
+        ).fetchall()
+
+
+async def _published_before(
+    tmp_path: Path, monkeypatch, sites: dict[str, Site], missing: str
+) -> tuple[Path, list[tuple]]:
+    """A floor database brought to the head just before ``missing``, holding one
+    listing a publication cycle published there in ``automatic`` mode."""
+    path = tmp_path / "storefront.db"
+    ids = [migration.id for migration in CHAIN.migrations]
+    before = dataclasses.replace(
+        CHAIN, migrations=CHAIN.migrations[: ids.index(missing)]
+    )
+
+    def migrate_before(target: str) -> None:
+        connection = sqlite3.connect(target)
+        try:
+            migrate(before, SqliteMigrationConnection(connection))
+        finally:
+            connection.close()
+
+    create_floor_database(path)
+    migrate_before(str(path))
+    # The application refuses a database behind its chain, so the earlier
+    # publication is the cycle the loop composes from the runtime.
+    earlier = _derivation_runtime(
+        tmp_path, monkeypatch, sites,
+        migrate_database=migrate_before,
+    )
+    earlier = dataclasses.replace(
+        earlier,
+        settlement_composition=BareMetalStorefrontSettlementComposition.from_raw_config(
+            {
+                "schema_version": 1,
+                "priority": ["contact-exchange.v1"],
+                "contact": CONTACT_SECTION,
+            },
+            resources={
+                "marketplace_signer": SELLER,
+                "claimant_principal": SELLER.identity,
+            },
+        ),
+        publication_clauses=compile_publication_clauses([CONTACT_CLAUSE]),
+        introduction_custody=custody_store(path),
+    )
+    await earlier.site_projections.poll_once()
+    assert (await compose_publication_cycle(earlier).run())["counts"] == {"publish": 1}
+    return path, _contents_of_listings(path)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [PUBLICATION_APPROVALS.id, PUBLICATION_ACCEPTANCES.id],
+    ids=["before-approvals", "before-acceptances"],
+)
+async def test_the_application_refuses_a_database_from_before_approval_until_migrated(
+    tmp_path, monkeypatch, capsys, missing
+):
+    """Spec "A storefront upgrades with published listings"."""
+    sites = {SITE_ID: Site(pool("pool-1", member("r1", "pool-1")))}
+    path, captured = await _published_before(tmp_path, monkeypatch, sites, missing)
+    ((listing_id, *_),) = captured
+    old_bytes = path.read_bytes()
+    write_configuration(
+        monkeypatch,
+        tmp_path,
+        {
+            **publishable_configuration(path),
+            "capacity": {
+                **publishable_configuration(path)["capacity"],
+                "publication_approval": "operator",
+            },
+        },
+    )
+    monkeypatch.delenv("STOREFRONT_DB_PATH", raising=False)
+    app = build_bare_metal_storefront_app(
+        registry=build_bare_metal_storefront_registry(
+            domain=get_market_domain_contract()
+        )
+    )
+
+    with pytest.raises(IncompatibleStorefrontDatabase) as refused:
+        async with app.router.lifespan_context(app):
+            pass
+    assert missing in str(refused.value)
+    assert f"`{MIGRATION_COMMAND}`" in str(refused.value)
+    assert path.read_bytes() == old_bytes
+
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as checked:
+        migrate_command.main(["--check"])
+    assert checked.value.code == 1
+    assert missing in capsys.readouterr().out
+    assert path.read_bytes() == old_bytes
+
+    migrate_command.main([])
+
+    async with app.router.lifespan_context(app):
+        async with StorefrontClient(
+            "http://seller",
+            signer=ADMIN,
+            caller_role="admin",
+            expected_publishers=TrustedIdentitySet(identities=(SELLER.identity,)),
+            transport=httpx.ASGITransport(app=app),
+        ) as admin:
+            served = await admin.list_listings(status="open", limit=200)
+            approvals = await PublicationApprovalClient(
+                admin
+            ).list_publication_approvals()
+
+    assert [listing.listing_id for listing in served.listings] == [listing_id]
+    assert approvals.mode == "operator"
+    assert [(site.approvals, site.awaiting) for site in approvals.sites] == [([], [])]
+    assert approvals.unmatched_approvals == []
+    assert _contents_of_listings(path) == captured

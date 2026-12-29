@@ -57,7 +57,7 @@ from market_core import MarketDomainContract, validate_domain_contract
 from market_core.schemas import Agreement, SettlementPlan
 from market_deal_servicing import TerminalSettlement
 from market_identity import Identity, Signer
-from market_negotiation_runtime import NegotiationRuntime
+from market_negotiation_runtime import AcceptanceGuardHook, NegotiationRuntime
 from market_pool_overrides import PoolOverrideService, SQLitePoolOverrideStore
 from market_settlement_runtime import (
     SettlementPublicationClause,
@@ -94,6 +94,8 @@ from .listing_source_check import build_listing_source_check
 from .migrations import require_compatible_storefront_database
 from .negotiation import default_seller_round_hook, seller_chain_check
 from .negotiation_runtime import build_bare_metal_negotiation_runtime
+from .publication_permissions import bare_metal_acceptance_guard
+from .publication_terms import ConfiguredTerms
 from .pool_overrides import (
     BareMetalPoolOverrideContribution,
     compile_publication_clauses,
@@ -330,6 +332,30 @@ class BareMetalStorefrontRuntime:
             return None
         return self.listing_locks
 
+    @property
+    def configured_publication_terms(self) -> ConfiguredTerms:
+        """The configured tiers one stored listing's settlement choices are
+        read with, as a publication cycle reads them."""
+        return ConfiguredTerms.of(
+            default_clauses=self.publication_clauses,
+            clauses_by_model=self.publication_clauses_by_model,
+            max_duration_seconds=self.default_max_duration_seconds,
+            available_until_utc=self.default_available_until_utc,
+        )
+
+    def _acceptance_guard(self) -> AcceptanceGuardHook | None:
+        """What holds an acceptance to the listing's current permissions, in
+        ``operator`` mode alone."""
+        locks = self.operator_listing_locks
+        if locks is None:
+            return None
+        return bare_metal_acceptance_guard(
+            locks=locks,
+            composition=lambda: self.settlement_composition,
+            site_projections=self.site_projections,
+            configured=self.configured_publication_terms,
+        )
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "loops", self.loop_controller_factory())
         repository = SettlementSQLiteRepository(self.db.db_path)
@@ -401,6 +427,7 @@ class BareMetalStorefrontRuntime:
                     self.settlement_composition.rate_term_projections
                     if self.settlement_composition is not None else None
                 ),
+                acceptance_guard=self._acceptance_guard(),
             ),
         )
         object.__setattr__(self, "lifecycle", BareMetalLifecycle(self))

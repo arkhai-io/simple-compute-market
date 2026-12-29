@@ -1776,7 +1776,7 @@ Delivers the acceptance guard and the resume in the bare-metal storefront (D15; 
 "Acceptance and resume respect current permissions"). Touches
 `domains/bare_metal/storefront`.
 
-- [ ] 6i.1 In
+- [x] 6i.1 In
   `domains/bare_metal/storefront/src/arkhai_bare_metal_storefront/publication_permissions.py`,
   wire the judgement as the runtime's guard (`negotiation_runtime.py`), in `operator` mode
   only, as 6g.1 does. A bare-metal continuation resolves against the listing record its
@@ -1786,19 +1786,76 @@ Delivers the acceptance guard and the resume in the bare-metal storefront (D15; 
   `domains/bare_metal/storefront/tests/integration/test_publication_permissions.py`: the
   cases of 6g.1 and 6g.2, a force-accept among them, and `automatic` mode accepting on the
   opening's record as released.
-- [ ] 6i.2 Have `resume_listing` (`listing_controls.py`) apply what is due before it sends,
+  Done: `bare_metal_acceptance_guard` in `publication_permissions.py`, passed by the
+  runtime to the negotiation runtime in `operator` mode. Application integration,
+  `test_publication_permissions.py`: the three paths of an open escrow thread; an opening
+  the seller would accept, by escrow and by introduction selection, for a removal, a
+  ruling-out and a mark, beside the same openings accepted on an unchanged listing; both
+  orders of a concurrent close; the guard's own comparison (token, release condition,
+  contract) against changes committed after the continuation resolved; the rate-only
+  change, pending change, unknown mechanism and unreadable settlement declaration refusing
+  nothing; the source check still refusing an unreadable capacity declaration (asserted
+  only as a refusal that is not the guard's); a payments rental delivered and ended after
+  its option's withdrawal and its listing's close (its settlement and recorded end are
+  asserted, not the delivery's success); and `automatic` mode accepting on the
+  opening's record. With the guard removed, the refusal cases fail. Also: an approved
+  escrow rate change accepted over an open thread; an option repriced while its opening
+  waits for the state lock, refused by the guard's own option match; and a reopen decided
+  before a withdrawal given up.
+  Not as planned: a bare-metal thread carried across a change is an escrow negotiation,
+  which names no option ID, and an option is selected only at an opening, so a repriced
+  option is met only by an opening. D15's "a later round is priced from the
+  current entry" does not hold here: bare metal's continuation prices from the record the
+  negotiation opened on, as released, and the guard changes no price, so no such round is
+  tested. An unread registry is not re-tested at acceptance. Payment readiness's and
+  settlement's own refusals are not re-asserted.
+- [x] 6i.2 Have `resume_listing` (`listing_controls.py`) apply what is due before it sends,
   as 6g.3 does, for a paused and for a seller-closed listing. Verify in the same file with
   6g.3's cases that apply, bare metal having no withheld listing.
-- [ ] 6i.3 Prove the stale-database startup as 6g.4 does, through the served application's
+  Done in `listing_controls.py` through `apply_due_before_resume`. Application integration,
+  same file: a ruled-out option narrowed, epoch raised, and only what remains published,
+  paused and seller-closed; a removal refusing the resume as reconciliation's close and
+  staying closed until approved, closed at the registry, and reopened once approved; a seller-closed listing reopened; `automatic` mode
+  sending the stored terms. The epoch is read after the resume, so its order before the
+  send rests on the kit's `apply_due` (6e.3), not on this test.
+- [x] 6i.3 Prove the stale-database startup as 6g.4 does, through the served application's
   own startup, extending
   `domains/bare_metal/storefront/tests/integration/test_migrate_command.py` for each of the
   two kit migrations (D3, D7).
-- [ ] 6i.4 Verification point: `make -C domains/bare_metal/storefront test` passes (unit,
+  Done, application integration, `test_migrate_command.py`, both migrations: a floor
+  database brought just short of each, holding one listing published in `automatic` mode,
+  is refused by the served application built from configuration files, `--check` lists and
+  changes nothing, the command migrates, and the app starts in `operator` mode serving the
+  same row with nothing awaiting. Its site and registry are unreachable, so no cycle there
+  judges the listing against a source; `test_publication_approval_journeys.py`'s upgrade
+  journey covers that for the approvals migration.
+- [x] 6i.4 Verification point: `make -C domains/bare_metal/storefront test` passes (unit,
   library integration, application integration through the typed client), and
   `change-workflow run pre-commit` reports no failure.
   End-to-end: the bare-metal lane's deals are accepted with no guard, in `automatic` mode;
   `e2e_bare_metal_deal` needs a real whole host and no lane selects it; none runs operator
   mode, and none is owed (D14).
+  Done: `make -C domains/bare_metal/storefront test` 971 passed (unit, library and
+  application integration) before the fresh-context check's additions, after which
+  `test_publication_permissions.py` passed, 60; `change-workflow run pre-commit --base
+  feat/improve-seller-quickstarts` then reran every suite on the committed tree but for
+  this line. No `Owed by validation:` lines.
+
+Handoff notes (6i):
+
+- Fixed here, from 6h: judging a stored listing whose site is no longer configured raised;
+  `held_pool_view` now reads it as nothing held, so it proves no removal.
+- `ConfiguredTerms.of` is the one constructor for the cycle's and the permissions' tiers.
+- `BareMetalPublicationApproval` is given a no-op `listing_state` when built to judge: the
+  permissions already hold the state lock.
+- The cycle's reopen now passes `admitted`; the seller's own reopen still does not (6g's
+  open item).
+- The storefront's `arkhai-kit-policy` floor is 0.8.0, which has `match_escrow_shape`.
+- For triage: D15's later-round sentence against bare metal's continuation (above); the
+  guard names a changed contract `pinned_option_withdrawn`, as 6g.1 does, where bare
+  metal's opening says `escrow_not_in_accepted_set`; and the two storefronts'
+  `publication_permissions` modules repeat the proposal matching, which has no shared
+  home yet.
 
 ## 6j. Acceptance over a real registry
 

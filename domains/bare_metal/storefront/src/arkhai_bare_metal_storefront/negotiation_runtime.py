@@ -57,6 +57,7 @@ from market_alkahest.release_authorization import require_pinned_escrow
 from market_identity import Identity
 from market_negotiation_runtime import (
     Acceptance,
+    AcceptanceGuardHook,
     AgreementTerms,
     NegotiationDomainHooks,
     NegotiationRuntime,
@@ -395,13 +396,15 @@ def build_bare_metal_negotiation_runtime(
     seller_stages: SettlementStageTable[Any] = SELLER_STAGES,
     rate_servicing: RateServicing | None = None,
     rate_term_projections: RateTermProjections | None = None,
+    acceptance_guard: AcceptanceGuardHook | None = None,
 ) -> NegotiationRuntime:
     """Compose bare metal's hooks onto the kit's negotiation runtime.
 
     ``plan_builder`` is called with the listing record and
     ``chain_config_paths``, the inputs settlement verification uses, so the plan
     committed at acceptance is the plan settlement verifies, under the release
-    condition the listing authorizes.
+    condition the listing authorizes. ``acceptance_guard`` is held while an
+    acceptance is recorded; ``None`` records each one unguarded.
     """
 
     chain_paths = dict(chain_config_paths or {})
@@ -990,6 +993,7 @@ def build_bare_metal_negotiation_runtime(
         persist_opening=persist_opening,
         persist_artifacts=persist_artifacts,
         check_listing_source=check_source,
+        guard_acceptance=acceptance_guard,
     )
     return NegotiationRuntime(
         resolve_opening=resolve_opening,

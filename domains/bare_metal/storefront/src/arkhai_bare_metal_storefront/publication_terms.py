@@ -11,7 +11,7 @@ respect current permissions".
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,6 +24,11 @@ from arkhai_bare_metal import (
 )
 from arkhai_compute import COMPUTE_CAPABILITY_SCHEMA, GPU_MODEL_ATTRIBUTE
 from core_storefront.site_projections import ProjectionCacheView
+from market_capacity_publication import (
+    RESOURCE_POOL,
+    CapacityBindingError,
+    SiteProjectionState,
+)
 from market_resource_pools_contracts import (
     CapacityBounds,
     ListingTerms,
@@ -57,6 +62,32 @@ class ConfiguredTerms:
     default_clauses: tuple[Any, ...] | None = None
     clauses_by_model: Mapping[str, tuple[Any, ...]] = field(default_factory=dict)
     default_bounds: CapacityBounds = CapacityBounds()
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        default_clauses: Sequence[Any] | None = None,
+        clauses_by_model: Mapping[str, Sequence[Any]] | None = None,
+        max_duration_seconds: int | None = None,
+        available_until_utc: str | None = None,
+    ) -> ConfiguredTerms:
+        """The configured tiers as a storefront states them. A configured bound
+        that is absent or not positive bounds nothing: a pool relying on it
+        publishes with no relative limit."""
+        return cls(
+            default_clauses=(
+                tuple(default_clauses) if default_clauses is not None else None
+            ),
+            clauses_by_model={
+                model: tuple(clauses)
+                for model, clauses in (clauses_by_model or {}).items()
+            },
+            default_bounds=CapacityBounds(
+                max_duration_seconds=max_duration_seconds,
+                available_until_utc=available_until_utc,
+            ),
+        )
 
     def _tiers(
         self, override: BareMetalPoolOverride | None
@@ -179,13 +210,27 @@ def read_site(
     return SiteReading(pools, reading, stored, generation, classification)
 
 
+def held_pool_view(
+    site_projections: SiteProjectionState | None, site_id: str
+) -> ProjectionCacheView[Any] | None:
+    """One site's held resource-pool generation, or ``None`` where the
+    storefront holds none for it: no projection state, or a listing's site no
+    longer configured."""
+    if site_projections is None:
+        return None
+    try:
+        return site_projections.view(site_id, RESOURCE_POOL)
+    except CapacityBindingError:
+        return None
+
+
 def stored_listing_choices(
     *,
     site_id: str,
     pool_id: str,
     physical_resource_id: str,
     gpu_model: str | None,
-    view: ProjectionCacheView[Any],
+    view: ProjectionCacheView[Any] | None,
     overrides: Mapping[tuple[str, str], BareMetalPoolOverride],
     configured: ConfiguredTerms,
 ) -> SettlementChoices:
@@ -197,7 +242,7 @@ def stored_listing_choices(
     refuses, a pool the generation does not declare or that derivation holds, an
     override nobody can read, or a machine held for its own declaration.
     """
-    if view.value is None or view.identity is None:
+    if view is None or view.value is None or view.identity is None:
         return SettlementChoices.UNREADABLE
     try:
         site = read_site(site_id, view, overrides, configured.default_bounds)

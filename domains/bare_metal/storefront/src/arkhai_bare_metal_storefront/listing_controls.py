@@ -6,7 +6,9 @@ makes is the one every later write keeps: no reconciliation reopens it, and a
 publication cycle skips its listing. A pause leaves the listing open and
 published while new negotiations on it are refused. Resume clears the pause and
 re-lists it: a listing its seller closed is reopened locally and at every
-registry, and an open one is republished. A listing reconciliation closed is
+registry, and an open one is republished. In ``operator`` mode a resume first
+applies the close or narrowing the listing is due, and sends only what that
+leaves. A listing reconciliation closed is
 not the seller's to re-list; it reopens when its source supports it again. See
 openspec/specs/storefront-publication/spec.md, "A seller's close is durable".
 """
@@ -14,11 +16,13 @@ openspec/specs/storefront-publication/spec.md, "A seller's close is durable".
 from __future__ import annotations
 
 import sqlite3
+from functools import partial
 from typing import Any
 
-from market_capacity_publication import BoundListing, PublicationRuntime
+from market_capacity_publication import BoundListing, PublicationRuntime, ResumeDue
 
 from .listing_binding import bare_metal_listing_binding
+from .publication_permissions import apply_due_before_resume
 from .publication_service import bare_metal_publication_candidate, build_publication_runtime
 from .runtime import BareMetalStorefrontRuntime
 
@@ -44,6 +48,20 @@ def _publication(runtime: BareMetalStorefrontRuntime) -> PublicationRuntime[dict
         storefront_url=runtime.storefront_url,
         publisher=runtime.marketplace_signer.identity,
         operator_sends=runtime.operator_listing_locks,
+    )
+
+
+def _closed_by_reconciliation(closed_by: Any) -> ListingControlError:
+    return ListingControlError(
+        409,
+        {
+            "error": "listing_closed_by_reconciliation",
+            "closed_by": closed_by,
+            "hint": (
+                "Its source does not currently support this listing; it "
+                "reopens when the source does."
+            ),
+        },
     )
 
 
@@ -98,18 +116,25 @@ async def resume_listing(
         raise ListingControlError(404, "listing not found")
     closed = stored.get("status") == "closed"
     if closed and stored.get("closed_by") != "seller":
-        raise ListingControlError(
-            409,
-            {
-                "error": "listing_closed_by_reconciliation",
-                "closed_by": stored.get("closed_by"),
-                "hint": (
-                    "Its source does not currently support this listing; it "
-                    "reopens when the source does."
-                ),
-            },
-        )
+        raise _closed_by_reconciliation(stored.get("closed_by"))
     publication = _publication(runtime)
+    locks = runtime.operator_listing_locks
+    if locks is not None:
+        due = await apply_due_before_resume(
+            listing_id,
+            sqlite_client=runtime.db,
+            locks=locks,
+            composition=lambda: runtime.settlement_composition,
+            site_projections=runtime.site_projections,
+            configured=runtime.configured_publication_terms,
+            send_close=partial(
+                publication.close,
+                BoundListing(listing_id, binding),
+                closed_by="reconciliation",
+            ),
+        )
+        if due is ResumeDue.CLOSED:
+            raise _closed_by_reconciliation("reconciliation")
     candidate = await bare_metal_publication_candidate(runtime.db, listing_id)
     await runtime.db.set_listing_paused(listing_id=listing_id, paused=False)
     if closed:

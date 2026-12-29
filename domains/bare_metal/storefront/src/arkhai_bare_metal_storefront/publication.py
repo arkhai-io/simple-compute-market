@@ -65,7 +65,6 @@ from arkhai_bare_metal import (
     listing_terms,
 )
 from core_storefront.domain_registry import StorefrontDomainRegistry
-from market_resource_pools_contracts import CapacityBounds
 from core_storefront.publication_composition import (
     build_storefront_publication_selection,
 )
@@ -106,6 +105,7 @@ from .listing_binding import bare_metal_listing_binding
 from .publication_approval import BareMetalPublicationApproval, stored_listing_resource
 from .publication_terms import (
     ConfiguredTerms,
+    held_pool_view,
     policy_tags,
     read_site,
 )
@@ -252,24 +252,12 @@ class BareMetalPublicationCycle:
         locks: ListingLocks | None = None,
     ) -> None:
         self._db = sqlite_client
-        # A configured bound that is absent or not positive bounds nothing: a
-        # pool relying on it publishes with no relative limit.
-        self._default_bounds = CapacityBounds(
+        self._registry = registry
+        self._configured_terms = ConfiguredTerms.of(
+            default_clauses=default_publication_clauses,
+            clauses_by_model=publication_clauses_by_model,
             max_duration_seconds=default_max_duration_seconds,
             available_until_utc=default_available_until_utc,
-        )
-        self._registry = registry
-        self._configured_terms = ConfiguredTerms(
-            default_clauses=(
-                tuple(default_publication_clauses)
-                if default_publication_clauses is not None
-                else None
-            ),
-            clauses_by_model={
-                model: tuple(clauses)
-                for model, clauses in (publication_clauses_by_model or {}).items()
-            },
-            default_bounds=self._default_bounds,
         )
         operator = approval_mode is PublicationApprovalMode.OPERATOR
         if operator and locks is None:
@@ -321,7 +309,7 @@ class BareMetalPublicationCycle:
             sqlite_client=sqlite_client,
             republish=self._publish_stored,
             listing_state=self._listing_state,
-            site_view=lambda site_id: site_projections.view(site_id, RESOURCE_POOL),
+            site_view=partial(held_pool_view, site_projections),
             configured=self._configured_terms,
         )
         # The derivation keys the gate let through to a new listing's
@@ -488,7 +476,12 @@ class BareMetalPublicationCycle:
             )
             return
         try:
-            site = read_site(site_id, view, self._overrides, self._default_bounds)
+            site = read_site(
+                site_id,
+                view,
+                self._overrides,
+                self._configured_terms.default_bounds,
+            )
         except ValueError as exc:
             self.report.record(
                 "hold", site_id=site_id, reason="site_projection_refused", error=str(exc)
@@ -1075,14 +1068,32 @@ class BareMetalPublicationCycle:
         binding = await self._db.load_listing_binding(listing_id=listing_id)
         try:
             # A reopened listing's mark clears with the write that reopens it.
-            return await self._runtime.reopen(
+            result = await self._runtime.reopen(
                 publication,
                 reopened_by="reconciliation",
+                admitted=partial(self._gate.unwithdrawn, binding.derivation_key),
                 written=partial(self._gate.reopened, binding.derivation_key),
             )
         except SellerClosedListingError:
             self.report.record("skip", listing_id=listing_id, reason="closed_by_seller")
             return {"status": REOPEN_UNCHANGED}
+        if result.get("status") == "withdrawn":
+            self._hold_withdrawn(listing_id)
+            return {"status": REOPEN_UNCHANGED}
+        return result
+
+    def _hold_withdrawn(self, listing_id: str) -> None:
+        """Report a reopen given up because its key was withdrawn after the
+        cycle decided it, in place of the reopen already reported. The next
+        cycle judges the listing again."""
+        self.report.actions[:] = [
+            item
+            for item in self.report.actions
+            if (item["action"], item.get("listing_id")) != ("reopen", listing_id)
+        ]
+        self.report.record(
+            "hold", listing_id=listing_id, reason="withdrawn_during_cycle"
+        )
 
     # -- publication approval --------------------------------------------
 
