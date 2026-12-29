@@ -45,7 +45,8 @@ post-clone = "make init"
 # as HEAD holds it, run in a detached worktree of an earlier commit, to show a test
 # fails without the change. The checkout's scripts/test_before.py runs it in the
 # environment of the project that owns it, rebuilding only the wheels
-# TEST_BEFORE_DIST names; the scripts' suites run with no built environment.
+# TEST_BEFORE_DIST names; the scripts' tests run with
+# scripts/tests/requirements.txt, and need `make dist-identity` first.
 test-before = "python3 \"$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/test_before.py\" {test}"
 
 [defaults]
