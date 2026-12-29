@@ -65,6 +65,7 @@ from core_storefront.models.negotiation_models import (
 from core_storefront.models.settle_models import RefundSettlementResponse
 from core_storefront.models.system_models import (
     STAGE_EVENT_PAGE_CAP,
+    STAGE_EVENT_WAIT_CAP_SECONDS,
     AdminPauseResponse,
     IdentityRetirementRequest,
     IdentityStatusResponse,
@@ -536,6 +537,7 @@ async def read_events(
     stage: Annotated[str | None, Query()] = None,
     listing_id: Annotated[str | None, Query()] = None,
     negotiation_id: Annotated[str | None, Query()] = None,
+    wait_seconds: Annotated[float, Query(ge=0, le=STAGE_EVENT_WAIT_CAP_SECONDS)] = 0.0,
     stream: Annotated[str | None, Query()] = None,
 ) -> Any:
     """A page of this storefront's stage-event log, chosen by the signed query alone.
@@ -555,6 +557,7 @@ async def read_events(
         stage=stage,
         listing_id=listing_id,
         negotiation_id=negotiation_id,
+        wait_seconds=wait_seconds,
     )
 
 

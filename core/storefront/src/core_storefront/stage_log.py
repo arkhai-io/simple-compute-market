@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import injected_time
@@ -71,6 +75,41 @@ def set_stage_event_db_path(db_path: str | None) -> None:
     _db_path = db_path or None
 
 
+#: Each reader waiting for an event: the loop it waits on, and what wakes it there.
+_waiting: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
+_waiting_lock = threading.Lock()
+
+
+@contextmanager
+def stage_event_arrivals() -> Iterator[asyncio.Event]:
+    """An event set each time this process writes a stage event, while the block runs.
+
+    A reader clears it, reads the log, and waits on it only when the read found
+    nothing: a write after the read then sets it, so none is missed between the two.
+    It says an event was written, not which, and nothing of another process's writes.
+    """
+    waiter = (asyncio.get_running_loop(), asyncio.Event())
+    with _waiting_lock:
+        _waiting.add(waiter)
+    try:
+        yield waiter[1]
+    finally:
+        with _waiting_lock:
+            _waiting.discard(waiter)
+
+
+def _announce() -> None:
+    """Wake every waiting reader, from whichever thread wrote the event."""
+    with _waiting_lock:
+        waiting = list(_waiting)
+    for loop, arrived in waiting:
+        try:
+            loop.call_soon_threadsafe(arrived.set)
+        except RuntimeError:
+            # The loop closed with its reader still registered: nothing waits there.
+            continue
+
+
 def _persist(entry: dict[str, Any]) -> None:
     """Best-effort write to the stage_events SQLite table."""
     if not _db_path:
@@ -110,3 +149,4 @@ def stage_event(stage: str, event: str, **fields: Any) -> None:
     }
     _logger.info(json.dumps(entry, default=str))
     _persist(entry)
+    _announce()

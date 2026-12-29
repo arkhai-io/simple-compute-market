@@ -9,6 +9,8 @@ they cannot record negotiation state any other way.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -20,7 +22,8 @@ from core_storefront.models.negotiation_models import (
     ForceAcceptRequest,
     ForceAcceptResponse,
 )
-from core_storefront.models.system_models import StageEventResponse
+from core_storefront.models.system_models import STAGE_EVENT_WAIT_CAP_SECONDS, StageEventResponse
+from core_storefront.stage_log import stage_event_arrivals
 from market_identity import Identity
 from market_negotiation_runtime import (
     NegotiationStateError,
@@ -61,7 +64,8 @@ class StageEventRouteService:
     The page is chosen from the request's query alone, which the request's
     signature covers, so no request header moves it. A stream is never served:
     every answer is held whole and signed before it is sent, so an admitted
-    stream would never reach its caller, and a reader polls the page instead.
+    stream would never reach its caller. A reader waiting for an event asks for its
+    page to be held until the event is written instead.
     """
 
     @staticmethod
@@ -76,7 +80,7 @@ class StageEventRouteService:
 
         if stream is not None and stream != _NO_STREAM:
             raise DealControlRouteError(
-                400, "event streaming is unsupported; poll the page read"
+                400, "event streaming is unsupported; read a page, held with wait_seconds"
             )
 
     def __init__(self, repository: Any) -> None:
@@ -90,22 +94,40 @@ class StageEventRouteService:
         stage: str | None = None,
         listing_id: str | None = None,
         negotiation_id: str | None = None,
+        wait_seconds: float = 0.0,
     ) -> StageEventResponse:
         """One page and whether more follows.
+
+        A page that would be empty is held for up to ``wait_seconds``, at most
+        ``STAGE_EVENT_WAIT_CAP_SECONDS``, and answered as soon as this process
+        writes an event the filters match; one still empty at the end is answered
+        empty. An event another process wrote is seen by the next read, not waited for.
 
         A reader that concludes something about the whole log from a filtered
         page needs to know whether it saw the whole log; ``count`` alone cannot
         tell a log that ended on the page boundary from one that continues.
         """
 
-        rows, truncated = await self._db.list_stage_events_page(
-            after_id=since_id,
-            limit=limit,
-            stage=stage,
-            listing_id=listing_id,
-            negotiation_id=negotiation_id,
-        )
-        return StageEventResponse(events=rows, count=len(rows), truncated=truncated)
+        # A duration of this process's own, so read from the monotonic clock.
+        deadline = time.monotonic() + min(wait_seconds, STAGE_EVENT_WAIT_CAP_SECONDS)
+        with stage_event_arrivals() as arrived:
+            while True:
+                arrived.clear()
+                rows, truncated = await self._db.list_stage_events_page(
+                    after_id=since_id,
+                    limit=limit,
+                    stage=stage,
+                    listing_id=listing_id,
+                    negotiation_id=negotiation_id,
+                )
+                remaining = deadline - time.monotonic()
+                if rows or remaining <= 0:
+                    return StageEventResponse(events=rows, count=len(rows), truncated=truncated)
+                try:
+                    await asyncio.wait_for(arrived.wait(), remaining)
+                except TimeoutError:
+                    # The last read may predate an event written as the wait ended.
+                    continue
 
 
 class NegotiationControlRouteService:
