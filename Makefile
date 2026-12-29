@@ -231,10 +231,17 @@ dist-account-lane-double: ## Build the account service double's wheel into .dist
 pack-chart: ## Pack the declared chart into .dist/ with the packing image HELM_PACK_IMAGE=<ref>@sha256:<digest>, checked against helm/helm-build.json; prints the package's path and SHA-256
 	python3 scripts/pack_chart.py --image "$(HELM_PACK_IMAGE)" --dist-dir "$(DIST_DIR)"
 
+# How many processes a parallel suite runs in, here and in each subproject's Makefile,
+# whose own default is the same; 0 runs it in one, for debugging.
+TEST_PROCESSES ?= 4
+
+# `loadgroup` keeps the tests of one xdist_group in one process, as those sharing a
+# Docker fixture need, and hands out the rest as processes come free.
 test-release-tooling: dist-identity ## Run the scripts' tests, among them the release declaration's, its checks', and the wheelhouse's; TESTS names files or node ids to run alone, PYTEST_ARGS adds pytest's own options (-k, -x)
-	uv run --no-project --with pytest --with 'eth-account>=0.13,<0.14' \
+	uv run --no-project --with pytest --with 'pytest-xdist>=3.5' --with 'eth-account>=0.13,<0.14' \
 		--with 'arkhai-kit-identity' --with pyyaml --find-links "$(DIST_DIR)" \
-		pytest -q $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
+		pytest -q -n $(TEST_PROCESSES) --dist loadgroup \
+		-o tmp_path_retention_policy=failed $(PYTEST_ARGS) $(or $(TESTS),scripts/tests)
 
 # The RL policy's inference needs torch, which no default environment installs, so
 # `make test` skips these tests. Each project's `rl` extra goes into an environment
